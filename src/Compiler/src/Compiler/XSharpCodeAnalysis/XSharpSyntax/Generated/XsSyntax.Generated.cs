@@ -1704,7 +1704,8 @@ namespace XSharp.Syntax.InternalSyntax
 
     /// <summary>
     /// An inline method of an XBase++ class (XSharp.g4 xppinlineMethod): [attributes] INLINE {ACCESS|ASSIGN} [modifiers] METHOD
-    /// name [(parameters)] [AS type] eos body [END METHOD]. The body ends at ENDCLASS, a visibility section line, the next XBase++
+    /// name [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] eos body [END METHOD]; the part
+    /// behind METHOD is the full XSharp.g4 signature, as in XppMethodSyntax. The body ends at ENDCLASS, a visibility section line, the next XBase++
     /// member line (VAR, [modifiers] METHOD, ACCESS|ASSIGN ... METHOD, INLINE) or any other member boundary. A [STATIC] VAR line
     /// whose first name is followed by ':=' or '=' is a local declaration statement of the body (XSharp.g4 localdecl, impliedvar),
     /// not a member line; XsParser starts an entity at every VAR in an XPP class (a possible quirk, no corpus case).
@@ -1717,17 +1718,21 @@ namespace XSharp.Syntax.InternalSyntax
         internal readonly GreenNode? modifiers;
         internal readonly XsGreenToken keyword;
         internal readonly XsGreenToken identifier;
+        internal readonly TypeParameterListSyntax? typeParameterList;
         internal readonly ParameterListSyntax? parameterList;
         internal readonly XsGreenToken? asKeyword;
         internal readonly TypeSyntax? returnType;
+        internal readonly GreenNode? constraintClauses;
+        internal readonly XsGreenToken? callingConvention;
+        internal readonly ArrowExpressionClauseSyntax? expressionBody;
         internal readonly XsGreenToken eos;
         internal readonly StatementBlockSyntax body;
         internal readonly EndClauseSyntax? end;
 
-        internal XppInlineMethodSyntax(XsSyntaxKind kind, GreenNode? attributeLists, XsGreenToken inlineKeyword, GreenNode? accessors, GreenNode? modifiers, XsGreenToken keyword, XsGreenToken identifier, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+        internal XppInlineMethodSyntax(XsSyntaxKind kind, GreenNode? attributeLists, XsGreenToken inlineKeyword, GreenNode? accessors, GreenNode? modifiers, XsGreenToken keyword, XsGreenToken identifier, TypeParameterListSyntax? typeParameterList, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, GreenNode? constraintClauses, XsGreenToken? callingConvention, ArrowExpressionClauseSyntax? expressionBody, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
           : base(kind, diagnostics, annotations)
         {
-            this.SlotCount = 12;
+            this.SlotCount = 16;
             if (attributeLists != null)
             {
                 this.AdjustFlagsAndWidth(attributeLists);
@@ -1749,6 +1754,11 @@ namespace XSharp.Syntax.InternalSyntax
             this.keyword = keyword;
             this.AdjustFlagsAndWidth(identifier);
             this.identifier = identifier;
+            if (typeParameterList != null)
+            {
+                this.AdjustFlagsAndWidth(typeParameterList);
+                this.typeParameterList = typeParameterList;
+            }
             if (parameterList != null)
             {
                 this.AdjustFlagsAndWidth(parameterList);
@@ -1763,6 +1773,21 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 this.AdjustFlagsAndWidth(returnType);
                 this.returnType = returnType;
+            }
+            if (constraintClauses != null)
+            {
+                this.AdjustFlagsAndWidth(constraintClauses);
+                this.constraintClauses = constraintClauses;
+            }
+            if (callingConvention != null)
+            {
+                this.AdjustFlagsAndWidth(callingConvention);
+                this.callingConvention = callingConvention;
+            }
+            if (expressionBody != null)
+            {
+                this.AdjustFlagsAndWidth(expressionBody);
+                this.expressionBody = expressionBody;
             }
             this.AdjustFlagsAndWidth(eos);
             this.eos = eos;
@@ -1775,10 +1800,10 @@ namespace XSharp.Syntax.InternalSyntax
             }
         }
 
-        internal XppInlineMethodSyntax(XsSyntaxKind kind, GreenNode? attributeLists, XsGreenToken inlineKeyword, GreenNode? accessors, GreenNode? modifiers, XsGreenToken keyword, XsGreenToken identifier, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
+        internal XppInlineMethodSyntax(XsSyntaxKind kind, GreenNode? attributeLists, XsGreenToken inlineKeyword, GreenNode? accessors, GreenNode? modifiers, XsGreenToken keyword, XsGreenToken identifier, TypeParameterListSyntax? typeParameterList, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, GreenNode? constraintClauses, XsGreenToken? callingConvention, ArrowExpressionClauseSyntax? expressionBody, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
           : base(kind)
         {
-            this.SlotCount = 12;
+            this.SlotCount = 16;
             if (attributeLists != null)
             {
                 this.AdjustFlagsAndWidth(attributeLists);
@@ -1800,6 +1825,11 @@ namespace XSharp.Syntax.InternalSyntax
             this.keyword = keyword;
             this.AdjustFlagsAndWidth(identifier);
             this.identifier = identifier;
+            if (typeParameterList != null)
+            {
+                this.AdjustFlagsAndWidth(typeParameterList);
+                this.typeParameterList = typeParameterList;
+            }
             if (parameterList != null)
             {
                 this.AdjustFlagsAndWidth(parameterList);
@@ -1814,6 +1844,21 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 this.AdjustFlagsAndWidth(returnType);
                 this.returnType = returnType;
+            }
+            if (constraintClauses != null)
+            {
+                this.AdjustFlagsAndWidth(constraintClauses);
+                this.constraintClauses = constraintClauses;
+            }
+            if (callingConvention != null)
+            {
+                this.AdjustFlagsAndWidth(callingConvention);
+                this.callingConvention = callingConvention;
+            }
+            if (expressionBody != null)
+            {
+                this.AdjustFlagsAndWidth(expressionBody);
+                this.expressionBody = expressionBody;
             }
             this.AdjustFlagsAndWidth(eos);
             this.eos = eos;
@@ -1832,9 +1877,13 @@ namespace XSharp.Syntax.InternalSyntax
         public CoreSyntax.SyntaxList<XsGreenToken> Modifiers => new CoreSyntax.SyntaxList<XsGreenToken>(this.modifiers);
         public XsGreenToken Keyword => this.keyword;
         public XsGreenToken Identifier => this.identifier;
+        public TypeParameterListSyntax? TypeParameterList => this.typeParameterList;
         public ParameterListSyntax? ParameterList => this.parameterList;
         public XsGreenToken? AsKeyword => this.asKeyword;
         public TypeSyntax? ReturnType => this.returnType;
+        public CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> ConstraintClauses => new CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax>(this.constraintClauses);
+        public XsGreenToken? CallingConvention => this.callingConvention;
+        public ArrowExpressionClauseSyntax? ExpressionBody => this.expressionBody;
         public XsGreenToken Eos => this.eos;
         public StatementBlockSyntax Body => this.body;
         public EndClauseSyntax? End => this.end;
@@ -1848,22 +1897,28 @@ namespace XSharp.Syntax.InternalSyntax
                 3 => this.modifiers,
                 4 => this.keyword,
                 5 => this.identifier,
-                6 => this.parameterList,
-                7 => this.asKeyword,
-                8 => this.returnType,
-                9 => this.eos,
-                10 => this.body,
-                11 => this.end,
+                6 => this.typeParameterList,
+                7 => this.parameterList,
+                8 => this.asKeyword,
+                9 => this.returnType,
+                10 => this.constraintClauses,
+                11 => this.callingConvention,
+                12 => this.expressionBody,
+                13 => this.eos,
+                14 => this.body,
+                15 => this.end,
                 _ => null,
             };
 
+        protected override int GetSlotCount() => 16;
+
         internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.XppInlineMethodSyntax(this, parent, position);
 
-        public XppInlineMethodSyntax Update(CoreSyntax.SyntaxList<AttributeListSyntax> attributeLists, XsGreenToken inlineKeyword, CoreSyntax.SyntaxList<XsGreenToken> accessors, CoreSyntax.SyntaxList<XsGreenToken> modifiers, XsGreenToken keyword, XsGreenToken identifier, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
+        public XppInlineMethodSyntax Update(CoreSyntax.SyntaxList<AttributeListSyntax> attributeLists, XsGreenToken inlineKeyword, CoreSyntax.SyntaxList<XsGreenToken> accessors, CoreSyntax.SyntaxList<XsGreenToken> modifiers, XsGreenToken keyword, XsGreenToken identifier, TypeParameterListSyntax? typeParameterList, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, XsGreenToken? callingConvention, ArrowExpressionClauseSyntax? expressionBody, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
         {
-            if (attributeLists != this.AttributeLists || inlineKeyword != this.InlineKeyword || accessors != this.Accessors || modifiers != this.Modifiers || keyword != this.Keyword || identifier != this.Identifier || parameterList != this.ParameterList || asKeyword != this.AsKeyword || returnType != this.ReturnType || eos != this.Eos || body != this.Body || end != this.End)
+            if (attributeLists != this.AttributeLists || inlineKeyword != this.InlineKeyword || accessors != this.Accessors || modifiers != this.Modifiers || keyword != this.Keyword || identifier != this.Identifier || typeParameterList != this.TypeParameterList || parameterList != this.ParameterList || asKeyword != this.AsKeyword || returnType != this.ReturnType || constraintClauses != this.ConstraintClauses || callingConvention != this.CallingConvention || expressionBody != this.ExpressionBody || eos != this.Eos || body != this.Body || end != this.End)
             {
-                var newNode = XsSyntaxFactory.XppInlineMethod(attributeLists, inlineKeyword, accessors, modifiers, keyword, identifier, parameterList, asKeyword, returnType, eos, body, end);
+                var newNode = XsSyntaxFactory.XppInlineMethod(attributeLists, inlineKeyword, accessors, modifiers, keyword, identifier, typeParameterList, parameterList, asKeyword, returnType, constraintClauses, callingConvention, expressionBody, eos, body, end);
                 var diags = GetDiagnostics();
                 if (diags?.Length > 0)
                     newNode = newNode.WithDiagnosticsGreen(diags);
@@ -1877,10 +1932,10 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
-            => new XppInlineMethodSyntax(this.Kind, this.attributeLists, this.inlineKeyword, this.accessors, this.modifiers, this.keyword, this.identifier, this.parameterList, this.asKeyword, this.returnType, this.eos, this.body, this.end, diagnostics, GetAnnotations());
+            => new XppInlineMethodSyntax(this.Kind, this.attributeLists, this.inlineKeyword, this.accessors, this.modifiers, this.keyword, this.identifier, this.typeParameterList, this.parameterList, this.asKeyword, this.returnType, this.constraintClauses, this.callingConvention, this.expressionBody, this.eos, this.body, this.end, diagnostics, GetAnnotations());
 
         internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
-            => new XppInlineMethodSyntax(this.Kind, this.attributeLists, this.inlineKeyword, this.accessors, this.modifiers, this.keyword, this.identifier, this.parameterList, this.asKeyword, this.returnType, this.eos, this.body, this.end, GetDiagnostics(), annotations);
+            => new XppInlineMethodSyntax(this.Kind, this.attributeLists, this.inlineKeyword, this.accessors, this.modifiers, this.keyword, this.identifier, this.typeParameterList, this.parameterList, this.asKeyword, this.returnType, this.constraintClauses, this.callingConvention, this.expressionBody, this.eos, this.body, this.end, GetDiagnostics(), annotations);
     }
 
     /// <summary>
@@ -18755,7 +18810,7 @@ namespace XSharp.Syntax.InternalSyntax
             return new XppPropertyDeclarationSyntax(XsSyntaxKind.XppPropertyDeclaration, attributeLists.Node, accessors.Node, modifiers.Node, keyword, identifier, varKeyword, varName, asKeyword, type, eos);
         }
 
-        public static XppInlineMethodSyntax XppInlineMethod(CoreSyntax.SyntaxList<AttributeListSyntax> attributeLists, XsGreenToken inlineKeyword, CoreSyntax.SyntaxList<XsGreenToken> accessors, CoreSyntax.SyntaxList<XsGreenToken> modifiers, XsGreenToken keyword, XsGreenToken identifier, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
+        public static XppInlineMethodSyntax XppInlineMethod(CoreSyntax.SyntaxList<AttributeListSyntax> attributeLists, XsGreenToken inlineKeyword, CoreSyntax.SyntaxList<XsGreenToken> accessors, CoreSyntax.SyntaxList<XsGreenToken> modifiers, XsGreenToken keyword, XsGreenToken identifier, TypeParameterListSyntax? typeParameterList, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, XsGreenToken? callingConvention, ArrowExpressionClauseSyntax? expressionBody, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
         {
 #if DEBUG
             if (inlineKeyword == null) throw new ArgumentNullException(nameof(inlineKeyword));
@@ -18765,7 +18820,7 @@ namespace XSharp.Syntax.InternalSyntax
             if (body == null) throw new ArgumentNullException(nameof(body));
 #endif
 
-            return new XppInlineMethodSyntax(XsSyntaxKind.XppInlineMethod, attributeLists.Node, inlineKeyword, accessors.Node, modifiers.Node, keyword, identifier, parameterList, asKeyword, returnType, eos, body, end);
+            return new XppInlineMethodSyntax(XsSyntaxKind.XppInlineMethod, attributeLists.Node, inlineKeyword, accessors.Node, modifiers.Node, keyword, identifier, typeParameterList, parameterList, asKeyword, returnType, constraintClauses.Node, callingConvention, expressionBody, eos, body, end);
         }
 
         public static XppMethodSyntax XppMethod(CoreSyntax.SyntaxList<AttributeListSyntax> attributeLists, CoreSyntax.SyntaxList<XsGreenToken> accessors, CoreSyntax.SyntaxList<XsGreenToken> modifiers, XsGreenToken keyword, XsGreenToken? className, XsGreenToken? classColon, XsGreenToken identifier, TypeParameterListSyntax? typeParameterList, ParameterListSyntax? parameterList, XsGreenToken? asKeyword, TypeSyntax? returnType, CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, XsGreenToken? callingConvention, ArrowExpressionClauseSyntax? expressionBody, XsGreenToken eos, StatementBlockSyntax body, EndClauseSyntax? end)
@@ -22238,7 +22293,8 @@ namespace XSharp.Syntax
 
     /// <summary>
     /// An inline method of an XBase++ class (XSharp.g4 xppinlineMethod): [attributes] INLINE {ACCESS|ASSIGN} [modifiers] METHOD
-    /// name [(parameters)] [AS type] eos body [END METHOD]. The body ends at ENDCLASS, a visibility section line, the next XBase++
+    /// name [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] eos body [END METHOD]; the part
+    /// behind METHOD is the full XSharp.g4 signature, as in XppMethodSyntax. The body ends at ENDCLASS, a visibility section line, the next XBase++
     /// member line (VAR, [modifiers] METHOD, ACCESS|ASSIGN ... METHOD, INLINE) or any other member boundary. A [STATIC] VAR line
     /// whose first name is followed by ':=' or '=' is a local declaration statement of the body (XSharp.g4 localdecl, impliedvar),
     /// not a member line; XsParser starts an entity at every VAR in an XPP class (a possible quirk, no corpus case).
@@ -22252,8 +22308,11 @@ namespace XSharp.Syntax
     internal sealed partial class XppInlineMethodSyntax : MemberDeclarationSyntax
     {
         private SyntaxNode? attributeLists;
+        private TypeParameterListSyntax? typeParameterList;
         private ParameterListSyntax? parameterList;
         private TypeSyntax? returnType;
+        private SyntaxNode? constraintClauses;
+        private ArrowExpressionClauseSyntax? expressionBody;
         private StatementBlockSyntax? body;
         private EndClauseSyntax? end;
 
@@ -22288,33 +22347,51 @@ namespace XSharp.Syntax
 
         public SyntaxToken Identifier => new SyntaxToken(this, ((InternalSyntax.XppInlineMethodSyntax)this.Green).identifier, GetChildPosition(5), GetChildIndex(5));
 
-        public ParameterListSyntax? ParameterList => GetRed(ref this.parameterList, 6);
+        public TypeParameterListSyntax? TypeParameterList => GetRed(ref this.typeParameterList, 6);
+
+        public ParameterListSyntax? ParameterList => GetRed(ref this.parameterList, 7);
 
         public SyntaxToken AsKeyword
         {
             get
             {
                 var slot = ((InternalSyntax.XppInlineMethodSyntax)this.Green).asKeyword;
-                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(7), GetChildIndex(7)) : default;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(8), GetChildIndex(8)) : default;
             }
         }
 
-        public TypeSyntax? ReturnType => GetRed(ref this.returnType, 8);
+        public TypeSyntax? ReturnType => GetRed(ref this.returnType, 9);
 
-        public SyntaxToken Eos => new SyntaxToken(this, ((InternalSyntax.XppInlineMethodSyntax)this.Green).eos, GetChildPosition(9), GetChildIndex(9));
+        public SyntaxList<TypeParameterConstraintClauseSyntax> ConstraintClauses => new SyntaxList<TypeParameterConstraintClauseSyntax>(GetRed(ref this.constraintClauses, 10));
 
-        public StatementBlockSyntax Body => GetRed(ref this.body, 10)!;
+        public SyntaxToken CallingConvention
+        {
+            get
+            {
+                var slot = ((InternalSyntax.XppInlineMethodSyntax)this.Green).callingConvention;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(11), GetChildIndex(11)) : default;
+            }
+        }
 
-        public EndClauseSyntax? End => GetRed(ref this.end, 11);
+        public ArrowExpressionClauseSyntax? ExpressionBody => GetRed(ref this.expressionBody, 12);
+
+        public SyntaxToken Eos => new SyntaxToken(this, ((InternalSyntax.XppInlineMethodSyntax)this.Green).eos, GetChildPosition(13), GetChildIndex(13));
+
+        public StatementBlockSyntax Body => GetRed(ref this.body, 14)!;
+
+        public EndClauseSyntax? End => GetRed(ref this.end, 15);
 
         internal override SyntaxNode? GetNodeSlot(int index)
             => index switch
             {
                 0 => GetRedAtZero(ref this.attributeLists)!,
-                6 => GetRed(ref this.parameterList, 6),
-                8 => GetRed(ref this.returnType, 8),
-                10 => GetRed(ref this.body, 10)!,
-                11 => GetRed(ref this.end, 11),
+                6 => GetRed(ref this.typeParameterList, 6),
+                7 => GetRed(ref this.parameterList, 7),
+                9 => GetRed(ref this.returnType, 9),
+                10 => GetRed(ref this.constraintClauses, 10)!,
+                12 => GetRed(ref this.expressionBody, 12),
+                14 => GetRed(ref this.body, 14)!,
+                15 => GetRed(ref this.end, 15),
                 _ => null,
             };
 
@@ -22322,10 +22399,13 @@ namespace XSharp.Syntax
             => index switch
             {
                 0 => this.attributeLists,
-                6 => this.parameterList,
-                8 => this.returnType,
-                10 => this.body,
-                11 => this.end,
+                6 => this.typeParameterList,
+                7 => this.parameterList,
+                9 => this.returnType,
+                10 => this.constraintClauses,
+                12 => this.expressionBody,
+                14 => this.body,
+                15 => this.end,
                 _ => null,
             };
     }

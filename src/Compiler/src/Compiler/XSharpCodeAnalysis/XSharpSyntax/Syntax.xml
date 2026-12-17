@@ -259,7 +259,8 @@
     <TypeComment>
       <summary>
         An inline method of an XBase++ class (XSharp.g4 xppinlineMethod): [attributes] INLINE {ACCESS|ASSIGN} [modifiers] METHOD
-        name [(parameters)] [AS type] eos body [END METHOD]. The body ends at ENDCLASS, a visibility section line, the next XBase++
+        name [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] eos body [END METHOD]; the part
+        behind METHOD is the full XSharp.g4 signature, as in XppMethodSyntax. The body ends at ENDCLASS, a visibility section line, the next XBase++
         member line (VAR, [modifiers] METHOD, ACCESS|ASSIGN ... METHOD, INLINE) or any other member boundary. A [STATIC] VAR line
         whose first name is followed by ':=' or '=' is a local declaration statement of the body (XSharp.g4 localdecl, impliedvar),
         not a member line; XsParser starts an entity at every VAR in an XPP class (a possible quirk, no corpus case).
@@ -272,9 +273,13 @@
     <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
     <Field Name="Keyword" Type="SyntaxToken"/>
     <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
     <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
     <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
     <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
     <Field Name="Eos" Type="SyntaxToken"/>
     <Field Name="Body" Type="StatementBlockSyntax"/>
     <Field Name="End" Type="EndClauseSyntax" Optional="true"/>

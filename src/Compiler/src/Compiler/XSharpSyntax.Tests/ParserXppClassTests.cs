@@ -252,6 +252,33 @@ namespace XSharp.Syntax.Tests
             Assert.Null(access.End);
         }
 
+        /// <summary>The inline method takes the full XSharp.g4 signature, as the file-level method (type parameters, constraints,
+        /// calling convention, '=&gt;' body).</summary>
+        [Fact]
+        public void XppInlineMethod_FullSignature()
+        {
+            var src = "CLASS Foo\r\nEXPORTED:\r\n    INLINE METHOD Map<T>(a AS T) AS T WHERE T IS NEW() STRICT\r\n        RETURN a\r\n"
+                + "    INLINE METHOD Zero() CLIPPER\r\n        RETURN 0\r\n"
+                + "    INLINE METHOD Twice(a AS INT) AS INT => a * 2\r\n    VAR x\r\nENDCLASS\r\n";
+            var cls = SingleXppClass(ParseClean(src));
+            Assert.Equal(new[] { XsSyntaxKind.XppVisibilitySection, XsSyntaxKind.XppInlineMethod, XsSyntaxKind.XppInlineMethod,
+                XsSyntaxKind.XppInlineMethod, XsSyntaxKind.XppClassVars }, cls.Members.Select(m => m.Kind()));
+            var map = Assert.IsType<XppInlineMethodSyntax>(cls.Members[1]);
+            Assert.Single(map.TypeParameterList!.Parameters);
+            Assert.Single(map.ConstraintClauses);
+            Assert.Equal(XsSyntaxKind.STRICT, map.CallingConvention.Kind());
+            Assert.Null(map.ExpressionBody);
+            Assert.IsType<ReturnStatementSyntax>(map.Body.Statements.Single());
+            var zero = Assert.IsType<XppInlineMethodSyntax>(cls.Members[2]);
+            Assert.Null(zero.ReturnType);
+            Assert.Equal(XsSyntaxKind.CLIPPER, zero.CallingConvention.Kind());
+            Assert.IsType<ReturnStatementSyntax>(zero.Body.Statements.Single());
+            var twice = Assert.IsType<XppInlineMethodSyntax>(cls.Members[3]);
+            Assert.Equal("Twice", twice.Identifier.Text);
+            Assert.NotNull(twice.ExpressionBody);
+            Assert.Empty(twice.Body.Statements);
+        }
+
         /// <summary>Every XBase++ member line and the visibility section end an inline body (they are no statements there).</summary>
         [Theory]
         [InlineData("    VAR y\r\n", "XppClassVars")]

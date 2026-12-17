@@ -757,7 +757,8 @@ namespace XSharp.Syntax.Bridge
                             m.Modifiers = TokenSet<XP.XppmemberModifiersContext>(m, im.Modifiers);
                         }
                         Match(m, im.Keyword);
-                        m.Sig = Signature(m, im.Identifier, null, im.ParameterList, im.AsKeyword, im.ReturnType, default, default, null);
+                        m.Sig = Signature(m, im.Identifier, im.TypeParameterList, im.ParameterList, im.AsKeyword, im.ReturnType, im.ConstraintClauses, im.CallingConvention,
+                            im.ExpressionBody);
                         m.end = Eos(m, im.Eos);
                         m.StmtBlk = StatementBlock(m, im.Body);
                         if (im.End != null)

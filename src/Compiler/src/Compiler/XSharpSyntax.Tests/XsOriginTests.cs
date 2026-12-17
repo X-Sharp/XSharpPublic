@@ -636,6 +636,58 @@ namespace XSharp.Syntax.Tests
             Assert.Same(impl.Library, library);
         }
 
+        [Fact]
+        public void FoxClassAndMethods_Parts()
+        {
+            var tree = Bridge("DEFINE CLASS Demo.Shape<T> AS Custom WHERE T IS CLASS\r\n" +
+                "Count := 1\r\n" +
+                "PROTECTED FUNCTION Area(n AS INT) AS INT HELPSTRING \"area\" THIS_ACCESS (Count)\r\nRETURN n\r\nENDFUNC\r\n" +
+                "PROCEDURE Run\r\nEND PROCEDURE\r\n" +
+                "FUNCTION Many(a, b) CLIPPER\r\nRETURN 1\r\n" +
+                "ENDDEFINE\r\n" +
+                "DEFINE CLASS Plain OLEPUBLIC\r\nENDDEFINE\r\n", "FoxPro");
+            var classes = All<XP.FoxclassContext>(tree).ToList();
+            Assert.Equal(2, classes.Count);
+            foreach (var c in classes)
+            {
+                Assert.NotNull(c.XsOrigin);
+                var (attributes, modifiers, ns, id, typeParameters, baseType, constraints, members, olePublic) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxclassParts(c);
+                Assert.Same(c.Attributes, attributes);
+                Assert.Same(c.Modifiers, modifiers);
+                Assert.Same(c.Namespace, ns);
+                Assert.Same(c.Id, id);
+                Assert.Same(c.TypeParameters, typeParameters);
+                Assert.Same(c.BaseType, baseType);
+                Assert.Equal(c._ConstraintsClauses, constraints);
+                Assert.Equal(c._Members, members);
+                Assert.Same(c.OLEPUBLIC()?.Symbol, olePublic);
+            }
+            Assert.NotNull(classes[0].Namespace);
+            Assert.NotNull(classes[1].OLEPUBLIC());
+            Assert.Single(classes[0]._ConstraintsClauses);
+            Assert.Equal(4, classes[0]._Members.Count);
+            Assert.Null(classes[1].BaseType);
+            var methods = All<XP.FoxmethodContext>(tree).ToList();
+            Assert.Equal(3, methods.Count);
+            foreach (var m in methods)
+            {
+                Assert.NotNull(m.XsOrigin);
+                Assert.Same(m, ((XP.FoxclsmethodContext)m.Parent).XsOrigin!.Own<XP.FoxmethodContext>(XsRole.Node));
+                Assert.Same(m.Sig, m.XsOrigin!.Own<XP.SignatureContext>(XsRole.Signature));
+                var (keyword, helpString, thisAccess, t1, t2) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmethodClauses(m);
+                Assert.Same(m.T.Token, keyword);
+                Assert.Same(m.HelpString, helpString);
+                Assert.Same(m.ThisAccess, thisAccess);
+                Assert.Same(m.T1, t1);
+                Assert.Same(m.T2?.Token, t2);
+            }
+            Assert.NotNull(methods[0].HelpString);
+            Assert.NotNull(methods[0].ThisAccess);
+            Assert.NotNull(methods[0].T1);
+            Assert.NotNull(methods[1].T2);
+            Assert.NotNull(methods[2].Sig.CallingConvention!.XsOrigin);
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

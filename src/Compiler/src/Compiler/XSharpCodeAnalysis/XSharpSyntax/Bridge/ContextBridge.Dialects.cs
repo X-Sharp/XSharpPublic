@@ -304,19 +304,14 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("foxclass", "no ENDDEFINE");
             }
-            var ctx = Enter<XP.FoxclassContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FoxclassContext>(parent), c, at), c, at);
             ctx.Attributes = Attributes(ctx, c.AttributeLists);
             ctx.D = Match(ctx, c.DefineKeyword);
-            if (c.Modifiers.Count > 0)
-            {
-                ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, c.Modifiers);
-            }
+            ctx.Modifiers = TypeModifiers(ctx, c, c.Modifiers, at);
             Match(ctx, c.ClassKeyword);
-            if (c.NamePrefix != null)
-            {
-                ctx.Namespace = NameDot(ctx, c.NamePrefix, c.NamePrefixDot);
-            }
-            ctx.Id = Identifier(ctx, c.Identifier);
+            ctx.Namespace = TypeNamePrefix(ctx, c.NamePrefix, c.NamePrefixDot);
+            ctx.Id = ChildIdentifier(ctx, c.Identifier);
             if (c.TypeParameterList != null)
             {
                 ctx.TypeParameters = TypeParameters(ctx, c.TypeParameterList);
@@ -324,7 +319,7 @@ namespace XSharp.Syntax.Bridge
             if (Present(c.AsKeyword))
             {
                 Match(ctx, c.AsKeyword);
-                ctx.BaseType = Datatype(ctx, c.BaseType!);
+                ctx.BaseType = ChildDatatype(ctx, c.BaseType!);
             }
             if (Present(c.OfKeyword))
             {
@@ -332,10 +327,15 @@ namespace XSharp.Syntax.Bridge
             }
             ConstraintClauses(ctx, c.ConstraintClauses, ctx._ConstraintsClauses, x => ctx._typeparameterconstraintsclause = x);
             MatchOpt(ctx, c.OlePublicKeyword);
-            ctx.e = Eos(ctx, c.Eos);
+            ctx.e = ChildEos(ctx, c.Eos);
             foreach (var member in c.Members)
             {
-                Unit(ctx, member, () => FoxClassMember(ctx, member), m =>
+                // the foxclassmember is registered by its declaration (role Member): a class lowered from the new tree reads its members from there
+                Unit(ctx, member, () =>
+                {
+                    int memberAt = _pos;
+                    return Child(FoxClassMember(ctx, member), member, memberAt, XsRole.Member);
+                }, m =>
                 {
                     ctx._foxclassmember = m;
                     ctx._Members.Add(m);
@@ -409,7 +409,9 @@ namespace XSharp.Syntax.Bridge
                     }
                 case FoxMethodSyntax fm:
                     {
-                        var ctx = Enter<XP.FoxclsmethodContext>(parent);
+                        // the foxmethod is registered under the node (role Node) of the foxclsmethod
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.FoxclsmethodContext>(parent), fm, at);
                         ctx.Member = FoxMethod(ctx, fm);
                         return Exit(ctx);
                     }
@@ -531,30 +533,36 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.FoxmethodContext FoxMethod(ParserRuleContext parent, FoxMethodSyntax m)
         {
-            var ctx = Enter<XP.FoxmethodContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FoxmethodContext>(parent), m, at), m, at);
             ctx.Attributes = Attributes(ctx, m.AttributeLists);
             if (m.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.MemberModifiersContext>(ctx, m.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.MemberModifiersContext>(ctx, m.Modifiers), m, at), m, at, XsRole.Modifiers);
             }
             var ft = Enter<XP.FuncproctypeContext>(ctx);
             ft.Token = Match(ft, m.Keyword);
             ctx.T = Exit(ft);
-            ctx.Sig = Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody);
+            ctx.Sig = Child(Origin(Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody),
+                m, at), m, at, XsRole.Signature);
+            if (ctx.Sig.CallingConvention != null)
+            {
+                Origin(ctx.Sig.CallingConvention, m, at);
+            }
             if (Present(m.HelpStringKeyword))
             {
                 ctx.HelpString = Match(ctx, m.HelpStringKeyword);
-                ctx.HelpText = Expr(ctx, m.HelpText!);
+                ctx.HelpText = ChildExpr(ctx, m.HelpText!);
             }
             if (Present(m.ThisAccessKeyword))
             {
                 ctx.ThisAccess = Match(ctx, m.ThisAccessKeyword);
                 Match(ctx, m.ThisAccessOpen);
-                ctx.MemberId = Identifier(ctx, m.ThisAccessId);
+                ctx.MemberId = ChildIdentifier(ctx, m.ThisAccessId);
                 Match(ctx, m.ThisAccessClose);
             }
-            ctx.end = Eos(ctx, m.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, m.Body);
+            ctx.end = ChildEos(ctx, m.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, m.Body);
             if (Present(m.EndKeyword))
             {
                 if (Present(m.EndKind))

@@ -480,6 +480,8 @@ namespace XSharp.Syntax.Bridge
                 lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody, lf.Body),
             global::XSharp.Syntax.MethodDeclarationSyntax m => new XsSignature(m.Identifier, m.TypeParameterList, m.ParameterList,
                 m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody, m.Body),
+            global::XSharp.Syntax.FoxMethodSyntax fm => new XsSignature(fm.Identifier, fm.TypeParameterList, fm.ParameterList,
+                fm.AsKeyword, fm.ReturnType, fm.ConstraintClauses, fm.CallingConvention, fm.ExpressionBody, fm.Body),
             global::XSharp.Syntax.ConstructorDeclarationSyntax c => new XsSignature(default, null, c.ParameterList,
                 default, null, default, c.CallingConvention, c.ExpressionBody, c.Body),
             global::XSharp.Syntax.DelegateDeclarationSyntax d => new XsSignature(d.Identifier, d.TypeParameterList, d.ParameterList,

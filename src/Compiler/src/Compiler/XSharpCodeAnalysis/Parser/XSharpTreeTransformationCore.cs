@@ -6324,6 +6324,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return parts.WithSignature(context.Sig);
             }
 
+            internal static MemberParts Of(XP.FoxmethodContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.T.Token,
+                    Attributes = context.Attributes,
+                    Modifiers = context.Modifiers,
+                    ModifierTokens = context.Modifiers?._Tokens,
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                };
+                return parts.WithSignature(context.Sig);
+            }
+
             internal static MemberParts Of(XP.ConstructorContext context) => new MemberParts
             {
                 Keyword = context.c1,

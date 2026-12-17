@@ -1538,6 +1538,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.FoxFieldSyntax ff => ff.Modifiers,
                 XS.FoxAddObjectSyntax fa => fa.Modifiers,
                 XS.FoxDllDeclarationSyntax fd => fd.Modifiers,
+                XS.FoxClassDeclarationSyntax fc => fc.Modifiers,
+                XS.FoxMethodSyntax fm => fm.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);
@@ -1549,7 +1551,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>The signature parts of a declaration node (<see cref="XsSignature"/>) as the contexts the bridge built for them.</summary>
-        private static MemberParts WithSignature(MemberParts parts, XsOrigin o)
+        protected static MemberParts WithSignature(MemberParts parts, XsOrigin o)
         {
             var s = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>());
             parts.Id = o.Context<XP.IdentifierContext>(s.Identifier);

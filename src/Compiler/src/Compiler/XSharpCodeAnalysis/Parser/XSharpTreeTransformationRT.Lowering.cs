@@ -682,6 +682,76 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return (o.Context<XP.DatatypeContext>(i.Type), o.Token(i.ExcludeKeyword), o.ContextOpt<XP.ExpressionContext>(i.Library));
         }
 
+        /// <summary>The parts of a FoxPro DEFINE CLASS; the namespace, the type parameters and the base type are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassModifiersContext Modifiers, XP.NameDotContext Namespace, XP.IdentifierContext Id,
+            XP.TypeparametersContext TypeParameters, XP.DatatypeContext BaseType, IList<XP.TypeparameterconstraintsclauseContext> Constraints,
+            IList<XP.FoxclassmemberContext> Members, IToken OlePublic) FoxclassParts(XP.FoxclassContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Namespace, context.Id, context.TypeParameters, context.BaseType,
+                    context._ConstraintsClauses, context._Members, context.OLEPUBLIC()?.Symbol);
+            }
+            var c = o.Red<XS.FoxClassDeclarationSyntax>();
+            var constraints = new List<XP.TypeparameterconstraintsclauseContext>();
+            foreach (var cc in c.ConstraintClauses)
+            {
+                constraints.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(cc));
+            }
+            var members = new List<XP.FoxclassmemberContext>();
+            foreach (var m in c.Members)
+            {
+                members.Add(o.Context<XP.FoxclassmemberContext>(m, XsRole.Member));
+            }
+            return (o.Attributes<XP.AttributesContext>(c.AttributeLists),
+                c.Modifiers.Count > 0 ? o.Own<XP.ClassModifiersContext>(XsRole.Modifiers) : null,
+                o.ContextOpt<XP.NameDotContext>(c.NamePrefix),
+                o.Context<XP.IdentifierContext>(c.Identifier),
+                o.ContextOpt<XP.TypeparametersContext>(c.TypeParameterList),
+                o.Token(c.AsKeyword) != null ? o.Context<XP.DatatypeContext>(c.BaseType) : null,
+                constraints,
+                members,
+                o.Token(c.OlePublicKeyword));
+        }
+
+        /// <summary>The parts of a FoxPro method (<see cref="MemberParts"/>), from the node or the context.</summary>
+        protected static MemberParts FoxmethodParts(XP.FoxmethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return MemberParts.Of(context);
+            }
+            var m = o.Red<XS.FoxMethodSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(m.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
+                End = o.Context<XP.EosContext>(m.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+            };
+            if (m.Modifiers.Count > 0)
+            {
+                parts.Modifiers = o.Own<XP.MemberModifiersContext>(XsRole.Modifiers);
+                parts.ModifierTokens = ModifierTokens(o);
+            }
+            return WithSignature(parts, o);
+        }
+
+        /// <summary>The keyword, HELPSTRING, THISACCESS and the end tokens (ENDFUNC/ENDPROC or the kind after END) of a FoxPro method; null without them.</summary>
+        internal static (IToken Keyword, IToken HelpString, IToken ThisAccess, IToken T1, IToken T2) FoxmethodClauses(XP.FoxmethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T.Token, context.HelpString, context.ThisAccess, context.T1, context.T2?.Token);
+            }
+            var m = o.Red<XS.FoxMethodSyntax>();
+            var kind = o.Token(m.EndKind);
+            return (o.Token(m.Keyword), o.Token(m.HelpStringKeyword), o.Token(m.ThisAccessKeyword), kind == null ? o.Token(m.EndKeyword) : null, kind);
+        }
+
         #endregion
 
         #region Memory variables and fields

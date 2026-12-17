@@ -725,13 +725,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxclass([NotNull] XSharpParser.FoxclassContext context)
         {
-            if (context.BaseType == null)
+            var parts = XSharpTreeTransformationRT.FoxclassParts(context);
+            if (parts.BaseType == null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FoxAsClauseMandatory));
             }
-            if (context.OLEPUBLIC() != null)
+            if (parts.OlePublic != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.OLEPUBLIC(), ErrorCode.WRN_FoxUnsupportedClause, "OLEPUBLIC"));
+                _parseErrors.Add(new ParseErrorData(parts.OlePublic, ErrorCode.WRN_FoxUnsupportedClause, "OLEPUBLIC"));
             }
         }
 
@@ -971,15 +972,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoxmethod([NotNull] XSharpParser.FoxmethodContext context)
         {
-            if (context.HelpString != null)
+            var (keyword, helpString, thisAccess, t1, t2) = XSharpTreeTransformationRT.FoxmethodClauses(context);
+            if (helpString != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.HelpString, ErrorCode.WRN_FoxUnsupportedClause, "HELPSTRING"));
+                _parseErrors.Add(new ParseErrorData(helpString, ErrorCode.WRN_FoxUnsupportedClause, "HELPSTRING"));
             }
-            if (context.ThisAccess != null)
+            if (thisAccess != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.ThisAccess, ErrorCode.WRN_FoxUnsupportedClause, "THISACCESS"));
+                _parseErrors.Add(new ParseErrorData(thisAccess, ErrorCode.WRN_FoxUnsupportedClause, "THISACCESS"));
             }
-            ValidateFuncProcEnd(context.T.Token, context.T1, context.T2?.Token);
+            ValidateFuncProcEnd(keyword, t1, t2);
         }
         public override void ExitMethod([NotNull] XSharpParser.MethodContext context)
         {

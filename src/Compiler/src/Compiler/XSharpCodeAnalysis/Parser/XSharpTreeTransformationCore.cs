@@ -8806,36 +8806,42 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
             }
 #endif
+            var (left, right) = context.XsOrigin != null
+                ? CondAccessParts<XP.ExpressionContext>(context.XsOrigin)
+                : (context.Left, context.Right);
             context.Put(_syntaxFactory.ConditionalAccessExpression(
-                context.Left.Get<ExpressionSyntax>(),
+                left.Get<ExpressionSyntax>(),
                 SyntaxFactory.MakeToken(SyntaxKind.QuestionToken),
-                context.Right.Get<ExpressionSyntax>()
+                right.Get<ExpressionSyntax>()
             ));
         }
 
         public override void ExitIif([NotNull] XP.IifContext context)
         {
+            var (condContext, trueContext, falseContext) = context.XsOrigin != null
+                ? IifParts(context.XsOrigin)
+                : (context.Cond, context.TrueExpr, context.FalseExpr);
             ExpressionSyntax left;
             ExpressionSyntax right;
-            if (context.TrueExpr == null)
+            if (trueContext == null)
             {
                 // Harbour does not warn when NIL is missing
                 left = GenerateMissingExpression(_options.Dialect != XSharpDialect.Harbour);
             }
             else
             {
-                left = context.TrueExpr.Get<ExpressionSyntax>();
+                left = trueContext.Get<ExpressionSyntax>();
             }
-            if (context.FalseExpr == null)
+            if (falseContext == null)
             {
                 // Harbour does not warn when NIL is missing
                 right = GenerateMissingExpression(_options.Dialect != XSharpDialect.Harbour);
             }
             else
             {
-                right = context.FalseExpr.Get<ExpressionSyntax>();
+                right = falseContext.Get<ExpressionSyntax>();
             }
-            context.Put(MakeConditional(context.Cond.Get<ExpressionSyntax>(), left, right));
+            context.Put(MakeConditional(condContext.Get<ExpressionSyntax>(), left, right));
         }
 
         #endregion
@@ -8843,40 +8849,53 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Bound Expressions
         public override void ExitBoundAccessMember([NotNull] XP.BoundAccessMemberContext context)
         {
+            var (exprContext, name) = context.XsOrigin != null
+                ? BoundAccessMemberParts(context.XsOrigin)
+                : (context.Expr, context.Name);
             context.Put(MakeSimpleMemberAccess(
-                context.Expr.Get<ExpressionSyntax>(),
-                context.Name.Get<SimpleNameSyntax>()));
+                exprContext.Get<ExpressionSyntax>(),
+                name.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitBoundArrayAccess([NotNull] XP.BoundArrayAccessContext context)
         {
-            var args = context.ArgList?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList();
+            var (exprContext, argListContext) = context.XsOrigin != null
+                ? BoundArrayAccessParts(context.XsOrigin)
+                : (context.Expr, context.ArgList);
+            var args = argListContext?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList();
             context.Put(_syntaxFactory.ElementAccessExpression(
-                context.Expr.Get<ExpressionSyntax>(), args));
+                exprContext.Get<ExpressionSyntax>(), args));
         }
 
         public override void ExitBoundMethodCall([NotNull] XP.BoundMethodCallContext context)
         {
-            var args = GetArguments(context.ArgList);
+            var (exprContext, argListContext) = context.XsOrigin != null
+                ? BoundMethodCallParts(context.XsOrigin)
+                : (context.Expr, context.ArgList);
+            var args = GetArguments(argListContext);
             context.HasRefArguments = HasRefArguments(args, context);
             context.Put(_syntaxFactory.InvocationExpression(
-                context.Expr.Get<ExpressionSyntax>(), args));
+                exprContext.Get<ExpressionSyntax>(), args));
         }
 
         public override void ExitBoundCondAccessExpr([NotNull] XP.BoundCondAccessExprContext context)
         {
+            var (left, right) = context.XsOrigin != null
+                ? CondAccessParts<XP.BoundExpressionContext>(context.XsOrigin)
+                : (context.Left, context.Right);
             context.Put(_syntaxFactory.ConditionalAccessExpression(
-                context.Left.Get<ExpressionSyntax>(),
+                left.Get<ExpressionSyntax>(),
                 SyntaxFactory.MakeToken(SyntaxKind.QuestionToken),
-                context.Right.Get<ExpressionSyntax>()
+                right.Get<ExpressionSyntax>()
             ));
         }
 
         public override void ExitBindMemberAccess([NotNull] XP.BindMemberAccessContext context)
         {
+            var name = context.XsOrigin != null ? BindMemberName(context.XsOrigin) : context.Name;
             context.Put(_syntaxFactory.MemberBindingExpression(
                 SyntaxFactory.DotToken,
-                context.Name.Get<SimpleNameSyntax>()));
+                name.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitBindArrayAccess([NotNull] XP.BindArrayAccessContext context)
@@ -9643,7 +9662,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitIifExpression([NotNull] XP.IifExpressionContext context)
         {
-            context.Put(context.Expr.Get<ExpressionSyntax>());
+            var iif = context.XsOrigin != null ? IifOf(context.XsOrigin) : context.Expr;
+            context.Put(iif.Get<ExpressionSyntax>());
         }
 
         private bool HandleTupleAssignmentExpression([NotNull] XP.ParenExpressionContext context, IList<XP.ExpressionContext> exprs)

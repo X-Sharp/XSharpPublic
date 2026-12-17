@@ -163,10 +163,10 @@ namespace XSharp.Syntax.Bridge
                     }
                 case ConditionalAccessExpressionSyntax ca:
                     {
-                        var ctx = Enter<XP.CondAccessExprContext>(parent);
-                        ctx.Left = Expr(ctx, ca.Expression);
+                        var ctx = Origin(Enter<XP.CondAccessExprContext>(parent), ca, _pos);
+                        ctx.Left = ChildExpr(ctx, ca.Expression);
                         ctx.Op = Match(ctx, ca.QuestionToken);
-                        ctx.Right = Bound(ctx, ca.WhenNotNull);
+                        ctx.Right = ChildBound(ctx, ca.WhenNotNull);
                         return Exit(ctx);
                     }
                 case CastExpressionSyntax c:
@@ -831,20 +831,23 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("iif", "argument count " + args.Count);
             }
+            // the iifExpression and its iif are both built from the invocation node
+            int at = _pos;
             var (outer, inner) = Primary<XP.IifExpressionContext>(parent);
-            var iif = Enter<XP.IifContext>(inner);
+            var iif = Child(Origin(Enter<XP.IifContext>(inner), inv, at), inv, at, XsRole.Value);
+            Origin(inner, iif.XsOrigin!);
             Match(iif, callee.Identifier);
             Match(iif, inv.OpenParenToken);
-            iif.Cond = Expr(iif, args[0]!.Expression!);
+            iif.Cond = ChildExpr(iif, args[0]!.Expression!);
             Match(iif, args.GetSeparator(0));
             if (args[1]!.Expression != null)
             {
-                iif.TrueExpr = Expr(iif, args[1]!.Expression!);
+                iif.TrueExpr = ChildExpr(iif, args[1]!.Expression!);
             }
             Match(iif, args.GetSeparator(1));
             if (args[2]!.Expression != null)
             {
-                iif.FalseExpr = Expr(iif, args[2]!.Expression!);
+                iif.FalseExpr = ChildExpr(iif, args[2]!.Expression!);
             }
             Match(iif, inv.CloseParenToken);
             inner.Expr = Exit(iif);
@@ -963,9 +966,10 @@ namespace XSharp.Syntax.Bridge
             {
                 case MemberBindingExpressionSyntax mb:
                     {
-                        var ctx = Enter<XP.BindMemberAccessContext>(parent);
+                        var ctx = Origin(Enter<XP.BindMemberAccessContext>(parent), mb, _pos);
                         ctx.Op = Match(ctx, mb.OperatorToken);
-                        ctx.Name = SimpleName(ctx, mb.Name);
+                        int nameAt = _pos;
+                        ctx.Name = Child(SimpleName(ctx, mb.Name), mb.Name, nameAt);
                         return Exit(ctx);
                     }
                 case ElementBindingExpressionSyntax eb:
@@ -978,41 +982,55 @@ namespace XSharp.Syntax.Bridge
                     }
                 case MemberAccessExpressionSyntax m:
                     {
-                        var ctx = Enter<XP.BoundAccessMemberContext>(parent);
-                        ctx.Expr = Bound(ctx, m.Expression);
+                        var ctx = Origin(Enter<XP.BoundAccessMemberContext>(parent), m, _pos);
+                        ctx.Expr = ChildBound(ctx, m.Expression);
                         ctx.Op = Match(ctx, m.OperatorToken);
-                        ctx.Name = SimpleName(ctx, m.Name);
+                        int nameAt = _pos;
+                        ctx.Name = Child(SimpleName(ctx, m.Name), m.Name, nameAt);
                         return Exit(ctx);
                     }
                 case InvocationExpressionSyntax inv:
                     {
-                        var ctx = Enter<XP.BoundMethodCallContext>(parent);
-                        ctx.Expr = Bound(ctx, inv.Expression);
+                        int callAt = _pos;
+                        var ctx = Origin(Enter<XP.BoundMethodCallContext>(parent), inv, callAt);
+                        ctx.Expr = ChildBound(ctx, inv.Expression);
                         Match(ctx, inv.OpenParenToken);
-                        ctx.ArgList = ArgumentList(ctx, inv.Arguments);
+                        ctx.ArgList = Child(ArgumentList(ctx, inv.Arguments), inv, callAt, XsRole.CallArguments);
                         Match(ctx, inv.CloseParenToken);
                         return Exit(ctx);
                     }
                 case ElementAccessExpressionSyntax ea:
                     {
-                        var ctx = Enter<XP.BoundArrayAccessContext>(parent);
-                        ctx.Expr = Bound(ctx, ea.Expression);
+                        var ctx = Origin(Enter<XP.BoundArrayAccessContext>(parent), ea, _pos);
+                        ctx.Expr = ChildBound(ctx, ea.Expression);
                         Match(ctx, ea.OpenBracketToken);
+                        int argsAt = _pos;
                         ctx.ArgList = BracketedArgumentList(ctx, ea.Arguments);
+                        if (ea.Arguments.Count > 0)
+                        {
+                            Child(ctx.ArgList, ea.Arguments[0]!, argsAt, XsRole.Arguments);
+                        }
                         Match(ctx, ea.CloseBracketToken);
                         return Exit(ctx);
                     }
                 case ConditionalAccessExpressionSyntax ca:
                     {
-                        var ctx = Enter<XP.BoundCondAccessExprContext>(parent);
-                        ctx.Left = Bound(ctx, ca.Expression);
+                        var ctx = Origin(Enter<XP.BoundCondAccessExprContext>(parent), ca, _pos);
+                        ctx.Left = ChildBound(ctx, ca.Expression);
                         ctx.Op = Match(ctx, ca.QuestionToken);
-                        ctx.Right = Bound(ctx, ca.WhenNotNull);
+                        ctx.Right = ChildBound(ctx, ca.WhenNotNull);
                         return Exit(ctx);
                     }
                 default:
                     throw Gap(expr, "bound expression");
             }
+        }
+
+        /// <summary>A bound expression child of a lowered family.</summary>
+        private XP.BoundExpressionContext ChildBound(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            int at = _pos;
+            return Child(Bound(parent, expr), expr, at);
         }
 
         // ---------------------------------------------------------------- alias and macro

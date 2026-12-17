@@ -2388,8 +2388,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #region Member access, element access, arguments and calls
 
+        /// <summary>
+        /// <c>_AND(...)</c>, <c>_OR(...)</c>, <c>_XOR(...)</c>, <c>_NOT(...)</c>: the operator, the arguments and the first comma
+        /// (null with one argument), from the node (an invocation) or the context.
+        /// </summary>
+        internal static (IToken Op, IList<XP.ExpressionContext> Exprs, IToken FirstComma) IntrinsicParts(XP.IntrinsicExpressionContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Op, context._Exprs, context._Exprs.Count > 1 ? context.COMMA()[0].Symbol : null);
+            }
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.ArgumentSyntax> args = inv.Arguments;
+            var exprs = new List<XP.ExpressionContext>(args.Count);
+            foreach (var a in args)
+            {
+                exprs.Add(o.Context<XP.ExpressionContext>(a.Expression!));
+            }
+            return (o.Token(((XS.NameExpressionSyntax)inv.Expression).Identifier), exprs, args.Count > 1 ? o.Token(args.GetSeparator(0)) : null);
+        }
+
+        /// <summary>
+        /// Is the left side of a member access SELF written with a dot (<c>SELF.Name</c>)? Inside a codeblock such an access
+        /// reads SELF through a variable of the member. The operator and the expression are those of the context or the node.
+        /// </summary>
+        internal static bool HasThisReference(IToken op, XP.ExpressionContext expr)
+            => op.Type == XSharpLexer.DOT && expr != null && expr.Start == expr.Stop && expr.Start.Type == XSharpLexer.SELF;
+
         /// <summary>The expression (null for an implicit access: <c>:Name</c>, <c>::Name</c>), the operator and the name of a member access node.</summary>
-        private static (XP.ExpressionContext Expr, IToken Op, XP.SimpleNameContext Name) AccessMemberParts(XsOrigin o)
+        internal static (XP.ExpressionContext Expr, IToken Op, XP.SimpleNameContext Name) AccessMemberParts(XsOrigin o)
         {
             if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.MemberAccessExpressionSyntax m)
             {

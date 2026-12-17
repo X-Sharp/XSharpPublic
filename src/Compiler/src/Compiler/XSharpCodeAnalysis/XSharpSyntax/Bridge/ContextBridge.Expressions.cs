@@ -674,7 +674,9 @@ namespace XSharp.Syntax.Bridge
                     case XSharpLexer.BIT_XOR:
                     case XSharpLexer.BIT_NOT:
                         {
+                            int at = _pos;
                             var (outer, inner) = Primary<XP.IntrinsicExpressionContext>(parent);
+                            Origin(inner, inv, at);
                             inner.Op = Match(inner, callee.Identifier);
                             Match(inner, inv.OpenParenToken);
                             for (int i = 0; i < args.Count; i++)
@@ -687,7 +689,7 @@ namespace XSharp.Syntax.Bridge
                                 {
                                     throw Gap("intrinsic", "argument form");
                                 }
-                                var e = Expr(inner, args[i]!.Expression!);
+                                var e = ChildExpr(inner, args[i]!.Expression!);
                                 inner._expression = e;
                                 inner._Exprs.Add(e);
                             }

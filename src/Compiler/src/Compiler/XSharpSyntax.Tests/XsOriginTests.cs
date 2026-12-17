@@ -446,6 +446,40 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(3, decls[3]._XVars.Count);
         }
 
+        [Fact]
+        public void IntrinsicExpressions_Parts()
+        {
+            var tree = Bridge("FUNCTION F(a AS INT, b AS INT) AS VOID\r\n? _AND(a, b), _OR(a, b, 3), _XOR(a, _NOT(b)), _NOT(a)\r\n", "Core");
+            var all = All<XP.IntrinsicExpressionContext>(tree).ToList();
+            Assert.Equal(5, all.Count);
+            foreach (var c in all)
+            {
+                Assert.NotNull(c.XsOrigin);
+                var (op, exprs, comma) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.IntrinsicParts(c);
+                Assert.Same(c.Op, op);
+                Assert.Equal(c._Exprs, exprs);
+                Assert.Same(c._Exprs.Count > 1 ? c.COMMA()[0].Symbol : null, comma);
+            }
+            Assert.Equal(3, all[1]._Exprs.Count);
+        }
+
+        [Fact]
+        public void AccessMember_ThisReference()
+        {
+            // SELF.n, SELF:n, o.n and an expression that starts with SELF: only the first is a this reference
+            var tree = Bridge("CLASS C\r\nEXPORT n AS INT\r\nEXPORT o AS C\r\nMETHOD M() AS VOID\r\n? SELF.n, SELF:n, o.n, SELF:o.n\r\nEND CLASS\r\n", "Core", "allowdot+");
+            var all = All<XP.AccessMemberContext>(tree).ToList();
+            Assert.Equal(5, all.Count);
+            foreach (var c in all)
+            {
+                var (expr, op, name) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.AccessMemberParts(c.XsOrigin!);
+                Assert.Same(c.Expr, expr);
+                Assert.Same(c.Op, op);
+                Assert.Equal(c.HasThisReference, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.HasThisReference(op, expr));
+            }
+            Assert.Equal(new[] { true, false, false, false, false }, all.Select(c => c.HasThisReference));
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

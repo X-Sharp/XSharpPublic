@@ -1988,15 +1988,12 @@ namespace XSharp.Syntax.InternalSyntax
             var accessors = ParseXppAccessors();
             var modifiers = ParseXppMemberModifiers();
             var keyword = EatToken(XsSyntaxKind.METHOD);
-            var identifier = EatEntityName();
-            var parameters = CurrentKind == XsSyntaxKind.LPAREN ? ParseParameterList() : null;
-            var asKeyword = TryEatToken(XsSyntaxKind.AS);
-            var returnType = asKeyword != null ? ParseType() : null;
+            var s = ParseSignature(EatEntityName());    // Sig=signature, as in xppmethod
             var eos = EatEos();
             var body = ParseEntityBody(xppInline: true);
             var end = ParseOptionalEntityEnd(XsSyntaxKind.None, XsSyntaxKind.None, XsSyntaxKind.METHOD);
-            return XsSyntaxFactory.XppInlineMethod(attributeLists, inlineKeyword, accessors, modifiers, keyword, identifier, parameters, asKeyword, returnType,
-                eos, body, end);
+            return XsSyntaxFactory.XppInlineMethod(attributeLists, inlineKeyword, accessors, modifiers, keyword, s.Identifier, s.TypeParameters, s.Parameters,
+                s.AsKeyword, s.ReturnType, s.Constraints, s.Convention, s.ExpressionBody, eos, body, end);
         }
 
         /// <summary>

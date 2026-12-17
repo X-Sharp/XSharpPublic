@@ -25,6 +25,9 @@
 
 
 #xcommand STORE <value> TO ARRAY <VAR> => __FoxFillArray( <VAR>, <value> )
+// STORE <value> TO (<cName>): a name expression, evaluated at run time like in VFP
+// ("THIS."+cProp, "loObj.cProp", a variable name)
+#xcommand STORE <value> TO ( <name> ) => __FoxStoreTo( <name>, <value> )
 
 // FoxPro specific TEXT rules
 // These rules store the settings in the runtime state and __TextEnd is responsible

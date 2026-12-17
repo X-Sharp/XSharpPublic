@@ -38,6 +38,26 @@ begin namespace XSharp.VFP.Tests
             Assert.False(oTester:CheckNoDefault())
         end method
 
+        // STORE uValue TO (cName) is compiled to __FoxStoreTo(cName, uValue): the name is evaluated at run time,
+        // with access to the caller's THIS and LOCALs, like in VFP
+        [Fact, Trait("Category", "OOP")];
+        method StoreToNameExpression as void
+            local oTester := StoreToTester{} as StoreToTester
+            Assert.Equal(3, (int) oTester:StoreToThis("nVal", 3))
+            local lnLocal := 1 as usual
+            __FoxStoreTo("lnLocal", 5)
+            Assert.Equal(5, (int) lnLocal)
+            __FoxStoreTo("m.lnLocal", 6)
+            Assert.Equal(6, (int) lnLocal)
+            local loObj := oTester as usual
+            Assert.NotNull(loObj)          // used by name only, in __FoxStoreTo
+            __FoxStoreTo("loObj.nVal", 7)
+            Assert.Equal(7, (int) oTester:nVal)
+            __FoxStoreTo("loObj.oChild.nVal", 8)
+            Assert.Equal(8, (int) oTester:oChild:nVal)
+            Assert.ThrowsAny<Exception>( { => __FoxStoreTo("loObj.nNoSuch", 9) })
+        end method
+
         // oObj.Name(n) on a property added at run time (ADDPROPERTY), as in VFP:
         // a Collection gives Item(n), an array gives its element
         [Fact, Trait("Category", "OOP")];
@@ -58,6 +78,20 @@ begin namespace XSharp.VFP.Tests
             Assert.ThrowsAny<Exception>( { => oTester:TypedNoSuch() })
             Assert.ThrowsAny<Exception>( { => oLate.NoSuch(1) })
         end method
+    end class
+
+    class StoreToTester inherit Custom
+        public nVal := 0 as usual
+        public oChild as usual
+        constructor()
+            super()
+            oChild := CreateObject("Custom")
+            oChild:AddProperty("nVal", 0)
+            return
+
+        method StoreToThis(cName as string, uValue as usual) as usual
+            __FoxStoreTo("THIS." + cName, uValue)
+            return self:nVal
     end class
 
     class DynPropTester inherit Custom

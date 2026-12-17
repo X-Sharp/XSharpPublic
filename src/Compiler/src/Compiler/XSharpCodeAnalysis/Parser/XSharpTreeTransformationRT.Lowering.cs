@@ -546,6 +546,144 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #endregion
 
+        #region FoxPro DECLARE DLL and class members
+
+        /// <summary>The parts of a FoxPro DECLARE DLL; the type, the extension and the alias are null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.FuncprocModifiersContext Modifiers, XP.DatatypeContext Type, XP.IdentifierContext Id,
+            XP.IdentifierContext Dll, XP.IdentifierStringContext Extension, XP.IdentifierContext Alias, IList<XP.FoxdllparamContext> Params) FoxdllParts(XP.FoxdllContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Type, context.Id, context.Dll, context.Extension, context.Alias, context._Params);
+            }
+            var d = o.Red<XS.FoxDllDeclarationSyntax>();
+            var ps = new List<XP.FoxdllparamContext>();
+            foreach (var p in d.Parameters)
+            {
+                ps.Add(o.Context<XP.FoxdllparamContext>(p));
+            }
+            return (o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                d.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                o.ContextOpt<XP.DatatypeContext>(d.ReturnType),
+                o.Context<XP.IdentifierContext>(d.Identifier),
+                o.Context<XP.IdentifierContext>(d.DllName),
+                o.Token(d.ExtensionDot) != null ? o.Context<XP.IdentifierStringContext>(d.Extension) : null,
+                o.Token(d.AsKeyword) != null ? o.Context<XP.IdentifierContext>(d.Alias) : null,
+                ps);
+        }
+
+        /// <summary>The attributes, the type, the @ of a parameter by reference and the name (null without one) of a DECLARE DLL parameter.</summary>
+        internal static (XP.AttributesContext Attributes, XP.DatatypeContext Type, IToken Address, XP.IdentifierContext Name) FoxdllparamParts(XP.FoxdllparamContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Type, context.Address, context.Name);
+            }
+            var p = o.Red<XS.FoxDllParameterSyntax>();
+            return (o.Attributes<XP.AttributesContext>(p.AttributeLists),
+                o.Context<XP.DatatypeContext>(p.Type),
+                o.Token(p.AddressToken),
+                o.Token(p.Identifier) != null ? o.Context<XP.IdentifierContext>(p.Identifier) : null);
+        }
+
+        /// <summary>The member of a FoxPro class member context (foxclsvars, foxclsfield, foxaddobject): from the node (role Node) or the context.</summary>
+        protected static T FoxMemberPart<T>(XSharpParserRuleContext context, T member) where T : XSharpParserRuleContext
+            => context.XsOrigin != null ? context.XsOrigin.Own<T>(XsRole.Node) : member;
+
+        /// <summary>The parts of a FoxPro property or field list (<c>[FIELD] a, b AS INT</c>); the type is null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, IToken Fld, IList<XP.IdentifierContext> Vars,
+            XP.DatatypeContext DataType, XP.EosContext End) FoxclassvarsParts(XP.FoxclassvarsContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Fld, context._Vars, context.DataType, context.end);
+            }
+            var v = o.Red<XS.FoxClassVarsSyntax>();
+            var vars = new List<XP.IdentifierContext>();
+            foreach (var id in v.Identifiers)
+            {
+                vars.Add(o.Context<XP.IdentifierContext>(id.Identifier));
+            }
+            return (o.Attributes<XP.AttributesContext>(v.AttributeLists),
+                v.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Token(v.FieldKeyword),
+                vars,
+                o.ContextOpt<XP.DatatypeContext>(v.Type),
+                o.Context<XP.EosContext>(v.Eos));
+        }
+
+        /// <summary>The parts of a FoxPro property or field with a value (<c>[FIELD] a = 1 AS INT</c>); the type is null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, IToken Fld, XP.FoxfieldinitializerContext Initializer,
+            XP.DatatypeContext DataType, XP.EosContext End) FoxfieldParts(XP.FoxfieldContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Fld, context.Initializer, context.DataType, context.end);
+            }
+            var f = o.Red<XS.FoxFieldSyntax>();
+            return (o.Attributes<XP.AttributesContext>(f.AttributeLists),
+                f.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Token(f.FieldKeyword),
+                o.Context<XP.FoxfieldinitializerContext>(f.Initializer),
+                o.ContextOpt<XP.DatatypeContext>(f.Type),
+                o.Context<XP.EosContext>(f.Eos));
+        }
+
+        /// <summary>The name and the value of a FoxPro field initializer (<c>Name = value</c>).</summary>
+        internal static (XP.NameContext Name, XP.ExpressionContext Expr) FoxfieldinitializerParts(XP.FoxfieldinitializerContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Name, context.Expr);
+            }
+            var f = o.Red<XS.FoxFieldInitializerSyntax>();
+            return (o.Context<XP.NameContext>(f.Name, XsRole.Name), o.Context<XP.ExpressionContext>(f.Value));
+        }
+
+        /// <summary>The parts of ADD OBJECT; NOINIT and WITH are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, XP.IdentifierContext Id, XP.DatatypeContext Type,
+            IToken NoInit, IToken W, IList<XP.FoxfieldinitializerContext> FieldsInits, XP.EosContext End) FoxaddobjectclauseParts(XP.FoxaddobjectclauseContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Id, context.Type, context.NoInit, context.W, context._FieldsInits, context.end);
+            }
+            var a = o.Red<XS.FoxAddObjectSyntax>();
+            var inits = new List<XP.FoxfieldinitializerContext>();
+            foreach (var i in a.Initializers)
+            {
+                inits.Add(o.Context<XP.FoxfieldinitializerContext>(i));
+            }
+            return (o.Attributes<XP.AttributesContext>(a.AttributeLists),
+                a.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Context<XP.IdentifierContext>(a.Identifier),
+                o.Context<XP.DatatypeContext>(a.Type),
+                o.Token(a.NoInitKeyword),
+                o.Token(a.WithKeyword),
+                inits,
+                o.Context<XP.EosContext>(a.Eos));
+        }
+
+        /// <summary>The type, EXCLUDE (null without it) and the library expression (null without IN) of a FoxPro IMPLEMENTS clause.</summary>
+        internal static (XP.DatatypeContext Type, IToken Excl, XP.ExpressionContext Library) FoximplementsclauseParts(XP.FoximplementsclauseContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Type, context.Excl, context.Library);
+            }
+            var i = o.Red<XS.FoxImplementsSyntax>();
+            return (o.Context<XP.DatatypeContext>(i.Type), o.Token(i.ExcludeKeyword), o.ContextOpt<XP.ExpressionContext>(i.Library));
+        }
+
+        #endregion
+
         #region Memory variables and fields
 
         /// <summary>The parts of a memory variable; T is the keyword of the declaration it belongs to.</summary>

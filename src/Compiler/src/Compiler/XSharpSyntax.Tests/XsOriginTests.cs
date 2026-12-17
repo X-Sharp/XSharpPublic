@@ -555,6 +555,87 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(2, All<XP.FoxtextoutStmtContext>(tree).Count(s => s.XsOrigin != null));
         }
 
+        [Fact]
+        public void FoxDllAndClassMembers_Parts()
+        {
+            var tree = Bridge("DECLARE INTEGER MessageBox IN user32.dll AS MsgBox INTEGER hWnd, STRING @ cText, LONG\r\n" +
+                "DECLARE Beep IN kernel32\r\n" +
+                "DEFINE CLASS C AS Custom\r\nCount := 3 AS INT\r\nFIELD Total := 10\r\nHIDDEN Secret AS STRING\r\nPROTECTED FIELD Kept AS LOGIC\r\n" +
+                "ADD OBJECT Inner AS Custom\r\nADD OBJECT PROTECTED Second AS Custom NOINIT WITH Name := \"x\", Tag := 1\r\n" +
+                "IMPLEMENTS IFoo EXCLUDE IN \"lib.dll\"\r\nENDDEFINE\r\n", "FoxPro");
+            var dlls = All<XP.FoxdllContext>(tree).ToList();
+            Assert.Equal(2, dlls.Count);
+            foreach (var d in dlls)
+            {
+                Assert.NotNull(d.XsOrigin);
+                var (attributes, modifiers, type, id, dll, extension, alias, ps) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdllParts(d);
+                Assert.Same(d.Attributes, attributes);
+                Assert.Same(d.Modifiers, modifiers);
+                Assert.Same(d.Type, type);
+                Assert.Same(d.Id, id);
+                Assert.Same(d.Dll, dll);
+                Assert.Same(d.Extension, extension);
+                Assert.Same(d.Alias, alias);
+                Assert.Equal(d._Params, ps);
+                foreach (var p in ps)
+                {
+                    var (pa, pt, address, name) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdllparamParts(p);
+                    Assert.Same(p.Attributes, pa);
+                    Assert.Same(p.Type, pt);
+                    Assert.Same(p.Address, address);
+                    Assert.Same(p.Name, name);
+                }
+            }
+            Assert.NotNull(dlls[0].Extension);
+            foreach (var v in All<XP.FoxclassvarsContext>(tree))
+            {
+                Assert.Same(v, ((XP.FoxclsvarsContext)v.Parent).XsOrigin!.Own<XP.FoxclassvarsContext>(XsRole.Node));
+                var (attributes, modifiers, fld, vars, dataType, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxclassvarsParts(v);
+                Assert.Same(v.Attributes, attributes);
+                Assert.Same(v.Modifiers, modifiers);
+                Assert.Same(v.Fld, fld);
+                Assert.Equal(v._Vars, vars);
+                Assert.Same(v.DataType, dataType);
+                Assert.Same(v.end, end);
+            }
+            var fields = All<XP.FoxfieldContext>(tree).ToList();
+            Assert.Equal(2, fields.Count);
+            foreach (var f in fields)
+            {
+                var (attributes, modifiers, fld, init, dataType, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxfieldParts(f);
+                Assert.Same(f.Modifiers, modifiers);
+                Assert.Same(f.Fld, fld);
+                Assert.Same(f.Initializer, init);
+                Assert.Same(f.DataType, dataType);
+                Assert.Same(f.end, end);
+            }
+            foreach (var i in All<XP.FoxfieldinitializerContext>(tree))
+            {
+                var (name, expr) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxfieldinitializerParts(i);
+                Assert.Same(i.Name, name);
+                Assert.Same(i.Expr, expr);
+            }
+            var objects = All<XP.FoxaddobjectclauseContext>(tree).ToList();
+            Assert.Equal(2, objects.Count);
+            foreach (var a in objects)
+            {
+                var (attributes, modifiers, id, type, noInit, w, inits, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxaddobjectclauseParts(a);
+                Assert.Same(a.Modifiers, modifiers);
+                Assert.Same(a.Id, id);
+                Assert.Same(a.Type, type);
+                Assert.Same(a.NoInit, noInit);
+                Assert.Same(a.W, w);
+                Assert.Equal(a._FieldsInits, inits);
+                Assert.Same(a.end, end);
+            }
+            Assert.Equal(2, objects[1]._FieldsInits.Count);
+            var impl = All<XP.FoximplementsclauseContext>(tree).Single();
+            var (itype, excl, library) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoximplementsclauseParts(impl);
+            Assert.Same(impl.Type, itype);
+            Assert.Same(impl.Excl, excl);
+            Assert.Same(impl.Library, library);
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

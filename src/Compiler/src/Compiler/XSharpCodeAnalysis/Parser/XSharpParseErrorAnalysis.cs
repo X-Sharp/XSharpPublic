@@ -1065,12 +1065,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.XPP)
             {
-                var tokens = context._Tokens.Where((t) => t.Type == XSharpParser.ACCESS);
+                var accessors = XSharpTreeTransformationRT.XppAccessorTokens(context);
+                var tokens = accessors.Where((t) => t.Type == XSharpParser.ACCESS);
                 if (tokens.Count() > 1)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_XPPAccessorCount, tokens.First().Text));
                 }
-                tokens = context._Tokens.Where((t) => t.Type == XSharpParser.ASSIGN);
+                tokens = accessors.Where((t) => t.Type == XSharpParser.ASSIGN);
                 if (tokens.Count() > 1)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_XPPAccessorCount, tokens.First().Text));
@@ -1082,21 +1083,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.XPP)
             {
-                if (context._BaseTypes.Count == 1 && context.From.Type != XSharpParser.SHARING)
+                var parts = XSharpTreeTransformationRT.XppclassParts(context);
+                if (parts.BaseTypes.Count == 1 && parts.From.Type != XSharpParser.SHARING)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_XPPSuperIVarsAlwaysShared));
                 }
-                if (context._BaseTypes.Count > 1)
+                if (parts.BaseTypes.Count > 1)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_XPPMultipleInheritance));
                 }
-                if (context.TypeParameters != null)
+                if (parts.TypeParameters != null)
                 {
-                    NotInDialect(context.TypeParameters, "Type parameters for Classes in XPP Syntax");
+                    NotInDialect(parts.TypeParameters, "Type parameters for Classes in XPP Syntax");
                 }
-                if (context._ConstraintsClauses?.Count > 0)
+                if (parts.Constraints?.Count > 0)
                 {
-                    NotInDialect(context._ConstraintsClauses.First(), "Type parameter constraints for Classes in XPP Syntax");
+                    NotInDialect(parts.Constraints.First(), "Type parameter constraints for Classes in XPP Syntax");
                 }
             }
             else
@@ -1126,9 +1128,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.XPP)
             {
-                if (context.Is?.ChildCount > 0)
+                var isIn = XSharpTreeTransformationRT.XppdeclareMethodParts(context).Is;
+                if (isIn?.ChildCount > 0)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Is, ErrorCode.WRN_XPPVarIsInNotSupported));
+                    _parseErrors.Add(new ParseErrorData(isIn, ErrorCode.WRN_XPPVarIsInNotSupported));
                 }
             }
         }
@@ -1136,13 +1139,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.XPP)
             {
-                if (context.Is?.ChildCount > 0)
+                var parts = XSharpTreeTransformationRT.XppclassvarsParts(context);
+                if (parts.Is?.ChildCount > 0)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Is, ErrorCode.WRN_XPPVarIsInNotSupported));
+                    _parseErrors.Add(new ParseErrorData(parts.Is, ErrorCode.WRN_XPPVarIsInNotSupported));
                 }
-                if (context.Shared != null)
+                if (parts.Shared != null)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Shared, ErrorCode.WRN_XPPSharedIsDefault));
+                    _parseErrors.Add(new ParseErrorData(parts.Shared, ErrorCode.WRN_XPPSharedIsDefault));
                 }
             }
         }
@@ -1150,7 +1154,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.XPP)
             {
-                foreach (var m in context._Tokens)
+                foreach (var m in XSharpTreeTransformationRT.XppModifierTokens(context, context._Tokens))
                 {
                     if (m.Type == XSharpParser.FREEZE)
                     {

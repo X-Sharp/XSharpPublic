@@ -240,6 +240,12 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>The <c>identifier</c> of an identifier token, inside the rule that is keyed by the same token.</summary>
         Identifier,
+
+        /// <summary>
+        /// The <c>xppisin</c> (<c>IS name IN name</c>) of an XBase++ VAR or METHOD declaration: a slot of the declaration without a
+        /// node of its own, and possibly empty.
+        /// </summary>
+        IsIn,
     }
 
     /// <summary>

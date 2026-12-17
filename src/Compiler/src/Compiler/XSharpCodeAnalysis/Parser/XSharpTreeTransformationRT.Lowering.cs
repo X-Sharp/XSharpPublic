@@ -754,6 +754,157 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #endregion
 
+        #region XBase++ classes
+
+        /// <summary>The tokens of a modifier list context (<c>xppclassModifiers</c>, <c>xppmemberModifiers</c>): from the node or the context.</summary>
+        internal static IList<IToken> XppModifierTokens(XSharpParserRuleContext modifiers, IList<IToken> tokens)
+            => modifiers?.XsOrigin != null ? ModifierTokens(modifiers.XsOrigin) : tokens;
+
+        /// <summary>The ACCESS and ASSIGN tokens of an <c>xppaccessors</c> context: from the node or the context.</summary>
+        internal static IList<IToken> XppAccessorTokens(XP.XppaccessorsContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return context._Tokens;
+            }
+            var accessors = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() switch
+            {
+                XS.XppPropertyDeclarationSyntax p => p.Accessors,
+                var n => throw new System.InvalidOperationException("no accessors in " + n.GetType().Name),
+            };
+            var tokens = new List<IToken>(accessors.Count);
+            foreach (var a in accessors)
+            {
+                tokens.Add(o.Token(a));
+            }
+            return tokens;
+        }
+
+        /// <summary>The parts of an XBase++ CLASS; the modifier tokens, FROM and the type parameters are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, XP.XppclassModifiersContext Modifiers, IList<IToken> ModifierTokens, IToken Keyword,
+            XP.IdentifierContext Id, XP.TypeparametersContext TypeParameters, IToken From, IList<XP.DatatypeContext> BaseTypes,
+            IList<XP.DatatypeContext> Implements, IList<XP.TypeparameterconstraintsclauseContext> Constraints, XP.EosContext End) XppclassParts(XP.XppclassContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Modifiers?._Tokens, context.C, context.Id, context.TypeParameters, context.From,
+                    context._BaseTypes, context._Implements, context._ConstraintsClauses, context.e);
+            }
+            var c = o.Red<XS.XppClassDeclarationSyntax>();
+            var baseTypes = new List<XP.DatatypeContext>();
+            foreach (var t in c.BaseTypes)
+            {
+                baseTypes.Add(o.Context<XP.DatatypeContext>(t));
+            }
+            var implements = new List<XP.DatatypeContext>();
+            foreach (var t in c.Interfaces)
+            {
+                implements.Add(o.Context<XP.DatatypeContext>(t));
+            }
+            var constraints = new List<XP.TypeparameterconstraintsclauseContext>();
+            foreach (var cc in c.ConstraintClauses)
+            {
+                constraints.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(cc));
+            }
+            return (o.Attributes<XP.AttributesContext>(c.AttributeLists),
+                c.Modifiers.Count > 0 ? o.Own<XP.XppclassModifiersContext>(XsRole.Modifiers) : null,
+                c.Modifiers.Count > 0 ? ModifierTokens(o) : null,
+                o.Token(c.Keyword),
+                o.Context<XP.IdentifierContext>(c.Identifier),
+                o.ContextOpt<XP.TypeparametersContext>(c.TypeParameterList),
+                o.Token(c.FromKeyword),
+                baseTypes,
+                implements,
+                constraints,
+                o.Context<XP.EosContext>(c.Eos));
+        }
+
+        /// <summary>The visibility token of an XBase++ visibility section (<c>EXPORTED:</c>).</summary>
+        internal static IToken XppmethodvisToken(XP.XppmethodvisContext context)
+            => context.XsOrigin is { } o ? o.Token(o.Red<XS.XppVisibilitySectionSyntax>().Visibility) : context.Vis.Token;
+
+        /// <summary>
+        /// The parts of an XBase++ VAR declaration; the type, SHARED, READONLY, ASSIGNMENT with its visibility and NOSAVE are null
+        /// without them, the <c>xppisin</c> is null when the declaration has none (it can be empty).
+        /// </summary>
+        internal static (IList<IToken> ModifierTokens, IList<XP.IdentifierContext> Vars, XP.XppisinContext Is, XP.DatatypeContext DataType,
+            IToken Shared, IToken ReadOnly, IToken Assignment, IToken AssignmentVisibility, IToken Nosave) XppclassvarsParts(XP.XppclassvarsContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Modifiers?._Tokens, context._Vars, context.Is, context.DataType, context.Shared, context.ReadOnly,
+                    context.Assignment?.Start, context.Assignment?.xppvisibility().Token, context.Nosave);
+            }
+            var v = o.Red<XS.XppClassVarsSyntax>();
+            var vars = new List<XP.IdentifierContext>();
+            foreach (var id in v.Identifiers)
+            {
+                vars.Add(o.Context<XP.IdentifierContext>(id.Identifier));
+            }
+            bool hasAs = o.Token(v.AsKeyword) != null;
+            bool hasIs = o.Token(v.IsKeyword) != null || o.Token(v.InKeyword) != null || (vars.Count == 1 && !hasAs);
+            return (v.Modifiers.Count > 0 ? ModifierTokens(o) : null,
+                vars,
+                hasIs ? o.Own<XP.XppisinContext>(XsRole.IsIn) : null,
+                hasAs ? o.Context<XP.DatatypeContext>(v.Type) : null,
+                o.Token(v.SharedKeyword),
+                o.Token(v.ReadOnlyKeyword),
+                o.Token(v.AssignmentKeyword),
+                o.Token(v.AssignmentVisibility),
+                o.Token(v.NoSaveKeyword));
+        }
+
+        /// <summary>The attributes, the modifier tokens (null without them), the method names and the <c>xppisin</c> (null without one) of an XBase++ METHOD declaration.</summary>
+        internal static (XP.AttributesContext Attributes, IList<IToken> ModifierTokens, IList<XP.IdentifierContext> Methods, XP.XppisinContext Is) XppdeclareMethodParts(XP.XppdeclareMethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers?._Tokens, context._Methods, context.Is);
+            }
+            var d = o.Red<XS.XppMethodDeclarationSyntax>();
+            var methods = new List<XP.IdentifierContext>();
+            foreach (var n in d.Names)
+            {
+                methods.Add(o.Context<XP.IdentifierContext>(n.Identifier));
+            }
+            bool hasIs = o.Token(d.IsKeyword) != null || o.Token(d.InKeyword) != null || methods.Count == 1;
+            return (o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                d.Modifiers.Count > 0 ? ModifierTokens(o) : null,
+                methods,
+                hasIs ? o.Own<XP.XppisinContext>(XsRole.IsIn) : null);
+        }
+
+        /// <summary>The parts of an XBase++ property declaration (ACCESS/ASSIGN METHOD); the modifier tokens, VAR name and type are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, IList<IToken> Accessors, IList<IToken> ModifierTokens, IToken M, XP.IdentifierContext Id,
+            XP.IdentifierContext VarName, XP.DatatypeContext Type, XP.EosContext End) XppdeclarepropertyParts(XP.XppdeclarepropertyContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Accessors._Tokens, context.Modifiers?._Tokens, context.M, context.Id, context.VarName, context.Type, context.end);
+            }
+            var p = o.Red<XS.XppPropertyDeclarationSyntax>();
+            var accessors = new List<IToken>(p.Accessors.Count);
+            foreach (var a in p.Accessors)
+            {
+                accessors.Add(o.Token(a));
+            }
+            return (o.Attributes<XP.AttributesContext>(p.AttributeLists),
+                accessors,
+                p.Modifiers.Count > 0 ? ModifierTokens(o) : null,
+                o.Token(p.Keyword),
+                o.Context<XP.IdentifierContext>(p.Identifier),
+                o.Token(p.VarKeyword) != null ? o.Context<XP.IdentifierContext>(p.VarName) : null,
+                o.Token(p.AsKeyword) != null ? o.Context<XP.DatatypeContext>(p.Type) : null,
+                o.Context<XP.EosContext>(p.Eos));
+        }
+
+        #endregion
+
         #region Memory variables and fields
 
         /// <summary>The parts of a memory variable; T is the keyword of the declaration it belongs to.</summary>

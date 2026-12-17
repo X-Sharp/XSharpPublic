@@ -1540,6 +1540,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.FoxDllDeclarationSyntax fd => fd.Modifiers,
                 XS.FoxClassDeclarationSyntax fc => fc.Modifiers,
                 XS.FoxMethodSyntax fm => fm.Modifiers,
+                XS.XppClassDeclarationSyntax xc => xc.Modifiers,
+                XS.XppClassVarsSyntax xv => xv.Modifiers,
+                XS.XppMethodDeclarationSyntax xd => xd.Modifiers,
+                XS.XppPropertyDeclarationSyntax xp => xp.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);

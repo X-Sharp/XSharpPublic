@@ -688,6 +688,92 @@ namespace XSharp.Syntax.Tests
             Assert.NotNull(methods[2].Sig.CallingConvention!.XsOrigin);
         }
 
+        [Fact]
+        public void XppClassAndDeclarations_Parts()
+        {
+            var tree = Bridge("FINAL CLASS Demo.Counter FROM Base, Second IMPLEMENTS IOne\r\n" +
+                "PROTECTED:\r\nVAR nHidden AS INT\r\nVAR a, b AS STRING\r\n" +
+                "EXPORTED:\r\nVAR nCount\r\nVAR x IS y IN Base\r\nVAR cName SHARED READONLY ASSIGNMENT HIDDEN NOSAVE\r\n" +
+                "METHOD Init\r\nSYNC METHOD Add(n), Twice\r\nMETHOD m IS n IN Base\r\n" +
+                "ACCESS ASSIGN METHOD Total VAR nTotal AS INT\r\nACCESS METHOD Size\r\n" +
+                "ENDCLASS\r\n" +
+                "CLASS Plain\r\nENDCLASS\r\n", "XPP");
+            var classes = All<XP.XppclassContext>(tree).ToList();
+            Assert.Equal(2, classes.Count);
+            foreach (var c in classes)
+            {
+                Assert.NotNull(c.XsOrigin);
+                var (attributes, modifiers, modifierTokens, keyword, id, typeParameters, from, baseTypes, implements, constraints, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppclassParts(c);
+                Assert.Same(c.Attributes, attributes);
+                Assert.Same(c.Modifiers, modifiers);
+                Assert.Equal(c.Modifiers?._Tokens, modifierTokens);
+                Assert.Same(c.C, keyword);
+                Assert.Same(c.Id, id);
+                Assert.Same(c.TypeParameters, typeParameters);
+                Assert.Same(c.From, from);
+                Assert.Equal(c._BaseTypes, baseTypes);
+                Assert.Equal(c._Implements, implements);
+                Assert.Equal(c._ConstraintsClauses, constraints);
+                Assert.Same(c.e, end);
+                if (c.Modifiers != null)
+                {
+                    Assert.Equal(c.Modifiers._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppModifierTokens(c.Modifiers, null));
+                }
+            }
+            Assert.Equal(2, classes[0]._BaseTypes.Count);
+            Assert.NotNull(classes[0].Modifiers);
+            foreach (var v in All<XP.XppmethodvisContext>(tree))
+            {
+                Assert.Same(v.Vis.Token, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppmethodvisToken(v));
+            }
+            var vars = All<XP.XppclassvarsContext>(tree).ToList();
+            Assert.Equal(5, vars.Count);
+            foreach (var v in vars)
+            {
+                Assert.Same(v, ((XP.XppclsvarsContext)v.Parent).XsOrigin!.Own<XP.XppclassvarsContext>(XsRole.Node));
+                var (modifierTokens, names, isIn, dataType, shared, readOnly, assignment, assignmentVisibility, nosave) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppclassvarsParts(v);
+                Assert.Equal(v.Modifiers?._Tokens, modifierTokens);
+                Assert.Equal(v._Vars, names);
+                Assert.Same(v.Is, isIn);
+                Assert.Same(v.DataType, dataType);
+                Assert.Same(v.Shared, shared);
+                Assert.Same(v.ReadOnly, readOnly);
+                Assert.Same(v.Assignment?.Start, assignment);
+                Assert.Same(v.Assignment?.xppvisibility().Token, assignmentVisibility);
+                Assert.Same(v.Nosave, nosave);
+            }
+            Assert.Equal(2, vars[1]._Vars.Count);
+            Assert.True(vars[3].Is!.ChildCount > 0);
+            Assert.NotNull(vars[4].Assignment);
+            var decls = All<XP.XppdeclareMethodContext>(tree).ToList();
+            Assert.Equal(3, decls.Count);
+            foreach (var d in decls)
+            {
+                var (attributes, modifierTokens, methods, isIn) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppdeclareMethodParts(d);
+                Assert.Same(d.Attributes, attributes);
+                Assert.Equal(d.Modifiers?._Tokens, modifierTokens);
+                Assert.Equal(d._Methods, methods);
+                Assert.Same(d.Is, isIn);
+            }
+            Assert.Equal(2, decls[1]._Methods.Count);
+            var props = All<XP.XppdeclarepropertyContext>(tree).ToList();
+            Assert.Equal(2, props.Count);
+            foreach (var p in props)
+            {
+                var (attributes, accessors, modifierTokens, m, id, varName, type, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppdeclarepropertyParts(p);
+                Assert.Same(p.Attributes, attributes);
+                Assert.Equal(p.Accessors._Tokens, accessors);
+                Assert.Equal(p.Accessors._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppAccessorTokens(p.Accessors));
+                Assert.Equal(p.Modifiers?._Tokens, modifierTokens);
+                Assert.Same(p.M, m);
+                Assert.Same(p.Id, id);
+                Assert.Same(p.VarName, varName);
+                Assert.Same(p.Type, type);
+                Assert.Same(p.end, end);
+            }
+            Assert.NotNull(props[0].VarName);
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

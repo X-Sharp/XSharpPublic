@@ -288,6 +288,83 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
         }
+        // VFP: EXIT inside a TRY or CATCH block leaves the TRY structure (FINALLY still runs), not the enclosing loop.
+        // Such an EXIT becomes "goto <label>", with the label placed just after the TRY statement.
+        private HashSet<XP.TryStmtContext> _tryStmtsExited;
+        private string ExitTryLabel(XP.TryStmtContext context)
+        {
+            return "Xs$ExitTry" + UniqueNameSuffix(context);
+        }
+        private XP.TryStmtContext FindTryForExit(XP.JumpStmtContext context)
+        {
+            // Walk up to the nearest loop or TRY. Stop at a codeblock / lambda, and at a FINALLY block.
+            Antlr4.Runtime.RuleContext child = context;
+            var parent = context.Parent;
+            while (parent != null)
+            {
+                switch (parent)
+                {
+                    case XP.WhileStmtContext:
+                    case XP.ForStmtContext:
+                    case XP.ForeachStmtContext:
+                    case XP.RepeatStmtContext:
+                    case XP.SwitchStmtContext:
+                    case XP.CodeblockContext:
+                    case XP.LocalfuncprocContext:
+                        return null;
+                    case XP.TryStmtContext tryStmt:
+                        if (child == tryStmt.FinBlock)
+                            return null;
+                        return tryStmt;
+                }
+                child = parent;
+                parent = parent.Parent;
+            }
+            return null;
+        }
+        public override void ExitJumpStmt([NotNull] XP.JumpStmtContext context)
+        {
+            if (context.Key.Type == XP.EXIT)
+            {
+                var tryStmt = FindTryForExit(context);
+                if (tryStmt != null)
+                {
+                    context.SetSequencePoint(context.end);
+                    _tryStmtsExited ??= new HashSet<XP.TryStmtContext>();
+                    _tryStmtsExited.Add(tryStmt);
+                    var gotoStmt = _syntaxFactory.GotoStatement(
+                        SyntaxKind.GotoStatement,
+                        default,
+                        SyntaxFactory.MakeToken(SyntaxKind.GotoKeyword),
+                        null,
+                        GenerateSimpleName(ExitTryLabel(tryStmt)),
+                        SyntaxFactory.SemicolonToken);
+                    context.Put(gotoStmt);
+                    return;
+                }
+            }
+            base.ExitJumpStmt(context);
+        }
+        public override void ExitTryStmt([NotNull] XP.TryStmtContext context)
+        {
+            base.ExitTryStmt(context);
+            if (_tryStmtsExited != null && _tryStmtsExited.Remove(context))
+            {
+                var labelStmt = _syntaxFactory.LabeledStatement(
+                    null,
+                    SyntaxFactory.MakeIdentifier(ExitTryLabel(context)),
+                    SyntaxFactory.ColonToken,
+                    GenerateEmptyStatement());
+                labelStmt.XGenerated = true;
+                // no block around the two statements, so the scope of the statements stays the same
+                var stmts = _pool.Allocate<StatementSyntax>();
+                stmts.Add(context.Get<StatementSyntax>());
+                stmts.Add(labelStmt);
+                context.PutList<StatementSyntax>(stmts);
+                _pool.Free(stmts);
+            }
+        }
+
         public override void ExitCatchBlock([NotNull] XP.CatchBlockContext context)
         {
             base.ExitCatchBlock(context);

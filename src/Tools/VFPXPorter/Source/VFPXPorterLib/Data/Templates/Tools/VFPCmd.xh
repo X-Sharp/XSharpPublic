@@ -126,8 +126,9 @@
 [; __SCREEN:FillFile := <FillFile> ]
 
 
+// no variable name: nested CATCH WHEN blocks would otherwise declare the same variable twice
 #command CATCH WHEN <expr> ;
-=> CATCH dummy AS Exception WHEN <expr> ;
+=> CATCH AS Exception WHEN <expr> ;
 
 #command SET LIBRARY TO [<FileName> [ADDITIVE]] ;
 => ;

@@ -218,7 +218,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CheckResultTarget(outputPlan:WriteAlias, resultRdd)
         IF outputPlan:SelfReplacing
             resultRdd := SqlDatabaseAdapter.ReopenCursor(resultRdd, outputPlan:ResultTable, ;
-                outputPlan:ExistingResultArea, FALSE, outputPlan:OriginalTarget)
+                outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
             outputPlan:WriteRdd := resultRdd
         ENDIF
 

@@ -286,6 +286,35 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporaryCursorReadOnlyFlush(persistent AS LOGIC) AS VOID
+            WithMemoryCursor({table, name =>
+                IF persistent
+                    Assert.NotNull(table:Info(DbInfo.DBI_FILESTREAM, NULL))
+                ENDIF
+                FOREACH VAR city IN <STRING>{"Rome", "Paris"}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(2, city))
+                    Assert.True(table:Flush())
+                NEXT
+                table:SetReadOnly(TRUE)
+                table:OpenInfo:ReadOnly := TRUE
+                Assert.True(table:Flush())
+                Assert.Throws<RddError>({ => table:PutValue(2, "London") })
+                RuntimeState.LastRddError := NULL
+                Assert.True(table:Flush())
+                Assert.Equal(persistent, File.Exists(name))
+                Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
+                Assert.True(CoreDb.CloseArea())
+                Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                VAR reopened := RuntimeState.Workareas:CurrentWorkarea
+                Assert.Equal(2u, reopened:RecCount)
+                Assert.Equal("Rome", ((STRING)reopened:GetValue(2)):Trim())
+                Assert.True(reopened:GoBottom())
+                Assert.Equal("Paris", ((STRING)reopened:GetValue(2)):Trim())
+            })
+            RETURN
+
         [Theory, InlineData(DbInfo.DBI_FILESTREAM), InlineData(DbInfo.DBI_FILEHANDLE), InlineData(DbInfo.DBI_ISTEMPORARY)];
         PUBLIC METHOD MemoryCursorFileRequest(request AS DbInfo) AS VOID
             WithMemoryCursor({table, name =>

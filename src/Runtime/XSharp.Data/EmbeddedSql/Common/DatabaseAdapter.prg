@@ -85,8 +85,23 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN created
 
+    INTERNAL STATIC METHOD MakeCursorReadOnly(rdd AS IRdd) AS VOID
+        RuntimeState.LastRddError := NULL
+        IF !rdd:Flush()
+            SqlWorkarea.ThrowRddError("Flush", rdd:Alias)
+        ENDIF
+        VAR area := (Workarea)rdd
+        area:SetReadOnly(TRUE)
+        area:OpenInfo:ReadOnly := TRUE
+        // Preserve the uppercase field names previously supplied by reopening the DBF.
+        FOR LOCAL index := 1 AS INT TO area:FieldCount
+            VAR field := area:GetField(index)
+            field:Alias := field:Alias?:ToUpperInvariant()
+        NEXT
+        RETURN
+
     INTERNAL STATIC METHOD ReopenCursor(cursorRdd AS IRdd, aliasName AS STRING, cursorArea AS DWORD, ;
-        forReadOnly AS LOGIC, originalTarget := NULL AS IRdd) AS IRdd
+        originalTarget AS IRdd) AS IRdd
         VAR cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
         VAR memoPath := (cursorRdd:Info(DBI_MEMOSTREAM, NULL) ASTYPE FileStream)?:Name
         // Only a successful handoff gives us a file to clean up if the reopen fails.
@@ -101,7 +116,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             IF cursorArea > 0
                 SqlEngine.SelectVacatedArea(cursorArea)
             ENDIF
-            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, FALSE, forReadOnly)
+            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, FALSE, FALSE)
                 THROW Error{"Could not reopen SELECT cursor: " + aliasName}
             ENDIF
             VAR reopened := MatchingArea(aliasName, cursorPath)

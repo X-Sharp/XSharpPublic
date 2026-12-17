@@ -547,7 +547,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:GetActiveTxnTable(FALSE) != NULL
             RETURN SELF:GoCold()
         ENDIF
-        RETURN SUPER:Flush()
+        VAR ok := SUPER:Flush()
+        IF ok .AND. SELF:Exclusive .AND. SELF:OpenInfo:CreateTemporary
+            // A SELECT cursor can become read-only immediately after this flush.
+            SELF:_wasChanged := FALSE
+        ENDIF
+        RETURN ok
 
     PRIVATE METHOD CheckRecoveryPending(transaction := NULL AS DbTransactionSession) AS LOGIC
         transaction ??= DbTransactionManager.CurrentSession

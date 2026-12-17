@@ -113,6 +113,7 @@ PUBLIC CLASS SqlSafetyTests
                 Check.False(File.Exists(DBF()))
                 SELECT id FROM flag_src INTO CURSOR flag_ro
                 Check.Equal<LOGIC>(<LOGIC>{FALSE, TRUE, TRUE}, created)
+                Check.False(File.Exists(DBF()))
                 CloseCursorAndCheckStream(FALSE)
 
                 SELECT id FROM flag_rw INTO CURSOR flag_rw READWRITE
@@ -125,6 +126,7 @@ PUBLIC CLASS SqlSafetyTests
                 Check.NotEmpty(created)
                 Check.False(created:Contains(FALSE))
                 Check.Equal(2, (INT)RecCount())
+                Check.False(File.Exists(DBF()))
                 CloseCursorAndCheckStream(FALSE)
 
                 // INTO TABLE creates a temporary result and then stages the persistent table.
@@ -143,13 +145,15 @@ PUBLIC CLASS SqlSafetyTests
 
     PRIVATE STATIC METHOD CloseCursorAndCheckStream(writable AS LOGIC, keepFile := FALSE AS LOGIC) AS VOID
         VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
-        Check.True(File.Exists(fileName))
         VAR handle := (IntPtr)DbInfo(DBI_FILEHANDLE)
+        Check.True(File.Exists(fileName))
         VAR stream := FGetStream(handle)
         Check.NotNull(stream)
         Check.Same(stream, (OBJECT)DbInfo(DBI_FILESTREAM))
-        Check.Equal(writable, stream:CanWrite)
+        Check.True(stream:CanWrite)
         Check.Equal(!writable, (LOGIC)DbInfo(DBI_READONLY))
+        Check.Equal(!writable, (LOGIC)DbInfo(DBI_ISREADONLY))
+        Check.Equal(!writable, ((Workarea)RuntimeState.Workareas:CurrentWorkarea):OpenInfo:ReadOnly)
         Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
         Check.True(IsExclusive(Alias()))
         CheckExclusiveCursor(RuntimeState.Workareas:CurrentWorkarea, fileName)
@@ -180,6 +184,7 @@ PUBLIC CLASS SqlSafetyTests
 
             SELECT id FROM streamsrc
             Check.Equal("QUERY", Alias())
+            Check.False(File.Exists(DBF()))
             CloseCursorAndCheckStream(FALSE)
             SELECT id FROM streamsrc INTO CURSOR streamout READWRITE
             Check.Equal(7, (INT)FieldGet(1))
@@ -267,9 +272,13 @@ PUBLIC CLASS SqlSafetyTests
                 SELECT a.id FROM collision_src a JOIN collision_src b ON a.id=b.id INTO ARRAY rows
                 Check.Equal(7, (INT)rows[1, 1])
                 Check.True(paths:Count >= 2)
-                Check.ThrowsAny<Exception>({ =>
-                    SELECT id FROM collision_src INTO CURSOR collision_ro
-                })
+                SELECT id FROM collision_src INTO CURSOR collision_ro
+                VAR result := RuntimeState.Workareas:CurrentWorkarea
+                Check.Throws<RddError>({ => result:Info(DBI_FILEHANDLE, NULL) })
+                RuntimeState.LastRddError := NULL
+                Check.True((LOGIC)DbInfo(DBI_READONLY))
+                Check.Equal(7, (INT)FieldGet(1))
+                DbCloseArea()
                 Check.False(Used("collision_ro"))
                 Check.ThrowsAny<Exception>({ =>
                     SELECT id FROM collision_src UNION ALL SELECT id FROM collision_src ORDER BY 2 INTO CURSOR collision_union READWRITE
@@ -313,7 +322,9 @@ PUBLIC CLASS SqlSafetyTests
             TRY
                 Check.ThrowsAny<Exception>({ =>
                     IF withMemo
-                        SELECT * FROM handoff_src INTO CURSOR handoff_result
+                        SELECT * FROM handoff_src INTO CURSOR handoff_src
+                    ELSEIF reopen .OR. foreignIndex
+                        SELECT id FROM handoff_src INTO CURSOR handoff_src
                     ELSE
                         SELECT id FROM handoff_src INTO CURSOR handoff_result
                     ENDIF
@@ -322,7 +333,8 @@ PUBLIC CLASS SqlSafetyTests
                 Check.Equal(reopen, persisted)
                 Check.False(File.Exists(captured))
                 Check.False(Used("handoff_result"))
-                Check.True(Used("handoff_src"))
+                Check.Equal(!reopen .AND. !foreignIndex, Used("handoff_src"))
+                Check.Equal(IIF(Used("handoff_src"), 1, 0), RuntimeState.Workareas:OpenAliases:Count)
                 VAR companion := Path.ChangeExtension(captured, extension)
                 IF withMemo
                     Check.False(File.Exists(companion))
@@ -335,6 +347,88 @@ PUBLIC CLASS SqlSafetyTests
                     File.Delete(Path.ChangeExtension(captured, extension))
                 ENDIF
             END TRY
+        }, FALSE)
+        RETURN
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    PUBLIC METHOD ReadOnlyCursorStreams(withMemo AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR stream_src (id I, notes M)
+            INSERT INTO stream_src VALUES (1, "saved")
+            LOCAL created := NULL AS IRdd
+            LOCAL stream := NULL AS FileStream
+            LOCAL observe := { sender, args =>
+                Check.NotEqual(XSharp.RDD.Enums.DbNotificationType.FileOpen, args:Type)
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                    created := sender
+                    Check.Equal(withMemo, File.Exists((STRING)args:Data))
+                    stream := (FileStream)sender:Info(DBI_FILESTREAM, NULL)
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += observe
+            TRY
+                IF withMemo
+                    SELECT * FROM stream_src INTO CURSOR stream_result
+                ELSE
+                    SELECT id FROM stream_src INTO CURSOR stream_result
+                ENDIF
+            FINALLY
+                CoreDb.Notify -= observe
+            END TRY
+            Check.Same(created, RuntimeState.Workareas:CurrentWorkarea)
+            Check.Same(stream, (OBJECT)DbInfo(DBI_FILESTREAM))
+            Check.Equal(1, (INT)FieldGet(1))
+            IF withMemo
+                VAR memo := (FileStream)DbInfo(DBI_MEMOSTREAM)
+                Check.True(memo:CanWrite)
+                Check.Same(memo, FGetStream((IntPtr)DbInfo(DBI_MEMOHANDLE)))
+                Check.Throws<RddError>({ => created:PutValue(2, "changed") })
+                RuntimeState.LastRddError := NULL
+                Check.Equal("saved", (STRING)FieldGet(2))
+            ENDIF
+            VAR memoPath := Path.ChangeExtension(DBF(), ".fpt")
+            CloseCursorAndCheckStream(FALSE)
+            Check.False(File.Exists(memoPath))
+        }, FALSE)
+        RETURN
+
+    [Theory, InlineData(0), InlineData(4094), InlineData(4095)];
+    PUBLIC METHOD ReadOnlyCursorSize(rows AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR size_src (id I, label C(251))
+            FOR VAR n := 1 TO rows
+                DbAppend()
+                FieldPut(1, n)
+            NEXT
+            SELECT id, label AS LongDisplayLabel FROM size_src INTO CURSOR size_result NOFILTER
+            Check.Equal("ID", FieldName(1))
+            Check.Equal("LONGDISPLAYLABEL", FieldName(2))
+            Check.Equal(2, (INT)FieldPos("LongDisplayLabel"))
+            Check.Equal(rows, (INT)RecCount())
+            Check.Equal(rows == 0, Eof())
+            Check.True((LOGIC)DbInfo(DBI_READONLY))
+            DbCommit()
+            Check.ThrowsAny<Error>({ =>
+                INSERT INTO size_result VALUES (0, "denied")
+            })
+            IF rows > 0
+                Check.ThrowsAny<Error>({ =>
+                    UPDATE size_result SET id=0
+                })
+                Check.ThrowsAny<Error>({ =>
+                    DELETE FROM size_result
+                })
+                DbGoTop()
+                Check.False(Deleted())
+                Check.Equal(1, (INT)FieldGet(1))
+                DbGoBottom()
+                Check.Equal(rows, (INT)FieldGet(1))
+            ENDIF
+            DbCommit()
+            Check.Equal(rows, (INT)RecCount())
+            // 4094 records of 256 bytes plus the header fit in 1 MiB.
+            Check.Equal(rows == 4095, File.Exists(DBF()))
+            CloseCursorAndCheckStream(FALSE)
         }, FALSE)
         RETURN
 

@@ -124,9 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
         TRY
             IF !context:TargetCursorReadWrite
-                VAR schema := ReadSqlSchema(result)
-                result := SqlDatabaseAdapter.ReopenCursor(result, resultAlias, result:Area, TRUE)
-                ApplyCursorFieldNames(result, schema)
+                SqlDatabaseAdapter.MakeCursorReadOnly(result)
             ENDIF
             SqlWorkarea.SelectAreaFast(result:Area)
             SqlWorkarea.GoTopChecked(result)

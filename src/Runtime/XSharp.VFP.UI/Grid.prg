@@ -255,6 +255,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             END WHILE
 
             PROTECTED _currentSource	AS VFPDbDataSource
+        PRIVATE _inRefreshRows     AS LOGIC      // .T. while the visible records are read again
         PROTECTED _nameOfTable		AS STRING
         PROTECTED _bindingSource	AS System.Windows.Forms.BindingSource
 
@@ -588,14 +589,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
             // Save/restore of the RDD pointer is handled in WndProc (WM_PAINT), which fires
             // for every repaint regardless of whether Refresh() or a form-level cascade caused it.
             IF SELF:_currentSource != NULL
-                LOCAL nPos := (INT) SELF:_currentSource:RecNo - 1 AS INT
-                IF nPos < 0
-                    nPos := 0
-                ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
-                    // EOF: RecNo = RecCount+1 (out of bounds) — keep arrow at last real row.
-                    nPos := SELF:Rows:Count - 1
-                ENDIF
-                SELF:_recordMarkRow := nPos
+                SELF:_RefreshRows()
+                SELF:_UpdateRecordMark( SELF:_currentSource:RecNo )
             ENDIF
             IF SELF:_VFPRefresh != NULL .AND. !SELF:_VFPRefresh:InCall
                 SELF:_VFPRefresh:Call()
@@ -639,17 +634,45 @@ BEGIN NAMESPACE XSharp.VFP.UI
                 SELF:_formSaveEof   := SELF:_currentSource:EoF
                 SELF:_formSaveBof   := SELF:_currentSource:BoF
                 SELF:_formHasSave   := TRUE
+                SELF:_RefreshRows()
                 // Update the RecordMark ▶ row NOW, before the repaint (and before Cursor.Sync)
                 // moves the RDD pointer.  At EOF RecNo = RecCount+1, which is out of bounds for
                 // the DataGridView; clamp it to the last real row so the arrow stays visible.
-                LOCAL nPos := (INT) SELF:_formSaveRecno - 1 AS INT
-                IF nPos < 0
-                    nPos := 0
-                ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
-                    nPos := SELF:Rows:Count - 1
-                ENDIF
-                SELF:_recordMarkRow := nPos
+                SELF:_UpdateRecordMark( SELF:_formSaveRecno )
             ENDIF
+
+        // Moves the RecordMark ▶ to the row of a record. The mark does not move when the record is hidden.
+        PRIVATE METHOD _UpdateRecordMark( nRecno AS DWORD ) AS VOID
+            LOCAL nPos := SELF:_currentSource:RowOf( nRecno ) AS INT
+            IF nPos < 0
+                IF nRecno > 0
+                    RETURN
+                ENDIF
+                nPos := 0
+            ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
+                // EOF: RecNo = RecCount+1 (out of bounds) — keep arrow at last real row.
+                nPos := SELF:Rows:Count - 1
+            ENDIF
+            SELF:_recordMarkRow := nPos
+
+        // Reads the visible records again (SET DELETED ON, filter, ...) and rebuilds the rows when they have
+        // changed. Not while the user is editing a cell or a new row. The RDD position is not changed.
+        PRIVATE METHOD _RefreshRows() AS VOID
+            IF SELF:_inRefreshRows .OR. SELF:_bindingSource == NULL .OR. SELF:_pendingNewRow .OR. SELF:IsCurrentCellInEditMode
+                RETURN
+            ENDIF
+            LOCAL nSavedRecno := SELF:_currentSource:SavePosition() AS DWORD
+            LOCAL lSavedEof   := SELF:_currentSource:EoF           AS LOGIC
+            LOCAL lSavedBof   := SELF:_currentSource:BoF           AS LOGIC
+            SELF:_inRefreshRows := TRUE
+            TRY
+                IF SELF:_currentSource:RefreshRows()
+                    SELF:_bindingSource:ResetBindings( FALSE )
+                    SELF:_currentSource:RestorePosition( nSavedRecno, lSavedEof, lSavedBof )
+                ENDIF
+            FINALLY
+                SELF:_inRefreshRows := FALSE
+            END TRY
 
         /// <summary>
         /// Called by <see cref="Form.Refresh"/> after <c>SUPER:Refresh()</c> completes (after

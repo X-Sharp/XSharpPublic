@@ -85,6 +85,29 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN created
 
+    INTERNAL STATIC METHOD CursorStorage(rdd AS IRdd) AS OBJECT
+        RETURN IIF(rdd IS Workarea .AND. String.Equals(rdd:Driver, VfpDriver, StringComparison.OrdinalIgnoreCase), ;
+            rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
+
+    INTERNAL STATIC METHOD OpenCursorReader(source AS Workarea, aliasName AS STRING) AS VOID
+        IF !CoreDb.UseCursorAgain(TRUE, source, aliasName)
+            SqlWorkarea.ThrowRddError("Open SQL source", source:Alias)
+        ENDIF
+        IF source:HasActiveFilter
+            VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
+            TRY
+                // SetFilter clones the filter state and retains the actual codeblock.
+                IF !reader:SetFilter(source:FilterInfo)
+                    SqlWorkarea.ThrowRddError("Set SQL source filter", aliasName)
+                ENDIF
+                SqlWorkarea.GoTopChecked(reader)
+            CATCH
+                SqlTableFiles.CloseOwned(reader)
+                THROW
+            END TRY
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD PrepareCursor(rdd AS IRdd) AS VOID
         RuntimeState.LastRddError := NULL
         IF !rdd:Flush()

@@ -98,6 +98,28 @@ BEGIN NAMESPACE XSharp.Core.Tests
             END TRY
         END METHOD
 
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD CursorReaderRequiresAnEligibleSource() AS VOID
+            VAR areas := DataSession{"cursor readers"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR source := Workarea{}{Alias := "SOURCE"}
+                Assert.True(areas:SetArea(1, source))
+                Assert.Null(source:Info(DBI_CURSORSTORAGE, NULL))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, NULL, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, source, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, Workarea{}{Area := 1, Alias := "SOURCE"}, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(FALSE, source, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, source, "source"))
+                Assert.Same(source, areas:CurrentWorkarea)
+                Assert.False(source:Closed)
+                Assert.Equal(1, areas:OpenAliases:Count)
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
+        END METHOD
+
         [Fact];
         [Trait("Suite", "EmbeddedSQL")];
         PUBLIC METHOD MoveWrappedArea() AS VOID

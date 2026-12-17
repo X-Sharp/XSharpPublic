@@ -452,7 +452,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             derivedScope:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
-                sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames())
+                sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
             ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
         CATCH failure AS Exception

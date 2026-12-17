@@ -389,8 +389,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         LOCAL cFileName := SELF:_FileName AS STRING
         LOCAL cMemoName := "" AS STRING
 
-        IF SELF:DeleteOnClose .AND. SELF:HasOtherOpenAreaForSamePath()
-            RETURN SUPER:Close()
+        IF SELF:DeleteOnClose .AND. (SELF:HasCursorReaders .OR. SELF:HasOtherOpenAreaForSamePath())
+            lOk := SUPER:Close()
+            IF lOk
+                SELF:DeleteOnClose := SELF IS DBFVFPSQL
+            ENDIF
+            RETURN lOk
         ENDIF
         IF SELF:DeleteOnClose
             VAR session := DbTransactionManager.CurrentSession
@@ -503,7 +507,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             SELF:_RecCount := nCount
             RETURN TRUE
         ENDIF
-        RETURN SUPER:_UpdateRecCount(nCount)
+        // Refresh can cancel a pending append. Publish increases only after the row is written.
+        VAR shrinking := nCount < SELF:_RecCount
+        VAR updated := SUPER:_UpdateRecCount(nCount)
+        IF updated .AND. shrinking .AND. SELF:_cursorStorage != NULL
+            SELF:PublishCursorChange()
+        ENDIF
+        RETURN updated
 
     OVERRIDE PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
         IF SELF:GetActiveTxnTable(FALSE) != NULL

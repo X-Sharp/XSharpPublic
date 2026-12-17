@@ -60,6 +60,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <summary>String delimiter (for DELIM RDD)</summary>
         PROTECTED _Separator	:= e"\""  AS STRING
         PROTECTED _ReadOnly		AS LOGIC
+        PRIVATE _cursorReader AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._Shared/*" />
         PROTECTED _Shared			AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._hFile/*" />
@@ -130,6 +131,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_Alias     := info:Alias
             SELF:_Shared    := info:Shared
             SELF:_ReadOnly  := info:ReadOnly
+            SELF:_cursorReader := info:CursorSource != NULL
             IF ! lCreate .and. SELF:_IsFileBased .and. File(SELF:_FileName)
                 SELF:_FileName := FPathName()
                 SELF:_OpenInfo:FullName := SELF:_FileName
@@ -552,7 +554,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Updates the read-only state of the workarea.</summary>
         PUBLIC METHOD SetReadOnly(readOnly AS LOGIC) AS VOID
-            SELF:_ReadOnly := readOnly
+            SELF:_ReadOnly := readOnly .OR. SELF:_cursorReader
             RETURN
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea.SetFieldExtent/*" />
         VIRTUAL METHOD SetFieldExtent( fieldCount AS LONG ) AS LOGIC
@@ -1212,6 +1214,8 @@ BEGIN NAMESPACE XSharp.RDD
                 oResult := FALSE
             CASE DbInfo.DBI_RDD_OBJECT
                 oResult := SELF
+            CASE DbInfo.DBI_CURSORSTORAGE
+                oResult := NULL
             CASE DbInfo.DBI_MEMOPATH
                 if SELF:_Memo != NULL
                     oResult := SELF:_Memo:FullPath

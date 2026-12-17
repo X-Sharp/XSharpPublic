@@ -228,6 +228,9 @@ BEGIN NAMESPACE XSharp.RDD
 
 
         METHOD Invalidate() AS VOID
+            IF _weakBuffer == NULL
+                RETURN
+            ENDIF
             BEGIN LOCK _weakBuffer
                 _inBufferOfs := 0
                 _inBufferLen := 0

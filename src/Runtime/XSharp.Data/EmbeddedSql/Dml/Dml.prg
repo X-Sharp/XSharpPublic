@@ -31,6 +31,7 @@ INTERNAL CLASS SqlDmlPlan
     INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
         SELF:SubqueryResults := subqueryResults
         SELF:OuterScope := outerScope
+        outerScope:IsDml := TRUE
         RETURN
 END CLASS
 
@@ -131,7 +132,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             commandName + " derived table did not produce a result cursor")
 
         LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
-        sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, targetInfo:TargetSourceIndex)
+        VAR updateStorage := IIF(commandName == "UPDATE", SqlDatabaseAdapter.CursorStorage(targetInfo:Target), NULL)
+        sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, FALSE, targetInfo:TargetSourceIndex, updateStorage)
 
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
             VAR sourceName := (STRING)sourceContext:TableList[sourceIndex]

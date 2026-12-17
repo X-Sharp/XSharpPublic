@@ -86,8 +86,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             SELF:_SetFoxHeader()
             SELF:InitializeVfpLocks()
         ENDIF
-        // read fields again so the field flags are correct, since these depend on the FoxPro version in the header
-        // that was just written
+        // The provisional DBF header already assigned V/Q length bits. Rebuild
+        // the entire bitmap from the final FoxPro field flags, just as on open.
+        SELF:_NullCount := 0
         IF !isOk .OR. !SELF:_readFieldsHeader()
             RETURN FALSE
         ENDIF
@@ -98,6 +99,15 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN TRUE
 
     INTERNAL OVERRIDE METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        IF SELF:OpenInfo:CursorSource IS DBFVFP VAR source
+            IF !source:CanShareCursor .OR. !Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(source:Area), source)
+                SELF:_dbfError(ERDD.OPEN_FILE, Gencode.EG_OPEN, "DBFVFP.Open", "Cursor source is no longer available")
+                RETURN FALSE
+            ENDIF
+            SELF:AttachCursorStorage(source)
+            SELF:DeleteOnClose := TRUE
+            RETURN TRUE
+        ENDIF
         IF !creating .OR. !SELF:OpenInfo:CreateTemporary .OR. SELF:Shared .OR. SELF:GetType() != typeof(DBFVFP)
             RETURN SUPER:_OpenStream(creating)
         ENDIF
@@ -268,7 +278,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PRIVATE METHOD OpenVfp(info AS DbOpenInfo) AS LOGIC
         LOCAL lOk AS LOGIC
         LOCAL lOld AS LOGIC
-        IF SELF:TryReopenTransactionTable(info, OUT VAR reopened)
+        IF info:CursorSource == NULL .AND. SELF:TryReopenTransactionTable(info, OUT VAR reopened)
             RETURN reopened
         ENDIF
         // Delay auto open until after we have read the DBC name and we have read the long fieldnames
@@ -300,6 +310,22 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             XSharp.RuntimeState.AutoOpen := lOld
         END TRY
         IF lOk
+            IF info:CursorSource IS DBFVFP VAR source
+                // A logical cursor path may have unrelated files beside it. Never auto-open them.
+                FOR LOCAL index := 1 AS INT TO SELF:FieldCount
+                    VAR field := source:GetField(index)
+                    IF !String.IsNullOrEmpty(field:Alias)
+                        SELF:FieldInfo(index, DbFieldInfo.DBS_ALIAS, field:Alias)
+                    ENDIF
+                    IF field:HasProperties
+                        VAR properties := SELF:GetField(index):Properties
+                        FOREACH VAR item IN field:Properties
+                            properties:Add(item:Key, item:Value)
+                        NEXT
+                    ENDIF
+                NEXT
+                RETURN SELF:GoTop()
+            ENDIF
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
             ENDIF
@@ -509,15 +535,32 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN isOk
 
+    PRIVATE PROPERTY CanShareCursor AS LOGIC GET SELF:DeleteOnClose .AND. SELF:Exclusive .AND. ;
+        SELF:GetType() == typeof(DBFVFP) .AND. !SELF:IsTransactable .AND. !SELF:_HasMemo .AND. ;
+        SELF:_indexList:Bags:Count == 0 .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .AND. ;
+        !SELF:_Fields:Any({ field => field IS DbfMemoColumn })
+
+    PRIVATE METHOD RejectSharedCursorChange(operation AS STRING) AS LOGIC
+        IF !SELF:HasCursorReaders
+            RETURN FALSE
+        ENDIF
+        SELF:_dbfError(NULL, 1708u, Gencode.EG_UNSUPPORTED, operation, FALSE)
+        RETURN TRUE
+
     OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
         LOCAL oResult AS OBJECT
         oResult := NULL
         BEGIN SWITCH nOrdinal
         CASE DbInfo.DBI_CODEPAGE WHEN SELF:_Header:CodePage == DbfHeaderCodepage.CP_DBF_DOS_OLD
             oResult := 0
+        CASE DbInfo.DBI_CURSORSTORAGE
+            IF SELF:CanShareCursor
+                oResult := SELF:CursorStorage
+            ENDIF
         CASE DbInfo.DBI_ISTEMPORARY
             oResult := SELF:DeleteOnClose
-            IF oNewValue IS LOGIC VAR lValue
+            IF oNewValue IS LOGIC VAR lValue .AND. lValue != SELF:DeleteOnClose .AND. ;
+                !SELF:RejectSharedCursorChange("DBI_ISTEMPORARY")
                 IF SELF:DeleteOnClose .AND. !lValue .AND. SELF:IsOpen
                     SELF:RequireFileStream()
                 ENDIF
@@ -533,6 +576,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:_cursorStorage != NULL .AND. SELF:HasPendingCursorRow()
+            SELF:ReadPendingCursorRow()
+            RETURN TRUE
+        ENDIF
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
@@ -1046,19 +1093,22 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
 
     OVERRIDE METHOD Pack() AS LOGIC
-        IF SELF:RejectTransactionCommand("DBFVFP.Pack")
+        IF SELF:RejectSharedCursorChange("DBFVFP.Pack") .OR. SELF:RejectTransactionCommand("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Pack()
 
     OVERRIDE METHOD Zap() AS LOGIC
-        IF SELF:RejectTransactionCommand("DBFVFP.Zap")
+        IF SELF:RejectSharedCursorChange("DBFVFP.Zap") .OR. SELF:RejectTransactionCommand("DBFVFP.Zap")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Zap()
 
+    OVERRIDE METHOD OrderListAdd(orderInfo AS DbOrderInfo) AS LOGIC
+        RETURN !SELF:RejectSharedCursorChange("DBFVFP.OrderListAdd") .AND. SUPER:OrderListAdd(orderInfo)
+
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
-        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
+        IF SELF:RejectSharedCursorChange("DBFVFP.OrderCreate") .OR. SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF
         VAR created := SUPER:OrderCreate(info)
@@ -1214,7 +1264,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             DbCommitJournal.Probe("stage.record", SELF:FullPath)
             RETURN TRUE
         ENDIF
-        RETURN SUPER:_writeRecord()
+        VAR written := SUPER:_writeRecord()
+        IF written .AND. SELF:_cursorStorage != NULL
+            SELF:PublishCursorChange()
+        ENDIF
+        RETURN written
 END CLASS
 
 INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable

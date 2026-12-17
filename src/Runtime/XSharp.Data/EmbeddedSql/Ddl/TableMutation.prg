@@ -37,6 +37,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // including an unrelated memo or structural index with the same base name.
     PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING) AS VOID
         IF !SqlDatabaseAdapter.OpenSourcesOnly
+            VAR existing := DbTableFileSwap.FindOpenTable(path)
+            IF SqlDatabaseAdapter.CursorStorage(existing) != NULL
+                CheckSingleOpenArea(existing, path)
+            ENDIF
             RETURN
         ENDIF
         IF !String.Equals(Path.GetExtension(path), ".dbf", StringComparison.OrdinalIgnoreCase) .OR. ;
@@ -60,6 +64,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         THROW Error{"Table companion already exists: " + path}
 
+    PRIVATE STATIC METHOD CheckSingleOpenArea(rdd AS IRdd, path AS STRING) AS VOID
+        FOREACH VAR area IN RuntimeState.Workareas:OpenAliases:Values
+            VAR other := RuntimeState.Workareas:GetRDD(area)
+            IF other != NULL .AND. !Object.ReferenceEquals(other, rdd) .AND. ;
+                String.Equals((STRING)other:Info(DBI_FULLPATH, NULL), path, StringComparison.OrdinalIgnoreCase)
+                THROW Error{"Table is open more than once: " + path}
+            ENDIF
+        NEXT
+        RETURN
+
     // Closing a work area loses its locks. Validate ownership before suspending it.
     PRIVATE STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING
         IF rdd == NULL .OR. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase) .OR. ;
@@ -75,13 +89,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"Cannot close a locked work area: " + rdd:Alias}
         ENDIF
         VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
-        FOREACH VAR area IN RuntimeState.Workareas:OpenAliases:Values
-            VAR other := RuntimeState.Workareas:GetRDD(area)
-            IF other != NULL .AND. !Object.ReferenceEquals(other, rdd) .AND. ;
-                String.Equals((STRING)other:Info(DBI_FULLPATH, NULL), path, StringComparison.OrdinalIgnoreCase)
-                THROW Error{"Table is open more than once: " + path}
-            ENDIF
-        NEXT
+        CheckSingleOpenArea(rdd, path)
 
         // DBFVFP can also open older DBF formats. Check the version and database
         // container flag on the actual handle without disturbing its position.
@@ -145,6 +153,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             }
         ENDIF
         temporaryPath := IIF(temporary, (STRING)rdd:Info(DBI_FULLPATH, NULL), "")
+        IF temporary .AND. !SqlDatabaseAdapter.OpenSourcesOnly
+            CheckSingleOpenArea(rdd, temporaryPath)
+        ENDIF
         capturedRules := recordRules
         restoreArea := DbTableFileSwap.CaptureArea(rdd, SqlTableFileSwap.Fault, restoreCursor, restoreNames, candidateTags)
         IF temporary

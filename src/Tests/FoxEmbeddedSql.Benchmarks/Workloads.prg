@@ -32,8 +32,7 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
-FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT, iterations AS INT, ;
-        readOnlyResult := FALSE AS LOGIC, selfReplacing := FALSE AS LOGIC) AS VOID
+STATIC FUNCTION CreateTemporaryInput(rows AS INT) AS VOID
     // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
     CREATE CURSOR temp_input (Id I, Label C(251))
     FOR VAR n := 1 TO rows
@@ -42,6 +41,11 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
         FieldPut(2, "projection")
     NEXT
     DbGoTop()
+    RETURN
+
+FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT, iterations AS INT, ;
+        readOnlyResult := FALSE AS LOGIC, selfReplacing := FALSE AS LOGIC) AS VOID
+    CreateTemporaryInput(rows)
     VAR source := IIF(derived, "(SELECT Id, Label FROM temp_input) d", "temp_input")
     LOCAL prepare := NULL AS Func<LOGIC, Action>
     IF selfReplacing
@@ -67,6 +71,44 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
         fileBacked := System.IO.File.Exists((STRING)DbInfo(DBI_FULLPATH))
     }, FALSE, prepare)
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
+    RETURN
+
+FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
+    CreateTemporaryInput(rows)
+    SELECT Id, Label FROM temp_input INTO CURSOR alias_src
+    VAR fileBacked := System.IO.File.Exists(DBF())
+    Console.WriteLine(i"  {rows} rows, source DBF on disk = {fileBacked}")
+    VAR scan := "SELECT COUNT(*) AS matches FROM alias_src a"
+    VAR join := scan + " JOIN alias_src b ON a.Id = b.Id"
+    LOCAL verify := { => VerifyResultCount(rows) } AS Action
+    MeasureCursorAliases("Single source", scan + " WHERE a.Id > 0", verify, warmups, iterations)
+    MeasureCursorAliases("Self-join", join, verify, warmups, iterations)
+    MeasureCursorAliases("Three-way self-join", join + " JOIN alias_src c ON b.Id = c.Id", verify, warmups, iterations)
+    // Unordered TOP bounds the number of correlated probes on the full-sized source.
+    MeasureCursorAliases("Correlated EXISTS", "SELECT TOP 3 a.Id FROM alias_src a WHERE EXISTS (SELECT 1 FROM alias_src b WHERE b.Id > a.Id)", ;
+        { => VerifyStreamingProjection(3) }, warmups, iterations)
+    RETURN
+
+STATIC FUNCTION MeasureCursorAliases(label AS STRING, query AS STRING, verify AS Action, warmups AS INT, iterations AS INT) AS VOID
+    query += " INTO CURSOR AliasResult"
+    // Count intermediate cursors in a separate execution to keep notifications out of the timings.
+    LOCAL copies := 0 AS INT
+    LOCAL observe := { sender, args =>
+        IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate .AND. ;
+            !String.Equals(sender:Alias, "AliasResult", StringComparison.OrdinalIgnoreCase)
+            copies++
+        ENDIF
+    } AS XSharp.DbNotifyEventHandler
+    CoreDb.Notify += observe
+    TRY
+        __SqlSelect(query)
+        verify()
+        DbCloseArea("AliasResult")
+    FINALLY
+        CoreDb.Notify -= observe
+    END TRY
+    Console.WriteLine(i"  {label}, intermediate cursors created = {copies}")
+    ReportBenchmark(query, "AliasResult", warmups, iterations, verify, FALSE)
     RETURN
 
 STATIC FUNCTION VerifyStreamingProjection(expected AS INT) AS VOID

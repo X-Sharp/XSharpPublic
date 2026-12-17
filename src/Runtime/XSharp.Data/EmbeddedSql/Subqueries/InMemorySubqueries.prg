@@ -209,7 +209,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{query}
         TRY
-            sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames())
+            sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames(), !outerScope:IsDml)
             VAR inheritedNulls := outerScope:BuildInheritedNullExtendedTables(query:TableList)
             VAR innerTable := (STRING)query:TableList[0]
             VAR aliasScope := SqlAliasScope{query:TableAliases, outerScope:AliasScope}

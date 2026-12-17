@@ -458,8 +458,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
         RETURN
 
-    INTERNAL METHOD OpenDuplicateSources(reservedWorkAreas := NULL AS IEnumerable<STRING>, ;
-        preferredOriginalIndex := -1 AS INT) AS VOID
+    INTERNAL METHOD OpenDuplicateSources(reservedWorkAreas := NULL AS IEnumerable<STRING>, allowReaders := FALSE AS LOGIC, ;
+        preferredOriginalIndex := -1 AS INT, updateStorage := NULL AS OBJECT) AS VOID
         IF SELF:_owner == NULL .OR. SELF:_owner:TableList == NULL .OR. SELF:_owner:TableList:Count == 0
             RETURN
         ENDIF
@@ -495,7 +495,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             IF sourceIndex == preferredOriginalIndex
                 LOOP
             ENDIF
-            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, TRUE)
+            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, TRUE, allowReaders, updateStorage)
         NEXT
         RETURN
 
@@ -507,7 +507,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         RETURN (STRING)SELF:_owner:TableList[sourceIndex]
 
     PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
-        claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC) AS VOID
+        claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC, ;
+        allowReaders := FALSE AS LOGIC, updateStorage := NULL AS OBJECT) AS VOID
         VAR tableName := (STRING)SELF:_owner:TableList[sourceIndex]
         IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
             RETURN
@@ -516,7 +517,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         VAR existingRdd := SqlWorkarea.TryGetRdd(tableName)
         LOCAL requiresAliasRewrite := existingRdd == NULL .AND. ;
             (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
-        LOCAL collides := requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
+        // A separate USE AGAIN alias can still read the rows being updated.
+        VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlDatabaseAdapter.CursorStorage(existingRdd))
+        LOCAL collides := snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
         IF !collides
@@ -531,7 +534,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
-        OpenAgainWorkArea(tableName, cloneAlias)
+        OpenAgainWorkArea(tableName, existingRdd, cloneAlias, snapshot, allowReaders)
 
         VAR entry := SqlSourceWorkAreaEntry{}
         entry:SourceIndex := sourceIndex
@@ -557,11 +560,29 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, cloneAlias AS STRING) AS VOID
+    PRIVATE STATIC METHOD CanCopyFilter(source AS Workarea) AS LOGIC
+        IF source:HasActiveFilter .AND. !String.IsNullOrEmpty(source:FilterText)
+            // An explicit alias in the filter would still evaluate against the original area.
+            VAR lexer := XBaseLexer{source:FilterText}
+            LOCAL token AS XToken
+            DO WHILE (token := lexer:NextToken()) != NULL
+                IF token:Type == XTokenType.ALIAS .OR. token:Type == XTokenType.DOT .OR. token:Type == XTokenType.AMP
+                    RETURN FALSE
+                ENDIF
+            ENDDO
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
+        snapshot AS LOGIC, allowReaders AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
-            VAR baseRdd := SqlWorkarea.TryGetRdd(tableName)
             IF baseRdd != NULL
+                IF allowReaders .AND. baseRdd IS Workarea VAR cursor .AND. SqlDatabaseAdapter.CursorStorage(cursor) != NULL .AND. ;
+                   CanCopyFilter(cursor)
+                    SqlDatabaseAdapter.OpenCursorReader(cursor, cloneAlias)
+                    RETURN
+                ENDIF
                 IF !baseRdd:Flush()
                     SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
                 ENDIF
@@ -604,7 +625,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                     ENDIF
                 ENDIF
 
-                CreateSnapshotFromRdd(baseRdd, cloneAlias)
+                CreateSnapshotFromRdd(baseRdd, cloneAlias, snapshot)
                 RETURN
             ENDIF
 
@@ -621,7 +642,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING) AS VOID
+    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING, physical AS LOGIC) AS VOID
         LOCAL cloneRdd := NULL AS IRdd
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL savedRecNo := (LONG)baseRdd:RecNo AS LONG
@@ -633,14 +654,26 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias)
             SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
-            SqlWorkarea.GoTopChecked(baseRdd)
+            IF physical
+                // UPDATE FROM evaluates physical rows independently of the caller's filter.
+                SqlWorkarea.GoToChecked(baseRdd, 1)
+            ELSE
+                SqlWorkarea.GoTopChecked(baseRdd)
+            ENDIF
             DO WHILE !baseRdd:EoF
                 SqlWorkarea.AppendChecked(cloneRdd, TRUE)
                 FOR LOCAL col := 1 AS INT TO fieldCount
                     VAR val := baseRdd:GetValue(col)
                     SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
                 NEXT
-                SqlWorkarea.SkipChecked(baseRdd, 1)
+                IF physical
+                    IF baseRdd:Deleted .AND. !cloneRdd:Delete()
+                        SqlWorkarea.ThrowRddError("Copy deleted row", cloneAlias)
+                    ENDIF
+                    SqlWorkarea.GoToChecked(baseRdd, baseRdd:RecNo + 1u)
+                ELSE
+                    SqlWorkarea.SkipChecked(baseRdd, 1)
+                ENDIF
             ENDDO
             SqlWorkarea.GoTopChecked(cloneRdd)
         CATCH
@@ -716,6 +749,7 @@ END CLASS
 /// correlated subquery analysis, work-area isolation, and NULL-extended propagation.
 /// </summary>
 INTERNAL CLASS SqlCorrelationScope
+    INTERNAL IsDml AS LOGIC
     INTERNAL INITONLY OwnAliases AS Dictionary<STRING,STRING>
     INTERNAL INITONLY AliasScope AS SqlAliasScope
     INTERNAL INITONLY NullExtendedTables AS Dictionary<STRING,LOGIC>
@@ -725,6 +759,7 @@ INTERNAL CLASS SqlCorrelationScope
         nullExtendedTables AS Dictionary<STRING,LOGIC>, parent AS SqlCorrelationScope)
         SELF:OwnAliases := ownAliases
         SELF:Parent := parent
+        SELF:IsDml := parent != NULL .AND. parent:IsDml
         SELF:AliasScope := SqlAliasScope{ownAliases, parent?:AliasScope}
         SELF:NullExtendedTables := nullExtendedTables
         RETURN

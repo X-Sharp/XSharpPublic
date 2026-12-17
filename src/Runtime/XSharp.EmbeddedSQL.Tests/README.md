@@ -423,7 +423,18 @@ SQL and the RDD enforce read-only access to `SELECT` results unless you specify 
 
 `DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE`, clearing `DBI_ISTEMPORARY`, or starting transactional writes creates the DBF if needed. Once created, it stays on disk until close. A temporary cursor removes its files on close unless retained by clearing `DBI_ISTEMPORARY`.
 
-Visual FoxPro 9.0.7423 allows `USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor` on an exclusive cursor. In X#, opening the same file a second time fails while the cursor is open. SQL self-joins and correlated subqueries can still reference the cursor more than once. They use a temporary copy for each additional work area.
+### Read-only work areas on a temporary cursor
+
+`USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor NOUPDATE` opens a read-only work area on the same exclusive temporary DBFVFP cursor in the current data session. X# requires `NOUPDATE` for this operation. The source can be read-only or writable, in memory or on disk. Cursors with memo storage, indexes or transaction participation are ineligible. Ordinary file opens remain subject to the exclusive lock.
+
+The new alias starts unfiltered and has its own record pointer and filter. Changes through the writer are visible to readers. Closing the original alias leaves the other aliases usable. The last close releases the storage and removes any temporary DBF. Close the additional work areas before using `PACK` or `ZAP`, changing the schema, adding indexes, enabling transactions or clearing `DBI_ISTEMPORARY`. Direct writes through raw streams or handles bypass read-only protection and cache updates.
+
+SQL self-joins and correlated subqueries use independent readers where possible. SQL copies the source filter into each reader. When a filter names a specific alias or the cursor cannot share storage, SQL can still copy the rows. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
+
+Two differences from Visual FoxPro 9.0.7423 are intentional. The following cases were checked with optimizations both on and off.
+
+- With employee IDs 1 through 4 and `SET FILTER TO id < 4`, `SELECT s.id AS sid, t.id AS tid FROM emp s INNER JOIN emp t ON s.id = t.id ORDER BY s.id INTO CURSOR pairs` returns three rows in X# and four in VFP. X# respects the active source filter on both sides.
+- `UPDATE child SET amount = parent.amount FROM emp child INNER JOIN emp parent ON child.prev = parent.id` reads each parent's original amount in X#. For IDs 1 through 4 with parent IDs 0 through 3 and amounts 10, 20, 30 and 40, X# produces 10, 10, 20, 30. VFP produces 10, 10, 10, 10 as earlier updates propagate along the chain.
 
 ## Default SELECT cursor alias and TOP extensions
 

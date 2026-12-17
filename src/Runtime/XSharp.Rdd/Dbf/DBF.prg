@@ -1057,7 +1057,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PRIVATE METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
         TRY
             TRY
-                SELF:_oStream:Dispose()
+                IF !(SELF IS DBFVFP VAR fox) .OR. fox:ReleaseCursorStorage()
+                    SELF:_oStream:Dispose()
+                ENDIF
             FINALLY
                 // During initialization the field list may be only partially populated.
                 IF initialized .AND. SELF:_HasMemo
@@ -1260,7 +1262,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL isOK := FALSE AS LOGIC
         SELF:SetOpenInfo(info, _Extension, FALSE)
         // Schema recovery may need to remove even an existing DBF before opening it.
-        IF SELF IS DBFVFP
+        IF SELF IS DBFVFP .AND. info:CursorSource == NULL
             TRY
                 DbSchemaChange.CheckPending(SELF:_FileName)
             CATCH busy AS System.IO.IOException WHEN (busy:HResult & 65535) == 32 .OR. (busy:HResult & 65535) == 33

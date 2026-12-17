@@ -534,6 +534,8 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection) AS LOGIC CLIPPER
 
     LOCAL cDriver := "DBFVFP" AS STRING
+    LOCAL source := NULL AS Workarea
+    VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
     IF !IsNil(uArea)
         DbSelectArea(uArea)
     ENDIF
@@ -546,15 +548,14 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         if File(cDataFile)
             cDataFile := FPathName()
         endif
-        // locate the area with the same filename
-        for var i := 1u to Workareas.MaxWorkareas
-            var area := RuntimeState.DataSession:GetRDD(i)
-            if area is Workarea var wa .and. String.Compare(wa:FileName, cDataFile, TRUE) == 0
+        IF DbTableFileSwap.FindOpenTable(cDataFile) IS Workarea VAR wa
+            IF wa:Exclusive .AND. wa:Driver == cDriver .AND. wa:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR temporary .AND. temporary
+                source := wa
+            ELSE
                 lShared := wa:Shared
                 lReadOnly := wa:ReadOnly
-                EXIT
-            endif
-        next
+            ENDIF
+        ENDIF
     ENDIF
     if IsNil(cAlias)
         cAlias := System.IO.Path.GetFileNameWithoutExtension( cDataFile ):ToUpper()
@@ -565,6 +566,26 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
             ENDDO
         ENDIF
 
+    ENDIF
+    IF source != NULL
+        // A temporary cursor's logical path need not name a file owned by the cursor.
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            IF !IsNil(lReadOnly) .AND. lReadOnly
+                opened := CoreDb.UseCursorAgain(FALSE, source, cAlias)
+            ELSE
+                RuntimeState.LastRddError := Error{"Opening a temporary cursor AGAIN requires NOUPDATE."}
+            ENDIF
+            IF !opened
+                RuntimeState.LastRddError ??= Error{"Could not open temporary cursor AGAIN: " + source:Alias}
+                RETURN _DbThrowErrorOnFailure(__FUNCTION__, FALSE)
+            ENDIF
+            RETURN TRUE
+        FINALLY
+            IF !opened
+                RuntimeState.Workareas:CurrentWorkareaNO := previous
+            ENDIF
+        END TRY
     ENDIF
     RETURN DbUseArea(FALSE, cDriver, cDataFile, cAlias, lShared, lReadOnly)
 

@@ -274,7 +274,13 @@ PUBLIC CLASS SqlSafetyTests
                 LOCAL rows := __FoxArray{1, 1} AS __FoxArray
                 SELECT a.id FROM collision_src a JOIN collision_src b ON a.id=b.id INTO ARRAY rows
                 Check.Equal(7, (INT)rows[1, 1])
-                Check.True(paths:Count >= 2)
+                // Only the array result needs a temporary DBF. Force a snapshot for the second join.
+                Check.Single(paths)
+                DbSetFilter("collision_src->id = 7")
+                SELECT a.id FROM collision_src a JOIN collision_src b ON a.id=b.id INTO ARRAY rows
+                DbSetFilter(NULL)
+                Check.Equal(7, (INT)rows[1, 1])
+                Check.Equal(3, paths:Count)
                 SELECT id FROM collision_src INTO CURSOR collision_ro
                 VAR result := RuntimeState.Workareas:CurrentWorkarea
                 Check.Throws<RddError>({ => result:Info(DBI_FILEHANDLE, NULL) })
@@ -450,6 +456,208 @@ PUBLIC CLASS SqlSafetyTests
             Check.Equal(rows == 0, Eof())
             Check.Equal("LONGDISPLAYLABEL", FieldName(2))
             CloseCursorAndCheckStream(FALSE)
+        }, FALSE)
+        RETURN
+
+    PRIVATE STATIC METHOD CountCursorReaders(source AS IRdd, work AS Action) AS INT
+        VAR readers := List<IRdd>{}
+        LOCAL observe := { sender, args =>
+            IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen
+                Check.NotSame(source, sender)
+                Check.NotEqual(source:Area, sender:Area)
+                Check.True((LOGIC)sender:Info(DBI_ISREADONLY, NULL))
+                Check.True((LOGIC)sender:Info(DBI_ISTEMPORARY, NULL))
+                VAR storage := source:Info(DBI_CURSORSTORAGE, NULL)
+                Check.NotNull(storage)
+                Check.Same(storage, sender:Info(DBI_CURSORSTORAGE, NULL))
+                readers:Add(sender)
+            ENDIF
+        } AS XSharp.DbNotifyEventHandler
+        CoreDb.Notify += observe
+        TRY
+            work()
+        FINALLY
+            CoreDb.Notify -= observe
+        END TRY
+        FOREACH VAR reader IN readers
+            Check.True(((Workarea)reader):Closed)
+        NEXT
+        RETURN readers:Count
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD DuplicateCursorReaders(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR reader_src (id I, qty I NULL)
+            INSERT INTO reader_src VALUES (1, 10)
+            INSERT INTO reader_src VALUES (2, 20)
+            INSERT INTO reader_src VALUES (3, .NULL.)
+            SELECT id, qty AS LongQuantityName FROM reader_src INTO CURSOR reader_rows
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            DbGoTo(2)
+            Check.Equal(2, CountCursorReaders(source, { =>
+                SELECT a.id, b.LongQuantityName AS MiddleQty, c.LongQuantityName AS LastQty ;
+                    FROM reader_rows a JOIN reader_rows b ON b.id = a.id + 1 ;
+                    JOIN reader_rows c ON c.id = b.id + 1 INTO CURSOR reader_result
+            }))
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, (INT)FieldGet(1))
+            Check.Equal(20, (INT)FieldGet(2))
+            Check.True(IsNull(FieldGet(3)))
+            Check.True(CountCursorReaders(source, { =>
+                SELECT a.id FROM reader_rows a WHERE EXISTS ;
+                    (SELECT b.id FROM reader_rows b WHERE b.id > a.id) INTO CURSOR reader_result
+            }) > 0)
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(2, (INT)source:RecNo)
+            Check.Same(source, RuntimeState.Workareas:GetRDD(source:Area))
+            Check.False(File.Exists((STRING)source:Info(DBI_FULLPATH, NULL)))
+            Check.Equal(3, RuntimeState.Workareas:OpenAliases:Count)
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD DuplicateCursorFilters(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR filter_src (id I)
+            INSERT INTO filter_src VALUES (1)
+            INSERT INTO filter_src VALUES (2)
+            INSERT INTO filter_src VALUES (3)
+            INSERT INTO filter_src VALUES (4)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            DbSetFilter("id < 4")
+            Check.Equal(1, CountCursorReaders(source, { =>
+                SELECT s.id AS sid, t.id AS tid FROM filter_src s INNER JOIN filter_src t ;
+                    ON s.id = t.id ORDER BY s.id INTO CURSOR filtered_rows
+            }))
+            VerifyTable(3, "Both aliases honor the source filter", FALSE, {{1, 1}, {2, 2}, {3, 3}})
+            DbSelectArea("filter_src")
+            LOCAL joinRows := { =>
+                SELECT a.id, b.id AS secondid FROM filter_src a CROSS JOIN filter_src b INTO CURSOR filtered_rows
+            } AS Action
+            // The description need not be equivalent to the supplied closure.
+            VAR limit := 2
+            LOCAL predicate := {|| (INT)FieldGet(1) <= limit } AS CODEBLOCK
+            DbSetFilter(predicate, "id > 100")
+            DbGoTop()
+            Check.False(Eof())
+            Check.Equal(1, CountCursorReaders(source, joinRows))
+            Check.Equal(4, (INT)RecCount())
+            DbSelectArea("filter_src")
+            Check.Equal("id > 100", DbFilter())
+            DbGoTop()
+            Check.Equal(1, (INT)FieldGet(1))
+            DbSetFilter("filter_src->id > 2")
+            Check.Equal(0, CountCursorReaders(source, joinRows))
+            Check.Equal(4, (INT)RecCount())
+            DbSelectArea("filter_src")
+            Check.Equal("filter_src->id > 2", DbFilter())
+            DbSetFilter(NULL)
+            INDEX ON id TAG byid
+            Check.Equal(0, CountCursorReaders(source, joinRows))
+            Check.Equal(16, (INT)RecCount())
+            CREATE CURSOR memo_src (id I, notes M)
+            INSERT INTO memo_src VALUES (1, "saved")
+            Check.Equal(0, CountCursorReaders(RuntimeState.Workareas:CurrentWorkarea, { =>
+                SELECT b.notes FROM memo_src a JOIN memo_src b ON a.id = b.id INTO CURSOR memo_result
+            }))
+            Check.Equal("saved", (STRING)FieldGet(1))
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE, TRUE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, FALSE)];
+    PUBLIC METHOD UpdateCursorSnapshot(disabled AS LOGIC, explicitReader AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR chain (id I, parentid I, amount I)
+            FOR VAR n := 1 TO 4
+                INSERT INTO chain VALUES (n, n - 1, n * 10)
+            NEXT
+            VAR target := RuntimeState.Workareas:CurrentWorkarea
+            IF explicitReader
+                Check.True(CoreDb.UseCursorAgain(TRUE, target, "oldchain"))
+                DbSetFilter("id = 99")
+                DbGoTo(3)
+                UPDATE chain SET amount = p.amount FROM oldchain p WHERE chain.parentid = p.id
+                Check.Equal("OLDCHAIN", Alias())
+                Check.Equal(3, (INT)RecNo())
+                Check.Equal("id = 99", DbFilter())
+            ELSE
+                UPDATE child SET amount = parent.amount FROM chain child INNER JOIN chain parent ON child.parentid = parent.id
+            ENDIF
+            Check.Equal(3, (INT)_TALLY)
+            DbSelectArea("chain")
+            VerifyTable(4, "UPDATE FROM reads the original amounts", FALSE, ;
+                {{1, 0, 10}, {2, 1, 10}, {3, 2, 20}, {4, 3, 30}})
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD DuplicateCursorFailure(moveReader AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR read_src (id I)
+            INSERT INTO read_src VALUES (1)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            LOCAL reader := NULL AS IRdd
+            LOCAL fail := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen
+                    reader := sender
+                    IF moveReader
+                        VAR areas := RuntimeState.Workareas
+                        Check.True(areas:MoveArea(sender, areas:FindEmptyArea(TRUE), "movedreader"))
+                        RETURN
+                    ENDIF
+                    THROW InvalidOperationException{"Injected SQL reader failure"}
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += fail
+            TRY
+                Check.ThrowsAny<Exception>({ =>
+                    SELECT a.id FROM read_src a JOIN read_src b ON a.id = b.id INTO CURSOR read_result
+                })
+            FINALLY
+                CoreDb.Notify -= fail
+            END TRY
+            Check.NotNull(reader)
+            IF moveReader
+                Check.Equal("MOVEDREADER", reader:Alias)
+            ENDIF
+            Check.True(((Workarea)reader):Closed)
+            Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+            Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+            Check.Equal(1, (INT)FieldGet(1))
+        }, FALSE)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD SharedCursorSchemaChanges() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR ddl_src (id I)
+            INSERT INTO ddl_src VALUES (7)
+            SELECT id FROM ddl_src INTO CURSOR ddl_rows READWRITE
+            VAR writer := RuntimeState.Workareas:CurrentWorkarea
+            VAR path := DBF()
+            Check.True(CoreDb.UseCursorAgain(TRUE, writer, "ddl_reader"))
+            VAR reader := RuntimeState.Workareas:CurrentWorkarea
+            Check.ThrowsAny<Error>({ =>
+                ALTER TABLE ddl_rows ADD COLUMN extra I
+            })
+            Check.ThrowsAny<Error>({ =>
+                CREATE CURSOR ddl_rows (replacement I)
+            })
+            Check.ThrowsAny<Error>({ =>
+                CREATE CURSOR ddl_reader (replacement I)
+            })
+            PRIVATE sharedPath := path
+            Check.ThrowsAny<Error>({ =>
+                SELECT id FROM ddl_src INTO TABLE (sharedPath)
+            })
+            Check.Same(writer, RuntimeState.Workareas:GetRDD(writer:Area))
+            Check.Same(reader, RuntimeState.Workareas:GetRDD(reader:Area))
+            Check.Equal(7, (INT)reader:GetValue(1))
+            Check.False(File.Exists(path))
+            DbCloseArea("ddl_reader")
+            DbSelectArea("ddl_rows")
+            ALTER TABLE ddl_rows ADD COLUMN extra I
+            Check.Equal(2, (INT)FieldPos("extra"))
         }, FALSE)
         RETURN
 

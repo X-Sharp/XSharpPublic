@@ -339,6 +339,17 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC METHOD MarkPathTransactable(path AS STRING) AS VOID
             VAR normalized := NormalizePath(path)
             IF normalized:Length > 0
+                FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                    IF rdd IS IDbTransactableRdd VAR tx .AND. tx:IsTemporaryCursor .AND. ;
+                        String.Equals(tx:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
+                        // A single eligible cursor identifies itself. Attached aliases share a separate identity.
+                        VAR storage := rdd:Info(DBI_CURSORSTORAGE, NULL)
+                        IF storage != NULL .AND. !Object.ReferenceEquals(storage, rdd)
+                            RuntimeState.LastRddError := DbTransactionManager.CreateError(1708u, "File is open in another work area.")
+                            RETURN
+                        ENDIF
+                    ENDIF
+                NEXT
                 SELF:_transactablePaths:Add(normalized)
             ENDIF
             RETURN
@@ -959,6 +970,7 @@ BEGIN NAMESPACE XSharp.RDD
             IF rdd IS IDbTransactableRdd VAR tx
                 IF !tx:AutoEnlist
                     GetOrCreateSession():MarkPathTransactable(tx:FullPath)
+                    RETURN IsPathTransactable(tx:FullPath)
                 ENDIF
                 RETURN TRUE
             ENDIF

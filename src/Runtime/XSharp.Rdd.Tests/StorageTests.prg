@@ -222,12 +222,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        PRIVATE STATIC METHOD WithMemoryCursor(work AS Action<DBFVFP, STRING>, width := 12 AS INT) AS VOID
+        PRIVATE STATIC METHOD WithMemoryCursor(work AS Action<DBFVFP, STRING>, width := 12 AS INT, ;
+                fields := NULL AS RddFieldInfo[]) AS VOID
             WithRddDirectory({dir =>
                 VAR session := DataSession{"temporary DBFVFP"}
                 VAR previous := RuntimeState.SetDataSession(session)
                 TRY
-                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "I:+", 4, 0}, RddFieldInfo{"City", "C", width, 0}}
+                    fields ??= <RddFieldInfo>{RddFieldInfo{"Id", "I:+", 4, 0}, RddFieldInfo{"City", "C", width, 0}}
                     VAR name := Path.Combine(dir, "cities.dbf")
                     Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "cities", "", TRUE, FALSE, 1252, TRUE))
                     VAR table := (DBFVFP)session:CurrentWorkarea
@@ -239,6 +240,256 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 FINALLY
                     DataSession.Close(session)
                     RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD CursorReaderLifetime(persistent AS LOGIC, readOnlySource AS LOGIC) AS VOID
+            WithMemoryCursor({table, name =>
+                VAR areas := RuntimeState.Workareas
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:Flush())
+                table:SetReadOnly(readOnlySource)
+                table:OpenInfo:ReadOnly := readOnlySource
+                LOCAL handle := IntPtr.Zero AS IntPtr
+                IF persistent
+                    handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
+                ENDIF
+                table:GetField(2):Caption := "Location"
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "firstview"))
+                VAR first := (DBFVFP)areas:CurrentWorkarea
+                Assert.Equal("Location", first:GetField(2):Caption)
+                first:GetField(2):Caption := "Destination"
+                Assert.Equal("Location", table:GetField(2):Caption)
+                VAR storage := table:Info(DbInfo.DBI_CURSORSTORAGE, NULL)
+                Assert.NotNull(storage)
+                Assert.Same(storage, first:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.Equal(name, first:FullPath)
+                first:SetReadOnly(FALSE)
+                Assert.True(first:ReadOnly)
+                Assert.True(first:Exclusive)
+                Assert.Equal(readOnlySource, table:ReadOnly)
+                Assert.True(CoreDb.UseCursorAgain(TRUE, first, "nextview"))
+                VAR second := (DBFVFP)areas:CurrentWorkarea
+                Assert.Same(storage, second:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.Equal(2u, table:RecNo)
+                Assert.True(first:GoBottom())
+                Assert.Equal(2, (INT)first:GetValue(1))
+                Assert.Equal(1, (INT)second:GetValue(1))
+                Assert.Throws<RddError>({ => second:PutValue(2, "Paris") })
+                RuntimeState.LastRddError := NULL
+                Assert.True(areas:CloseArea(table))
+                Assert.True(first:GoTop())
+                Assert.Equal(1, (INT)first:GetValue(1))
+                Assert.True(areas:CloseArea(first))
+                Assert.Equal(persistent, File.Exists(name))
+                Assert.True(second:GoBottom())
+                Assert.Equal(2, (INT)second:GetValue(1))
+                IF persistent
+                    Assert.Same(FGetStream(handle), second:Info(DbInfo.DBI_FILESTREAM, NULL))
+                ENDIF
+                Assert.True(areas:CloseArea(second))
+                Assert.False(File.Exists(name))
+                IF persistent
+                    Assert.Null(FGetStream(handle))
+                ENDIF
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CursorReaderPendingChanges() AS VOID
+            WithMemoryCursor({table, name =>
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "viewrows"))
+                VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                Assert.True(reader:EoF)
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, 7))
+                Assert.True(table:PutValue(2, "Rome"))
+                Assert.Equal(2u, reader:RecNo)
+                Assert.True(reader:EoF)
+                Assert.Equal(1u, reader:RecCount)
+                Assert.True(reader:GoTop())
+                Assert.Equal(7, (INT)reader:GetValue(1))
+                Assert.Equal("Rome", (STRING)reader:GetValue(2))
+                Assert.True(CoreDb.UseCursorAgain(TRUE, reader, "anotherreader"))
+                VAR another := RuntimeState.Workareas:CurrentWorkarea
+                Assert.Equal(1u, another:RecCount)
+                Assert.True(another:GoBottom())
+                Assert.Equal("Rome", (STRING)another:GetValue(2))
+                Assert.True(table:IsHot)
+                Assert.True(table:PutValue(1, DBNull.Value))
+                Assert.True(table:PutValue(2, "ABCDEFGHIJKL"))
+                Assert.Same(DBNull.Value, reader:GetValue(1))
+                Assert.Same(DBNull.Value, another:GetValue(1))
+                Assert.Equal("ABCDEFGHIJKL", (STRING)reader:GetValue(2))
+                Assert.True(table:IsHot)
+                Assert.True(table:Delete())
+                Assert.True(reader:Deleted)
+                Assert.True(table:Recall())
+                Assert.False(reader:Deleted)
+                Assert.True(table:GoCold())
+                Assert.Same(DBNull.Value, reader:GetValue(1))
+                Assert.True(table:PutValue(1, 8))
+                Assert.True(table:PutValue(2, "Paris"))
+                Assert.Equal(8, (INT)reader:GetValue(1))
+                Assert.Equal("Paris", (STRING)reader:GetValue(2))
+                table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                Assert.Same(DBNull.Value, reader:GetValue(1))
+                Assert.Equal("ABCDEFGHIJKL", (STRING)reader:GetValue(2))
+                Assert.True(table:Append(TRUE))
+                Assert.True(reader:GoBottom())
+                Assert.Equal(2u, reader:RecNo)
+                Assert.True(table:Refresh())
+                Assert.Equal(1u, reader:RecCount)
+                Assert.True(reader:EoF)
+                Assert.False(File.Exists(name))
+            }, 12, <RddFieldInfo>{RddFieldInfo{"Id", "I:N", 4, 0}, RddFieldInfo{"City", "V:N", 12, 0}, ;
+                RddFieldInfo{"_NullFlags", "0", 1, 0}})
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CursorReaderFilterAndReadAhead(wide AS LOGIC) AS VOID
+            // A record larger than 16 KiB bypasses the read-ahead buffer.
+            VAR fields := RddFieldInfo[]{IIF(wide, 68, 2)}
+            fields[__ARRAYBASE__] := RddFieldInfo{"Id", "I", 4, 0}
+            fields[__ARRAYBASE__ + 1] := RddFieldInfo{"City", "C", 12, 0}
+            FOR VAR i := 2 TO fields:Length - 1
+                fields[__ARRAYBASE__ + i] := RddFieldInfo{"Pad" + i:ToString(), "C", 250, 0}
+            NEXT
+            WithMemoryCursor({table, name =>
+                FOREACH VAR city IN <STRING>{"Rome", "Paris"}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(2, city))
+                NEXT
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "filtered"))
+                VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                VAR previous := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    Assert.True(reader:SetFilter(DbFilterInfo{}{FilterText := "City = 'Paris'"}))
+                    Assert.True(reader:GoTop())
+                    Assert.Equal(2u, reader:RecNo)
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(reader:GoTop())
+                    Assert.Equal(1u, reader:RecNo)
+                    Assert.True(table:PutValue(2, "London"))
+                    Assert.True(reader:GoTop())
+                    Assert.Equal(2u, reader:RecNo)
+                    Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(table:GoCold())
+                    Assert.True(reader:GoTop())
+                    Assert.Equal(1u, reader:RecNo)
+                    Assert.True(table:Delete())
+                    Assert.True(table:GoCold())
+                    Assert.True(reader:Deleted)
+                    Assert.True(table:Recall())
+                    Assert.True(table:GoCold())
+                    Assert.False(reader:Deleted)
+                    Assert.False(table:HasActiveFilter)
+                FINALLY
+                    SetMacroCompiler(previous)
+                END TRY
+            }, 12, fields)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CursorReaderSurvivesSpill() AS VOID
+            WithMemoryCursor({table, name =>
+                Assert.True(table:Append(TRUE))
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "spillreader"))
+                VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                Assert.Equal(1, (INT)reader:GetValue(1))
+                FOR LOCAL n := 2 AS INT TO 5215
+                    Assert.True(table:Append(TRUE))
+                NEXT
+                Assert.False(File.Exists(name))
+                File.WriteAllText(name, "unrelated")
+                Assert.Throws<RddError>({ => table:Append(TRUE) })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal(5215u, reader:RecCount)
+                Assert.Equal("unrelated", File.ReadAllText(name))
+                File.Delete(name)
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(2, "last"))
+                Assert.True(File.Exists(name))
+                Assert.Equal(5216u, reader:RecCount)
+                Assert.Equal(1u, reader:RecNo)
+                Assert.True(reader:GoBottom())
+                Assert.Equal("last", ((STRING)reader:GetValue(2)):Trim())
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                Assert.True(reader:GoTop())
+                Assert.Equal(1, (INT)reader:GetValue(1))
+                Assert.True(reader:GoBottom())
+                Assert.Equal(5216, (INT)reader:GetValue(1))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+            }, 196)
+            RETURN
+
+        PRIVATE STATIC METHOD AssertCursorInUse() AS VOID
+            Assert.Equal(1708u, ((Error)RuntimeState.LastRddError):SubCode)
+            RuntimeState.LastRddError := NULL
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CursorReaderConflicts() AS VOID
+            WithMemoryCursor({table, name =>
+                VAR areas := RuntimeState.Workareas
+                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "CITIES"))
+                Assert.False(CoreDb.UseCursorAgain(FALSE, table, "occupied"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, table, ""))
+                Assert.Same(table, areas:CurrentWorkarea)
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "protectedview"))
+                VAR reader := (DBFVFP)areas:CurrentWorkarea
+                Assert.False(table:Pack())
+                AssertCursorInUse()
+                Assert.False(table:Zap())
+                AssertCursorInUse()
+                Assert.False(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                AssertCursorInUse()
+                FOREACH VAR area IN <DBFVFP>{table, reader}
+                    Assert.True((LOGIC)area:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
+                    AssertCursorInUse()
+                    Assert.True((LOGIC)area:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.False(DbTransactionManager.MakeRddTransactable(area))
+                    AssertCursorInUse()
+                NEXT
+                Assert.False(File.Exists(name))
+                Assert.True(areas:CloseArea(reader))
+                Assert.True(table:Zap())
+                Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "transactionview"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, reader, "closedview"))
+                Assert.Same(table, areas:GetRDD(table:Area))
+                Assert.Single(areas:OpenAliases)
+            })
+            RETURN
+
+        [Theory, InlineData("persistent"), InlineData("memo"), InlineData("index")];
+        PUBLIC METHOD UnsupportedCursorReaders(kind AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"unsupported reader"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", IIF(kind == "memo", "M", "I"), 4, 0}}
+                    VAR name := Path.Combine(dir, "source.dbf")
+                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, kind != "persistent"))
+                    VAR table := (DBFVFP)session:CurrentWorkarea
+                    IF kind == "index"
+                        Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                    ENDIF
+                    Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                    Assert.False(CoreDb.UseCursorAgain(TRUE, table, "othercursor"))
+                    Assert.Same(table, session:CurrentWorkarea)
+                    Assert.Single(session:OpenAliases)
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.SetDataSession(previous)
+                    SetMacroCompiler(compiler)
                 END TRY
             })
             RETURN

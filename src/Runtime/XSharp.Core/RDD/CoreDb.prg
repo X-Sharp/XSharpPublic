@@ -1633,6 +1633,34 @@ CLASS XSharp.CoreDb
 
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
         restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags, NULL)
+
+    /// <summary>Open an independent read-only work area on a temporary cursor in this session.</summary>
+    STATIC METHOD UseCursorAgain(lNew AS LOGIC, source AS IRdd, aliasName AS STRING) AS LOGIC
+        VAR session := RuntimeState.DataSession
+        RuntimeState.LastRddError := NULL
+        IF !(source IS Workarea VAR wa) .OR. !Object.ReferenceEquals(session:GetRDD(wa:Area), source) .OR. ;
+            session:FindAlias(wa:Alias) != wa:Area .OR. (!lNew .AND. session:CurrentWorkarea != NULL) .OR. ;
+            System.String.IsNullOrWhiteSpace(aliasName) .OR. !IsAliasUnused(aliasName) .OR. ;
+            wa:Info(DbInfo.DBI_CURSORSTORAGE, NULL) == NULL
+            RETURN FALSE
+        ENDIF
+        VAR previous := session:CurrentWorkareaNO
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            IF wa:Flush()
+                opened := CoreDb.UseArea(lNew, wa:GetType(), wa:FileName, aliasName, FALSE, TRUE, NULL, NULL, source)
+            ENDIF
+        FINALLY
+            IF !opened
+                session:CurrentWorkareaNO := previous
+            ENDIF
+        END TRY
+        RETURN opened
+
+    PRIVATE STATIC METHOD UseArea(lNew AS LOGIC, rddType AS System.Type, cName AS STRING, cAlias AS STRING, ;
+        lShare AS LOGIC, lReadOnly AS LOGIC, restoreCursorSchema AS System.Action<IRdd>, ;
+        cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>, source AS IRdd) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1665,7 +1693,7 @@ CLASS XSharp.CoreDb
                 area := oSession:CurrentWorkareaNO
             ENDIF
             IF ret
-                IF !oSession:CloseArea(area) .AND. oSession:GetRDD(area) != NULL
+                IF (source != NULL .OR. !oSession:CloseArea(area)) .AND. oSession:GetRDD(area) != NULL
                     RETURN FALSE
                 ENDIF
                 LOCAL oRdd := CoreDb.CreateRDDInstance( rddType, cAlias ) AS IRdd
@@ -1688,23 +1716,34 @@ CLASS XSharp.CoreDb
                     dboi:Workarea    := uiArea
                     dboi:RestoreCursorSchema := restoreCursorSchema
                     dboi:CursorCandidateTags := cursorCandidateTags
+                    dboi:CursorSource := source
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)
                         TRY
                             RuntimeState.LastRddError := NULL
                             ret := oRdd:Open( dboi )
+                            dboi:CursorSource := NULL
                             IF ret
                                 RAISE FileOpen oSession:GetRDD(uiArea):Info(DbInfo.DBI_FULLPATH,NULL)
+                                IF source != NULL
+                                    ret := Object.ReferenceEquals(oSession:GetRDD(uiArea), oRdd)
+                                ENDIF
                             ENDIF
 
                         CATCH e AS Exception
+                            dboi:CursorSource := NULL
                             Fail(e)
                             ret := FALSE
                         END TRY
                     ENDIF
-                    IF ! ret
-                        oSession:CloseArea(uiArea)
+                    IF !ret
+                        IF source == NULL
+                            oSession:CloseArea(uiArea)
+                        ELSE
+                            // FileOpen handlers can move or replace a reader before reporting failure.
+                            oSession:CloseArea(oRdd)
+                        ENDIF
                     ENDIF
                     oSession:CurrentWorkareaNO := uiArea
                 ENDIF

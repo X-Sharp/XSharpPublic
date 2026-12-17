@@ -420,7 +420,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var o = context.XsOrigin;
             if (o == null)
             {
-                return (context.Token, context.Token.Type == XP.FIELD ? context._Fields : context._Vars, context._XVars, context.Alias);
+                // after a syntax error ANTLR can leave the keyword empty
+                return (context.Token, context.Token?.Type == XP.FIELD ? context._Fields : context._Vars, context._XVars, context.Alias);
             }
             var f = o.Red<XS.FileWideVariableDeclarationSyntax>();
             var token = o.Token(f.Keyword);

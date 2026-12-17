@@ -1276,7 +1276,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 var parts = XSharpTreeTransformationRT.FilewidevarParts(context);
-                if (!_options.HasOption(CompilerOption.MemVars, context, _pragmas) && parts.Token.Type == XSharpParser.MEMVAR)
+                if (!_options.HasOption(CompilerOption.MemVars, context, _pragmas) && parts.Token?.Type != XSharpParser.FIELD && parts.Names.Count > 0)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_DynamicVariablesNotAllowed));
                 }

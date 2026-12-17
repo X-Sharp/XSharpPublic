@@ -148041,6 +148041,262 @@ AppConfig = Release,22222222-2222-2222-2222-222222222222
   Optimize=0
 ENDApplication = F007 - FoxPro old style assignment with AND OR and comparisons
 
+ApplicationGroup = 70E3DAB7-5F3E-45A2-B617-437A91064B55
+; ************** APPLICATION F008 - FoxPro property or field indexed with parentheses *************
+Application = F008 - FoxPro property or field indexed with parentheses
+IDEVersion = 1.06
+GalleryName = 
+GalleryPage = 
+GalleryDefaultName = 
+Target = 0
+Platform = AnyCPU
+Language = XSharp
+Runtime = CLR4
+NetVersion = 
+Dialect = FoxPro
+Folder = %ProjectPath%\Applications\F008\
+PrgSubFolder = \Prg
+ResourcesSubFolder = 
+Description = 
+NameSpace = 
+Assembly = F008
+Extension = 
+ApplicationIcon = 
+OutputFolder = 
+Frameworks = 1
+GUID = CF9893DA-3217-481D-B0E4-36A227C519CD
+IncludeInProjectBuild = 1
+IncludeInProjectSearch = 1
+IncludeInProjectExport = 1
+EmitAssemblyProperties = 0
+EmitNetVersion = 0
+IncludePath = 
+StdDefsFile = 
+AppToRun = 
+SignAssembly = 0
+KeyFile = 
+
+[ExportOptions]
+ExportResources = 0
+ExportImages = 0
+[F008 - FoxPro property or field indexed with parentheses FileGroups]
+[F008 - FoxPro property or field indexed with parentheses Files]
+File = %AppPath%\Prg\F008.prg
+FileGUID = AAB13A1C-798B-467A-A9A7-973B699B0879
+FileType = Code
+CopyToBin = 0
+[F008 - FoxPro property or field indexed with parentheses References]
+ReferenceGAC = CLR4,System,1,0,4.0.0.0
+ReferenceGAC = CLR4,System.Core,1,0,4.0.0.0
+ReferenceGAC = CLR4,XSharp.Core,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.RT,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.VFP,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.Rdd,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.Data,1,0,3.0.0.0
+[F008 - FoxPro property or field indexed with parentheses Resources]
+[F008 - FoxPro property or field indexed with parentheses Native Resources]
+[F008 - FoxPro property or field indexed with parentheses License files]
+[F008 - FoxPro property or field indexed with parentheses General Options]
+Switches=
+IgnoreWarnings=
+ZeroArrays=0
+CaseSensitive=0
+ImplicitNamespace=0
+VO1=0
+VO2=0
+VO3=0
+VO4=0
+VO5=0
+VO6=0
+VO7=0
+VO8=0
+VO9=0
+VO10=0
+VO11=0
+VO12=0
+VO13=0
+VO14=0
+VO15=1
+VO16=0
+VO17=0
+FOX1=0
+FOX2=1
+XPP1=0
+LateBound=1
+Unsafe=0
+Undeclared=0
+EnforceSelf=0
+EnforceOverride=0
+UseNativeVersion=0
+MemVar=1
+IgnoreStdDefs=0
+Ovf=0
+FOvf=0
+ModernSyntax=0
+NamedArgs=0
+InitLocals=0
+AllowOldStyleAssignments=1
+AllowDotOption=1
+ResponseOnly=0
+[F008 - FoxPro property or field indexed with parentheses Configurations]
+AppConfig = Debug,11111111-1111-1111-1111-111111111111
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=1
+  DebugInit=1
+  DefineDebug=1
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+AppConfig = Release,22222222-2222-2222-2222-222222222222
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=0
+  DebugInit=0
+  DefineDebug=0
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+ENDApplication = F008 - FoxPro property or field indexed with parentheses
+
+ApplicationGroup = 70E3DAB7-5F3E-45A2-B617-437A91064B55
+; ************** APPLICATION F009 - FoxPro (o.Prop) AND (x) is not a typecast *************
+Application = F009 - FoxPro (o.Prop) AND (x) is not a typecast
+IDEVersion = 1.06
+GalleryName = 
+GalleryPage = 
+GalleryDefaultName = 
+Target = 0
+Platform = AnyCPU
+Language = XSharp
+Runtime = CLR4
+NetVersion = 
+Dialect = FoxPro
+Folder = %ProjectPath%\Applications\F009\
+PrgSubFolder = \Prg
+ResourcesSubFolder = 
+Description = 
+NameSpace = 
+Assembly = F009
+Extension = 
+ApplicationIcon = 
+OutputFolder = 
+Frameworks = 1
+GUID = 565B3AA2-0B15-4110-974C-1A5624BA930E
+IncludeInProjectBuild = 1
+IncludeInProjectSearch = 1
+IncludeInProjectExport = 1
+EmitAssemblyProperties = 0
+EmitNetVersion = 0
+IncludePath = 
+StdDefsFile = 
+AppToRun = 
+SignAssembly = 0
+KeyFile = 
+
+[ExportOptions]
+ExportResources = 0
+ExportImages = 0
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast FileGroups]
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast Files]
+File = %AppPath%\Prg\F009.prg
+FileGUID = 7C088753-7A85-403B-A9FA-5A3EACCFCB78
+FileType = Code
+CopyToBin = 0
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast References]
+ReferenceGAC = CLR4,System,1,0,4.0.0.0
+ReferenceGAC = CLR4,System.Core,1,0,4.0.0.0
+ReferenceGAC = CLR4,XSharp.Core,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.RT,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.VFP,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.Rdd,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.Data,1,0,3.0.0.0
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast Resources]
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast Native Resources]
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast License files]
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast General Options]
+Switches=
+IgnoreWarnings=
+ZeroArrays=0
+CaseSensitive=0
+ImplicitNamespace=0
+VO1=0
+VO2=0
+VO3=0
+VO4=0
+VO5=0
+VO6=0
+VO7=0
+VO8=0
+VO9=0
+VO10=0
+VO11=0
+VO12=0
+VO13=0
+VO14=0
+VO15=1
+VO16=0
+VO17=0
+FOX1=0
+FOX2=1
+XPP1=0
+LateBound=1
+Unsafe=0
+Undeclared=0
+EnforceSelf=0
+EnforceOverride=0
+UseNativeVersion=0
+MemVar=1
+IgnoreStdDefs=0
+Ovf=0
+FOvf=0
+ModernSyntax=0
+NamedArgs=0
+InitLocals=0
+AllowOldStyleAssignments=1
+AllowDotOption=1
+ResponseOnly=0
+[F009 - FoxPro (o.Prop) AND (x) is not a typecast Configurations]
+AppConfig = Debug,11111111-1111-1111-1111-111111111111
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=1
+  DebugInit=1
+  DefineDebug=1
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+AppConfig = Release,22222222-2222-2222-2222-222222222222
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=0
+  DebugInit=0
+  DefineDebug=0
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+ENDApplication = F009 - FoxPro (o.Prop) AND (x) is not a typecast
+
 ApplicationGroup = A95A4D23-3574-40FD-B873-22D28ACCA212
 ; ************** APPLICATION D006 - Primary constructor and no parameter  type *************
 Application = D006 - Primary constructor and no parameter  type

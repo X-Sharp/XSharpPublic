@@ -396,6 +396,46 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, clause.Filter, MakeBlock(stmts)));
         }
 
+        protected override void VisitLocalvar([NotNull] XP.LocalvarContext context)
+        {
+            // VFP: LOCAL laX[n] or laX(n), with or without AS <type>, declares a VFP array, exactly like
+            // LOCAL ARRAY laX[n]. The type is only a hint in VFP and is ignored here too.
+            // Without this, LOCAL laX[n] declared a VO ARRAY, so for example ALEN(laX, 1) did not compile (#1994).
+            // LOCAL DIM laX[n] AS <type> (.NET array) and LOCAL laX AS ARRAY (no dimensions) are unchanged.
+            if (_options.HasOption(CompilerOption.FoxArraySupport, context, PragmaOptions)
+                && context.ArraySub != null && context.Dim == null && context.Const == null
+                && context.Expression == null && context.ArraySub._ArrayIndex.Count <= 2
+                && (context.Parent as XP.CommonLocalDeclContext)?.Static == null)
+            {
+                context.SetSequencePoint();
+                var args = new List<ArgumentSyntax>();
+                args.Add(MakeArgument(GenerateNIL()));
+                foreach (var index in context.ArraySub._ArrayIndex)
+                {
+                    args.Add(MakeArgument(index.Get<ExpressionSyntax>()));
+                }
+                var initExpr = GenerateMethodCall(XSharpQualifiedFunctionNames.FoxRedim, MakeArgumentList(args.ToArray()), true);
+                initExpr.XNode = context.ArraySub;
+                var eqvalue = _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, initExpr);
+                var vardecl = _syntaxFactory.VariableDeclarator(context.Id.Get<SyntaxToken>(), null, eqvalue);
+                vardecl.XNode = context;
+                var variables = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
+                variables.Add(vardecl);
+                var ldecl = _syntaxFactory.LocalDeclarationStatement(
+                    attributeLists: default,
+                    awaitKeyword: null,
+                    usingKeyword: null,
+                    default,
+                    _syntaxFactory.VariableDeclaration(FoxarrayType, variables),
+                    SyntaxFactory.SemicolonToken);
+                _pool.Free(variables);
+                ldecl.XNode = context;
+                context.Put(ldecl);
+                return;
+            }
+            base.VisitLocalvar(context);
+        }
+
         public override void EnterLocalvar([NotNull] XP.LocalvarContext context)
         {
             base.EnterLocalvar(context);

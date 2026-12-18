@@ -16,6 +16,12 @@ GLOBAL _PAGENO    := 1 AS LONG
 GLOBAL _PAGETOTAL := 0 AS LONG
 /// <include file="XSharp.VFP.Docs.xml" path="doc/_PRETEXT/*" />
 GLOBAL _PRETEXT   := "" AS STRING
+/// <summary>The program that runs reports (VFP: HOME() + "ReportOutput.app"). Empty in X#: a VFP program then uses its own module.</summary>
+GLOBAL _REPORTOUTPUT  := "" AS STRING
+/// <summary>The program that previews reports (VFP: HOME() + "ReportPreview.app"). Empty in X#.</summary>
+GLOBAL _REPORTPREVIEW := "" AS STRING
+/// <summary>The program that builds reports (VFP: HOME() + "ReportBuilder.app"). Empty in X#.</summary>
+GLOBAL _REPORTBUILDER := "" AS STRING
 /// <include file="XSharp.VFP.Docs.xml" path="doc/_TALLY/*" />
 GLOBAL _TALLY    := 0 AS LONG
 /// <include file="XSharp.VFP.Docs.xml" path="doc/_TEXT/*" />

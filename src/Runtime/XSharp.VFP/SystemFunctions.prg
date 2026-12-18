@@ -65,6 +65,9 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         ENDIF
         retVal := strRetVal
 
+    CASE 2000 // SYS(2000, cFileSkeleton [, 1]): the first file name that matches cFileSkeleton, with 1 the next one
+        retVal := __Sys2000(uNewValue, uContextParam3)
+
     CASE 2015 // Returns a unique 10-character procedure name that begins with an underscore followed by a combination of letters and numbers.
         VAR strRet := "_" + Sys(3)
         retVal := Left(strRet,10)
@@ -96,6 +99,36 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         THROW NotImplementedException{}
     END SWITCH
     RETURN retVal
+
+INTERNAL STATIC CLASS Sys2000State
+    // the files found by the last SYS(2000, cFileSkeleton) and the position of the next one, per thread
+    [ThreadStatic];
+    STATIC Files AS List<STRING>
+    [ThreadStatic];
+    STATIC NextFile AS INT
+END CLASS
+
+// VFP returns the file name without its path, in upper case, and "" when there is no (more) matching file.
+// SYS(2000, cFileSkeleton, 1) continues with the files of the last SYS(2000, cFileSkeleton) call.
+INTERNAL FUNCTION __Sys2000(cFileSkeleton AS USUAL, nNext AS USUAL) AS STRING
+    IF IsNumeric(nNext) .AND. nNext == 1
+        IF Sys2000State.Files != NULL .AND. Sys2000State.NextFile < Sys2000State.Files:Count
+            Sys2000State.NextFile += 1
+            RETURN Sys2000State.Files[Sys2000State.NextFile - 1]  // List<>: 0-based, also in this 1-based project
+        ENDIF
+        RETURN ""
+    ENDIF
+    VAR files := List<STRING>{}
+    IF IsString(cFileSkeleton) .AND. ! String.IsNullOrWhiteSpace(cFileSkeleton)
+        // the same file search as ADIR(): files only, no hidden or system files
+        VAR aDirInfo := XSharp.RT.Functions.Directory((STRING) cFileSkeleton, "")
+        FOREACH aFile AS ARRAY IN aDirInfo
+            files:Add(((STRING) aFile[1]):ToUpper())
+        NEXT
+    ENDIF
+    Sys2000State.Files := files
+    Sys2000State.NextFile := 0
+    RETURN __Sys2000(NIL, 1)
 
 INTERNAL FUNCTION __Sys2600(nAddress AS USUAL, nLength AS USUAL, cNewString AS USUAL) AS STRING
     IF ! IsNumeric(nAddress) .OR. ! IsNumeric(nLength)

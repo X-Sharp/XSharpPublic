@@ -1865,6 +1865,33 @@ namespace XSharp.Syntax.Tests
             Assert.Same(ptr.Expr, ptr.XsOrigin.Context<XP.ExpressionContext>(Args(ptr)[1].Expression!));
         }
 
+        /// <summary>A macro of the full macro compiler: the codeblock or the codeblock body, from the macro node.</summary>
+        [Theory]
+        [InlineData("{|a| a + 1}", true)]
+        [InlineData("{ x => x }", true)]
+        [InlineData("1 + 2", false)]
+        [InlineData("a := 1, a + 1", false)]
+        [InlineData("{|| 1} + 2", false)]
+        public void MacroScript_Parts(string text, bool isCodeblock)
+        {
+            var fe = FrontEnd.Run(text, "macro.prg", ParserMacroScriptTests.MacroOptions());
+            Assert.False(fe.NewError);
+            var macro = Assert.IsType<XP.MacroScriptContext>(CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _));
+            Assert.NotNull(macro.XsOrigin);
+            var (cbExpr, code) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.MacroScriptParts(macro);
+            Assert.Same(macro.CbExpr, cbExpr);
+            Assert.Same(macro.Code, code);
+            Assert.Equal(isCodeblock, cbExpr != null);
+            Assert.Equal(isCodeblock, code == null);
+            Assert.NotNull(isCodeblock ? cbExpr!.XsOrigin : code!.XsOrigin);
+
+            // the same parts from the context alone (the ANTLR path)
+            var antlr = (XP.MacroScriptContext)fe.AntlrTree!;
+            var (antlrCb, antlrCode) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.MacroScriptParts(antlr);
+            Assert.Same(antlr.CbExpr, antlrCb);
+            Assert.Same(antlr.Code, antlrCode);
+        }
+
         [Fact]
         public void CodeblocksAndLambdas_Parts()
         {

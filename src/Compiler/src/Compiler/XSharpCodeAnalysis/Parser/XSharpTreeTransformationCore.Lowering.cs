@@ -2896,15 +2896,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return (o.Context<XP.IdentifierContext>(p.Identifier), o.Context<XP.ParameterDeclModsContext>(mod), o.Context<XP.DatatypeContext>(p.Type));
         }
 
-        /// <summary>The expressions and the statement block (null without one) of a codeblock, lambda or anonymous method node.</summary>
+        /// <summary>
+        /// The expressions and the statement block (null without one) of a codeblock, lambda or anonymous method node, or of a macro
+        /// node (the body of a macro of the full macro compiler, which has no statement block).
+        /// </summary>
         private static (Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.ExpressionSyntax> Expressions, XS.StatementBlockSyntax Block) CodeblockBody(XsOrigin o)
         {
-            switch (o.Red<XS.ExpressionSyntax>())
+            switch (o.Red<XS.XsSyntaxNode>())
             {
                 case XS.CodeblockExpressionSyntax cb:
                     return (cb.Expressions, cb.Block);
                 case XS.LambdaExpressionSyntax l:
                     return (l.Expressions, l.Block);
+                case XS.MacroScriptSyntax m:
+                    return (m.Expressions, null);
                 default:
                     var am = o.Red<XS.AnonymousMethodExpressionSyntax>();
                     return (am.Expressions, am.Block);
@@ -2954,6 +2959,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return (o.Token(am.AsyncKeyword), o.Token(am.DelegateKeyword),
                 am.Parameters.Count > 0 ? o.Own<XP.ExplicitAnonymousFunctionParamListContext>(XsRole.ParameterList) : null,
                 o.Own<XP.CodeblockCodeContext>(XsRole.Code));
+        }
+
+        /// <summary>
+        /// A macro of the full macro compiler (<c>macroScript</c>): the codeblock when the macro is one codeblock or lambda, otherwise
+        /// the codeblock body; the other one is null. From the macro node or the context.
+        /// </summary>
+        internal static (XP.CodeblockContext CbExpr, XP.CodeblockCodeContext Code) MacroScriptParts(XP.MacroScriptContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.CbExpr, context.Code);
+            }
+            return o.Red<XS.MacroScriptSyntax>().Codeblock != null
+                ? (o.Own<XP.CodeblockContext>(XsRole.Value), null)
+                : (null, o.Own<XP.CodeblockCodeContext>(XsRole.Code));
         }
 
         #endregion

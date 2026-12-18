@@ -129,6 +129,56 @@ namespace XSharp.Syntax.Tests
             Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
         }
 
+        /// <summary>
+        /// A member name in parentheses (XSharp.g4 #accessMemberWith: expr:(expr), the member of a late-bound access whose name the
+        /// expression gives) and a late-bound member in parentheses followed by a call (#accessMemberLate: expr:&amp;(expr)()).
+        /// </summary>
+        [Theory]
+        [InlineData("a:(b)")]
+        [InlineData("a:(&b)")]
+        [InlineData("a:(&b)()")]
+        [InlineData("a:(&b[1])()")]
+        [InlineData("a:(b)()")]
+        [InlineData("a.(b)")]
+        [InlineData("a:&(b)()")]
+        [InlineData("a:&(b)[1]")]
+        [InlineData("&(b)()")]
+        [InlineData("x := a:(b)")]
+        public void MemberNameInParentheses_BridgedTreeEqualsAntlr(string expression)
+        {
+            var fe = Run("FUNCTION F(a, b, x) AS USUAL\r\nRETURN " + expression + "\r\n");
+            Assert.False(fe.AntlrError);
+            Assert.False(fe.NewError);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, reason);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
+        /// <summary>A macro of the full macro compiler (XSharp.g4 macroScript): the bridged context equals ANTLR's.</summary>
+        [Theory]
+        [InlineData("{|a, b| a + b}")]
+        [InlineData("{ x => x * 2 }")]
+        [InlineData("1 + 2")]
+        [InlineData("a := 1, b := 2, a + b")]
+        [InlineData("{|| 1} + 2")]
+        [InlineData("1 // note")]
+        [InlineData("CUSTOMER->NAME")]
+        [InlineData("&cVar")]
+        [InlineData("{|| M->x := 1}")]
+        [InlineData("{||\r\nLOCAL x := 1 AS INT\r\nRETURN x\r\n}")]
+        [InlineData("{|a| \r\n ? a\r\n RETURN a + 1\r\n}")]
+        [InlineData("{|a| \r\n QOut(a)\r\n RETURN a + 1\r\n}")]
+        public void MacroScript_BridgedTreeEqualsAntlr(string macro)
+        {
+            var fe = FrontEnd.Run(macro, "macro.prg", ParserMacroScriptTests.MacroOptions());
+            Assert.False(fe.AntlrError);
+            Assert.False(fe.NewError);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, reason);
+            Assert.IsType<XSharpParser.MacroScriptContext>(bridged);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
         [Fact]
         public void SyntaxError_FallsBack()
         {

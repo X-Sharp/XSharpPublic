@@ -611,5 +611,6 @@ namespace XSharp.Syntax
         TupleType = 1311,
         TupleTypeElement = 1312,
         OmittedTypeArgument = 1313,
+        MacroScript = 1314,
     }
 }

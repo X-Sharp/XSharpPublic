@@ -2460,14 +2460,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitMacroScript([NotNull] XP.MacroScriptContext context)
         {
             ExpressionSyntax e = null;
-            if (context.CbExpr != null)
+            var (cbExpr, code) = MacroScriptParts(context);
+            if (cbExpr != null)
             {
-                e = context.CbExpr.Get<ExpressionSyntax>();
+                e = cbExpr.Get<ExpressionSyntax>();
                 e.XNode = null;
             }
-            else if (context.Code != null)
+            else if (code != null)
             {
-                var node = context.Code.CsNode;
+                var node = code.CsNode;
                 var body = node as BlockSyntax;
                 var expr = node as ExpressionSyntax;
                 if (body != null || expr != null)

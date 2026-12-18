@@ -28,6 +28,10 @@ namespace XSharp.Syntax.Bridge
         {
             _pos = 0;
             NotBridged.Clear();
+            if (unit.Members.Count == 1 && unit.Members[0] is MacroScriptSyntax macro)
+            {
+                return MacroScript(macro);
+            }
             if (_options.Dialect == LanguageService.CodeAnalysis.XSharp.XSharpDialect.FoxPro)
             {
                 return FoxSource(unit);
@@ -48,6 +52,35 @@ namespace XSharp.Syntax.Bridge
             src.AddChild(_eof);
             src.stop = _eof;    // matchedEOF: ExitRule takes LT(1)
             return src;
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>macroScript: ( CbExpr=codeblock | Code=codeblockCode ) EOS EOF</c>, the root of a macro of the full macro compiler.
+        /// The macro node is the origin; the codeblock is registered with the role Value, the codeblock body with the role Code.
+        /// </summary>
+        private XSharpParserRuleContext MacroScript(MacroScriptSyntax macro)
+        {
+            int at = _pos;
+            var ctx = Origin(Enter<XP.MacroScriptContext>(null), macro, at);
+            if (macro.Codeblock != null)
+            {
+                ctx.CbExpr = Child(Codeblock(ctx, macro.Codeblock, at), macro, at, XsRole.Value);
+            }
+            else
+            {
+                ctx.Code = CodeblockCode(ctx, macro, at, macro.Expressions, null, null);
+            }
+            if (Present(macro.Eos))
+            {
+                Match(ctx, macro.Eos);
+            }
+            if (_pos != _tokens.Count)
+            {
+                throw new NotBridgedException("macroScript", "tokens left after the macro at ordinal " + _pos);
+            }
+            ctx.AddChild(_eof);
+            ctx.stop = _eof;    // matchedEOF: ExitRule takes LT(1)
+            return ctx;
         }
 
         /// <summary>XSharp.g4 <c>entity</c>, registered by its declaration: a namespace lowered from the new tree reads it from there.</summary>

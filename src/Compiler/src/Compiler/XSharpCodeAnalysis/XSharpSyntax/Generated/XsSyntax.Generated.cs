@@ -3602,6 +3602,100 @@ namespace XSharp.Syntax.InternalSyntax
     }
 
     /// <summary>
+    /// A macro of the full macro compiler (XSharp.g4 macroScript: ( CbExpr=codeblock | Code=codeblockCode ) EOS EOF), the only member
+    /// of the compilation unit when the options are a macro script (Kind Script and MacroScript). Codeblock is the codeblock or lambda
+    /// when it is the whole macro. Otherwise the macro is a codeblock body (codeblockCode): Expressions holds one expression or a comma
+    /// list. codeblockCode's third form (eos statementBlock) cannot occur: a macro never starts with an EOS token. Eos is the final end
+    /// of statement.
+    /// </summary>
+    internal sealed partial class MacroScriptSyntax : MemberDeclarationSyntax
+    {
+        internal readonly ExpressionSyntax? codeblock;
+        internal readonly GreenNode? expressions;
+        internal readonly XsGreenToken? eos;
+
+        internal MacroScriptSyntax(XsSyntaxKind kind, ExpressionSyntax? codeblock, GreenNode? expressions, XsGreenToken? eos, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+          : base(kind, diagnostics, annotations)
+        {
+            this.SlotCount = 3;
+            if (codeblock != null)
+            {
+                this.AdjustFlagsAndWidth(codeblock);
+                this.codeblock = codeblock;
+            }
+            if (expressions != null)
+            {
+                this.AdjustFlagsAndWidth(expressions);
+                this.expressions = expressions;
+            }
+            if (eos != null)
+            {
+                this.AdjustFlagsAndWidth(eos);
+                this.eos = eos;
+            }
+        }
+
+        internal MacroScriptSyntax(XsSyntaxKind kind, ExpressionSyntax? codeblock, GreenNode? expressions, XsGreenToken? eos)
+          : base(kind)
+        {
+            this.SlotCount = 3;
+            if (codeblock != null)
+            {
+                this.AdjustFlagsAndWidth(codeblock);
+                this.codeblock = codeblock;
+            }
+            if (expressions != null)
+            {
+                this.AdjustFlagsAndWidth(expressions);
+                this.expressions = expressions;
+            }
+            if (eos != null)
+            {
+                this.AdjustFlagsAndWidth(eos);
+                this.eos = eos;
+            }
+        }
+
+        public ExpressionSyntax? Codeblock => this.codeblock;
+        public CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> Expressions => new CoreSyntax.SeparatedSyntaxList<ExpressionSyntax>(new CoreSyntax.SyntaxList<GreenNode>(this.expressions));
+        public XsGreenToken? Eos => this.eos;
+
+        internal override GreenNode? GetSlot(int index)
+            => index switch
+            {
+                0 => this.codeblock,
+                1 => this.expressions,
+                2 => this.eos,
+                _ => null,
+            };
+
+        internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.MacroScriptSyntax(this, parent, position);
+
+        public MacroScriptSyntax Update(ExpressionSyntax? codeblock, CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> expressions, XsGreenToken? eos)
+        {
+            if (codeblock != this.Codeblock || expressions != this.Expressions || eos != this.Eos)
+            {
+                var newNode = XsSyntaxFactory.MacroScript(codeblock, expressions, eos);
+                var diags = GetDiagnostics();
+                if (diags?.Length > 0)
+                    newNode = newNode.WithDiagnosticsGreen(diags);
+                var annotations = GetAnnotations();
+                if (annotations?.Length > 0)
+                    newNode = newNode.WithAnnotationsGreen(annotations);
+                return newNode;
+            }
+
+            return this;
+        }
+
+        internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
+            => new MacroScriptSyntax(this.Kind, this.codeblock, this.expressions, this.eos, diagnostics, GetAnnotations());
+
+        internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
+            => new MacroScriptSyntax(this.Kind, this.codeblock, this.expressions, this.eos, GetDiagnostics(), annotations);
+    }
+
+    /// <summary>
     /// One variable of a FoxPro memvar declaration (XSharp.g4 foxmemvar): [&amp;] [M.] name [(:= | =) expression] [AS type [OF lib]]; also
     /// one parameter of LPARAMETERS (XSharp.g4 foxlparameter: [M.] name [AS type [OF lib]], no '&amp;' and no initializer). MKeyword and
     /// MDotToken are the M. prefix of XSharp.g4 varidentifierName (the lexer makes M in front of a '.' a keyword in FoxPro only); the
@@ -18955,6 +19049,24 @@ namespace XSharp.Syntax.InternalSyntax
             return result;
         }
 
+        public static MacroScriptSyntax MacroScript(ExpressionSyntax? codeblock, CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> expressions, XsGreenToken? eos)
+        {
+#if DEBUG
+#endif
+
+            int hash;
+            var cached = SyntaxNodeCache.TryGetNode((int)XsSyntaxKind.MacroScript, codeblock, expressions.Node, eos, out hash);
+            if (cached != null) return (MacroScriptSyntax)cached;
+
+            var result = new MacroScriptSyntax(XsSyntaxKind.MacroScript, codeblock, expressions.Node, eos);
+            if (hash >= 0)
+            {
+                SyntaxNodeCache.AddNode(result, hash);
+            }
+
+            return result;
+        }
+
         public static FoxMemvarSyntax FoxMemvar(XsGreenToken? ampToken, XsGreenToken? mKeyword, XsGreenToken? mDotToken, XsGreenToken identifier, XsGreenToken? assignToken, ExpressionSyntax? initializer, FoxTypeDeclSyntax? typeDecl)
         {
 #if DEBUG
@@ -23338,6 +23450,66 @@ namespace XSharp.Syntax
         internal override SyntaxNode? GetNodeSlot(int index) => index == 0 ? GetRedAtZero(ref this.body)! : null;
 
         internal override SyntaxNode? GetCachedSlot(int index) => index == 0 ? this.body : null;
+    }
+
+    /// <summary>
+    /// A macro of the full macro compiler (XSharp.g4 macroScript: ( CbExpr=codeblock | Code=codeblockCode ) EOS EOF), the only member
+    /// of the compilation unit when the options are a macro script (Kind Script and MacroScript). Codeblock is the codeblock or lambda
+    /// when it is the whole macro. Otherwise the macro is a codeblock body (codeblockCode): Expressions holds one expression or a comma
+    /// list. codeblockCode's third form (eos statementBlock) cannot occur: a macro never starts with an EOS token. Eos is the final end
+    /// of statement.
+    /// </summary>
+    /// <remarks>
+    /// <para>This node is associated with the following syntax kinds:</para>
+    /// <list type="bullet">
+    /// <item><description><see cref="XsSyntaxKind.MacroScript"/></description></item>
+    /// </list>
+    /// </remarks>
+    internal sealed partial class MacroScriptSyntax : MemberDeclarationSyntax
+    {
+        private ExpressionSyntax? codeblock;
+        private SyntaxNode? expressions;
+
+        internal MacroScriptSyntax(InternalSyntax.XsGreenNode green, SyntaxNode? parent, int position)
+          : base(green, parent, position)
+        {
+        }
+
+        public ExpressionSyntax? Codeblock => GetRedAtZero(ref this.codeblock);
+
+        public SeparatedSyntaxList<ExpressionSyntax> Expressions
+        {
+            get
+            {
+                var red = GetRed(ref this.expressions, 1);
+                return red != null ? new SeparatedSyntaxList<ExpressionSyntax>(red, GetChildIndex(1)) : default;
+            }
+        }
+
+        public SyntaxToken Eos
+        {
+            get
+            {
+                var slot = ((InternalSyntax.MacroScriptSyntax)this.Green).eos;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(2), GetChildIndex(2)) : default;
+            }
+        }
+
+        internal override SyntaxNode? GetNodeSlot(int index)
+            => index switch
+            {
+                0 => GetRedAtZero(ref this.codeblock),
+                1 => GetRed(ref this.expressions, 1)!,
+                _ => null,
+            };
+
+        internal override SyntaxNode? GetCachedSlot(int index)
+            => index switch
+            {
+                0 => this.codeblock,
+                1 => this.expressions,
+                _ => null,
+            };
     }
 
     /// <summary>

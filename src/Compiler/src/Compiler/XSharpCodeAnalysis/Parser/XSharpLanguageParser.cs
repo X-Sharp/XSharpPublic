@@ -270,8 +270,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             tree = new XSharpParserRuleContext();
             // compiler bridge: with /parser:xs (the compiler's default) the new parser reads the preprocessed tokens and the
             // bridge builds the ANTLR contexts. A file with syntax errors reports the new parser's errors and is not transformed,
-            // as a file with ANTLR's syntax errors; ANTLR runs as before for a file the bridge cannot take
-            var parserMode = _isScript || _options.ParseLevel == ParseLevel.Lex ? CompilerParserMode.Antlr
+            // as a file with ANTLR's syntax errors; ANTLR runs as before for a file the bridge cannot take. A macro of the full
+            // macro compiler (macroScript) follows the parser mode as well; a script (script rule) has no entry in the new parser
+            var parserMode = (_isScript && !_isMacroScript) || _options.ParseLevel == ParseLevel.Lex ? CompilerParserMode.Antlr
                 : CompilerBridge.ModeFor(_options);
             XSharpParserRuleContext bridged = null;
             List<ParseErrorData> newParserErrors = null;
@@ -402,7 +403,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors, new Dictionary<string, SourceText>()));
                     }
-                    if (tree != null)
+                    // a tree without a stop token (an empty macro; the empty context of a parse with the new parser's errors) has no
+                    // position: the end of file gets the last token of the input
+                    if (tree?.Stop != null)
                     {
                         eof.XNode = new XTerminalNodeImpl(tree.Stop);
                     }
@@ -430,6 +433,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (parseErrors.Count > 0 && pp != null)
                     {
                         eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors, pp.IncludedFiles));
+                    }
+                    else if (pp == null && parseErrors.Exists(p => p.Code == ErrorCode.ERR_Internal))
+                    {
+                        // a macro (no preprocessor): an exception in the transformation is reported instead of silently compiling a
+                        // broken tree; its other messages stay unreported as before
+                        eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors.FindAll(p => p.Code == ErrorCode.ERR_Internal),
+                            new Dictionary<string, SourceText>()));
                     }
                 }
                 var result = _syntaxFactory.CompilationUnit(

@@ -446,7 +446,7 @@
 
 // Single record REPLACE — no scope clauses: current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
-      => __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}); _TALLY := 1
+      => _TALLY := IIF(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}), 1, 0)
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
@@ -547,11 +547,11 @@
 // Single record operations with IN Clause
 #command REPLACE <(f1)> WITH <v1> [, <(fN)> WITH <vN> ]                 ;
           IN  <(a)>                                             ;
-         => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})); _TALLY := 1
+         => _TALLY := IIF((<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})), 1, 0)
 
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
-      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})); _TALLY := 1
+      => _TALLY := IIF((<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})), 1, 0)
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())
 #command DELETE => __VfpDeleteRecord()

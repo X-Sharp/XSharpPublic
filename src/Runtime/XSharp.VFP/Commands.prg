@@ -560,7 +560,13 @@ FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     ENDIF
     RETURN
 
+/// <exclude/>
 FUNCTION __VfpReplaceRow(assignments AS CODEBLOCK) AS LOGIC
+    // At EOF, or in an empty table, VFP replaces nothing and does not
+    // evaluate the values, and REPLACE without a scope leaves _TALLY at 0.
+    IF Eof()
+        RETURN FALSE
+    ENDIF
     __VfpEditRow({ =>
         assignments:Eval()
     })

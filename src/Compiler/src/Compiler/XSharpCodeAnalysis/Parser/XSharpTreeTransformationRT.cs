@@ -3363,6 +3363,30 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         if (GenerateString2Psz(context, name))
                             return;
                         break;
+                    case "PARAMETERS":
+                        // FoxPro: PARAMETERS() returns the number of parameters passed to the routine, like PCOUNT().
+                        // A routine without the CLIPPER calling convention, such as FUNCTION f(), gets the number of its
+                        // declared parameters (VFP returns 0 there). Otherwise the runtime function PARAMETERS() is called.
+                        bool noArgs = true;
+                        if (context.ArgList != null)
+                        {
+                            foreach (var arg in context.ArgList._Args)
+                                noArgs = noArgs && arg.Expr == null;
+                        }
+                        if (_options.Dialect == XSharpDialect.FoxPro && CurrentEntity != null && CurrentMember != null && noArgs)
+                        {
+                            if (CurrentMember.Data.HasClipperCallingConvention || CurrentEntity.isScript())
+                            {
+                                if (GenerateClipCallFunc(context, XSharpIntrinsicNames.PCount))
+                                    return;
+                            }
+                            else
+                            {
+                                context.Put(GenerateLiteral(CurrentMember.Params?._Params.Count ?? 0));
+                                return;
+                            }
+                        }
+                        break;
                     case XSharpIntrinsicNames.PCount:
                     case XSharpIntrinsicNames.ArgCount:
                     case XSharpIntrinsicNames.ClipperArgs:

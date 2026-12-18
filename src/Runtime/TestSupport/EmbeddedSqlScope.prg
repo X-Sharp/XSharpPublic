@@ -54,10 +54,15 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
             SetPath(previousPath)
             Environment.CurrentDirectory := previousDirectory
             // Windows can briefly retain the working directory after worker exit.
+            // No EXIT inside the TRY: in the FoxPro dialect EXIT there leaves the TRY, not the loop (as in VFP).
+            LOCAL deleted := FALSE AS LOGIC
             FOR VAR attempt := 1 TO 5
+                IF deleted
+                    EXIT
+                ENDIF
                 TRY
                     System.IO.Directory.Delete(folder, TRUE)
-                    EXIT
+                    deleted := TRUE
                 CATCH failure AS System.IO.IOException
                     IF failure:HResult != -2147024864 .OR. attempt == 5 // ERROR_SHARING_VIOLATION
                         THROW

@@ -61,16 +61,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         writer:WaitReady()
                         // The publisher signals its intent while the original SELECT still owns the data byte.
                         VAR timer := Stopwatch.StartNew()
-                        DO WHILE TRUE
+                        // No EXIT inside the CATCH: in the FoxPro dialect EXIT there leaves the TRY, not the loop (as in VFP).
+                        LOCAL blocked := FALSE AS LOGIC
+                        DO WHILE ! blocked
                             TRY
                                 probe:Lock(281474976710657L, 1)
                                 probe:Unlock(281474976710657L, 1)
                             CATCH failure AS IOException
                                 XunitAssert.Equal(33, _AND(failure:HResult, 65535))
-                                EXIT
+                                blocked := TRUE
                             END TRY
-                            XunitAssert.True(timer:ElapsedMilliseconds < 10000)
-                            Thread.Sleep(10)
+                            IF ! blocked
+                                XunitAssert.True(timer:ElapsedMilliseconds < 10000)
+                                Thread.Sleep(10)
+                            ENDIF
                         ENDDO
                         VAR observer := DataSession{"waiting publisher"}
                         VAR previous := RuntimeState.SetDataSession(observer)

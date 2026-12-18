@@ -13,6 +13,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Scripting
 
         private readonly XSharpSpecificCompilationOptions xoptions;
         private readonly CSharpParseOptions options;
+
+        /// <summary>The parser of the macros, "xs" (default) or "antlr" (XSHARP_MACRO_PARSER), read once per process.</summary>
+        private static readonly Lazy<string> parserMode = new Lazy<string>(
+            () => global::XSharp.Syntax.Bridge.CompilerBridge.ResolveMacro(Environment.GetEnvironmentVariable));
         public static ScriptCompiler GetInstance(bool lVoStyleStrings)
         {
             ScriptCompiler sc = null;
@@ -37,6 +41,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Scripting
                 xoptions = new XSharpSpecificCompilationOptions() { Dialect = XSharpDialect.Vulcan, LateBinding = true, NoStdDef = true, UndeclaredMemVars = false };
             }
             xoptions.RuntimeAssemblies = RuntimeAssemblies.XSharpCore | RuntimeAssemblies.XSharpRT;
+            // the new parser reads the native lexer's tokens; ANTLR (XSHARP_MACRO_PARSER=antlr) keeps the ANTLR lexer
+            xoptions.ParserMode = parserMode.Value;
+            xoptions.LexerMode = parserMode.Value == "antlr" ? "antlr" : "native";
             options = new CSharpParseOptions(kind: SourceCodeKind.Script)
                 .WithMacroScript(true)
                 .WithXSharpSpecificOptions(xoptions);

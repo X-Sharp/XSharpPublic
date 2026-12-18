@@ -363,5 +363,18 @@ namespace XSharp.Syntax.Tests
         {
             Assert.Equal(expected, CompilerBridge.Resolve(option, n => n == "XSHARP_PARSER" ? environment : null));
         }
+
+        /// <summary>The parser of the full macro compiler: XSHARP_MACRO_PARSER antlr, else the new parser (xs-verify too).</summary>
+        [Theory]
+        [InlineData(null, "xs")]
+        [InlineData("antlr", "antlr")]
+        [InlineData(" ANTLR ", "antlr")]
+        [InlineData("xs", "xs")]
+        [InlineData("xs-verify", "xs")]
+        [InlineData("foo", "xs")]
+        public void ResolveMacro_FromEnvironment(string? environment, string expected)
+        {
+            Assert.Equal(expected, CompilerBridge.ResolveMacro(n => n == "XSHARP_MACRO_PARSER" ? environment : "antlr-wrong-variable"));
+        }
     }
 }

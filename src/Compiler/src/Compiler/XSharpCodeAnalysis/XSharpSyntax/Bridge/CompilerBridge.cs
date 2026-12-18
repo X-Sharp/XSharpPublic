@@ -47,6 +47,13 @@ namespace XSharp.Syntax.Bridge
             return value.Length == 0 ? "xs" : value;
         }
 
+        /// <summary>
+        /// The parser of the full macro compiler (XSharpMacroCompiler): "antlr" when <c>XSHARP_MACRO_PARSER</c> is antlr, else "xs";
+        /// there is no verify mode for macros. The macro compiler stores it in its parse options with the lexer to match.
+        /// </summary>
+        public static string ResolveMacro(Func<string, string?> environment)
+            => Known(environment("XSHARP_MACRO_PARSER")) == "antlr" ? "antlr" : "xs";
+
         private static string Known(string? value)
         {
             var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();

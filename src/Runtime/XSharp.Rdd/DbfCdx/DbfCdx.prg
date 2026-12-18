@@ -31,6 +31,7 @@ BEGIN NAMESPACE XSharp.RDD
     [DebuggerDisplay("DBFCDX ({Alias,nq})")];
     PARTIAL CLASS DBFCDX INHERIT DBFFPT IMPLEMENTS IDbIndexCapabilities
         INTERNAL _indexList  AS CdxOrderBagList
+        INTERNAL _failedIndexes AS HashSet<STRING>
         INTERNAL _dirtyRead AS LOGIC
         INTERNAL PROPERTY CurrentOrder AS CdxTag GET _indexList:CurrentOrder
         OVERRIDE PROPERTY Driver  AS STRING GET nameof(DBFCDX)
@@ -233,7 +234,9 @@ BEGIN NAMESPACE XSharp.RDD
                         RETURN FALSE
                     ENDIF
 
-                    SELF:GoCold()
+                    IF !SELF:GoCold()
+                        RETURN FALSE
+                    ENDIF
                     VAR previousRecord := SELF:RecNo
                     TRY
                         FOREACH VAR bag IN SELF:_indexList:Bags
@@ -278,6 +281,11 @@ BEGIN NAMESPACE XSharp.RDD
                         orderInfo:BagName := current:OrderBag:FullPath
                         orderInfo:Order   := current:OrderName
                         lOk := SELF:OrderListFocus(orderInfo)
+                    ENDIF
+                    IF lOk .AND. SELF:_failedIndexes != NULL
+                        FOREACH VAR bag IN bags
+                            SELF:_failedIndexes:Remove(bag:FullPath)
+                        NEXT
                     ENDIF
                     RETURN lOk
 
@@ -688,6 +696,10 @@ BEGIN NAMESPACE XSharp.RDD
             IF lOk
                 IF info:CursorSource IS DBFCDX VAR source
                     FOREACH VAR original IN source:_indexList:Bags
+                        IF source:_failedIndexes != NULL .AND. source:_failedIndexes:Contains(original:FullPath)
+                            SELF:_dbfError(ERDD.READ, Gencode.EG_READ, "DBFCDX.Open", original:FullPath)
+                            RETURN FALSE
+                        ENDIF
                         VAR bag := CdxOrderBag{SELF}
                         SELF:_indexList:_AddBag(bag)
                         IF !bag:AttachIndexStorage(original)
@@ -858,11 +870,30 @@ BEGIN NAMESPACE XSharp.RDD
                 IF SELF:_storageContext != NULL .AND. !SELF:_CheckReadOnlyWrite()
                     RETURN FALSE
                 ENDIF
-                // Do not publish pages from a failed save on a later, unrelated write.
-                VAR publish := SELF:HasOtherAreas .AND. SELF:_indexList:Bags:TrueForAll({bag => bag:IsPublished})
-                IF !SELF:_indexList:GoCold() .OR. !SUPER:GoCold()
-                    RETURN FALSE
+                VAR publish := SELF:HasOtherAreas
+                IF !SELF:Shared
+                    FOREACH VAR bag IN SELF:_indexList:Bags
+                        bag:GenerationBeforeSave := bag:Generation
+                        publish := publish .AND. bag:IsPublished
+                    NEXT
                 ENDIF
+                VAR saved := FALSE
+                TRY
+                    saved := SELF:_indexList:GoCold() .AND. SUPER:GoCold()
+                    IF !saved
+                        RETURN FALSE
+                    ENDIF
+                FINALLY
+                    // A fresh attachment must not accept pages written before a failed DBF save.
+                    IF !saved .AND. !SELF:Shared
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            IF bag:Generation != bag:GenerationBeforeSave
+                                SELF:_failedIndexes ??= HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+                                SELF:_failedIndexes:Add(bag:FullPath)
+                            ENDIF
+                        NEXT
+                    ENDIF
+                END TRY
                 IF publish
                     FOREACH VAR bag IN SELF:_indexList:Bags
                         bag:PublishIndexGeneration()

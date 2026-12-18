@@ -10,6 +10,62 @@ USING XunitAssert := Xunit.Assert
 BEGIN NAMESPACE XSharp.VFP.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS CatalogLinkTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReaderRecordRules(linked AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                IF linked
+                    CreateRiCatalog()
+                    CREATE TABLE guarded (qty I, CHECK qty > 0 ERROR "positive")
+                    VAR fileName := DBF()
+                    USE IN guarded
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "guarded", FALSE, FALSE))
+                ELSE
+                    CREATE CURSOR guarded (qty I, CHECK qty > 0 ERROR "positive")
+                ENDIF
+                VAR tablePath := DBF()
+                VAR source := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                XunitAssert.True(source:HasWriteRules)
+                VAR rules := source:RecordRuleProperties
+                VAR expression := rules:GetValue<STRING>(DatabasePropertyType.RuleExpression)
+                VAR message := rules:GetValue<STRING>(DatabasePropertyType.RuleText)
+                XunitAssert.Contains("positive", message)
+                USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE
+                VAR first := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                XunitAssert.True(first:HasWriteRules)
+                XunitAssert.NotSame(rules, first:RecordRuleProperties)
+                XunitAssert.Equal(expression, first:RecordRuleProperties:GetValue<STRING>(DatabasePropertyType.RuleExpression))
+                XunitAssert.Equal(message, first:RecordRuleProperties:GetValue<STRING>(DatabasePropertyType.RuleText))
+                first:RecordRuleProperties:Add(DatabasePropertyType.RuleText, "local")
+                XunitAssert.Equal(message, rules:GetValue<STRING>(DatabasePropertyType.RuleText))
+                XunitAssert.True(DbCloseArea("guarded"))
+                USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                VAR second := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                XunitAssert.True(second:HasWriteRules)
+                XunitAssert.NotSame(first:RecordRuleProperties, second:RecordRuleProperties)
+                XunitAssert.Equal("local", second:RecordRuleProperties:GetValue<STRING>(DatabasePropertyType.RuleText))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReaderWithoutRecordRules(emptyProperties AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR plainrows (id I)
+                VAR source := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                IF emptyProperties
+                    source:RecordRuleProperties := DatabasePropertyCollection{}
+                ENDIF
+                USE (DBF()) AGAIN IN 0 ALIAS plainreader NOUPDATE
+                VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                XunitAssert.False(reader:HasWriteRules)
+                IF emptyProperties
+                    XunitAssert.NotSame(source:RecordRuleProperties, reader:RecordRuleProperties)
+                    XunitAssert.Empty(reader:RecordRuleProperties)
+                ELSE
+                    XunitAssert.Null(reader:RecordRuleProperties)
+                ENDIF
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD RenamedTableReaderKeepsCatalogMetadata() AS VOID
             RunInEmbeddedSqlScope({ =>

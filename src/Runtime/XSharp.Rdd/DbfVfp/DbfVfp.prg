@@ -294,6 +294,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             // Resolve candidate and primary tags against the same catalog before loading the CDX.
             SELF:DbcName := source:DbcName
             SELF:oDbcTable := source:oDbcTable
+            IF source:RecordRuleProperties != NULL
+                SELF:RecordRuleProperties := DatabasePropertyCollection{}
+                CopyProperties(source:RecordRuleProperties, SELF:RecordRuleProperties)
+            ENDIF
             SELF:DeleteOnClose := source:DeleteOnClose
             info:CursorCandidateTags := source:OpenInfo:CursorCandidateTags
         ENDIF
@@ -703,7 +707,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN
 
     PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
-        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+        IF !SELF:_CheckReadOnlyWrite() .OR. !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
         USING VAR transactionAccess := operationGuard
@@ -936,7 +940,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
-        IF SELF:_storageContext != NULL .AND. !SELF:_CheckReadOnlyWrite()
+        IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate

@@ -1326,10 +1326,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                         SELF:GetField(index):Alias := field:Alias
                     ENDIF
                     IF field:HasProperties
-                        VAR properties := SELF:GetField(index):Properties
-                        FOREACH VAR item IN field:Properties
-                            properties:Add(item:Key, item:Value)
-                        NEXT
+                        CopyProperties(field:Properties, SELF:GetField(index):Properties)
                     ENDIF
                 NEXT
             ENDIF
@@ -1343,6 +1340,12 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDIF
         END TRY
         RETURN isOK
+
+    PRIVATE PROTECTED STATIC METHOD CopyProperties(source AS DatabasePropertyCollection, target AS DatabasePropertyCollection) AS VOID
+        FOREACH VAR item IN source
+            target:Add(item:Key, item:Value)
+        NEXT
+        RETURN
 
         // Read the DBF Header, retrieve RecCount, then read the Fields Header
     PRIVATE METHOD _readHeader() AS LOGIC

@@ -27,7 +27,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:_SetEOF(TRUE)
                     RETURN TRUE
                 ENDIF
-                IF SELF:Shared .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
+                // A writer can make filtered rows visible without changing any index keys.
+                IF SELF:Shared .OR. SELF:_bag:IsAttachedReader .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
                     RETURN FALSE
                 ENDIF
                 SELF:_mustCheckEof := FALSE
@@ -108,7 +109,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF !SELF:_oRdd:Found
                         SELF:_oRdd:_SetBOF(TRUE)
                         SELF:_oRdd:_SetEOF(TRUE)
-                        SELF:_scopeEmpty := TRUE
+                        SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                     ENDIF
                 ELSE
                     SELF:_oRdd:Top := TRUE
@@ -700,7 +701,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:GoTo(0)
                      SELF:_oRdd:_SetBOF(TRUE)
                      SELF:_oRdd:_SetEOF(TRUE)
-                    SELF:_scopeEmpty := TRUE
+                    SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                 ENDIF
             ENDIF
             RETURN result

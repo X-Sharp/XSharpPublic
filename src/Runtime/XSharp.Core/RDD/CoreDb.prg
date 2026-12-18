@@ -506,14 +506,13 @@ CLASS XSharp.CoreDb
                 dboi:Alias     := cAlias
                 dboi:Workarea  := uiNewArea
                 oRdd:Alias     := cAlias
-                ret := oSession:SetArea(uiNewArea, oRdd)
-                IF lJustOpen
-                    ret := oRdd:Open( dboi )
+                IF isTemporary .AND. !lJustOpen
+                    ret := CreateTemporaryArea(oSession, oRdd, dboi, IIF(lNew, uiOldArea, uiNewArea))
                 ELSE
-                    dboi:CreateTemporary := isTemporary
-                    ret := oRdd:Create( dboi )
+                    oSession:SetArea(uiNewArea, oRdd)
+                    ret := IIF(lJustOpen, oRdd:Open(dboi), oRdd:Create(dboi))
+                    RAISE FileCreate  oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
                 ENDIF
-                RAISE FileCreate  oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
 
             ENDIF
             IF ret .AND. ! lKeep
@@ -525,6 +524,38 @@ CLASS XSharp.CoreDb
         ENDIF
         RETURN ret
         })
+
+    PRIVATE STATIC METHOD CreateTemporaryArea(session AS DataSession, oRdd AS IRdd, info AS DbOpenInfo, previous AS DWORD) AS LOGIC
+        // FileCreate handlers can move the RDD and reuse its original area and alias.
+        VAR area := info:Workarea
+        VAR aliasName := info:Alias
+        LOCAL created := FALSE AS LOGIC
+        TRY
+            info:CreateTemporary := TRUE
+            IF session:SetArea(area, oRdd) .AND. oRdd:Create(info)
+                RAISE FileCreate oRdd:Info(DbInfo.DBI_FULLPATH, NULL)
+                created := Object.ReferenceEquals(RuntimeState.DataSession, session) .AND. ;
+                    !(oRdd IS IClosedRDD VAR state .AND. state:Closed) .AND. ;
+                    oRdd:Area == area .AND. String.Equals(oRdd:Alias, aliasName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    Object.ReferenceEquals(session:GetRDD(area), oRdd) .AND. session:FindAlias(aliasName) == area
+            ENDIF
+        FINALLY
+            IF !created
+                VAR failure := RuntimeState.LastRddError
+                RuntimeState.SetDataSession(session)
+                // A direct Alias assignment leaves the original registration intact.
+                IF Object.ReferenceEquals(session:GetRDD(area), oRdd) .AND. session:FindAlias(aliasName) == area
+                    oRdd:Area := area
+                    oRdd:Alias := aliasName
+                ENDIF
+                IF Object.ReferenceEquals(session:GetRDD(oRdd:Area), oRdd)
+                    session:CloseArea(oRdd)
+                ENDIF
+                session:CurrentWorkareaNO := previous
+                RuntimeState.LastRddError := failure
+            ENDIF
+        END TRY
+        RETURN created
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Dbf/*" />
         STATIC METHOD Dbf AS STRING

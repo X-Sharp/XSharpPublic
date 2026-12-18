@@ -52,7 +52,7 @@ BEGIN NAMESPACE XSharp.RDD
             // already disposed the DBF and can discard an in-memory memo.
             IF SELF:_oRdd:Stream == NULL .OR. !SELF:_oRdd:Stream:CanRead
                 SELF:_detachedFile := NULL
-            ELSEIF SELF:IsOpen .AND. SELF:_oRdd:OpenInfo:CreateTemporary
+            ELSEIF SELF:IsOpen
                 SELF:_detachedFile := SELF:_oRdd:RequireFileStream(SELF:_oStream):Name
             ENDIF
             IF !SELF:IsOpen

@@ -346,6 +346,69 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
+    [Theory, InlineData("move", TRUE), InlineData("move", FALSE), InlineData("close", TRUE), ;
+        InlineData("close", FALSE), InlineData("rename", FALSE), InlineData("dispose", FALSE)];
+    PUBLIC METHOD ReplacedDuringCursorCreation(change AS STRING, fail AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR handoff_src (id I, notes M)
+            INSERT INTO handoff_src VALUES (1, "saved")
+            VAR areas := RuntimeState.Workareas
+            VAR original := areas:CurrentWorkarea
+            VAR replacement := Workarea{}
+            LOCAL staged := NULL AS Workarea
+            VAR failure := InvalidOperationException{"Injected SELECT cursor failure"}
+            LOCAL onCreate := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                    staged := (Workarea)sender
+                    Check.IsAssignableFrom<FileStream>(sender:Info(DBI_MEMOSTREAM, NULL))
+                    replacement:SetOpenInfo(staged:OpenInfo:Clone(), ".dbf", TRUE)
+                    IF change == "rename"
+                        sender:Alias := original:Alias
+                        RETURN
+                    ELSEIF change == "dispose"
+                        Check.True(sender:Close())
+                        RETURN
+                    ENDIF
+                    // Reuse even the same path, so alias and filename cannot distinguish the two.
+                    IF change == "move"
+                        Check.True(areas:MoveArea(sender, areas:FindEmptyArea(TRUE), "movedcursor"))
+                    ELSE
+                        Check.True(areas:CloseArea(sender))
+                    ENDIF
+                    Check.True(areas:SetArea(replacement:OpenInfo:Workarea, replacement))
+                    IF fail
+                        THROW failure
+                    ENDIF
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += onCreate
+            TRY
+                VAR caught := Check.ThrowsAny<Exception>({ =>
+                    SELECT * FROM handoff_src INTO CURSOR handoff_src
+                })
+                IF fail
+                    Check.Same(failure, caught)
+                ENDIF
+                Check.NotNull(staged)
+                Check.True(staged:Closed)
+                Check.False(File.Exists(Path.ChangeExtension(replacement:FileName, ".fpt")))
+                Check.Same(original, areas:CurrentWorkarea)
+                Check.Same(original, areas:GetRDD(areas:FindAlias(original:Alias)))
+                Check.Equal("saved", (STRING)FieldGet(2))
+                IF change == "rename" .OR. change == "dispose"
+                    Check.Equal(1, areas:OpenAliases:Count)
+                ELSE
+                    Check.Same(replacement, areas:GetRDD(areas:FindAlias(replacement:Alias)))
+                    Check.False(replacement:Closed)
+                    Check.Equal(2, areas:OpenAliases:Count)
+                ENDIF
+            FINALLY
+                CoreDb.Notify -= onCreate
+                areas:CloseArea(replacement)
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     PUBLIC METHOD FailedCursorCreation(withMemo AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

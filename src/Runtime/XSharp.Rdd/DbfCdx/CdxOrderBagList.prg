@@ -255,8 +255,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     lOk := FALSE
                 ENDIF
             NEXT
-            SELF:GoCold()
-            RETURN lOk
+            RETURN SELF:GoCold() .AND. lOk
 
         INTERNAL METHOD Focus(orderinfo AS DbOrderInfo) AS LOGIC
             VAR result := SELF:FindOrder(orderinfo, OUT VAR oOrder)

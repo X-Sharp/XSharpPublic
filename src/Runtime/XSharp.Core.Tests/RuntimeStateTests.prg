@@ -6,6 +6,7 @@ USING Xunit
 USING System.Threading
 USING XSharp
 USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
@@ -32,6 +33,27 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.True(original:CreateTemporary)
             Assert.Equal(-1, XSharp.RDD.Support.DbOpenInfo{}:CreateCodePage)
             Assert.False(XSharp.RDD.Support.DbOpenInfo{}:CreateTemporary)
+        END METHOD
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD TemporaryCreateExceptionRestoresSelection() AS VOID
+            VAR areas := DataSession{"temporary creation"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR source := Workarea{}{Alias := "SOURCE"}
+                Assert.True(areas:SetArea(1, source))
+                VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                // The base work area accepts the schema but throws from Create.
+                Assert.Throws<NotImplementedException>({ =>
+                    CoreDb.Create("stage.dbf", fields, TYPEOF(Workarea), TRUE, "stage", "", TRUE, FALSE, -1, TRUE)
+                })
+                Assert.Same(source, areas:CurrentWorkarea)
+                Assert.Null(areas:GetRDD(2))
+                Assert.Equal(0u, areas:FindAlias("stage"))
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
         END METHOD
 
         [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Suite", "EmbeddedSQL")];

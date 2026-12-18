@@ -102,6 +102,53 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disable)
             RETURN
 
+        [Theory, InlineData("cursor"), InlineData("table"), InlineData("reader")];
+        PUBLIC METHOD ReadOnlyMemoTarget(mode AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (id I, note M)
+                INSERT INTO feed VALUES (1, "original")
+                IF mode == "cursor"
+                    SELECT * FROM feed INTO CURSOR destrows
+                ELSE
+                    CREATE TABLE writer FREE (id I, note M)
+                    INSERT INTO writer SELECT * FROM feed
+                    VAR tablePath := DBF()
+                    IF mode == "reader"
+                        XunitAssert.True(MakeTransactable())
+                        USE (tablePath) AGAIN IN 0 ALIAS destrows NOUPDATE
+                        XunitAssert.True(IsTransactable())
+                    ELSE
+                        USE IN writer
+                        XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "destrows", FALSE, TRUE))
+                    ENDIF
+                ENDIF
+                XunitAssert.True(IsReadOnly())
+                VAR memo := (System.IO.FileStream)DbInfo(DBI_MEMOSTREAM)
+                VAR length := memo:Length
+                BEGIN TRANSACTION
+                VAR updateError := XunitAssert.ThrowsAny<Error>({ =>
+                    UPDATE destrows SET note = "changed"
+                })
+                XunitAssert.Equal((DWORD)Gencode.EG_READONLY, updateError:GenCode)
+                VAR insertError := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows SELECT * FROM feed
+                })
+                XunitAssert.Equal((DWORD)Gencode.EG_READONLY, insertError:GenCode)
+                XunitAssert.Equal(length, memo:Length)
+                XunitAssert.Equal(1, (INT)RecCount())
+                GO TOP
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                XunitAssert.Equal(1, TxnLevel())
+                XunitAssert.False(DbTransactionManager.CurrentSession:TryGetParticipant(DBF(), OUT VAR _))
+                IF mode == "reader"
+                    INSERT INTO writer SELECT * FROM feed
+                    XunitAssert.Equal(2, (INT)RecCount())
+                ENDIF
+                ROLLBACK
+                XunitAssert.Equal(1, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD InsertSelectCleanup(disable AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

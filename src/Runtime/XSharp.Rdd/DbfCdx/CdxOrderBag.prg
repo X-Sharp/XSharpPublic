@@ -34,6 +34,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _stream AS XSharp.IO.DbStream
         PRIVATE _storage AS CdxStorage
         INTERNAL PROPERTY Generation AS INT64 GET SELF:_stream:Generation
+        INTERNAL GenerationBeforeSave AS INT64
         INTERNAL PROPERTY IsPublished AS LOGIC GET SELF:Generation == SELF:_storage:PublishedGeneration
         PRIVATE _seenGeneration AS INT64
         INTERNAL PROPERTY _OpenInfo	AS DbOpenInfo => SELF:_oRdd:OpenInfo
@@ -226,15 +227,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             IF lOk
                 FOREACH oTag AS CdxTag IN aTags
-                    lOk := oTag:Rebuild()
+                    lOk := oTag:Rebuild() .AND. SELF:AddTag(oTag)
                     IF ! lOk
                         EXIT
                     ENDIF
-                    SELF:AddTag(oTag)
                 NEXT
             ENDIF
-            SELF:GoCold()
-            RETURN lOk
+            RETURN SELF:GoCold() .AND. lOk
 
 
             /// <inheritdoc />

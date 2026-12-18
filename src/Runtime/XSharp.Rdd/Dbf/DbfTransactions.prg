@@ -685,6 +685,13 @@ END CLASS
 
         PUBLIC METHOD CompleteCommit() AS VOID
             SELF:_finalized := TRUE
+            IF SELF:_preparedRdd?:_failedIndexes != NULL
+                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
+                    IF overlay:Replacement != NULL
+                        SELF:_preparedRdd:_failedIndexes:Remove(overlay:CanonicalPath)
+                    ENDIF
+                NEXT
+            ENDIF
             VAR cleanup := DbCleanup{}
             cleanup:Run({ => SELF:AbortPrepare() })
             cleanup:Run({ => SELF:ReleaseReplacedMemos() })

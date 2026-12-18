@@ -1560,6 +1560,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public bool IsClipperParameter => _fieldType == MemvarType.ClipperParameter;
         public bool IsMacroMemvar => _fieldType == MemvarType.MacroMemvar;
         public bool IsLocal => _fieldType == MemvarType.Local;
+        public bool IsUnknown => _fieldType == MemvarType.Unknown;
         [Flags]
         enum FieldFlags : byte
         {

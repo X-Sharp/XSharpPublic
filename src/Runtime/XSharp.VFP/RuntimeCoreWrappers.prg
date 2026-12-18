@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 USING XSharp.Internal
+USING System.Collections.Generic
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/date/*" />
 [FoxProFunction("DATE", FoxFunctionCategory.DateAndTime, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -390,7 +391,149 @@ FUNCTION Set(cSETCommand, newValue) AS USUAL CLIPPER
         ENDIF
         RETURN XSharp.RT.Functions.Set(cSETCommand, newValue)
     ENDIF
+    IF IsString(cSETCommand)
+        RETURN __VfpSet((STRING) cSETCommand)
+    ENDIF
     RETURN XSharp.RT.Functions.Set(cSETCommand)
+
+/// <summary>VFP SET(cSETCommand) with a setting name, as in VFP 9: "ON" or "OFF" for the on/off settings,
+/// the current order, filter and relations of the selected work area for ORDER, FILTER and RELATION,
+/// and VFP's default value for the settings that X# does not support (they cannot be changed).
+/// A name can be shortened to its first 4 letters, as in VFP.</summary>
+/// <exclude />
+FUNCTION __VfpSet(cSETCommand AS STRING) AS USUAL
+    VAR cSetting := VfpSettings.FullName(cSETCommand)
+    SWITCH cSetting
+    CASE "ORDER"
+        RETURN VfpSettings.Order()
+    CASE "FILTER"
+        RETURN Filter()
+    CASE "RELATION"
+        RETURN VfpSettings.Relations()
+    CASE "TALK"
+        RETURN IIF(VfpSettings.Talk, "ON", "OFF")
+    CASE "ANSI"
+        // SET ANSI is the SQL comparison setting, not the character set
+        RETURN VfpSettings.OnOff(XSharp.RT.Functions.Set(Set.SqlAnsi))
+    CASE "BLOCKSIZE"
+        RETURN XSharp.RT.Functions.Set(Set.MemoBlockSize)
+    END SWITCH
+    LOCAL uDefault AS USUAL
+    IF VfpSettings.Defaults:TryGetValue(cSetting, OUT uDefault)
+        RETURN uDefault
+    ENDIF
+    RETURN VfpSettings.OnOff(XSharp.RT.Functions.Set(cSetting))
+
+/// <summary>SET TALK ON | OFF. X# shows no talk output: the setting is only kept for SET("TALK").</summary>
+/// <exclude />
+FUNCTION __VfpSetTalk(cValue AS STRING) AS VOID
+    VfpSettings.Talk := cValue:Trim():ToUpperInvariant() == "ON"
+
+/// <summary>Helpers for SET(cSETCommand): VFP setting names and the defaults of the settings X# does not support.</summary>
+/// <exclude />
+INTERNAL STATIC CLASS VfpSettings
+    /// <summary>SET TALK: ON by default, as in VFP.</summary>
+    STATIC PROPERTY Talk AS LOGIC AUTO := TRUE
+
+    /// <summary>The setting names of VFP 9, used to expand a name shortened to 4 letters or more.</summary>
+    STATIC PRIVATE INITONLY Names := <STRING>{ ;
+        "ALTERNATE", "ANSI", "ASSERTS", "AUTOINCERROR", "AUTOSAVE", "BELL", "BLOCKSIZE", "BROWSEIME", "CARRY", "CENTURY", ;
+        "CLASSLIB", "CLOCK", "COLLATE", "COMPATIBLE", "CONFIRM", "CONSOLE", "COVERAGE", "CPCOMPILE", "CPDIALOG", "CURRENCY", ;
+        "CURSOR", "DATABASE", "DATASESSION", "DATE", "DECIMALS", "DEFAULT", "DELETED", "DELIMITERS", "DEVELOPMENT", "DEVICE", ;
+        "DIRECTORY", "DISPLAY", "DOHISTORY", "ECHO", "ENGINEBEHAVIOR", "ESCAPE", "EXACT", "EXCLUSIVE", "FDOW", "FIELDS", ;
+        "FILTER", "FIXED", "FULLPATH", "FWEEK", "HEADINGS", "HELP", "HOURS", "INDEX", "KEYCOMP", "LIBRARY", "LOCK", ;
+        "LOGERRORS", "MACKEY", "MARGIN", "MARK", "MEMOWIDTH", "MESSAGE", "MULTILOCKS", "NEAR", "NOCPTRANS", "NOTIFY", ;
+        "NULL", "NULLDISPLAY", "ODOMETER", "OPTIMIZE", "ORDER", "PALETTE", "PATH", "POINT", "PRINTER", "PROCEDURE", ;
+        "READBORDER", "REFRESH", "RELATION", "REPORTBEHAVIOR", "REPROCESS", "RESOURCE", "SAFETY", "SECONDS", "SEPARATOR", ;
+        "SKIP", "SPACE", "SQLBUFFERING", "STATUS", "STEP", "STRICTDATE", "SYSFORMATS", "SYSMENU", "TABLEPROMPT", ;
+        "TABLEVALIDATE", "TALK", "TEXTMERGE", "TOPIC", "TRBETWEEN", "TYPEAHEAD", "UDFPARMS", "UNIQUE", "VARCHARMAPPING", "VIEW"} AS STRING[]
+
+    /// <summary>The settings whose SET command X# does not support, with the value VFP 9 returns by default.</summary>
+    STATIC INTERNAL INITONLY Defaults AS Dictionary<STRING, USUAL>
+
+    STATIC CONSTRUCTOR()
+        Defaults := Dictionary<STRING, USUAL>{StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR cName IN <STRING>{"AUTOSAVE", "BROWSEIME", "CARRY", "CLOCK", "DOHISTORY", "ECHO", "READBORDER", ;
+                "RESOURCE", "STATUS", "STEP", "SYSFORMATS", "TRBETWEEN"}
+            Defaults[cName] := "OFF"
+        NEXT
+        FOREACH VAR cName IN <STRING>{"CPDIALOG", "DEVELOPMENT", "HELP", "LOGERRORS", "NOTIFY", "PALETTE", "TABLEPROMPT"}
+            Defaults[cName] := "ON"
+        NEXT
+        FOREACH VAR cName IN <STRING>{"CLASSLIB", "COVERAGE", "LIBRARY", "MACKEY", "MARK", "NOCPTRANS", "PROCEDURE", "SKIP", "TOPIC"}
+            Defaults[cName] := ""
+        NEXT
+        Defaults["CPCOMPILE"] := System.Text.Encoding.Default:CodePage
+        Defaults["CURRENCY"] := "LEFT"
+        Defaults["DISPLAY"] := "VGA25"
+        Defaults["ENGINEBEHAVIOR"] := 90
+        Defaults["FDOW"] := 1
+        Defaults["FWEEK"] := 1
+        Defaults["KEYCOMP"] := "WINDOWS"
+        Defaults["NULLDISPLAY"] := ".NULL."
+        Defaults["ODOMETER"] := 100
+        Defaults["REPORTBEHAVIOR"] := 80
+        Defaults["STRICTDATE"] := 1
+        Defaults["SYSMENU"] := "AUTOMATIC"
+        Defaults["TABLEVALIDATE"] := 3
+        Defaults["UDFPARMS"] := "VALUE"
+
+    /// <summary>The full VFP name of a setting, in upper case: VFP accepts the first 4 letters of a name.</summary>
+    STATIC METHOD FullName(cName AS STRING) AS STRING
+        VAR cUpper := cName:Trim():ToUpperInvariant()
+        IF System.Array.IndexOf(Names, cUpper) >= 0 .OR. cUpper:Length < 4
+            RETURN cUpper
+        ENDIF
+        FOREACH VAR cSetting IN Names
+            IF cSetting:StartsWith(cUpper, StringComparison.Ordinal)
+                RETURN cSetting
+            ENDIF
+        NEXT
+        RETURN cUpper
+
+    /// <summary>"ON" or "OFF" for a logical setting; other values are returned unchanged.</summary>
+    STATIC METHOD OnOff(uValue AS USUAL) AS USUAL
+        IF IsLogic(uValue)
+            RETURN IIF((LOGIC) uValue, "ON", "OFF")
+        ENDIF
+        RETURN uValue
+
+    /// <summary>SET("ORDER"): "TAG name OF bag" [DESCENDING] for a tag in a .cdx file, the file name for an .idx file,
+    /// an empty string without a controlling order. Names and paths are in upper case, as in VFP.</summary>
+    STATIC METHOD Order() AS STRING
+        VAR cTag := Order(NIL):Trim()
+        IF cTag:Length == 0
+            RETURN ""
+        ENDIF
+        VAR cBag := Order(NIL, 1):Trim():ToUpperInvariant()
+        LOCAL cResult AS STRING
+        IF System.IO.Path.GetExtension(cBag) == ".IDX"
+            cResult := System.IO.Path.GetFileNameWithoutExtension(cBag)
+        ELSE
+            cResult := "TAG " + cTag:ToUpperInvariant() + " OF " + cBag
+        ENDIF
+        IF (LOGIC) Descending()
+            cResult += " DESCENDING"
+        ENDIF
+        RETURN cResult
+
+    /// <summary>SET("RELATION"): the relations of the selected work area, "expression INTO Alias", separated by commas.</summary>
+    STATIC METHOD Relations() AS STRING
+        VAR oSb := System.Text.StringBuilder{}
+        LOCAL nRelation := 1 AS LONG
+        DO WHILE TRUE
+            VAR cExpr := Relation(nRelation)
+            IF String.IsNullOrEmpty(cExpr)
+                EXIT
+            ENDIF
+            IF oSb:Length > 0
+                oSb:Append(", ")
+            ENDIF
+            oSb:Append(cExpr + " INTO " + Proper(Target(nRelation)))
+            nRelation += 1
+        ENDDO
+        RETURN oSb:ToString()
+END CLASS
 
 /// <summary>VFP SET(cSETCommand, nMode) for the settings whose modes are supported (values as in VFP 9):
 /// TEXTMERGE: 1 = the delimiters, 2 = the file of SET TEXTMERGE TO, 3 = "SHOW" or "NOSHOW";

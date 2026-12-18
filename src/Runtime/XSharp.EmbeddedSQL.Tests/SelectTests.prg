@@ -4955,15 +4955,19 @@ FUNCTION TestSelectNullability() AS VOID
     RETURN
 
 FUNCTION TestNullableCdxKeyEncoding() AS VOID
-    CREATE CURSOR nullable_cdx_keys (Id I, Amount N(10,2) NULL, EventDate D NULL, Whole I NULL)
+    VAR savedDelta := RuntimeState.FloatDelta
+    CREATE CURSOR nullable_cdx_keys (Id I, Amount N(10,2) NULL, EventDate D NULL, Whole I NULL, FQty F(5,2) NULL, BQty B(2) NULL)
     TRY
-        INSERT INTO nullable_cdx_keys VALUES (1, .NULL., .NULL., .NULL.)
-        INSERT INTO nullable_cdx_keys VALUES (2, 42.6, DATE(2024, 2, 1), 42)
-        INSERT INTO nullable_cdx_keys VALUES (3, 42.6, DATE(2024, 2, 1), 42)
-        INSERT INTO nullable_cdx_keys VALUES (4, -1.25, DATE(2023, 12, 31), -1)
+        RuntimeState.FloatDelta := 0
+        INSERT INTO nullable_cdx_keys VALUES (1, .NULL., .NULL., .NULL., .NULL., .NULL.)
+        INSERT INTO nullable_cdx_keys VALUES (2, 42.6, DATE(2024, 2, 1), 42, 42.6, 42.6)
+        INSERT INTO nullable_cdx_keys VALUES (3, 42.6, DATE(2024, 2, 1), 42, 42.6, 42.6)
+        INSERT INTO nullable_cdx_keys VALUES (4, -1.25, DATE(2023, 12, 31), -1, -1.25, -1.25)
 
         DbSelectArea("nullable_cdx_keys")
         IF !DbCreateOrder("Amt",, "Amount") .OR. ;
+           !DbCreateOrder("FQty",, "FQty") .OR. ;
+           !DbCreateOrder("BQty",, "BQty") .OR. ;
            !DbCreateOrder("EvtDate",, "EventDate") .OR. ;
            !DbCreateOrder("Whole",, "Whole") .OR. ;
            !DbCreateOrder("AmtExpr",, "Amount + 0")
@@ -4994,9 +4998,22 @@ FUNCTION TestNullableCdxKeyEncoding() AS VOID
         ENDIF
 
         OrdSetFocus("Amt")
-        SELECT Id FROM nullable_cdx_keys WHERE Amount = 42.6 INTO CURSOR nullable_cdx_sql_result
-        VerifyTable(2, "Nullable numeric index optimization should preserve duplicate matches", TRUE, {{2}, {3}})
+        VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        FOREACH VAR fieldName IN <STRING>{"Amount", "FQty", "BQty"}
+            VAR seeks := QueryOptimizerIndexSeekCount()
+            VAR predicate := fieldName + " = 42.6"
+            SELECT Id FROM nullable_cdx_keys WHERE &predicate ORDER BY Id INTO CURSOR nullable_cdx_sql_result
+            VerifyTable(2, predicate, TRUE, {{2}, {3}})
+            VerifyIndexEqualitySeek(seeks, enabled)
+
+            seeks := QueryOptimizerIndexSeekCount()
+            predicate := fieldName + " = -1.26"
+            SELECT Id FROM nullable_cdx_keys WHERE &predicate INTO CURSOR nullable_cdx_sql_result
+            VerifyTable(0, predicate, TRUE)
+            VerifyIndexEqualitySeek(seeks, enabled)
+        NEXT
     FINALLY
+        RuntimeState.FloatDelta := savedDelta
         IF Used("nullable_cdx_sql_result")
             USE IN nullable_cdx_sql_result
         ENDIF
@@ -5016,17 +5033,20 @@ FUNCTION TestTypedIndexJoin() AS VOID
         INSERT INTO key_probes VALUES (3, -1.26, -1.26, -1.26, {^2024-01-03})
         INSERT INTO key_probes VALUES (4, -1.25, -1.25, -1.25, {^2024-01-02})
         INSERT INTO key_probes VALUES (5, 0, 0, 0, SToD(""))
-        CREATE CURSOR key_values (Id I, Qty N(8,2), DayKey D)
-        INSERT INTO key_values VALUES (1, -1.25, {^2024-01-02})
-        INSERT INTO key_values VALUES (2, 0, SToD(""))
-        INSERT INTO key_values VALUES (3, -1.26, {^2024-01-03})
-        INSERT INTO key_values VALUES (4, 1.25, {^2024-01-04})
-        INSERT INTO key_values VALUES (5, 1.26, {^2024-01-05})
+        CREATE CURSOR key_values (Id I, Qty N(8,2), FQty F(12,2), BQty B, DayKey D)
+        INSERT INTO key_values VALUES (1, -1.25, -1.25, -1.25, {^2024-01-02})
+        INSERT INTO key_values VALUES (2, 0, 0, 0, SToD(""))
+        INSERT INTO key_values VALUES (3, -1.26, -1.26, -1.26, {^2024-01-03})
+        INSERT INTO key_values VALUES (4, 1.25, 1.25, 1.25, {^2024-01-04})
+        INSERT INTO key_values VALUES (5, 1.26, 1.26, 1.26, {^2024-01-05})
         DbSelectArea("key_values")
         INDEX ON Qty TAG Qty
+        INDEX ON FQty TAG FQty
+        INDEX ON BQty TAG BQty
         INDEX ON DayKey TAG DayKey
         OrdSetFocus(0)
-        FOREACH VAR predicate IN <STRING>{"p.Qty = v.Qty", "p.FQty = v.Qty", "p.BQty = v.Qty", "p.DayKey = v.DayKey"}
+        FOREACH VAR predicate IN <STRING>{"p.Qty = v.Qty", "p.FQty = v.Qty", "p.BQty = v.Qty", ;
+            "p.FQty = v.FQty", "p.BQty = v.BQty", "p.DayKey = v.DayKey"}
             VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
             SELECT p.Id, v.Id FROM key_probes p JOIN key_values v ON &predicate ORDER BY p.Id INTO CURSOR key_result
             VerifyTable(5, predicate, TRUE, {{1,1}, {2,2}, {3,3}, {4,1}, {5,2}})

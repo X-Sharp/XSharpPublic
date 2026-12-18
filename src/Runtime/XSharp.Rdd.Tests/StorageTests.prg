@@ -1249,6 +1249,17 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 
         PRIVATE STATIC METHOD WithCdxTable(work AS Action<DBFCDX, STRING, STRING>, driver := "temporary" AS STRING, ;
                 memo := FALSE AS LOGIC) AS VOID
+            VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}, ;
+                IIF(memo, RddFieldInfo{"City", "M", IIF(driver == "DBFCDX", 10, 4), 0}, RddFieldInfo{"City", "C", 140, 0})}
+            WithCdxFields(fields, {table, name, indexName =>
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, 7))
+                Assert.True(table:PutValue(2, "Rome"))
+                work(table, name, indexName)
+            }, driver)
+            RETURN
+
+        PRIVATE STATIC METHOD WithCdxFields(fields AS RddFieldInfo[], work AS Action<DBFCDX, STRING, STRING>, driver := "DBFVFP" AS STRING) AS VOID
             WithRddDirectory({dir =>
                 VAR session := DataSession{"CDX storage"}
                 VAR previous := RuntimeState.SetDataSession(session)
@@ -1257,15 +1268,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 TRY
                     RuntimeState.AutoOpen := TRUE
                     VAR name := Path.Combine(dir, "cities.dbf")
-                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}, ;
-                        IIF(memo, RddFieldInfo{"City", "M", IIF(driver == "DBFCDX", 10, 4), 0}, RddFieldInfo{"City", "C", 140, 0})}
                     VAR rdd := IIF(driver == "DBFCDX", TYPEOF(DBFCDX), TYPEOF(DBFVFP))
                     Assert.True(CoreDb.Create(name, fields, rdd, TRUE, "cities", "", TRUE, FALSE, 1252, driver == "temporary"))
-                    VAR table := (DBFCDX)session:CurrentWorkarea
-                    Assert.True(table:Append(TRUE))
-                    Assert.True(table:PutValue(1, 7))
-                    Assert.True(table:PutValue(2, "Rome"))
-                    work(table, name, Path.ChangeExtension(name, ".cdx"))
+                    work((DBFCDX)session:CurrentWorkarea, name, Path.ChangeExtension(name, ".cdx"))
                 FINALLY
                     DataSession.Close(session)
                     RuntimeState.AutoOpen := autoOpen
@@ -1294,6 +1299,110 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             IF record != 0
                 Assert.Equal(record, area:RecNo)
             ENDIF
+            RETURN
+
+        [Theory, InlineData("F", 4, FALSE), InlineData("F:N", 5, TRUE), InlineData("F", 8, TRUE), ;
+            InlineData("F", 12, FALSE), InlineData("B", 8, TRUE), InlineData("B:N", 8, FALSE)];
+        PUBLIC METHOD FloatingPointCdx(fieldType AS STRING, width AS INT, populated AS LOGIC) AS VOID
+            VAR field := RddFieldInfo{"Qty", fieldType, width, 1}
+            VAR fields := IIF(field:IsNullable, <RddFieldInfo>{field, RddFieldInfo{"_NullFlags", "0", 1, 0}}, <RddFieldInfo>{field})
+            WithCdxFields(fields, {table, name, indexName =>
+                VAR tag := DbOrderCreateInfo{}{Order := "byqty", Expression := "QTY"}
+                IF !populated
+                    Assert.True(table:OrderCreate(tag))
+                ENDIF
+                FOREACH VAR qty IN <REAL8>{1.5, -1.5, 0, -2.5, -1.5}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, qty))
+                NEXT
+                IF field:IsNullable
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, DBNull.Value))
+                ENDIF
+                IF populated
+                    Assert.True(table:OrderCreate(tag))
+                ENDIF
+                Assert.Equal(IIF(field:IsNullable, 9, 8), Convert.ToInt32(table:OrderInfo(DBOI_KEYSIZE, DbOrderInfo{})))
+                Assert.True(table:GoTop())
+                IF field:IsNullable
+                    Assert.Equal(6u, table:RecNo)
+                    Assert.True(table:Skip(1))
+                ENDIF
+                FOREACH VAR record IN <DWORD>{4, 2, 5, 3, 1}
+                    Assert.Equal(record, table:RecNo)
+                    Assert.True(table:Skip(1))
+                NEXT
+                Assert.True(table:EoF)
+                AssertCdxSeek(table, 0, 3)
+                AssertCdxSeek(table, -1.5, 2)
+                Assert.True(table:PutValue(1, 2.5))
+                Assert.True(table:GoCold())
+                AssertCdxSeek(table, -1.5, 5)
+                AssertCdxSeek(table, 2.5, 2)
+                AssertCdxSeek(table, 1.4, 0)
+                Assert.True(table:OrderListRebuild())
+                AssertCdxSeek(table, -2.5, 4)
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                FOREACH VAR rdd IN <System.Type>{TYPEOF(DBFVFP), TYPEOF(DBFCDX)}
+                    Assert.True(CoreDb.UseArea(TRUE, rdd, name, "cities", FALSE, TRUE))
+                    VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byqty"}))
+                    AssertCdxSeek(reader, -1.5, 5)
+                    AssertCdxSeek(reader, 2.5, 2)
+                    Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                NEXT
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FloatCandidateCdx() AS VOID
+            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Qty", "F", 4, 1}}, {table, name, indexName =>
+                FOREACH VAR qty IN <REAL8>{1.2, 1.3}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, qty))
+                NEXT
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byqty", Expression := "QTY", Candidate := TRUE}))
+                Assert.True((LOGIC)table:OrderInfo(DbOrder_Info.DBOI_CANDIDATE, DbOrderInfo{}))
+                AssertCdxSeek(table, 1.3, 2)
+                Assert.False(((DBFVFP)table):EditRecord({ => table:PutValue(1, 1.2) }))
+                Assert.Equal(1884u, ((Error)RuntimeState.LastRddError):SubCode)
+                RuntimeState.LastRddError := NULL
+                AssertCdxSeek(table, 1.2, 1)
+                AssertCdxSeek(table, 1.3, 2)
+            })
+            RETURN
+
+        [Theory, InlineData(5, TRUE), InlineData(12, FALSE)];
+        PUBLIC METHOD IncompatibleFloatCdx(width AS INT, structural AS LOGIC) AS VOID
+            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Qty", "C", width, 0}}, {table, name, indexName =>
+                IF !structural
+                    indexName := Path.ChangeExtension(name, ".extra.cdx")
+                ENDIF
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "7":PadLeft(width)))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byqty", Expression := "QTY", BagName := indexName}))
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                VAR dbf := File.ReadAllBytes(name)
+                // Change only the first field type to simulate an older raw Float key.
+                Assert.Equal((BYTE)c'C', dbf[32 + 12])
+                dbf[32 + 12] := (BYTE)c'F'
+                File.WriteAllBytes(name, dbf)
+                VAR cdx := File.ReadAllBytes(indexName)
+                Assert.Equal(!structural, CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                IF !structural
+                    VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.False(reader:OrderListAdd(DbOrderInfo{}{BagName := indexName}))
+                    Assert.Equal(0, (INT)reader:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                    Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                ENDIF
+                VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+                Assert.Equal((DWORD)Subcodes.ERDD_CORRUPT_HEADER, failure:SubCode)
+                Assert.Equal((DWORD)Gencode.EG_CORRUPTION, failure:GenCode)
+                Assert.Contains("BYQTY", failure:Description:ToUpperInvariant())
+                Assert.Contains(Path.GetFileName(indexName), failure:Description, StringComparison.OrdinalIgnoreCase)
+                Assert.Equal(dbf, File.ReadAllBytes(name))
+                Assert.Equal(cdx, File.ReadAllBytes(indexName))
+            })
             RETURN
 
         [Theory, InlineData("temporary", FALSE, FALSE), InlineData("temporary", TRUE, FALSE), ;

@@ -540,6 +540,14 @@ For nonnullable integer columns, AUTOINC defaults to a seed and step of 1. CREAT
 
 An append fails with numeric overflow if advancing a 32-bit AUTOINC counter would exceed its representable range. As observed in VFP 9.0.0000.7423, the failed append adds no row and leaves the work area at EOF. Counters reserved before the exhausted column advance in field order. The exhausted counter and later counters retain their values.
 
+## Direct CDX tags on Float and Double fields
+
+Direct Float (`F`) and Double (`B`) tags use the same eight-byte keys as Numeric (`N`) tags, plus a marker byte for nullable keys. Standard Numeric tags need no conversion.
+
+Recreate any CDX containing direct Float or Double tags built by older X# versions. X# rejects incompatible key widths on open, and `REINDEX` preserves the old width. Even a tag with the correct width can contain raw field bytes and silently miss matches.
+
+Before upgrading, save all tag definitions and back up the table and its indexes. With the table closed, move the affected CDX aside. Open the table exclusively and recreate all tags in that CDX before using the table.
+
 ## Direct CDX tags on Currency and DateTime fields
 
 Direct DBFVFP tags use signed scaled Currency keys and DateTime keys that include the time of day. X# opened tags written by Visual FoxPro 9.0.7423 and matched the reference results for signed Currency seeks, a soft-seek miss, NULL ordering, and duplicate DateTime keys on the same day. Visual FoxPro also opened X#-generated tags and found the expected Currency and DateTime records.

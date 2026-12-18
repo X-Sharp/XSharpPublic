@@ -467,6 +467,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:getKeyValue := _getTypedFieldValue
                     SELF:Binary := TRUE
                 CASE DbFieldType.Number
+                CASE DbFieldType.Float
+                CASE DbFieldType.Double
                     nKeySize := 8
                     SELF:getKeyValue := _getNumFieldValue
                     SELF:Binary      := TRUE
@@ -495,6 +497,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
                 IF SELF:_NullableKey
                     nKeySize += 1
+                ENDIF
+                // Older X# versions used the DBF field width for these tags.
+                IF !lCalculateKeySize .AND. SELF:_keySize != nKeySize .AND. ;
+                    (fType == DbFieldType.Float .OR. fType == DbFieldType.Double)
+                    SELF:_oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "CdxTag.Open", ;
+                        "Invalid key width for tag " + SELF:OrderName + ". Recreate " + SELF:FileName, FALSE)
+                    RETURN FALSE
                 ENDIF
                 isOk := TRUE
             ELSE

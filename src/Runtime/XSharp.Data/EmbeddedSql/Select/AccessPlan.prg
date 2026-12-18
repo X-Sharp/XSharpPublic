@@ -137,7 +137,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL rowSource AS ISqlSelectRowSource
         IF hasOuterJoinRows
-            rowSource := SqlSelectOuterRows{tableNames, outerJoinState}
+            rowSource := outerJoinState:OuterJoinRows
         ELSEIF joinPlan:HashCursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL

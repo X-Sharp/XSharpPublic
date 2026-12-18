@@ -611,6 +611,58 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
+INTERNAL SEALED CLASS SqlSelectLeftJoinRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _left AS IRdd
+    PRIVATE _right AS IRdd
+    PRIVATE _leftRecords AS List<LONG>
+    PRIVATE _rightTable AS STRING
+    PRIVATE _findMatches AS Func<List<LONG>>
+    PRIVATE _predicate AS SqlExpressionPlan
+    PRIVATE _state AS SqlOuterJoinRuntimeState
+    PRIVATE _candidates AS List<LONG>
+    PRIVATE _leftIndex AS INT
+    PRIVATE _candidateIndex AS INT
+    PRIVATE _matched AS LOGIC
+
+    INTERNAL CONSTRUCTOR(rdds AS IRdd[], leftRecords AS List<LONG>, rightTable AS STRING, ;
+        findMatches AS Func<List<LONG>>, predicate AS SqlExpressionPlan, state AS SqlOuterJoinRuntimeState)
+        SELF:_left := rdds[1]
+        SELF:_right := rdds[2]
+        SELF:_leftRecords := leftRecords
+        SELF:_rightTable := rightTable
+        SELF:_findMatches := findMatches
+        SELF:_predicate := predicate
+        SELF:_state := state
+        RETURN
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        DO WHILE TRUE
+            IF SELF:_candidates == NULL
+                IF SELF:_leftIndex >= SELF:_leftRecords:Count
+                    RETURN FALSE
+                ENDIF
+                SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
+                SqlWorkarea.GoToChecked(SELF:_left, (DWORD)SELF:_leftRecords[SELF:_leftIndex++])
+                SELF:_candidates := SELF:_findMatches()
+                SELF:_candidateIndex := 0
+                SELF:_matched := FALSE
+            ENDIF
+            DO WHILE SELF:_candidateIndex < SELF:_candidates:Count
+                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_candidates[SELF:_candidateIndex++])
+                IF SELF:_predicate:Evaluate() == SqlTriState.True
+                    // A later WHERE rejection must not produce an unmatched row.
+                    SELF:_matched := TRUE
+                    RETURN TRUE
+                ENDIF
+            ENDDO
+            SELF:_candidates := NULL
+            IF !SELF:_matched
+                SELF:_state:SetNullExtended(SELF:_rightTable, TRUE)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+END CLASS
+
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tables AS STRING[]
     PRIVATE _tableRdds AS IRdd[]
@@ -618,7 +670,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
 
-    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState)
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS List<LONG[]>)
         LOCAL tableCount := tables:Count AS INT
         SELF:_tables := STRING[]{tableCount}
         SELF:_tableRdds := IRdd[]{tableCount}
@@ -627,7 +679,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
             SELF:_tables[i] := tableName
             SELF:_tableRdds[i] := SqlWorkarea.TryGetRdd(tableName)
         NEXT
-        SELF:_rows := outerJoinState:OuterJoinRows
+        SELF:_rows := rows
         SELF:_outerJoinState := outerJoinState
         RETURN
 

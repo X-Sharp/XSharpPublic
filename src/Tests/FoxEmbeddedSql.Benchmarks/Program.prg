@@ -130,6 +130,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarHighCard", { warmup, runs => CorrelatedScalarHighCardBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutHash", { warmup, runs => LeftJoinFanOutBenchmark(warmup, runs, FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutIndex", { warmup, runs => LeftJoinFanOutBenchmark(warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCatalog", { warmup, runs => RiCatalogBenchmark(warmup, runs) }})
@@ -750,6 +752,32 @@ FUNCTION LeftJoinIndexLookupBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "ON l.Id = r.LeftId WHERE l.Region = 'EU  ' INTO CURSOR bench_lj_result", ;
         "bench_lj_result", warmups, iterations, { => VerifyResultCount(20) }, TRUE, ;
         { disabled => CheckOptimizerCounter("IndexJoins") })
+    RETURN
+
+FUNCTION LeftJoinFanOutBenchmark(warmups AS INT, iterations AS INT, indexed AS LOGIC) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_lj_left (Id I)
+    CREATE CURSOR bench_lj_right (LeftId I)
+    FOR LOCAL i := 0 AS INT TO 399
+        INSERT INTO bench_lj_left VALUES (i % 200)
+    NEXT
+    FOR LOCAL i := 0 AS INT TO 4999
+        INSERT INTO bench_lj_right VALUES (i % 100)
+    NEXT
+    IF indexed
+        SELECT bench_lj_right
+        INDEX ON LeftId TAG lj_lid
+        OrdSetFocus(0)
+    ENDIF
+
+    VAR query := "SELECT COUNT(*) AS RowCount, COUNT(r.LeftId) AS MatchCount FROM bench_lj_left l " + ;
+        "LEFT JOIN bench_lj_right r ON l.Id = r.LeftId INTO CURSOR bench_lj_result"
+    ReportBenchmark(query, "bench_lj_result", warmups, iterations, { =>
+        VerifyResultCount(10200)
+        IF (INT)FieldGet(2) != 10000
+            THROW Exception{"Expected 10000 matching pairs"}
+        ENDIF
+    }, FALSE, { disabled => CheckOptimizerCounter(IIF(indexed, "IndexJoins", "HashJoins")) })
     RETURN
 
 FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID

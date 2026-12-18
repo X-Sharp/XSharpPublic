@@ -3156,10 +3156,12 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
 
         VAR indexBefore := SqlOptimizationCount("IndexJoins")
         VAR preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        VAR streamed := SqlOptimizationCount("StreamingLeftJoins")
         SELECT l.Id, r.Val FROM oj_left l LEFT JOIN oj_right r ON l.Id = r.LeftId ;
             WHERE l.Region = "EU  " ORDER BY l.Id INTO CURSOR oj_res
         VerifySqlOptimization("IndexJoins", indexBefore)
         VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+        VerifySqlOptimization("StreamingLeftJoins", streamed)
         VerifyTable(3, "Zero-copy LEFT JOIN with indexed right table must activate IndexJoin", TRUE, ;
             { {1, 10}, {2, 20}, {3, 30} })
 
@@ -3172,6 +3174,7 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifyTable(4, "Indexed LEFT JOIN must still preserve unmatched rows with NULL", TRUE, ;
             { {1, 10}, {2, 20}, {3, 30}, {999, NULL} })
 
+        streamed := SqlOptimizationCount("StreamingLeftJoins")
         // 2. Grouped join tree activates HashJoin (subtree-to-subtree) and IndexJoin (indexed leaf right).
         CREATE CURSOR gj_l (Id I)
         CREATE CURSOR gj_m (Id I)
@@ -3207,6 +3210,25 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifySqlOptimization("HashJoins", hashBefore)
         VerifyTable(6, "Comma + RIGHT JOIN must activate HashJoin on the RIGHT JOIN group", TRUE, ;
             { {1, 2, 2}, {1, NULL, 3}, {2, 2, 2}, {2, NULL, 3}, {3, 2, 2}, {3, NULL, 3} })
+
+        // 3. Preserve eager LEFT JOIN evaluation for early exits, expressions and work area state.
+        SELECT TOP 1 l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
+        VerifyTable(1, "Unordered TOP", TRUE, {{1}})
+        SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id + 1 = m.Id INTO CURSOR oj_res
+        VerifyTable(3, "Computed ON operand", TRUE, {{2}, {NULL}, {NULL}})
+        SELECT l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id WHERE SqlVolatileProbe(l.Id) = 2 INTO CURSOR oj_res
+        VerifyTable(1, "Volatile WHERE", TRUE, {{2}})
+        SELECT gj_m
+        DbSetFilter("Id > 2")
+        SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
+        VerifyTable(3, "Filtered right source", TRUE, {{NULL}, {NULL}, {NULL}})
+        SELECT gj_m
+        DbClearFilter()
+        SELECT gj_l
+        INDEX ON Id TAG byid DESCENDING
+        SELECT l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
+        VerifyTable(3, "Left source order", TRUE, {{3}, {2}, {1}})
+        Xunit.Assert.Equal(streamed, SqlOptimizationCount("StreamingLeftJoins"))
     FINALLY
         FOREACH VAR aliasName IN <STRING>{"oj_left", "oj_right", "oj_res", "gj_l", "gj_m", "gj_r"}
             IF Used(aliasName)

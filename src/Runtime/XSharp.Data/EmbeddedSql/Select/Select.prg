@@ -259,6 +259,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC MembershipScanned AS INT
     INTERNAL STATIC DerivedTableExecutions AS INT
     INTERNAL STATIC StreamingUnionAll AS INT
+    INTERNAL STATIC StreamingLeftJoins AS INT
     INTERNAL STATIC MultiTableCandidatePlans AS INT
     INTERNAL STATIC WherePrefilteredJoins AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT

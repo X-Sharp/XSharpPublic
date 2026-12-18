@@ -15,12 +15,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL Hits AS INT
         INTERNAL SeekKeys AS List<INT>
         INTERNAL OnSkip AS Action
+        INTERNAL FailWhen AS Func<LOGIC>
 
         PUBLIC CONSTRUCTOR()
             SUPER()
 
         PRIVATE METHOD FailOnce(operation AS STRING) AS LOGIC
-            IF SELF:Fault != operation
+            IF SELF:Fault != operation .OR. (SELF:FailWhen != NULL .AND. !SELF:FailWhen())
                 RETURN FALSE
             ENDIF
             SELF:Fault := SELF:NextFault
@@ -210,6 +211,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.Equal(100, (INT)FieldGet(2))
                 NEXT
             }, disabled)
+            RETURN
+
+        [Theory, InlineData("goto"), InlineData("field")];
+        PUBLIC METHOD StreamingLeftJoinFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                CREATE CURSOR feed (id I)
+                INSERT INTO feed VALUES (1)
+                VAR areas := RuntimeState.Workareas
+                VAR caller := areas:CurrentWorkarea
+                VAR plans := SqlOptimizationCount("StreamingLeftJoins")
+                LOCAL execute := { =>
+                    SELECT f.id, j.id AS matched FROM faultrows f LEFT JOIN feed j ON f.id = j.id INTO CURSOR joined
+                } AS Action
+                // Skip can also call GoTo during the initial record-number scan.
+                driver:FailWhen := { => Used("joined") .AND. areas:GetRDD(areas:FindAlias("joined")):RecCount == 1 }
+                driver:Fault := operation
+                _TALLY := 77
+                IF operation == "field"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(plans + 1, SqlOptimizationCount("StreamingLeftJoins"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Same(caller, areas:CurrentWorkarea)
+                Check.Equal(3, (INT)driver:RecNo)
+                Check.Equal(2, areas:OpenAliases:Count)
+
+                driver:FailWhen := NULL
+                execute()
+                VAR original := areas:CurrentWorkarea
+                // An existing target must survive a failed ON evaluation.
+                driver:Fault := "field"
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(plans + 2, SqlOptimizationCount("StreamingLeftJoins"))
+                Check.Same(original, areas:CurrentWorkarea)
+                VerifyTable(3, "Preserve the successful retry", TRUE, {{1,1}, {2,NULL}, {3,NULL}})
+            }, FALSE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

@@ -5172,6 +5172,18 @@ FUNCTION TestIndexJoin() AS VOID
         Xunit.Assert.Equal(4, (INT)("index_join_right")->RecNo())
         Xunit.Assert.Equal(0, (INT)("index_join_right")->OrdNumber())
 
+        VAR streams := SqlOptimizationCount("StreamingLeftJoins")
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
+        SELECT lhs.LeftName, rhs.RightName FROM index_join_left lhs ;
+            LEFT JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. AND lhs.LeftName <> "Left B"
+        VerifySqlOptimization("StreamingLeftJoins", streams)
+        Xunit.Assert.Equal(IIF(optimized, 3, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+        VerifyTable(8, "Recheck ON for cached keys and preserve misses in source order", TRUE, ;
+            {{"Left A", "Right A"}, {"Left B", NULL}, {"Left C", "Right C"}, {"Left D", NULL}, ;
+             {"Left Null", NULL}, {"Left E", NULL}, {"Left F", "Right A"}, {"Left Null 2", NULL}})
+        Xunit.Assert.Equal(4, (INT)("index_join_right")->RecNo())
+        Xunit.Assert.Equal(0, (INT)("index_join_right")->OrdNumber())
+
         hits := SqlOptimizationCount("IndexJoinCacheHits")
         SELECT lhs.LeftName, rhs.RightName FROM (index_join_left lhs ;
             JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. AND lhs.LeftName <> "Left A") ;
@@ -5242,13 +5254,32 @@ FUNCTION TestLeftOuterJoin() AS VOID
 
     // ON filtering must not discard preserved left rows. Matching right duplicates remain distinct.
     LOCAL hashJoinCount := SqlOptimizationCount("HashJoins") AS INT
+    VAR streams := SqlOptimizationCount("StreamingLeftJoins")
     SELECT l.Id, r.RightName ;
         FROM outer_left l ;
         LEFT OUTER JOIN outer_right r ON l.Id = r.Id AND r.Active = .T. ;
         ORDER BY l.Id, r.RightName
     VerifySqlOptimization("HashJoins", hashJoinCount)
+    VerifySqlOptimization("StreamingLeftJoins", streams)
     VerifyTable(4, "LEFT JOIN should preserve unmatched rows and matching duplicates", TRUE, ;
         { {1, "right one a"}, {1, "right one b"}, {2, NULL}, {3, NULL} } )
+
+    streams := SqlOptimizationCount("StreamingLeftJoins")
+    SELECT TOP 1 l.Id, r.RightName FROM outer_left l LEFT JOIN outer_right r ON l.Id = r.Id ORDER BY l.Id
+    VerifySqlOptimization("StreamingLeftJoins", streams)
+    VerifyTable(2, "LEFT JOIN retains cutoff ties in source order", TRUE, ;
+        {{1, "right one a"}, {1, "right one b"}})
+
+    streams := SqlOptimizationCount("StreamingLeftJoins")
+    SELECT DISTINCT r.Id FROM outer_left l LEFT JOIN outer_right r ON l.Id = r.Id AND r.Active = .T.
+    VerifySqlOptimization("StreamingLeftJoins", streams)
+    VerifyTable(2, "DISTINCT collapses duplicate matches and unmatched rows", TRUE, {{1}, {NULL}})
+
+    streams := SqlOptimizationCount("StreamingLeftJoins")
+    SELECT r.Id, COUNT(*) AS RowCount, COUNT(r.Id) AS MatchCount FROM outer_left l ;
+        LEFT JOIN outer_right r ON l.Id = r.Id AND r.Active = .T. GROUP BY r.Id ORDER BY r.Id
+    VerifySqlOptimization("StreamingLeftJoins", streams)
+    VerifyTable(2, "Unmatched rows form a single NULL group", TRUE, {{NULL, 2, 0}, {1, 2, 2}})
 
     SELECT l.Id, r.Id, r.RightName ;
         FROM outer_left l RIGHT JOIN outer_right r ON l.Id = r.Id ;
@@ -5284,23 +5315,35 @@ FUNCTION TestLeftOuterJoin() AS VOID
     VerifyTable(2, "WHERE on the nullable side should filter unmatched rows", TRUE, ;
         { {1, "right one a"}, {1, "right one b"} } )
 
+    streams := SqlOptimizationCount("StreamingLeftJoins")
+    SELECT l.Id, r.Id FROM outer_left l LEFT JOIN outer_right r ON l.Id = r.Id ;
+        WHERE r.Id IS NULL OR r.Active = .F.
+    VerifySqlOptimization("StreamingLeftJoins", streams)
+    VerifyTable(2, "Rejecting all matches in WHERE must not create a NULL row", TRUE, {{2, 2}, {3, NULL}})
+
     // The internal NULL-extension row is not a real ON candidate when ON is true for every input pair.
+    streams := SqlOptimizationCount("StreamingLeftJoins")
     SELECT l.Id, r.RightName ;
         FROM outer_left l ;
         LEFT JOIN outer_right r ON l.Id > 0
+    VerifySqlOptimization("StreamingLeftJoins", streams)
     VerifyTable(12, "LEFT JOIN should not expose its synthetic row when real matches exist", TRUE)
 
     // An empty right input still yields one NULL-extended row per left row.
+    streams := SqlOptimizationCount("StreamingLeftJoins")
     SELECT l.Id, e.RightName ;
         FROM outer_left l ;
         LEFT JOIN outer_empty e ON l.Id = e.Id ;
         ORDER BY l.Id
+    VerifySqlOptimization("StreamingLeftJoins", streams)
     VerifyTable(3, "LEFT JOIN to an empty table should preserve every left row", TRUE, ;
         { {1, NULL}, {2, NULL}, {3, NULL} } )
 
+    streams := SqlOptimizationCount("StreamingLeftJoins")
     SELECT l.Id, e.RightName ;
         FROM outer_no_left l ;
         LEFT JOIN outer_empty e ON l.Id = e.Id
+    VerifySqlOptimization("StreamingLeftJoins", streams)
     VerifyTable(0, "LEFT JOIN with an empty preserved side should return no rows", TRUE)
 
     // Chained outer joins retain the accumulated left side at each stage.

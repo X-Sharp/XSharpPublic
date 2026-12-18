@@ -271,8 +271,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal("", cWaveSet)
 
             SET BELL ON
-            VAR lBellState := SET("BELL")
-            Assert.True(lBellState)
+            // As in VFP, SET("BELL") returns "ON" or "OFF"
+            VAR cBellState := SET("BELL")
+            Assert.Equal("ON", cBellState)
         END METHOD
 
         #pragma options ("undeclared", on)

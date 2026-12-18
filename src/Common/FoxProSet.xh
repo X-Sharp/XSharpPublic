@@ -150,6 +150,8 @@
 #command SET <SKIP, STATUS, STEP>                    <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:STRICTDATE, SYSFORMATS, SYSMENU>                <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:TABLEPROMPT,TABLEVALIDATE, TALK>                <*any*> => __UNSUPPORTED__ <(udc)>
+// SET TALK ON | OFF is kept for SET("TALK"); this rule comes after the one above, so it is tried first
+#command SET TALK <x:ON,OFF,&>                                  => __VfpSetTalk(<(x)>)
 #command SET <x:TOPIC, TRBETWEEN, TYPEAHEAD>                    <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:UDFPARAMS, VIEW, VOLUME, WINDOW>                <*any*> => __UNSUPPORTED__ <(udc)>
 

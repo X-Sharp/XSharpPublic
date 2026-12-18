@@ -188,6 +188,11 @@ namespace Microsoft.CodeAnalysis.CSharp
                 {
                     return Conversion.IntPtr;
                 }
+                if (destination.IsIntegralType() && destination.SpecialType.SizeInBytes() == 8)
+                {
+                    // IntPtr -> INT64 / UINT64: emit conv.i8 / conv.u8, the sizes differ in a 32-bit process (#2264)
+                    return Conversion.ImplicitNumeric;
+                }
                 if (destination.IsVoStructOrUnion() || destination.IsIntegralType())
                 {
                     return Conversion.Identity;
@@ -225,6 +230,11 @@ namespace Microsoft.CodeAnalysis.CSharp
             // From Anything -> IntPtr
             if (dstType == SpecialType.System_IntPtr || dstType == SpecialType.System_UIntPtr)
             {
+                if (source.IsIntegralType() && source.SpecialType.SizeInBytes() == 8)
+                {
+                    // INT64 / UINT64 -> IntPtr: emit conv.i / conv.u, the sizes differ in a 32-bit process (#2264)
+                    return Conversion.ImplicitNumeric;
+                }
                 if (source.IsVoStructOrUnion() || source.IsIntegralType())
                 {
                     return Conversion.Identity;

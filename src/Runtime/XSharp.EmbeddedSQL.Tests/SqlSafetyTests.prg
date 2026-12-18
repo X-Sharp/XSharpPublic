@@ -470,6 +470,7 @@ PUBLIC CLASS SqlSafetyTests
                 VAR storage := source:Info(DBI_CURSORSTORAGE, NULL)
                 Check.NotNull(storage)
                 Check.Same(storage, sender:Info(DBI_CURSORSTORAGE, NULL))
+                Check.Same(source:Info(DBI_MEMOSTREAM, NULL), sender:Info(DBI_MEMOSTREAM, NULL))
                 readers:Add(sender)
             ENDIF
         } AS XSharp.DbNotifyEventHandler
@@ -555,12 +556,41 @@ PUBLIC CLASS SqlSafetyTests
             INDEX ON id TAG byid
             Check.Equal(0, CountCursorReaders(source, joinRows))
             Check.Equal(16, (INT)RecCount())
-            CREATE CURSOR memo_src (id I, notes M)
-            INSERT INTO memo_src VALUES (1, "saved")
-            Check.Equal(0, CountCursorReaders(RuntimeState.Workareas:CurrentWorkarea, { =>
-                SELECT b.notes FROM memo_src a JOIN memo_src b ON a.id = b.id INTO CURSOR memo_result
-            }))
-            Check.Equal("saved", (STRING)FieldGet(1))
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD DuplicateCursorMemos(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR memo_src (id I, notes M NULL)
+            INSERT INTO memo_src VALUES (1, "first")
+            INSERT INTO memo_src VALUES (2, "second")
+            INSERT INTO memo_src VALUES (3, .NULL.)
+            INSERT INTO memo_src VALUES (4, "hidden")
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            VAR memo := (FileStream)DbInfo(DBI_MEMOSTREAM)
+            DbSetFilter("id < 4")
+            DbGoTo(2)
+            LOCAL joinRows := { =>
+                SELECT a.notes AS prevnote, b.notes AS nextnote FROM memo_src a ;
+                    JOIN memo_src b ON b.id = a.id + 1 ORDER BY a.id INTO CURSOR memo_result
+            } AS Action
+            Check.Equal(1, CountCursorReaders(source, joinRows))
+            Check.NotSame(memo, (OBJECT)DbInfo(DBI_MEMOSTREAM))
+            VerifyTable(2, "Independent memo positions", TRUE, {{"first", "second"}, {"second", NULL}})
+            Check.True(CountCursorReaders(source, { =>
+                SELECT a.id FROM memo_src a WHERE EXISTS ;
+                    (SELECT b.id FROM memo_src b WHERE b.id > a.id) ORDER BY a.id INTO CURSOR memo_result
+            }) > 0)
+            VerifyTable(2, "Filtered memo source without memo projection", TRUE, {{1}, {2}})
+            DbSelectArea("memo_src")
+            Check.Equal(2, (INT)RecNo())
+            Check.Equal("second", (STRING)FieldGet(2))
+            Check.Equal("id < 4", DbFilter())
+            DbSetFilter("memo_src->id < 4")
+            Check.Equal(0, CountCursorReaders(source, joinRows))
+            VerifyTable(2, "Alias-bound memo filter uses a snapshot", TRUE, {{"first", "second"}, {"second", NULL}})
+            Check.True(memo:CanRead)
         }, disabled)
         RETURN
 
@@ -590,11 +620,41 @@ PUBLIC CLASS SqlSafetyTests
         }, disabled)
         RETURN
 
-    [Theory, InlineData(TRUE), InlineData(FALSE)];
-    PUBLIC METHOD DuplicateCursorFailure(moveReader AS LOGIC) AS VOID
+    [Theory, InlineData(TRUE, TRUE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, FALSE)];
+    PUBLIC METHOD UpdateMemoCursorSnapshot(disabled AS LOGIC, explicitReader AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
-            CREATE CURSOR read_src (id I)
-            INSERT INTO read_src VALUES (1)
+            CREATE CURSOR chain (id I, parentid I, notes M NULL)
+            INSERT INTO chain VALUES (1, 0, "first")
+            INSERT INTO chain VALUES (2, 1, .NULL.)
+            INSERT INTO chain VALUES (3, 2, "third")
+            INSERT INTO chain VALUES (4, 3, "fourth")
+            IF explicitReader
+                Check.True(CoreDb.UseCursorAgain(TRUE, RuntimeState.Workareas:CurrentWorkarea, "oldchain"))
+                DbGoTo(3)
+                UPDATE chain SET notes = p.notes FROM oldchain p WHERE chain.parentid = p.id
+                Check.Equal("OLDCHAIN", Alias())
+                Check.Equal(3, (INT)RecNo())
+                Check.True(IsNull(FieldGet(3)))
+            ELSE
+                UPDATE child SET notes = parent.notes FROM chain child INNER JOIN chain parent ON child.parentid = parent.id
+            ENDIF
+            Check.Equal(3, (INT)_TALLY)
+            DbSelectArea("chain")
+            VerifyTable(4, "UPDATE FROM reads the original memos", FALSE, ;
+                {{1, 0, "first"}, {2, 1, "first"}, {3, 2, NULL}, {4, 3, "third"}})
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(FALSE, TRUE)];
+    PUBLIC METHOD DuplicateCursorFailure(moveReader AS LOGIC, withMemo AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            IF withMemo
+                CREATE CURSOR read_src (id I, notes M)
+                INSERT INTO read_src VALUES (1, "saved")
+            ELSE
+                CREATE CURSOR read_src (id I)
+                INSERT INTO read_src VALUES (1)
+            ENDIF
             VAR source := RuntimeState.Workareas:CurrentWorkarea
             LOCAL reader := NULL AS IRdd
             LOCAL fail := { sender, args =>
@@ -624,6 +684,9 @@ PUBLIC CLASS SqlSafetyTests
             Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
             Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
             Check.Equal(1, (INT)FieldGet(1))
+            IF withMemo
+                Check.Equal("saved", (STRING)FieldGet(2))
+            ENDIF
         }, FALSE)
         RETURN
 

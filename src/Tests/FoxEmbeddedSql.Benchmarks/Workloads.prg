@@ -32,13 +32,18 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
-STATIC FUNCTION CreateTemporaryInput(rows AS INT) AS VOID
-    // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
-    CREATE CURSOR temp_input (Id I, Label C(251))
+STATIC FUNCTION CreateTemporaryInput(rows AS INT, payload := NULL AS STRING) AS VOID
+    IF String.IsNullOrEmpty(payload)
+        // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
+        CREATE CURSOR temp_input (Id I, Label C(251))
+        payload := "projection"
+    ELSE
+        CREATE CURSOR temp_input (Id I, Notes M)
+    ENDIF
     FOR VAR n := 1 TO rows
         DbAppend()
         FieldPut(1, n)
-        FieldPut(2, "projection")
+        FieldPut(2, payload)
     NEXT
     DbGoTop()
     RETURN
@@ -73,16 +78,28 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 
-FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
-    CreateTemporaryInput(rows)
-    SELECT Id, Label FROM temp_input INTO CURSOR alias_src
+FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, memoSize := 0 AS INT) AS VOID
+    VAR memoText := STRING{c'x', memoSize}
+    CreateTemporaryInput(rows, memoText)
+    SELECT * FROM temp_input INTO CURSOR alias_src
+    IF memoSize > 0
+        Console.WriteLine(i"  {memoSize} bytes per memo")
+    ENDIF
     VAR fileBacked := System.IO.File.Exists(DBF())
     Console.WriteLine(i"  {rows} rows, source DBF on disk = {fileBacked}")
     VAR scan := "SELECT COUNT(*) AS matches FROM alias_src a"
-    VAR join := scan + " JOIN alias_src b ON a.Id = b.Id"
+    VAR pairs := " JOIN alias_src b ON a.Id = b.Id"
+    VAR join := scan + pairs
     LOCAL verify := { => VerifyResultCount(rows) } AS Action
     MeasureCursorAliases("Single source", scan + " WHERE a.Id > 0", verify, warmups, iterations)
     MeasureCursorAliases("Self-join", join, verify, warmups, iterations)
+    IF memoSize > 0
+        MeasureCursorAliases("Self-join with memo projection", "SELECT b.Notes FROM alias_src a" + pairs, { =>
+            IF RecCount() != rows .OR. (STRING)FieldGet(1) != memoText
+                THROW Exception{"Unexpected memo projection"}
+            ENDIF
+        }, warmups, iterations)
+    ENDIF
     MeasureCursorAliases("Three-way self-join", join + " JOIN alias_src c ON b.Id = c.Id", verify, warmups, iterations)
     // Unordered TOP bounds the number of correlated probes on the full-sized source.
     MeasureCursorAliases("Correlated EXISTS", "SELECT TOP 3 a.Id FROM alias_src a WHERE EXISTS (SELECT 1 FROM alias_src b WHERE b.Id > a.Id)", ;

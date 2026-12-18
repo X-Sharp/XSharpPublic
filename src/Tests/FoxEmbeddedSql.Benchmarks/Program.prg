@@ -58,6 +58,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesInMemory", { warmup, runs => TemporaryCursorAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(4095, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
@@ -239,6 +242,53 @@ FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
     ENDIF
     RETURN samples[middle]
 
+STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR memo_writer (Notes M)
+    VAR first := STRING{c'x', 4096}
+    VAR second := STRING{c'y', 4096}
+    INSERT INTO memo_writer VALUES (second)
+    VAR value := second
+    VAR writer := RuntimeState.Workareas:CurrentWorkarea
+    VAR stream := (System.IO.FileStream)writer:Info(DBI_MEMOSTREAM, NULL)
+    VAR allocated := AllocationCounter()
+    VAR timer := Stopwatch{}
+    FOREACH VAR attached IN <LOGIC>{FALSE, TRUE}
+        IF attached .AND. !CoreDb.UseCursorAgain(TRUE, writer, "memo_reader")
+            THROW InvalidOperationException{"Could not attach a memo reader"}
+        ENDIF
+        VAR reader := RuntimeState.Workareas:CurrentWorkarea
+        VAR samples := List<REAL8>{iterations}
+        VAR growth := List<REAL8>{iterations}
+        VAR allocations := List<REAL8>{iterations}
+        FOR VAR sample := -warmups TO iterations - 1
+            VAR length := stream:Length
+            VAR before := IIF(allocated == NULL, 0L, allocated())
+            timer:Restart()
+            // An odd number of replacements changes the expected value between samples.
+            FOR VAR n := 1 TO 101
+                value := IIF(Object.ReferenceEquals(value, first), second, first)
+                IF !writer:PutValue(1, value) .OR. !writer:GoCold()
+                    THROW InvalidOperationException{"Memo replacement failed"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                IF allocated != NULL
+                    allocations:Add((REAL8)(allocated() - before))
+                ENDIF
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+                growth:Add((REAL8)(stream:Length - length))
+            ENDIF
+            IF (STRING)reader:GetValue(1) != value
+                THROW Exception{"Unexpected memo after replacement"}
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  101 replacements, reader attached = {attached}, median {SampleMedian(samples):F3} ms, FPT growth {SampleMedian(growth):F0} bytes")
+        IF allocations:Count > 0
+            Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
+        ENDIF
+    NEXT
+    RETURN
 
 FUNCTION DmlFailureBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR path := System.IO.Path.Combine(SetDefault(), "dml_failure.dbc")

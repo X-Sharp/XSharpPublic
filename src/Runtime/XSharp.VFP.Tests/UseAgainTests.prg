@@ -9,10 +9,14 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS UseAgainTests
-        [Theory, InlineData(TRUE), InlineData(FALSE)];
-        PUBLIC METHOD IndependentReaders(writable AS LOGIC) AS VOID
+        [Theory, InlineData(TRUE, TRUE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, FALSE)];
+        PUBLIC METHOD IndependentReaders(writable AS LOGIC, withMemo AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
-                CREATE CURSOR seed (id I, label C(10))
+                IF withMemo
+                    CREATE CURSOR seed (id I, label M)
+                ELSE
+                    CREATE CURSOR seed (id I, label C(10))
+                ENDIF
                 INSERT INTO seed VALUES (1, "one")
                 INSERT INTO seed VALUES (2, "two")
                 IF writable
@@ -21,6 +25,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     SELECT id, label AS LongDisplayLabel FROM seed INTO CURSOR original NOFILTER
                 ENDIF
                 VAR path := DBF()
+                VAR memoPath := System.IO.Path.ChangeExtension(path, ".fpt")
                 VAR originalArea := VoDbGetSelect()
                 DbSetFilter("id = 2")
                 DbGoTop()
@@ -39,7 +44,15 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 USE (path) AGAIN IN 0 ALIAS secondreader NOUPDATE
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
-                Check.False(File.Exists(path))
+                Check.Equal(withMemo, File.Exists(path))
+                Check.Equal(withMemo, File.Exists(memoPath))
+                Check.ThrowsAny<Error>({ =>
+                    UPDATE secondreader SET LongDisplayLabel = "blocked"
+                })
+                DbGoTop()
+                Check.Equal("one", ((STRING)FieldGet(2)):TrimEnd())
+                DbGoBottom()
+                Check.Equal("two", ((STRING)FieldGet(2)):TrimEnd())
                 IF writable
                     DbSelectArea("original")
                     FieldPut(2, "changed")
@@ -50,14 +63,18 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbSelectArea("firstreader")
                 DbGoBottom()
                 Check.Equal(1, (INT)FieldGet(1))
+                Check.Equal("one", ((STRING)FieldGet(2)):TrimEnd())
                 DbCloseArea("secondreader")
                 USE (path) AGAIN IN 0 ALIAS thirdreader NOUPDATE
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
-                Check.False(File.Exists(path))
+                Check.Equal(IIF(writable, "changed", "two"), ((STRING)FieldGet(2)):TrimEnd())
+                Check.Equal(withMemo, File.Exists(path))
                 DbCloseArea("firstreader")
+                Check.Equal(withMemo, File.Exists(memoPath))
                 DbCloseArea("thirdreader")
                 Check.False(File.Exists(path))
+                Check.False(File.Exists(memoPath))
             }, FALSE)
             RETURN
 
@@ -78,21 +95,33 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
-        [Fact];
-        PUBLIC METHOD ReaderSurvivesReplacement() AS VOID
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ReaderSurvivesReplacement(withMemo AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
-                CREATE CURSOR original (id I)
-                INSERT INTO original VALUES (7)
+                IF withMemo
+                    CREATE CURSOR original (id I, notes M)
+                ELSE
+                    CREATE CURSOR original (id I, notes C(12))
+                ENDIF
+                INSERT INTO original VALUES (7, "saved")
                 VAR path := DBF()
+                VAR memoPath := System.IO.Path.ChangeExtension(path, ".fpt")
                 USE (path) AGAIN IN 0 ALIAS oldrows NOUPDATE
-                SELECT id + 10 AS id FROM original INTO CURSOR original READWRITE
+                SELECT id + 10 AS id, notes FROM original INTO CURSOR original READWRITE
                 Check.Equal(17, (INT)FieldGet(1))
                 Check.NotEqual(path, DBF())
+                Check.Equal(withMemo, File.Exists(DBF()))
+                FieldPut(2, "replacement")
                 DbSelectArea("oldrows")
                 Check.Equal(7, (INT)FieldGet(1))
+                Check.Equal("saved", ((STRING)FieldGet(2)):TrimEnd())
                 Check.True(File.Exists(path))
+                Check.Equal(withMemo, File.Exists(memoPath))
                 DbCloseArea()
                 Check.False(File.Exists(path))
+                Check.False(File.Exists(memoPath))
+                DbSelectArea("original")
+                Check.Equal("replacement", ((STRING)FieldGet(2)):TrimEnd())
             }, FALSE)
             RETURN
 

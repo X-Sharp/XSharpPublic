@@ -16,9 +16,36 @@ END CLASS
 
 PARTIAL CLASS DBFVFP
     PRIVATE _cursorStorage AS VfpCursorStorage
+    // Keep old and replacement pointers on the writer. The last reader can
+    // close while the writer still has an uncommitted record.
+    PRIVATE _cursorMemos AS List<ValueTuple<INT, INT>>
 
-    INTERNAL PROPERTY CursorStorage AS OBJECT GET IIF(SELF:HasCursorReaders, SELF:_cursorStorage, (OBJECT)SELF)
-    INTERNAL PROPERTY HasCursorReaders AS LOGIC GET SELF:_cursorStorage != NULL
+    INTERNAL PROPERTY CursorStorage AS OBJECT GET IIF(SELF:_cursorStorage != NULL, SELF:_cursorStorage, (OBJECT)SELF)
+    INTERNAL PROPERTY HasCursorReaders AS LOGIC GET SELF:_cursorStorage != NULL .AND. SELF:_cursorStorage:Areas:Count > 1
+    PRIVATE PROPERTY StageMemoWrites AS LOGIC GET SELF:_cursorStorage != NULL .OR. SELF:IsParticipatingInTransaction
+
+    PRIVATE METHOD ReleaseCursorMemos(committed AS LOGIC) AS VOID
+        VAR changes := SELF:_cursorMemos
+        SELF:_cursorMemos := NULL
+        IF !SELF:HasCursorReaders
+            SELF:_cursorStorage := NULL
+        ENDIF
+        VAR memo := (FPTMemo)SELF:_Memo
+        FOREACH VAR change IN changes
+            // For A -> B -> C, discard A and B on save, or B and C on cancellation.
+            VAR block := IIF(committed, change:Item1, change:Item2)
+            IF block > 0
+                memo:DeleteBlock(block)
+            ENDIF
+        NEXT
+        RETURN
+
+    OVERRIDE METHOD Refresh() AS LOGIC
+        VAR refreshed := SUPER:Refresh()
+        IF SELF:_cursorMemos != NULL .AND. !SELF:_Hot
+            SELF:ReleaseCursorMemos(FALSE)
+        ENDIF
+        RETURN refreshed
 
     INTERNAL METHOD AttachCursorStorage(source AS DBFVFP) AS VOID
         IF source:_cursorStorage == NULL
@@ -33,16 +60,23 @@ PARTIAL CLASS DBFVFP
 
     INTERNAL METHOD ReleaseCursorStorage() AS LOGIC
         VAR storage := SELF:_cursorStorage
-        IF storage == NULL
+        SELF:_cursorStorage := NULL
+        SELF:_cursorMemos := NULL
+        IF storage == NULL .OR. storage:Areas:Count == 1
             RETURN TRUE
         ENDIF
-        SELF:_cursorStorage := NULL
+        // DBF closes its memo even on a failed open. Detach this context first.
+        IF SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+            memo:DetachCursor()
+        ENDIF
         IF storage:Writer == SELF
             storage:Writer := NULL
         ENDIF
         storage:Areas:Remove(SELF)
-        // The last remaining area once again owns the stream outright.
-        IF storage:Areas:Count == 1
+        // A pending writer cannot switch to transactional writes. A surviving
+        // memo reader must keep its borrowed FPT until the area itself closes.
+        IF storage:Areas:Count == 1 .AND. storage:Areas[0]:_cursorMemos == NULL .AND. ;
+            (storage:Writer != NULL .OR. !SELF:HasMemo)
             storage:Areas[0]:_cursorStorage := NULL
         ENDIF
         RETURN FALSE

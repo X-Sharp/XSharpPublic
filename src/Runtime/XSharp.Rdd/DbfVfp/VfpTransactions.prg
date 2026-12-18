@@ -543,6 +543,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:Recall()
 
     OVERRIDE METHOD PutRec(buffer AS BYTE[]) AS LOGIC
+        // Raw pointers can refer to blocks scheduled for retirement.
+        IF SELF:HasMemo .AND. SELF:RejectSharedCursorChange("DBFVFP.PutRec")
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -695,7 +699,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD PutMemoInTransaction(column AS DbfColumn, value AS OBJECT) AS LOGIC
+    PRIVATE METHOD PutStagedMemo(column AS DbfColumn, value AS OBJECT, fromFile := FALSE AS LOGIC) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
@@ -711,17 +715,18 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR oldValue := column:GetValue(SELF:_RecordBuffer)
         LOCAL newBlock := 0 AS INT
         LOCAL replacement := NULL AS OBJECT
-        IF value != NULL .AND. value != DBNull.Value
-            IF !(value IS STRING VAR text .AND. text:Length == 0)
-                LOCAL allocated := NULL AS List<INT>
-                newBlock := SELF:AllocateStagedMemo(column, value, REF allocated)
+        IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
+            IF fromFile .OR. !(value IS STRING VAR text .AND. text:Length == 0)
+                newBlock := SELF:WriteMemoBlock(column, value, fromFile)
+                IF newBlock <= 0
+                    RETURN FALSE
+                ENDIF
             ENDIF
             replacement := newBlock
+        ELSEIF !column:IsNullable .AND. SELF:_cursorStorage != NULL
+            // A ten-byte pointer must be cleared explicitly on a non-nullable memo.
+            replacement := 0
         ENDIF
-        RETURN SELF:StageMemoPointer(column, replacement, oldValue, newBlock, txn, level)
-
-    PRIVATE METHOD StageMemoPointer(column AS DbfColumn, replacement AS OBJECT, oldValue AS OBJECT, ;
-        newBlock AS INT, txn AS DbfTransactionTable, level AS INT) AS LOGIC
         IF !column:PutValue(replacement, SELF:_RecordBuffer)
             IF newBlock > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
                 memo:DeleteBlock(newBlock)
@@ -733,6 +738,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             IF oldValue IS LONG VAR oldBlock
                 txn:TrackReplacedMemo(oldBlock, level)
             ENDIF
+        ELSEIF SELF:_cursorStorage != NULL
+            SELF:_cursorMemos ??= List<ValueTuple<INT, INT>>{}
+            SELF:_cursorMemos:Add(ValueTuple.Create(IIF(oldValue IS INT VAR previous, previous, 0), newBlock))
         ENDIF
         RETURN TRUE
 
@@ -744,27 +752,22 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF
-        IF SELF:IsParticipatingInTransaction .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-            IF !SELF:_CheckReadOnlyWrite()
-                RETURN FALSE
-            ENDIF
+        IF SELF:StageMemoWrites .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
             VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
             IF column != NULL .AND. column:IsMemo
-                SELF:ForceRel()
-                IF !SELF:_readRecord()
-                    RETURN FALSE
+                IF SELF:_cursorStorage != NULL
+                    IF SELF:_validatingRule .OR. SELF:_appendValues != NULL
+                        SELF:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBFVFP.PutValueFile")
+                        RETURN FALSE
+                    ENDIF
+                    IF SELF:_ruleBuffer != NULL
+                        RETURN SELF:PutRuleValue(nFldPos, fileName, TRUE)
+                    ENDIF
+                    IF SELF:HasWriteRules
+                        RETURN SELF:EditRecord({ => SELF:PutRuleValue(nFldPos, fileName, TRUE) })
+                    ENDIF
                 ENDIF
-                IF !SELF:_Hot .AND. !SELF:GoHot()
-                    RETURN FALSE
-                ENDIF
-                VAR txn := SELF:GetActiveTxnTable(TRUE)
-                VAR level := DbTransactionManager.CurrentLevel
-                VAR oldValue := column:GetValue(SELF:_RecordBuffer)
-                VAR newBlock := memo:_area:ReadBlockFromFile(0, fileName)
-                IF newBlock < 0
-                    RETURN FALSE
-                ENDIF
-                RETURN SELF:StageMemoPointer(column, newBlock, oldValue, newBlock, txn, level)
+                RETURN SELF:PutStagedMemo(column, fileName, TRUE)
             ENDIF
         ENDIF
         RETURN SUPER:PutValueFile(nFldPos, fileName)

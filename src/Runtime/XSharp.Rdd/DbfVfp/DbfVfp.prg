@@ -536,12 +536,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN isOk
 
     PRIVATE PROPERTY CanShareCursor AS LOGIC GET SELF:DeleteOnClose .AND. SELF:Exclusive .AND. ;
-        SELF:GetType() == typeof(DBFVFP) .AND. !SELF:IsTransactable .AND. !SELF:_HasMemo .AND. ;
+        SELF:GetType() == typeof(DBFVFP) .AND. !SELF:IsTransactable .AND. ;
         SELF:_indexList:Bags:Count == 0 .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .AND. ;
-        !SELF:_Fields:Any({ field => field IS DbfMemoColumn })
+        (!SELF:_HasMemo .OR. (SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen)) .AND. ;
+        !SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
 
-    PRIVATE METHOD RejectSharedCursorChange(operation AS STRING) AS LOGIC
-        IF !SELF:HasCursorReaders
+    INTERNAL METHOD RejectSharedCursorChange(operation AS STRING) AS LOGIC
+        IF SELF:_cursorStorage == NULL
             RETURN FALSE
         ENDIF
         SELF:_dbfError(NULL, 1708u, Gencode.EG_UNSUPPORTED, operation, FALSE)
@@ -557,6 +558,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:CanShareCursor
                 oResult := SELF:CursorStorage
             ENDIF
+        CASE DbInfo.DBI_ROLLBACK WHEN SELF:_cursorMemos != NULL
+            oResult := SUPER:Info(nOrdinal, oNewValue)
+            SELF:ReleaseCursorMemos(FALSE)
         CASE DbInfo.DBI_ISTEMPORARY
             oResult := SELF:DeleteOnClose
             IF oNewValue IS LOGIC VAR lValue .AND. lValue != SELF:DeleteOnClose .AND. ;
@@ -865,7 +869,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN value
 
-    PRIVATE METHOD StageRuleValue(column AS DbfColumn, value AS OBJECT) AS VOID
+    PRIVATE METHOD StageRuleValue(column AS DbfColumn, value AS OBJECT, fromFile := FALSE AS LOGIC) AS VOID
         IF SELF:_NullColumn != NULL
             SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
         ENDIF
@@ -876,8 +880,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 ENDIF
                 SELF:_oldMemoBlocks:Add(previous)
             ENDIF
-            IF value != NULL .AND. value != DBNull.Value
-                value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks)
+            IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
+                value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks, fromFile)
+            ELSEIF !column:IsNullable .AND. SELF:_cursorStorage != NULL
+                value := 0
             ENDIF
         ENDIF
         IF !column:PutValue(value, SELF:_ruleBuffer)
@@ -888,13 +894,27 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN
 
-    PRIVATE METHOD AllocateStagedMemo(column AS DbfColumn, value AS OBJECT, blocks REF List<INT>) AS INT
+    PRIVATE METHOD WriteMemoBlock(column AS DbfColumn, value AS OBJECT, fromFile AS LOGIC) AS INT
         IF !(SELF:_Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
             THROW Error{"Could not write memo " + column:Name}
+        ENDIF
+        IF fromFile
+            RETURN memo:_area:ReadBlockFromFile(0, (STRING)value)
         ENDIF
         VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
         // Preserve the published row's memo until this write passes validation.
         VAR block := memo:_area:PutBlock(0, bytes)
+        TRY
+            DbCommitJournal.Probe("stage.memo", SELF:FullPath)
+        CATCH
+            memo:DeleteBlock(block)
+            THROW
+        END TRY
+        RETURN block
+
+    PRIVATE METHOD AllocateStagedMemo(column AS DbfColumn, value AS OBJECT, blocks REF List<INT>, ;
+            fromFile := FALSE AS LOGIC) AS INT
+        VAR block := SELF:WriteMemoBlock(column, value, fromFile)
         IF block <= 0
             THROW Error{"Could not write memo " + column:Name}
         ENDIF
@@ -902,7 +922,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             blocks := List<INT>{}
         ENDIF
         blocks:Add(block)
-        DbCommitJournal.Probe("stage.memo", SELF:FullPath)
         RETURN block
 
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
@@ -946,26 +965,32 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:HasWriteRules .AND. !SELF:EoF
                 RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
             ENDIF
-            IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:IsParticipatingInTransaction
+            IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:StageMemoWrites
                 VAR memoColumn := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
                 IF memoColumn != NULL .AND. memoColumn:IsMemo
-                    RETURN SELF:PutMemoInTransaction(memoColumn, value)
+                    RETURN SELF:PutStagedMemo(memoColumn, value)
                 ENDIF
             ENDIF
             RETURN SUPER:PutValue(nFldPos, value)
         ENDIF
+        RETURN SELF:PutRuleValue(nFldPos, value)
+
+    PRIVATE METHOD PutRuleValue(nFldPos AS LONG, value AS OBJECT, fromFile := FALSE AS LOGIC) AS LOGIC
         VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
         IF column == NULL
             RETURN FALSE
         ENDIF
         VAR previous := SELF:GetValue(nFldPos)
-        SELF:StageRuleValue(column, value)
+        SELF:StageRuleValue(column, value, fromFile)
         IF !Object.Equals(previous, SELF:GetValue(nFldPos))
             SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
         ENDIF
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        IF SELF:_cursorStorage != NULL .AND. !SELF:_CheckReadOnlyWrite()
+            RETURN FALSE
+        ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
             RETURN SELF:RunCascade({ => SELF:EditCore(assignments) })
         ENDIF
@@ -1230,7 +1255,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
                 RETURN SELF:GoColdWithRi()
             ENDIF
-            RETURN SUPER:GoCold()
+            VAR written := SUPER:GoCold()
+            IF written .AND. SELF:_cursorMemos != NULL
+                SELF:ReleaseCursorMemos(TRUE)
+            ENDIF
+            RETURN written
         ENDIF
         VAR transaction := SELF:GetActiveTxnTable(TRUE)
         VAR ownsScope := transaction:BeginOperation()

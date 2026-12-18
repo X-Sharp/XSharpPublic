@@ -109,11 +109,15 @@ INTERNAL CLASS FlexArea
     INTERNAL METHOD Error(ex AS Exception, iSubCode AS DWORD, iGenCode AS DWORD, strFunction AS STRING) AS VOID
         SELF:_oRdd:_dbfError(ex, iSubCode, iGenCode,strFunction)
 
-    INTERNAL METHOD Create(oStream as FileStream, hFile as IntPtr, blocksize as word) AS LOGIC
+    INTERNAL METHOD SetStream(oStream AS FileStream, hFile AS IntPtr) AS VOID
         _oStream := oStream
         _hFile   := hFile
         SELF:_flexHeader:Stream := oStream
         SELF:_foxHeader:Stream  := oStream
+        RETURN
+
+    INTERNAL METHOD Create(oStream as FileStream, hFile as IntPtr, blocksize as word) AS LOGIC
+        SELF:SetStream(oStream, hFile)
         IF ! SELF:_foxHeader:Write()
             SELF:Error(FException(), Subcodes.ERDD_CREATE_MEMO, Gencode.EG_WRITE, "FlexArea.CreateMemFile")
         ENDIF
@@ -128,10 +132,7 @@ INTERNAL CLASS FlexArea
         RETURN TRUE
 
     INTERNAL METHOD Open(oStream as FileStream, hFile as IntPtr) AS LOGIC
-        _oStream := oStream
-        _hFile   := hFile
-        SELF:_flexHeader:Stream := oStream
-        SELF:_foxHeader:Stream  := oStream
+        SELF:SetStream(oStream, hFile)
         // Per default, Block Size if 512
         IF SELF:LockHeader(FALSE)
             SELF:_initContext()
@@ -158,8 +159,7 @@ INTERNAL CLASS FlexArea
                 SELF:UnLockHeader(FALSE)
             ENDIF
             _oStream:Close()
-            _oStream := NULL
-            _hFile   := F_ERROR
+            SELF:SetStream(NULL, F_ERROR)
             RETURN TRUE
         ENDIF
         RETURN FALSE

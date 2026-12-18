@@ -425,9 +425,13 @@ SQL and the RDD enforce read-only access to `SELECT` results unless you specify 
 
 ### Read-only work areas on a temporary cursor
 
-`USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor NOUPDATE` opens a read-only work area on the same exclusive temporary DBFVFP cursor in the current data session. X# requires `NOUPDATE` for this operation. The source can be read-only or writable, in memory or on disk. Cursors with memo storage, indexes or transaction participation are ineligible. Ordinary file opens remain subject to the exclusive lock.
+`USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor NOUPDATE` opens a read-only work area on the same exclusive temporary DBFVFP cursor in the current data session. X# requires `NOUPDATE` for this operation. The source can be read-only or writable, in memory or on disk. Memo, General and Picture fields share the original disk-backed FPT. Cursors with Blob fields, indexes or transaction participation are ineligible. Ordinary file opens remain subject to the exclusive lock.
 
-The new alias starts unfiltered and has its own record pointer and filter. Changes through the writer are visible to readers. Closing the original alias leaves the other aliases usable. The last close releases the storage and removes any temporary DBF. Close the additional work areas before using `PACK` or `ZAP`, changing the schema, adding indexes, enabling transactions or clearing `DBI_ISTEMPORARY`. Direct writes through raw streams or handles bypass read-only protection and cache updates.
+The new alias starts unfiltered and has its own record pointer and filter. Changes through the writer are visible to readers. Closing the original alias leaves the other aliases usable. The last close releases the storage and removes the temporary DBF and its FPT, if present.
+
+While readers are attached, memo edits use replacement blocks. Readers see pending edits, and cancelling an unsaved edit with `DBI_ROLLBACK` or `Refresh()` restores the previous memo. This protection lasts until the edit is saved or cancelled, even if the last reader closes first. Repeated edits can grow the FPT, including replacements of the same size.
+
+Close the additional work areas and finish pending memo edits before using `PACK` or `ZAP`, changing the schema, adding indexes, enabling transactions or clearing `DBI_ISTEMPORARY`. Shared memo cursors reject raw record replacement (`PutRec`), direct block writes and independent memo file changes. Direct writes through raw streams or handles bypass read-only protection and cache updates.
 
 SQL self-joins and correlated subqueries use independent readers where possible. SQL copies the source filter into each reader. When a filter names a specific alias or the cursor cannot share storage, SQL can still copy the rows. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 

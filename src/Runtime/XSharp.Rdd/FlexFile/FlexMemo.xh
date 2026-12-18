@@ -132,7 +132,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.PutValue/*" />
    OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC
-      IF !_oRdd:_CheckReadOnlyWrite()
+      IF !_oRdd:_CheckReadOnlyWrite() .OR. SELF:RejectCursorChange(__FUNCTION__)
          RETURN FALSE
       ENDIF
       IF SELF:IsOpen .and. oValue IS BYTE[] VAR bytes
@@ -152,7 +152,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    /// <inheritdoc />
    OVERRIDE METHOD PutValueFile(nFldPos AS INT, fileName AS STRING) AS LOGIC
-      IF !_oRdd:_CheckReadOnlyWrite()
+      IF !_oRdd:_CheckReadOnlyWrite() .OR. SELF:RejectCursorChange(__FUNCTION__)
          RETURN FALSE
       ENDIF
       TRY
@@ -170,10 +170,27 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       RETURN FALSE
 
 
+   PRIVATE METHOD RejectCursorChange(operation AS STRING) AS LOGIC
+      RETURN _oRdd IS DBFVFP VAR fox .AND. fox:RejectSharedCursorChange(operation)
+
+#ifdef RDD_FPT
+   INTERNAL METHOD DetachCursor() AS VOID
+      SELF:_hFile := F_ERROR
+      SELF:_oStream := NULL
+      SELF:_area:SetStream(NULL, F_ERROR)
+      RETURN
+
+   OVERRIDE METHOD CloseMemFile() AS LOGIC
+      RETURN !SELF:RejectCursorChange(__FUNCTION__) .AND. SUPER:CloseMemFile()
+#endif
+
    /// <inheritdoc />
    OVERRIDE METHOD CreateMemFile(info AS DbOpenInfo) AS LOGIC
       LOCAL isOk      AS LOGIC
       #ifdef RDD_FPT
+         IF SELF:RejectCursorChange(__FUNCTION__)
+            RETURN FALSE
+         ENDIF
          SELF:Extension := SELF:_GetMemoExtFromDbfExt(info:FullName)
       #else
          SELF:Extension := DBV_MEMOEXT
@@ -191,6 +208,24 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
    OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo ) AS LOGIC
       LOCAL isOk AS LOGIC
       #ifdef RDD_FPT
+         IF !SELF:IsOpen .AND. info?:CursorSource IS DBFVFP VAR source .AND. source:Memo IS FPTMemo VAR memo
+            // Use the source's actual file even if SET MEMOEXT has changed.
+            SELF:FileName := memo:FileName
+            SELF:Extension := memo:Extension
+            SELF:BlockSize := memo:BlockSize
+            SELF:_ReadOnly := TRUE
+            SELF:_Shared := FALSE
+            SELF:_hFile := memo:_hFile
+            SELF:_oStream := memo:_oStream
+            IF _oStream:Length < FoxHeader.FOXHEADER_LENGTH
+               _oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "FPTMemo.OpenMemFile")
+               RETURN FALSE
+            ENDIF
+            RETURN SELF:_area:Open(_oStream, _hFile)
+         ENDIF
+         IF SELF:RejectCursorChange(__FUNCTION__)
+            RETURN FALSE
+         ENDIF
          SELF:Extension := SELF:_GetMemoExtFromDbfExt(info:FullName)
       #else
          SELF:Extension := DBV_MEMOEXT
@@ -210,7 +245,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    OVERRIDE METHOD Zap() AS LOGIC
       IF SELF:IsOpen
-         IF !_oRdd:_CheckReadOnlyWrite()
+         IF SELF:RejectCursorChange(__FUNCTION__) .OR. !_oRdd:_CheckReadOnlyWrite()
             RETURN FALSE
          ENDIF
          IF SELF:Shared
@@ -228,7 +263,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       IF nOrdinal == DbInfo.BLOB_DIRECT_IMPORT .OR. ;
          nOrdinal == DbInfo.BLOB_DIRECT_PUT .OR. ;
          nOrdinal == DbInfo.BLOB_ROOT_PUT
-         IF !_oRdd:_CheckReadOnlyWrite()
+         IF !_oRdd:_CheckReadOnlyWrite() .OR. SELF:RejectCursorChange(__FUNCTION__)
             RETURN FALSE
          ENDIF
       ENDIF

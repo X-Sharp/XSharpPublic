@@ -1288,6 +1288,67 @@ STATIC FUNCTION VerifyTopRows(expected AS INT) AS VOID
     ENDIF
     RETURN
 
+FUNCTION IndexedOrderByBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    FOREACH VAR physical IN <LOGIC>{FALSE, TRUE}
+        IF physical
+            Console.WriteLine("  Physical DBF")
+            CREATE TABLE ord_input FREE (id I, shuffled I, grp I, samekey I, descr C(64))
+        ELSE
+            Console.WriteLine("  In-memory cursor")
+            CREATE CURSOR ord_input (id I, shuffled I, grp I, samekey I, descr C(64))
+        ENDIF
+        FOR VAR n := 1 TO 10000
+            DbAppend()
+            FieldPut(1, n)
+            // Coprime stride gives a reproducible permutation of 1..10000.
+            FieldPut(2, n * 7919 % 10000 + 1)
+            FieldPut(3, (n - 1) % 100)
+            FieldPut(4, 1)
+            FieldPut(5, "row " + n:ToString())
+        NEXT
+        INDEX ON id TAG byid
+        INDEX ON shuffled TAG byshuffle
+        INDEX ON grp TAG bygrp
+        INDEX ON samekey TAG bysame
+        OrdSetFocus(0)
+        ReportIndexedOrderBy(warmups, iterations, "id", "id")
+        ReportIndexedOrderBy(warmups, iterations, "shuffled,id,grp,samekey,descr", "shuffled")
+        ReportIndexedOrderBy(warmups, iterations, "id", "grp DESC", 100, 10000, 99, 9901)
+        ReportIndexedOrderBy(warmups, iterations, "id", "samekey DESC")
+        DbSelectArea("ord_input")
+        OrdSetFocus("byshuffle")
+        ReportIndexedOrderBy(warmups, iterations, "shuffled,id,grp,samekey,descr", "shuffled")
+        ReportIndexedOrderBy(warmups, iterations, "shuffled", "shuffled DESC", 10000, 9901, 9900, 1)
+        DbCloseArea("ord_input")
+    NEXT
+    RETURN
+
+STATIC FUNCTION ReportIndexedOrderBy(warmups AS INT, iterations AS INT, columns AS STRING, ordering AS STRING, ;
+        first := 1 AS INT, endGroup := 100 AS INT, nextGroup := 101 AS INT, last := 10000 AS INT) AS VOID
+    DbSelectArea("ord_input")
+    Console.WriteLine(i"  {columns} ORDER BY {ordering} (active order {IndexOrd()})")
+    VAR query := i"SELECT {columns} FROM ord_input ORDER BY {ordering} INTO CURSOR ord_result"
+    VAR peak := TYPEOF(XSharp.Parsers.SQLParser):Assembly:GetType("XSharp.Data.Sql.SqlOptimizationDiagnostics", TRUE):GetField( ;
+        "LastIndexOrderPeak", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+    VAR before := IIF(peak == NULL, 0, SqlOptimizationCount("IndexOrderedPlans"))
+    VAR positions := <INT>{1, 100, 101, 10000}
+    VAR expected := <INT>{first, endGroup, nextGroup, last}
+    ReportBenchmark(query, "ord_result", warmups, iterations, { =>
+        VerifyTopRows(10000)
+        FOR VAR i := 1 TO positions:Length
+            DbGoTo(positions[i])
+            IF (INT)FieldGet(1) != expected[i]
+                THROW Exception{i"Unexpected ORDER BY result at row {positions[i]}"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    IF peak != NULL .AND. SqlOptimizationCount("IndexOrderedPlans") > before
+        VAR buffered := (INT)peak:GetValue(NULL)
+        Console.WriteLine(i"  Peak buffered rows {buffered}")
+    ENDIF
+    RETURN
+
 FUNCTION IndexedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     CREATE CURSOR indexed_top (id I, grp I, samekey I, bucket I, descr C(32))

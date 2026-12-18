@@ -187,6 +187,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL TopPercent AS LOGIC
     INTERNAL TopPercentValue AS REAL8
     INTERNAL HasOrderBy AS LOGIC
+    INTERNAL BufferRows AS LOGIC
     INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
     INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
     INTERNAL OrderProjectionIndices AS INT[]
@@ -202,6 +203,13 @@ INTERNAL CLASS SqlSelectOutputPlan
         ENDIF
         SELF:OrderedRows:Add(row)
         RETURN NULL
+
+    INTERNAL METHOD WriteOrderedRows(count AS INT) AS VOID
+        FOR VAR i := 0 TO count - 1
+            SqlEngine.AppendSelectResult(SELF:WriteRdd, SELF:ColumnFieldTypes, SELF:OrderedRows[i]:Values)
+            SELF:WrittenRowCount++
+        NEXT
+        RETURN
 END CLASS
 
 /// State shared by SELECT row materialization and result finalization.
@@ -232,6 +240,9 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
+    INTERNAL STATIC IndexOrderedPlans AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastIndexOrderPeak AS INT
     INTERNAL STATIC IndexOrderedTopPlans AS INT
     INTERNAL STATIC IndexOrderedTopRows AS INT
     INTERNAL STATIC ExistsExecutions AS INT
@@ -615,24 +626,30 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             executionState:HavingNeedsSubqueryRefresh := havingNeedsRefresh
             executionState:HavingCodeBlock := havingCodeBlock
 
-            LOCAL indexedTop := NULL AS SqlSelectIndexTopRows
-            IF outputPlan:HasOrderBy .AND. outputPlan:MaxRecords > 0 .AND. SqlOptimizationsEnabled() .AND. ;
+            LOCAL indexedOrder := NULL AS SqlSelectIndexRows
+            IF outputPlan:HasOrderBy .AND. SqlOptimizationsEnabled() .AND. ;
                !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(aggregateMode .AND. outputPlan:IsDistinct)
-                indexedTop := TryIndexOrderedTop(executionState, aliasScope)
-                IF indexedTop == NULL
+                indexedOrder := TryIndexOrder(executionState, aliasScope)
+                IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                     outputPlan:TopRows := SqlTopRows{outputPlan, selectCtx:OrderByClause}
                 ENDIF
             ENDIF
-            IF indexedTop != NULL
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
-                accessPlan:RowSource := indexedTop
+            outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
+                (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
+            IF indexedOrder != NULL
+                accessPlan:RowSource := indexedOrder
+                IF outputPlan:BufferRows
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+                ELSE
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
+                ENDIF
             ELSE
                 SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
             ENDIF
             TRY
                 MaterializeSelectRows(executionState, existsResult)
             FINALLY
-                indexedTop?:Restore()
+                indexedOrder?:Restore()
             END TRY
             IF existsResult != NULL
                 existsResult:IsPrepared := TRUE
@@ -816,7 +833,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
         LOCAL hasOrderBy := outputPlan:HasOrderBy AS LOGIC
-        LOCAL bufferRows := hasOrderBy .OR. outputPlan:TopPercent AS LOGIC
+        LOCAL bufferRows := outputPlan:BufferRows AS LOGIC
         LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
         LOCAL orderNeedsRefresh := outputPlan:OrderNeedsSubqueryRefresh AS LOGIC[]
         LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
@@ -827,7 +844,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
-        VAR indexedTop := rowSource ASTYPE SqlSelectIndexTopRows
+        VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
@@ -886,7 +903,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             LOCAL sourceValues AS USUAL[]
-            IF !isDistinct .AND. !bufferRows .AND. writeRdd != NULL
+            VAR tieRow := IIF(!bufferRows .AND. indexedOrder != NULL, indexedOrder:PrepareTieRow(), NULL)
+            IF tieRow != NULL
+                sourceValues := tieRow:Values
+            ELSEIF !isDistinct .AND. !bufferRows .AND. writeRdd != NULL
                 IF streamingValues == NULL
                     streamingValues := USUAL[]{projections:Count}
                 ENDIF
@@ -900,8 +920,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     PrepareSubqueryExpression(projection:Expression, ;
                         childCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                IF indexedTop != NULL .AND. orderProjectionIndices[1] == (INT)i
-                    sourceValues[i] := indexedTop:Key()
+                IF indexedOrder != NULL
+                    sourceValues[i] := indexedOrder:ProjectionValue((INT)i)
                 ELSEIF projection:Evaluator != NULL
                     sourceValues[i] := projection:Evaluator:Value()
                 ELSE
@@ -921,8 +941,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         VAR projIdx := orderProjectionIndices[(INT)i]
                         IF projIdx > 0
                             sortValues[i] := sourceValues[projIdx]
-                        ELSEIF indexedTop != NULL
-                            sortValues[i] := indexedTop:Key()
+                        ELSEIF indexedOrder != NULL
+                            sortValues[i] := indexedOrder:Key()
                         ELSE
                             IF orderNeedsRefresh != NULL .AND. orderNeedsRefresh[(INT)i]
                                 PrepareSubqueryExpression(selectCtx:OrderByClause[(INT)i - 1]:Expression, ;
@@ -933,12 +953,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     NEXT
                 ENDIF
                 IF spare == NULL
-                    spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedTop != NULL, indexedTop:Sequence, (LONG)recordCount)}
+                    spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedOrder != NULL, indexedOrder:Sequence, (LONG)recordCount)}
                 ELSE
                     spare:Sequence := (LONG)recordCount
                 ENDIF
                 spare := outputPlan:Collect(spare)
-            ELSE
+            ELSEIF tieRow == NULL
                 EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF
 
@@ -948,7 +968,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDDO
 
-        IF existsResult != NULL
+        IF indexedOrder != NULL .AND. !bufferRows
+            indexedOrder:FlushTies()
+        ELSEIF existsResult != NULL
             existsResult:HasRows := FALSE
         ELSEIF aggregateMode
             VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope, outputPlan:TopRows)

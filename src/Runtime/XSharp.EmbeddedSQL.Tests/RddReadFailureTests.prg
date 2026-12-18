@@ -66,7 +66,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN SUPER:GoTop()
 
         PUBLIC OVERRIDE METHOD GetValue(position AS LONG) AS OBJECT
-            IF SELF:RecNo == 2 .AND. SELF:FailOnce("field")
+            IF SELF:RecNo == 2 .AND. (SELF:FailOnce("field") .OR. (position == 1 .AND. SELF:FailOnce("id")))
                 THROW IOException{"Field read failed"}
             ENDIF
             RETURN SUPER:GetValue(position)
@@ -462,26 +462,45 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("bottom"), InlineData("skip"), InlineData("field")];
-        PUBLIC METHOD IndexOrderedTopReadFailure(operation AS STRING) AS VOID
+        [Theory, InlineData("bottom", TRUE), InlineData("skip", TRUE), InlineData("field", TRUE)];
+        [InlineData("skip", FALSE), InlineData("id", FALSE)];
+        PUBLIC METHOD IndexOrderedReadFailure(operation AS STRING, withTop AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 INDEX ON id TAG byid
                 OrdSetFocus(0)
                 DbGoTo(2)
                 SET OPTIMIZE ON
+                VAR plans := SqlOptimizationCount("IndexOrderedPlans")
+                LOCAL written := -1 AS INT
+                IF !withTop
+                    driver:OnSkip := { =>
+                        VAR areas := RuntimeState.Workareas
+                        written := (INT)areas:GetRDD(areas:FindAlias("failedresult")):RecCount
+                    }
+                ENDIF
+                _TALLY := 77
                 driver:Fault := operation
                 LOCAL execute := { =>
-                    SELECT TOP 1 id FROM faultrows ORDER BY id DESC INTO CURSOR failedresult
+                    IF withTop
+                        SELECT TOP 1 id FROM faultrows ORDER BY id DESC INTO CURSOR failedresult
+                    ELSE
+                        SELECT qty FROM faultrows ORDER BY id INTO CURSOR failedresult
+                    ENDIF
                 } AS Action
-                IF operation == "field"
+                IF operation == "field" .OR. operation == "id"
                     Check.ThrowsAny<IOException>(execute)
                 ELSE
                     Check.ThrowsAny<RddError>(execute)
                 ENDIF
+                IF !withTop
+                    Check.Equal(1, written)
+                    Check.Equal(plans + 1, SqlOptimizationCount("IndexOrderedPlans"))
+                ENDIF
                 Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("failedresult"))
-                DbSelectArea("faultrows")
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
                 Check.Equal(0, (INT)IndexOrd())
                 Check.Equal(2, (INT)RecNo())
             }, FALSE)

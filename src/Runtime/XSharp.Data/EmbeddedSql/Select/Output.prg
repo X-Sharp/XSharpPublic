@@ -166,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
         outputPlan:TopRows?:Finish()
-        IF outputPlan:HasOrderBy .OR. outputPlan:TopPercent
+        IF outputPlan:BufferRows
             IF !outputPlan:CursorCreated
                 FOREACH VAR row IN outputPlan:OrderedRows
                     IF TryResolveDynamicProjectionValues(outputPlan, row:Values)
@@ -175,8 +175,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
-            IF outputPlan:HasOrderBy .AND. ;
-               (!(state:AccessPlan:RowSource IS SqlSelectIndexTopRows VAR indexedTop) .OR. indexedTop:NeedsTieSort())
+            IF state:AccessPlan:RowSource IS SqlSelectIndexRows VAR indexedOrder
+                indexedOrder:SortIfNeeded(outputPlan:OrderedRows:Count)
+            ELSEIF outputPlan:HasOrderBy
                 outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
             LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG
@@ -196,10 +197,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     rowsToWrite++
                 ENDDO
             ENDIF
-            FOR LOCAL rowIndex := 0 AS LONG UPTO rowsToWrite - 1
-                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, outputPlan:OrderedRows[(INT)rowIndex]:Values)
-                outputPlan:WrittenRowCount++
-            NEXT
+            outputPlan:WriteOrderedRows(rowsToWrite)
         ELSEIF !outputPlan:CursorCreated
             FlushPendingDynamicRows(outputPlan)
         ENDIF

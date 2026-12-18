@@ -405,7 +405,9 @@ For five rows with scores `100, 90, 90, 80, 70`, both `TOP 2` and `TOP 40 PERCEN
 | VFP 9, `SET ENGINEBEHAVIOR 80` | `100, 90, 90` |
 | VFP 9, default mode 90 | `100, 90` |
 
-For a single table with a matching CDX tag, fixed-count TOP can scan the index in either direction and stop at the first key beyond the cutoff. This applies to a single Integer, Date or exact Numeric ordering field, direct field projections and simple predicates. Ties keep their original scan order. A different active order, a filter, a relation or a selective bitmap keeps the existing access plan.
+For a single table, `ORDER BY` can scan a matching CDX tag in either direction. This applies to a single 4-byte Integer, Date or Numeric ordering field (Numeric requires zero `FloatDelta`), direct non-memo field projections and simple predicates. A different active order, a filter, a relation or a selective bitmap keeps the existing access plan.
+
+Without `TOP`, rows stream directly to the result cursor when the index preserves the original scan order within ties. Otherwise the engine buffers one group at a time to restore that order. The largest group can span the whole result when all keys are equal. Fixed-count `TOP` stops at the first key beyond the cutoff and keeps all ties in their original scan order.
 
 Other eligible fixed-count ordered TOP queries use a bounded heap and evaluate all input expressions. Both strategies can retain the full input for all-equal keys. DISTINCT sets, group state and join inputs have separate memory costs. TOP PERCENT, dynamic projection types, DISTINCT aggregate output and final UNION ordering retain full buffering. An engine-mode compatibility setting is deferred.
 

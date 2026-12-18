@@ -1845,7 +1845,7 @@ FUNCTION TestLikePrefixOptimization() AS VOID
     RETURN
 
 FUNCTION TestIndexSafetyAndCoverageGuards() AS VOID
-    TestIndexOrderedTopFallbacks()
+    TestIndexOrderFallbacks()
     LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
     TRY
         // 1. Custom index tag (DBOI_CUSTOM) must be rejected so unindexed rows are never dropped.
@@ -1940,8 +1940,10 @@ FUNCTION TestIndexSafetyAndCoverageGuards() AS VOID
     END TRY
     RETURN
 
-FUNCTION TestIndexOrderedTopFallbacks() AS VOID
+FUNCTION TestIndexOrderFallbacks() AS VOID
     VAR plans := SqlOptimizationCount("IndexOrderedTopPlans")
+    VAR orderedPlans := SqlOptimizationCount("IndexOrderedPlans")
+    LOCAL sortedIds := {{1}, {2}, {3}, {4}, {5}} AS ARRAY
     VAR savedOptimize := RuntimeState.Optimize
     VAR savedDelta := RuntimeState.FloatDelta
     TRY
@@ -1960,6 +1962,10 @@ FUNCTION TestIndexOrderedTopFallbacks() AS VOID
         VerifyTable(1, "Conditional tag omits the first row", TRUE, {{1}})
         SELECT TOP 1 Id FROM top_guard ORDER BY Grp INTO CURSOR best
         VerifyTable(2, "Unique tag omits ties", TRUE, {{3}, {1}})
+        SELECT Id FROM top_guard ORDER BY Id INTO CURSOR best
+        VerifyTable(5, "Conditional order", TRUE, sortedIds)
+        SELECT Id FROM top_guard ORDER BY Grp INTO CURSOR best
+        VerifyTable(5, "Unique order", TRUE, {{3}, {1}, {2}, {4}, {5}})
 
         SELECT top_guard
         INDEX ON Label TAG bylabel
@@ -1969,12 +1975,16 @@ FUNCTION TestIndexOrderedTopFallbacks() AS VOID
         DbGoTo(4)
         SELECT TOP 1 Id FROM top_guard ORDER BY Grp INTO CURSOR best
         VerifyTable(2, "Active Id order determines the tie sequence", TRUE, {{1}, {3}})
+        SELECT Id FROM top_guard ORDER BY Grp INTO CURSOR best
+        VerifyTable(5, "Preserve the active order within ties", TRUE, {{1}, {3}, {2}, {4}, {5}})
         SELECT top_guard
         Xunit.Assert.Equal(4, (INT)RecNo())
         Xunit.Assert.True(String.Equals(OrdName(), "byid", StringComparison.OrdinalIgnoreCase))
         OrdScope(0, 3)
         SELECT TOP 1 Id FROM top_guard ORDER BY Id INTO CURSOR best
         VerifyTable(1, "Scoped order", TRUE, {{3}})
+        SELECT Id FROM top_guard ORDER BY Id INTO CURSOR best
+        VerifyTable(3, "Preserve scope", TRUE, {{3}, {4}, {5}})
         SELECT top_guard
         Xunit.Assert.Equal(3, (INT)OrdScope(0))
         OrdScope(0, NIL)
@@ -1982,6 +1992,8 @@ FUNCTION TestIndexOrderedTopFallbacks() AS VOID
         DbSetFilter("Id > 2")
         SELECT TOP 1 Id FROM top_guard ORDER BY Id INTO CURSOR best
         VerifyTable(1, "Filtered source", TRUE, {{3}})
+        SELECT Id FROM top_guard ORDER BY Id INTO CURSOR best
+        VerifyTable(3, "Preserve filter", TRUE, {{3}, {4}, {5}})
         SELECT top_guard
         DbClearFilter()
 
@@ -1989,26 +2001,42 @@ FUNCTION TestIndexOrderedTopFallbacks() AS VOID
         SELECT TOP 1 Id FROM top_guard WHERE Id = 4 ORDER BY Grp INTO CURSOR best
         VerifyTable(1, "Keep selective bitmap", TRUE, {{4}})
         VerifyIndexEqualitySeek(seeks, EmbeddedSqlRuntimeOptions.OptimizationsEnabled())
+        seeks := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM top_guard WHERE Id = 4 ORDER BY Grp INTO CURSOR best
+        VerifyTable(1, "Keep selective bitmap without TOP", TRUE, {{4}})
+        VerifyIndexEqualitySeek(seeks, EmbeddedSqlRuntimeOptions.OptimizationsEnabled())
         SELECT TOP 1 Id FROM top_guard ORDER BY Label INTO CURSOR best
         VerifyTable(1, "Character key", TRUE, {{1}})
+        SELECT Id FROM top_guard ORDER BY Label INTO CURSOR best
+        VerifyTable(5, "Character order", TRUE, sortedIds)
         SELECT TOP 1 Notes FROM top_guard ORDER BY Id INTO CURSOR best
         VerifyTable(1, "Memo projection", TRUE, {{"first"}})
         SELECT TOP 1 Id FROM top_guard WHERE Notes IS NULL ORDER BY Id INTO CURSOR best
         VerifyTable(1, "Memo predicate", TRUE, {{2}})
+        SELECT Id FROM top_guard WHERE Notes IS NULL ORDER BY Id INTO CURSOR best
+        VerifyTable(4, "Memo predicate without TOP", TRUE, {{2}, {3}, {4}, {5}})
         RuntimeState.FloatDelta := 0.02
         SELECT TOP 1 Id FROM top_guard ORDER BY Qty INTO CURSOR best
         VerifyTable(1, "Approximate comparison", TRUE, {{1}})
+        SELECT Id FROM top_guard ORDER BY Qty INTO CURSOR best
+        VerifyTable(5, "Approximate numeric order", TRUE, sortedIds)
         RuntimeState.FloatDelta := savedDelta
         SELECT DISTINCT TOP 1 Grp FROM top_guard ORDER BY Grp INTO CURSOR best
         VerifyTable(1, "DISTINCT", TRUE, {{1}})
+        SELECT DISTINCT Grp FROM top_guard ORDER BY Grp INTO CURSOR best
+        VerifyTable(4, "DISTINCT without TOP", TRUE, {{1}, {2}, {3}, {4}})
         SELECT TOP 20 PERCENT Id FROM top_guard ORDER BY Id INTO CURSOR best
         VerifyTable(1, "Percentage", TRUE, {{1}})
         SELECT TOP 1 Grp, COUNT(*) AS Total FROM top_guard GROUP BY Grp ORDER BY Grp INTO CURSOR best
         VerifyTable(1, "Aggregate", TRUE, {{1, 2}})
+        SELECT Grp, COUNT(*) AS Total FROM top_guard GROUP BY Grp ORDER BY Grp INTO CURSOR best
+        VerifyTable(4, "Ordered groups", TRUE, {{1,2}, {2,1}, {3,1}, {4,1}})
         SELECT TOP 1 Id FROM top_guard ORDER BY Grp, Id INTO CURSOR best
         VerifyTable(1, "Multiple keys", TRUE, {{1}})
+        SELECT Id FROM top_guard ORDER BY Grp, Id INTO CURSOR best
+        VerifyTable(5, "Second ordering key breaks ties", TRUE, {{1}, {3}, {2}, {4}, {5}})
         SELECT TOP 6 Id FROM top_guard ORDER BY Id INTO CURSOR best
-        VerifyTable(5, "Limit exceeds row count", TRUE, {{1}, {2}, {3}, {4}, {5}})
+        VerifyTable(5, "Limit exceeds row count", TRUE, sortedIds)
 
         VAR failure := Xunit.Assert.ThrowsAny<Error>({ =>
             SELECT TOP 1 CAST(SqlTopSortProbe(Id) AS I) AS Seen FROM top_guard ORDER BY Id INTO CURSOR best
@@ -2020,10 +2048,23 @@ FUNCTION TestIndexOrderedTopFallbacks() AS VOID
         })
         Xunit.Assert.Contains("Sort error on row 5", failure:Message)
         Xunit.Assert.False(Used("best"))
+        failure := Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT CAST(SqlTopSortProbe(Id) AS I) AS Seen FROM top_guard ORDER BY Id INTO CURSOR best
+        })
+        Xunit.Assert.Contains("Sort error on row 5", failure:Message)
+        Xunit.Assert.False(Used("best"))
+        failure := Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT Id FROM top_guard ORDER BY 2 INTO CURSOR best
+        })
+        Xunit.Assert.Contains("ORDER BY ordinal", failure:Message)
+        Xunit.Assert.False(Used("best"))
         SET OPTIMIZE OFF
         SELECT TOP 1 Id FROM top_guard ORDER BY Id INTO CURSOR best
         VerifyTable(1, "SET OPTIMIZE OFF", TRUE, {{1}})
+        SELECT Id FROM top_guard ORDER BY Id INTO CURSOR best
+        VerifyTable(5, "SET OPTIMIZE OFF without TOP", TRUE, sortedIds)
         Xunit.Assert.Equal(plans, SqlOptimizationCount("IndexOrderedTopPlans"))
+        Xunit.Assert.Equal(orderedPlans, SqlOptimizationCount("IndexOrderedPlans"))
     FINALLY
         RuntimeState.FloatDelta := savedDelta
         RuntimeState.Optimize := savedOptimize

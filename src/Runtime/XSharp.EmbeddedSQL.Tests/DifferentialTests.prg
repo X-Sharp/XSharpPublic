@@ -46,15 +46,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        PRIVATE STATIC METHOD VerifyIndexedTop(sql AS STRING, visited AS INT, expected AS ARRAY) AS VOID
+        PRIVATE STATIC METHOD VerifyOrderedResult(sql AS STRING, expected AS ARRAY) AS VOID
             VAR before := Position()
-            VAR plans := SqlOptimizationCount("IndexOrderedTopPlans")
-            VAR rows := SqlOptimizationCount("IndexOrderedTopRows")
             __SqlSelect(sql + " INTO CURSOR best")
             XunitAssert.Equal((INT)expected:Count, (INT)_TALLY)
             VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
             DbSelectArea("top_rows")
             XunitAssert.Equal(before, Position())
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyIndexedTop(sql AS STRING, visited AS INT, expected AS ARRAY) AS VOID
+            VAR plans := SqlOptimizationCount("IndexOrderedTopPlans")
+            VAR rows := SqlOptimizationCount("IndexOrderedTopRows")
+            VerifyOrderedResult(sql, expected)
             VAR enabled := XSharp.VFP.EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             XunitAssert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("IndexOrderedTopPlans") - plans)
             XunitAssert.Equal(IIF(enabled, visited, 0), SqlOptimizationCount("IndexOrderedTopRows") - rows)
@@ -124,6 +128,119 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyIndexedTop("SELECT TOP 2 id FROM top_rows WHERE id > 10 ORDER BY amt DESC", 5, {})
                 DELETE FROM top_rows
                 VerifyIndexedTop("SELECT TOP 1 id FROM top_rows ORDER BY amt DESC", 0, {})
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyIndexedOrder(sql AS STRING, peak AS INT, expected AS ARRAY) AS VOID
+            VAR plans := SqlOptimizationCount("IndexOrderedPlans")
+            VerifyOrderedResult(sql, expected)
+            VerifySqlOptimization("IndexOrderedPlans", plans)
+            IF XSharp.VFP.EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+                XunitAssert.Equal(peak, SqlOptimizationCount("LastIndexOrderPeak"))
+            ENDIF
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexOrderedScan(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, grp I NOT NULL)
+                INSERT INTO top_rows VALUES (5, 3)
+                INSERT INTO top_rows VALUES (8, 1)
+                INSERT INTO top_rows VALUES (2, 3)
+                INSERT INTO top_rows VALUES (9, 1)
+                INSERT INTO top_rows VALUES (3, 2)
+                INSERT INTO top_rows VALUES (6, 1)
+                INSERT INTO top_rows VALUES (1, 4)
+                INDEX ON grp TAG bygrp
+                FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bygrp",, isDesc)
+                    OrdSetFocus(0)
+                    DbGoTo(5)
+                    VerifyIndexedOrder("SELECT id, grp AS score FROM top_rows ORDER BY score", 0, ;
+                        {{8,1}, {9,1}, {6,1}, {3,2}, {5,3}, {2,3}, {1,4}})
+                    DbGoTop()
+                    DbSkip(-1)
+                    VerifyIndexedOrder("SELECT * FROM top_rows ORDER BY 2 DESC", 3, ;
+                        {{1,4}, {5,3}, {2,3}, {3,2}, {8,1}, {9,1}, {6,1}})
+
+                    OrdSetFocus("bygrp")
+                    DbGoBottom()
+                    DbSkip()
+                    VerifyIndexedOrder("SELECT t.id FROM top_rows t ORDER BY t.grp", IIF(isDesc, 3, 0), ;
+                        IIF(isDesc, {{6}, {9}, {8}, {3}, {2}, {5}, {1}}, {{8}, {9}, {6}, {3}, {5}, {2}, {1}}))
+                    VerifyIndexedOrder("SELECT id FROM top_rows WHERE id < 8 ORDER BY grp DESC", IIF(isDesc, 0, 2), ;
+                        IIF(isDesc, {{1}, {2}, {5}, {3}, {6}}, {{1}, {5}, {2}, {3}, {6}}))
+                    XunitAssert.Equal(isDesc, OrdDescend())
+                NEXT
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD SetRawValue(recno AS INT, offset AS INT, value AS STRING) AS VOID
+            DbGoTo(recno)
+            VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+            VAR record := rdd:GetRec()
+            System.Array.Copy(Encoding.ASCII:GetBytes(value), 0, record, offset, value:Length)
+            XunitAssert.True(rdd:PutRec(record))
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexOrderedKeyBoundaries(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, amt N(8,2), dayval D)
+                INSERT INTO top_rows VALUES (1, 0, STOD(""))
+                INSERT INTO top_rows VALUES (2, 0, STOD(""))
+                INSERT INTO top_rows VALUES (3, 1, {^2024-01-02})
+                INSERT INTO top_rows VALUES (4, -1, {^2024-01-01})
+                // Preserve both representations that ordinary field writes normalize.
+                SetRawValue(1, 13, "00010101")
+                SetRawValue(2, 5, "   -0.00")
+                INDEX ON amt TAG byamt
+                INDEX ON dayval TAG byday
+                OrdSetFocus(0)
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY amt", 2, {{4}, {1}, {2}, {3}})
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY amt DESC", 2, {{3}, {1}, {2}, {4}})
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY dayval", 2, {{2}, {1}, {4}, {3}})
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY dayval DESC", 2, {{3}, {4}, {1}, {2}})
+                VerifyIndexedTop("SELECT TOP 1 id FROM top_rows ORDER BY dayval", 3, {{2}})
+                VerifyIndexedTop("SELECT TOP 3 id FROM top_rows ORDER BY dayval DESC", 4, {{3}, {4}, {1}})
+                VerifyIndexedOrder("SELECT t.amt, t.dayval, t.id, t.amt AS price FROM top_rows t WHERE id >= 3 ORDER BY price", ;
+                    0, {{-1, {^2024-01-01}, 4, -1}, {1, {^2024-01-02}, 3, 1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexOrderedVisibility(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, amt N(8,2) NULL, grp I)
+                INDEX ON grp TAG bygrp
+                OrdSetFocus(0)
+                VerifyOrderedResult("SELECT id FROM top_rows ORDER BY grp DESC", {})
+                INSERT INTO top_rows VALUES (7, 1.50, 1)
+                INSERT INTO top_rows VALUES (5, .NULL., 1)
+                INSERT INTO top_rows VALUES (4, -1.25, 1)
+                INSERT INTO top_rows VALUES (2, .NULL., 1)
+                INSERT INTO top_rows VALUES (8, -1.25, 1)
+                INDEX ON amt TAG byamt
+                OrdSetFocus(0)
+                SetDeleted(FALSE)
+                DbGoTo(1)
+                DbDelete()
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY grp DESC", 5, {{7}, {5}, {4}, {2}, {8}})
+                SetDeleted(TRUE)
+                DbGoTo(3)
+                VerifyIndexedOrder("SELECT id FROM top_rows WHERE id > 10 ORDER BY amt DESC", 0, {})
+                VerifyIndexedOrder("SELECT id FROM top_rows ORDER BY amt DESC", 2, {{4}, {8}, {5}, {2}})
+
+                VAR area := RuntimeState.DataSession:CurrentWorkarea:Area
+                VAR plans := SqlOptimizationCount("IndexOrderedPlans")
+                SELECT id, amt AS price FROM top_rows ORDER BY price INTO CURSOR top_rows
+                VerifySqlOptimization("IndexOrderedPlans", plans)
+                XunitAssert.Equal(area, RuntimeState.DataSession:CurrentWorkarea:Area)
+                XunitAssert.Equal(4, (INT)_TALLY)
+                XunitAssert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+                VerifyFieldType("top_rows", "price", "N:0", "Ordered replacement")
+                VerifyFieldNullability("top_rows", "price", TRUE, "Ordered replacement")
+                VerifyTable(4, "Ordered replacement", TRUE, {{5,.NULL.}, {2,.NULL.}, {4,-1.25}, {8,-1.25}})
             }, disabled)
             RETURN
 
@@ -345,6 +462,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Observe("SELECT id FROM targets WHERE txt <= '' ORDER BY id", report)
             Observe("SELECT DISTINCT txt FROM targets WHERE txt >= 'AB'", report)
             Observe("SELECT grp,COUNT(*) AS cnt,SUM(qty) AS total FROM targets GROUP BY grp HAVING COUNT(*)>1", report)
+            Observe("SELECT id,qty,txt,grp AS score FROM targets ORDER BY score", report)
+            Observe("SELECT id,qty FROM targets ORDER BY grp DESC", report)
             Observe("SELECT TOP 7 id,grp FROM targets ORDER BY grp,id", report)
             Observe("SELECT TOP 1 id,grp FROM targets ORDER BY grp DESC", report)
             Observe("SELECT TOP 5 id,qty FROM targets ORDER BY qty DESC,id", report)

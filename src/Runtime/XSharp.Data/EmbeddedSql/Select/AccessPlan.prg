@@ -166,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR requiresWhere := hasWhereClause .AND. !predicateBitmapIsExact .AND. indexedOrSeed == NULL
         RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason}
 
-    PRIVATE STATIC METHOD TryIndexOrderedTop(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexTopRows
+    PRIVATE STATIC METHOD TryIndexOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
         VAR output := state:OutputPlan
         VAR query := state:SelectContext
         IF !RuntimeState.Optimize .OR. output:IsDistinct .OR. state:AggregateMode .OR. ;
@@ -178,7 +178,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR tableName := state:TableNames[0]
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF !(rdd IS Workarea VAR area) .OR. area:HasRelations .OR. output:MaxRecords >= rdd:RecCount
+        IF !(rdd IS Workarea VAR area) .OR. area:HasRelations .OR. ;
+           (output:MaxRecords > 0 .AND. output:MaxRecords >= rdd:RecCount)
             RETURN NULL
         ENDIF
         VAR item := query:OrderByClause[0]
@@ -198,13 +199,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF (current != 0 .AND. current != order) .OR. !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
             RETURN NULL
         ENDIF
-        FOREACH VAR projection IN output:Projections
-            IF EarlyExitField(projection:Expression, aliases) == NULL
+        VAR positions := INT[]{output:Projections:Count}
+        FOR VAR i := 1 TO positions:Length
+            VAR projected := EarlyExitField(output:Projections[i - 1]:Expression, aliases)
+            IF projected == NULL
                 RETURN NULL
             ENDIF
+            positions[i] := projected:Ordinal
         NEXT
         VAR descending := (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := order})
-        RETURN SqlSelectIndexTopRows{rdd, output, field:Ordinal, IIF(current == 0, order, 0), descending != item:Descending}
+        RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, IIF(current == 0, order, 0), descending, query:OrderByClause}
 
     PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, facts AS SqlExpressionFacts, ;

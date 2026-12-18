@@ -1065,6 +1065,75 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD PhysicalNtxLocking(newLock AS LOGIC, hpLock AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"NTX storage"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                VAR oldNewLock := RuntimeState.NewIndexLock
+                VAR oldHpLock := RuntimeState.HPLocking
+                VAR hardCommit := RuntimeState.SetValue(Set.HardCommit, newLock)
+                TRY
+                    RuntimeState.NewIndexLock := newLock
+                    RuntimeState.HPLocking := hpLock
+                    VAR name := Path.Combine(dir, "records.dbf")
+                    VAR bag := Path.ChangeExtension(name, ".ntx")
+                    VAR rdd := IIF(hpLock, TYPEOF(DBFMEMO), TYPEOF(DBFNTX))
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}}
+                    Assert.True(CoreDb.Create(name, fields, rdd, TRUE, "records", "", TRUE, FALSE))
+                    VAR table := session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, 7))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := bag, Expression := "ID"}))
+                    Assert.True(table:Flush())
+                    Assert.True(session:CloseArea(table))
+
+                    // Reopen with opposite defaults to verify that the NTX header wins.
+                    RuntimeState.NewIndexLock := !newLock
+                    RuntimeState.HPLocking := !hpLock
+                    // The legacy HP lock seed requires a nonnegative tick count.
+                    VAR shared := !hpLock .OR. Environment.TickCount >= 0
+                    Assert.True(CoreDb.UseArea(TRUE, rdd, name, "reader", shared, TRUE))
+                    VAR reader := session:CurrentWorkarea
+                    IF hpLock .AND. shared
+                        // Block every possible HP initialization slot, then retry after release.
+                        BEGIN USING VAR blocker := File.Open(bag, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)
+                            blocker:Lock((INT64)UInt32.MaxValue - 1025, 1025)
+                            Assert.False(reader:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                            Assert.Equal((DWORD)Subcodes.ERDD_INIT_LOCK, ((RddError)RuntimeState.LastRddError):SubCode)
+                            RuntimeState.LastRddError := NULL
+                        END USING
+                    ENDIF
+                    Assert.True(reader:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                    Assert.False(((FileStream)reader:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})):CanWrite)
+                    Assert.Equal(hpLock, (LOGIC)reader:OrderInfo(DBOI_HPLOCKING, DbOrderInfo{}))
+                    Assert.Equal(IIF(newLock, (INT64)UInt32.MaxValue, (INT64)1000000000), (INT64)reader:OrderInfo(DBOI_LOCKOFFSET, DbOrderInfo{}))
+                    Assert.True(reader:Seek(DbSeekInfo{}{Value := 7}))
+                    Assert.True(reader:Found)
+                    IF !hpLock
+                        Assert.True(CoreDb.UseArea(TRUE, rdd, name, "writer", TRUE, FALSE))
+                        VAR writer := session:CurrentWorkarea
+                        Assert.True(writer:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                        Assert.True(writer:Append(TRUE))
+                        Assert.True(writer:PutValue(1, 3))
+                        Assert.True(writer:Flush())
+                        Assert.True(writer:UnLock(2))
+                        Assert.True(reader:Seek(DbSeekInfo{}{Value := 3}))
+                        Assert.True(reader:Found)
+                        Assert.Equal(2u, reader:RecNo)
+                    ENDIF
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.NewIndexLock := oldNewLock
+                    RuntimeState.HPLocking := oldHpLock
+                    RuntimeState.SetValue(Set.HardCommit, hardCommit)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
         PRIVATE STATIC METHOD WithCdxTable(work AS Action<DBFCDX, STRING, STRING>, driver := "temporary" AS STRING, ;
                 memo := FALSE AS LOGIC) AS VOID
             WithRddDirectory({dir =>

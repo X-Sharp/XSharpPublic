@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -57,26 +57,24 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
                             ntxIndex := NtxOrder{SELF:_oRdd, filePath}
                             SELF:_Orders:Add(ntxIndex)
-                            isOk := ntxIndex:Open(oi)
+                            isOk := ntxIndex:Open()
                             IF isOk
                                 if SELF:_Orders:Count == 1
                                     SELF:_focusNtx      := 1
                                     SELF:_currentOrder  := ntxIndex
                                 endif
                                 oi:BagName := ntxIndex:FileName
-                            ELSE
-                                SELF:_Orders:Remove(ntxIndex)
                             ENDIF
                         ENDIF
-
                     CATCH e AS Exception
-                        XSharp.RuntimeState.LastRddError := e
+                        RuntimeState.LastRddError := e
                         isOk := FALSE
-                        IF ntxIndex != NULL .AND. SELF:_Orders:Contains(ntxIndex)
-                            SELF:_Orders:Remove(ntxIndex)
-                        ENDIF
                     END TRY
                     IF !isOk
+                        IF ntxIndex != NULL
+                            SELF:_Orders:Remove(ntxIndex)
+                            ntxIndex:Discard(FALSE)
+                        ENDIF
                         SELF:_focusNtx := 0
                         SELF:_currentOrder := NULL
                     ENDIF
@@ -85,24 +83,31 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
 
             INTERNAL METHOD Create(dboci AS DbOrderCreateInfo ) AS LOGIC
-                LOCAL ntxIndex AS NtxOrder
-                LOCAL isOk AS LOGIC
-                //
+                LOCAL ntxIndex := NULL AS NtxOrder
+                VAR created := FALSE
+                VAR isOk := FALSE
                 TRY
                     ntxIndex := NtxOrder{SELF:_oRdd}
-                    isOk := ntxIndex:Create(dboci)
-                    IF (!isOk)
-                        RETURN isOk
+                    created := ntxIndex:Create(dboci)
+                    IF !created
+                        RETURN FALSE
                     ENDIF
                     SELF:_Orders:Add(ntxIndex)
                     SELF:_focusNtx := SELF:_Orders:Count
                     SELF:_currentOrder := ntxIndex
-                    ntxIndex:GoTop()
+                    isOk := ntxIndex:GoTop()
                     RETURN isOk
-
                 CATCH e AS Exception
-                    System.Diagnostics.Debug.WriteLine(e:Message)
+                    RuntimeState.LastRddError := e
                     RETURN FALSE
+                FINALLY
+                    IF !isOk .AND. ntxIndex != NULL
+                        IF SELF:_Orders:Remove(ntxIndex)
+                            SELF:_focusNtx := 0
+                            SELF:_currentOrder := NULL
+                        ENDIF
+                        ntxIndex:Discard(!created)
+                    ENDIF
                 END TRY
 
             INTERNAL METHOD Delete( orderInfo AS DbOrderInfo) AS LOGIC
@@ -215,14 +220,10 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                 ENDIF
                 //
                 FOREACH order AS NtxOrder IN SELF:_Orders
-                    isOk := order:Truncate()
-                    IF isOk
-                        IF !order:Unique .AND. !order:Conditional .AND. !order:Descending .AND. !ordCondInfo:Scoped
-                            isOk := order:_CreateIndex()
-                        ELSE
-                            isOk := order:_CreateUnique(ordCondInfo)
-                        ENDIF
+                    IF !order:Truncate()
+                        RETURN FALSE
                     ENDIF
+                    isOk := order:BuildIndex(ordCondInfo)
                 NEXT
                 IF !isOk
                     isOk := SELF:Flush()

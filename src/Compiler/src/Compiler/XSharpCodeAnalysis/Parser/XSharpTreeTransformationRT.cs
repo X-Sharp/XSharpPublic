@@ -1922,11 +1922,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.ExitAccessMember(context);
         }
 
+        // FoxPro: m.x names the variable x, also when x is a parameter.
+        // Without this an assignment m.x = value would not be copied back to a parameter passed by reference.
+        private MemVarFieldInfo GetParamField(string name)
+        {
+            var info = CurrentMember.Data.GetField(name);
+            if (info == null && _options.Dialect == XSharpDialect.FoxPro && name.Length > 2 && (name[0] == 'm' || name[0] == 'M') && name[1] == '.')
+            {
+                info = CurrentMember.Data.GetField(name.Substring(2));
+            }
+            return info;
+        }
+
+        public override void ExitDoStmt([NotNull] XP.DoStmtContext context)
+        {
+            base.ExitDoStmt(context);
+            // DO .. WITH passes variables by reference, so the called procedure may change them.
+            // When such a variable is a parameter of the current function then it must be copied back to our caller.
+            if (CurrentMember != null && context.ArgList != null)
+            {
+                foreach (var arg in context.ArgList._Args)
+                {
+                    if (arg.Expr != null && arg.Expr.Get<ExpressionSyntax>() is IdentifierNameSyntax)
+                    {
+                        RegisterParamAssign(arg.Expr.GetText());
+                    }
+                }
+            }
+        }
         protected void RegisterParamAssign(string name)
         {
             if (CurrentMember != null)
             {
-                var info = CurrentMember.Data.GetField(name);
+                var info = GetParamField(name);
                 if (info != null && info.IsParameter)
                 {
                     CurrentMember.Data.ParameterAssign = true;
@@ -1938,7 +1966,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (CurrentMember != null)
             {
-                var info = CurrentMember.Data.GetField(name);
+                var info = GetParamField(name);
                 if (info != null && info.IsParameter)
                 {
                     CurrentMember.Data.ParameterAccess = true;

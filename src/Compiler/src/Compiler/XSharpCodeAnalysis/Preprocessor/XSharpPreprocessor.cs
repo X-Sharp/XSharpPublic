@@ -1483,7 +1483,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // But this will , since there are spaces around the token
             // System. Console .WriteLine("zxc")
             Debug.Assert(line?.Count > 0);
-            if (iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
+            // FoxPro: VFP also replaces a define before and after a dot (REFVAR.Add(), m.REFVAR, o.REFVAR)
+            // when the define has a value. Defines without a value (such as /define:DEBUG) keep the X# rule,
+            // so Debug.WriteLine() is never changed.
+            bool foxDots = _options.Dialect == XSharpDialect.FoxPro && hasDefineValue(line[iPos]);
+            if (!foxDots && iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
             {
                 return false;
             }
@@ -1492,7 +1496,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             XSharpToken token = line[iPos];
             if (token.IsIdentifier() || token.IsKeyword())
             {
-                if (iPos < line.Count - 1)
+                if (!foxDots && iPos < line.Count - 1)
                 {
                     token = line[iPos + 1];
                     if (token.Type == XSharpLexer.DOT)
@@ -1501,6 +1505,85 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return true;
             }
             return false;
+        }
+        private bool hasDefineValue(XSharpToken token)
+        {
+            return token.Text != null && _symbolDefines.TryGetValue(token.Text, out var deflist) && deflist?.Count > 0;
+        }
+
+        /// <summary>
+        /// FoxPro: VFP replaces defines inside a string between [ ] (not inside ' or " strings, also not inside
+        /// quotes in the [ ] string), as whole words: [the KEYNAME here] becomes [the abc here] with #define KEYNAME abc.
+        /// Only defines with a value are replaced. Returns false when nothing was replaced.
+        /// </summary>
+        private bool expandDefinesInBracketString(XSharpToken token, out XSharpToken newToken)
+        {
+            newToken = null;
+            var text = token.Text;
+            if (text == null || text.Length < 3 || text[0] != '[' || text[text.Length - 1] != ']')
+                return false;
+            var inner = text.Substring(1, text.Length - 2);
+            var expanded = expandDefinesInText(inner, new HashSet<string>(_symbolDefines.Comparer));
+            if (expanded == inner)
+                return false;
+            newToken = new XSharpPPToken(XSharpLexer.BRACKETED_STRING_CONST, "[" + expanded + "]", token, true);
+            return true;
+        }
+
+        private string expandDefinesInText(string text, HashSet<string> active)
+        {
+            static bool isWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+            var sb = new StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                char c = text[i];
+                if (c == '\'' || c == '"')
+                {
+                    // quoted text inside the [ ] string is not changed
+                    int end = text.IndexOf(c, i + 1);
+                    end = end < 0 ? text.Length : end + 1;
+                    sb.Append(text, i, end - i);
+                    i = end;
+                }
+                else if (isWordChar(c))
+                {
+                    int start = i;
+                    while (i < text.Length && isWordChar(text[i]))
+                        i++;
+                    var word = text.Substring(start, i - start);
+                    if (!char.IsDigit(word[0]) && !active.Contains(word) &&
+                        _symbolDefines.TryGetValue(word, out var deflist) && deflist?.Count > 0)
+                    {
+                        active.Add(word);
+                        sb.Append(expandDefinesInText(defineValueText(deflist), active));
+                        active.Remove(word);
+                    }
+                    else
+                    {
+                        sb.Append(word);
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string defineValueText(IList<XSharpToken> deflist)
+        {
+            // the value as written in the source, with its spaces
+            var first = deflist[0];
+            var last = deflist[deflist.Count - 1];
+            var input = first.InputStream;
+            if (input != null && last.InputStream == input && first.StartIndex >= 0 && last.StopIndex >= first.StartIndex)
+            {
+                return input.GetText(Antlr4.Runtime.Misc.Interval.Of(first.StartIndex, last.StopIndex));
+            }
+            return deflist.AsString();
         }
         #region Preprocessor Directives
 
@@ -2636,6 +2719,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 tempResult.Add(nt);
                             }
                         }
+                    }
+                    else if (token.Type == XSharpLexer.BRACKETED_STRING_CONST && _options.Dialect == XSharpDialect.FoxPro &&
+                        token.SourceSymbol == null && expandDefinesInBracketString(token, out var newString))
+                    {
+                        // FoxPro: defines inside [ ] strings. Only original tokens, so a changed string is not expanded again.
+                        if (tempResult == null)
+                        {
+                            tempResult = copySource(line, i);
+                        }
+                        tempResult.Add(newString);
                     }
                     else if (tempResult != null)
                     {

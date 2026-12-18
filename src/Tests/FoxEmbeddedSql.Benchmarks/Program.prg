@@ -113,6 +113,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedExists", { warmup, runs => JoinedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnqualifiedCorrelatedExists", { warmup, runs => UnqualifiedCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionExists", { warmup, runs => CorrelatedUnionExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionIn", { warmup, runs => CorrelatedUnionInBenchmark(warmup, runs) }})
@@ -593,6 +594,36 @@ FUNCTION VerifyExistsBenchmarkDiagnostics(disabled AS LOGIC, plans AS INT, execu
     IF SqlOptimizationCount("ExistsExecutions") - executions != IIF(disabled, 50, 0)
         THROW Exception{"Unexpected number of per-row EXISTS executions"}
     ENDIF
+    RETURN
+
+FUNCTION JoinedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_je_outer (Bucket I)
+    CREATE CURSOR bench_je_left (Id I, Bucket I)
+    CREATE CURSOR bench_je_right (Early I, Late I, Absent I, Bucket I)
+    FOR VAR n := 1 TO 8
+        INSERT INTO bench_je_outer VALUES (n % 2)
+    NEXT
+    INSERT INTO bench_je_outer VALUES (2)
+    FOR VAR n := 1 TO 32
+        INSERT INTO bench_je_left VALUES (n, n % 2)
+        INSERT INTO bench_je_right VALUES (n - 1, 63 - n, 64 - n, n % 2)
+    NEXT
+
+    // The inequality first succeeds on pair 1, pair 1024 or no pair.
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_je_outer o WHERE EXISTS " + ;
+        "(SELECT 1 FROM bench_je_left l INNER JOIN bench_je_right r ON "
+    FOREACH VAR boundary IN <STRING>{"Early", "Late", "Absent"}
+        Console.WriteLine("  " + boundary)
+        VAR expected := IIF(boundary == "Absent", 0, 9)
+        ReportBenchmark(query + "l.Id > r." + boundary + ") INTO CURSOR bench_je_result", ;
+            "bench_je_result", warmups, iterations, { => VerifyResultCount(expected) }, TRUE, ;
+            { disabled => CheckOptimizerCounter("JoinedExistsExecutions") })
+    NEXT
+    Console.WriteLine("  Correlated, 256 matches per matching key")
+    ReportBenchmark(query + "l.Bucket = r.Bucket WHERE l.Bucket = o.Bucket) INTO CURSOR bench_je_result", ;
+        "bench_je_result", warmups, iterations, { => VerifyResultCount(8) }, TRUE, ;
+        { disabled => CheckOptimizerCounter("JoinedExistsExecutions") })
     RETURN
 
 FUNCTION CompoundCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID

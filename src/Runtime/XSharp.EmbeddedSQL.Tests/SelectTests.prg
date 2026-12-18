@@ -2366,6 +2366,104 @@ FUNCTION TestDeleteJoin() AS VOID
 FUNCTION UnexpectedExistsProjection(value AS USUAL) AS USUAL
     THROW Exception{"EXISTS evaluated its unused projection: " + value:ToString()}
 
+STATIC FUNCTION TestJoinedExists() AS VOID
+    CREATE CURSOR ex_keys (Bucket I, Allowed I)
+    VAR before := SqlOptimizationCount("JoinedExistsExecutions")
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT k.* FROM ex_source s CROSS JOIN ex_keys k) INTO CURSOR ex_result
+    VerifySqlOptimization("JoinedExistsExecutions", before)
+    VerifyTable(0, "Empty inner source", TRUE)
+
+    FOREACH VAR invalid IN <STRING>{"UnexpectedExistsProjection(k.Missing)", "Bucket", "bad.*"}
+        VAR failure := Xunit.Assert.ThrowsAny<Exception>({ =>
+            SELECT Id FROM ex_target WHERE EXISTS ;
+                (SELECT &invalid FROM ex_source s JOIN ex_keys k ON s.Bucket = k.Bucket) INTO CURSOR ex_result
+        })
+        VAR expected := IIF(invalid == "Bucket", "Ambiguous", IIF(invalid == "bad.*", "bad", "Missing"))
+        Xunit.Assert.Contains(expected, failure:Message, StringComparison.OrdinalIgnoreCase)
+        Xunit.Assert.False(Used("ex_result"))
+    NEXT
+
+    INSERT INTO ex_keys VALUES (2, 1)
+    INSERT INTO ex_keys VALUES (1, 0)
+    INSERT INTO ex_keys VALUES (1, 1)
+    INSERT INTO ex_keys VALUES (1, 1)
+    INSERT INTO ex_keys VALUES (3, 0)
+    before := SqlOptimizationCount("JoinedExistsExecutions")
+    VAR hashes := SqlOptimizationCount("HashJoins")
+    SELECT t.Id FROM ex_target t WHERE EXISTS ;
+        (SELECT UnexpectedExistsProjection(k.Allowed) FROM ex_source s JOIN ex_keys k ON s.Bucket = k.Bucket ;
+         WHERE s.Grp = t.Grp AND s.Bucket = t.Bucket AND s.Flag = k.Allowed) ORDER BY t.Id INTO CURSOR ex_result
+    VerifySqlOptimization("HashJoins", hashes)
+    VerifySqlOptimization("JoinedExistsExecutions", before)
+    VerifyTable(2, "Joined EXISTS rechecks WHERE and resets each probe", TRUE, {{1}, {2}})
+
+    before := SqlOptimizationCount("JoinedExistsExecutions")
+    SELECT t.Id FROM ex_target t WHERE EXISTS ;
+        (SELECT t.* FROM ex_source t, ex_source s WHERE s.Grp IS NULL AND t.Bucket = 2) INTO CURSOR ex_result
+    VerifySqlOptimization("JoinedExistsExecutions", before)
+    VerifyTable(4, "Late self-join match with shadowed alias", TRUE)
+
+    DbSelectArea("ex_keys")
+    INDEX ON Bucket TAG bybucket
+    OrdSetFocus(0)
+    before := SqlOptimizationCount("JoinedExistsExecutions")
+    VAR seeks := SqlOptimizationCount("IndexJoins")
+    SELECT t.Id FROM ex_target t WHERE NOT EXISTS ;
+        (SELECT 1 FROM ex_source s JOIN ex_keys k ON s.Bucket = k.Bucket AND s.Grp = t.Grp ;
+         WHERE s.Bucket = t.Bucket AND s.Flag = k.Allowed) ORDER BY t.Id INTO CURSOR ex_result
+    VerifySqlOptimization("IndexJoins", seeks)
+    VerifySqlOptimization("JoinedExistsExecutions", before)
+    VerifyTable(2, "Joined NOT EXISTS with NULL and rejected matches", TRUE, {{3}, {4}})
+
+    before := SqlOptimizationCount("JoinedExistsExecutions")
+    SELECT Id FROM ex_target WHERE EXISTS ;
+        (SELECT UnexpectedExistsProjection(k.Allowed) FROM ex_source s LEFT JOIN ex_keys k ON s.Bucket = k.Bucket) INTO CURSOR ex_result
+    VerifyTable(4, "Outer join skips unused projections", TRUE)
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT UnexpectedExistsProjection(j.Allowed) FROM ex_source s ;
+        JOIN ex_keys k ON s.Bucket = k.Bucket JOIN ex_keys j ON k.Bucket = j.Bucket) INTO CURSOR ex_result
+    VerifyTable(4, "Multi-table join skips unused projections", TRUE)
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT DISTINCT s.Bucket FROM ex_source s ;
+        JOIN ex_keys k ON s.Bucket = k.Bucket) INTO CURSOR ex_result
+    VerifyTable(4, "DISTINCT retains normal subquery execution", TRUE)
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT 1 FROM ex_source s CROSS JOIN ex_keys k ;
+        WHERE s.Flag = 0 OR k.Allowed = 1) INTO CURSOR ex_result
+    VerifyTable(4, "Disjunction retains normal subquery execution", TRUE)
+
+    SqlExpressionEvaluationCount := 0
+    SELECT Id FROM ex_target WHERE EXISTS ;
+        (SELECT 1 FROM ex_source s JOIN ex_keys k ON CountSqlExpression(s.Bucket) = k.Bucket) INTO CURSOR ex_result
+    VerifyTable(4, "Volatile ON keeps full evaluation", TRUE)
+    Xunit.Assert.Equal(20, SqlExpressionEvaluationCount)
+    VAR lateError := Xunit.Assert.ThrowsAny<Exception>({ =>
+        SELECT Id FROM ex_target WHERE EXISTS ;
+            (SELECT 1 FROM ex_source s CROSS JOIN ex_keys k WHERE CAST(s.Grp AS I NOT NULL) = 7) INTO CURSOR ex_result
+    })
+    Xunit.Assert.Contains("CAST expression does not accept NULL", lateError:ToString())
+    Xunit.Assert.Equal(before, SqlOptimizationCount("JoinedExistsExecutions"))
+
+    DbSelectArea("ex_keys")
+    OrdSetFocus("bybucket")
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT 1 FROM ex_source s CROSS JOIN ex_keys k) INTO CURSOR ex_result
+    VerifyTable(4, "Active order", TRUE)
+    DbSelectArea("ex_keys")
+    OrdSetFocus(0)
+    DbSetFilter("Allowed = 9")
+    SELECT Id FROM ex_target WHERE EXISTS (SELECT 1 FROM ex_source s CROSS JOIN ex_keys k) INTO CURSOR ex_result
+    VerifyTable(0, "Filtered inner source", TRUE)
+    DbSelectArea("ex_keys")
+    DbSetFilter(NULL)
+    TRY
+        SET OPTIMIZE OFF
+        SELECT Id FROM ex_target WHERE EXISTS ;
+            (SELECT UnexpectedExistsProjection(s.Flag) FROM ex_source s CROSS JOIN ex_keys k) INTO CURSOR ex_result
+        VerifyTable(4, "SET OPTIMIZE OFF still skips unused projections", TRUE)
+        Xunit.Assert.Equal(before, SqlOptimizationCount("JoinedExistsExecutions"))
+    FINALLY
+        SET OPTIMIZE ON
+        DbCloseArea("ex_keys")
+    END TRY
+    RETURN
+
 FUNCTION TestCorrelatedExists() AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
@@ -2409,6 +2507,8 @@ FUNCTION TestCorrelatedExists() AS VOID
         END TRY
         Xunit.Assert.True(rejected)
     NEXT
+
+    TestJoinedExists()
 
     before := SqlOptimizationCount("CorrelatedExistsPlans")
     DELETE FROM ex_target WHERE EXISTS (SELECT s.Flag FROM ex_source s ;

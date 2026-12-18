@@ -29,14 +29,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>, ;
         sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
         outerScope := NULL AS SqlCorrelationScope, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        resolvedLongFieldNames := NULL AS List<STRING>, existsResult := NULL AS SqlSubqueryResult) AS VOID
         LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
         VAR resultAlias := SelectResultAlias(source)
         TRY
             VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
             runtimeState:OuterJoinRows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope)
             runtimeState:ResetNullState()
-            ExecuteSelectCore(source, runtimeState, FALSE, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
+            ExecuteSelectCore(source, runtimeState, existsResult, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
             DbSelectArea(resultAlias)
         FINALLY
             sourceSet:CloseNewlyOpenedSources()

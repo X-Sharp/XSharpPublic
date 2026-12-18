@@ -110,12 +110,48 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
     END METHOD
 
-    PRIVATE STATIC METHOD IsSimpleExistsQuery(query AS FoxSelectContext) AS LOGIC
-        RETURN query:TableList:Count == 1 .AND. query:DerivedTables:Count == 0 .AND. ;
-               query:Joins:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+    PRIVATE STATIC METHOD CanSkipExistsProjection(query AS FoxSelectContext) AS LOGIC
+        RETURN query:DerivedTables:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
                query:OrderByClause:Count == 0 .AND. query:UnionBranches:Count == 0 .AND. !query:IsDistinct .AND. ;
                query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
                !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+
+    PRIVATE STATIC METHOD CanStopJoinedExists(query AS FoxSelectContext, aliases AS SqlAliasScope) AS LOGIC
+        IF query:TableList:Count != 2 .OR. query:Joins:Count != 1 .OR. query:HasNestedJoinGroups .OR. !CanOptimizeSubqueries()
+            RETURN FALSE
+        ENDIF
+        VAR join := query:Joins[0]
+        RETURN (join:Kind == FoxSelectJoinKind.Inner .OR. join:Kind == FoxSelectJoinKind.Cross) .AND. ;
+            IsSafeExistsPredicate(join:OnClause, aliases) .AND. IsSafeExistsPredicate(query:WhereClause, aliases) .AND. ;
+            SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[0])) .AND. ;
+            SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[1]))
+
+    // Even a pure function or arithmetic expression can raise an error on a later pair.
+    PRIVATE STATIC METHOD IsSafeExistsPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
+        expression := UnwrapParens(expression)
+        IF expression == NULL
+            RETURN TRUE
+        ELSEIF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
+            RETURN IsSafeExistsPredicate(logicExpr:Left, aliases) .AND. IsSafeExistsPredicate(logicExpr:Right, aliases)
+        ELSEIF expression IS SqlIsNullExpressionContext VAR nullTest
+            RETURN ExistsOperandType(nullTest:Expr, aliases) != NULL
+        ELSEIF expression IS SqlCompareExpressionContext VAR comparison
+            VAR leftType := ExistsOperandType(comparison:Left, aliases)
+            VAR rightType := ExistsOperandType(comparison:Right, aliases)
+            RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
+                (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType))
+        ENDIF
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ExistsOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS STRING
+        expression := UnwrapParens(expression)
+        IF expression IS SqlNameExpressionContext VAR field .AND. ;
+           aliases:TryResolveField(field, OUT VAR tableName, OUT VAR _, FALSE)
+            RETURN HashJoinFieldType(tableName, field:Name)
+        ELSEIF expression IS SqlLiteralExpressionContext
+            RETURN InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
+        ENDIF
+        RETURN NULL
 
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID

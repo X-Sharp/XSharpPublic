@@ -210,6 +210,70 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinedExistsRead(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                DbGoTo(3)
+                CREATE CURSOR joinfeed (id I)
+                INSERT INTO joinfeed VALUES (1)
+                INSERT INTO joinfeed VALUES (2)
+                DbGoTo(2)
+                VAR feed := RuntimeState.Workareas:CurrentWorkarea
+                CREATE CURSOR caller (qty I)
+                INSERT INTO caller VALUES (10)
+                VAR original := RuntimeState.Workareas:CurrentWorkarea
+                VAR optimize := RuntimeState.Optimize
+                LOCAL execute := { =>
+                    TRY
+                        SET OPTIMIZE ON
+                        SELECT c.qty FROM caller c WHERE EXISTS ;
+                            (SELECT 1 FROM joinfeed j JOIN faultrows f ON j.id=f.id WHERE f.qty=c.qty) INTO CURSOR probe_rows
+                    FINALLY
+                        RuntimeState.Optimize := optimize
+                    END TRY
+                } AS Action
+
+                // The first pair qualifies. Only the full scan reads the faulty second record.
+                driver:Fault := "field"
+                IF disabled
+                    Check.ThrowsAny<IOException>(execute)
+                ENDIF
+                VAR created := 0
+                LOCAL observe := { sender, args =>
+                    IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                        created++
+                    ENDIF
+                } AS XSharp.DbNotifyEventHandler
+                CoreDb.Notify += observe
+                TRY
+                    execute()
+                FINALLY
+                    CoreDb.Notify -= observe
+                END TRY
+                Check.Equal(IIF(disabled, 2, 1), created)
+                Check.Equal(1, (INT)_TALLY)
+                Check.Equal(10, (INT)FieldGet(1))
+                Check.Equal(3, (INT)driver:RecNo)
+                Check.Equal(2, (INT)feed:RecNo)
+                USE IN probe_rows
+
+                // The first pair now fails WHERE, so both modes must reach the fault.
+                SELECT caller
+                FieldPut(1, 20)
+                driver:Fault := "field"
+                _TALLY := 77
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(IIF(disabled, 2, 1), driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(3, (INT)driver:RecNo)
+                Check.Equal(2, (INT)feed:RecNo)
+                Check.Equal(3, RuntimeState.Workareas:OpenAliases:Count)
+                Check.False(Used("probe_rows"))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD SelfReplacingReadFailure(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))

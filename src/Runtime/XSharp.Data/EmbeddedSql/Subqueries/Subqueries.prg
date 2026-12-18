@@ -40,13 +40,16 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         query:TargetCursor := SELF:Alias
         RETURN
 
-    INTERNAL METHOD Execute(existsOnly := FALSE AS LOGIC) AS VOID
-        SqlEngine.ExecuteSelect(SELF:Query, NULL, existsOnly, SELF:_outerScope)
+    INTERNAL METHOD Execute(existsResult := NULL AS SqlSubqueryResult) AS IRdd
+        SqlEngine.ExecuteSelect(SELF:Query, NULL, existsResult, SELF:_outerScope)
+        IF existsResult != NULL .AND. existsResult:IsPrepared
+            RETURN NULL
+        ENDIF
         VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
         IF result != NULL
             SELF:_cursor := SqlOwnedCursor{result}
         ENDIF
-        RETURN
+        RETURN result
 
     INTERNAL METHOD Dispose() AS VOID
         SELF:Query:TargetCursor := SELF:_previousTarget
@@ -239,9 +242,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerScope, scalarCorrelated}
         TRY
-            scalarExecution:Execute()
-            VAR scalarAlias := scalarExecution:Alias
-            VAR scalarRdd := SqlWorkarea.TryGetRdd(scalarAlias)
+            VAR scalarRdd := scalarExecution:Execute()
             IF scalarRdd == NULL .OR. scalarRdd:FieldCount != 1
                 THROW Error{"Scalar subquery must return exactly one column"}
             ENDIF
@@ -314,15 +315,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerScope, existsCorrelated}
         TRY
-            existsExecution:Execute(IsSimpleExistsQuery(existsQuery))
-            VAR existsAlias := existsExecution:Alias
-            VAR existsRdd := SqlWorkarea.TryGetRdd(existsAlias)
-            IF existsRdd == NULL
+            VAR existsRdd := existsExecution:Execute(IIF(CanSkipExistsProjection(existsQuery), result, NULL))
+            IF existsRdd != NULL
+                SqlWorkarea.GoTopChecked(existsRdd)
+                result:HasRows := !existsRdd:EoF
+                result:IsPrepared := TRUE
+            ELSEIF !result:IsPrepared
                 THROW Error{"EXISTS subquery did not produce a result cursor"}
             ENDIF
-            SqlWorkarea.GoTopChecked(existsRdd)
-            result:HasRows := !existsRdd:EoF
-            result:IsPrepared := TRUE
         FINALLY
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             existsExecution:Dispose()
@@ -364,9 +364,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             // Correlated names are lexical references resolved via SqlAliasScope
             // without mutating the parsed subquery AST.
-            execution:Execute()
-            VAR alias := execution:Alias
-            VAR cursorRdd := SqlWorkarea.TryGetRdd(alias)
+            VAR cursorRdd := execution:Execute()
             IF cursorRdd == NULL
                 THROW Error{shortKind + " subquery did not produce a result cursor"}
             ENDIF

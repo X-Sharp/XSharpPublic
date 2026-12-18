@@ -90,6 +90,8 @@ END CLASS
 // record subset is supplied. The complete ON/WHERE predicate remains the
 // caller's responsibility.
 INTERNAL CLASS SqlJoinIndexLookup
+    PRIVATE CONST MaxCachedKeys := 64 AS INT
+    PRIVATE CONST MaxCachedRecords := 4096 AS INT
     PRIVATE STATIC EmptyMatches AS List<LONG>
     INTERNAL OuterKeyPlan AS SqlExpressionPlan
     PRIVATE _innerRdd AS IRdd
@@ -100,6 +102,11 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE _innerRecordNumbers AS HashSet<LONG>
     PRIVATE _innerCandidateBitmap AS RecordBitmap
     PRIVATE _respectDeleted AS LOGIC
+    PRIVATE _cacheEnabled AS LOGIC
+    PRIVATE _cacheEmpty AS LOGIC
+    PRIVATE _cache AS Dictionary<INT64,List<LONG>>
+    PRIVATE _cacheKeys AS Queue<INT64>
+    PRIVATE _cachedRecords AS INT
 
     STATIC CONSTRUCTOR
         EmptyMatches := List<LONG>{}
@@ -118,6 +125,25 @@ INTERNAL CLASS SqlJoinIndexLookup
         SELF:_innerRecordNumbers := innerRecordNumbers
         SELF:_innerCandidateBitmap := innerCandidateBitmap
         SELF:_respectDeleted := SetDeleted()
+        RETURN
+
+    INTERNAL METHOD EnableCache(tables AS IList<STRING>, cacheEmpty AS LOGIC) AS VOID
+        // A shared writer or a callback during navigation could change the next probe.
+        IF !SELF:_innerRdd:Exclusive
+            RETURN
+        ENDIF
+        FOREACH VAR tableName IN tables
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF !(rdd IS Workarea VAR area) .OR. area:HasActiveFilter .OR. area:HasRelations
+                RETURN
+            ENDIF
+            VAR order := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+            IF order != 0 .AND. (rdd != SELF:_innerRdd .OR. order != SELF:_tagOrder)
+                RETURN
+            ENDIF
+        NEXT
+        SELF:_cacheEnabled := TRUE
+        SELF:_cacheEmpty := cacheEmpty
         RETURN
 
     INTERNAL PROPERTY HasInnerRecords AS LOGIC GET SELF:ComputeHasInnerRecords()
@@ -166,18 +192,58 @@ INTERNAL CLASS SqlJoinIndexLookup
             RETURN NULL
         ENDIF
         TRY
+            LOCAL key := 0L AS INT64
+            IF SELF:_cacheEnabled
+                key := CacheKey(normalizedKey)
+                IF SELF:_cache != NULL .AND. SELF:_cache:TryGetValue(key, OUT VAR cached)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinCacheHits)
+                    RETURN cached
+                ENDIF
+            ENDIF
             VAR matches := List<LONG>{}
             // Traverse up to full physical table count because duplicate index entries precede subset filtering.
-            IF SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;
+            IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;
                 { recordNumber => SELF:AddIfAllowed(recordNumber, matches) }, SELF:_innerFieldName)
-                RETURN IIF(matches:Count == 0, EmptyMatches, matches)
+                RETURN NULL
             ENDIF
+            VAR result := IIF(matches:Count == 0, EmptyMatches, matches)
+            IF SELF:_cacheEnabled
+                SELF:CacheMatches(key, result)
+            ENDIF
+            RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
+            RETURN NULL
         END TRY
-        RETURN NULL
+
+    // A lookup has one fixed inner field type. Keep the CDX numeric encoding exact.
+    PRIVATE STATIC METHOD CacheKey(value AS OBJECT) AS INT64
+        IF value IS IDate VAR d
+            RETURN d:Value:Ticks
+        ELSEIF value IS DateTime VAR dt
+            RETURN dt:Ticks
+        ENDIF
+        RETURN BitConverter.DoubleToInt64Bits(Convert.ToDouble(value))
+
+    PRIVATE METHOD CacheMatches(key AS INT64, matches AS List<LONG>) AS VOID
+        IF matches:Count > MaxCachedRecords .OR. (matches:Count == 0 .AND. !SELF:_cacheEmpty)
+            RETURN
+        ENDIF
+        IF SELF:_cache == NULL
+            SELF:_cache := Dictionary<INT64,List<LONG>>{}
+            SELF:_cacheKeys := Queue<INT64>{}
+        ENDIF
+        DO WHILE SELF:_cache:Count >= MaxCachedKeys .OR. SELF:_cachedRecords + matches:Count > MaxCachedRecords
+            VAR oldest := SELF:_cacheKeys:Dequeue()
+            SELF:_cachedRecords -= SELF:_cache[oldest]:Count
+            SELF:_cache:Remove(oldest)
+        ENDDO
+        SELF:_cache:Add(key, matches)
+        SELF:_cacheKeys:Enqueue(key)
+        SELF:_cachedRecords += matches:Count
+        RETURN
 
     PRIVATE METHOD IsAllowedInnerRecord(recordNumber AS LONG) AS LOGIC
         IF SELF:_innerRecordNumbers != NULL
@@ -746,6 +812,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
         RETURN SqlJoinPredicate{SqlExpressionExecutor.CompileValue(expression, context), IIF(refresh, expression, NULL)}
 
+    PRIVATE STATIC METHOD RegisterIndexJoin(lookup AS SqlJoinIndexLookup, selectCtx AS FoxSelectContext, ;
+        knownStable := FALSE AS LOGIC) AS VOID
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+        IF knownStable .OR. (HasStableJoinExpressions(selectCtx) .AND. !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
+            // A skipped miss can change the final source position of unordered TOP.
+            lookup:EnableCache(selectCtx:TableList, !HasUnorderedTop(selectCtx))
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
@@ -801,9 +876,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     candidateInnerBitmap, NULL) AS RecordBitmap
 
                 LOCAL getLeftBuildRecords := NULL AS Func<IList<LONG>>
-                IF outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
-                   !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression) .AND. ;
-                   SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+                VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
+                    !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression)
+                IF stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                    SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
                     getLeftBuildRecords := { => IIF(multiTableWhereCandidates != NULL, ;
                         multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) }
@@ -815,7 +890,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     OUT indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
 
                 IF indexLookup != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+                    RegisterIndexJoin(indexLookup, selectCtx, stable)
                 ELSEIF hashLookup != NULL
                     LOCAL outerCandidates := IIF(multiTableWhereCandidates != NULL, ;
                         multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) AS IList<LONG>

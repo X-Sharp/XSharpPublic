@@ -608,11 +608,12 @@ FUNCTION VerifyQueryDiagnostic(name AS STRING, previous AS INT, expected AS INT)
     ENDIF
     RETURN
 
-FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT, keyCount := 200 AS INT, clustered := FALSE AS LOGIC) AS VOID
     CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
     CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)
     FOR LOCAL rowIndex := 1 AS INT TO 200
-        INSERT INTO idx_join_bench_left VALUES (rowIndex, rowIndex)
+        LOCAL joinKey := IIF(clustered, (INT)Math.Floor((rowIndex - 1) * keyCount / 200.0), (rowIndex - 1) % keyCount) + 1 AS INT
+        INSERT INTO idx_join_bench_left VALUES (rowIndex, joinKey)
     NEXT
     FOR LOCAL rowIndex := 1 AS INT TO 400
         INSERT INTO idx_join_bench_right VALUES (rowIndex, rowIndex * 10, (rowIndex % 2) == 0)
@@ -626,8 +627,19 @@ FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     LOCAL query := "SELECT COUNT(*) AS MatchCount FROM idx_join_bench_left lhs INNER JOIN idx_join_bench_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. INTO CURSOR IdxJoinBenchResult" AS STRING
 
     ReportBenchmark(query, "IdxJoinBenchResult", warmups, iterations, ;
-        { => VerifyResultCount(100) }, TRUE, { disabled => CheckOptimizerCounter("IndexJoins") })
+        { => VerifyResultCount(100) }, keyCount == 200, ;
+        { disabled => CheckIndexJoinCounters(IIF(!disabled .AND. keyCount == 20, 180, 0)) })
     RETURN
+
+STATIC FUNCTION CheckIndexJoinCounters(expectedHits AS INT) AS Action
+    VAR joins := SqlOptimizationCount("IndexJoins")
+    VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
+    RETURN { =>
+        VerifySqlOptimization("IndexJoins", joins)
+        IF SqlOptimizationCount("IndexJoinCacheHits") - hits != expectedHits
+            THROW Exception{i"Expected {expectedHits} cached index join probes"}
+        ENDIF
+    }
 
 FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR jw_bench_orders (Id I, CustId I, Score I)

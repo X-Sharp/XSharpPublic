@@ -525,9 +525,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
         whereAnalysis := NULL AS SqlExpressionFacts) AS LOGIC
-        IF selectCtx:HasNestedJoinGroups .OR. HasOuterJoin(selectCtx)
-            RETURN FALSE
-        ENDIF
+        RETURN !selectCtx:HasNestedJoinGroups .AND. !HasOuterJoin(selectCtx) .AND. ;
+            HasStableJoinExpressions(selectCtx, whereAnalysis)
+
+    PRIVATE STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, ;
+        whereAnalysis := NULL AS SqlExpressionFacts) AS LOGIC
         IF whereAnalysis == NULL
             whereAnalysis := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
         ENDIF

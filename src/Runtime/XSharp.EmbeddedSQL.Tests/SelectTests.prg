@@ -5006,7 +5006,62 @@ FUNCTION TestNullableCdxKeyEncoding() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestTypedIndexJoin() AS VOID
+    VAR savedDelta := RuntimeState.FloatDelta
+    TRY
+        RuntimeState.FloatDelta := 0
+        CREATE CURSOR key_probes (Id I, Qty N(8,2), FQty F(8,2), BQty B, DayKey D)
+        INSERT INTO key_probes VALUES (1, -1.25, -1.25, -1.25, {^2024-01-02})
+        INSERT INTO key_probes VALUES (2, 0, 0, 0, SToD(""))
+        INSERT INTO key_probes VALUES (3, -1.26, -1.26, -1.26, {^2024-01-03})
+        INSERT INTO key_probes VALUES (4, -1.25, -1.25, -1.25, {^2024-01-02})
+        INSERT INTO key_probes VALUES (5, 0, 0, 0, SToD(""))
+        CREATE CURSOR key_values (Id I, Qty N(8,2), DayKey D)
+        INSERT INTO key_values VALUES (1, -1.25, {^2024-01-02})
+        INSERT INTO key_values VALUES (2, 0, SToD(""))
+        INSERT INTO key_values VALUES (3, -1.26, {^2024-01-03})
+        INSERT INTO key_values VALUES (4, 1.25, {^2024-01-04})
+        INSERT INTO key_values VALUES (5, 1.26, {^2024-01-05})
+        DbSelectArea("key_values")
+        INDEX ON Qty TAG Qty
+        INDEX ON DayKey TAG DayKey
+        OrdSetFocus(0)
+        FOREACH VAR predicate IN <STRING>{"p.Qty = v.Qty", "p.FQty = v.Qty", "p.BQty = v.Qty", "p.DayKey = v.DayKey"}
+            VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
+            SELECT p.Id, v.Id FROM key_probes p JOIN key_values v ON &predicate ORDER BY p.Id INTO CURSOR key_result
+            VerifyTable(5, predicate, TRUE, {{1,1}, {2,2}, {3,3}, {4,1}, {5,2}})
+            // Repeated zero and empty dates require scans and must never populate the cache.
+            Xunit.Assert.Equal(IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 1, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+        NEXT
+
+        VAR before := SqlOptimizationCount("IndexJoinCacheHits")
+        CREATE CURSOR key_child (Id I)
+        INSERT INTO key_child VALUES (1)
+        SELECT p.Id, v.Id FROM (key_probes p JOIN key_child c ON c.Id = 1) ;
+            LEFT JOIN key_values v ON p.Qty = v.Qty ORDER BY p.Id INTO CURSOR key_result
+        VerifyTable(5, "Grouped join reuses keys from intermediate rows", TRUE, {{1,1}, {2,2}, {3,3}, {4,1}, {5,2}})
+        VerifySqlOptimization("IndexJoinCacheHits", before)
+
+        before := SqlOptimizationCount("IndexJoinCacheHits")
+        DbSelectArea("key_child")
+        INDEX ON Id TAG Id
+        DbSelectArea("key_probes")
+        Xunit.Assert.True(DbSetRelation("key_child", {|| 1}, "1"))
+        SELECT p.Id FROM key_probes p JOIN key_values v ON p.Qty = v.Qty INTO CURSOR key_result
+        VerifyTable(5, "Relation callbacks require fresh probes", TRUE)
+        DbSelectArea("key_probes")
+        DbClearRelation()
+        RuntimeState.FloatDelta := 0.02
+        SELECT p.Id FROM key_probes p JOIN key_values v ON p.Qty = v.Qty INTO CURSOR key_result
+        VerifyTable(8, "Approximate equality cannot reuse index probes", TRUE)
+        Xunit.Assert.Equal(before, SqlOptimizationCount("IndexJoinCacheHits"))
+    FINALLY
+        RuntimeState.FloatDelta := savedDelta
+    END TRY
+    RETURN
+
 FUNCTION TestIndexJoin() AS VOID
+    VAR previousDeleted := SetDeleted()
     TRY
         CREATE CURSOR index_join_left (JoinId I NULL, LeftName C(20))
         CREATE CURSOR index_join_right (JoinId I NULL, RightName C(20), Active L)
@@ -5029,11 +5084,13 @@ FUNCTION TestIndexJoin() AS VOID
         LOCAL scopeTop := ("index_join_right")->DbOrderInfo(DBOI_SCOPETOP, "", 1, NIL) AS USUAL
         LOCAL scopeBottom := ("index_join_right")->DbOrderInfo(DBOI_SCOPEBOTTOM, "", 1, NIL) AS USUAL
         LOCAL indexJoinsBefore := SqlOptimizationCount("IndexJoins") AS INT
+        VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
         SELECT lhs.LeftName, rhs.RightName ;
             FROM index_join_left lhs ;
             INNER JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
             ORDER BY lhs.LeftName, rhs.RightName
         VerifySqlOptimization("IndexJoins", indexJoinsBefore)
+        VerifySqlOptimization("IndexJoinCacheHits", hits)
         VerifyTable(5, "Indexed join should preserve duplicate keys and residual ON predicates", TRUE, ;
             { {"Left A", "Right A"}, {"Left A", "Right B"}, ;
               {"Left B", "Right A"}, {"Left B", "Right B"}, ;
@@ -5059,12 +5116,71 @@ FUNCTION TestIndexJoin() AS VOID
               {"Left C", "Right C"} })
         ("index_join_right")->DbSetFilter(NULL)
 
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
         SELECT lhs.LeftName, rhs.RightName ;
             FROM index_join_left lhs ;
             LEFT JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
             ORDER BY lhs.LeftName, rhs.RightName
+        VerifySqlOptimization("IndexJoinCacheHits", hits)
         VerifyTable(7, "Indexed LEFT JOIN should retain unmatched rows and duplicate matches", TRUE)
+
+        INSERT INTO index_join_left VALUES (3, "Left E")
+        INSERT INTO index_join_left VALUES (1, "Left F")
+        INSERT INTO index_join_left VALUES (NULL, "Left Null 2")
+        // Keep the indexed inner bitmap at least as large as the outer source.
+        FOR VAR i := 1 TO 6
+            INSERT INTO index_join_right VALUES (1, "Inactive", .F.)
+        NEXT
+        DbSelectArea("index_join_right")
+        OrdSetFocus(0)
+        DbGoTo(3)
+        DbDelete()
+        DbGoTo(4)
+        SET DELETED ON
+
+        VAR prefiltered := SqlOptimizationCount("WherePrefilteredJoins")
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
+        SELECT lhs.LeftName, rhs.RightName FROM index_join_left lhs ;
+            JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. AND lhs.LeftName <> "Left B" ;
+            WHERE rhs.JoinId = 1 ORDER BY lhs.LeftName
+        VerifyTable(2, "Recheck ON for each outer row and exclude deleted matches", TRUE, ;
+            {{"Left A", "Right A"}, {"Left F", "Right A"}})
+        VerifySqlOptimization("WherePrefilteredJoins", prefiltered)
+        // Two repeats of key 1, one repeated miss for key 3, and no reuse for NULL.
+        VAR optimized := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        Xunit.Assert.Equal(IIF(optimized, 3, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+        Xunit.Assert.Equal(4, (INT)("index_join_right")->RecNo())
+        Xunit.Assert.Equal(0, (INT)("index_join_right")->OrdNumber())
+
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
+        SELECT lhs.LeftName, rhs.RightName FROM (index_join_left lhs ;
+            JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. AND lhs.LeftName <> "Left A") ;
+            ORDER BY lhs.LeftName
+        VerifyTable(3, "Grouped join rechecks candidates rejected for an earlier key", TRUE, ;
+            {{"Left B", "Right A"}, {"Left C", "Right C"}, {"Left F", "Right A"}})
+        Xunit.Assert.Equal(IIF(optimized, 3, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
+        SELECT TOP 4 lhs.LeftName FROM index_join_left lhs ;
+            JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T.
+        VerifyTable(4, "Unordered TOP probes both misses before its last match", TRUE, ;
+            {{"Left A"}, {"Left B"}, {"Left C"}, {"Left F"}})
+        Xunit.Assert.Equal(IIF(optimized, 2, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+        Xunit.Assert.Equal(7, (INT)("index_join_left")->RecNo())
+        Xunit.Assert.Equal(1, (INT)("index_join_right")->RecNo())
+
+        hits := SqlOptimizationCount("IndexJoinCacheHits")
+        SELECT lhs.LeftName FROM index_join_left lhs ;
+            JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
+            WHERE CountSqlExpression(lhs.JoinId) = 1
+        VerifyTable(3, "Volatile WHERE keeps fresh probes", TRUE)
+        ("index_join_left")->DbSetFilter("LeftName <> 'Left C'")
+        SELECT lhs.LeftName FROM index_join_left lhs ;
+            JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T.
+        VerifyTable(3, "Filtered outer rows keep fresh probes", TRUE)
+        Xunit.Assert.Equal(hits, SqlOptimizationCount("IndexJoinCacheHits"))
     FINALLY
+        SET DELETED (previousDeleted)
         IF Used("index_join_left")
             USE IN index_join_left
         ENDIF

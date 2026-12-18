@@ -297,7 +297,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
             rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, nullExtendedTables)
         IF indexLookup != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+            RegisterIndexJoin(indexLookup, selectCtx)
         ELSEIF hashLookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
@@ -625,7 +625,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR indexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, FALSE, selectCtx:TableAliases, ;
                     leftTables, rightTableName, NULL, NULL, runtimeState?:NullExtendedTables)
                 IF indexLookup != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+                    RegisterIndexJoin(indexLookup, selectCtx)
                     VAR predicatePlan := joinBundle:Plans[node:JoinIndex]
                     FOREACH VAR leftRow IN leftRows
                         PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)

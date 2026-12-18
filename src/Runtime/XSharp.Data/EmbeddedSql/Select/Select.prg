@@ -231,6 +231,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
+    INTERNAL STATIC IndexJoinCacheHits AS INT
     INTERNAL STATIC ExistsExecutions AS INT
     INTERNAL STATIC JoinedExistsExecutions AS INT
     INTERNAL STATIC ScalarExecutions AS INT
@@ -441,6 +442,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
+    PRIVATE STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
+        RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
+            selectCtx:OrderByClause:Count == 0
+
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, existsResult := NULL AS SqlSubqueryResult, ;
         outerScope := NULL AS SqlCorrelationScope, ;
@@ -448,9 +453,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
-        VAR stopOnMatch := (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
-            selectCtx:OrderByClause:Count == 0
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !stopOnMatch}
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !HasUnorderedTop(selectCtx)}
         VAR reads := XSharp.RDD.DbStatementReads.BeginSelect()
         LOCAL statementFailure := NULL AS Exception
         TRY

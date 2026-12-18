@@ -506,6 +506,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RunInEmbeddedSqlScope({ => TestIndexJoin() }, disableOptimizations)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TypedIndexJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestTypedIndexJoin() }, disableOptimizations)
+            RETURN
+
         [Fact];
         PUBLIC METHOD QueryOptimizer() AS VOID
             RunInEmbeddedSqlScope({ => TestQueryOptimizer() }, FALSE)

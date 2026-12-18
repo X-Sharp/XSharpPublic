@@ -1,4 +1,5 @@
 ﻿USING System
+USING System.Collections.Generic
 USING System.IO
 USING XSharp.RDD
 USING XSharp.TestSupport
@@ -12,6 +13,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL Fault AS STRING
         INTERNAL NextFault := "" AS STRING
         INTERNAL Hits AS INT
+        INTERNAL SeekKeys AS List<INT>
         INTERNAL OnSkip AS Action
 
         PUBLIC CONSTRUCTOR()
@@ -36,6 +38,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN SUPER:GoTo(number)
 
         PUBLIC OVERRIDE METHOD Seek(info AS XSharp.RDD.Support.DbSeekInfo) AS LOGIC
+            SELF:SeekKeys?:Add((INT)info:Value)
             IF SELF:FailOnce("seek")
                 RETURN FALSE
             ENDIF
@@ -70,14 +73,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     END CLASS
 
     PUBLIC CLASS RddReadFailureTests
-        PRIVATE STATIC METHOD Prepare(driver AS Type) AS IRdd
+        PRIVATE STATIC METHOD Prepare(driver AS Type, shared := TRUE AS LOGIC) AS IRdd
             CREATE TABLE faultrows FREE (id I, qty I NULL)
             INSERT INTO faultrows VALUES (1, 10)
             INSERT INTO faultrows VALUES (2, 20)
             INSERT INTO faultrows VALUES (3, .NULL.)
             VAR path := (STRING)DbInfo(DBI_FULLPATH)
             DbCloseArea()
-            Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", TRUE, FALSE))
+            Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", shared, FALSE))
             RETURN RuntimeState.DataSession:CurrentWorkarea
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -456,6 +459,83 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.False(Used("failedresult"))
                 SELECT id FROM faultrows WHERE id = 9 INTO CURSOR emptyresult
                 Check.Equal(0, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INSERT INTO faultrows VALUES (1, 40)
+                INSERT INTO faultrows VALUES (1, 50)
+                INDEX ON id TAG byid
+                CREATE CURSOR feed (id I)
+                FOR VAR n := 1 TO 4
+                    INSERT INTO feed VALUES (1)
+                NEXT
+                // Interrupt the first duplicate run. Only the second seek can supply the cache.
+                driver:SeekKeys := List<INT>{}
+                driver:OnSkip := { =>
+                    THROW InvalidOperationException{"Incomplete duplicate run"}
+                }
+                SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
+                Check.Equal(12, (INT)FieldGet(1))
+                Check.Equal(2, driver:SeekKeys:Count)
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD IndexJoinRecordLimit() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                // Keys 1 and 2 exactly fill the cache. Key 4 is too large on its own.
+                FOR VAR n := 1 TO 4094 + 4097
+                    DbAppend()
+                    FieldPut(1, IIF(n <= 4094, 2, 4))
+                NEXT
+                INDEX ON id TAG byid
+                driver:SeekKeys := List<INT>{}
+                CREATE CURSOR feed (id I)
+                FOREACH VAR key IN <INT>{1,2,1,3,1,3,4,4,1,3}
+                    INSERT INTO feed VALUES (key)
+                NEXT
+                SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
+                Check.Equal(4 + 4095 + 3 + 2 * 4097, (INT)FieldGet(1))
+                Check.Equal("1,2,3,1,4,4", String.Join(",", driver:SeekKeys))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexJoinKeyLimit(shared AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), shared)
+                FOR VAR n := 4 TO 70
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                INDEX ON id TAG byid
+                driver:SeekKeys := List<INT>{}
+                CREATE CURSOR feed (id I)
+                FOR VAR n := 1 TO 64
+                    INSERT INTO feed VALUES (n)
+                NEXT
+                // Hitting key 1 does not refresh its FIFO position. Key 65 evicts it.
+                FOREACH VAR key IN <INT>{1,65,1,65,65,64}
+                    INSERT INTO feed VALUES (key)
+                NEXT
+                LOCAL execute := { =>
+                    SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
+                } AS Action
+                execute()
+                Check.Equal(70, (INT)FieldGet(1))
+                Check.Equal(IIF(shared, 70, 66), driver:SeekKeys:Count)
+                USE IN joined
+
+                // A new execution must probe again and propagate the failure.
+                driver:Fault := "seek"
+                Check.ThrowsAny<RddError>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("joined"))
             }, FALSE)
             RETURN
 

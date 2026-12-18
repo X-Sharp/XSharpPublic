@@ -113,7 +113,8 @@ INTERNAL SEALED CLASS SqlTopRows
         SELF:_order := SqlSelectResultRowComparer{orderBy}
         RETURN
 
-    INTERNAL METHOD Add(row AS SqlSelectResultRow) AS VOID
+    // Return only a row that is no longer retained by the heap or its cutoff ties.
+    INTERNAL METHOD Add(row AS SqlSelectResultRow) AS SqlSelectResultRow
         SELF:_seen++
         VAR rows := SELF:_rows
         IF rows:Count < SELF:_limit
@@ -147,12 +148,15 @@ INTERNAL SEALED CLASS SqlTopRows
                 SELF:_ties:Add(old)
             ELSE
                 SELF:_ties:Clear()
+                RETURN old
             ENDIF
         ELSEIF SqlSelectResultRowComparer.AreSortKeysEqual(row, rows[0])
             SELF:_ties:Add(row)
+        ELSE
+            RETURN row
         ENDIF
         SELF:_peak := Math.Max(SELF:_peak, rows:Count + SELF:_ties:Count)
-        RETURN
+        RETURN NULL
 
     INTERNAL METHOD Finish() AS VOID
         SELF:_rows:AddRange(SELF:_ties)
@@ -190,13 +194,14 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
 
-    INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS VOID
+    INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
         IF SELF:TopRows != NULL
-            SELF:TopRows:Add(row)
-        ELSE
-            SELF:OrderedRows:Add(row)
+            VAR discarded := SELF:TopRows:Add(row)
+            // DISTINCT retains the projection array even when TOP discards the row.
+            RETURN IIF(SELF:IsDistinct, NULL, discarded)
         ENDIF
-        RETURN
+        SELF:OrderedRows:Add(row)
+        RETURN NULL
 END CLASS
 
 /// State shared by SELECT row materialization and result finalization.
@@ -792,6 +797,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
         LOCAL streamingValues := NULL AS USUAL[]
+        LOCAL spare := NULL AS SqlSelectResultRow
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
             SqlWorkarea.SelectAreaFast(primarySourceArea)
@@ -848,7 +854,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 sourceValues := streamingValues
             ELSE
-                sourceValues := USUAL[]{projections:Count}
+                sourceValues := spare?:Values ?? USUAL[]{projections:Count}
             ENDIF
             FOR LOCAL i := 1 AS DWORD TO projections:Count
                 VAR projection := projections[(INT)i - 1]
@@ -870,7 +876,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF bufferRows
                 LOCAL sortValues := NULL AS USUAL[]
                 IF hasOrderBy
-                    sortValues := USUAL[]{orderCodeBlocks:Count}
+                    sortValues := spare?:SortValues ?? USUAL[]{orderCodeBlocks:Count}
                     FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
                         VAR projIdx := orderProjectionIndices[(INT)i]
                         IF projIdx > 0
@@ -884,7 +890,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         ENDIF
                     NEXT
                 ENDIF
-                outputPlan:Collect(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
+                IF spare == NULL
+                    spare := SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount}
+                ELSE
+                    spare:Sequence := (LONG)recordCount
+                ENDIF
+                spare := outputPlan:Collect(spare)
             ELSE
                 EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF

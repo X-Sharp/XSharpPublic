@@ -1265,6 +1265,17 @@ FUNCTION OrderedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
                     "top_result", warmups, iterations, { => VerifyTopRows(expected) }, TRUE)
             NEXT
         NEXT
+        Console.WriteLine("  TOP 10 ORDER BY grp, id DESC (grp not projected)")
+        ReportBenchmark("SELECT TOP 10 id,descr FROM top_input ORDER BY grp,id DESC INTO CURSOR top_result", ;
+            "top_result", warmups, iterations, { =>
+                VerifyTopRows(10)
+                FOR VAR i := 1 TO 10
+                    DbGoTo(i)
+                    IF (INT)FieldGet(1) != 20000 - (i - 1) * 20
+                        THROW Exception{"Unexpected mixed-key TOP order"}
+                    ENDIF
+                NEXT
+            }, TRUE)
         Console.WriteLine("  Numeric and Currency aggregates")
         ReportBenchmark("SELECT grp,SUM(amount),AVG(price) FROM top_input GROUP BY grp INTO CURSOR top_result", ;
             "top_result", warmups, iterations, { => VerifyTopRows(20) }, TRUE)

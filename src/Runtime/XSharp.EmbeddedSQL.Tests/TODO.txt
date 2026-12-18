@@ -19,7 +19,6 @@
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
-[P2][SELECT] Reuse row and sort buffers for discarded ordered TOP candidates.
 [P2][SELECT] Stream unordered UNION ALL results from branch cursors after merging schemas.
 [P2][SELECT] Stop eligible joined EXISTS subqueries at the first qualifying row.
 [P2][SELECT] Reduce intermediate materialization for outer and grouped joins, multi-source DML and subqueries.

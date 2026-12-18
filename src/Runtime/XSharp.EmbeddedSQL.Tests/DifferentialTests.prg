@@ -47,6 +47,54 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TopRowReuse(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, grp I, score I NULL)
+                INSERT INTO top_rows VALUES (1, 3, 3)
+                INSERT INTO top_rows VALUES (2, 2, 3)
+                INSERT INTO top_rows VALUES (3, 1, 2)
+                INSERT INTO top_rows VALUES (4, 2, 4)
+                INSERT INTO top_rows VALUES (5, 4, .NULL.)
+                INSERT INTO top_rows VALUES (6, 5, .NULL.)
+
+                // Row 4 reuses row 1's buffers and must follow row 2 in the tie.
+                SELECT TOP 2 id,score FROM top_rows ORDER BY grp INTO CURSOR best
+                VerifyTable(3, "Stable cutoff ties", TRUE, {{3,2}, {2,3}, {4,4}})
+                SELECT TOP 2 id FROM top_rows WHERE score IS NOT NULL ORDER BY score INTO CURSOR best
+                VerifyTable(3, "Evicted row still ties", TRUE, {{3}, {1}, {2}})
+                SELECT TOP 2 id,score FROM top_rows ORDER BY score,grp DESC INTO CURSOR best
+                VerifyTable(2, "New cutoff with a hidden second key", TRUE, {{6,.NULL.}, {5,.NULL.}})
+
+                Calls := List<INT>{}
+                TRY
+                    SELECT TOP 1 CAST(SqlParityProbe(id) AS I) AS seen FROM top_rows ;
+                        ORDER BY SqlParityProbe(id + 10) INTO CURSOR best
+                    VerifyTable(1, "Rejected rows still evaluate projections and sort keys", TRUE, {{1}})
+                    XunitAssert.Equal("1,11,2,12,3,13,4,14,5,15,6,16", String.Join(",", Calls))
+                    IF !disabled
+                        XunitAssert.Equal(5, Metric("LastDiscarded"))
+                    ENDIF
+                FINALLY
+                    Calls := NULL
+                END TRY
+
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    SELECT TOP 1 id FROM top_rows ORDER BY id,SqlTopSortProbe(id) INTO CURSOR best
+                })
+                XunitAssert.Contains("Sort error on row 5", failure:Message)
+                XunitAssert.False(Used("best"))
+
+                // The DISTINCT set must still recognize the discarded key 3.
+                INSERT INTO top_rows VALUES (7, 3, 1)
+                SELECT DISTINCT TOP 2 grp FROM top_rows ORDER BY grp INTO CURSOR best
+                VerifyTable(2, "Distinct discarded rows", TRUE, {{1}, {2}})
+                IF !disabled
+                    XunitAssert.Equal(5, Metric("LastCandidates"))
+                ENDIF
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ComparePlans(writes AS LOGIC) AS VOID
             VAR extended := Environment.GetEnvironmentVariable("XSHARP_SQL_STRESS") == "1"
             FOR VAR seed := 1 TO IIF(extended, IIF(writes, 100, 200), 10)
@@ -344,4 +392,10 @@ END NAMESPACE
 
 FUNCTION SqlParityProbe(id AS INT) AS INT
     XSharp.EmbeddedSQL.Tests.DifferentialTests.Calls:Add(id)
+    RETURN id
+
+FUNCTION SqlTopSortProbe(id AS INT) AS INT
+    IF id == 5
+        THROW Error{"Sort error on row 5"}
+    ENDIF
     RETURN id

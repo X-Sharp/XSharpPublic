@@ -1635,7 +1635,12 @@ CLASS XSharp.CoreDb
         restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags, NULL)
 
-    /// <summary>Open an independent read-only work area on a temporary cursor in this session.</summary>
+    INTERNAL STATIC METHOD HasAttachedStorage(rdd AS IRdd) AS LOGIC
+        // An eligible standalone area identifies itself. Attachments share a separate identity.
+        VAR storage := IIF(rdd IS Workarea, rdd:Info(DbInfo.DBI_CURSORSTORAGE, NULL), NULL)
+        RETURN storage != NULL .AND. !Object.ReferenceEquals(storage, rdd)
+
+    /// <summary>Open an independent read-only work area on an exclusive table in this session.</summary>
     STATIC METHOD UseCursorAgain(lNew AS LOGIC, source AS IRdd, aliasName AS STRING) AS LOGIC
         VAR session := RuntimeState.DataSession
         RuntimeState.LastRddError := NULL

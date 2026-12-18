@@ -339,19 +339,33 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:CheckIndexGeneration()
             RETURN SELF:LoadTags()
 
+        // Publish only after a successful record save, transaction write or journal restore.
+        INTERNAL METHOD PublishIndexGeneration() AS VOID
+            IF SELF:_oRdd:HasOtherAreas
+                SELF:_oRdd:_storageContext:IndexGeneration := SELF:Generation
+            ENDIF
+            RETURN
+
         INTERNAL METHOD CheckIndexGeneration() AS VOID
             VAR published := SELF:_oRdd:_storageContext:IndexGeneration
             IF SELF:Generation != published
                 SELF:_oRdd:_dbfError(ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration", SELF:FullPath)
             ENDIF
-            IF SELF:_seenGeneration != published
-                TRY
+            IF !SELF:IsAttachedReader
+                RETURN
+            ENDIF
+            TRY
+                IF SELF:_seenGeneration != published
                     SELF:RefreshFromCurrentStorage(TRUE)
                     SELF:_seenGeneration := published
-                CATCH ex AS Exception
-                    SELF:_oRdd:_dbfError(ex, ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration")
-                END TRY
-            ENDIF
+                ENDIF
+                // A cached empty scope can stop navigation before the first SLock.
+                IF DbTransactionManager.CurrentLevel > 0
+                    SELF:RefreshOverlay()
+                ENDIF
+            CATCH ex AS Exception
+                SELF:_oRdd:_dbfError(ex, ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration")
+            END TRY
             RETURN
 
 

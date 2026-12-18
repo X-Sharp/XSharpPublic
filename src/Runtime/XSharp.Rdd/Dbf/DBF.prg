@@ -917,6 +917,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Put the content of a record as raw data
     /// <inheritdoc />
     OVERRIDE METHOD PutRec(aRec AS BYTE[]) AS LOGIC
+        // Raw pointers can refer to blocks scheduled for retirement.
+        IF SELF:HasMemo .AND. SELF:RejectStorageChange("DBF.PutRec")
+            RETURN FALSE
+        ENDIF
         LOCAL isOK := FALSE AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
@@ -942,7 +946,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Pack() AS LOGIC
         LOCAL isOK AS LOGIC
-        IF ! SELF:IsOpen
+        IF !SELF:IsOpen .OR. SELF:RejectStorageChange("DBF.Pack")
             RETURN FALSE
         ENDIF
 
@@ -1001,7 +1005,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Zap() AS LOGIC
         LOCAL isOK AS LOGIC
-        IF ! SELF:IsOpen
+        IF !SELF:IsOpen .OR. SELF:RejectStorageChange("DBF.Zap")
             RETURN FALSE
         ENDIF
 
@@ -1034,6 +1038,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
     INTERNAL VIRTUAL METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        IF SELF:OpenInfo:CursorSource IS DBF VAR source
+            IF !source:CanAttachStorage() .OR. !Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(source:Area), source)
+                SELF:_dbfError(ERDD.OPEN_FILE, Gencode.EG_OPEN, "DBF.Open", "Source work area is no longer available")
+                RETURN FALSE
+            ENDIF
+            SELF:AttachStorage(source)
+            RETURN TRUE
+        ENDIF
         VAR mode := IIF(creating, (DWORD)FO_EXCLUSIVE, SELF:OpenInfo:FileMode)
 #ifdef INPUTBUFFER
         mode |= FO_UNBUFFERED
@@ -1092,18 +1104,22 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD Close() 			AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
-            // Validate
-            isOK := SELF:GoCold()
-            //
-            IF isOK
-                SELF:UnLock(0)
-                IF !SELF:_ReadOnly
-                    SELF:Flush()
+            TRY
+                isOK := SELF:GoCold()
+                IF isOK
+                    SELF:UnLock(0)
+                    IF !SELF:_ReadOnly
+                        SELF:Flush()
+                    ENDIF
+                    IF SELF:_HeaderLocked
+                        SELF:HeaderLock(DbLockMode.UnLock)
+                    ENDIF
                 ENDIF
-                IF SELF:_HeaderLocked
-                    SELF:HeaderLock( DbLockMode.UnLock )
-                ENDIF
-            ENDIF
+            CATCH ex AS Exception WHEN SELF:HasOtherAreas
+                RuntimeState.LastRddError := ex
+                SELF:_CloseStorage(TRUE)
+                RETURN FALSE
+            END TRY
             TRY
                 isOK := SUPER:Close() .AND. isOK
                 SELF:_CloseStorage(TRUE)
@@ -1297,6 +1313,24 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDIF
             IF SELF:_HasMemo .AND. !SELF:OpenMemFile(info)
                 RETURN FALSE
+            ENDIF
+            IF info:CursorSource IS DBF VAR source
+                // The header can predate an append staged by this session.
+                SELF:_RecCount := source:_RecCount
+                FOR LOCAL index := 1 AS INT TO SELF:FieldCount
+                    VAR field := source:GetField(index)
+                    IF !String.IsNullOrEmpty(field:Alias)
+                        SELF:FieldInfo(index, DbFieldInfo.DBS_ALIAS, field:Alias)
+                        // DBS_ALIAS normalizes the lookup name. Preserve the catalog spelling.
+                        SELF:GetField(index):Alias := field:Alias
+                    ENDIF
+                    IF field:HasProperties
+                        VAR properties := SELF:GetField(index):Properties
+                        FOREACH VAR item IN field:Properties
+                            properties:Add(item:Key, item:Value)
+                        NEXT
+                    ENDIF
+                NEXT
             ENDIF
             SELF:GoTop()
             SELF:_determineCodePage()
@@ -2183,6 +2217,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL oResult AS OBJECT
         oResult := NULL
         SWITCH nOrdinal
+        CASE DbInfo.DBI_CURSORSTORAGE
+            IF SELF:CanAttachStorage()
+                oResult := SELF:StorageIdentity
+            ENDIF
         CASE DbInfo.DBI_ISDBF
             oResult := TRUE
         CASE DbInfo.DBI_CANPUTREC
@@ -2636,7 +2674,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END GET
     END PROPERTY
 
-    //PROPERTY Exclusive	AS LOGIC GET
+    /// <inheritdoc />
+    OVERRIDE PROPERTY Exclusive AS LOGIC GET SELF:IsOpen .AND. !SELF:Shared
 
     /// <inheritdoc />
     OVERRIDE PROPERTY FieldCount AS LONG GET SELF:_Fields:Length

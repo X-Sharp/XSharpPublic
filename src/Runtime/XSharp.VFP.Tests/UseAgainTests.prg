@@ -2,6 +2,7 @@
 USING System.IO
 USING XSharp.RDD
 USING XSharp.RDD.Support
+USING XSharp.TestSupport
 USING Xunit
 USING Check := Xunit.Assert
 #include "FoxProSql.xh"
@@ -155,6 +156,152 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("DBF"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD ExclusiveFreeTableReaders(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR tablePath := Path.Combine(SetDefault(), "regular.dbf")
+                Check.True(DbCreate(tablePath, {{"ID", "N", 8, 0}}, driver, TRUE, "regular"))
+                DbAppend()
+                FieldPut(1, 11)
+                USE regular AGAIN IN 0 ALIAS firstreader NOUPDATE
+                Check.Equal(driver, RddName())
+                Check.True(IsExclusive())
+                Check.True(IsReadOnly())
+                Check.False(IsReadOnly("regular"))
+                Check.Equal(11, (INT)FieldGet(1))
+                DbSelectArea("regular")
+                FieldPut(1, 22)
+                DbCloseArea()
+                USE (tablePath) AGAIN IN 0 NOUPDATE
+                Check.Equal(driver, RddName())
+                Check.True(IsReadOnly())
+                Check.Equal(22, (INT)FieldGet(1))
+                DbCloseArea("firstreader")
+                DbCloseArea()
+                Check.True(File.Exists(tablePath))
+                Check.True(DbUseArea(TRUE, driver, tablePath, "regular", FALSE, TRUE))
+                USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                Check.True(IsReadOnly("regular"))
+                Check.True(IsReadOnly())
+                Check.Equal(22, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD OpenTransactionReader(temporary AS LOGIC) AS STRING
+            IF temporary
+                CREATE CURSOR original (id I, notes M)
+            ELSE
+                CREATE TABLE original FREE (id I, notes M)
+            ENDIF
+            INSERT INTO original VALUES (1, "saved")
+            INDEX ON id TAG byid
+            VAR tablePath := DBF()
+            USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE
+            Check.False(IsTransactable())
+            Check.True(MakeTransactable())
+            Check.True(IsTransactable())
+            Check.True(IsTransactable("original"))
+            DbSelectArea("original")
+            DbGoTop()
+            RETURN tablePath
+
+        PRIVATE STATIC METHOD CheckTableFiles(tablePath AS STRING, present AS LOGIC) AS VOID
+            Check.Equal(present, File.Exists(tablePath))
+            Check.Equal(present, File.Exists(Path.ChangeExtension(tablePath, ".fpt")))
+            Check.Equal(present, File.Exists(Path.ChangeExtension(tablePath, ".cdx")))
+            RETURN
+
+        [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
+        PUBLIC METHOD TransactionReaderSurvivesWriterClose(temporary AS LOGIC, commitChanges AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR tablePath := OpenTransactionReader(temporary)
+                BEGIN TRANSACTION
+                    FieldPut(1, 2)
+                    FieldPut(2, "staged")
+                    Check.True(DbCloseArea("original"))
+                    USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                    Check.True(IsExclusive())
+                    Check.True(IsReadOnly())
+                    Check.True(IsTransactable())
+                    SET ORDER TO TAG byid
+                    Check.True(DbSeek(2))
+                    Check.Equal("staged", (STRING)FieldGet(2))
+                    Check.True(DbCloseArea("firstreader"))
+
+                    Check.True(DbUseArea(TRUE, "DBFVFP", tablePath, "reopened", FALSE, FALSE))
+                    Check.False(IsReadOnly())
+                    Check.True(IsTransactable())
+                    FieldPut(2, "reopened")
+                    Check.True(DbCloseArea("reopened"))
+                    DbSelectArea("secondreader")
+                    Check.Equal("reopened", (STRING)FieldGet(2))
+                IF commitChanges
+                    END TRANSACTION
+                ELSE
+                    ROLLBACK
+                ENDIF
+                Check.True(IsReadOnly())
+                Check.True(IsTransactable())
+                Check.True(DbSeek(IIF(commitChanges, 2, 1)))
+                Check.Equal(IIF(commitChanges, "reopened", "saved"), (STRING)FieldGet(2))
+                CheckTableFiles(tablePath, TRUE)
+                Check.True(DbCloseArea())
+                CheckTableFiles(tablePath, !temporary)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("stage.record"), InlineData("record"), InlineData("cdx.flush")];
+        PUBLIC METHOD TransactionReaderAfterWriteFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR failClose := operation == "stage.record"
+                OpenTransactionReader(failClose)
+                BEGIN TRANSACTION
+                    FieldPut(1, 2)
+                    FieldPut(2, "staged")
+                    Check.True(DbCommit())
+                    USING VAR fault := TransactionFault{operation}
+                    IF failClose
+                        FieldPut(1, 3)
+                        Check.False(DbCloseArea("original"))
+                        Check.True(Used("original"))
+                    ELSE
+                        Check.True(DbCloseArea("original"))
+                    ENDIF
+                    DbSelectArea("firstreader")
+                    SET ORDER TO TAG byid
+                    Check.False(DbSeek(3))
+                    Check.True(DbSeek(2))
+                    Check.Equal("staged", (STRING)FieldGet(2))
+                IF failClose
+                    ROLLBACK
+                ELSE
+                    Check.ThrowsAny<IOException>({ => DbTransactionManager.EndTransaction() })
+                ENDIF
+                Check.Equal(0, TxnLevel())
+                Check.Equal("saved", (STRING)FieldGet(2))
+                Check.False(DbSeek(2))
+                Check.True(DbSeek(1))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("original"), InlineData("firstreader"), InlineData("")];
+        PUBLIC METHOD TemporaryTransactionLastClose(firstAlias AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR tablePath := OpenTransactionReader(TRUE)
+                BEGIN TRANSACTION
+                    FieldPut(2, "discarded")
+                    IF firstAlias == ""
+                        Check.True(RuntimeState.Workareas:CloseAll())
+                    ELSE
+                        Check.True(DbCloseArea(firstAlias))
+                        CheckTableFiles(tablePath, TRUE)
+                        Check.True(DbCloseArea(IIF(firstAlias == "original", "firstreader", "original")))
+                    ENDIF
+                    CheckTableFiles(tablePath, FALSE)
+                END TRANSACTION
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SharedTableMarkedTemporary() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -202,11 +349,16 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
-        [Fact];
-        PUBLIC METHOD InvalidReaderLeavesOriginalOpen() AS VOID
+        [Theory, InlineData(""), InlineData("DBFVFP"), InlineData("DBFNTX")];
+        PUBLIC METHOD InvalidReaderLeavesOriginalOpen(driver AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
-                CREATE CURSOR original (id I)
-                INSERT INTO original VALUES (11)
+                IF driver == ""
+                    CREATE CURSOR original (id I)
+                ELSE
+                    Check.True(DbCreate("original.dbf", {{"ID", "N", 8, 0}}, driver, TRUE, "original"))
+                ENDIF
+                DbAppend()
+                FieldPut(1, 11)
                 VAR path := DBF()
                 VAR source := RuntimeState.Workareas:CurrentWorkarea
                 Check.ThrowsAny<Error>({ =>
@@ -218,6 +370,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.ThrowsAny<Error>({ =>
                     USE (path) AGAIN ALIAS reader NOUPDATE
                 })
+                IF driver == "DBFNTX"
+                    Check.ThrowsAny<Error>({ =>
+                        USE (path) AGAIN IN 0 ALIAS reader NOUPDATE
+                    })
+                ENDIF
                 Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
                 Check.Equal(11, (INT)FieldGet(1))
                 Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)

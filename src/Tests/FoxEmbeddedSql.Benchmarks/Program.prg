@@ -61,6 +61,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 0, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(16384, warmup, runs, 0, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesMemo", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExclusiveTableAliases", { warmup, runs => ExclusiveTableAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesInMemory", { warmup, runs => TemporaryCursorAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(4095, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})

@@ -445,6 +445,8 @@ END CLASS
             NEXT
             RETURN FALSE
 
+        INTERNAL PROPERTY HasParkedOwner AS LOGIC GET SELF:_detachedOwners:Count != 0
+
         INTERNAL METHOD ParkDetachedOwner(rdd AS DBFCDX) AS VOID
             IF rdd != NULL .AND. !SELF:_detachedOwners:Contains(rdd)
                 SELF:_detachedOwners:Add(rdd)
@@ -605,6 +607,9 @@ END CLASS
         PRIVATE METHOD PrepareIndex(context AS DbCommitContext, overlay AS CdxTransactionOverlay, bag AS CdxOrderBag) AS VOID
             SELF:_isCommitting := TRUE
             TRY
+                IF SELF:_preparedRdd:HasOtherAreas
+                    bag:CheckIndexGeneration()
+                ENDIF
                 bag:AcquireForCommit(context, SELF:_canonicalPath)
                 overlay:PreparedBag := bag
                 bag:PrepareTransactionView(overlay)
@@ -671,7 +676,8 @@ END CLASS
                     SELF:_journal:Restore()
                     SELF:_preparedRdd:ReloadAfterFailedPublication()
                     FOREACH VAR overlay IN SELF:_cdxOverlays:Values
-                        overlay:PreparedBag:RefreshFromCurrentStorage()
+                        overlay:PreparedBag:RefreshFromCurrentStorage(SELF:_preparedRdd:HasOtherAreas)
+                        overlay:PreparedBag:PublishIndexGeneration()
                     NEXT
                 FINALLY
                     SELF:_isCommitting := FALSE
@@ -759,7 +765,7 @@ END CLASS
             IF SELF:_session != NULL
                 FOREACH VAR areaNo IN SELF:_session:OpenAliases:Values
                     VAR item := SELF:_session:GetRDD(areaNo)
-                    IF item IS DBFCDX VAR owner .AND. item IS IDbTransactableRdd .AND. ;
+                    IF item IS DBFCDX VAR owner .AND. item IS IDbTransactableRdd .AND. !owner:IsAttachedReader .AND. ;
                        String.Equals(owner:FullPath, SELF:_canonicalPath, StringComparison.OrdinalIgnoreCase)
                         IF !owner:ReadOnly
                             RETURN owner

@@ -86,8 +86,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN created
 
     INTERNAL STATIC METHOD CursorStorage(rdd AS IRdd) AS OBJECT
-        RETURN IIF(rdd IS Workarea .AND. String.Equals(rdd:Driver, VfpDriver, StringComparison.OrdinalIgnoreCase), ;
-            rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
+        RETURN IIF(rdd IS Workarea, rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
 
     INTERNAL STATIC METHOD TryOpenCursorReader(source AS Workarea, aliasName AS STRING) AS LOGIC
         // A snapshot preserves the reduced row set of a scoped or partial order.

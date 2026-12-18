@@ -276,7 +276,7 @@ member DBI_QUERY				:= 170
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_REFRESH/*" />
 member DBI_REFRESH		        := 171
 
-/// <summary>Identity of storage eligible for a read-only temporary cursor attachment.</summary>
+/// <summary>Identity of storage eligible for a read-only work area attachment.</summary>
 MEMBER DBI_CURSORSTORAGE       := 172
 
 // 173 - 200 missing

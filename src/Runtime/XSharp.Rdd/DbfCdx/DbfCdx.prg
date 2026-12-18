@@ -9,6 +9,7 @@ USING XSharp.RDD.CDX
 USING XSharp.RDD.Enums
 USING System.Collections.Generic
 USING System.IO
+USING System.Linq
 USING System.Diagnostics
 
 DEFINE MISSING_PAGE  := 0xFFFFFFFF AS DWORD
@@ -53,11 +54,11 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL VIRTUAL METHOD IsPublishedOrderRecord(record AS DWORD, parentKey AS LOGIC) AS LOGIC
             RETURN SELF:IsLiveRecord(record)
 
-        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET SELF:_storageContext == NULL .OR. ;
-            SELF:_storageContext:Writer == SELF .OR. SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
+        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET !SELF:IsAttachedReader .OR. ;
+            SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
 
         PRIVATE METHOD CheckIndexState() AS VOID
-            IF SELF:_storageContext != NULL .AND. SELF:_storageContext:Writer != SELF
+            IF SELF:IsAttachedReader
                 SELF:_indexList:First?:CheckIndexGeneration()
             ENDIF
             RETURN
@@ -122,6 +123,12 @@ BEGIN NAMESPACE XSharp.RDD
 	            LOCAL oResult AS OBJECT
                 oResult := NULL
                 BEGIN SWITCH nOrdinal
+                CASE DbInfo.DBI_ROLLBACK WHEN SELF:_storageContext != NULL .AND. SELF:_NewRecord .AND. SELF:_Hot .AND. SELF:_indexList:First != NULL
+                    // A cancelled append has no saved key. Remove its provisional row too.
+                    SELF:Refresh()
+                CASE DbInfo.DBI_ROLLBACK WHEN SELF:_pendingMemoChanges != NULL
+                    oResult := SUPER:Info(nOrdinal, oNewValue)
+                    SELF:ReleasePendingMemoBlocks(FALSE)
                 CASE DbInfo.DBI_DIRTYREAD
                     oResult := SELF:_dirtyRead
                     IF oNewValue IS LOGIC VAR lValue
@@ -636,10 +643,34 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN isOk
 
 
+        INTERNAL METHOD IsStructuralIndex(fileName AS STRING) AS LOGIC
+            RETURN String.Equals(Path.ChangeExtension(SELF:FullPath, ".cdx"), Path.GetFullPath(fileName), StringComparison.OrdinalIgnoreCase)
+
+        INTERNAL METHOD CanAttachIndex() AS LOGIC
+            IF SELF:_indexList:DetachedStructural
+                RETURN FALSE
+            ENDIF
+            VAR bag := SELF:_indexList:First
+            IF bag == NULL
+                RETURN !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+            ENDIF
+            RETURN SELF:_indexList:BagCount == 1 .AND. bag:Structural .AND. SELF:IsStructuralIndex(bag:FullPath) .AND. ;
+                bag:Tags:All({tag => tag:IsOpen .AND. !tag:Custom})
+
         OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
             LOCAL lOk AS LOGIC
             lOk := SUPER:Open(info)
             IF lOk
+                IF info:CursorSource IS DBFCDX VAR source
+                    IF source:_indexList:First != NULL
+                        VAR bag := CdxOrderBag{SELF}
+                        IF !bag:AttachIndexStorage(source:_indexList:First)
+                            RETURN FALSE
+                        ENDIF
+                        SELF:_indexList:_AddBag(bag)
+                    ENDIF
+                    RETURN SELF:GoTop()
+                ENDIF
                 // Open structural index
                 IF RuntimeState.AutoOpen
                     SELF:OpenProductionIndex(info)
@@ -809,7 +840,10 @@ BEGIN NAMESPACE XSharp.RDD
                     RETURN FALSE
                 ENDIF
                 IF publish
-                    SELF:_storageContext:IndexGeneration := bag:Generation
+                    bag:PublishIndexGeneration()
+                ENDIF
+                IF SELF:_pendingMemoChanges != NULL
+                    SELF:ReleasePendingMemoBlocks(TRUE)
                 ENDIF
                 RETURN TRUE
             END LOCK

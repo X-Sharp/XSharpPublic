@@ -97,7 +97,7 @@ CLASS DbOpenInfo
     PUBLIC PROPERTY CreateCodePage AS INT AUTO := -1
     /// <summary>Requests a temporary table at creation. DBI_ISTEMPORARY controls its subsequent lifetime.</summary>
     PUBLIC PROPERTY CreateTemporary AS LOGIC AUTO
-    /// <summary>The source of a temporary cursor attachment, available only during Open.</summary>
+    /// <summary>The source of a read-only work area attachment, available only during Open.</summary>
     PUBLIC PROPERTY CursorSource AS IRdd AUTO GET INTERNAL SET
     PUBLIC PROPERTY RestoreCursorSchema AS System.Action<IRdd> AUTO
     PUBLIC PROPERTY CursorCandidateTags AS System.Collections.Generic.HashSet<STRING> AUTO

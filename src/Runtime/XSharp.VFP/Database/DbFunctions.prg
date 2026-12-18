@@ -533,14 +533,12 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
 FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection) AS LOGIC CLIPPER
 
-    LOCAL cDriver := "DBFVFP" AS STRING
     LOCAL source := NULL AS Workarea
     VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
     IF !IsNil(uArea)
         DbSelectArea(uArea)
     ENDIF
     IF !IsNil(lAgain) .and. lAgain
-        // select other area where cDataFile is open and copy lShared, lReadonly
         var ext := System.IO.Path.GetExtension(cDataFile)
         if String.IsNullOrEmpty(ext)
             cDataFile := System.IO.Path.ChangeExtension(cDataFile, ".dbf")
@@ -549,7 +547,7 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
             cDataFile := FPathName()
         endif
         IF DbTableFileSwap.FindOpenTable(cDataFile) IS Workarea VAR wa
-            IF wa:Exclusive .AND. wa:Driver == cDriver .AND. wa:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR temporary .AND. temporary
+            IF wa:Exclusive
                 source := wa
             ELSE
                 lShared := wa:Shared
@@ -568,16 +566,16 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
 
     ENDIF
     IF source != NULL
-        // A temporary cursor's logical path need not name a file owned by the cursor.
+        // Only the original RDD can attach another area to an exclusive table.
         LOCAL opened := FALSE AS LOGIC
         TRY
             IF !IsNil(lReadOnly) .AND. lReadOnly
                 opened := CoreDb.UseCursorAgain(FALSE, source, cAlias)
             ELSE
-                RuntimeState.LastRddError := Error{"Opening a temporary cursor AGAIN requires NOUPDATE."}
+                RuntimeState.LastRddError := Error{"Opening an exclusive table AGAIN requires NOUPDATE."}
             ENDIF
             IF !opened
-                RuntimeState.LastRddError ??= Error{"Could not open temporary cursor AGAIN: " + source:Alias}
+                RuntimeState.LastRddError ??= Error{"Could not open exclusive table AGAIN: " + source:Alias}
                 RETURN _DbThrowErrorOnFailure(__FUNCTION__, FALSE)
             ENDIF
             RETURN TRUE
@@ -587,7 +585,7 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
             ENDIF
         END TRY
     ENDIF
-    RETURN DbUseArea(FALSE, cDriver, cDataFile, cAlias, lShared, lReadOnly)
+    RETURN DbUseArea(FALSE, "DBFVFP", cDataFile, cAlias, lShared, lReadOnly)
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER

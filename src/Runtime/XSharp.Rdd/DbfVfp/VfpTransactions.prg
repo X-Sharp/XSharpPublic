@@ -129,7 +129,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
 
     INTERNAL OVERRIDE METHOD GetActiveTxnTable(createIfMissing AS LOGIC) AS DbfTransactionTable
         VAR session := DbTransactionManager.CurrentSession
-        IF session == NULL .OR. session:Level == 0 .OR. !SELF:IsTransactable
+        IF session == NULL .OR. session:Level == 0 .OR. !SELF:IsTransactable .OR. (createIfMissing .AND. SELF:IsAttachedReader)
             RETURN NULL
         ENDIF
         IF session:TryGetParticipant(SELF:FullPath, OUT VAR existing) .AND. existing IS DbfTransactionTable VAR table
@@ -248,6 +248,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             SELF:_initialFileLock := SELF:_fLocked
             SELF:_initialRecordLocks := IIF(SELF:_Locks:Count == 0, NULL, HashSet<DWORD>{SELF:_Locks})
         ENDIF
+        // A pending replacement must stay under its original memo ownership until saved or cancelled.
+        IF SELF:_storageContext != NULL .AND. SELF:_storageContext:HoldWriter .AND. !SELF:IsTransactable
+            SELF:RejectStorageChange("MAKETRANSACTABLE")
+            RETURN FALSE
+        ENDIF
         // Cold aliases have no work and must not contend with a related publisher.
         IF !SELF:_Hot
             RETURN TRUE
@@ -256,6 +261,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SELF:GoCold()
 
     PUBLIC METHOD DiscardPendingTransactionRecord() AS VOID
+        IF SELF:_storageContext != NULL .AND. SELF:_storageContext:HoldWriter .AND. !SELF:IsAttachedReader
+            SELF:ReleasePendingMemoBlocks(FALSE)
+        ENDIF
         SELF:_Hot := FALSE
         SELF:_NewRecord := FALSE
         SELF:_BufferValid := FALSE
@@ -283,7 +291,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         SELF:_InvalidateInputBuffer()
         SELF:_BufferValid := FALSE
         SELF:_RecCount := SELF:_calculateRecCount()
-        IF SELF:_RecNo > SELF:_RecCount
+        IF SELF:_storageContext != NULL
+            SELF:ClearRecordList()
+        ENDIF
+        IF SELF:_RecNo > SELF:_RecCount .OR. (SELF:IsAttachedReader .AND. SELF:_EoF)
             SELF:_RecNo := SELF:_RecCount + 1
             SELF:_SetEOF(TRUE)
             SELF:_SetBOF(SELF:_RecCount == 0)
@@ -398,14 +409,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         LOCAL cFileName := SELF:_FileName AS STRING
         LOCAL cMemoName := "" AS STRING
 
-        IF SELF:DeleteOnClose .AND. (SELF:HasOtherAreas .OR. SELF:HasOtherOpenAreaForSamePath())
-            lOk := SUPER:Close()
-            IF lOk
-                SELF:DeleteOnClose := SELF IS DBFVFPSQL
-            ENDIF
-            RETURN lOk
-        ENDIF
         IF SELF:DeleteOnClose
+            VAR txn := SELF:GetActiveTxnTable(FALSE)
+            // A parked writer retains the streams but no longer counts as a visible alias.
+            IF IIF(SELF:_storageContext == NULL, SELF:HasOtherOpenAreaForSamePath(), ;
+                    SELF:_storageContext:Areas:Count > IIF(txn != NULL .AND. txn:HasParkedOwner, 2, 1))
+                IF txn != NULL .AND. SELF:HasOtherAreas .AND. !SELF:IsAttachedReader
+                    txn:ParkDetachedOwner(SELF)
+                    RETURN TRUE
+                ENDIF
+                lOk := SUPER:Close()
+                IF lOk
+                    SELF:DeleteOnClose := SELF IS DBFVFPSQL
+                ENDIF
+                RETURN lOk
+            ENDIF
             VAR session := DbTransactionManager.CurrentSession
             IF session != NULL
                 IF session:TryGetParticipant(cFileName, OUT VAR part)
@@ -414,7 +432,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 ENDIF
                 session:UnmarkPathTransactable(cFileName)
             ENDIF
-        ELSE
+        ELSEIF SELF:IsOpen .AND. !SELF:IsAttachedReader
             IF SELF:IsParticipatingInTransaction .AND. !SELF:GoCold()
                 RETURN FALSE
             ENDIF
@@ -551,10 +569,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:Recall()
 
     OVERRIDE METHOD PutRec(buffer AS BYTE[]) AS LOGIC
-        // Raw pointers can refer to blocks scheduled for retirement.
-        IF SELF:HasMemo .AND. SELF:RejectStorageChange("DBFVFP.PutRec")
-            RETURN FALSE
-        ENDIF
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -682,6 +696,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                     SELF:_NewRecord := FALSE
                     SELF:_RecCount := SELF:_calculateRecCount()
                     SELF:_RestoreRecordBufferAfterReplay(saved)
+                ELSEIF SELF:HasOtherAreas
+                    SELF:PublishRecordChange()
                 ENDIF
             ENDIF
         END TRY
@@ -707,52 +723,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD PutStagedMemo(column AS DbfColumn, value AS OBJECT, fromFile := FALSE AS LOGIC) AS LOGIC
-        IF !SELF:_CheckReadOnlyWrite()
-            RETURN FALSE
-        ENDIF
-        SELF:ForceRel()
-        IF !SELF:_readRecord()
-            RETURN FALSE
-        ENDIF
-        IF !SELF:_Hot .AND. !SELF:GoHot()
-            RETURN FALSE
-        ENDIF
-        VAR txn := SELF:GetActiveTxnTable(TRUE)
-        VAR level := DbTransactionManager.CurrentLevel
-        VAR oldValue := column:GetValue(SELF:_RecordBuffer)
-        LOCAL newBlock := 0 AS INT
-        LOCAL replacement := NULL AS OBJECT
-        IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
-            IF fromFile .OR. !(value IS STRING VAR text .AND. text:Length == 0)
-                newBlock := SELF:WriteMemoBlock(column, value, fromFile)
-                IF newBlock <= 0
-                    RETURN FALSE
-                ENDIF
-            ENDIF
-            replacement := newBlock
-        ELSEIF !column:IsNullable .AND. SELF:_storageContext != NULL
-            // A ten-byte pointer must be cleared explicitly on a non-nullable memo.
-            replacement := 0
-        ENDIF
-        IF !column:PutValue(replacement, SELF:_RecordBuffer)
-            IF newBlock > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
-                memo:DeleteBlock(newBlock)
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        IF txn != NULL
-            txn:TrackAllocatedMemo(newBlock, level)
-            IF oldValue IS LONG VAR oldBlock
-                txn:TrackReplacedMemo(oldBlock, level)
-            ENDIF
-        ELSEIF SELF:_storageContext != NULL
-            SELF:_storageContext:HoldWriter := TRUE
-            SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
-            SELF:_pendingMemoChanges:Add(ValueTuple.Create(IIF(oldValue IS INT VAR previous, previous, 0), newBlock))
-        ENDIF
-        RETURN TRUE
-
     OVERRIDE METHOD PutValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
@@ -761,28 +731,22 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF
-        IF SELF:StageMemoWrites .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-            VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
-            IF column != NULL .AND. column:IsMemo
-                IF SELF:_storageContext != NULL
-                    IF SELF:_validatingRule .OR. SELF:_appendValues != NULL
-                        SELF:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBFVFP.PutValueFile")
-                        RETURN FALSE
-                    ENDIF
-                    IF SELF:_ruleBuffer != NULL
-                        RETURN SELF:PutRuleValue(nFldPos, fileName, TRUE)
-                    ENDIF
-                    IF SELF:HasWriteRules
-                        RETURN SELF:EditRecord({ => SELF:PutRuleValue(nFldPos, fileName, TRUE) })
-                    ENDIF
-                ENDIF
-                RETURN SELF:PutStagedMemo(column, fileName, TRUE)
+        IF SELF:_storageContext != NULL .AND. !SELF:EoF .AND. SELF:_isMemoField(nFldPos)
+            IF SELF:_validatingRule .OR. SELF:_appendValues != NULL
+                SELF:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBFVFP.PutValueFile")
+                RETURN FALSE
+            ENDIF
+            IF SELF:_ruleBuffer != NULL
+                RETURN SELF:PutRuleValue(nFldPos, fileName, TRUE)
+            ENDIF
+            IF SELF:HasWriteRules
+                RETURN SELF:EditRecord({ => SELF:PutRuleValue(nFldPos, fileName, TRUE) })
             ENDIF
         ENDIF
         RETURN SUPER:PutValueFile(nFldPos, fileName)
 
     OVERRIDE METHOD OrderListRebuild() AS LOGIC
-        IF !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly
+        IF SELF:_storageContext != NULL .OR. !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly
             RETURN SUPER:OrderListRebuild()
         ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
@@ -869,7 +833,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN NULL
         ENDIF
         USING VAR lease := operation
-        IF !SELF:IsParticipatingInTransaction .OR. ;
+        IF SELF:_storageContext != NULL .OR. !SELF:IsParticipatingInTransaction .OR. ;
             (ordinal != (DWORD)DbOrder_Info.DBOI_KEYADD .AND. ordinal != (DWORD)DbOrder_Info.DBOI_KEYDELETE)
             RETURN SUPER:OrderInfo(ordinal, info)
         ENDIF

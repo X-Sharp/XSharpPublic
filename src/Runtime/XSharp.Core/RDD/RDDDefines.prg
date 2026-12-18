@@ -234,7 +234,7 @@ DEFINE DBI_DIRTYREAD           := DbInfo.DBI_DIRTYREAD
 DEFINE DBI_POSITIONED          := DbInfo.DBI_POSITIONED
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_ISTEMPORARY/*" />
 DEFINE DBI_ISTEMPORARY         := DbInfo.DBI_ISTEMPORARY
-/// <summary>Identity of storage eligible for a read-only temporary cursor attachment.</summary>
+/// <summary>Identity of storage eligible for a read-only work area attachment.</summary>
 DEFINE DBI_CURSORSTORAGE       := DbInfo.DBI_CURSORSTORAGE
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_LOCKTEST/*" />
 DEFINE DBI_LOCKTEST            := DbInfo.DBI_LOCKTEST

@@ -221,6 +221,10 @@ CLASS DbTableFileSwap
 
     PUBLIC STATIC METHOD CaptureArea(rdd AS IRdd, fault AS Action<STRING,STRING>, restoreCursor := NULL AS Action<IRdd>, ;
         restoreNames := NULL AS Action<IRdd>, candidateTags := NULL AS HashSet<STRING>) AS Action
+        // The recovery action cannot reopen attached aliases as independent exclusive files.
+        IF CoreDb.HasAttachedStorage(rdd)
+            THROW DbTransactionManager.CreateError(1708u, "File is open in another work area.")
+        ENDIF
         VAR area := rdd:Area
         VAR aliasName := rdd:Alias
         VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)

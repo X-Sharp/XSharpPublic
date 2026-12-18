@@ -154,6 +154,16 @@ FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS 
     ENDIF
     RETURN
 
+FUNCTION ExclusiveTableAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
+    CreateTemporaryInput(rows)
+    SELECT * FROM temp_input INTO TABLE alias_input
+    USE alias_input ALIAS alias_src EXCLUSIVE
+    IF !RuntimeState.Workareas:CurrentWorkarea:Exclusive
+        THROW Exception{"Expected an exclusive table"}
+    ENDIF
+    MeasureTableAliases(rows, warmups, iterations, "", FALSE)
+    RETURN
+
 FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, ;
         memoSize := 0 AS INT, indexed := FALSE AS LOGIC) AS VOID
     VAR memoText := STRING{c'x', memoSize}
@@ -166,8 +176,12 @@ FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations
     ELSE
         SELECT * FROM temp_input INTO CURSOR alias_src
     ENDIF
-    IF memoSize > 0
-        Console.WriteLine(i"  {memoSize} bytes per memo")
+    MeasureTableAliases(rows, warmups, iterations, memoText, indexed)
+    RETURN
+
+STATIC FUNCTION MeasureTableAliases(rows AS INT, warmups AS INT, iterations AS INT, memoText AS STRING, indexed AS LOGIC) AS VOID
+    IF memoText:Length > 0
+        Console.WriteLine(i"  {memoText:Length} bytes per memo")
     ENDIF
     VAR fileBacked := System.IO.File.Exists(DBF())
     Console.WriteLine(i"  {rows} rows, source DBF on disk = {fileBacked}")
@@ -177,7 +191,7 @@ FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations
     LOCAL verify := { => VerifyResultCount(rows) } AS Action
     MeasureCursorAliases("Single source", scan + " WHERE a.Id > 0", verify, warmups, iterations)
     MeasureCursorAliases("Self-join", join, verify, warmups, iterations)
-    IF memoSize > 0
+    IF memoText:Length > 0
         MeasureCursorAliases("Self-join with memo projection", "SELECT b.Notes FROM alias_src a" + pairs, { =>
             IF RecCount() != rows .OR. (STRING)FieldGet(1) != memoText
                 THROW Exception{"Unexpected memo projection"}

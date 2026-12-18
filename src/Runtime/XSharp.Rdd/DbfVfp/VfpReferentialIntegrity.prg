@@ -238,9 +238,14 @@ PARTIAL CLASS DBFVFP
             ENDIF
             RETURN ((DbfColumn)SELF:_GetColumn(tag:RiField)):GetValue(buffer)
         ENDIF
+        VAR session := RuntimeState.DataSession
+        // At commit a parked owner's old area can already belong to another table.
+        IF SELF:HasOtherAreas .AND. !Object.ReferenceEquals(session:GetRDD(SELF:Area), SELF)
+            VAR reader := (DBFVFP)SELF:_storageContext:Areas:Find({area => area != SELF})
+            RETURN reader:ReadRiValue(reader:RequireRiTag(tag:OrderName), buffer)
+        ENDIF
         VAR saved := SELF:_ruleBuffer
         VAR validating := SELF:_validatingRule
-        VAR session := RuntimeState.DataSession
         VAR previous := session:CurrentWorkareaNO
         TRY
             SELF:_ruleBuffer := buffer
@@ -508,6 +513,15 @@ END CLASS
             FOREACH VAR number IN session:OpenAliases:Values
                 IF session:GetRDD(number) IS DBFVFP VAR fox .AND. ;
                     String.Equals(fox:FullPath, path, StringComparison.OrdinalIgnoreCase)
+                    // A read probe may be followed by a cascade on the same cached target.
+                    IF fox:IsAttachedReader .AND. fox:_storageContext:Writer IS DBFVFP VAR owner
+                        IF Object.ReferenceEquals(session:GetRDD(owner:Area), owner) .OR. waitForPublication
+                            RETURN owner
+                        ENDIF
+                        // Rebind a parked writer while a cascade evaluates its rules and index expressions.
+                        writable := TRUE
+                        EXIT
+                    ENDIF
                     IF !writable .OR. !fox:ReadOnly
                         RETURN fox
                     ENDIF

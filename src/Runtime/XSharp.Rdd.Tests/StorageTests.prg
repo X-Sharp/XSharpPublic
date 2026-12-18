@@ -37,12 +37,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             END SWITCH
             THROW ArgumentException{driver}
 
-        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        [Theory, InlineData("DBF"), InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
         PUBLIC METHOD DbfStreamLifetime(driver AS STRING) AS VOID
             WithRddDirectory({dir =>
                 VAR fileName := Path.Combine(dir, "records.dbf")
                 FOREACH VAR mode IN <STRING>{"create", "update", "read"}
                     VAR table := NewTable(driver)
+                    Assert.False(table:Exclusive)
                     VAR info := DbOpenInfo{fileName, "records", 1, mode == "update", mode == "read"}
                     LOCAL handle AS IntPtr
                     LOCAL backing AS FileStream
@@ -55,11 +56,12 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                         ELSE
                             Assert.True(table:Open(info))
                         ENDIF
-                        IF driver == "DBFVFP"
-                            Assert.Same(info, table:OpenInfo)
-                            Assert.Equal(mode == "update", table:Shared)
-                            Assert.Equal(mode != "update", table:Exclusive)
-                            Assert.Equal(mode == "read", table:ReadOnly)
+                        Assert.Same(info, table:OpenInfo)
+                        Assert.Equal(mode == "update", table:Shared)
+                        Assert.Equal(mode != "update", table:Exclusive)
+                        Assert.Equal(mode == "read", table:ReadOnly)
+                        IF table:Shared .OR. driver == "DBFNTX" .OR. driver == "DBFDBT"
+                            Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
                         ENDIF
                         Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
                         handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
@@ -131,6 +133,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(CoreDb.Create(temp, fields, TYPEOF(DBFVFPSQL), TRUE, "temp", "", TRUE, FALSE))
                     table := (DBFVFPSQL)session:CurrentWorkarea
                     Assert.True(File.Exists(temp))
+                    Assert.False(CoreDb.UseCursorAgain(TRUE, table, "derivedview"))
                     Assert.True(CoreDb.CloseArea())
                     Assert.False(File.Exists(temp))
                     Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
@@ -460,15 +463,16 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True((LOGIC)area:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
                     AssertCursorInUse()
                     Assert.True((LOGIC)area:Info(DbInfo.DBI_ISTEMPORARY, NULL))
-                    Assert.False(DbTransactionManager.MakeRddTransactable(area))
-                    AssertCursorInUse()
                 NEXT
+                Assert.True(DbTransactionManager.MakeRddTransactable(reader))
+                Assert.True(table:IsTransactable)
+                Assert.True(reader:IsTransactable)
                 Assert.False(File.Exists(name))
                 Assert.True(areas:CloseArea(reader))
                 Assert.True(table:Zap())
-                Assert.True(DbTransactionManager.MakeRddTransactable(table))
-                Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
-                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "transactionview"))
+                Assert.Same(table, table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "transactionview"))
+                Assert.True(CoreDb.CloseArea())
                 Assert.False(CoreDb.UseCursorAgain(TRUE, reader, "closedview"))
                 Assert.Same(table, areas:GetRDD(table:Area))
                 Assert.Single(areas:OpenAliases)
@@ -523,13 +527,23 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             }, <RddFieldInfo>{RddFieldInfo{"Notes", "M", width, 0}})
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD CursorReaderMemoOpenFailure(indexed AS LOGIC) AS VOID
+        [Theory, InlineData("temporary", FALSE), InlineData("temporary", TRUE), InlineData("transaction", FALSE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE), InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
+        PUBLIC METHOD CursorReaderMemoOpenFailure(driver AS STRING, indexed AS LOGIC) AS VOID
+            VAR staged := driver == "transaction"
             WithCdxTable({table, name, indexName =>
                 IF indexed
                     Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                 ENDIF
                 Assert.True(table:Flush())
+                IF staged
+                    Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                ENDIF
+                USING VAR scope := IIF(staged, DbTransactionManager.BeginScope(), NULL)
+                IF staged
+                    Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(table:GoCold())
+                ENDIF
                 // Fail the FPT or CDX header read after attaching the DBF.
                 VAR stream := (FileStream)IIF(indexed, table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}), ;
                     table:Info(DbInfo.DBI_MEMOSTREAM, NULL))
@@ -549,8 +563,14 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
                     AssertCdxSeek(reader, 7, 1)
                 ENDIF
+                IF staged
+                    // A failed reader must not count as a parked writer.
+                    Assert.True(RuntimeState.Workareas:CloseArea(table))
+                    Assert.Equal("Paris", (STRING)reader:GetValue(2))
+                    scope:Rollback()
+                ENDIF
                 Assert.Equal("Rome", (STRING)reader:GetValue(2))
-            }, "temporary", TRUE)
+            }, IIF(staged, "temporary", driver), TRUE)
             RETURN
 
         [Theory, InlineData("G:B"), InlineData("P"), InlineData("M:B")];
@@ -614,6 +634,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(reader:EoF)
                 Assert.Equal(1u, reader:RecCount)
                 Assert.True(table:PutValue(2, "edit"))
+                Assert.False(DbTransactionManager.MakeRddTransactable(reader))
+                AssertCursorInUse()
                 Assert.True(RuntimeState.Workareas:CloseArea(reader))
                 Assert.True(table:IsHot)
                 Assert.False(DbTransactionManager.MakeRddTransactable(table))
@@ -724,7 +746,140 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData("persistent"), InlineData("blob"), InlineData("mixed"), InlineData("custom")];
+        [Theory, InlineData("DBF", FALSE), InlineData("DBF", TRUE), InlineData("DBFCDX", FALSE), InlineData("DBFVFP", FALSE)];
+        PUBLIC METHOD ExclusiveTableReaders(driver AS STRING, failClose AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"exclusive table"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                TRY
+                    VAR name := Path.Combine(dir, "cities.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    Assert.True(CoreDb.Create(name, fields, driver, TRUE, "cities", "", TRUE, FALSE))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    FOREACH VAR city IN <STRING>{"Rome", "Paris"}
+                        Assert.True(table:Append(TRUE))
+                        Assert.True(table:PutValue(1, city))
+                    NEXT
+                    VAR other := DataSession{"other session"}
+                    RuntimeState.SetDataSession(other)
+                    TRY
+                        Assert.False(CoreDb.UseCursorAgain(TRUE, table, "otherreader"))
+                        Assert.Empty(other:OpenAliases)
+                    FINALLY
+                        DataSession.Close(other)
+                        RuntimeState.SetDataSession(session)
+                    END TRY
+                    Assert.True(CoreDb.UseCursorAgain(TRUE, table, "firstview"))
+                    VAR reader := (DBF)session:CurrentWorkarea
+                    Assert.Equal(table:GetType(), reader:GetType())
+                    Assert.Same(table:Info(DbInfo.DBI_FILESTREAM, NULL), reader:Info(DbInfo.DBI_FILESTREAM, NULL))
+                    Assert.False((LOGIC)reader:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.True(reader:Exclusive)
+                    reader:SetReadOnly(FALSE)
+                    Assert.True(reader:ReadOnly)
+                    Assert.Throws<RddError>({ => reader:PutValue(1, "invalid") })
+                    Assert.Throws<RddError>({ => reader:Append(TRUE) })
+                    Assert.Throws<RddError>({ => reader:Delete() })
+                    RuntimeState.LastRddError := NULL
+                    Assert.False(table:Pack())
+                    AssertCursorInUse()
+                    Assert.False(table:Zap())
+                    AssertCursorInUse()
+                    Assert.Equal(2u, table:RecNo)
+                    Assert.Equal(1u, reader:RecNo)
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(1, "Oslo"))
+                    Assert.Equal("Oslo", ((STRING)reader:GetValue(1)):Trim())
+                    Assert.True(table:Delete())
+                    Assert.True(reader:Deleted)
+                    Assert.True(table:Recall())
+                    Assert.False(reader:Deleted)
+                    table:SetReadOnly(failClose)
+                    Assert.Equal(!failClose, session:CloseArea(table))
+                    IF failClose
+                        Assert.NotNull(RuntimeState.LastRddError)
+                        RuntimeState.LastRddError := NULL
+                    ENDIF
+                    Assert.Throws<IOException>({ => File.ReadAllBytes(name) })
+                    VAR saved := IIF(failClose, "Rome", "Oslo")
+                    Assert.Equal(saved, ((STRING)reader:GetValue(1)):Trim())
+                    Assert.True(reader:GoBottom())
+                    Assert.Equal("Paris", ((STRING)reader:GetValue(1)):Trim())
+                    Assert.True(session:CloseArea(reader))
+                    Assert.True(File.Exists(name))
+                    Assert.True(CoreDb.UseArea(TRUE, table:GetType(), name, "cities", FALSE, TRUE))
+                    VAR reopened := session:CurrentWorkarea
+                    Assert.True(CoreDb.UseCursorAgain(TRUE, reopened, "nextview"))
+                    Assert.Equal(saved, ((STRING)session:CurrentWorkarea:GetValue(1)):Trim())
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.Same(reopened, reopened:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ExclusiveTableBacklinkConflicts() AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR writer := (DBFVFP)table
+                VAR catalog := Path.ChangeExtension(name, ".dbc")
+                VAR apply := writer:PrepareBacklink(catalog, OUT NULL)
+                Assert.True(CoreDb.UseCursorAgain(TRUE, writer, "viewrows"))
+                Assert.Throws<RddError>({ => writer:PrepareBacklink(catalog, OUT NULL) })
+                AssertCursorInUse()
+                Assert.Throws<RddError>({ => writer:WriteBacklink("sales.dbc") })
+                AssertCursorInUse()
+                Assert.Throws<RddError>({ => apply() })
+                AssertCursorInUse()
+                Assert.Empty(writer:CatalogName)
+                Assert.False(writer:IsTransactable)
+                Assert.True(CoreDb.CloseArea())
+                apply()
+                Assert.Equal(catalog, writer:CatalogName)
+                writer:ClearBacklink()
+            }, "DBFVFP")
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD ExclusiveTableMemoEdits(driver AS STRING) AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR input := Path.ChangeExtension(name, ".txt")
+                VAR contents := String{c'y', 70000}
+                File.WriteAllText(input, contents)
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "notesview"))
+                VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                Assert.Same(table:Info(DbInfo.DBI_MEMOSTREAM, NULL), reader:Info(DbInfo.DBI_MEMOSTREAM, NULL))
+                Assert.Throws<RddError>({ => reader:PutValueFile(2, input) })
+                RuntimeState.LastRddError := NULL
+                VAR original := table:_getMemoBlockNumber(2)
+                Assert.True(table:PutValue(2, "Oslo"))
+                Assert.NotEqual(original, table:_getMemoBlockNumber(2))
+                Assert.Equal("Oslo", (STRING)reader:GetValue(2))
+                Assert.True(table:PutValue(2, DBNull.Value))
+                Assert.Equal("", (STRING)reader:GetValue(2))
+                table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                Assert.Equal(original, table:_getMemoBlockNumber(2))
+                Assert.Equal("Rome", (STRING)reader:GetValue(2))
+                Assert.True(table:PutValueFile(2, input))
+                Assert.Equal(contents, (STRING)reader:GetValue(2))
+                Assert.True(table:GoCold())
+                Assert.True(table:PutValue(2, ""))
+                Assert.Equal("", (STRING)reader:GetValue(2))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(table:Zap())
+                AssertCursorInUse()
+                Assert.True(table:Refresh())
+                Assert.Equal(contents, (STRING)table:GetValue(2))
+                Assert.Same(table, table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                Assert.True(CoreDb.UseArea(TRUE, table:GetType(), name, "cities", FALSE, TRUE))
+                Assert.Equal(contents, (STRING)RuntimeState.Workareas:CurrentWorkarea:GetValue(2))
+            }, driver, TRUE)
+            RETURN
+
+        [Theory, InlineData("blob"), InlineData("mixed"), InlineData("custom")];
         PUBLIC METHOD UnsupportedCursorReaders(kind AS STRING) AS VOID
             WithRddDirectory({dir =>
                 VAR session := DataSession{"unsupported reader"}
@@ -736,7 +891,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                         fields := <RddFieldInfo>{RddFieldInfo{"Notes", "M", 4, 0}, RddFieldInfo{"Content", "W", 4, 0}}
                     ENDIF
                     VAR name := Path.Combine(dir, "source.dbf")
-                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, kind != "persistent"))
+                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, TRUE))
                     VAR table := (DBFVFP)session:CurrentWorkarea
                     IF kind == "custom"
                         Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
@@ -887,7 +1042,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     RuntimeState.AutoOpen := TRUE
                     VAR name := Path.Combine(dir, "cities.dbf")
                     VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}, ;
-                        IIF(memo, RddFieldInfo{"City", "M", 4, 0}, RddFieldInfo{"City", "C", 140, 0})}
+                        IIF(memo, RddFieldInfo{"City", "M", IIF(driver == "DBFCDX", 10, 4), 0}, RddFieldInfo{"City", "C", 140, 0})}
                     VAR rdd := IIF(driver == "DBFCDX", TYPEOF(DBFCDX), TYPEOF(DBFVFP))
                     Assert.True(CoreDb.Create(name, fields, rdd, TRUE, "cities", "", TRUE, FALSE, 1252, driver == "temporary"))
                     VAR table := (DBFCDX)session:CurrentWorkarea
@@ -904,9 +1059,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        PRIVATE STATIC METHOD OpenCdxReader(source AS IRdd, aliasName := "viewrows" AS STRING, tag := "byid" AS STRING) AS DBFVFP
+        PRIVATE STATIC METHOD OpenCdxReader(source AS IRdd, aliasName := "viewrows" AS STRING, tag := "byid" AS STRING) AS DBFCDX
             Assert.True(CoreDb.UseCursorAgain(TRUE, source, aliasName))
-            VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+            VAR reader := (DBFCDX)RuntimeState.Workareas:CurrentWorkarea
             Assert.True(reader:ReadOnly)
             Assert.Equal(0, (INT)reader:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
             Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := tag}))
@@ -920,21 +1075,30 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             ENDIF
             RETURN
 
-        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
-        PUBLIC METHOD CursorReaderCdxLifetime(readOnlySource AS LOGIC, memo AS LOGIC) AS VOID
+        [Theory, InlineData("temporary", FALSE, FALSE), InlineData("temporary", TRUE, FALSE), ;
+            InlineData("temporary", FALSE, TRUE), InlineData("temporary", TRUE, TRUE), ;
+            InlineData("DBFCDX", FALSE, TRUE), InlineData("DBFVFP", TRUE, TRUE)];
+        PUBLIC METHOD CursorReaderCdxLifetime(driver AS STRING, readOnlySource AS LOGIC, memo AS LOGIC) AS VOID
             WithCdxTable({table, name, indexName =>
                 VAR areas := RuntimeState.Workareas
+                VAR persistent := driver != "temporary"
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                 Assert.True(table:Flush())
-                table:SetReadOnly(readOnlySource)
+                IF persistent .AND. readOnlySource
+                    Assert.True(areas:CloseArea(table))
+                    Assert.True(CoreDb.UseArea(TRUE, table:GetType(), name, "cities", FALSE, TRUE))
+                    table := (DBFCDX)areas:CurrentWorkarea
+                ELSE
+                    table:SetReadOnly(readOnlySource)
+                ENDIF
                 VAR reader := OpenCdxReader(table)
                 AssertCdxSeek(reader, 7, 1)
-                Assert.Equal(memo, File.Exists(name))
-                Assert.False(File.Exists(indexName))
+                Assert.Equal(persistent .OR. memo, File.Exists(name))
+                Assert.Equal(persistent, File.Exists(indexName))
                 VAR handle := (IntPtr)reader:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
                 VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
                 Assert.Same(stream, FGetStream(handle))
-                Assert.Equal(memo, File.Exists(name))
+                Assert.Equal(persistent .OR. memo, File.Exists(name))
                 Assert.True(File.Exists(indexName))
                 IF !readOnlySource
                     Assert.True(table:PutValue(1, 8))
@@ -951,14 +1115,14 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(areas:CloseArea(second))
                 Assert.False(stream:CanRead)
                 Assert.Null(FGetStream(handle))
-                Assert.False(File.Exists(indexName))
-                Assert.False(File.Exists(name))
-                Assert.False(File.Exists(Path.ChangeExtension(name, ".fpt")))
-            }, "temporary", memo)
+                Assert.Equal(persistent, File.Exists(indexName))
+                Assert.Equal(persistent, File.Exists(name))
+                Assert.Equal(persistent .AND. memo, File.Exists(Path.ChangeExtension(name, ".fpt")))
+            }, driver, memo)
             RETURN
 
-        [Fact];
-        PUBLIC METHOD CursorReaderCdxPendingChanges() AS VOID
+        [Theory, InlineData("temporary"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD CursorReaderCdxPendingChanges(driver AS STRING) AS VOID
             WithCdxTable({table, name, indexName =>
                 FOREACH VAR id IN <INT>{8, 10}
                     Assert.True(table:Append(TRUE))
@@ -1012,9 +1176,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal(3u, reader:RecCount)
                 Assert.True(reader:EoF)
                 AssertCdxSeek(reader, 12, 0)
-                Assert.False(File.Exists(indexName))
-                Assert.False(File.Exists(name))
-            })
+                Assert.Equal(driver != "temporary", File.Exists(indexName))
+                Assert.Equal(driver != "temporary", File.Exists(name))
+            }, driver)
             RETURN
 
         [Fact];
@@ -1166,11 +1330,19 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 ENDIF
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID", BagName := indexName}))
                 Assert.True(File.Exists(indexName))
-                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "externalview"))
+                IF independent
+                    Assert.False(CoreDb.UseCursorAgain(TRUE, table, "externalview"))
+                ELSE
+                    RuntimeState.AutoOpen := FALSE
+                    VAR reader := OpenCdxReader(table)
+                    AssertCdxSeek(reader, 7, 1)
+                    Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                    RuntimeState.AutoOpen := TRUE
+                ENDIF
                 VAR handle := (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
                 VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
                 Assert.Same(stream, FGetStream(handle))
-                Assert.True(CoreDb.CloseArea())
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
                 Assert.False(stream:CanRead)
                 Assert.Null(FGetStream(handle))
                 Assert.True(File.Exists(indexName))
@@ -1178,6 +1350,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 IF !independent
                     Assert.True(CoreDb.UseArea(TRUE, table:GetType(), name, "cities", TRUE, TRUE))
                     VAR reopened := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.False(CoreDb.UseCursorAgain(TRUE, reopened, "sharedview"))
                     Assert.True(reopened:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
                     Assert.True(reopened:Seek(DbSeekInfo{}{Value := 7}))
                     Assert.True(reopened:Found)
@@ -1357,12 +1530,101 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("temporary", TRUE, TRUE), InlineData("temporary", FALSE, FALSE), ;
+            InlineData("DBFVFP", TRUE, FALSE), InlineData("DBFVFP", FALSE, TRUE)];
+        PUBLIC METHOD TransactionReaders(driver AS STRING, merge AS LOGIC, commit AS LOGIC) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                VAR reader := OpenCdxReader(table)
+                Assert.True(DbTransactionManager.MakeRddTransactable(IIF(merge, table, reader)))
+                Assert.True(DbTransactionManager.IsRddTransactable(table))
+                Assert.True(DbTransactionManager.IsRddTransactable(reader))
+                LOCAL late AS DBFCDX
+                BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    AssertCdxSeek(reader, 7, 1)
+                    Assert.Equal("Rome", (STRING)reader:GetValue(2))
+                    Assert.Throws<RddError>({ => reader:PutValue(2, "rejected") })
+                    RuntimeState.LastRddError := NULL
+                    Assert.False(table:OrderListRebuild())
+                    AssertCursorInUse()
+                    Assert.False(DbTransactionManager.CurrentSession:TryGetParticipant(name, OUT NULL))
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(1, 8))
+                    Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(table:GoCold())
+                    Assert.Equal("Paris", (STRING)reader:GetValue(2))
+                    AssertCdxSeek(reader, 7, 0)
+                    AssertCdxSeek(reader, 8, 1)
+                    // Pending edits supersede the staged row until cancelled or rejected.
+                    FOREACH VAR cancel IN <LOGIC>{TRUE, FALSE}
+                        Assert.True(table:PutValue(1, 9))
+                        Assert.True(table:PutValue(2, "pending"))
+                        Assert.Equal(9, Convert.ToInt32(reader:GetValue(1)))
+                        Assert.Equal("pending", (STRING)reader:GetValue(2))
+                        AssertCdxSeek(reader, 9, 0)
+                        AssertCdxSeek(reader, 8, 1)
+                        Assert.True(table:IsHot)
+                        IF cancel
+                            table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                        ELSE
+                            table:SetReadOnly(TRUE)
+                            TRY
+                                Assert.Throws<RddError>({ => table:GoCold() })
+                            FINALLY
+                                table:SetReadOnly(FALSE)
+                                RuntimeState.LastRddError := NULL
+                            END TRY
+                        ENDIF
+                        Assert.Equal(8, Convert.ToInt32(reader:GetValue(1)))
+                        Assert.Equal("Paris", (STRING)reader:GetValue(2))
+                    NEXT
+                    Assert.True(table:Delete())
+                    Assert.True(table:GoCold())
+                    Assert.True(reader:Deleted)
+                    Assert.True(table:Recall())
+                    Assert.True(table:GoCold())
+                    Assert.False(reader:Deleted)
+                    BEGIN USING VAR inner := DbTransactionManager.BeginScope()
+                        Assert.True(table:PutValue(1, 9))
+                        Assert.True(table:PutValue(2, "Riga"))
+                        Assert.True(table:Append(TRUE))
+                        Assert.True(table:PutValue(1, 10))
+                        Assert.True(table:PutValue(2, "Oslo"))
+                        Assert.True(table:GoCold())
+                        Assert.Equal(2u, reader:RecCount)
+                        AssertCdxSeek(reader, 9, 1)
+                        late := OpenCdxReader(reader, "lateview")
+                        Assert.Equal(2u, late:RecCount)
+                        AssertCdxSeek(late, 10, 2)
+                        Assert.Equal("Oslo", (STRING)late:GetValue(2))
+                        IF merge
+                            inner:Commit()
+                        ENDIF
+                    END USING
+                    Assert.Equal(!merge, late:EoF)
+                    Assert.Equal((DWORD)IIF(merge, 2, 1), late:RecCount)
+                    Assert.Equal(IIF(merge, "Riga", "Paris"), (STRING)reader:GetValue(2))
+                    AssertCdxSeek(reader, (INT)IIF(merge, 9, 8), 1)
+                    IF commit
+                        scope:Commit()
+                    ENDIF
+                END USING
+                FOREACH VAR area IN <DBFCDX>{reader, late}
+                    Assert.Equal((DWORD)IIF(commit .AND. merge, 2, 1), area:RecCount)
+                    AssertCdxSeek(area, 10, (DWORD)IIF(commit .AND. merge, 2, 0))
+                    AssertCdxSeek(area, (INT)IIF(commit, IIF(merge, 9, 8), 7), 1)
+                    Assert.Equal(IIF(commit, IIF(merge, "Riga", "Paris"), "Rome"), (STRING)area:GetValue(2))
+                NEXT
+            }, driver, TRUE)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TemporaryCdxTransaction(commit AS LOGIC) AS VOID
             WithCdxTable({table, name, indexName =>
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                 Assert.True(DbTransactionManager.MakeRddTransactable(table))
-                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "transactionview"))
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "transactionview"))
+                Assert.True(CoreDb.CloseArea())
                 BEGIN USING VAR scope := DbTransactionManager.BeginScope()
                     Assert.False(File.Exists(indexName))
                     Assert.True(table:OrderListRebuild())
@@ -1379,7 +1641,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal(!commit, table:Found)
                 Assert.True(table:Seek(DbSeekInfo{}{Value := 9}))
                 Assert.Equal(commit, table:Found)
-                Assert.True(CoreDb.CloseArea())
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
                 Assert.False(File.Exists(name))
                 Assert.False(File.Exists(indexName))
             })
@@ -1502,22 +1764,30 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             WithMemoryCursor({table, name =>
                 Assert.True(DbTransactionManager.MakeRddTransactable(table))
                 BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    Assert.True(CoreDb.UseCursorAgain(TRUE, table, "emptyview"))
+                    VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.True(reader:EoF)
                     Assert.False(File.Exists(name))
                     File.WriteAllText(name, "occupied")
                     Assert.Throws<RddError>({ => table:Append(TRUE) })
                     RuntimeState.LastRddError := NULL
                     Assert.Equal(0u, table:RecCount)
+                    Assert.Equal(0u, reader:RecCount)
                     Assert.Equal("occupied", File.ReadAllText(name))
                     File.Delete(name)
                     Assert.True(table:Append(TRUE))
                     Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(reader:GoTop())
+                    Assert.Equal("Paris", ((STRING)reader:GetValue(2)):Trim())
                     Assert.True(File.Exists(name))
                     IF commit
                         scope:Commit()
                     ENDIF
                 END USING
                 Assert.Equal((DWORD)IIF(commit, 1, 0), table:RecCount)
+                Assert.Equal(table:RecCount, RuntimeState.Workareas:CurrentWorkarea:RecCount)
                 Assert.True(CoreDb.CloseArea())
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
                 Assert.False(File.Exists(name))
             })
             RETURN
@@ -1586,6 +1856,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                         File.WriteAllBytes(fileName, <BYTE>{3, 1})
                         Assert.Throws<RddError>({ => table:Open(info) })
                     ENDIF
+                    Assert.False(table:Exclusive)
                     Assert.Null(table:Info(DbInfo.DBI_FILESTREAM, NULL))
                     Assert.Equal(F_ERROR, (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL))
                     USING VAR probe := FileStream{fileName, FileMode.Open, FileAccess.ReadWrite, FileShare.None}

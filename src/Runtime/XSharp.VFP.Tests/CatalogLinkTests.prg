@@ -1,6 +1,7 @@
 ﻿USING XSharp.TestSupport
 USING System
 USING XSharp.RDD
+USING XSharp.RDD.Support
 USING Xunit
 USING XunitAssert := Xunit.Assert
 
@@ -9,6 +10,96 @@ USING XunitAssert := Xunit.Assert
 BEGIN NAMESPACE XSharp.VFP.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS CatalogLinkTests
+        [Fact];
+        PUBLIC METHOD RenamedTableReaderKeepsCatalogMetadata() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE stock (id I PRIMARY KEY, code C(5) UNIQUE, CustomerLimit I DEFAULT 5)
+                INSERT INTO stock (id, code) VALUES (7, "blue")
+                INDEX ON CustomerLimit TAG bylimit
+                VAR tablePath := DBF()
+                DbCloseArea()
+                XunitAssert.True(__VFPRenameTable("stock", "InventoryEntries"))
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "original", FALSE, FALSE))
+                VAR source := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                VAR physicalName := source:GetField(3):Name
+                VAR catalog := source:DbcName
+                USE (tablePath) AGAIN IN 0 ALIAS stockreader NOUPDATE
+                XunitAssert.True(DbCloseArea("original"))
+                VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+                XunitAssert.True(IsTransactable())
+                XunitAssert.True(IsReadOnly())
+                XunitAssert.Equal(catalog, reader:DbcName)
+                XunitAssert.Equal("CustomerLimit", FieldName(3))
+                XunitAssert.Equal("CustomerLimit", reader:GetField(3):ColumnName)
+                XunitAssert.Equal("5", reader:GetField(3):DefaultValue:Trim())
+                XunitAssert.Equal(3, (INT)FieldPos(physicalName))
+                XunitAssert.Equal(3, (INT)FieldPos("customerlimit"))
+                SET ORDER TO TAG id
+                XunitAssert.True(Primary())
+                XunitAssert.False(Candidate())
+                SET ORDER TO TAG code
+                XunitAssert.True(Candidate())
+                XunitAssert.False(Primary())
+                SET ORDER TO TAG bylimit
+                XunitAssert.True(DbSeek(5))
+                XunitAssert.Equal(7, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CascadeWithAttachedReader(commitChanges AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE parents (id C(1) PRIMARY KEY)
+                INSERT INTO parents VALUES ("A")
+                CREATE TABLE children (pid C(1) REFERENCES parents)
+                INDEX ON UPPER(pid) TAG childkey
+                INSERT INTO children VALUES ("A")
+                VAR relation := DbcManager.ActiveDatabase:FindTable("children"):Relations[0]
+                relation:Properties:Add(DatabasePropertyType.RelatedChild, "childkey")
+                relation:RIInfo := "CCR"
+                EnableRiTable("children")
+                DbSelectArea("parents")
+                EnableRiTable("parents")
+                DbSelectArea("children")
+                VAR tablePath := DBF()
+                VAR areas := RuntimeState.Workareas
+                VAR writer := areas:CurrentWorkarea
+                USE (tablePath) AGAIN IN 0 ALIAS childcopy NOUPDATE
+                VAR reader := areas:CurrentWorkarea
+                // Alias dictionary order varies. Put the reader first for RI lookups.
+                IF Object.ReferenceEquals(writer, DbTableFileSwap.FindOpenTable(tablePath))
+                    VAR first := writer:Area
+                    VAR second := reader:Area
+                    XunitAssert.True(areas:MoveArea(reader, areas:FindEmptyArea(TRUE), "spare"))
+                    XunitAssert.True(areas:MoveArea(writer, second, "childcopy"))
+                    XunitAssert.True(areas:MoveArea(reader, first, "children"))
+                ENDIF
+                XunitAssert.Same(reader, DbTableFileSwap.FindOpenTable(tablePath))
+                DbSelectArea(writer:Area)
+                XunitAssert.False(writer:PutValue(1, "X"))
+                RuntimeState.LastRddError := NULL
+                DbSelectArea("parents")
+                BEGIN TRANSACTION
+                    UPDATE parents SET id = "B" WHERE id = "A"
+                    XunitAssert.Equal("B", (STRING)reader:GetValue(1))
+                    XunitAssert.True(DbCloseArea(writer:Alias))
+                    // Reuse the parked owner's area before evaluating the expression key again.
+                    CREATE CURSOR unrelated (pid C(1))
+                    INSERT INTO unrelated VALUES ("X")
+                    UPDATE parents SET id = "C" WHERE id = "B"
+                    XunitAssert.Equal("C", (STRING)reader:GetValue(1))
+                IF commitChanges
+                    END TRANSACTION
+                ELSE
+                    ROLLBACK
+                ENDIF
+                XunitAssert.True(IsReadOnly(reader:Alias))
+                XunitAssert.Equal(IIF(commitChanges, "C", "A"), (STRING)reader:GetValue(1))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE)];
         [InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD RemoveTableFiles(memo AS LOGIC, indexed AS LOGIC) AS VOID

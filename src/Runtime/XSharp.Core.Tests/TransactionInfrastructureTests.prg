@@ -99,8 +99,9 @@ BEGIN NAMESPACE XSharp.Core.Tests
         INTERNAL PROPERTY RejectRefresh AS LOGIC AUTO
         INTERNAL PROPERTY RefreshCount AS INT AUTO
         PUBLIC PROPERTY AutoEnlist AS LOGIC GET TRUE
-        PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET FALSE
-        PUBLIC PROPERTY FullPath AS STRING GET Path.Combine(Environment.CurrentDirectory, SELF:Alias)
+        INTERNAL PROPERTY TemporaryPath AS STRING AUTO
+        PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET SELF:TemporaryPath != NULL
+        PUBLIC PROPERTY FullPath AS STRING GET SELF:TemporaryPath ?? Path.Combine(Environment.CurrentDirectory, SELF:Alias)
 
         PUBLIC METHOD FlushPendingTransactionRecord() AS LOGIC
             RETURN !SELF:RejectFlush
@@ -144,13 +145,14 @@ BEGIN NAMESPACE XSharp.Core.Tests
             XunitAssert.False(DbStatementReads.RequiresReadErrors(session))
             RETURN
 
-        [Fact];
-        PUBLIC METHOD RejectedClosePreservesAliasesAndSelection() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RejectedClosePreservesAliasesAndSelection(temporary AS LOGIC) AS VOID
             VAR owner := DataSession{"close rejection"}
             VAR previous := RuntimeState.SetDataSession(owner)
             TRY
-                VAR first := TestTransactionArea{} {Alias := "FIRST"}
-                VAR second := TestTransactionArea{} {Alias := "SECOND"}
+                VAR tablePath := IIF(temporary, Path.Combine(Environment.CurrentDirectory, "temporary.dbf"), NULL)
+                VAR first := TestTransactionArea{} {Alias := "FIRST", TemporaryPath := tablePath}
+                VAR second := TestTransactionArea{} {Alias := "SECOND", TemporaryPath := tablePath}
                 XunitAssert.True(owner:SetArea(1, first))
                 XunitAssert.True(owner:SetArea(2, second))
                 owner:CurrentWorkareaNO := 2

@@ -395,16 +395,20 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF SELF:Shared
                     SELF:_oRdd:_InvalidateInputBuffer()
                 ENDIF
-                SELF:RefreshFromCurrentStorage()
+                SELF:RefreshFromCurrentStorage(SELF:IsAttachedReader)
                 SELF:_seenOverlay := overlay
                 SELF:_seenOverlayGen := overlay:Generation
             ENDIF
             RETURN
 
         INTERNAL METHOD RefreshAfterTransactionChange() AS VOID
-            SELF:_seenOverlayGen := -1
+            SELF:_seenOverlay := NULL
+            SELF:_seenGeneration := -1
             IF !SELF:Shared .OR. SELF:GetActiveTxnOverlay(FALSE) == NULL
-                SELF:RefreshFromCurrentStorage()
+                SELF:RefreshFromCurrentStorage(SELF:IsAttachedReader)
+                IF SELF:IsAttachedReader
+                    SELF:_seenGeneration := SELF:Generation
+                ENDIF
             ENDIF
             RETURN
 
@@ -502,6 +506,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_UpdateRootVersion()
                 DbCommitJournal.Probe("cdx.flush", SELF:FullPath)
                 SELF:_stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                SELF:PublishIndexGeneration()
             FINALLY
                 SELF:_commitJournal := NULL
             END TRY

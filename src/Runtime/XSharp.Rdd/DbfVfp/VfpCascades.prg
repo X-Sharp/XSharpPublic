@@ -73,7 +73,9 @@ PARTIAL CLASS DBFVFP
     INTERNAL METHOD FinishCascade(accepted AS LOGIC, position AS DWORD) AS VOID
         SELF:_cascade := NULL
         SELF:GetActiveTxnTable(TRUE):FinishOperation(accepted)
-        IF !accepted
+        IF accepted .AND. SELF:HasOtherAreas
+            SELF:PublishRecordChange()
+        ELSEIF !accepted
             SELF:_Hot := FALSE
             SELF:RefreshAfterTransactionChange()
         ENDIF

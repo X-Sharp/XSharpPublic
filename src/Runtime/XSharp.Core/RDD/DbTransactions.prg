@@ -338,16 +338,11 @@ BEGIN NAMESPACE XSharp.RDD
 
         PUBLIC METHOD MarkPathTransactable(path AS STRING) AS VOID
             VAR normalized := NormalizePath(path)
-            IF normalized:Length > 0
+            IF normalized:Length > 0 .AND. !SELF:_transactablePaths:Contains(normalized)
                 FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
-                    IF rdd IS IDbTransactableRdd VAR tx .AND. tx:IsTemporaryCursor .AND. ;
-                        String.Equals(tx:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
-                        // A single eligible cursor identifies itself. Attached aliases share a separate identity.
-                        VAR storage := rdd:Info(DBI_CURSORSTORAGE, NULL)
-                        IF storage != NULL .AND. !Object.ReferenceEquals(storage, rdd)
-                            RuntimeState.LastRddError := DbTransactionManager.CreateError(1708u, "File is open in another work area.")
-                            RETURN
-                        ENDIF
+                    IF rdd IS IDbTransactableRdd VAR tx .AND. String.Equals(tx:FullPath, normalized, StringComparison.OrdinalIgnoreCase) .AND. ;
+                            CoreDb.HasAttachedStorage(rdd) .AND. !tx:FlushPendingTransactionRecord()
+                        RETURN
                     ENDIF
                 NEXT
                 SELF:_transactablePaths:Add(normalized)
@@ -789,7 +784,8 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:FlushOpenWorkareas()
                 ELSE
                     VAR tx := SELF:IsParticipatingRdd(SELF:_owner:GetRDD(area))
-                    RETURN tx == NULL .OR. tx:IsTemporaryCursor .OR. tx:FlushPendingTransactionRecord()
+                    RETURN tx == NULL .OR. (tx:IsTemporaryCursor .AND. !SELF:HasOpenWorkareaForPath(tx:FullPath, tx)) .OR. ;
+                        tx:FlushPendingTransactionRecord()
                 ENDIF
             CATCH ex AS Exception
                 RuntimeState.LastRddError := ex

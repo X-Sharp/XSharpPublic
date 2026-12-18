@@ -5,6 +5,8 @@
 //
 
 USING System.Collections.Generic
+USING System.Linq
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.RDD
 
@@ -21,16 +23,31 @@ PARTIAL CLASS DBF
     INTERNAL _readingStoredRow AS LOGIC
 
     INTERNAL PROPERTY StorageIdentity AS OBJECT GET IIF(SELF:_storageContext != NULL, SELF:_storageContext, (OBJECT)SELF)
+    INTERNAL PROPERTY IsAttachedReader AS LOGIC GET SELF:_storageContext != NULL .AND. SELF:_storageContext:Writer != SELF
     INTERNAL PROPERTY HasOtherAreas AS LOGIC GET SELF:_storageContext != NULL .AND. SELF:_storageContext:Areas:Count > 1
 
-    INTERNAL METHOD RejectStorageChange(operation AS STRING) AS LOGIC
+    INTERNAL METHOD RejectStorageChange(operation AS STRING, raiseError := FALSE AS LOGIC) AS LOGIC
         IF SELF:_storageContext == NULL
             RETURN FALSE
         ENDIF
-        SELF:_dbfError(NULL, 1708u, Gencode.EG_UNSUPPORTED, operation, FALSE)
+        SELF:_dbfError(NULL, 1708u, Gencode.EG_UNSUPPORTED, operation, raiseError)
         RETURN TRUE
 
-    INTERNAL METHOD AttachStorage(source AS DBF) AS VOID
+    PRIVATE METHOD CanAttachStorage() AS LOGIC
+        IF !SELF:Exclusive .OR. SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
+            RETURN FALSE
+        ENDIF
+        VAR driver := SELF:GetType()
+        IF driver == typeof(DBF)
+            RETURN !SELF:_HasMemo .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+        ENDIF
+        IF driver != typeof(DBFCDX) .AND. driver != typeof(DBFVFP)
+            RETURN FALSE
+        ENDIF
+        RETURN ((DBFCDX)SELF):CanAttachIndex() .AND. (!SELF:_HasMemo .OR. (SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen)) .AND. ;
+            !SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
+
+    PRIVATE METHOD AttachStorage(source AS DBF) AS VOID
         IF source:_storageContext == NULL
             source:_storageContext := DbfStorageContext{}{Writer := source}
             source:_storageContext:Areas:Add(source)
@@ -62,7 +79,7 @@ PARTIAL CLASS DBF
         ENDIF
         RETURN FALSE
 
-    PRIVATE METHOD PublishRecordChange() AS VOID
+    PRIVATE PROTECTED METHOD PublishRecordChange() AS VOID
         FOREACH VAR reader IN SELF:_storageContext:Areas
             IF reader == SELF
                 LOOP

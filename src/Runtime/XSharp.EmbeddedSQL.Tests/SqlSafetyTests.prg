@@ -485,11 +485,14 @@ PUBLIC CLASS SqlSafetyTests
                 Check.NotSame(source, sender)
                 Check.NotEqual(source:Area, sender:Area)
                 Check.True((LOGIC)sender:Info(DBI_ISREADONLY, NULL))
-                Check.True((LOGIC)sender:Info(DBI_ISTEMPORARY, NULL))
+                Check.Equal(source:GetType(), sender:GetType())
+                Check.Equal(source:Info(DBI_ISTEMPORARY, NULL), sender:Info(DBI_ISTEMPORARY, NULL))
                 VAR storage := source:Info(DBI_CURSORSTORAGE, NULL)
                 Check.NotNull(storage)
                 Check.Same(storage, sender:Info(DBI_CURSORSTORAGE, NULL))
-                Check.Same(source:Info(DBI_MEMOSTREAM, NULL), sender:Info(DBI_MEMOSTREAM, NULL))
+                IF source IS DBFCDX
+                    Check.Same(source:Info(DBI_MEMOSTREAM, NULL), sender:Info(DBI_MEMOSTREAM, NULL))
+                ENDIF
                 readers:Add(sender)
             ENDIF
         } AS XSharp.DbNotifyEventHandler
@@ -503,6 +506,101 @@ PUBLIC CLASS SqlSafetyTests
             Check.True(((Workarea)reader):Closed)
         NEXT
         RETURN readers:Count
+
+    [Theory, InlineData("DBF"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD ExclusiveTableReaders(driver AS STRING) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            Check.True(DbCreate("chain.dbf", {{"id","N",8,0},{"amount","N",8,0}}, driver, TRUE, "chain"))
+            FOR VAR n := 1 TO 4
+                INSERT INTO chain VALUES (n, n * 10)
+            NEXT
+            IF driver != "DBF"
+                INDEX ON id TAG byid
+            ENDIF
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            DbSetFilter("id < 4")
+            DbGoTo(2)
+            Check.Equal(1, CountCursorReaders(source, { =>
+                SELECT a.id, b.amount FROM chain a JOIN chain b ON b.id = a.id + 1 ORDER BY a.id INTO CURSOR pairs
+            }))
+            VerifyTable(2, "Both aliases honor the filter", TRUE, {{1, 20}, {2, 30}})
+            Check.True(CountCursorReaders(source, { =>
+                SELECT a.id FROM chain a WHERE EXISTS (SELECT b.id FROM chain b WHERE b.id > a.id) ;
+                    ORDER BY a.id INTO CURSOR pairs
+            }) > 0)
+            VerifyTable(2, "Filtered correlated query", TRUE, {{1}, {2}})
+            DbSelectArea("chain")
+            Check.Equal(2, (INT)RecNo())
+            Check.Equal("id < 4", DbFilter())
+            DbSetFilter(NULL)
+            Check.True(CoreDb.UseCursorAgain(TRUE, source, "oldchain"))
+            UPDATE chain SET amount = p.amount FROM oldchain p WHERE chain.id = p.id + 1
+            Check.Equal(3, (INT)_TALLY)
+            DbSelectArea("chain")
+            VerifyTable(4, "UPDATE FROM snapshots the reader", TRUE, {{1, 10}, {2, 10}, {3, 20}, {4, 30}})
+        }, FALSE)
+        RETURN
+
+    [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+    PUBLIC METHOD TransactionTableReaders(linked AS LOGIC, publish AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            IF linked
+                CREATE DATABASE reader_db
+                CREATE TABLE chain (id I PRIMARY KEY, amount I, LongDescription M)
+            ELSE
+                CREATE TABLE chain FREE (id I, amount I, notes M)
+                INDEX ON id TAG byid
+                Check.True(MakeTransactable())
+            ENDIF
+            INSERT INTO chain VALUES (1, 10, "first")
+            INSERT INTO chain VALUES (2, 20, "second")
+            VAR writer := RuntimeState.Workareas:CurrentWorkarea
+            VAR tablePath := DBF()
+            BEGIN TRANSACTION
+                UPDATE chain SET amount = 11 WHERE id = 1
+                INSERT INTO chain VALUES (3, 30, "third")
+                USE (tablePath) AGAIN IN 0 ALIAS oldchain NOUPDATE
+                VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                Check.True(IsTransactable())
+                Check.True(IsReadOnly())
+                Check.Same(writer:Info(DBI_CURSORSTORAGE, NULL), reader:Info(DBI_CURSORSTORAGE, NULL))
+                IF linked
+                    Check.Equal(3, (INT)FieldPos("LongDescription"))
+                    Check.Equal(writer:GetField(3):ColumnName, reader:GetField(3):ColumnName)
+                ENDIF
+                Check.Equal(1, CountCursorReaders(reader, { =>
+                    SELECT b.* FROM oldchain a JOIN oldchain b ON a.id = b.id ORDER BY b.id INTO CURSOR pairs
+                }))
+                IF linked
+                    Check.Equal(3, (INT)FieldPos("LongDescription"))
+                ENDIF
+                VerifyTable(3, "SQL reader sees staged rows", TRUE, {{1, 11, "first"}, {2, 20, "second"}, {3, 30, "third"}})
+                UPDATE chain SET amount = p.amount FROM oldchain p WHERE chain.id = p.id + 1
+                Check.Equal(2, (INT)_TALLY)
+                DbSelectArea("oldchain")
+                VerifyTable(3, "UPDATE FROM snapshots staged amounts", FALSE, {{1, 11}, {2, 11}, {3, 20}})
+            IF publish
+                END TRANSACTION
+                VerifyTable(3, "Reader sees committed rows", FALSE, {{1, 11}, {2, 11}, {3, 20}})
+            ELSE
+                ROLLBACK
+                VerifyTable(2, "Reader sees restored rows", FALSE, {{1, 10}, {2, 20}})
+            ENDIF
+            IF linked
+                Check.ThrowsAny<Error>({ =>
+                    ALTER TABLE chain ADD COLUMN extra I
+                })
+                Check.Equal(1708u, Check.ThrowsAny<Error>({ =>
+                    DROP TABLE chain
+                }):SubCode)
+                Check.NotNull(DbcManager.ActiveDatabase:FindTable("chain"))
+                Check.Same(writer, RuntimeState.Workareas:GetRDD(writer:Area))
+                Check.Same(reader, RuntimeState.Workareas:GetRDD(reader:Area))
+                SELECT LongDescription FROM oldchain WHERE id = 1 INTO CURSOR pairs
+                VerifyTable(1, "Attached catalog field survives rejected DDL", TRUE, {{"first"}})
+            ENDIF
+        }, FALSE)
+        RETURN
 
     [Theory, InlineData(TRUE), InlineData(FALSE)];
     PUBLIC METHOD DuplicateCursorReaders(disabled AS LOGIC) AS VOID
@@ -784,12 +882,17 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
-    [Fact];
-    PUBLIC METHOD SharedCursorSchemaChanges() AS VOID
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD AttachedSchemaChanges(temporary AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             CREATE CURSOR ddl_src (id I)
             INSERT INTO ddl_src VALUES (7)
-            SELECT id FROM ddl_src INTO CURSOR ddl_rows READWRITE
+            IF temporary
+                SELECT id FROM ddl_src INTO CURSOR ddl_rows READWRITE
+            ELSE
+                CREATE TABLE ddl_rows FREE (id I)
+                INSERT INTO ddl_rows VALUES (7)
+            ENDIF
             VAR writer := RuntimeState.Workareas:CurrentWorkarea
             VAR path := DBF()
             Check.True(CoreDb.UseCursorAgain(TRUE, writer, "ddl_reader"))
@@ -807,10 +910,18 @@ PUBLIC CLASS SqlSafetyTests
             Check.ThrowsAny<Error>({ =>
                 SELECT id FROM ddl_src INTO TABLE (sharedPath)
             })
+            IF !temporary
+                Check.ThrowsAny<Error>({ =>
+                    CREATE TABLE ddl_rows FREE (replacement I)
+                })
+                Check.Equal(1708u, Check.ThrowsAny<Error>({ =>
+                    DROP TABLE ddl_reader
+                }):SubCode)
+            ENDIF
             Check.Same(writer, RuntimeState.Workareas:GetRDD(writer:Area))
             Check.Same(reader, RuntimeState.Workareas:GetRDD(reader:Area))
             Check.Equal(7, (INT)reader:GetValue(1))
-            Check.False(File.Exists(path))
+            Check.Equal(!temporary, File.Exists(path))
             DbCloseArea("ddl_reader")
             DbSelectArea("ddl_rows")
             ALTER TABLE ddl_rows ADD COLUMN extra I

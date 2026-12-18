@@ -1118,6 +1118,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             CheckForFileWideVar(name, context, true);
             var fieldInfo = findVar(name);
+            if (fieldInfo != null && fieldInfo.IsUnknown)
+            {
+                // FoxPro: name.member (/fox3) registered name as an unknown alias or variable. LOCAL name decides.
+                CurrentMember?.Data.Fields?.Remove(fieldInfo.Name);
+                fieldInfo = null;
+            }
             if (fieldInfo == null || fieldInfo.IsFileWidePublic)
             {
                 var alias = XSharpSpecialNames.LocalPrefix;
@@ -1133,6 +1139,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (CurrentMember == null)
                 return null;
             var field = CurrentMember.Data.GetField(name);
+            if (field != null && field.IsUnknown)
+            {
+                // FoxPro: name.member (/fox3) registered name as an unknown alias or variable.
+                // A later declaration (PUBLIC, PRIVATE, PARAMETERS ...) of that name decides what it is.
+                CurrentMember.Data.Fields.Remove(field.Name);
+                field = null;
+            }
             if (field != null)
             {
                 if (field.IsPublic)

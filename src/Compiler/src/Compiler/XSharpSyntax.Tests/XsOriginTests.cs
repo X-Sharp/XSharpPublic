@@ -1423,6 +1423,93 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void CodeblocksAndLambdas_Parts()
+        {
+            // the parameter list and the body have no node of their own: registered by the codeblock, lambda or anonymous method
+            var tree = Bridge(("FUNCTION F() AS VOID\n" +
+                "? {|a, b| a, , b}, {|| 1}, {|| => 2}, { x AS INT, y REF STRING => x }, { => }, DELEGATE(z AS INT) { z }, DELEGATE {\n" +
+                "RETURN\n" +
+                "}\n").Replace("\n", "\r\n"));
+            var primaries = All<XP.CodeblockExpressionContext>(tree).ToList();
+            Assert.Equal(7, primaries.Count);
+            foreach (var p in primaries)
+            {
+                Assert.Same((XSharpParserRuleContext?)p.CbExpr ?? p.AnoExpr, p.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.Value));
+                var o = p.XsOrigin;
+                var code = p.CbExpr != null ? p.CbExpr.Code : p.AnoExpr.Code;
+                Assert.Same(code, o.Own<XP.CodeblockCodeContext>(XsRole.Code));
+                Assert.NotNull(code.XsOrigin);
+            }
+
+            // {|a, b| a, , b}: names, an expression list with an omitted element
+            var names = primaries[0].CbExpr;
+            var no = names.XsOrigin!;
+            var cb = no.Red<CodeblockExpressionSyntax>();
+            Assert.Same(names.P1, no.Token(cb.OpenPipeToken));
+            Assert.Same(names.P2, no.Token(cb.ClosePipeToken));
+            Assert.Null(names.lambda);
+            Assert.Same(names.LambdaParamList, no.Own<XP.LambdaParameterListContext>(XsRole.LambdaParameters));
+            var ids = names.LambdaParamList.ImplicitParams;
+            Assert.Same(ids, names.LambdaParamList.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.ParameterList));
+            Assert.Equal(2, ids._Ids.Count);
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Same(ids._Ids[i], ids.XsOrigin!.Context<XP.IdentifierContext>(cb.Parameters[i].Identifier));
+            }
+            var list = names.Code.ExprList;
+            Assert.Same(list, names.Code.XsOrigin!.Own<XP.CodeblockExprListContext>(XsRole.ExpressionList));
+            Assert.Equal(3, cb.Expressions.Count);
+            Assert.Same(Assert.Single(list._Exprs), list.XsOrigin!.Context<XP.ExpressionContext>(cb.Expressions[0]));
+            Assert.Same(list.ReturnExpr, list.XsOrigin.Context<XP.ExpressionContext>(cb.Expressions[2]));
+
+            // {|| 1} and {|| => 2}: the two pipes are one token
+            foreach (var c in new[] { primaries[1].CbExpr, primaries[2].CbExpr })
+            {
+                var o = c.XsOrigin!;
+                var node = o.Red<CodeblockExpressionSyntax>();
+                Assert.Same(c.Or, o.Token(node.OpenPipeToken));
+                Assert.Null(c.LambdaParamList);
+                Assert.Same(c.lambda, o.Token(node.ArrowToken));
+                Assert.Same(c.Code.Expr, c.Code.XsOrigin!.Context<XP.ExpressionContext>(node.Expressions[0]));
+            }
+            Assert.Null(primaries[1].CbExpr.lambda);
+            Assert.NotNull(primaries[2].CbExpr.lambda);
+
+            // typed parameters of a lambda and of an anonymous method
+            var lambda = primaries[3].CbExpr;
+            Assert.Same(lambda.lambda, lambda.XsOrigin!.Token(lambda.XsOrigin.Red<LambdaExpressionSyntax>().ArrowToken));
+            var typed = lambda.LambdaParamList.ExplicitParams;
+            Assert.Same(typed, lambda.LambdaParamList.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.ParameterList));
+            Assert.Equal(2, typed._Params.Count);
+            var ano = primaries[5].AnoExpr;
+            Assert.Same(ano.ParamList, ano.XsOrigin!.Own<XP.ExplicitAnonymousFunctionParamListContext>(XsRole.ParameterList));
+            Assert.Same(ano.Delegate, ano.XsOrigin.Token(ano.XsOrigin.Red<AnonymousMethodExpressionSyntax>().DelegateKeyword));
+            foreach (var (param, node, owner) in new[]
+            {
+                (typed._Params[0], lambda.XsOrigin.Red<LambdaExpressionSyntax>().Parameters[0], typed),
+                (typed._Params[1], lambda.XsOrigin.Red<LambdaExpressionSyntax>().Parameters[1], typed),
+                (ano.ParamList._Params[0], ano.XsOrigin.Red<AnonymousMethodExpressionSyntax>().Parameters[0], ano.ParamList),
+            })
+            {
+                Assert.Same(param, owner.XsOrigin!.Context<XP.ExplicitAnonymousFunctionParameterContext>(node));
+                var o = param.XsOrigin!;
+                var p = o.Red<LambdaParameterSyntax>();
+                var mod = o.Token(p.AsKeyword) != null ? p.AsKeyword : p.Modifier;
+                Assert.Same(param.Id, o.Context<XP.IdentifierContext>(p.Identifier));
+                Assert.Same(param.Mod, o.Context<XP.ParameterDeclModsContext>(mod));
+                Assert.Same(param.Mod._Tokens[0], param.Mod.XsOrigin!.Token(mod));
+                Assert.Same(param.Type, o.Context<XP.DatatypeContext>(p.Type!));
+            }
+
+            // an empty body and a statement block
+            Assert.Null(primaries[4].CbExpr.Code.Expr);
+            Assert.Empty(primaries[4].XsOrigin!.Red<LambdaExpressionSyntax>().Expressions);
+            var block = primaries[6].AnoExpr;
+            Assert.Null(block.ParamList);
+            Assert.Same(block.Code.StmtBlk, block.Code.XsOrigin!.Context<XP.StatementBlockContext>(block.XsOrigin!.Red<AnonymousMethodExpressionSyntax>().Block!));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

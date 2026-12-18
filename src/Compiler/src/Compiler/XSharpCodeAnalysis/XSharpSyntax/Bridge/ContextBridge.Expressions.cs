@@ -374,8 +374,10 @@ namespace XSharp.Syntax.Bridge
                     {
                         // anonymousMethodExpression: (Async=ASYNC)? Delegate=DELEGATE (LPAREN ParamList=explicitAnonymousFunctionParamList? RPAREN)?
                         //   LCURLY Code=codeblockCode RCURLY, as primary #codeblockExpression (AnoExpr=...)
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.CodeblockExpressionContext>(parent);
-                        var ax = Enter<XP.AnonymousMethodExpressionContext>(inner);
+                        Origin(inner, am, at);
+                        var ax = Child(Origin(Enter<XP.AnonymousMethodExpressionContext>(inner), am, at), am, at, XsRole.Value);
                         ax.Async = MatchOpt(ax, am.AsyncKeyword);
                         ax.Delegate = Match(ax, am.DelegateKeyword);
                         if (Present(am.OpenParenToken))
@@ -383,28 +385,12 @@ namespace XSharp.Syntax.Bridge
                             Match(ax, am.OpenParenToken);
                             if (am.Parameters.Count > 0)
                             {
-                                var list = Enter<XP.ExplicitAnonymousFunctionParamListContext>(ax);
-                                for (int i = 0; i < am.Parameters.Count; i++)
-                                {
-                                    if (i > 0)
-                                    {
-                                        Match(list, am.Parameters.GetSeparator(i - 1));
-                                    }
-                                    var p = am.Parameters[i];
-                                    var ep = Enter<XP.ExplicitAnonymousFunctionParameterContext>(list);
-                                    ep.Id = Identifier(ep, p!.Identifier);
-                                    ep.Mod = ParameterDeclMods(ep, Present(p.AsKeyword) ? p.AsKeyword : p.Modifier, p.ConstKeyword);
-                                    ep.Type = Datatype(ep, p.Type!);
-                                    Exit(ep);
-                                    list._explicitAnonymousFunctionParameter = ep;
-                                    list._Params.Add(ep);
-                                }
-                                ax.ParamList = Exit(list);
+                                ax.ParamList = ExplicitParamList(ax, am.Parameters, am, at);
                             }
                             Match(ax, am.CloseParenToken);
                         }
                         Match(ax, am.OpenBraceToken);
-                        ax.Code = CodeblockCode(ax, am.Expressions, am.Eos, am.Block);
+                        ax.Code = CodeblockCode(ax, am, at, am.Expressions, am.Eos, am.Block);
                         Match(ax, am.CloseBraceToken);
                         inner.AnoExpr = Exit(ax);
                         return Done(outer, inner);
@@ -481,8 +467,10 @@ namespace XSharp.Syntax.Bridge
                     }
                 case CodeblockExpressionSyntax or LambdaExpressionSyntax:
                     {
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.CodeblockExpressionContext>(parent);
-                        inner.CbExpr = Codeblock(inner, expr);
+                        Origin(inner, expr, at);
+                        inner.CbExpr = Child(Codeblock(inner, expr, at), expr, at, XsRole.Value);
                         return Done(outer, inner);
                     }
                 default:
@@ -1252,10 +1240,9 @@ namespace XSharp.Syntax.Bridge
         /// XSharp.g4 <c>codeblock</c>: <c>{ || code }</c> (OR), <c>{ |params| code }</c>, <c>{ params => code }</c>;
         /// <c>codeblockCode: Expr=expression? | eos StmtBlk=statementBlock | ExprList=codeblockExprList</c>.
         /// </summary>
-        private XP.CodeblockContext Codeblock(ParserRuleContext parent, ExpressionSyntax node)
+        private XP.CodeblockContext Codeblock(ParserRuleContext parent, ExpressionSyntax node, int at)
         {
-            var ctx = Enter<XP.CodeblockContext>(parent);
-            CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters;
+            var ctx = Origin(Enter<XP.CodeblockContext>(parent), node, at);
             CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs;
             XsGreenToken? eos;
             StatementBlockSyntax? block;
@@ -1272,7 +1259,7 @@ namespace XSharp.Syntax.Bridge
                     ctx.P1 = Match(ctx, cb.OpenPipeToken);
                     if (cb.Parameters.Count > 0)
                     {
-                        ctx.LambdaParamList = LambdaParameterList(ctx, cb.Parameters);
+                        ctx.LambdaParamList = LambdaParameterList(ctx, cb.Parameters, node, at);
                     }
                     ctx.P2 = Match(ctx, cb.ClosePipeToken);
                 }
@@ -1280,7 +1267,7 @@ namespace XSharp.Syntax.Bridge
                 {
                     ctx.lambda = Match(ctx, cb.ArrowToken);
                 }
-                (parameters, exprs, eos, block, closeBrace) = (cb.Parameters, cb.Expressions, cb.Eos, cb.Block, cb.CloseBraceToken);
+                (exprs, eos, block, closeBrace) = (cb.Expressions, cb.Eos, cb.Block, cb.CloseBraceToken);
             }
             else
             {
@@ -1288,33 +1275,34 @@ namespace XSharp.Syntax.Bridge
                 Match(ctx, lam.OpenBraceToken);
                 if (lam.Parameters.Count > 0)
                 {
-                    ctx.LambdaParamList = LambdaParameterList(ctx, lam.Parameters);
+                    ctx.LambdaParamList = LambdaParameterList(ctx, lam.Parameters, node, at);
                 }
                 ctx.lambda = Match(ctx, lam.ArrowToken);
-                (parameters, exprs, eos, block, closeBrace) = (lam.Parameters, lam.Expressions, lam.Eos, lam.Block, lam.CloseBraceToken);
+                (exprs, eos, block, closeBrace) = (lam.Expressions, lam.Eos, lam.Block, lam.CloseBraceToken);
             }
-            ctx.Code = CodeblockCode(ctx, exprs, eos, block);
+            ctx.Code = CodeblockCode(ctx, node, at, exprs, eos, block);
             Match(ctx, closeBrace);
             return Exit(ctx);
         }
 
         /// <summary>XSharp.g4 <c>codeblockCode: Expr=expression? | eos StmtBlk=statementBlock | ExprList=codeblockExprList</c>.</summary>
-        private XP.CodeblockCodeContext CodeblockCode(ParserRuleContext ctx, CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs, XsGreenToken? eos, StatementBlockSyntax? block)
+        private XP.CodeblockCodeContext CodeblockCode(ParserRuleContext ctx, ExpressionSyntax node, int at,
+            CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs, XsGreenToken? eos, StatementBlockSyntax? block)
         {
-            var code = Enter<XP.CodeblockCodeContext>(ctx);
+            var code = Child(Origin(Enter<XP.CodeblockCodeContext>(ctx), node, at), node, at, XsRole.Code);
             if (block != null || Present(eos))
             {
                 Eos(code, eos);
-                code.StmtBlk = StatementBlock(code, block!);
+                code.StmtBlk = ChildBlock(code, block!);
             }
             else if (exprs.Count == 1 && exprs.SeparatorCount == 0)
             {
-                code.Expr = Expr(code, exprs[0]!);
+                code.Expr = ChildExpr(code, exprs[0]!);
             }
             else if (exprs.Count > 1)
             {
                 // codeblockExprList: (Exprs+=expression? COMMA)+ ReturnExpr=expression
-                var list = Enter<XP.CodeblockExprListContext>(code);
+                var list = Child(Origin(Enter<XP.CodeblockExprListContext>(code), node, at), node, at, XsRole.ExpressionList);
                 for (int i = 0; i < exprs.Count; i++)
                 {
                     bool last = i == exprs.Count - 1;
@@ -1325,13 +1313,13 @@ namespace XSharp.Syntax.Bridge
                         {
                             throw Gap("codeblockExprList", "empty last expression");
                         }
-                        list.ReturnExpr = Expr(list, e!);
+                        list.ReturnExpr = ChildExpr(list, e!);
                     }
                     else
                     {
                         if (e is not OmittedExpressionSyntax)
                         {
-                            var x = Expr(list, e!);
+                            var x = ChildExpr(list, e!);
                             list._expression = x;
                             list._Exprs.Add(x);
                         }
@@ -1344,9 +1332,10 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>XSharp.g4 <c>lambdaParameterList: ImplicitParams=codeblockParamList | ExplicitParams=explicitAnonymousFunctionParamList</c>.</summary>
-        private XP.LambdaParameterListContext LambdaParameterList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters)
+        private XP.LambdaParameterListContext LambdaParameterList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters,
+            ExpressionSyntax node, int at)
         {
-            var ctx = Enter<XP.LambdaParameterListContext>(parent);
+            var ctx = Child(Origin(Enter<XP.LambdaParameterListContext>(parent), node, at), node, at, XsRole.LambdaParameters);
             bool typed = false;
             for (int i = 0; i < parameters.Count; i++)
             {
@@ -1354,14 +1343,14 @@ namespace XSharp.Syntax.Bridge
             }
             if (!typed)
             {
-                var list = Enter<XP.CodeblockParamListContext>(ctx);
+                var list = Child(Origin(Enter<XP.CodeblockParamListContext>(ctx), node, at), node, at, XsRole.ParameterList);
                 for (int i = 0; i < parameters.Count; i++)
                 {
                     if (i > 0)
                     {
                         Match(list, parameters.GetSeparator(i - 1));
                     }
-                    var id = Identifier(list, parameters[i]!.Identifier);
+                    var id = ChildIdentifier(list, parameters[i]!.Identifier);
                     list._identifier = id;
                     list._Ids.Add(id);
                 }
@@ -1369,25 +1358,39 @@ namespace XSharp.Syntax.Bridge
             }
             else
             {
-                var list = Enter<XP.ExplicitAnonymousFunctionParamListContext>(ctx);
-                for (int i = 0; i < parameters.Count; i++)
-                {
-                    if (i > 0)
-                    {
-                        Match(list, parameters.GetSeparator(i - 1));
-                    }
-                    var p = parameters[i];
-                    var ep = Enter<XP.ExplicitAnonymousFunctionParameterContext>(list);
-                    ep.Id = Identifier(ep, p!.Identifier);
-                    ep.Mod = ParameterDeclMods(ep, Present(p.AsKeyword) ? p.AsKeyword : p.Modifier, p.ConstKeyword);
-                    ep.Type = Datatype(ep, p.Type!);
-                    Exit(ep);
-                    list._explicitAnonymousFunctionParameter = ep;
-                    list._Params.Add(ep);
-                }
-                ctx.ExplicitParams = Exit(list);
+                ctx.ExplicitParams = ExplicitParamList(ctx, parameters, node, at);
             }
             return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>explicitAnonymousFunctionParamList: Params+=explicitAnonymousFunctionParameter (COMMA ...)*</c>,
+        /// <c>explicitAnonymousFunctionParameter: Id=identifier Mod=parameterDeclMods Type=datatype</c>.
+        /// </summary>
+        private XP.ExplicitAnonymousFunctionParamListContext ExplicitParamList(ParserRuleContext parent,
+            CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters, ExpressionSyntax node, int at)
+        {
+            var list = Child(Origin(Enter<XP.ExplicitAnonymousFunctionParamListContext>(parent), node, at), node, at, XsRole.ParameterList);
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(list, parameters.GetSeparator(i - 1));
+                }
+                var p = parameters[i]!;
+                int pAt = _pos;
+                var ep = Child(Origin(Enter<XP.ExplicitAnonymousFunctionParameterContext>(list), p, pAt), p, pAt);
+                ep.Id = ChildIdentifier(ep, p.Identifier);
+                // the modifiers have no node: keyed by their token, lowered from the parameter
+                var mod = Present(p.AsKeyword) ? p.AsKeyword : p.Modifier;
+                int modAt = _pos;
+                ep.Mod = Child(Origin(ParameterDeclMods(ep, mod, p.ConstKeyword), p, pAt), mod!, modAt);
+                ep.Type = ChildDatatype(ep, p.Type!);
+                Exit(ep);
+                list._explicitAnonymousFunctionParameter = ep;
+                list._Params.Add(ep);
+            }
+            return Exit(list);
         }
 
         // ---------------------------------------------------------------- expressions as types

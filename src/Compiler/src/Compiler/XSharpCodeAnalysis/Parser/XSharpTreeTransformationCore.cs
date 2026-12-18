@@ -8934,10 +8934,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 if (parent is XP.CodeblockContext codeblock)
                 {
-                    if (codeblock.IsLambda)
-                        return null;
-                    else
-                        return codeblock;
+                    return IsCodeblock(codeblock) ? codeblock : null;
                 }
                 parent = parent.Parent;
             }
@@ -9856,31 +9853,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (context.IsInLambdaOrCodeBlock())
                 {
                     var cbc = context.GetParentCodeBlock();
-                    if (cbc.LambdaParamList != null)
+                    foreach (var (parId, parType) in CodeblockParameters(cbc))
                     {
-
-                        var lpars = cbc.LambdaParamList;
-                        var modifiers = TokenList(SyntaxKind.RefKeyword);
-                        if (lpars.ImplicitParams != null)
-                        {
-                            foreach (var parname in lpars.ImplicitParams._Ids)
-                            {
-                                var par = parname.GetText();
-                                parnames.Add(par);
-                                paramlist.Add(MakeParameter(par, DefaultType(), true));
-
-                            }
-                        }
-                        else if (lpars.ExplicitParams != null)
-                        {
-                            foreach (var explicitpar in lpars.ExplicitParams._Params)
-                            {
-                                var par = explicitpar.Id.GetText();
-                                var type = explicitpar.Type.Get<TypeSyntax>();
-                                parnames.Add(par);
-                                paramlist.Add(MakeParameter(par, type, true));
-                            }
-                        }
+                        var par = parId.GetText();
+                        parnames.Add(par);
+                        paramlist.Add(MakeParameter(par, parType != null ? parType.Get<TypeSyntax>() : DefaultType(), true));
                     }
                 }
                 var func = _syntaxFactory.LocalFunctionStatement(
@@ -11365,7 +11342,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Codeblocks
         public override void ExitCodeblockExpression([NotNull] XP.CodeblockExpressionContext context)
         {
-            if (context.CbExpr != null)
+            if (context.XsOrigin != null)
+                context.Put(InnerContext<XSharpParserRuleContext>(context.XsOrigin).Get<ExpressionSyntax>());
+            else if (context.CbExpr != null)
                 context.Put(context.CbExpr.Get<ExpressionSyntax>());
             else if (context.AnoExpr != null)
                 context.Put(context.AnoExpr.Get<ExpressionSyntax>());
@@ -11374,7 +11353,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitLambdaParameterList([NotNull] XP.LambdaParameterListContext context)
         {
             ParameterListSyntax paramList;
-            if (context.ImplicitParams != null)
+            if (context.XsOrigin != null)
+                paramList = LambdaParameterListInner(context.XsOrigin).Get<ParameterListSyntax>();
+            else if (context.ImplicitParams != null)
                 paramList = context.ImplicitParams.Get<ParameterListSyntax>();
             else
                 paramList = context.ExplicitParams.Get<ParameterListSyntax>();
@@ -11384,28 +11365,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitCodeblockCode([NotNull] XP.CodeblockCodeContext context)
         {
             CSharpSyntaxNode block;
+            var (exprContext, stmtBlk, exprList) = context.XsOrigin != null
+                ? CodeblockCodeParts(context.XsOrigin)
+                : (context.Expr, context.StmtBlk, context.ExprList);
             // Convert everything to a stmt like block
             // so it is easier to fix Void expressions as last expression in the list
-            if (context.Expr != null)
+            if (exprContext != null)
             {
-                context.SetSequencePoint(context.Expr.Start, context.Expr.Stop);
-                block = context.Expr?.Get<ExpressionSyntax>();
+                context.SetSequencePoint(exprContext.Start, exprContext.Stop);
+                block = exprContext.Get<ExpressionSyntax>();
             }
             else
             {
-                block = context.StmtBlk?.Get<BlockSyntax>()
-                         ?? context.ExprList?.Get<BlockSyntax>()
+                block = stmtBlk?.Get<BlockSyntax>()
+                         ?? exprList?.Get<BlockSyntax>()
                          ?? MakeBlock(GenerateEmptyStatement());
 
             }
             // set debugger sequence point to first statement or first expression
-            if (context.StmtBlk != null && context.StmtBlk._Stmts.Count > 0)
+            XSharpParserRuleContext first = null;
+            if (stmtBlk != null)
             {
-                context.SetSequencePoint(context.StmtBlk._Stmts[0].Start, context.StmtBlk._Stmts[0].Stop);
+                first = (stmtBlk.XsOrigin != null ? BlockStatements(stmtBlk.XsOrigin) : stmtBlk._Stmts).FirstOrDefault();
             }
-            else if (context.ExprList != null && context.ExprList._Exprs.Count > 0)
+            else if (exprList != null)
             {
-                context.SetSequencePoint(context.ExprList._Exprs[0].Start, context.ExprList._Exprs[0].Stop);
+                first = (exprList.XsOrigin != null ? CodeblockExprListParts(exprList.XsOrigin).Exprs : exprList._Exprs).FirstOrDefault();
+            }
+            if (first != null)
+            {
+                context.SetSequencePoint(first.Start, first.Stop);
             }
             //context.Put(block);
             context.CsNode = block;
@@ -11413,39 +11402,44 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitCodeblock([NotNull] XP.CodeblockContext context)
         {
-            ParameterListSyntax paramList = context.LambdaParamList?.Get<ParameterListSyntax>() ?? EmptyParameterList();
+            var (or, p1, p2, lambda, paramListContext, code) = context.XsOrigin != null
+                ? CodeblockParts(context.XsOrigin)
+                : (context.Or, context.P1, context.P2, context.lambda, context.LambdaParamList, context.Code);
+            ParameterListSyntax paramList = paramListContext?.Get<ParameterListSyntax>() ?? EmptyParameterList();
             bool updateparams = false;
-            if (context.IsCodeBlock &&
-                context.LambdaParamList?.ExplicitParams != null)
+            bool isTyped = paramListContext?.XsOrigin != null
+                ? LambdaParameterListInner(paramListContext.XsOrigin) is XP.ExplicitAnonymousFunctionParamListContext
+                : paramListContext?.ExplicitParams != null;
+            if (lambda == null && isTyped)
             {
                 //paramList = paramList.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_CodeBlockWithTypeParameters));
                 updateparams = true;
             }
-            if (context.IsLambda)
+            if (lambda != null)
             {
-                context.SetSequencePoint(context.Start, context.lambda);
+                context.SetSequencePoint(context.Start, lambda);
                 bool bWarn;
-                if (context.Or == null && context.P1 == null && context.P2 == null)
+                if (or == null && p1 == null && p2 == null)
                 {
                     // correct lambda
                     bWarn = false;
                 }
-                else if (context.Or != null)        // no parameters with 2 pipes  || =>
+                else if (or != null)        // no parameters with 2 pipes  || =>
                 {
                     bWarn = true;
                 }
-                else if (context.P1 != null && context.P2 != null) // params, or pipes separated with space | a | => or | | =>
+                else if (p1 != null && p2 != null) // params, or pipes separated with space | a | => or | | =>
                 {
                     bWarn = true;
                 }
                 else // one of the pipes is missing
                 {
                     bWarn = false;
-                    if (context.P1 == null)
+                    if (p1 == null)
                     {
                         paramList = paramList.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_SyntaxError, "Opening Pipe ('|') character"));
                     }
-                    if (context.P2 == null)
+                    if (p2 == null)
                     {
                         paramList = paramList.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_SyntaxError, "Closing Pipe ('|') character"));
                     }
@@ -11457,9 +11451,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                context.SetSequencePoint(context.Start, context.Code.Start);
+                context.SetSequencePoint(context.Start, code.Start);
             }
-            var body = context.Code.Get<CSharpSyntaxNode>();
+            var body = code.Get<CSharpSyntaxNode>();
 
             if (updateparams)
             {
@@ -11532,7 +11526,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitCodeblockParamList([NotNull] XP.CodeblockParamListContext context)
         {
             var @params = new List<ParameterSyntax>();
-            foreach (var idCtx in context._Ids)
+            foreach (var idCtx in context.XsOrigin != null ? CodeblockParamIds(context.XsOrigin) : context._Ids)
             {
                 @params.Add(_syntaxFactory.Parameter(
                     attributeLists: default,
@@ -11547,21 +11541,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitCodeblockExprList([NotNull] XP.CodeblockExprListContext context)
         {
+            var (exprs, returnExpr) = context.XsOrigin != null ? CodeblockExprListParts(context.XsOrigin) : (context._Exprs, context.ReturnExpr);
             context.Put(MakeBlock(MakeList<StatementSyntax>(
-                from ctx in context._Exprs
+                from ctx in exprs
                 select _syntaxFactory.ExpressionStatement(attributeLists: default,
                     ctx.Get<ExpressionSyntax>(), SyntaxFactory.SemicolonToken),
-                GenerateReturn(context.ReturnExpr.Get<ExpressionSyntax>())
+                GenerateReturn(returnExpr.Get<ExpressionSyntax>())
                 )));
         }
         public override void ExitExplicitAnonymousFunctionParameter([NotNull] XP.ExplicitAnonymousFunctionParameterContext context)
         {
-            var type = context.Type.Get<TypeSyntax>();
+            var (id, mod, typeContext) = context.XsOrigin != null ? ExplicitParamParts(context.XsOrigin) : (context.Id, context.Mod, context.Type);
+            var type = typeContext.Get<TypeSyntax>();
             var par = _syntaxFactory.Parameter(
                 attributeLists: default,
-                modifiers: context.Mod.GetList<SyntaxToken>(),
+                modifiers: mod.GetList<SyntaxToken>(),
                 type: type,
-                identifier: context.Id.Get<SyntaxToken>(),
+                identifier: id.Get<SyntaxToken>(),
                 @default: null
                 );
             context.Put(par);
@@ -11570,7 +11566,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitExplicitAnonymousFunctionParamList([NotNull] XP.ExplicitAnonymousFunctionParamListContext context)
         {
             var @params = new List<ParameterSyntax>();
-            foreach (XP.ExplicitAnonymousFunctionParameterContext param in context._Params)
+            foreach (var param in context.XsOrigin != null ? ExplicitParams(context.XsOrigin) : context._Params)
             {
                 @params.Add(param.Get<ParameterSyntax>());
             }
@@ -11579,19 +11575,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitAnonymousMethodExpression([NotNull] XP.AnonymousMethodExpressionContext context)
         {
-            if (context.Code.CsNode is not BlockSyntax block)
+            var (asyncToken, delegateToken, paramList, code) = context.XsOrigin != null
+                ? AnonymousMethodParts(context.XsOrigin)
+                : (context.Async, context.Delegate, context.ParamList, context.Code);
+            if (code.CsNode is not BlockSyntax block)
             {
-                block = MakeBlock(GenerateExpressionStatement(context.Code.Get<ExpressionSyntax>(), context));
+                block = MakeBlock(GenerateExpressionStatement(code.Get<ExpressionSyntax>(), context));
             }
             SyntaxList<SyntaxToken> modifiers = default;
-            if (context.Async != null)
+            if (asyncToken != null)
             {
-                modifiers = MakeList(context.Async.SyntaxKeyword());
+                modifiers = MakeList(asyncToken.SyntaxKeyword());
             }
             var ame = _syntaxFactory.AnonymousMethodExpression(
                 modifiers: modifiers,
-                context.Delegate.SyntaxKeyword(),
-                context.ParamList.Get<ParameterListSyntax>(),
+                delegateToken.SyntaxKeyword(),
+                paramList.Get<ParameterListSyntax>(),
                 block,
                 expressionBody: null);
             context.Put(ame);

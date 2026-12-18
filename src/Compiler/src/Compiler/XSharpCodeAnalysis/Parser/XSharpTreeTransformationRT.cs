@@ -4442,7 +4442,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitCodeblock([NotNull] XP.CodeblockContext context)
         {
             base.ExitCodeblock(context);
-            if (context.IsCodeBlock)
+            if (IsCodeblock(context))
             {
                 var expr = context.Get<ExpressionSyntax>();
                 expr = MakeCastTo(CodeblockType, expr);
@@ -4470,11 +4470,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 */
             }
-            if (context.Expr == null && context.ExprList == null && context.StmtBlk == null)
+            var (expr, stmtBlk, exprList) = context.XsOrigin != null
+                ? CodeblockCodeParts(context.XsOrigin)
+                : (context.Expr, context.StmtBlk, context.ExprList);
+            if (expr == null && exprList == null && stmtBlk == null)
             {
                 // empty codeblock ?
                 var cbcontext = context.Parent as XP.CodeblockContext;
-                if (cbcontext != null && cbcontext.IsCodeBlock)
+                if (cbcontext != null && IsCodeblock(cbcontext))
                 {
                     //block = MakeBlock(GenerateReturn(GenerateNIL()));
                     //context.Put(block);

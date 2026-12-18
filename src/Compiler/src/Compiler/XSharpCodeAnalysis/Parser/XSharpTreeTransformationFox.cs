@@ -314,7 +314,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var cb = GetCodeBlock(context);
                 if (cb != null)
                 {
-                    foreach (var id in context._Ids)
+                    foreach (var id in context.XsOrigin != null ? CodeblockParamIds(context.XsOrigin) : context._Ids)
                     {
                         var name = id.GetText();
                         cb.AddParameter(name);
@@ -332,9 +332,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var cb = GetCodeBlock(context);
                 if (cb != null)
                 {
-                    foreach (var par in context._Params)
+                    foreach (var par in context.XsOrigin != null ? ExplicitParams(context.XsOrigin) : context._Params)
                     {
-                        var name = par.Id.GetText();
+                        var id = par.XsOrigin != null ? ExplicitParamParts(par.XsOrigin).Id : par.Id;
+                        var name = id.GetText();
                         cb.AddParameter(name);
                     }
                 }

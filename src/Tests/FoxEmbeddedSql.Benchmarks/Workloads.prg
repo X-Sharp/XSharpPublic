@@ -78,6 +78,23 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 
+FUNCTION TemporaryCursorMemoBenchmark(rows AS INT, memoSize AS INT, warmups AS INT, iterations AS INT) AS VOID
+    VAR payload := STRING{c'x', memoSize}
+    CreateTemporaryInput(rows, payload)
+    VAR dbfOnDisk := FALSE
+    VAR fptOnDisk := FALSE
+    ReportBenchmark("SELECT Id, Notes FROM temp_input INTO CURSOR TempResult", "TempResult", warmups, iterations, { =>
+        VerifyStreamingProjection(rows)
+        IF (STRING)FieldGet(2) != payload
+            THROW Exception{"Unexpected memo projection"}
+        ENDIF
+        VAR path := DBF()
+        dbfOnDisk := System.IO.File.Exists(path)
+        fptOnDisk := System.IO.File.Exists(System.IO.Path.ChangeExtension(path, ".fpt"))
+    }, FALSE)
+    Console.WriteLine(i"  {rows} rows, {memoSize} bytes per memo, DBF on disk = {dbfOnDisk}, FPT on disk = {fptOnDisk}")
+    RETURN
+
 STATIC FUNCTION CreateTemporaryIndexes(cdxCount := 1 AS INT) AS VOID
     // At 16384 rows the wide key spills the CDX even on a narrow DBF.
     INDEX ON STR(Id, 8) + REPLICATE("x", 64) TAG bywide
@@ -189,7 +206,7 @@ FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations
 
 STATIC FUNCTION MeasureTableAliases(rows AS INT, warmups AS INT, iterations AS INT, memoText AS STRING, indexed AS LOGIC) AS VOID
     IF memoText:Length > 0
-        Console.WriteLine(i"  {memoText:Length} bytes per memo")
+        Console.WriteLine(i"  {memoText.Length} bytes per memo")
     ENDIF
     VAR fileBacked := System.IO.File.Exists(DBF())
     Console.WriteLine(i"  {rows} rows, source DBF on disk = {fileBacked}")

@@ -13,16 +13,17 @@ USING System.IO
 
 BEGIN NAMESPACE XSharp.RDD
     INTERNAL ABSTRACT CLASS AbstractMemo INHERIT BaseMemo IMPLEMENTS IMemo
-        INTERNAL _hFile	    AS IntPtr
-        INTERNAL _oStream   AS FileStream
-        INTERNAL FileName  AS STRING
+        INTERNAL _oStream   AS XSharp.IO.DbStream
+        INTERNAL FileName   AS STRING
+        PRIVATE _detachedFile AS STRING
         PROTECT _Shared     AS LOGIC
         PROTECT _ReadOnly   AS LOGIC
         PROTECT _lockScheme AS DbfLocking
         PROTECT _blockSize  AS WORD
         PROTECT _oRdd       AS DBF
 
-        PROPERTY IsOpen     AS LOGIC GET SELF:_hFile != F_ERROR  .AND. SELF:_hFile != IntPtr.Zero
+        INTERNAL PROPERTY PersistentFile AS STRING GET IIF(SELF:IsOpen, SELF:_oStream:FileStream?:Name, SELF:_detachedFile)
+        PROPERTY IsOpen     AS LOGIC GET SELF:_oStream != NULL
         PROPERTY Shared     AS LOGIC GET _Shared
         PROPERTY Encoding   AS Encoding GET SELF:_oRdd:_Encoding
         PROPERTY Extension  AS STRING AUTO GET SET
@@ -33,8 +34,6 @@ BEGIN NAMESPACE XSharp.RDD
        CONSTRUCTOR (oRDD AS DBF)
             SUPER(oRDD)
             SELF:_oRdd  := oRDD
-            SELF:_hFile := F_ERROR
-            SELF:_oStream   := NULL
             SELF:_Shared := oRDD:Shared
             SELF:_ReadOnly := oRDD:ReadOnly
 
@@ -48,44 +47,64 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN isOk
 
         /// <inheritdoc />
-        OVERRIDE METHOD CloseMemFile( ) AS LOGIC
-            LOCAL isOk := FALSE AS LOGIC
-            IF SELF:IsOpen
-                //
-                TRY
-                    isOk := FClose( SELF:_hFile )
-
-                CATCH ex AS Exception
-                    isOk := FALSE
-                    SELF:Error(ex, Subcodes.ERDD_CLOSE_MEMO, Gencode.EG_CLOSE, "AbstractMemo.CloseMemFile")
-
-                END TRY
-                SELF:_hFile := F_ERROR
-                SELF:_oStream := NULL
+        OVERRIDE METHOD CloseMemFile() AS LOGIC
+            // An explicit memo close allows a later reopen. Table teardown has
+            // already disposed the DBF and can discard an in-memory memo.
+            IF SELF:_oRdd:Stream == NULL .OR. !SELF:_oRdd:Stream:CanRead
+                SELF:_detachedFile := NULL
+            ELSEIF SELF:IsOpen .AND. SELF:_oRdd:OpenInfo:CreateTemporary
+                SELF:_detachedFile := SELF:_oRdd:RequireFileStream(SELF:_oStream):Name
             ENDIF
-            RETURN isOk
+            IF !SELF:IsOpen
+                RETURN FALSE
+            ENDIF
+            TRY
+                RETURN SELF:_oStream:SafeClose()
+            CATCH ex AS Exception
+                SELF:Error(ex, Subcodes.ERDD_CLOSE_MEMO, Gencode.EG_CLOSE, "AbstractMemo.CloseMemFile")
+                RETURN FALSE
+            FINALLY
+                SELF:_oStream := NULL
+            END TRY
 
         OVERRIDE METHOD CreateMemFile(info AS DbOpenInfo) AS LOGIC
-            SELF:FileName  := System.IO.Path.ChangeExtension( info:FullName, SELF:Extension )
-            SELF:_Shared    := info:Shared
-            SELF:_ReadOnly  := info:ReadOnly
-            SELF:_hFile     := FCreate( SELF:FileName)
-            SELF:_oStream   := FGetStream(_hFile)
-            if _oStream != NULL_OBJECT
-                SELF:FileName   := _oStream:Name
-            endif
-            RETURN SELF:IsOpen
+            RETURN SELF:OpenStream(info, TRUE)
 
-       OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo ) AS LOGIC
-            SELF:FileName  := System.IO.Path.ChangeExtension( info:FullName, SELF:Extension )
-            SELF:_Shared    := info:Shared
-            SELF:_ReadOnly  := info:ReadOnly
-            SELF:_hFile     := FOpen(SELF:FileName, info:FileMode)
-            SELF:_oStream   := FGetStream(_hFile)
-            if _oStream != NULL_OBJECT
-                SELF:FileName   := _oStream:Name
-            endif
-            RETURN SELF:IsOpen
+        OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo) AS LOGIC
+            RETURN SELF:OpenStream(info, FALSE)
+
+        PRIVATE METHOD OpenStream(info AS DbOpenInfo, creating AS LOGIC) AS LOGIC
+            IF SELF:IsOpen .AND. !SELF:_oStream:IsPersistent
+                SELF:_oRdd:_dbfError(ERDD.OPEN_MEMO, Gencode.EG_OPEN, "AbstractMemo.OpenStream", SELF:FileName)
+                RETURN FALSE
+            ENDIF
+            SELF:_Shared := info:Shared
+            SELF:_ReadOnly := info:ReadOnly
+            // A new memo follows the DBF's initial storage, then grows independently.
+            VAR dbf := SELF:_oRdd:Stream
+            VAR inMemory := creating .AND. info:CreateTemporary .AND. dbf != NULL .AND. !dbf:IsPersistent
+            SELF:FileName := Path.ChangeExtension(IIF(inMemory, dbf:FileName, info:FullName), SELF:Extension)
+            IF inMemory
+                IF String.Equals(SELF:FileName, dbf:FileName, StringComparison.OrdinalIgnoreCase) .OR. ;
+                   System.IO.File.Exists(SELF:FileName) .OR. Directory.Exists(SELF:FileName)
+                    SELF:_oRdd:_dbfError(ERDD.CREATE_MEMO, Gencode.EG_CREATE, "AbstractMemo.CreateMemFile", SELF:FileName)
+                    RETURN FALSE
+                ENDIF
+                SELF:_oStream := XSharp.IO.DbStream{SELF:FileName}
+                RETURN TRUE
+            ENDIF
+            VAR handle := IIF(creating, FCreate(SELF:FileName), FOpen(SELF:FileName, info:FileMode))
+            IF handle == F_ERROR
+                RETURN FALSE
+            ENDIF
+            TRY
+                SELF:_oStream := XSharp.IO.DbStream{handle}
+                SELF:FileName := SELF:_oStream:FileName
+                RETURN TRUE
+            CATCH
+                FClose(handle)
+                THROW
+            END TRY
 
      METHOD Error(ex AS Exception, iSubCode AS DWORD, iGenCode AS DWORD, strFunction AS STRING) AS VOID
         SELF:_oRdd:_dbfError(ex, iSubCode, iGenCode,strFunction)

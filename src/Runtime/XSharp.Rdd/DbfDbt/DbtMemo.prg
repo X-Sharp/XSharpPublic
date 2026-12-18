@@ -73,8 +73,7 @@ BEGIN NAMESPACE XSharp.RDD
             blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
             IF ( blockNbr > 0 )
                 // File Open ?
-                LOCAL isOk := ( SELF:_hFile != F_ERROR ) AS LOGIC
-                IF isOk
+                IF SELF:IsOpen
                     // We don't need to store all the data, just read block by block
                     // in a temporary buffer, to count the needed size
                     LOCAL memoBlock AS BYTE[]

@@ -66,6 +66,11 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExclusiveTableAliases", { warmup, runs => ExclusiveTableAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesInMemory", { warmup, runs => TemporaryCursorAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(4095, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoSmall", { warmup, runs => TemporaryCursorMemoBenchmark(256, 64, warmup, runs) }})
+    // Each 4088-byte memo and its 8-byte header occupy 4 KiB. The FPT header pushes row 256 over 1 MiB.
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoBelowLimit", { warmup, runs => TemporaryCursorMemoBenchmark(255, 4088, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoSpill", { warmup, runs => TemporaryCursorMemoBenchmark(256, 4088, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoLarge", { warmup, runs => TemporaryCursorMemoBenchmark(256, 16384, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})

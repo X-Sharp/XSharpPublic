@@ -30,8 +30,7 @@ INTERNAL CLASS FlexArea
     PRIVATE _lockCount  AS LONG
     PRIVATE _nextFree   AS DWORD
     PRIVATE _hotHeader AS LOGIC
-    PRIVATE _hFile	    AS IntPtr
-    PRIVATE _oStream   AS FileStream
+    PRIVATE _oStream   AS XSharp.IO.DbStream
 #ifdef DELETEDBLOCKS
     PRIVATE _DeadIndexBlocks AS ULStack
         internal LocIndex as LocationIndex
@@ -61,12 +60,11 @@ INTERNAL CLASS FlexArea
 
 
 
-    internal property FileHandle as IntPtr get _hFile
-    internal property Stream as FileStream get _oStream
+    INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET _oStream
 #ifdef DELETEDBLOCKS
     internal property DeadIndexBlocks as ULStack get _DeadIndexBlocks
 #endif
-    INTERNAL PROPERTY IsOpen     AS LOGIC GET SELF:_hFile != F_ERROR  .AND. SELF:_hFile != IntPtr.Zero
+    INTERNAL PROPERTY IsOpen     AS LOGIC GET SELF:_oStream != NULL
     INTERNAL PROPERTY ReadOnly   AS LOGIC GET _oRdd:ReadOnly
     INTERNAL PROPERTY Shared     AS LOGIC GET _oRdd:Shared
     INTERNAL PROPERTY NextFree   AS DWORD GET _nextFree
@@ -75,7 +73,6 @@ INTERNAL CLASS FlexArea
 
     INTERNAL CONSTRUCTOR(oRdd as Workarea)
         _oRdd  := oRdd
-        _hFile := F_ERROR
         SELF:_foxHeader   := FoxHeader{oRdd}
         SELF:_flexHeader  := FlexHeader{oRdd}
         SELF:_lockCount   := 0
@@ -109,15 +106,14 @@ INTERNAL CLASS FlexArea
     INTERNAL METHOD Error(ex AS Exception, iSubCode AS DWORD, iGenCode AS DWORD, strFunction AS STRING) AS VOID
         SELF:_oRdd:_dbfError(ex, iSubCode, iGenCode,strFunction)
 
-    INTERNAL METHOD SetStream(oStream AS FileStream, hFile AS IntPtr) AS VOID
+    INTERNAL METHOD SetStream(oStream AS XSharp.IO.DbStream) AS VOID
         _oStream := oStream
-        _hFile   := hFile
         SELF:_flexHeader:Stream := oStream
         SELF:_foxHeader:Stream  := oStream
         RETURN
 
-    INTERNAL METHOD Create(oStream as FileStream, hFile as IntPtr, blocksize as word) AS LOGIC
-        SELF:SetStream(oStream, hFile)
+    INTERNAL METHOD Create(oStream AS XSharp.IO.DbStream, blocksize as word) AS LOGIC
+        SELF:SetStream(oStream)
         IF ! SELF:_foxHeader:Write()
             SELF:Error(FException(), Subcodes.ERDD_CREATE_MEMO, Gencode.EG_WRITE, "FlexArea.CreateMemFile")
         ENDIF
@@ -131,8 +127,8 @@ INTERNAL CLASS FlexArea
         SELF:WriteHeader()
         RETURN TRUE
 
-    INTERNAL METHOD Open(oStream as FileStream, hFile as IntPtr) AS LOGIC
-        SELF:SetStream(oStream, hFile)
+    INTERNAL METHOD Open(oStream AS XSharp.IO.DbStream) AS LOGIC
+        SELF:SetStream(oStream)
         // Per default, Block Size if 512
         IF SELF:LockHeader(FALSE)
             SELF:_initContext()
@@ -158,9 +154,9 @@ INTERNAL CLASS FlexArea
             IF SELF:_lockCount > 0
                 SELF:UnLockHeader(FALSE)
             ENDIF
-            _oStream:Close()
-            SELF:SetStream(NULL, F_ERROR)
-            RETURN TRUE
+            VAR closed := _oStream:SafeClose()
+            SELF:SetStream(NULL)
+            RETURN closed
         ENDIF
         RETURN FALSE
 
@@ -470,7 +466,10 @@ INTERNAL CLASS FlexArea
 
     INTERNAL METHOD SetNewFileLength(nNewLength AS INT64) AS VOID
         IF SELF:IsOpen
-            _oStream:SafeSetLength(nNewLength)
+            IF !_oStream:SafeSetLength(nNewLength)
+                SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.SetNewFileLength")
+                RETURN
+            ENDIF
             SELF:_nextFree  := (DWORD) nNewLength / _blockSize
             SELF:_hotHeader := TRUE
         ENDIF
@@ -511,6 +510,11 @@ INTERNAL CLASS FlexArea
             lNewBlock := TRUE
         ENDIF
         IF lNewBlock
+            // Reserve the entire padded block before changing the header or the old memo.
+            IF !_oStream:IsPersistent .AND. !_oStream:SafeEnsureCapacity((INT64)_nextFree * _blockSize + neededLen)
+                SELF:_oRdd:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
+                RETURN -1
+            ENDIF
             IF SELF:LockHeader(TRUE)
                 LOCAL nPos AS DWORD
                 LOCAL lFoundDeletedBlock as LOGIC
@@ -693,7 +697,7 @@ INTERNAL CLASS FlexArea
         ENDIF
 
         TRY
-            _oStream:Unlock( nOffset, nLong )
+            _oStream:FileStream:Unlock( nOffset, nLong )
             unlocked := TRUE
         CATCH ex AS Exception
             unlocked := FALSE

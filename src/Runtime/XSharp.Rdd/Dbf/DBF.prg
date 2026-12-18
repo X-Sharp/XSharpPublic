@@ -80,6 +80,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECT PROPERTY HasMemo AS LOGIC GET SELF:_HasMemo
     NEW PROTECT PROPERTY Memo AS BaseMemo GET (BaseMemo) SELF:_Memo
     INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET SELF:_oStream
+    INTERNAL PROPERTY MemoStream AS XSharp.IO.DbStream GET (SELF:_Memo ASTYPE AbstractMemo)?:_oStream
 
 #ifdef INPUTBUFFER
     INTERNAL _inBuffer AS InputBuffer
@@ -1069,8 +1070,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IIF(creating, Gencode.EG_CREATE, Gencode.EG_OPEN))
         RETURN FALSE
 
-    INTERNAL METHOD RequireFileStream() AS FileStream
-        VAR file := SELF:_oStream:GetFileStream()
+    INTERNAL METHOD RequireFileStream(stream := NULL AS XSharp.IO.DbStream) AS FileStream
+        VAR file := (stream ?? SELF:_oStream):GetFileStream()
         IF file == NULL
             SELF:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
         ENDIF
@@ -2285,7 +2286,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             oResult := SELF:_fLocked
 
         CASE DbInfo.DBI_MEMOHANDLE
-            oResult := IntPtr.Zero      // Should be handled in the memo subclass
+        CASE DbInfo.DBI_MEMOSTREAM WHEN SELF:_Memo IS AbstractMemo
+            VAR memo := SELF:MemoStream
+            IF memo != NULL
+                VAR file := SELF:RequireFileStream(memo)
+                oResult := IIF(nOrdinal == DbInfo.DBI_MEMOHANDLE, (OBJECT)memo:FileHandle, file)
+            ELSEIF nOrdinal == DbInfo.DBI_MEMOHANDLE
+                oResult := IntPtr.Zero
+            ENDIF
         CASE DbInfo.DBI_MEMOEXT
             oResult := ""               // Should be handled in the memo subclass
         CASE DbInfo.DBI_MEMOBLOCKSIZE

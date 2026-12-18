@@ -30,6 +30,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 RETURN DBFDBT{}
             CASE "DBFNTX"
                 RETURN DBFNTX{}
+            CASE "DBFFPT"
+                RETURN DBFFPT{}
+            CASE "DBFMEMO"
+                RETURN DBFMEMO{}
             CASE "DBFCDX"
                 RETURN DBFCDX{}
             CASE "DBFVFP"
@@ -167,14 +171,16 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.False((LOGIC)table:Info(DbInfo.DBI_SHARED, NULL))
                     Assert.True(table:Exclusive)
                     Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
-                    Assert.True(File.Exists(fileName))
-                    Assert.True(File.Exists(memoName))
-                    handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
-                    memoHandle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
-                    Assert.NotNull(FGetStream(handle))
-                    Assert.NotNull(FGetStream(memoHandle))
+                    Assert.False(File.Exists(fileName))
+                    Assert.False(File.Exists(memoName))
                     Assert.True(table:Append(TRUE))
                     Assert.True(table:PutValue(1, "saved memo"))
+                    IF mode == "restore"
+                        VAR streams := ((ISchemaStorage)table):SchemaStreams()
+                        Assert.Equal(2, streams:Count)
+                        Assert.True(File.Exists(memoName))
+                        Assert.Same(streams[1], table:Info(DbInfo.DBI_MEMOSTREAM, NULL))
+                    ENDIF
                     IF mode != "delete"
                         Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
                         IF mode == "restore"
@@ -184,6 +190,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.Equal(mode != "retain", (LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
                     Assert.True(table:Exclusive)
                     Assert.False(table:Shared)
+                    handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
+                    Assert.True(File.Exists(fileName))
+                    Assert.Equal(mode != "delete", File.Exists(memoName))
+                    memoHandle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
+                    Assert.True(File.Exists(memoName))
+                    Assert.NotNull(FGetStream(handle))
+                    Assert.NotNull(FGetStream(memoHandle))
                 FINALLY
                     table:Close()
                 END TRY
@@ -229,11 +242,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PRIVATE STATIC METHOD WithMemoryCursor(work AS Action<DBFVFP, STRING>, width := 12 AS INT, ;
                 fields := NULL AS RddFieldInfo[]) AS VOID
             fields ??= <RddFieldInfo>{RddFieldInfo{"Id", "I:+", 4, 0}, RddFieldInfo{"City", "C", width, 0}}
-            WithTemporaryCursor(work, fields, FALSE)
+            WithTemporaryCursor(work, fields)
             RETURN
 
-        PRIVATE STATIC METHOD WithTemporaryCursor(work AS Action<DBFVFP, STRING>, fields := NULL AS RddFieldInfo[], ;
-                fileBacked := TRUE AS LOGIC) AS VOID
+        PRIVATE STATIC METHOD WithTemporaryCursor(work AS Action<DBFVFP, STRING>, fields := NULL AS RddFieldInfo[]) AS VOID
             WithRddDirectory({dir =>
                 VAR session := DataSession{"temporary DBFVFP"}
                 VAR previous := RuntimeState.SetDataSession(session)
@@ -245,7 +257,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(table:Exclusive)
                     Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
                     Assert.Equal(name, (STRING)table:Info(DbInfo.DBI_FULLPATH, NULL))
-                    Assert.Equal(fileBacked, File.Exists(name))
+                    Assert.Empty(Directory.GetFiles(dir))
                     work(table, name)
                 FINALLY
                     DataSession.Close(session)
@@ -483,8 +495,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PUBLIC METHOD CursorReaderMemoLifetime(width AS INT, readOnlySource AS LOGIC) AS VOID
             WithTemporaryCursor({table, name =>
                 VAR areas := RuntimeState.Workareas
-                VAR memo := (FileStream)table:Info(DbInfo.DBI_MEMOSTREAM, NULL)
-                VAR handle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
+                VAR memoName := (STRING)table:Info(DbInfo.DBI_MEMOPATH, NULL)
                 FOREACH VAR value IN <STRING>{"café", "second"}
                     Assert.True(table:Append(TRUE))
                     Assert.True(table:PutValue(1, value))
@@ -501,6 +512,21 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 VAR first := (DBFVFP)areas:CurrentWorkarea
                 Assert.True(first:ReadOnly)
                 Assert.Equal(width, first:GetField(1):Length)
+                Assert.Equal(memoName, (STRING)first:Info(DbInfo.DBI_MEMOPATH, NULL))
+                Assert.False(File.Exists(memoName))
+                VAR request := IIF(readOnlySource, DbInfo.DBI_MEMOHANDLE, DbInfo.DBI_MEMOSTREAM)
+                File.WriteAllText(memoName, "occupied")
+                Assert.Throws<RddError>({ => first:Info((INT)request, NULL) })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("occupied", File.ReadAllText(memoName))
+                Assert.Equal("café", (STRING)first:GetValue(1))
+                File.Delete(memoName)
+                VAR result := first:Info((INT)request, NULL)
+                Assert.True(File.Exists(memoName))
+                Assert.False(File.Exists(name))
+                Assert.Equal(result, table:Info((INT)request, NULL))
+                VAR memo := (FileStream)table:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                VAR handle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
                 Assert.Same(memo, first:Info(DbInfo.DBI_MEMOSTREAM, NULL))
                 Assert.Equal(handle, (IntPtr)first:Info(DbInfo.DBI_MEMOHANDLE, NULL))
                 Assert.Equal(memo:Name, (STRING)first:Info(DbInfo.DBI_MEMOPATH, NULL))
@@ -593,6 +619,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal(1, reader:GetValueLength(1))
                 table:Info(DbInfo.DBI_ROLLBACK, NULL)
                 Assert.Equal<BYTE>(block, (BYTE[])reader:GetValue(1))
+                Assert.False(File.Exists((STRING)reader:Info(DbInfo.DBI_MEMOPATH, NULL)))
             }, <RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
             RETURN
 
@@ -652,6 +679,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 VAR block := table:_getMemoBlockNumber(2)
                 Assert.True(table:PutValue(2, "short"))
                 Assert.Equal(block, table:_getMemoBlockNumber(2))
+                Assert.False(File.Exists((STRING)table:Info(DbInfo.DBI_MEMOPATH, NULL)))
             }, <RddFieldInfo>{RddFieldInfo{"Notes", "M:N", width, 0}, RddFieldInfo{"Other", "M", width, 0}, ;
                 RddFieldInfo{"_NullFlags", "0", 1, 0}})
             RETURN
@@ -693,6 +721,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(table:PutValueFile(1, input))
                 Assert.True(RuntimeState.Workareas:CloseArea(table))
                 Assert.Equal("saved", (STRING)reader:GetValue(1))
+                Assert.False(File.Exists((STRING)reader:Info(DbInfo.DBI_MEMOPATH, NULL)))
             })
             RETURN
 
@@ -896,6 +925,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     VAR name := Path.Combine(dir, "source.dbf")
                     Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, TRUE))
                     VAR table := (DBFVFP)session:CurrentWorkarea
+                    Assert.Equal(kind != "custom", File.Exists(name))
+                    Assert.Equal(kind == "mixed", File.Exists(Path.ChangeExtension(name, ".fpt")))
                     IF kind == "custom"
                         Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                         table:OrderInfo(DBOI_CUSTOM, DbOrderInfo{}{Result := TRUE})
@@ -1101,12 +1132,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 ENDIF
                 VAR reader := OpenCdxReader(table)
                 AssertCdxSeek(reader, 7, 1)
-                Assert.Equal(persistent .OR. memo, File.Exists(name))
+                Assert.Equal(persistent, File.Exists(name))
                 Assert.Equal(persistent, File.Exists(indexName))
                 VAR handle := (IntPtr)reader:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
                 VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
                 Assert.Same(stream, FGetStream(handle))
-                Assert.Equal(persistent .OR. memo, File.Exists(name))
+                Assert.Equal(persistent, File.Exists(name))
+                Assert.Equal(persistent .AND. memo, File.Exists(Path.ChangeExtension(name, ".fpt")))
                 Assert.True(File.Exists(indexName))
                 IF !readOnlySource
                     Assert.True(table:PutValue(1, 8))
@@ -1662,10 +1694,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.False(table:OrderListRebuild())
                     AssertCursorInUse()
                     Assert.False(DbTransactionManager.CurrentSession:TryGetParticipant(name, OUT NULL))
+                    VAR memoName := Path.ChangeExtension(name, ".fpt")
+                    Assert.Equal(driver != "temporary", File.Exists(memoName))
                     Assert.True(table:GoTop())
                     Assert.True(table:PutValue(1, 8))
                     Assert.True(table:PutValue(2, "Paris"))
                     Assert.True(table:GoCold())
+                    Assert.True(File.Exists(memoName))
                     Assert.Equal("Paris", (STRING)reader:GetValue(2))
                     AssertCdxSeek(reader, 7, 0)
                     AssertCdxSeek(reader, 8, 1)
@@ -1911,21 +1946,161 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData("G"), InlineData("P"), InlineData("W")];
-        PUBLIC METHOD TemporaryMemoTypesRequireFiles(fieldType AS STRING) AS VOID
+        // The FPT has a 1 KiB header and an eight-byte token per memo. With 100-byte
+        // blocks the next token and its value fit, but the padding crosses the limit.
+        [Theory, InlineData(64, 1024, 1048576), InlineData(100, 1100, 1048500)];
+        PUBLIC METHOD MemoryMemoSpill(blockSize AS INT, firstOffset AS INT, nextOffset AS INT) AS VOID
+            VAR previous := RuntimeState.MemoBlockSize
+            VAR extension := RuntimeState.SetValue(Set.MemoExt, ".custom")
+            TRY
+                RuntimeState.MemoBlockSize := (WORD)blockSize
+                WithTemporaryCursor({table, name =>
+                    VAR memoName := Path.ChangeExtension(name, ".custom")
+                    VAR original := String{c'x', nextOffset - firstOffset - 8}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, original))
+                    Assert.True(table:Flush())
+                    Assert.True(CoreDb.UseCursorAgain(TRUE, table, "spillreader"))
+                    VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.Equal(memoName, (STRING)reader:Info(DbInfo.DBI_MEMOPATH, NULL))
+                    Assert.False(File.Exists(memoName))
+                    File.WriteAllText(memoName, "occupied")
+                    Assert.Throws<RddError>({ => table:PutValue(1, "new") })
+                    Assert.NotNull(RuntimeState.LastRddError)
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal("occupied", File.ReadAllText(memoName))
+                    Assert.Equal(firstOffset, table:_getMemoBlockNumber(1) * blockSize)
+                    Assert.Equal(original, (STRING)reader:GetValue(1))
+                    File.Delete(memoName)
+                    Assert.True(table:PutValue(1, "new"))
+                    Assert.Equal(nextOffset, table:_getMemoBlockNumber(1) * blockSize)
+                    Assert.True(File.Exists(memoName))
+                    Assert.False(File.Exists(name))
+                    Assert.Equal("new", (STRING)reader:GetValue(1))
+                    VAR stream := (FileStream)reader:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                    Assert.Equal((INT64)nextOffset + blockSize, stream:Length)
+                    Assert.Same(stream, FGetStream((IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)))
+                    Assert.True(table:Refresh())
+                    Assert.Equal(original, (STRING)reader:GetValue(1))
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.True(RuntimeState.Workareas:CloseArea(table))
+                    Assert.False(File.Exists(memoName))
+                })
+            FINALLY
+                RuntimeState.MemoBlockSize := previous
+                RuntimeState.SetValue(Set.MemoExt, extension)
+            END TRY
+            RETURN
+
+        [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD MemoryMemoDetach(reopen AS LOGIC, persisted AS LOGIC) AS VOID
+            WithTemporaryCursor({table, name =>
+                VAR memoName := Path.ChangeExtension(name, ".fpt")
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "original"))
+                Assert.True(table:Flush())
+                Assert.Throws<RddError>({ => table:CreateMemFile(table:OpenInfo) })
+                RuntimeState.LastRddError := NULL
+                Assert.Throws<RddError>({ => table:OpenMemFile(table:OpenInfo) })
+                RuntimeState.LastRddError := NULL
+                Assert.False(File.Exists(memoName))
+                IF persisted
+                    Assert.NotNull(table:Info(DbInfo.DBI_MEMOSTREAM, NULL))
+                ELSE
+                    File.WriteAllText(memoName, "occupied")
+                    Assert.Throws<RddError>({ => table:CloseMemFile() })
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal("original", (STRING)table:GetValue(1))
+                    Assert.Equal("occupied", File.ReadAllText(memoName))
+                    File.Delete(memoName)
+                ENDIF
+                Assert.True(table:CloseMemFile())
+                Assert.False(table:CloseMemFile())
+                Assert.True(File.Exists(memoName))
+                Assert.False(File.Exists(name))
+                Assert.Equal(IntPtr.Zero, (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL))
+                IF reopen
+                    Assert.True(table:OpenMemFile(table:OpenInfo))
+                    Assert.Equal("original", (STRING)table:GetValue(1))
+                ENDIF
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(memoName))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryMemoIndexCollision() AS VOID
+            VAR extension := RuntimeState.SetValue(Set.MemoExt, ".cdx")
+            TRY
+                WithTemporaryCursor({table, name =>
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "saved"))
+                    Assert.Throws<RddError>({ => table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}) })
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal(0, (INT)table:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                    Assert.False(File.Exists(Path.ChangeExtension(name, ".cdx")))
+                    Assert.Equal("saved", (STRING)table:GetValue(1))
+                }, <RddFieldInfo>{RddFieldInfo{"Notes", "M", 4, 0}, RddFieldInfo{"ID", "I", 4, 0}})
+            FINALLY
+                RuntimeState.SetValue(Set.MemoExt, extension)
+            END TRY
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryMemoEditsAndClose() AS VOID
+            WithTemporaryCursor({table, name =>
+                VAR memoName := Path.ChangeExtension(name, ".fpt")
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "discard"))
+                Assert.True(table:Delete())
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "keep"))
+                Assert.True(table:Pack())
+                Assert.True(table:GoTop())
+                Assert.Equal("keep", (STRING)table:GetValue(1))
+                Assert.True(table:Zap())
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "after zap"))
+                Assert.True(table:Flush())
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(memoName))
+                File.WriteAllText(memoName, "unrelated")
+                Assert.False(CoreDb.FieldPut(1, String{c'y', 1024 * 1024}))
+                Assert.NotNull(RuntimeState.LastRddError)
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("after zap", (STRING)table:GetValue(1))
+                Assert.Throws<RddError>({ => table:Info(DbInfo.DBI_ISTEMPORARY, FALSE) })
+                RuntimeState.LastRddError := NULL
+                Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+                Assert.Equal("unrelated", File.ReadAllText(memoName))
+            })
+            RETURN
+
+        [Theory, InlineData("G", FALSE), InlineData("P", TRUE)];
+        PUBLIC METHOD MemoryMemoCreateCollision(fieldType AS STRING, directoryExists AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 VAR info := DbOpenInfo{Path.Combine(dir, "binary.dbf"), "binary", 1, FALSE, FALSE}
                 info:CreateTemporary := TRUE
-                VAR table := DBFVFP{}
-                TRY
-                    table:SetFieldExtent(1)
-                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
-                    Assert.True(table:Create(info))
-                    Assert.True(File.Exists(info:FullName))
-                FINALLY
-                    table:Close()
-                END TRY
-                Assert.Empty(Directory.GetFiles(dir))
+                VAR memoName := Path.ChangeExtension(info:FullName, ".fpt")
+                IF directoryExists
+                    Directory.CreateDirectory(memoName)
+                ELSE
+                    File.WriteAllText(memoName, "unrelated")
+                ENDIF
+                USING VAR table := DBFVFP{}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                Assert.Throws<RddError>({ => table:Create(info) })
+                RuntimeState.LastRddError := NULL
+                Assert.False(table:Exclusive)
+                Assert.False(File.Exists(info:FullName))
+                IF directoryExists
+                    Assert.True(Directory.Exists(memoName))
+                ELSE
+                    Assert.Equal("unrelated", File.ReadAllText(memoName))
+                ENDIF
             })
             RETURN
 
@@ -2153,13 +2328,14 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        [Theory, InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFFPT"), InlineData("DBFMEMO")];
         PUBLIC METHOD LegacyMemoPointers(driver AS STRING) AS VOID
             WithRddDirectory({dir =>
                 VAR fileName := Path.Combine(dir, "legacy.dbf")
                 FOREACH VAR createNew IN <LOGIC>{TRUE, FALSE}
                     VAR table := NewTable(driver)
                     VAR info := DbOpenInfo{fileName, "legacy", 1, FALSE, FALSE}
+                    LOCAL handle AS IntPtr
                     TRY
                         IF createNew
                             table:SetFieldExtent(1)
@@ -2174,9 +2350,15 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                             Assert.Equal("unchanged pointer layout", (STRING)table:GetValue(1))
                         ENDIF
                         Assert.Equal(10, (INT)table:FieldInfo(1, DbFieldInfo.DBS_LEN, NULL))
+                        handle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
+                        VAR memo := (FileStream)table:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                        Assert.Same(memo, FGetStream(handle))
+                        Assert.True(File.Exists(memo:Name))
                     FINALLY
                         table:Close()
                     END TRY
+                    Assert.Null(FGetStream(handle))
+                    Assert.Equal(IntPtr.Zero, (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL))
                 NEXT
             })
             RETURN

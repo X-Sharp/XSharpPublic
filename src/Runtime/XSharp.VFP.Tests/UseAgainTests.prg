@@ -46,8 +46,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 USE (path) AGAIN IN 0 ALIAS secondreader NOUPDATE
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
-                Check.Equal(withMemo, File.Exists(path))
-                Check.Equal(withMemo, File.Exists(memoPath))
+                Check.False(File.Exists(path))
+                Check.False(File.Exists(memoPath))
                 Check.ThrowsAny<Error>({ =>
                     UPDATE secondreader SET LongDisplayLabel = "blocked"
                 })
@@ -71,7 +71,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
                 Check.Equal(IIF(writable, "changed", "two"), ((STRING)FieldGet(2)):TrimEnd())
-                Check.Equal(withMemo, File.Exists(path))
+                Check.False(File.Exists(memoPath))
+                IF withMemo
+                    Check.IsAssignableFrom<FileStream>(DbInfo(DBI_MEMOSTREAM))
+                ENDIF
+                Check.False(File.Exists(path))
                 DbCloseArea("firstreader")
                 Check.Equal(withMemo, File.Exists(memoPath))
                 DbCloseArea("thirdreader")
@@ -443,7 +447,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 SELECT id + 10 AS id, notes FROM original INTO CURSOR original READWRITE
                 Check.Equal(17, (INT)FieldGet(1))
                 Check.NotEqual(path, DBF())
-                Check.Equal(withMemo, File.Exists(DBF()))
+                Check.False(File.Exists(DBF()))
+                Check.False(File.Exists(System.IO.Path.ChangeExtension(DBF(), ".fpt")))
                 FieldPut(2, "replacement")
                 DbSelectArea("oldrows")
                 Check.Equal(7, (INT)FieldGet(1))

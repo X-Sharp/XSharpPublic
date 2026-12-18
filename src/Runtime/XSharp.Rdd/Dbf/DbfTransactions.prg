@@ -559,7 +559,7 @@ END CLASS
             IF DbTransactionManager.TransactionDurability
                 context:RegisterDurableFile(rdd:Stream:FileStream)
                 IF rdd:Memo IS FPTMemo VAR fpt .AND. fpt:IsOpen
-                    context:RegisterDurableFile(fpt:_oStream, rdd:Stream:FileName)
+                    context:RegisterDurableFile(rdd:RequireFileStream(fpt:_oStream), rdd:Stream:FileName)
                 ENDIF
             ENDIF
             SELF:_isCommitting := TRUE
@@ -578,7 +578,7 @@ END CLASS
                     THROW IOException{"Committed record count changed during transaction: " + SELF:_canonicalPath}
                 ENDIF
                 IF SELF:_levels[0] != NULL .AND. SELF:_levels[0]:AllocatedMemoBlocks:Count > 0
-                    IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen .OR. memo:_oStream == NULL
+                    IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
                         THROW IOException{"Could not flush transaction memo file: " + SELF:_canonicalPath}
                     ENDIF
                     DbCommitJournal.Probe("memo.flush", SELF:_canonicalPath)

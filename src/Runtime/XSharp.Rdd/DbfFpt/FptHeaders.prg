@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -16,12 +16,12 @@ BEGIN NAMESPACE XSharp.RDD
 INTERNAL ABSTRACT CLASS FptHeader
     PROTECT INITONLY _Buffer AS BYTE[]
     PROTECT INITONLY _oRDD  AS Workarea
-    PROTECT _Stream as FileStream
+    PROTECT _Stream as XSharp.IO.DbStream
     PROTECT INITONLY _OffSet as LONG
     PROTECT INITONLY _Length AS LONG
     PRIVATE CONST LOCK_TIMEOUT := 10_000 AS LONG    // Milliseconds
     PRIVATE CONST LOCK_WAIT    := 4 AS LONG // Ticks (18.2 per second)
-    INTERNAL PROPERTY Stream   AS FileStream GET SELF:_Stream SET SELF:_Stream := value
+    INTERNAL PROPERTY Stream   AS XSharp.IO.DbStream GET SELF:_Stream SET SELF:_Stream := value
     INTERNAL PROPERTY ReadOnly as LOGIC GET _oRDD:ReadOnly
     INTERNAL PROPERTY Shared   as LOGIC GET _oRDD:Shared
     PROTECTED PROPERTY Buffer as BYTE[] GET _Buffer

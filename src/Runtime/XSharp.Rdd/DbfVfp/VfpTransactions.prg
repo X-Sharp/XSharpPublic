@@ -16,10 +16,18 @@ USING STATIC XSharp.Conversions
 
 BEGIN NAMESPACE XSharp.RDD
 PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
-    PRIVATE METHOD PersistCursorFiles() AS VOID
-        SELF:RequireFileStream()
+    PRIVATE METHOD PersistCursorFiles(schema := NULL AS List<FileStream>) AS VOID
+        VAR file := SELF:RequireFileStream()
+        schema?:Add(file)
+        VAR memo := SELF:MemoStream
+        IF memo != NULL
+            file := SELF:RequireFileStream(memo)
+            schema?:Add(file)
+        ENDIF
         FOREACH VAR bag IN SELF:_indexList:Bags
-            IF !bag:IsPersistent
+            IF schema != NULL .AND. bag:Structural
+                schema:Add(bag:RequireFileStream())
+            ELSEIF !bag:IsPersistent
                 bag:RequireFileStream()
             ENDIF
         NEXT
@@ -30,15 +38,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             THROW IOException{"Cannot flush schema files " + SELF:FullPath}
         ENDIF
         VAR streams := List<FileStream>{}
-        streams:Add(SELF:RequireFileStream())
-        IF SELF:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-            streams:Add(memo:_oStream)
-        ENDIF
-        FOREACH VAR bag IN SELF:_indexList:Bags
-            IF bag:Structural
-                streams:Add(bag:RequireFileStream())
-            ENDIF
-        NEXT
+        SELF:PersistCursorFiles(streams)
         RETURN streams
 
     PRIVATE _publicationGeneration AS INT64
@@ -446,8 +446,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             ENDIF
         ENDIF
 
-        IF SELF:DeleteOnClose .AND. SELF:_Memo IS AbstractMemo VAR memo .AND. memo:IsOpen
-            cMemoName := memo:FileName
+        IF SELF:DeleteOnClose .AND. SELF:_Memo IS AbstractMemo VAR memo
+            cMemoName := memo:PersistentFile
         ENDIF
         VAR hasFile := SELF:Stream != NULL .AND. SELF:Stream:IsPersistent
         LOCAL index := NULL AS CdxOrderBag

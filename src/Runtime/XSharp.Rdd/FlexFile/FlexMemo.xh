@@ -171,9 +171,8 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
 #ifdef RDD_FPT
    INTERNAL METHOD DetachStorage() AS VOID
-      SELF:_hFile := F_ERROR
       SELF:_oStream := NULL
-      SELF:_area:SetStream(NULL, F_ERROR)
+      SELF:_area:SetStream(NULL)
       RETURN
 
    OVERRIDE METHOD CloseMemFile() AS LOGIC
@@ -193,7 +192,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       #endif
       isOk := SUPER:CreateMemFile(info)
       IF isOk
-         isOk := _area:Create(_oStream, _hFile, RuntimeState.MemoBlockSize)
+         isOk := _area:Create(_oStream, RuntimeState.MemoBlockSize)
       ELSE
          SELF:Error( FException(), ERDD.CREATE_MEMO, XSharp.Gencode.EG_CREATE, "FPTMemo.CreateMemFile")
       ENDIF
@@ -211,13 +210,12 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
             SELF:BlockSize := memo:BlockSize
             SELF:_ReadOnly := TRUE
             SELF:_Shared := FALSE
-            SELF:_hFile := memo:_hFile
             SELF:_oStream := memo:_oStream
             IF _oStream:Length < FoxHeader.FOXHEADER_LENGTH
                _oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "FPTMemo.OpenMemFile")
                RETURN FALSE
             ENDIF
-            RETURN SELF:_area:Open(_oStream, _hFile)
+            RETURN SELF:_area:Open(_oStream)
          ENDIF
          IF _oRdd:RejectStorageChange(__FUNCTION__)
             RETURN FALSE
@@ -228,7 +226,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       #endif
       isOk := SUPER:OpenMemFile(info)
       IF isOk
-         isOk := _area:Open(_oStream, _hFile)
+         isOk := _area:Open(_oStream)
       ELSE
          SELF:Error( FException(),ERDD.OPEN_MEMO, XSharp.Gencode.EG_OPEN ,"FPTMemo.OpenMemFile")
          isOk := FALSE

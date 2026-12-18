@@ -415,7 +415,9 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 `CREATE CURSOR` and `SELECT` open temporary cursors exclusively, regardless of `SET EXCLUSIVE`. This includes read-only results. Changing `DBI_ISTEMPORARY` on an open table controls deletion on close and preserves its sharing mode.
 
-SQL intermediates and `SELECT` results, including read-only cursors, start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. `CREATE CURSOR` reopens a physical DBF.
+SQL intermediates and `SELECT` results, including read-only cursors, start in memory on DBFVFP. This includes the FPT for text and binary Memo, General and Picture fields. Cursors with Blob fields start on disk. `CREATE CURSOR` reopens a physical DBF and any associated memo file.
+
+The DBF and FPT each have an independent 1 MiB limit. The DBF limit includes the header and end-of-file marker. The FPT limit includes headers, block padding and any replacement blocks allocated during edits. Crossing either limit moves only that file to disk. A failed spill leaves the previous memo value available.
 
 A new structural CDX on an exclusive, nontransactional temporary DBFVFP cursor starts in memory, even when the DBF or FPT is on disk. All tags in that CDX share an independent 1 MiB limit. Each file moves to disk when it exceeds its own limit. Ordinary flushes and `REINDEX` can keep a small index in memory. Existing and independent index files stay on disk.
 
@@ -423,15 +425,15 @@ When a `SELECT` replaces its own source, it builds the result under a temporary 
 
 SQL and the RDD enforce read-only access to `SELECT` results unless you specify `READWRITE`. The underlying DBF and memo files remain writable. Writing directly through `DBI_FILESTREAM`, `DBI_FILEHANDLE`, `DBI_MEMOSTREAM` or `DBI_MEMOHANDLE` bypasses this protection and can corrupt the cursor.
 
-`DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE` creates only the DBF if needed. Requesting `DBOI_FILESTREAM` or `DBOI_FILEHANDLE` creates only the selected CDX. Detaching a structural CDX also creates its file so it can be reopened. Direct writes through a physical handle or stream bypass `DbStream.Generation` and can invalidate cached index pages.
+`DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. `DBI_MEMOPATH` likewise returns the logical memo path. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE` creates only the DBF if needed. Requesting `DBI_MEMOSTREAM` or `DBI_MEMOHANDLE` through any alias creates only the FPT if needed. Requesting `DBOI_FILESTREAM` or `DBOI_FILEHANDLE` creates only the selected CDX. Explicitly closing the memo file with `CloseMemFile()` or detaching the structural CDX writes that file to disk so it can be reopened. Direct writes through a physical handle or stream bypass `DbStream.Generation` and can invalidate cached index pages.
 
-Schema changes that require physical files, transactional writes and clearing `DBI_ISTEMPORARY` materialize both files as needed. The cursor removes its temporary files on close unless retained by clearing `DBI_ISTEMPORARY`.
+Schema changes that require physical files, transactional writes and clearing `DBI_ISTEMPORARY` materialize the DBF, FPT and structural CDX as needed. Closing the last alias removes the temporary files unless you cleared `DBI_ISTEMPORARY`.
 
 ### Read-only work areas on exclusive tables
 
 `USE (DBF("cities")) AGAIN IN 0 ALIAS otherCities NOUPDATE` opens a read-only work area on the same exclusive table in the current data session. X# requires `NOUPDATE` for this operation. The original can be writable or read-only. Ordinary file opens remain subject to the exclusive lock.
 
-The built-in DBF driver supports plain free tables. DBFCDX and DBFVFP also support FPT memos and multiple independent CDX files, with or without a structural CDX. DBFVFP supports free tables, database members and temporary cursors. Temporary cursors can keep the DBF and structural CDX in memory. Independent CDXs stay on disk and survive closing the cursor. Database containers, Blob fields, custom tags, nonstructural candidate tags and detached structural indexes are ineligible.
+The built-in DBF driver supports plain free tables. DBFCDX and DBFVFP also support FPT memos and multiple independent CDX files, with or without a structural CDX. DBFVFP supports free tables, database members and temporary cursors. Temporary cursors can keep the DBF, FPT and structural CDX in memory across aliases. Independent CDXs stay on disk and survive closing the cursor. Database containers, Blob fields, custom tags, nonstructural candidate tags and detached structural indexes are ineligible.
 
 The new alias inherits all open CDXs in the same order. Omit `INDEX` or name every independent CDX in that order, leaving the structural CDX implicit. For example, with `cities.cdx`, `names.cdx` and `regions.cdx` open, use `USE (DBF("cities")) AGAIN IN 0 ALIAS otherCities NOUPDATE INDEX names, regions ORDER TAG byname OF names`. Recompile with the updated FoxPro command definitions to validate an explicit `INDEX` list before opening the alias.
 

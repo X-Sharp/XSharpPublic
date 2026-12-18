@@ -246,26 +246,45 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
-    [Fact];
-    PUBLIC METHOD AlterMemoryCursor() AS VOID
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    PUBLIC METHOD AlterMemoryCursor(blockMemo AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
-            CREATE CURSOR file_src (id I)
-            INSERT INTO file_src VALUES (7)
-            SELECT id FROM file_src INTO CURSOR file_alter READWRITE
+            CREATE CURSOR file_src (id I, notes M)
+            INSERT INTO file_src VALUES (7, "saved")
+            SELECT * FROM file_src INTO CURSOR file_alter READWRITE
             INDEX ON id TAG byid
             VAR source := DBF()
             VAR indexPath := Path.ChangeExtension(source, ".cdx")
+            VAR memoPath := Path.ChangeExtension(source, ".fpt")
             Check.False(File.Exists(source))
             Check.False(File.Exists(indexPath))
+            Check.False(File.Exists(memoPath))
+            IF blockMemo
+                File.WriteAllText(memoPath, "unrelated")
+                TRY
+                    Check.Throws<RddError>({ => __SqlAlterTableCommon("ALTER TABLE file_alter ADD COLUMN extra I") })
+                    RuntimeState.LastRddError := NULL
+                    Check.Equal("unrelated", File.ReadAllText(memoPath))
+                    Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
+                    Check.Equal(2, (INT)FCount())
+                    Check.True(Seek(7, "file_alter", "byid"))
+                    Check.Equal("saved", (STRING)FieldGet(2))
+                FINALLY
+                    File.Delete(memoPath)
+                END TRY
+            ENDIF
             Check.True(__SqlAlterTableCommon("ALTER TABLE file_alter ADD COLUMN extra I"))
             Check.True(File.Exists(source))
+            Check.True(File.Exists(memoPath))
             Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
-            Check.Equal(2, (INT)FCount())
+            Check.Equal(3, (INT)FCount())
             Check.True(Seek(7, "file_alter", "byid"))
             Check.Equal(7, (INT)FieldGet(1))
+            Check.Equal("saved", (STRING)FieldGet(2))
             DbCloseArea()
             Check.False(File.Exists(source))
             Check.False(File.Exists(indexPath))
+            Check.False(File.Exists(memoPath))
         }, FALSE)
         RETURN
 
@@ -337,10 +356,13 @@ PUBLIC CLASS SqlSafetyTests
             LOCAL fail := { sender, args =>
                 IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
                     captured := (STRING)args:Data
-                    Check.Equal(withMemo, File.Exists(captured))
-                    IF !withMemo
+                    Check.False(File.Exists(Path.ChangeExtension(captured, ".fpt")))
+                    IF withMemo
+                        Check.IsAssignableFrom<FileStream>(sender:Info(DBI_MEMOSTREAM, NULL))
+                    ELSE
                         File.WriteAllText(Path.ChangeExtension(captured, ".fpt"), "unrelated")
                     ENDIF
+                    Check.False(File.Exists(captured))
                     THROW InvalidOperationException{"Injected SELECT cursor failure"}
                 ENDIF
             } AS XSharp.DbNotifyEventHandler
@@ -357,6 +379,7 @@ PUBLIC CLASS SqlSafetyTests
                 Check.False(File.Exists(captured))
                 Check.False(Used("handoff_result"))
                 Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal("saved", (STRING)FieldGet(2))
                 Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
                 VAR companion := Path.ChangeExtension(captured, ".fpt")
                 IF withMemo
@@ -391,7 +414,7 @@ PUBLIC CLASS SqlSafetyTests
                     created := sender
                     stageArea := sender:Area
                     stageAlias := sender:Alias
-                    Check.Equal(withMemo, File.Exists((STRING)args:Data))
+                    Check.False(File.Exists((STRING)args:Data))
                     stream := IIF(replaceSource, FGetStream((IntPtr)sender:Info(DBI_FILEHANDLE, NULL)), ;
                         (FileStream)sender:Info(DBI_FILESTREAM, NULL))
                 ENDIF
@@ -413,15 +436,17 @@ PUBLIC CLASS SqlSafetyTests
             ENDIF
             Check.Same(stream, (OBJECT)DbInfo(DBI_FILESTREAM))
             Check.Equal(1, (INT)FieldGet(1))
+            VAR memoPath := Path.ChangeExtension(DBF(), ".fpt")
+            Check.False(File.Exists(memoPath))
             IF withMemo
                 VAR memo := (FileStream)DbInfo(DBI_MEMOSTREAM)
+                Check.True(File.Exists(memoPath))
                 Check.True(memo:CanWrite)
                 Check.Same(memo, FGetStream((IntPtr)DbInfo(DBI_MEMOHANDLE)))
                 Check.Throws<RddError>({ => created:PutValue(2, "changed") })
                 RuntimeState.LastRddError := NULL
                 Check.Equal("saved", (STRING)FieldGet(2))
             ENDIF
-            VAR memoPath := Path.ChangeExtension(DBF(), ".fpt")
             CloseCursorAndCheckStream(FALSE)
             Check.False(File.Exists(memoPath))
         }, FALSE)
@@ -478,6 +503,45 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
+    [Theory, InlineData(0), InlineData(32), InlineData(1048576)];
+    PUBLIC METHOD MemoCursorSize(memoSize AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR size_src (id I, notes M NULL)
+            VAR payload := Replicate("x", (DWORD)memoSize)
+            IF memoSize > 0
+                DbAppend()
+                FieldPut(1, 1)
+                FieldPut(2, payload)
+                INSERT INTO size_src VALUES (2, .NULL.)
+            ENDIF
+            SELECT * FROM size_src INTO CURSOR size_result READWRITE
+            VAR oldMemo := Path.ChangeExtension(DBF(), ".fpt")
+            VAR spilled := memoSize == 1048576
+            Check.False(File.Exists(DBF()))
+            Check.Equal(spilled, File.Exists(oldMemo))
+            IF memoSize > 0
+                Check.Equal(payload, (STRING)FieldGet(2))
+                payload += "!"
+                FieldPut(2, payload)
+                DbCommit()
+            ENDIF
+            SELECT * FROM size_result INTO CURSOR size_result
+            Check.True((LOGIC)DbInfo(DBI_READONLY))
+            Check.False(File.Exists(oldMemo))
+            Check.Equal(IIF(memoSize == 0, 0, 2), (INT)RecCount())
+            IF memoSize > 0
+                Check.Equal(payload, (STRING)FieldGet(2))
+                DbSkip()
+                Check.True(IsNull(FieldGet(2)))
+            ENDIF
+            VAR memoPath := Path.ChangeExtension(DBF(), ".fpt")
+            Check.False(File.Exists(DBF()))
+            Check.Equal(spilled, File.Exists(memoPath))
+            DbCloseArea()
+            Check.False(File.Exists(memoPath))
+        }, FALSE)
+        RETURN
+
     PRIVATE STATIC METHOD CountCursorReaders(source AS IRdd, work AS Action) AS INT
         VAR readers := List<IRdd>{}
         LOCAL observe := { sender, args =>
@@ -486,11 +550,13 @@ PUBLIC CLASS SqlSafetyTests
                 Check.NotEqual(source:Area, sender:Area)
                 Check.True((LOGIC)sender:Info(DBI_ISREADONLY, NULL))
                 Check.Equal(source:GetType(), sender:GetType())
-                Check.Equal(source:Info(DBI_ISTEMPORARY, NULL), sender:Info(DBI_ISTEMPORARY, NULL))
+                VAR temporary := (LOGIC)source:Info(DBI_ISTEMPORARY, NULL)
+                Check.Equal(temporary, (LOGIC)sender:Info(DBI_ISTEMPORARY, NULL))
                 VAR storage := source:Info(DBI_CURSORSTORAGE, NULL)
                 Check.NotNull(storage)
                 Check.Same(storage, sender:Info(DBI_CURSORSTORAGE, NULL))
-                IF source IS DBFCDX
+                // Requesting a memo stream would force an in-memory FPT to disk.
+                IF source IS DBFCDX .AND. !temporary
                     Check.Same(source:Info(DBI_MEMOSTREAM, NULL), sender:Info(DBI_MEMOSTREAM, NULL))
                 ENDIF
                 readers:Add(sender)
@@ -789,9 +855,10 @@ PUBLIC CLASS SqlSafetyTests
             INSERT INTO memo_src VALUES (2, "second")
             INSERT INTO memo_src VALUES (3, .NULL.)
             INSERT INTO memo_src VALUES (4, "hidden")
+            SELECT * FROM memo_src INTO CURSOR memo_src READWRITE
             INDEX ON id TAG byid
             VAR source := RuntimeState.Workareas:CurrentWorkarea
-            VAR memo := (FileStream)DbInfo(DBI_MEMOSTREAM)
+            VAR sourcePath := DBF()
             DbSetFilter("id < 4")
             DbGoTo(2)
             LOCAL joinRows := { =>
@@ -799,7 +866,7 @@ PUBLIC CLASS SqlSafetyTests
                     JOIN memo_src b ON b.id = a.id + 1 ORDER BY a.id INTO CURSOR memo_result
             } AS Action
             Check.Equal(1, CountCursorReaders(source, joinRows))
-            Check.NotSame(memo, (OBJECT)DbInfo(DBI_MEMOSTREAM))
+            Check.False(File.Exists(Path.ChangeExtension(DBF(), ".fpt")))
             VerifyTable(2, "Independent memo positions", TRUE, {{"first", "second"}, {"second", NULL}})
             Check.True(CountCursorReaders(source, { =>
                 SELECT a.id FROM memo_src a WHERE EXISTS ;
@@ -812,8 +879,11 @@ PUBLIC CLASS SqlSafetyTests
             Check.Equal("id < 4", DbFilter())
             DbSetFilter("memo_src->id < 4")
             Check.Equal(0, CountCursorReaders(source, joinRows))
+            Check.False(File.Exists(sourcePath))
+            Check.False(File.Exists(Path.ChangeExtension(sourcePath, ".fpt")))
+            Check.False(File.Exists(Path.ChangeExtension(sourcePath, ".cdx")))
+            Check.NotSame(source:Info(DBI_MEMOSTREAM, NULL), (OBJECT)DbInfo(DBI_MEMOSTREAM))
             VerifyTable(2, "Alias-bound memo filter uses a snapshot", TRUE, {{"first", "second"}, {"second", NULL}})
-            Check.True(memo:CanRead)
         }, disabled)
         RETURN
 

@@ -152,18 +152,6 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
             LOCAL oResult := NULL AS OBJECT
             SWITCH nOrdinal
-            CASE DbInfo.DBI_MEMOHANDLE
-                IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
-                    oResult := SELF:oFlexMemo:_hFile
-                ELSE
-                    oResult := IntPtr.Zero
-                ENDIF
-            CASE DbInfo.DBI_MEMOSTREAM
-                IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
-                    oResult := SELF:oFlexMemo:_oStream
-                ELSE
-                    oResult := NULL
-                ENDIF
             CASE DbInfo.DBI_MEMOEXT
                 IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
                     oResult := System.IO.Path.GetExtension(SELF:oFlexMemo:FileName)

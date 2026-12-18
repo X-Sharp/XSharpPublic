@@ -108,8 +108,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 SELF:_dbfError(IOException{"Temporary file already exists: " + SELF:_FileName}, ERDD.CREATE_FILE, Gencode.EG_CREATE)
                 RETURN FALSE
             ENDIF
-            // Memo columns include Blob, which is not covered by IsMemo().
-            IF SELF:_Fields:Any({ field => field IS DbfMemoColumn })
+            IF SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
                 RETURN SUPER:_OpenStream(TRUE)
             ENDIF
             SELF:_oStream := XSharp.IO.DbStream{SELF:_FileName}

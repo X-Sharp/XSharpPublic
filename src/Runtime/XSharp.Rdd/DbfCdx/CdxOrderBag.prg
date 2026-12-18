@@ -246,7 +246,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         #region Open and Close etc
         PRIVATE METHOD CheckTemporaryPath(fileName AS STRING) AS VOID
-            IF System.IO.File.Exists(fileName) .OR. Directory.Exists(fileName)
+            IF System.IO.File.Exists(fileName) .OR. Directory.Exists(fileName) .OR. ;
+               String.Equals(SELF:_oRdd:MemoStream?:FileName, fileName, StringComparison.OrdinalIgnoreCase)
                 SELF:_oRdd:_dbfError(ERDD.CREATE_FILE, Gencode.EG_CREATE, "CdxOrderBag.CreateBag", fileName)
             ENDIF
             RETURN

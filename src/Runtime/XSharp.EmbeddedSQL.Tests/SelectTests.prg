@@ -3053,6 +3053,35 @@ FUNCTION TestUnionFunctionality() AS VOID
     VerifyTable(3, "Temporal UNION groups midnight with Date while preserving time and NULL", TRUE, ;
         {{DateTime{2024, 1, 2}}, {NULL}, {DateTime{2024, 1, 2, 12, 0, 0}}})
 
+    VAR before := SqlOptimizationCount("StreamingUnionAll")
+    SELECT Moment FROM union_dates UNION ALL SELECT Moment FROM union_times INTO TABLE union_out
+    VerifySqlOptimization("StreamingUnionAll", before)
+    Xunit.Assert.False((LOGIC)DbInfo(DBI_ISTEMPORARY))
+    VerifyTable(5, "UNION ALL into a table widens dates and retains duplicate timestamps", TRUE, ;
+        {{DateTime{2024, 1, 2}}, {NULL}, {DateTime{2024, 1, 2}}, {DateTime{2024, 1, 2, 12, 0, 0}}, {NULL}})
+
+    CREATE CURSOR union_wide (Id N(8, 2) NULL, Label C(32) NULL, Notes M NULL)
+    INSERT INTO union_wide VALUES (3.75, "a label wider than twenty", "memo value")
+    INSERT INTO union_wide VALUES (NULL, NULL, NULL)
+    before := SqlOptimizationCount("StreamingUnionAll")
+    SELECT Id, Label AS Title, Label AS Body FROM union_left WHERE Id = 1 ;
+        UNION ALL SELECT Id, Label, Label AS Txt FROM union_empty ;
+        UNION ALL SELECT Id, Label, Notes FROM union_wide INTO CURSOR union_merged READWRITE
+    VerifySqlOptimization("StreamingUnionAll", before)
+    Xunit.Assert.False((LOGIC)DbInfo(DBI_READONLY))
+    Xunit.Assert.Equal(1, (INT)RecNo())
+    Xunit.Assert.Equal(3, (INT)_TALLY)
+    Xunit.Assert.Equal("TITLE", FieldName(2):ToUpperInvariant())
+    VerifySchemaColumn(DbStruct(), 2, "C", 32, 0, TRUE)
+    VerifySchemaColumn(DbStruct(), 3, "M", 4, 0, TRUE)
+    VerifyTable(3, "Last UNION ALL branch widens earlier rows", TRUE, ;
+        {{1, "one", "one"}, {3.75, "a label wider than twenty", "memo value"}, {NULL, NULL, NULL}})
+    USE IN union_wide
+
+    SELECT Id FROM union_empty UNION ALL SELECT Id FROM union_left WHERE Id < 0
+    CheckImplicitSelectResult(0)
+    USE IN QUERY
+
     CREATE CURSOR union_double (Id B NULL)
     INSERT INTO union_double VALUES (0.125)
     INSERT INTO union_double VALUES (5.0)
@@ -3070,12 +3099,14 @@ FUNCTION TestUnionFunctionality() AS VOID
     VerifyTable(5, "UNION ALL should preserve duplicates and branch order", TRUE, ;
         { {1, "one"}, {2, "shared"}, {2, "duplicate value"}, {2, "shared"}, {3, "three"} } )
 
+    before := SqlOptimizationCount("StreamingUnionAll")
     SELECT Id, Label FROM union_left UNION SELECT Id, Label FROM union_middle INTO CURSOR UnionDistinctResult
     VerifyTable(4, "UNION should remove duplicates across branches", TRUE, ;
         { {1, "one"}, {2, "shared"}, {2, "duplicate value"}, {3, "three"} } )
 
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_middle UNION SELECT Id, Label FROM union_right
     VerifyTable(5, "Mixed UNION operators should apply left to right", TRUE)
+    Xunit.Assert.Equal(before, SqlOptimizationCount("StreamingUnionAll"))
 
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_empty
     VerifyTable(3, "An empty UNION ALL branch should add no rows", TRUE)
@@ -3086,7 +3117,16 @@ FUNCTION TestUnionFunctionality() AS VOID
     SELECT TOP 1 Id, Label FROM union_left UNION ALL SELECT TOP 1 Id, Label FROM union_middle
     VerifyTable(2, "TOP should apply independently to each UNION branch", TRUE)
 
+    before := SqlOptimizationCount("StreamingUnionAll")
+    SELECT DISTINCT Id FROM union_left UNION ALL SELECT TOP 1 Id FROM union_middle ;
+        UNION ALL SELECT COUNT(*) FROM union_right
+    VerifySqlOptimization("StreamingUnionAll", before)
+    CheckImplicitSelectResult(4)
+    VerifyTable(4, "DISTINCT, TOP and COUNT apply within each branch", TRUE, {{1}, {2}, {2}, {2}})
+
+    before := SqlOptimizationCount("StreamingUnionAll")
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_middle ORDER BY Id DESC INTO CURSOR UnionOrderedResult
+    Xunit.Assert.Equal(before, SqlOptimizationCount("StreamingUnionAll"))
     VerifyTable(5, "Final ORDER BY should sort the combined UNION result", TRUE, ;
         { {3, "three"}, {2, "shared"}, {2, "duplicate value"}, {2, "shared"}, {1, "one"} } )
 
@@ -3105,6 +3145,23 @@ FUNCTION TestUnionFunctionality() AS VOID
     IF !incompatibleSchemaError
         THROW Exception{"UNION should reject incompatible column types"}
     ENDIF
+
+    VAR mismatch := Xunit.Assert.ThrowsAny<Exception>({ =>
+        SELECT Id FROM union_left UNION ALL SELECT Id, Label FROM union_empty INTO CURSOR bad_union
+    })
+    Xunit.Assert.Contains("same number of columns", mismatch:Message)
+    Xunit.Assert.False(Used("bad_union"))
+
+    SELECT union_empty
+    VAR oldArea := VoDbGetSelect()
+    before := SqlOptimizationCount("StreamingUnionAll")
+    SELECT Id FROM union_middle UNION ALL SELECT Id FROM union_right INTO CURSOR union_empty
+    Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    VerifyTable(4, "UNION ALL replacing an existing cursor", FALSE, {{2}, {3}, {1}, {4}})
+    SELECT Id FROM union_empty UNION ALL SELECT Id FROM union_integer INTO CURSOR union_empty
+    Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    Xunit.Assert.Equal(before, SqlOptimizationCount("StreamingUnionAll"))
+    VerifyTable(5, "Self-replacing UNION ALL", TRUE, {{2}, {3}, {1}, {4}, {5}})
 
     IF Used("union_left")
         USE IN union_left

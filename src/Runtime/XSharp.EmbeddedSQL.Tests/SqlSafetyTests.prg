@@ -459,6 +459,58 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
+    [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE)];
+    PUBLIC METHOD FailedUnionCopy(reuseBranch AS LOGIC, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            VAR areas := RuntimeState.Workareas
+            CREATE CURSOR unrelated (id I)
+            INSERT INTO unrelated VALUES (42)
+            VAR replacement := areas:CurrentWorkarea
+            CREATE CURSOR copy_src (id I)
+            INSERT INTO copy_src VALUES (1)
+            VAR original := areas:CurrentWorkarea
+            LOCAL branch := NULL AS IRdd
+            LOCAL fault := NULL AS DbfWriteFault
+            LOCAL onCreate := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                    IF !String.Equals(sender:Alias, "copy_result", StringComparison.OrdinalIgnoreCase)
+                        branch := sender
+                    ELSEIF reuseBranch
+                        // Replace the last branch after schema merging, before its rows are read.
+                        VAR area := branch:Area
+                        VAR name := branch:Alias
+                        Check.True(areas:CloseArea(area))
+                        Check.True(areas:MoveArea(replacement, area, name))
+                    ELSE
+                        // Appending the second branch saves the first result record.
+                        fault := DbfWriteFault{(DBF)sender}
+                    ENDIF
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += onCreate
+            TRY
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM copy_src UNION ALL SELECT id FROM copy_src INTO CURSOR copy_result
+                })
+                IF reuseBranch
+                    Check.Contains("temporary cursor changed", failure:Message)
+                    Check.Same(replacement, areas:GetRDD(areas:FindAlias(replacement:Alias)))
+                    Check.Equal(42, (INT)replacement:GetValue(1))
+                ELSE
+                    Check.Same(fault:Failure, failure:InnerException)
+                ENDIF
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("copy_result"))
+                Check.Same(original, areas:CurrentWorkarea)
+                Check.Equal(2, areas:OpenAliases:Count)
+            FINALLY
+                CoreDb.Notify -= onCreate
+                fault?:Dispose()
+            END TRY
+        }, disabled)
+        RETURN
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     PUBLIC METHOD FailedCursorFlush(replaceSource AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

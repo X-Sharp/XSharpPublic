@@ -47,6 +47,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DuplicateSourceDml", { warmup, runs => DuplicateSourceDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingUnionAll", { warmup, runs => StreamingUnionAllBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadWrite", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadOnly", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadOnlySpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs, TRUE) }})

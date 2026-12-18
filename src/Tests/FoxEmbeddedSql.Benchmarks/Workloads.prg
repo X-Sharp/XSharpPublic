@@ -32,6 +32,36 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
+FUNCTION StreamingUnionAllBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    // Both branches contain the same rows for IDs 5001 through 10000.
+    CREATE CURSOR union_src (Id I, ShiftedId I, C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n + 5000)
+        FOR VAR col := 3 TO 9
+            FieldPut(col, n % 5000 + col)
+        NEXT
+    NEXT
+    FOREACH VAR extra IN <STRING>{"", ",C1,C2,C3,C4,C5,C6,C7"}
+        VAR columns := IIF(extra:Length == 0, 1, 8)
+        Console.WriteLine(i"  20000 rows x {columns} cols")
+        VAR query := i"SELECT Id{extra} FROM union_src UNION ALL SELECT ShiftedId{extra} FROM union_src INTO CURSOR union_result"
+        ReportBenchmark(query, "union_result", warmups, iterations, { =>
+            IF _TALLY != 20000 .OR. RecCount() != 20000 .OR. FCount() != columns
+                THROW Exception{"Unexpected UNION ALL result size"}
+            ENDIF
+            FOREACH VAR row IN <INT>{1, 5001, 10000, 10001, 15000, 20000}
+                DbGoTo(row)
+                VAR expected := IIF(row <= 10000, row, row - 5000)
+                IF (INT)FieldGet(1) != expected .OR. (columns == 8 .AND. (INT)FieldGet(8) != expected % 5000 + 9)
+                    THROW Exception{i"Unexpected UNION ALL result at row {row}"}
+                ENDIF
+            NEXT
+        }, TRUE, { disabled => CheckOptimizerCounter("StreamingUnionAll") })
+    NEXT
+    RETURN
+
 STATIC FUNCTION CreateTemporaryInput(rows AS INT, payload := NULL AS STRING) AS VOID
     IF String.IsNullOrEmpty(payload)
         // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.

@@ -189,6 +189,13 @@ INTERNAL STRUCTURE SqlOwnedCursor
         SELF:_session := RuntimeState.DataSession
         SELF:_rdd := rdd
 
+    INTERNAL METHOD GetRddRequired() AS IRdd
+        IF !Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession) .OR. SELF:_rdd == NULL .OR. ;
+           SELF:_rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:_rdd, RuntimeState.Workareas:GetRDD(SELF:_rdd:Area))
+            THROW Error{"SQL temporary cursor changed during execution"}
+        ENDIF
+        RETURN SELF:_rdd
+
     INTERNAL METHOD Close() AS VOID
         IF SELF:_rdd == NULL
             RETURN

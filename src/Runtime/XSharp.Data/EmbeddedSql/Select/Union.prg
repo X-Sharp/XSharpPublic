@@ -29,6 +29,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR resultAlias := SelectResultAlias(selectCtx)
 
         VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        // Finish reading all branches before closing an existing destination.
+        VAR streamAll := existingRdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
+            !selectCtx:UnionAll:Contains(FALSE) .AND. SqlOptimizationsEnabled()
         TRY
             FOR LOCAL branchIndex := 0 AS INT TO branchContexts:Count - 1
                 VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
@@ -47,19 +50,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
                 IF branchIndex == 0
                     mergedStruct := branchStruct
-                    unionRows := ReadUnionRows(branchRdd, mergedStruct)
                 ELSE
                     MergeUnionSchemas(mergedStruct, branchStruct)
-                    VAR branchRows := ReadUnionRows(branchRdd, branchStruct)
-                    IF selectCtx:UnionAll[branchIndex - 1]
-                        unionRows:AddRange(branchRows)
-                    ELSE
-                        unionRows := DeduplicateUnionRows(unionRows, branchRows)
-                    ENDIF
+                ENDIF
+                IF streamAll
+                    LOOP
+                ENDIF
+
+                VAR branchRows := ReadUnionRows(branchRdd, branchStruct)
+                IF branchIndex == 0
+                    unionRows := branchRows
+                ELSEIF selectCtx:UnionAll[branchIndex - 1]
+                    unionRows:AddRange(branchRows)
+                ELSE
+                    unionRows := DeduplicateUnionRows(unionRows, branchRows)
                 ENDIF
             NEXT
 
-            IF mergedStruct == NULL .OR. unionRows == NULL
+            IF mergedStruct == NULL
                 THROW Error{"UNION query did not produce a result schema"}
             ENDIF
 
@@ -76,7 +84,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
-                IF selectCtx:OrderByClause:Count > 0
+                LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
+                IF streamAll
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
+                    VAR values := USUAL[]{mergedStruct:Length}
+                    FOREACH VAR cursor IN cursors
+                        VAR source := cursor:GetRddRequired()
+                        SqlWorkarea.GoTopChecked(source)
+                        DO WHILE !source:EoF
+                            ReadNextUnionRow(source, values)
+                            AppendSelectResult(resultRdd, columnTypes, values)
+                            rowCount++
+                        ENDDO
+                    NEXT
+                ELSEIF selectCtx:OrderByClause:Count > 0
                     WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
                 ELSE
                     FOREACH VAR row IN unionRows
@@ -86,7 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
                 SqlWorkarea.SelectAreaFast(resultRdd:Area)
                 SqlWorkarea.GoTopChecked(resultRdd)
-                SetSqlTally(unionRows:Count)
+                SetSqlTally(rowCount)
             CATCH
                 SqlTableFiles.CloseOwned(resultRdd)
                 THROW
@@ -140,22 +161,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS SqlFieldDefinition[]) AS List<USUAL[]>
         LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
-        LOCAL fieldCount := schema:Length AS INT
         SqlWorkarea.GoTopChecked(branchRdd)
         DO WHILE !branchRdd:EoF
-            LOCAL values := USUAL[]{fieldCount} AS USUAL[]
-            FOR LOCAL fieldIndex := 1 AS INT TO fieldCount
-                VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
-                IF IsNil(fieldValue) .OR. fieldValue:IsNull
-                    values[fieldIndex] := NULL
-                ELSE
-                    values[fieldIndex] := fieldValue
-                ENDIF
-            NEXT
+            VAR values := USUAL[]{schema:Length}
+            ReadNextUnionRow(branchRdd, values)
             rows:Add(values)
-            SqlWorkarea.SkipChecked(branchRdd, 1)
         ENDDO
         RETURN rows
+
+    PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[]) AS VOID
+        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
+            VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
+            values[fieldIndex] := IIF(IsNil(fieldValue) .OR. fieldValue:IsNull, NULL, fieldValue)
+        NEXT
+        SqlWorkarea.SkipChecked(branchRdd, 1)
+        RETURN
 
     PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[]) AS VOID
         IF mergedSchema:Length != nextSchema:Length

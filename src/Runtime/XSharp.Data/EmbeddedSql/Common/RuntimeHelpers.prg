@@ -578,9 +578,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             IF baseRdd != NULL
-                IF allowReaders .AND. baseRdd IS Workarea VAR cursor .AND. SqlDatabaseAdapter.CursorStorage(cursor) != NULL .AND. ;
-                   CanCopyFilter(cursor)
-                    SqlDatabaseAdapter.OpenCursorReader(cursor, cloneAlias)
+                IF allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlDatabaseAdapter.CursorStorage(cursor) != NULL .AND. ;
+                   CanCopyFilter(cursor) .AND. SqlDatabaseAdapter.TryOpenCursorReader(cursor, cloneAlias)
                     RETURN
                 ENDIF
                 IF !baseRdd:Flush()

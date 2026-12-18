@@ -1,6 +1,7 @@
 ﻿USING System
 USING System.IO
 USING XSharp.RDD
+USING XSharp.RDD.Support
 USING Xunit
 USING Check := Xunit.Assert
 #include "FoxProSql.xh"
@@ -75,6 +76,82 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbCloseArea("thirdreader")
                 Check.False(File.Exists(path))
                 Check.False(File.Exists(memoPath))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexedReaders(writable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR seed (id I, code C(5))
+                INSERT INTO seed VALUES (2, "zulu")
+                INSERT INTO seed VALUES (1, "alpha")
+                INSERT INTO seed VALUES (3, "beta")
+                IF writable
+                    SELECT * FROM seed INTO CURSOR original READWRITE
+                ELSE
+                    SELECT * FROM seed INTO CURSOR original NOFILTER
+                ENDIF
+                VAR path := DBF()
+                VAR indexPath := System.IO.Path.ChangeExtension(path, ".cdx")
+                VAR info := DbOrderCreateInfo{}{Order := "byid", Expression := "id", Candidate := TRUE}
+                Check.True(RuntimeState.Workareas:CurrentWorkarea:OrderCreate(info))
+                INDEX ON Upper(code) TAG bycode FOR id > 1 .AND. !Deleted()
+                SET ORDER TO TAG byid
+                Check.True(Candidate())
+                OrdDescend("byid",, TRUE)
+                DbSetFilter("id > 1")
+                DbGoTop()
+                Check.Equal(3, (INT)FieldGet(1))
+
+                USE (path) AGAIN IN 0 ALIAS firstreader NOUPDATE
+                Check.True(IsReadOnly())
+                Check.Equal(2, (INT)OrdCount())
+                Check.Equal(0, (INT)OrdNumber())
+                Check.Equal(2, (INT)FieldGet(1))
+                SET ORDER TO TAG byid
+                Check.True(Candidate())
+                DbGoTop()
+                Check.Equal(1, (INT)FieldGet(1))
+                USE (path) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                SET ORDER TO TAG bycode
+                Check.False(DbSeek("ALPHA"))
+                Check.True(DbSeek("BETA"))
+                DbSelectArea("original")
+                Check.Equal("BYID", (STRING)OrdName())
+                Check.True(OrdDescend("byid"))
+                Check.Equal(3, (INT)FieldGet(1))
+                IF writable
+                    FieldPut(2, "gamma")
+                    DbCommit()
+                    DbSelectArea("secondreader")
+                    Check.False(DbSeek("BETA"))
+                    Check.True(DbSeek("GAMMA"))
+                    DbSelectArea("original")
+                    DbDelete()
+                    DbCommit()
+                    DbSelectArea("secondreader")
+                    Check.False(DbSeek("GAMMA"))
+                    DbSelectArea("original")
+                    DbRecall()
+                    DbCommit()
+                    DbSelectArea("secondreader")
+                    Check.True(DbSeek("GAMMA"))
+                ENDIF
+                DbCloseArea("original")
+                DbSelectArea("firstreader")
+                Check.Equal(1, (INT)FieldGet(1))
+                DbSkip()
+                Check.Equal(2, (INT)FieldGet(1))
+                DbCloseArea()
+                DbSelectArea("secondreader")
+                DbGoTop()
+                Check.Equal(3, (INT)FieldGet(1))
+                USE (path) AGAIN IN 0 ALIAS thirdreader NOUPDATE
+                Check.Equal(0, (INT)OrdNumber())
+                Check.True(Seek(3, "thirdreader", "byid"))
+                Check.Equal(IIF(writable, "gamma", "beta"), ((STRING)FieldGet(2)):TrimEnd())
+                Check.False(File.Exists(indexPath))
+                Check.False(File.Exists(path))
             }, FALSE)
             RETURN
 

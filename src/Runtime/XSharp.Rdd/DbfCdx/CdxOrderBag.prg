@@ -25,6 +25,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 #endregion
         PRIVATE  _newPageAllocated := FALSE AS LOGIC
         PRIVATE _stream AS XSharp.IO.DbStream
+        INTERNAL PROPERTY Generation AS INT64 GET SELF:_stream:Generation
+        PRIVATE _seenGeneration AS INT64
         INTERNAL PROPERTY _OpenInfo	AS DbOpenInfo => SELF:_oRdd:OpenInfo
         INTERNAL _PageList  AS CdxPageList
         INTERNAL PROPERTY Shared    AS LOGIC GET _OpenInfo:Shared
@@ -38,6 +40,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL PROPERTY FullPath AS STRING AUTO
         INTERNAL PROPERTY Name AS STRING GET Path.GetFileNameWithoutExtension(FullPath)
         INTERNAL PROPERTY Length AS INT64 GET IIF(_rebuildScratch != NULL, _rebuildScratch:Length, _stream:Length)
+        INTERNAL PROPERTY IsAttachedReader AS LOGIC AUTO GET PRIVATE SET
         INTERNAL PROPERTY Created AS LOGIC AUTO GET PRIVATE SET
         INTERNAL PROPERTY ClosedFile AS LOGIC AUTO GET PRIVATE SET
         INTERNAL PROPERTY IsPersistent AS LOGIC GET _stream != NULL .AND. _stream:IsPersistent
@@ -300,6 +303,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         METHOD Close() AS LOGIC
+            IF SELF:IsAttachedReader
+                RETURN SELF:CloseStream()
+            ENDIF
             LOCAL lOk := TRUE AS LOGIC
             TRY
                 FOREACH VAR tag IN SELF:Tags
@@ -312,10 +318,41 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN lOk
 
         INTERNAL METHOD CloseStream() AS LOGIC
-            SELF:ClosedFile := SELF:IsPersistent
+            // DBF releases the area after its indexes. Only the last area owns the close.
+            VAR keepOpen := SELF:Structural .AND. SELF:_oRdd:HasOtherAreas
+            SELF:ClosedFile := SELF:IsPersistent .AND. !keepOpen
             VAR stream := SELF:_stream
             SELF:_stream := NULL
-            RETURN stream == NULL .OR. stream:SafeClose()
+            RETURN keepOpen .OR. stream == NULL .OR. stream:SafeClose()
+
+        INTERNAL METHOD AttachIndexStorage(source AS CdxOrderBag) AS LOGIC
+            SELF:Structural := TRUE
+            SELF:IsAttachedReader := TRUE
+            SELF:FullPath := source:FullPath
+            SELF:_stream := source:_stream
+            // The writer was flushed before the first reader attached.
+            VAR storage := SELF:_oRdd:_storageContext
+            IF !source:IsAttachedReader .AND. storage:Areas:Count == 2
+                storage:IndexGeneration := SELF:Generation
+            ENDIF
+            SELF:_seenGeneration := storage:IndexGeneration
+            SELF:CheckIndexGeneration()
+            RETURN SELF:LoadTags()
+
+        INTERNAL METHOD CheckIndexGeneration() AS VOID
+            VAR published := SELF:_oRdd:_storageContext:IndexGeneration
+            IF SELF:Generation != published
+                SELF:_oRdd:_dbfError(ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration", SELF:FullPath)
+            ENDIF
+            IF SELF:_seenGeneration != published
+                TRY
+                    SELF:RefreshFromCurrentStorage(TRUE)
+                    SELF:_seenGeneration := published
+                CATCH ex AS Exception
+                    SELF:_oRdd:_dbfError(ex, ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration")
+                END TRY
+            ENDIF
+            RETURN
 
 
         INTERNAL METHOD Open(info AS DbOrderInfo) AS LOGIC
@@ -394,6 +431,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
          OVERRIDE METHOD Flush() AS LOGIC
+            IF SELF:IsAttachedReader
+                RETURN TRUE
+            ENDIF
             LOCAL lOk AS LOGIC
             // Process all tags even if one fails
             lOk := TRUE
@@ -412,7 +452,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN lOk
 
          INTERNAL METHOD SavePages() AS LOGIC
-            RETURN SELF:_PageList:Flush(TRUE)
+            RETURN SELF:IsAttachedReader .OR. SELF:_PageList:Flush(TRUE)
 
          METHOD GoCold() AS LOGIC
             LOCAL lOk AS LOGIC
@@ -499,6 +539,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN SELF:Read(oPage:PageNo, oPage:Buffer)
 
         METHOD Write(oPage AS CdxPage) AS LOGIC
+            IF SELF:IsAttachedReader
+                SELF:_oRdd:_dbfError(ERDD.READONLY, Gencode.EG_READONLY, "CdxOrderBag.Write")
+                RETURN FALSE
+            ENDIF
             LOCAL isOk AS LOGIC
 #ifdef CHECKVERSIONS
             SELF:_PageList:CheckVersion(SELF:Root:RootVersion)

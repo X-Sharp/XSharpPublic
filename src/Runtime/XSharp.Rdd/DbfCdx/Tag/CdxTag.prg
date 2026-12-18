@@ -231,6 +231,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             SELF:_rootPage := SELF:_Header:RootPage
             SELF:ClearStack()
+            IF SELF:_bag:IsAttachedReader
+                SELF:_currentvalue:Recno := 0
+                SELF:_scopeEmpty := FALSE
+                SELF:ResetFilter()
+            ENDIF
             RETURN
 
         INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID

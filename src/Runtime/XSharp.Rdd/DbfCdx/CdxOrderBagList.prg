@@ -99,8 +99,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                                 RETURN FALSE
                             ENDIF
                             info:BagName := oBag:FullPath
-                            IF _oRdd IS DBFVFP VAR cursor .AND. cursor:DeleteOnClose
-                                oBag:Structural := cursor:IsStructuralIndex(info:BagName)
+                            IF _oRdd IS DBFVFP VAR area .AND. area:DeleteOnClose
+                                oBag:Structural := area:IsStructuralIndex(info:BagName)
                             ELSE
                                 oBag:Structural := String.Equals(Path.GetFileNameWithoutExtension(_oRdd:FullPath), ;
                                     Path.GetFileNameWithoutExtension(info:BagName), StringComparison.OrdinalIgnoreCase)

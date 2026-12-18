@@ -78,6 +78,20 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 
+STATIC FUNCTION CreateTemporaryIndexes() AS VOID
+    // At 16384 rows the wide key spills the CDX even on a narrow DBF.
+    INDEX ON STR(Id, 8) + REPLICATE("x", 64) TAG bywide
+    INDEX ON Id TAG byid
+    RETURN
+
+STATIC FUNCTION SeekTemporaryIndex(rows AS INT) AS VOID
+    FOR VAR n := 1 TO 256
+        IF !DbSeek(1 + (n * 97) % rows)
+            THROW Exception{"Missing CDX key"}
+        ENDIF
+    NEXT
+    RETURN
+
 FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
     CreateTemporaryInput(rows)
     VAR builds := List<REAL8>{iterations}
@@ -92,11 +106,9 @@ FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS 
         VAR path := DBF()
         VAR indexPath := System.IO.Path.ChangeExtension(path, ".cdx")
         TRY
-            // A wide key spills the CDX at 16384 rows while the DBF still fits in memory.
             VAR before := IIF(allocated == NULL, 0L, allocated())
             timer:Restart()
-            INDEX ON STR(Id, 8) + REPLICATE("x", 64) TAG bywide
-            INDEX ON Id TAG byid
+            CreateTemporaryIndexes()
             timer:Stop()
             IF sample >= 0
                 IF allocated != NULL
@@ -106,11 +118,7 @@ FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS 
             ENDIF
             fileBacked := System.IO.File.Exists(indexPath)
             timer:Restart()
-            FOR VAR n := 1 TO 256
-                IF !DbSeek(1 + (n * 97) % rows)
-                    THROW Exception{"Missing CDX key"}
-                ENDIF
-            NEXT
+            SeekTemporaryIndex(rows)
             timer:Stop()
             IF sample >= 0
                 seeks:Add(timer:Elapsed:TotalMilliseconds)
@@ -146,10 +154,18 @@ FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS 
     ENDIF
     RETURN
 
-FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, memoSize := 0 AS INT) AS VOID
+FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, ;
+        memoSize := 0 AS INT, indexed := FALSE AS LOGIC) AS VOID
     VAR memoText := STRING{c'x', memoSize}
     CreateTemporaryInput(rows, memoText)
-    SELECT * FROM temp_input INTO CURSOR alias_src
+    IF indexed
+        SELECT * FROM temp_input INTO CURSOR alias_src READWRITE
+        CreateTemporaryIndexes()
+        VAR indexOnDisk := System.IO.File.Exists(System.IO.Path.ChangeExtension(DBF(), ".cdx"))
+        Console.WriteLine(i"  Source CDX on disk = {indexOnDisk}")
+    ELSE
+        SELECT * FROM temp_input INTO CURSOR alias_src
+    ENDIF
     IF memoSize > 0
         Console.WriteLine(i"  {memoSize} bytes per memo")
     ENDIF
@@ -172,6 +188,58 @@ FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations
     // Unordered TOP bounds the number of correlated probes on the full-sized source.
     MeasureCursorAliases("Correlated EXISTS", "SELECT TOP 3 a.Id FROM alias_src a WHERE EXISTS (SELECT 1 FROM alias_src b WHERE b.Id > a.Id)", ;
         { => VerifyStreamingProjection(3) }, warmups, iterations)
+    IF indexed
+        MeasureIndexedReader(rows, warmups, iterations)
+    ENDIF
+    RETURN
+
+STATIC FUNCTION MeasureIndexedReader(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
+    DbSelectArea("alias_src")
+    VAR writer := RuntimeState.Workareas:CurrentWorkarea
+    IF writer:Info(XSharp.RDD.Enums.DbInfo.DBI_CURSORSTORAGE, NULL) == NULL
+        Console.WriteLine("  Indexed readers unavailable")
+        RETURN
+    ENDIF
+    VAR opens := List<REAL8>{iterations}
+    VAR seeks := List<REAL8>{iterations}
+    VAR refreshes := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    DbGoTo(rows)
+    FOR VAR sample := -warmups TO iterations - 1
+        timer:Restart()
+        IF !CoreDb.UseCursorAgain(TRUE, writer, "alias_reader")
+            THROW InvalidOperationException{"Could not attach an indexed reader"}
+        ENDIF
+        timer:Stop()
+        TRY
+            IF sample >= 0
+                opens:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            OrdSetFocus("byid")
+            timer:Restart()
+            SeekTemporaryIndex(rows)
+            timer:Stop()
+            IF sample >= 0
+                seeks:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            // Alternating the last key restores the initial data after each sample.
+            FOR VAR n := 1 TO 32
+                VAR key := rows + n % 2
+                IF !writer:PutValue(1, key) .OR. !writer:GoCold() .OR. !DbSeek(key) .OR. RecNo() != rows
+                    THROW Exception{"Indexed reader missed a key change"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                refreshes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        FINALLY
+            DbCloseArea("alias_reader")
+            DbSelectArea("alias_src")
+        END TRY
+    NEXT
+    Console.WriteLine(i"  Reader median ms, open {SampleMedian(opens):F3}, 256 seeks {SampleMedian(seeks):F3}, 32 updates with seek {SampleMedian(refreshes):F3}")
     RETURN
 
 STATIC FUNCTION MeasureCursorAliases(label AS STRING, query AS STRING, verify AS Action, warmups AS INT, iterations AS INT) AS VOID

@@ -89,15 +89,27 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN IIF(rdd IS Workarea .AND. String.Equals(rdd:Driver, VfpDriver, StringComparison.OrdinalIgnoreCase), ;
             rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
 
-    INTERNAL STATIC METHOD OpenCursorReader(source AS Workarea, aliasName AS STRING) AS VOID
+    INTERNAL STATIC METHOD TryOpenCursorReader(source AS Workarea, aliasName AS STRING) AS LOGIC
+        // A snapshot preserves the reduced row set of a scoped or partial order.
+        VAR order := SqlIndexHelper.GetOrderIntDirect(source, DBOI_NUMBER)
+        IF order > 0 .AND. !(source IS IDbIndexCapabilities VAR caps .AND. caps:HasCompleteOrderCoverage(order, FALSE, OUT VAR _))
+            RETURN FALSE
+        ENDIF
+        VAR descending := order > 0 .AND. (LOGIC)source:OrderInfo(DBOI_ISDESC, DbOrderInfo{})
         IF !CoreDb.UseCursorAgain(TRUE, source, aliasName)
             SqlWorkarea.ThrowRddError("Open SQL source", source:Alias)
         ENDIF
-        IF source:HasActiveFilter
+        IF order > 0 .OR. source:HasActiveFilter
             VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
             TRY
+                IF order > 0
+                    IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
+                        SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
+                    ENDIF
+                    reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
+                ENDIF
                 // SetFilter clones the filter state and retains the actual codeblock.
-                IF !reader:SetFilter(source:FilterInfo)
+                IF source:HasActiveFilter .AND. !reader:SetFilter(source:FilterInfo)
                     SqlWorkarea.ThrowRddError("Set SQL source filter", aliasName)
                 ENDIF
                 SqlWorkarea.GoTopChecked(reader)
@@ -106,7 +118,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 THROW
             END TRY
         ENDIF
-        RETURN
+        RETURN TRUE
 
     PRIVATE STATIC METHOD PrepareCursor(rdd AS IRdd) AS VOID
         RuntimeState.LastRddError := NULL

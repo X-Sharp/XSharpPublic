@@ -486,10 +486,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
+        VAR shrinking := nCount < SELF:_RecCount
         SELF:_RecCount          := nCount
         SELF:_Header:RecCount   := nCount
         SELF:_wasChanged        := TRUE
-        RETURN SELF:_writeHeader()
+        VAR updated := SELF:_writeHeader()
+        // Refresh can cancel an append. Publish increases only after the row is written.
+        IF updated .AND. shrinking .AND. SELF:_storageContext != NULL
+            // The next append calculates the record count from the stream length.
+            IF !SELF:_putEndOfFileMarker()
+                SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF._UpdateRecCount")
+            ENDIF
+            SELF:PublishRecordChange()
+        ENDIF
+        RETURN updated
 
 
     /// <inheritdoc />
@@ -1054,10 +1064,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         RETURN file
 
-    PRIVATE METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
+    PRIVATE PROTECTED METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
         TRY
             TRY
-                IF !(SELF IS DBFVFP VAR fox) .OR. fox:ReleaseCursorStorage()
+                IF SELF:ReleaseStorage()
                     SELF:_oStream:Dispose()
                 ENDIF
             FINALLY
@@ -1598,6 +1608,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Move to the current record, then read the raw Data into the internal RecordBuffer; Set the DELETED Flag
     VIRTUAL PROTECTED METHOD _readRecord() AS LOGIC
         LOCAL isOK AS LOGIC
+        IF SELF:_storageContext != NULL .AND. SELF:HasPendingWriterRecord()
+            SELF:ReadPendingWriterRecord()
+            RETURN TRUE
+        ENDIF
         // Buffer is supposed to be correct
         IF SELF:_BufferValid == TRUE .OR. SELF:EoF .OR. SELF:RecNo > SELF:_RecCount
             RETURN TRUE
@@ -1660,6 +1674,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     END TRY
                 ENDIF
             ENDIF
+        ENDIF
+        IF isOK .AND. SELF:_storageContext != NULL
+            SELF:PublishRecordChange()
         ENDIF
         RETURN isOK
 
@@ -1827,7 +1844,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:HeaderLock( DbLockMode.UnLock )
         ENDIF
         //
-        IF SELF:HasMemo
+        IF SELF:HasMemo .AND. (isOK .OR. SELF:_storageContext == NULL)
             isOK := _Memo:Flush()
         ENDIF
         RETURN isOK
@@ -2567,7 +2584,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN
 
     OVERRIDE METHOD EvalFilter(oBlock AS ICodeblock) AS LOGIC
-        IF _recordList == NULL
+        IF _recordList == NULL .OR. (SELF:_storageContext != NULL .AND. SELF:HasPendingWriterRecord())
             RETURN (LOGIC) SELF:EvalBlock(oBlock)
         ENDIF
         VAR rli := _recordList.Items[(INT) SELF:RecNo]

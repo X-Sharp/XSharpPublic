@@ -53,7 +53,14 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL VIRTUAL METHOD IsPublishedOrderRecord(record AS DWORD, parentKey AS LOGIC) AS LOGIC
             RETURN SELF:IsLiveRecord(record)
 
-        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET TRUE
+        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET SELF:_storageContext == NULL .OR. ;
+            SELF:_storageContext:Writer == SELF .OR. SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
+
+        PRIVATE METHOD CheckIndexState() AS VOID
+            IF SELF:_storageContext != NULL .AND. SELF:_storageContext:Writer != SELF
+                SELF:_indexList:First?:CheckIndexGeneration()
+            ENDIF
+            RETURN
 
         PUBLIC METHOD HasCompleteOrderCoverage(orderNumber AS INT, allowNotDeletedFilter AS LOGIC, isNotDeletedFiltered OUT LOGIC) AS LOGIC
             isNotDeletedFiltered := FALSE
@@ -130,6 +137,9 @@ BEGIN NAMESPACE XSharp.RDD
                 END SWITCH
                 RETURN oResult
             OVERRIDE METHOD OrderCreate(orderInfo AS DbOrderCreateInfo ) AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderCreate")
+                    RETURN FALSE
+                ENDIF
                 VAR result := SELF:_indexList:Create(orderInfo)
                 if result
                     SELF:MarkDbfHeader(SELF:_FileName,TRUE)
@@ -137,12 +147,15 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN result
 
             OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo ) AS LOGIC
-                RETURN SELF:_indexList:Destroy(orderInfo)
+                RETURN !SELF:RejectStorageChange("DBFCDX.OrderDestroy") .AND. SELF:_indexList:Destroy(orderInfo)
 
             OVERRIDE METHOD OrderCondition(info AS DbOrderCondInfo) AS LOGIC
                 RETURN SUPER:OrderCondition(info)
 
             OVERRIDE METHOD OrderListAdd( orderInfo AS DbOrderInfo) AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderListAdd")
+                    RETURN FALSE
+                ENDIF
                 BEGIN LOCK SELF
                     SELF:GoCold()
                     LOCAL fullPath AS STRING
@@ -179,12 +192,15 @@ BEGIN NAMESPACE XSharp.RDD
 
 
             METHOD _CloseAllIndexes(orderInfo AS DbOrderInfo, lCloseStructural AS LOGIC) AS LOGIC
+                IF (lCloseStructural .OR. !orderInfo:AllTags) .AND. SELF:RejectStorageChange("DBFCDX.OrderListDelete")
+                    RETURN FALSE
+                ENDIF
+                SELF:GoCold()
                 RETURN SELF:_indexList:Delete(orderInfo, lCloseStructural) .and. RuntimeState.LastRddError == null
 
             OVERRIDE METHOD OrderListDelete(orderInfo AS DbOrderInfo) AS LOGIC
                 BEGIN LOCK SELF
-                    SELF:GoCold()
-                    RETURN SELF:_CloseAllIndexes(orderInfo, FALSE) .and. RuntimeState.LastRddError == null
+                    RETURN SELF:_CloseAllIndexes(orderInfo, FALSE)
                 END LOCK
 
             OVERRIDE METHOD OrderListFocus(orderInfo AS DbOrderInfo) AS LOGIC
@@ -194,6 +210,9 @@ BEGIN NAMESPACE XSharp.RDD
                 END LOCK
 
             OVERRIDE METHOD OrderListRebuild() AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderListRebuild")
+                    RETURN FALSE
+                ENDIF
                 BEGIN LOCK SELF
                     IF SELF:Shared
                         // Error !! Cannot be written !
@@ -256,11 +275,16 @@ BEGIN NAMESPACE XSharp.RDD
                 END LOCK
 
             OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD , info AS DbOrderInfo ) AS OBJECT
+                IF (nOrdinal == DBOI_KEYADD .OR. nOrdinal == DBOI_KEYDELETE .OR. ;
+                    (nOrdinal == DBOI_CUSTOM .AND. info:Result IS LOGIC)) .AND. SELF:RejectStorageChange("DBFCDX.OrderInfo")
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS DWORD
                 LOCAL isOk := FALSE AS LOGIC
                 LOCAL oBag := NULL AS CdxOrderBag
                 LOCAL hasBagName := FALSE AS LOGIC
                 result := 0
+                SELF:CheckIndexState()
                 SELF:_indexList:FindOrder(info, OUT VAR workOrder)
                 IF ! String.IsNullOrEmpty(info:BagName)
                      hasBagName := TRUE
@@ -564,13 +588,23 @@ BEGIN NAMESPACE XSharp.RDD
         #region Open, Close, Create
 
         OVERRIDE METHOD Close() AS LOGIC
-            LOCAL orderInfo AS DbOrderInfo
             BEGIN LOCK SELF
-                SELF:GoCold()
-                orderInfo := DbOrderInfo{}
-                orderInfo:AllTags := TRUE
-                SELF:_CloseAllIndexes(orderInfo, TRUE)
-                RETURN SUPER:Close()
+                TRY
+                    IF !SELF:GoCold() .AND. SELF:HasOtherAreas
+                        RETURN FALSE
+                    ENDIF
+                    SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
+                    RETURN SUPER:Close()
+                CATCH ex AS Exception WHEN SELF:HasOtherAreas
+                    RuntimeState.LastRddError := ex
+                    RETURN FALSE
+                FINALLY
+                    // A failed writer save must not strand the other areas' streams.
+                    IF SELF:HasOtherAreas
+                        SELF:_indexList:First?:CloseStream()
+                        SELF:_CloseStorage(TRUE)
+                    ENDIF
+                END TRY
             END LOCK
 
         OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
@@ -680,6 +714,7 @@ BEGIN NAMESPACE XSharp.RDD
 
             isOk := FALSE
             BEGIN LOCK SELF
+                SELF:CheckIndexState()
                 VAR index := SELF:CurrentOrder
                 IF index != NULL
                     isOk := index:Seek(seekInfo)
@@ -695,6 +730,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState()
                     result := SELF:CurrentOrder:GoBottom()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -712,6 +748,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState()
                     result := SELF:CurrentOrder:GoTop()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -745,6 +782,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF move == 0 .AND. (SUPER:_fLocked .OR. SUPER:_Locks:Contains(SUPER:RecNo)) .AND. SUPER:_BufferValid
                     return self:GoCold()
                 ELSEIF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState()
                     result := SELF:CurrentOrder:SkipRaw(move)
                     SELF:_CheckEofBof()
                 ELSE
@@ -757,17 +795,23 @@ BEGIN NAMESPACE XSharp.RDD
 
         #REGION GoCold, GoHot, Flush
         OVERRIDE METHOD GoCold() AS LOGIC
-            LOCAL isOk AS LOGIC
-            isOk := TRUE
             BEGIN LOCK SELF
                 IF !SELF:IsHot
-                    RETURN isOk
+                    RETURN TRUE
                 ENDIF
-                    isOk := SELF:_indexList:GoCold()
-                    IF isOk
-                        isOk := SUPER:GoCold()
-                    ENDIF
-                RETURN isOk
+                IF SELF:_storageContext != NULL .AND. !SELF:_CheckReadOnlyWrite()
+                    RETURN FALSE
+                ENDIF
+                // Do not publish pages from a failed save on a later, unrelated write.
+                VAR bag := IIF(SELF:HasOtherAreas, SELF:_indexList:First, NULL)
+                VAR publish := bag != NULL .AND. bag:Generation == SELF:_storageContext:IndexGeneration
+                IF !SELF:_indexList:GoCold() .OR. !SUPER:GoCold()
+                    RETURN FALSE
+                ENDIF
+                IF publish
+                    SELF:_storageContext:IndexGeneration := bag:Generation
+                ENDIF
+                RETURN TRUE
             END LOCK
 
          OVERRIDE METHOD GoHot() AS LOGIC

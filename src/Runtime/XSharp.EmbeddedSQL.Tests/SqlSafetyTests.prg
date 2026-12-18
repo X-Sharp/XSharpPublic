@@ -573,8 +573,76 @@ PUBLIC CLASS SqlSafetyTests
             Check.Equal("filter_src->id > 2", DbFilter())
             DbSetFilter(NULL)
             INDEX ON id TAG byid
+            OrdScope(0, 3)
             Check.Equal(0, CountCursorReaders(source, joinRows))
-            Check.Equal(16, (INT)RecCount())
+            VerifyTable(4, "Scoped order uses a snapshot", TRUE, {{3, 3}, {3, 4}, {4, 3}, {4, 4}})
+            DbSelectArea("filter_src")
+            Check.Equal(3, (INT)OrdScope(0))
+            OrdScope(0, NIL)
+            INDEX ON id TAG someids FOR id < 3
+            Check.Equal(0, CountCursorReaders(source, joinRows))
+            VerifyTable(4, "Conditional order uses a snapshot", TRUE, {{1, 1}, {1, 2}, {2, 1}, {2, 2}})
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD DuplicateCursorOrders(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR indexed_src (id I, grp I)
+            INSERT INTO indexed_src VALUES (2, 7)
+            INSERT INTO indexed_src VALUES (1, 7)
+            INSERT INTO indexed_src VALUES (3, 9)
+            INDEX ON grp TAG bygroup
+            INDEX ON id TAG byid
+            OrdDescend("byid",, TRUE)
+            DbGoTo(2)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            VAR before := SqlOptimizationCount("IndexJoins")
+            Check.Equal(1, CountCursorReaders(source, { =>
+                SELECT a.id, b.id AS secondid FROM indexed_src a INNER JOIN indexed_src b ;
+                    ON a.grp = b.grp ORDER BY a.id, b.id INTO CURSOR indexed_result
+            }))
+            VerifySqlOptimization("IndexJoins", before)
+            VerifyTable(5, "Self-join uses the matching tag", TRUE, {{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 3}})
+            DbSelectArea("indexed_src")
+            Check.Equal(2, (INT)RecNo())
+            Check.Equal("BYID", (STRING)OrdName())
+            Check.True(OrdDescend("byid"))
+            DbSetFilter("id > 1")
+            Check.Equal(1, CountCursorReaders(source, { =>
+                SELECT a.id, b.id AS secondid FROM indexed_src a CROSS JOIN indexed_src b INTO CURSOR indexed_result
+            }))
+            VerifyTable(4, "Both aliases honor descending order and filter", TRUE, {{3, 3}, {3, 2}, {2, 3}, {2, 2}})
+            Check.Equal(2, (INT)source:RecNo)
+            Check.False(File.Exists(Path.ChangeExtension((STRING)source:Info(DBI_FULLPATH, NULL), ".cdx")))
+        }, disabled)
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD PendingCursorKeys(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR indexed_src (id I)
+            INSERT INTO indexed_src VALUES (1)
+            INSERT INTO indexed_src VALUES (2)
+            INDEX ON id TAG byid
+            DbGoTo(1)
+            VAR writer := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+            Check.True(CoreDb.UseCursorAgain(TRUE, writer, "indexed_reader"))
+            Check.True(writer:PutValue(1, 7))
+            VAR before := QueryOptimizerIndexSeekCount()
+            SELECT id FROM indexed_reader WHERE id = 7 INTO CURSOR indexed_result
+            VerifyIndexEqualitySeek(before, FALSE)
+            VerifyTable(1, "Pending key is visible to a natural-order scan", TRUE, {{7}})
+            Check.True(writer:IsHot)
+            writer:Info(DBI_ROLLBACK, NULL)
+            SELECT id FROM indexed_reader WHERE id = 7 INTO CURSOR indexed_result
+            VerifyTable(0, "Rolled back key is absent", TRUE)
+            Check.True(writer:PutValue(1, 7))
+            Check.True(writer:GoCold())
+            before := QueryOptimizerIndexSeekCount()
+            SELECT id FROM indexed_reader WHERE id = 7 INTO CURSOR indexed_result
+            VerifyIndexEqualitySeek(before, !disabled)
+            VerifyTable(1, "Saved key is visible to an indexed lookup", TRUE, {{7}})
         }, disabled)
         RETURN
 
@@ -586,6 +654,7 @@ PUBLIC CLASS SqlSafetyTests
             INSERT INTO memo_src VALUES (2, "second")
             INSERT INTO memo_src VALUES (3, .NULL.)
             INSERT INTO memo_src VALUES (4, "hidden")
+            INDEX ON id TAG byid
             VAR source := RuntimeState.Workareas:CurrentWorkarea
             VAR memo := (FileStream)DbInfo(DBI_MEMOSTREAM)
             DbSetFilter("id < 4")
@@ -620,20 +689,25 @@ PUBLIC CLASS SqlSafetyTests
             FOR VAR n := 1 TO 4
                 INSERT INTO chain VALUES (n, n - 1, n * 10)
             NEXT
+            INDEX ON amount TAG byamount
             VAR target := RuntimeState.Workareas:CurrentWorkarea
             IF explicitReader
                 Check.True(CoreDb.UseCursorAgain(TRUE, target, "oldchain"))
+                SET ORDER TO TAG byamount
+                OrdScope(0, 30)
                 DbSetFilter("id = 99")
                 DbGoTo(3)
                 UPDATE chain SET amount = p.amount FROM oldchain p WHERE chain.parentid = p.id
                 Check.Equal("OLDCHAIN", Alias())
                 Check.Equal(3, (INT)RecNo())
+                Check.Equal(30, (INT)OrdScope(0))
                 Check.Equal("id = 99", DbFilter())
             ELSE
                 UPDATE child SET amount = parent.amount FROM chain child INNER JOIN chain parent ON child.parentid = parent.id
             ENDIF
             Check.Equal(3, (INT)_TALLY)
             DbSelectArea("chain")
+            SET ORDER TO 0
             VerifyTable(4, "UPDATE FROM reads the original amounts", FALSE, ;
                 {{1, 0, 10}, {2, 1, 10}, {3, 2, 20}, {4, 3, 30}})
         }, disabled)
@@ -670,6 +744,7 @@ PUBLIC CLASS SqlSafetyTests
             IF withMemo
                 CREATE CURSOR read_src (id I, notes M)
                 INSERT INTO read_src VALUES (1, "saved")
+                INDEX ON id TAG byid
             ELSE
                 CREATE CURSOR read_src (id I)
                 INSERT INTO read_src VALUES (1)

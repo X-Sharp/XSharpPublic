@@ -429,15 +429,21 @@ Schema changes that require physical files, transactional writes and clearing `D
 
 ### Read-only work areas on a temporary cursor
 
-`USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor NOUPDATE` opens a read-only work area on the same exclusive temporary DBFVFP cursor in the current data session. X# requires `NOUPDATE` for this operation. The source can be read-only or writable, in memory or on disk. Memo, General and Picture fields share the original disk-backed FPT. Cursors with Blob fields, indexes or transaction participation are ineligible. Ordinary file opens remain subject to the exclusive lock.
+`USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor NOUPDATE` opens a read-only work area on the same exclusive temporary DBFVFP cursor in the current data session. X# requires `NOUPDATE` for this operation. The source can be read-only or writable, in memory or on disk. Memo, General and Picture fields share the original disk-backed FPT. A cursor can also share one attached structural CDX, in memory or on disk. Cursors with Blob fields, transaction participation, custom tags, independent indexes or a detached structural index are ineligible. Ordinary file opens remain subject to the exclusive lock.
 
-The new alias starts unfiltered and has its own record pointer and filter. Changes through the writer are visible to readers. Closing the original alias leaves the other aliases usable. The last close releases the storage and removes the temporary DBF and its FPT, if present.
+The new alias starts unfiltered in record order. It can select any tag and has its own record pointer, filter, active order, direction and scopes. Closing the original alias leaves the other aliases usable. The last close releases the storage and removes the temporary DBF and any associated FPT and structural CDX.
+
+Regular, expression, conditional, unique and candidate tags use standard CDX semantics. Each work area compiles the tag expressions independently. The application must ensure that key and `FOR` expressions evaluate correctly in each area, particularly when they refer to aliases or external state.
+
+Readers see pending field edits, but indexed navigation uses the saved keys until the writer saves the record. For example, after changing an indexed ID from 7 to 9, `SEEK(7)` can still find the row and its ID field reads 9. After the writer saves, `SEEK(9)` finds it. Pending appends have no index entry. SQL avoids index lookups on readers while the writer has pending record changes.
 
 While readers are attached, memo edits use replacement blocks. Readers see pending edits, and cancelling an unsaved edit with `DBI_ROLLBACK` or `Refresh()` restores the previous memo. This protection lasts until the edit is saved or cancelled, even if the last reader closes first. Repeated edits can grow the FPT, including replacements of the same size.
 
-Close the additional work areas and finish pending memo edits before using `PACK` or `ZAP`, changing the schema, adding indexes, enabling transactions or clearing `DBI_ISTEMPORARY`. Shared memo cursors reject raw record replacement (`PutRec`), direct block writes and independent memo file changes. Direct writes through raw streams or handles bypass read-only protection and cache updates.
+Close the additional work areas and finish pending memo edits before using `PACK` or `ZAP`, changing the schema, enabling transactions or clearing `DBI_ISTEMPORARY`. The same restriction applies to creating, detaching or rebuilding indexes and changing tag definitions or keys manually. Shared memo cursors reject raw record replacement (`PutRec`), direct block writes and independent memo file changes. Direct writes through raw streams or handles bypass read-only protection and cache updates.
 
-SQL self-joins and correlated subqueries use independent readers where possible. SQL copies the source filter into each reader. When a filter names a specific alias or the cursor cannot share storage, SQL can still copy the rows. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
+If a save fails after writing CDX pages, readers report an index read error to avoid using keys that disagree with the DBF. Resolve the write failure, close the readers and run `REINDEX` on the original cursor before reopening them.
+
+SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source filter, active order and direction. SQL uses a snapshot for alias-bound filters, scoped orders and active conditional or unique tags. It can also copy rows when the cursor cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 
 Two differences from Visual FoxPro 9.0.7423 are intentional. The following cases were checked with optimizations both on and off.
 

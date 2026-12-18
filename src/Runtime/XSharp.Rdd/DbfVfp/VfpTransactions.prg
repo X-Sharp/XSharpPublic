@@ -398,7 +398,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         LOCAL cFileName := SELF:_FileName AS STRING
         LOCAL cMemoName := "" AS STRING
 
-        IF SELF:DeleteOnClose .AND. (SELF:HasCursorReaders .OR. SELF:HasOtherOpenAreaForSamePath())
+        IF SELF:DeleteOnClose .AND. (SELF:HasOtherAreas .OR. SELF:HasOtherOpenAreaForSamePath())
             lOk := SUPER:Close()
             IF lOk
                 SELF:DeleteOnClose := SELF IS DBFVFPSQL
@@ -521,13 +521,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             SELF:_RecCount := nCount
             RETURN TRUE
         ENDIF
-        // Refresh can cancel a pending append. Publish increases only after the row is written.
-        VAR shrinking := nCount < SELF:_RecCount
-        VAR updated := SUPER:_UpdateRecCount(nCount)
-        IF updated .AND. shrinking .AND. SELF:_cursorStorage != NULL
-            SELF:PublishCursorChange()
-        ENDIF
-        RETURN updated
+        RETURN SUPER:_UpdateRecCount(nCount)
 
     OVERRIDE PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
         IF SELF:GetActiveTxnTable(FALSE) != NULL
@@ -558,7 +552,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
 
     OVERRIDE METHOD PutRec(buffer AS BYTE[]) AS LOGIC
         // Raw pointers can refer to blocks scheduled for retirement.
-        IF SELF:HasMemo .AND. SELF:RejectSharedCursorChange("DBFVFP.PutRec")
+        IF SELF:HasMemo .AND. SELF:RejectStorageChange("DBFVFP.PutRec")
             RETURN FALSE
         ENDIF
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
@@ -737,7 +731,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 ENDIF
             ENDIF
             replacement := newBlock
-        ELSEIF !column:IsNullable .AND. SELF:_cursorStorage != NULL
+        ELSEIF !column:IsNullable .AND. SELF:_storageContext != NULL
             // A ten-byte pointer must be cleared explicitly on a non-nullable memo.
             replacement := 0
         ENDIF
@@ -752,9 +746,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             IF oldValue IS LONG VAR oldBlock
                 txn:TrackReplacedMemo(oldBlock, level)
             ENDIF
-        ELSEIF SELF:_cursorStorage != NULL
-            SELF:_cursorMemos ??= List<ValueTuple<INT, INT>>{}
-            SELF:_cursorMemos:Add(ValueTuple.Create(IIF(oldValue IS INT VAR previous, previous, 0), newBlock))
+        ELSEIF SELF:_storageContext != NULL
+            SELF:_storageContext:HoldWriter := TRUE
+            SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
+            SELF:_pendingMemoChanges:Add(ValueTuple.Create(IIF(oldValue IS INT VAR previous, previous, 0), newBlock))
         ENDIF
         RETURN TRUE
 
@@ -769,7 +764,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:StageMemoWrites .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
             VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
             IF column != NULL .AND. column:IsMemo
-                IF SELF:_cursorStorage != NULL
+                IF SELF:_storageContext != NULL
                     IF SELF:_validatingRule .OR. SELF:_appendValues != NULL
                         SELF:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBFVFP.PutValueFile")
                         RETURN FALSE

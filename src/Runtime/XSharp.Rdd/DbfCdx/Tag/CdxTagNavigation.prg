@@ -392,6 +392,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END TRY
             RETURN result
         PUBLIC METHOD SkipUnique(nDir as LONG) AS DWORD
+            IF SELF:_bag:IsAttachedReader .AND. SELF:Stack:Empty .AND. SELF:_oRdd:_isValid
+                SELF:_GoToRecno(SELF:_RecNo)
+            ENDIF
             local moveDirection as SkipDirection
             if nDir >= 0
                 moveDirection := SkipDirection.Forward
@@ -533,6 +536,18 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
+            IF SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord()
+                // SEEK and SKIP must evaluate the saved key even though field reads are live.
+                SELF:_oRdd:_readingStoredRow := TRUE
+                TRY
+                    RETURN SELF:EvaluateKey(rcno, oData)
+                FINALLY
+                    SELF:_oRdd:_readingStoredRow := FALSE
+                END TRY
+            ENDIF
+            RETURN SELF:EvaluateKey(rcno, oData)
+
+        PRIVATE METHOD EvaluateKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
             LOCAL isOk AS LOGIC
 
             isOk := TRUE
@@ -748,7 +763,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_oRdd:__Goto(recno)
             SELF:_saveCurrentKey(recno,SELF:_currentvalue)
             IF SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recno) != recno
-                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount
+                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount .AND. ;
+                    !(SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord() .AND. SELF:_oRdd:_storageContext:Writer:IsNewRecord)
                     IF !SELF:Unique .AND. !SELF:Conditional .AND. !SELF:Custom
                         SELF:ThrowException(Subcodes.ERDD_RECNO_MISSING, Gencode.EG_CORRUPTION,SELF:FileName)
                         result := FALSE
@@ -923,6 +939,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                _DebOut32("DBFCDX Detected empty page "+ page:PageNoX)
             ENDIF
             IF (nodeCount == 0 .AND. page IS CdxBranchPage VAR branch)
+               IF SELF:_bag:IsAttachedReader
+                   SELF:_oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "CdxTag._locate", SELF:OrderName)
+                   RETURN 0
+               ENDIF
                IF !repairBranches
                    THROW System.IO.IOException{"Empty CDX branch for tag " + SELF:OrderName}
                ENDIF

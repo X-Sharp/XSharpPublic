@@ -1014,6 +1014,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.PutList(MakeList<StatementSyntax>(impliedVars));
         }
 
+        /// <summary>The name of a VAR, LOCAL IMPLIED or USING VAR declarator (with M-> when written), from the node or the context.</summary>
+        protected static XP.VaridentifierContext ImpliedvarId(XP.ImpliedvarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return context.Id;
+            }
+            var d = o.Red<XS.VariableDeclaratorSyntax>();
+            return o.Context<XP.VaridentifierContext>(d.Identifier, d.MKeyword.Node != null ? d.MKeyword : d.Identifier);
+        }
+
         /// <summary>
         /// VAR, LOCAL IMPLIED, USING VAR: a declarator. STATIC and USING are read from the declaration statement, the node of the
         /// <c>varLocalDecl</c> parent.
@@ -1037,7 +1049,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             bool isUsing = usingKwd != null;
             context.SetSequencePoint();
             var variables = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
-            var id = o.Context<XP.VaridentifierContext>(d.Identifier, d.MKeyword.Node != null ? d.MKeyword : d.Identifier);
+            var id = ImpliedvarId(context);
             var name = id.GetText();
             var field = CurrentMember?.Data.GetField(name);
             if (field != null && !field.IsLocal)
@@ -1955,13 +1967,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>A namespace: its entities are the <c>entity</c> contexts of its members (<see cref="XsRole.Member"/>).</summary>
         private void LowerNamespace(XP.Namespace_Context context, XsOrigin o)
         {
+            var (name, entities) = NamespaceParts(context);
+            _exitNamespace(context, name, entities);
+        }
+
+        /// <summary>The name and the <c>entity</c> contexts of a namespace, from the node (<see cref="XsRole.Member"/>) or the context.</summary>
+        protected static (string Name, List<XSharpParserRuleContext> Entities) NamespaceParts(XP.Namespace_Context context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Name.GetText(), new List<XSharpParserRuleContext>(context._Entities));
+            }
             var n = o.Red<XS.NamespaceDeclarationSyntax>();
             var entities = new List<XSharpParserRuleContext>(n.Members.Count);
             foreach (var m in n.Members)
             {
                 entities.Add(o.Context<XP.EntityContext>(m, XsRole.Member));
             }
-            _exitNamespace(context, TokenText(o, n.Name), entities);
+            return (TokenText(o, n.Name), entities);
         }
 
         #endregion

@@ -671,7 +671,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitTupleType([NotNull] XSharpParser.TupleTypeContext context)
         {
-            if (context.T != null && context._Elements.Count < 2)
+            var tuple = context.XsOrigin?.Red<XS.TupleTypeSyntax>();
+            var (keyword, elements) = tuple != null
+                ? (context.XsOrigin.Token(tuple.TupleKeyword), tuple.Elements.Count)
+                : (context.T, context._Elements.Count);
+            if (keyword != null && elements < 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_TupleTooFewElements));
             }
@@ -1185,8 +1189,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitXbaseType([NotNull] XSharpParser.XbaseTypeContext context)
         {
-            NotInCore(context, context.Token.Text);
-            if (context.Token.Type == XSharpParser.CURRENCY && _options.Dialect != XSharpDialect.Core && !_options.XSharpRuntime)
+            var token = context.XsOrigin != null ? context.XsOrigin.FirstToken : context.Token;
+            NotInCore(context, token.Text);
+            if (token.Type == XSharpParser.CURRENCY && _options.Dialect != XSharpDialect.Core && !_options.XSharpRuntime)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_CurrencyTypeNotSupported));
             }

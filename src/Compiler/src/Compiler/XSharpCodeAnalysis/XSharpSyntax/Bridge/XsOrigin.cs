@@ -161,7 +161,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The <c>entity</c> or <c>classmember</c> context that wraps a declaration: built from the declaration node, whose own
-        /// context (<see cref="Node"/>) is its child.
+        /// context (<see cref="Node"/>) is its child. Also the <c>fromBodyClause</c> that wraps the <c>fromClause</c> of a FROM
+        /// clause in a query body.
         /// </summary>
         Member,
 
@@ -178,7 +179,8 @@ namespace XSharp.Syntax.Bridge
         /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>), and the <c>codeblock</c> or
         /// <c>anonymousMethodExpression</c> inside its primary: built from the same node as the primary around it.
         /// Also the <c>objectinitializer</c> or <c>collectioninitializer</c> inside an <c>objectOrCollectioninitializer</c>, which
-        /// is built from the same initializer node.
+        /// is built from the same initializer node, the <c>linqQuery</c> inside the primary of a query, and the <c>tupleType</c>
+        /// inside a <c>tupleDatatype</c>.
         /// </summary>
         Value,
 
@@ -219,6 +221,25 @@ namespace XSharp.Syntax.Bridge
         /// codeblock or lambda or directly in an anonymous method: keyed by that expression.
         /// </summary>
         ParameterList,
+
+        /// <summary>
+        /// The <c>typeName</c> of a type. A name in the new tree is one node, where the grammar has up to six rules around each
+        /// other (<c>simpleDatatype</c>, <c>typeName</c>, <c>name</c>, <c>aliasedName</c>, <c>simpleName</c>, <c>identifier</c>):
+        /// each of them has a role of its own, keyed by that node.
+        /// </summary>
+        TypeName,
+
+        /// <summary>The <c>name</c> or <c>nameDot</c> of a name node, and the <c>identifierName</c> of an identifier token.</summary>
+        Name,
+
+        /// <summary>The <c>aliasedName</c> of a name node.</summary>
+        AliasedName,
+
+        /// <summary>The <c>simpleName</c> of a name node.</summary>
+        SimpleName,
+
+        /// <summary>The <c>identifier</c> of an identifier token, inside the rule that is keyed by the same token.</summary>
+        Identifier,
     }
 
     /// <summary>
@@ -263,8 +284,8 @@ namespace XSharp.Syntax.Bridge
             => (T)_table.Context(child.Green, OrdinalAt(child.FullSpan.Start), role);
 
         /// <summary>The context the bridge built for a child token of the node (an identifier the grammar has a rule for).</summary>
-        internal T Context<T>(SyntaxToken child) where T : XSharpParserRuleContext
-            => (T)_table.Context(child.Node!, OrdinalAt(child.FullSpan.Start), XsRole.Node);
+        internal T Context<T>(SyntaxToken child, XsRole role = XsRole.Node) where T : XSharpParserRuleContext
+            => (T)_table.Context(child.Node!, OrdinalAt(child.FullSpan.Start), role);
 
         /// <summary>
         /// The context the bridge built for a rule that spans several tokens of the node without a node of its own (a
@@ -276,6 +297,13 @@ namespace XSharp.Syntax.Bridge
         /// <summary>A context the bridge built for the node itself in a shape of its own (<see cref="XsRole"/>).</summary>
         internal T Own<T>(XsRole role) where T : XSharpParserRuleContext
             => (T)_table.Context(Green, Ordinal, role);
+
+        /// <summary>A context the bridge built for the node itself in a shape of its own, null when there is none.</summary>
+        internal T? OwnOpt<T>(XsRole role) where T : XSharpParserRuleContext
+            => (T?)_table.TryContext(Green, Ordinal, role);
+
+        /// <summary>The stream token the node starts with; the token itself for a context that is built from a token.</summary>
+        internal IToken FirstToken => _table.Token(Ordinal);
 
         /// <summary>
         /// The context of a child node that the bridge may have built no context for: an empty UDC statement whose end of

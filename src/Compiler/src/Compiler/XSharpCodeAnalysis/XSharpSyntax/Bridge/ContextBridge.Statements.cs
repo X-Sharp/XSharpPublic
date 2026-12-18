@@ -843,6 +843,10 @@ namespace XSharp.Syntax.Bridge
         private XP.ArraysubContext Arraysub(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> dims)
         {
             var ctx = Enter<XP.ArraysubContext>(parent);
+            if (dims.Node != null)
+            {
+                Origin(ctx, dims.Node, _pos);
+            }
             for (int i = 0; i < dims.Count; i++)
             {
                 if (i > 0)
@@ -863,7 +867,7 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("arraysub", "empty dimension");
                 }
-                var e = Expr(ctx, dims[i]!.Expression!);
+                var e = ChildExpr(ctx, dims[i]!.Expression!);
                 ctx._expression = e;
                 ctx._ArrayIndex.Add(e);
             }

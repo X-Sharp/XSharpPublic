@@ -344,7 +344,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitNameExpression([NotNull] XP.NameExpressionContext context)
         {
             base.ExitNameExpression(context);
-            string name = context.Name.GetText();
+            string name = (context.XsOrigin != null ? SimpleNamePart(context.XsOrigin) : context.Name).GetText();
             ExpressionSyntax expr = context.Get<ExpressionSyntax>();
             // Check to see if the name is a field or Memvar, registered with the FIELD or MemVar statement
             if (!_options.HasOption(CompilerOption.NoThisForm, context, PragmaOptions)

@@ -1510,6 +1510,218 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Queries_Parts()
+        {
+            var tree = Bridge(("FUNCTION F() AS VOID\n" +
+                "VAR q := FROM a AS INT IN l FROM b IN l LET c := a WHERE c JOIN d AS INT IN l ON a EQUALS d INTO e JOIN h IN l ON a EQUALS h " +
+                "ORDERBY a DESCENDING, b GROUP a BY b INTO g SELECT g\n").Replace("\n", "\r\n"));
+            var primary = Assert.Single(All<XP.QueryExpressionContext>(tree));
+            var query = primary.Query;
+            Assert.Same(query, primary.XsOrigin!.Own<XP.LinqQueryContext>(XsRole.Value));
+            var qo = query.XsOrigin!;
+            var node = qo.Red<QueryExpressionSyntax>();
+            Assert.Same(query.From, qo.Context<XP.FromClauseContext>(node.FromClause));
+            Assert.Same(query.Body, qo.Context<XP.QueryBodyContext>(node.Body));
+
+            var fo = query.From.XsOrigin!;
+            var from = fo.Red<FromClauseSyntax>();
+            Assert.Same(query.From.Id, fo.Context<XP.IdentifierContext>(from.Identifier));
+            Assert.Same(query.From.Type, fo.Context<XP.TypeNameContext>(from.Type!));
+            Assert.Same(query.From.Expr, fo.Context<XP.ExpressionContext>(from.Expression));
+
+            var bo = query.Body.XsOrigin!;
+            var body = bo.Red<QueryBodySyntax>();
+            Assert.Equal(6, body.Clauses.Count);
+            Assert.Equal(6, query.Body._Bodyclauses.Count);
+
+            // a FROM clause of the body: the fromBodyClause and the fromClause inside are built from the same node
+            var bodyFrom = Assert.IsType<XP.FromBodyClauseContext>(query.Body._Bodyclauses[0]);
+            Assert.Same(bodyFrom, bo.Context<XP.QueryBodyClauseContext>(body.Clauses[0], XsRole.Member));
+            Assert.Same(bodyFrom.From, bo.Context<XP.FromClauseContext>(body.Clauses[0]));
+            Assert.Same(bodyFrom.From, bodyFrom.XsOrigin!.Own<XP.FromClauseContext>(XsRole.Node));
+            for (int i = 1; i < 6; i++)
+            {
+                Assert.Same(query.Body._Bodyclauses[i], bo.Context<XP.QueryBodyClauseContext>(body.Clauses[i]));
+            }
+
+            var let = (XP.LetClauseContext)query.Body._Bodyclauses[1];
+            var l = let.XsOrigin!.Red<LetClauseSyntax>();
+            Assert.Same(let.Id, let.XsOrigin.Context<XP.IdentifierContext>(l.Identifier));
+            Assert.Same(let.Expr, let.XsOrigin.Context<XP.ExpressionContext>(l.Expression));
+
+            var where = (XP.WhereClauseContext)query.Body._Bodyclauses[2];
+            var w = where.XsOrigin!.Red<WhereClauseSyntax>();
+            Assert.Same(where.W, where.XsOrigin.Token(w.WhereKeyword));
+            Assert.Same(where.Expr, where.XsOrigin.Context<XP.ExpressionContext>(w.Condition));
+
+            var join = (XP.JoinClauseContext)query.Body._Bodyclauses[3];
+            var jo = join.XsOrigin!;
+            var j = jo.Red<JoinClauseSyntax>();
+            Assert.Same(join.J, jo.Token(j.JoinKeyword));
+            Assert.Same(join.I, jo.Token(j.InKeyword));
+            Assert.Same(join.O, jo.Token(j.OnKeyword));
+            Assert.Same(join.E, jo.Token(j.EqualsKeyword));
+            Assert.Same(join.Id, jo.Context<XP.IdentifierContext>(j.Identifier));
+            Assert.Same(join.Type, jo.Context<XP.TypeNameContext>(j.Type!));
+            Assert.Same(join.Expr, jo.Context<XP.ExpressionContext>(j.InExpression));
+            Assert.Same(join.OnExpr, jo.Context<XP.ExpressionContext>(j.LeftExpression));
+            Assert.Same(join.EqExpr, jo.Context<XP.ExpressionContext>(j.RightExpression));
+
+            // the INTO part has no node of its own: registered by its keyword, lowered from the join
+            Assert.Same(join.Into, jo.Context<XP.JoinIntoClauseContext>(j.IntoKeyword));
+            Assert.Same(join.Into.I, join.Into.XsOrigin!.Token(j.IntoKeyword));
+            Assert.Same(join.Into.Id, join.Into.XsOrigin.Context<XP.IdentifierContext>(j.IntoIdentifier));
+            var plain = (XP.JoinClauseContext)query.Body._Bodyclauses[4];
+            Assert.Null(plain.Into);
+            Assert.Null(plain.XsOrigin!.Token(plain.XsOrigin.Red<JoinClauseSyntax>().IntoKeyword));
+
+            var orderBy = (XP.OrderbyClauseContext)query.Body._Bodyclauses[5];
+            var ob = orderBy.XsOrigin!.Red<OrderByClauseSyntax>();
+            Assert.Same(orderBy.O, orderBy.XsOrigin.Token(ob.OrderByKeyword));
+            Assert.Equal(2, orderBy._Orders.Count);
+            for (int i = 0; i < 2; i++)
+            {
+                var order = orderBy._Orders[i];
+                Assert.Same(order, orderBy.XsOrigin.Context<XP.OrderingContext>(ob.Orderings[i]));
+                var ordering = order.XsOrigin!.Red<OrderingSyntax>();
+                Assert.Same(order.Expr, order.XsOrigin.Context<XP.ExpressionContext>(ordering.Expression));
+                Assert.Same(order.Direction, order.XsOrigin.Token(ordering.AscendingOrDescendingKeyword));
+            }
+            Assert.NotNull(orderBy._Orders[0].Direction);
+            Assert.Null(orderBy._Orders[1].Direction);
+
+            var group = Assert.IsType<XP.GroupClauseContext>(query.Body.SorG);
+            Assert.Same(group, bo.Context<XP.SelectOrGroupclauseContext>(body.SelectOrGroup));
+            var g = group.XsOrigin!.Red<GroupClauseSyntax>();
+            Assert.Same(group.G, group.XsOrigin.Token(g.GroupKeyword));
+            Assert.Same(group.B, group.XsOrigin.Token(g.ByKeyword));
+            Assert.Same(group.Expr, group.XsOrigin.Context<XP.ExpressionContext>(g.GroupExpression));
+            Assert.Same(group.ByExpr, group.XsOrigin.Context<XP.ExpressionContext>(g.ByExpression));
+
+            var into = query.Body.Continuation;
+            Assert.Same(into, bo.Context<XP.QueryContinuationContext>(body.Continuation!));
+            var c = into.XsOrigin!.Red<QueryContinuationSyntax>();
+            Assert.Same(into.I, into.XsOrigin.Token(c.IntoKeyword));
+            Assert.Same(into.Id, into.XsOrigin.Context<XP.IdentifierContext>(c.Identifier));
+            Assert.Same(into.Body, into.XsOrigin.Context<XP.QueryBodyContext>(c.Body));
+            var select = Assert.IsType<XP.SelectClauseContext>(into.Body.SorG);
+            var s = select.XsOrigin!.Red<SelectClauseSyntax>();
+            Assert.Same(select.S, select.XsOrigin.Token(s.SelectKeyword));
+            Assert.Same(select.Expr, select.XsOrigin.Context<XP.ExpressionContext>(s.Expression));
+        }
+
+        [Fact]
+        public void Names_OneRolePerRule()
+        {
+            var tree = Bridge("FUNCTION F() AS VOID\r\nLOCAL a AS Foo\r\nLOCAL b AS A.B<Foo>\r\nLOCAL c AS GLOBAL::X.Y\r\nLOCAL d AS Z::W\r\nRETURN\r\n");
+            var types = All<XP.SimpleDatatypeContext>(tree).Where(t => t.Parent is XP.LocalvarContext).ToArray();
+            Assert.Equal(4, types.Length);
+
+            // one node, six rules
+            var type = types[0].TypeName;
+            Assert.Same(type, types[0].XsOrigin!.Own<XP.TypeNameContext>(XsRole.TypeName));
+            var name = Assert.IsType<XP.SimpleOrAliasedNameContext>(type.Name);
+            Assert.Same(name, type.XsOrigin!.Own<XP.NameContext>(XsRole.Name));
+            var aliased = Assert.IsType<XP.IdentifierOrGenericNameContext>(name.Name);
+            Assert.Same(aliased, name.XsOrigin!.Own<XP.AliasedNameContext>(XsRole.AliasedName));
+            Assert.Same(aliased.Name, aliased.XsOrigin!.Own<XP.SimpleNameContext>(XsRole.SimpleName));
+            var identifier = aliased.Name.XsOrigin!.Red<IdentifierNameSyntax>().Identifier;
+            Assert.Same(aliased.Name.Id, aliased.Name.XsOrigin.Context<XP.IdentifierContext>(identifier, XsRole.Identifier));
+
+            // A.B<Foo>
+            var qualified = Assert.IsType<XP.QualifiedNameContext>(types[1].TypeName.Name);
+            var q = qualified.XsOrigin!.Red<QualifiedNameSyntax>();
+            Assert.Same(qualified.Left, qualified.XsOrigin.Context<XP.NameContext>(q.Left, XsRole.Name));
+            Assert.Same(qualified.Right, qualified.XsOrigin.Context<XP.SimpleNameContext>(q.Right, XsRole.SimpleName));
+            var generic = qualified.Right.XsOrigin!.Red<GenericNameSyntax>();
+            Assert.Same(qualified.Right.GenericArgList, qualified.Right.XsOrigin.Context<XP.GenericArgumentListContext>(generic.TypeArgumentList));
+            var args = qualified.Right.GenericArgList;
+            Assert.Same(Assert.Single(args._GenericArgs), args.XsOrigin!.Context<XP.DatatypeContext>(args.XsOrigin.Red<TypeArgumentListSyntax>().Arguments[0]!));
+
+            // GLOBAL::X.Y and Z::W
+            var global = All<XP.GlobalQualifiedNameContext>(types[2]).Single();
+            var g = global.XsOrigin!.Red<AliasQualifiedNameSyntax>();
+            Assert.Same(global.Global, global.XsOrigin.Token(g.Alias));
+            Assert.Same(global.Right, global.XsOrigin.Context<XP.SimpleNameContext>(g.Name, XsRole.SimpleName));
+            var alias = All<XP.AliasQualifiedNameContext>(types[3]).Single();
+            var z = alias.XsOrigin!.Red<AliasQualifiedNameSyntax>();
+            Assert.Same(alias.Alias, alias.XsOrigin.Context<XP.IdentifierNameContext>(z.Alias, XsRole.Name));
+            Assert.Same(alias.Alias.Id, alias.Alias.XsOrigin!.Own<XP.IdentifierContext>(XsRole.Identifier));
+            Assert.Same(alias.Right, alias.XsOrigin.Context<XP.SimpleNameContext>(z.Name, XsRole.SimpleName));
+        }
+
+        [Theory]
+        [InlineData("Foo<INT>", 1, 0)]
+        [InlineData("Foo<INT, STRING>", 2, 0)]
+        [InlineData("Foo< >", 0, 0)]
+        [InlineData("Foo<,>", 0, 1)]
+        [InlineData("Foo<,,>", 0, 2)]
+        public void GenericArguments_Parts(string type, int types, int commas)
+        {
+            // an omitted argument of an unbound generic type has a node, but no context
+            var tree = Bridge("FUNCTION F() AS VOID\r\n? TYPEOF(" + type + ")\r\nRETURN\r\n");
+            var list = All<XP.GenericArgumentListContext>(tree).Single();
+            var parts = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.GenericArguments(list.XsOrigin!);
+            Assert.Equal(types, parts.Types.Count);
+            Assert.Equal(list._GenericArgs, parts.Types);
+            Assert.Equal(commas, parts.Commas);
+        }
+
+        [Fact]
+        public void DataTypes_Parts()
+        {
+            var tree = Bridge("FUNCTION F(p AS INT PTR) AS TUPLE(a AS INT, STRING)\r\nLOCAL b AS LONG[,][]\r\nLOCAL c AS INT?\r\nLOCAL d AS ARRAY OF Foo\r\n" +
+                "? TYPEOF(X.Y[,])\r\nRETURN NULL\r\n");
+            var pointer = All<XP.PtrDatatypeContext>(tree).Single();
+            Assert.Same(pointer.TypeName, pointer.XsOrigin!.Context<XP.TypeNameContext>(pointer.XsOrigin.Red<PointerTypeSyntax>().ElementType, XsRole.TypeName));
+            var keyword = pointer.TypeName.XsOrigin!.Red<PredefinedTypeSyntax>().Keyword;
+            Assert.Null(pointer.TypeName.XsOrigin.OwnOpt<XP.NameContext>(XsRole.Name));
+            Assert.Same(pointer.TypeName.NativeType, pointer.TypeName.XsOrigin.Context<XP.NativeTypeContext>(keyword));
+            Assert.Same(pointer.TypeName.NativeType.Token, pointer.TypeName.NativeType.XsOrigin!.FirstToken);
+
+            var nullable = All<XP.NullableDatatypeContext>(tree).Single();
+            Assert.Same(nullable.TypeName, nullable.XsOrigin!.Context<XP.TypeNameContext>(nullable.XsOrigin.Red<NullableTypeSyntax>().ElementType, XsRole.TypeName));
+            var arrayOf = All<XP.ArrayOfTypeContext>(tree).Single();
+            Assert.Same(arrayOf.TypeName, arrayOf.XsOrigin!.Context<XP.TypeNameContext>(arrayOf.XsOrigin.Red<ArrayOfTypeSyntax>().ElementType, XsRole.TypeName));
+
+            var tuple = All<XP.TupleDatatypeContext>(tree).Single();
+            Assert.Same(tuple.TupleType, tuple.XsOrigin!.Own<XP.TupleTypeContext>(XsRole.Value));
+            var elements = tuple.TupleType.XsOrigin!.Red<TupleTypeSyntax>().Elements;
+            Assert.Equal(2, elements.Count);
+            for (int i = 0; i < 2; i++)
+            {
+                var element = tuple.TupleType._Elements[i];
+                Assert.Same(element, tuple.TupleType.XsOrigin.Context<XP.TupleTypeElementContext>(elements[i]!));
+                var e = element.XsOrigin!.Red<TupleTypeElementSyntax>();
+                Assert.Same(element.datatype(), element.XsOrigin.Context<XP.DatatypeContext>(e.Type));
+                if (i == 0)
+                {
+                    Assert.Same(element.identifierName(), element.XsOrigin.Context<XP.IdentifierNameContext>(e.Identifier, XsRole.Name));
+                }
+                else
+                {
+                    Assert.Null(element.XsOrigin.Token(e.Identifier));
+                }
+            }
+
+            // LONG[,][]: an array type; X.Y[,] inside TYPEOF: an element access without indices
+            var arrays = All<XP.ArrayDatatypeContext>(tree).ToArray();
+            Assert.Equal(2, arrays.Length);
+            var array = arrays[0].XsOrigin!.Red<ArrayTypeSyntax>();
+            Assert.Same(arrays[0].TypeName, arrays[0].XsOrigin!.Context<XP.TypeNameContext>(array.ElementType, XsRole.TypeName));
+            Assert.Equal(2, arrays[0]._Ranks.Count);
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Same(arrays[0]._Ranks[i], arrays[0].XsOrigin!.Context<XP.ArrayRankContext>(array.RankSpecifiers[i]));
+            }
+            var access = arrays[1].XsOrigin!.Red<ElementAccessExpressionSyntax>();
+            Assert.Same(arrays[1].TypeName, arrays[1].XsOrigin!.Context<XP.TypeNameContext>(access.Expression, XsRole.TypeName));
+            var rank = Assert.Single(arrays[1]._Ranks);
+            Assert.Same(rank, arrays[1].XsOrigin!.Context<XP.ArrayRankContext>(access.OpenBracketToken));
+            Assert.Equal(rank._Commas.Count, rank.XsOrigin!.Red<ElementAccessExpressionSyntax>().Arguments.SeparatorCount);
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

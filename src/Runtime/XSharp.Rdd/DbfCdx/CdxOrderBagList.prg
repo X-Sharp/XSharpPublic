@@ -263,6 +263,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:CurrentOrder := oOrder
             RETURN result
 
+        // Transaction overlays use canonical paths and ordinal, case-insensitive keys.
+        INTERNAL METHOD FindByPath(fullPath AS STRING) AS CdxOrderBag
+            FOREACH VAR bag IN _bags
+                IF String.Equals(bag:FullPath, fullPath, StringComparison.OrdinalIgnoreCase)
+                    RETURN bag
+                ENDIF
+            NEXT
+            RETURN NULL
+
         INTERNAL METHOD FindOrderBag(cBagName AS STRING) AS CdxOrderBag
             IF ! String.IsNullOrEmpty(cBagName)
                 FOREACH oBag AS CdxOrderBag IN _bags

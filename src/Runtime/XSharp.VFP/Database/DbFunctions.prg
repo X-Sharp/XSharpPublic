@@ -521,7 +521,6 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
 
 
     // function that handles extra options for the FoxPro variant of the USE command
-    // At this moment the only extra thing this function does is to handle the uArea parameter
     // Several options are relevant for remote views in the Database only:
     // - Online
     // - Admin
@@ -531,7 +530,7 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
 
 /// <include file="VFPRuntimeDocs.xml" path="Runtimefunctions/dbuseareafox/*" />
 FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
-        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection) AS LOGIC CLIPPER
+        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection, cbIndexes) AS LOGIC CLIPPER
 
     LOCAL source := NULL AS Workarea
     VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
@@ -565,14 +564,18 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         ENDIF
 
     ENDIF
+    VAR indexes := (OBJECT)cbIndexes ASTYPE CODEBLOCK[]
     IF source != NULL
         // Only the original RDD can attach another area to an exclusive table.
         LOCAL opened := FALSE AS LOGIC
         TRY
-            IF !IsNil(lReadOnly) .AND. lReadOnly
-                opened := CoreDb.UseCursorAgain(FALSE, source, cAlias)
-            ELSE
+            IF IsNil(lReadOnly) .OR. !lReadOnly
                 RuntimeState.LastRddError := Error{"Opening an exclusive table AGAIN requires NOUPDATE."}
+            ELSEIF indexes != NULL .AND. source:Info(DBI_CURSORSTORAGE, ;
+                System.Array.ConvertAll<CODEBLOCK, STRING>(indexes, {cb => (STRING)Eval(cb)})) == NULL
+                RuntimeState.LastRddError := Error{"USE AGAIN requires the open independent indexes in the same order."}
+            ELSE
+                opened := CoreDb.UseCursorAgain(FALSE, source, cAlias)
             ENDIF
             IF !opened
                 RuntimeState.LastRddError ??= Error{"Could not open exclusive table AGAIN: " + source:Alias}
@@ -585,7 +588,14 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
             ENDIF
         END TRY
     ENDIF
-    RETURN DbUseArea(FALSE, "DBFVFP", cDataFile, cAlias, lShared, lReadOnly)
+    VAR result := DbUseArea(FALSE, "DBFVFP", cDataFile, cAlias, lShared, lReadOnly)
+    // Each INDEX expression can depend on the previously opened indexes.
+    IF result .AND. indexes != NULL
+        FOREACH VAR cb IN indexes
+            DbSetIndex(Eval(cb))
+        NEXT
+    ENDIF
+    RETURN result
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER

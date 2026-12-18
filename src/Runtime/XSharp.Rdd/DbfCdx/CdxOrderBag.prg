@@ -15,6 +15,13 @@ USING System.Diagnostics
 //#define CHECKVERSIONS
 
 BEGIN NAMESPACE XSharp.RDD.CDX
+    // Created on first attachment. Page caches and navigation stay with each bag.
+    INTERNAL SEALED CLASS CdxStorage
+        INTERNAL Stream AS XSharp.IO.DbStream
+        INTERNAL PublishedGeneration AS INT64
+        INTERNAL References := 1 AS INT
+    END CLASS
+
     /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxOrderBag/*" />
     [DebuggerDisplay("{FullPath,nq} {Tags.Count} tags")];
     INTERNAL SEALED PARTIAL CLASS CdxOrderBag INHERIT BaseIndex
@@ -25,7 +32,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 #endregion
         PRIVATE  _newPageAllocated := FALSE AS LOGIC
         PRIVATE _stream AS XSharp.IO.DbStream
+        PRIVATE _storage AS CdxStorage
         INTERNAL PROPERTY Generation AS INT64 GET SELF:_stream:Generation
+        INTERNAL PROPERTY IsPublished AS LOGIC GET SELF:Generation == SELF:_storage:PublishedGeneration
         PRIVATE _seenGeneration AS INT64
         INTERNAL PROPERTY _OpenInfo	AS DbOpenInfo => SELF:_oRdd:OpenInfo
         INTERNAL _PageList  AS CdxPageList
@@ -318,36 +327,42 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN lOk
 
         INTERNAL METHOD CloseStream() AS LOGIC
-            // DBF releases the area after its indexes. Only the last area owns the close.
-            VAR keepOpen := SELF:Structural .AND. SELF:_oRdd:HasOtherAreas
+            VAR keepOpen := FALSE
+            IF SELF:_storage != NULL
+                SELF:_storage:References -= 1
+                keepOpen := SELF:_storage:References > 0
+                SELF:_storage := NULL
+            ENDIF
             SELF:ClosedFile := SELF:IsPersistent .AND. !keepOpen
             VAR stream := SELF:_stream
             SELF:_stream := NULL
             RETURN keepOpen .OR. stream == NULL .OR. stream:SafeClose()
 
         INTERNAL METHOD AttachIndexStorage(source AS CdxOrderBag) AS LOGIC
-            SELF:Structural := TRUE
+            SELF:Structural := source:Structural
             SELF:IsAttachedReader := TRUE
             SELF:FullPath := source:FullPath
-            SELF:_stream := source:_stream
-            // The writer was flushed before the first reader attached.
-            VAR storage := SELF:_oRdd:_storageContext
-            IF !source:IsAttachedReader .AND. storage:Areas:Count == 2
-                storage:IndexGeneration := SELF:Generation
+            source:_storage ??= CdxStorage{}{Stream := source:_stream}
+            SELF:_storage := source:_storage
+            SELF:_stream := SELF:_storage:Stream
+            // Only a standalone writer can establish a fresh baseline after a flush.
+            IF !source:IsAttachedReader .AND. SELF:_storage:References == 1
+                SELF:_storage:PublishedGeneration := SELF:Generation
             ENDIF
-            SELF:_seenGeneration := storage:IndexGeneration
+            SELF:_storage:References += 1
+            SELF:_seenGeneration := SELF:_storage:PublishedGeneration
             SELF:CheckIndexGeneration()
             RETURN SELF:LoadTags()
 
         // Publish only after a successful record save, transaction write or journal restore.
         INTERNAL METHOD PublishIndexGeneration() AS VOID
-            IF SELF:_oRdd:HasOtherAreas
-                SELF:_oRdd:_storageContext:IndexGeneration := SELF:Generation
+            IF SELF:_storage != NULL
+                SELF:_storage:PublishedGeneration := SELF:Generation
             ENDIF
             RETURN
 
         INTERNAL METHOD CheckIndexGeneration() AS VOID
-            VAR published := SELF:_oRdd:_storageContext:IndexGeneration
+            VAR published := SELF:_storage:PublishedGeneration
             IF SELF:Generation != published
                 SELF:_oRdd:_dbfError(ERDD.READ, Gencode.EG_READ, "CdxOrderBag.CheckIndexGeneration", SELF:FullPath)
             ENDIF

@@ -14,7 +14,6 @@ BEGIN NAMESPACE XSharp.RDD
 INTERNAL SEALED CLASS DbfStorageContext
     INTERNAL Writer AS DBF
     INTERNAL HoldWriter AS LOGIC
-    INTERNAL IndexGeneration AS INT64
     INTERNAL INITONLY Areas := List<DBF>{} AS List<DBF>
 END CLASS
 
@@ -33,18 +32,18 @@ PARTIAL CLASS DBF
         SELF:_dbfError(NULL, 1708u, Gencode.EG_UNSUPPORTED, operation, raiseError)
         RETURN TRUE
 
-    PRIVATE METHOD CanAttachStorage() AS LOGIC
+    PRIVATE METHOD CanAttachStorage(indexes := NULL AS STRING[]) AS LOGIC
         IF !SELF:Exclusive .OR. SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
             RETURN FALSE
         ENDIF
         VAR driver := SELF:GetType()
         IF driver == typeof(DBF)
-            RETURN !SELF:_HasMemo .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+            RETURN indexes == NULL .AND. !SELF:_HasMemo .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
         ENDIF
         IF driver != typeof(DBFCDX) .AND. driver != typeof(DBFVFP)
             RETURN FALSE
         ENDIF
-        RETURN ((DBFCDX)SELF):CanAttachIndex() .AND. (!SELF:_HasMemo .OR. (SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen)) .AND. ;
+        RETURN ((DBFCDX)SELF):CanAttachIndex(indexes) .AND. (!SELF:_HasMemo .OR. (SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen)) .AND. ;
             !SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
 
     PRIVATE METHOD AttachStorage(source AS DBF) AS VOID

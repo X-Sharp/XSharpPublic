@@ -1206,7 +1206,15 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                         DbSelectArea("rebuild_rows")
                         XunitAssert.True(OrdListRebuild())
                         XunitAssert.True(Seek(50, "rebuild_rows", "weight"))
+                        USE (tablePath) AGAIN IN 0 ALIAS staged NOUPDATE
+                        XunitAssert.True(Seek(5, "staged", "id"))
+                        XunitAssert.True(Seek(50, "staged", "weight"))
                     ROLLBACK
+                    XunitAssert.True(Seek(4, "staged", "id"))
+                    XunitAssert.True(Seek(40, "staged", "weight"))
+                    XunitAssert.False(Seek(50, "staged", "weight"))
+                    DbCloseArea("staged")
+                    DbSelectArea("rebuild_rows")
                     XunitAssert.False(Seek(50, "rebuild_rows", "weight"))
                     XunitAssert.True(Seek(40, "rebuild_rows", "weight"))
                     XunitAssert.True(OrdListRebuild())
@@ -1221,6 +1229,10 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 BEGIN TRANSACTION
                     UPDATE rebuild_rows SET id = 6, weight = 60 WHERE id = 4
                     XunitAssert.True(OrdListRebuild())
+                    USE (tablePath) AGAIN IN 0 ALIAS staged NOUPDATE
+                    XunitAssert.True(DbCloseArea("rebuild_rows"))
+                    XunitAssert.True(Seek(6, "staged", "id"))
+                    XunitAssert.True(Seek(60, "staged", "weight"))
                 TransactionFault.Install({ operation, fileName =>
                     IF operation == "capture" .AND. String.Equals(Path.GetFileName(fileName), "weights.cdx", StringComparison.OrdinalIgnoreCase)
                         THROW IOException{"Injected nonstructural CDX publication failure"}
@@ -1234,7 +1246,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     TransactionFault.Install(NULL)
                 END TRY
                 XunitAssert.Equal(0, TxnLevel())
-                DbCloseArea("rebuild_rows")
+                XunitAssert.True(Seek(4, "staged", "id"))
+                XunitAssert.True(Seek(41, "staged", "weight"))
+                XunitAssert.False(Seek(6, "staged", "id"))
+                XunitAssert.False(Seek(60, "staged", "weight"))
+                DbCloseArea("staged")
                 DbUseArea(TRUE, "DBFVFP", tablePath, "rebuild_rows", FALSE, FALSE)
                 XunitAssert.True(OrdListAdd(Path.Combine(SetDefault(), "weights.cdx")))
                 XunitAssert.True(Seek(4, "rebuild_rows", "id"))

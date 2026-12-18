@@ -99,22 +99,16 @@ PARTIAL CLASS DBFCDX
         RETURN SELF:_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
 
     INTERNAL METHOD _FindOrOpenBagForCommit(cdxPath AS STRING) AS CdxOrderBag
-        VAR normalized := cdxPath
-        FOREACH VAR bag IN SELF:_indexList:Bags
-            IF String.Equals(bag:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
-                RETURN bag
-            ENDIF
-        NEXT
+        VAR bag := SELF:_indexList:FindByPath(cdxPath)
+        IF bag != NULL .OR. SELF:HasOtherAreas
+            RETURN bag
+        ENDIF
         VAR structuralPath := Path.ChangeExtension(SELF:FileName, CdxOrderBag.GetIndexExtFromDbfExt(SELF:FileName))
-        VAR isStructural := String.Equals(DbTransactionSession.NormalizePath(structuralPath), normalized, StringComparison.OrdinalIgnoreCase)
+        VAR isStructural := String.Equals(DbTransactionSession.NormalizePath(structuralPath), cdxPath, StringComparison.OrdinalIgnoreCase)
         VAR orderInfo := DbOrderInfo{}
         orderInfo:BagName := cdxPath
         IF SELF:_indexList:Add(orderInfo, isStructural)
-            FOREACH VAR bag IN SELF:_indexList:Bags
-                IF String.Equals(bag:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
-                    RETURN bag
-                ENDIF
-            NEXT
+            RETURN SELF:_indexList:FindByPath(cdxPath)
         ENDIF
         RETURN NULL
 
@@ -367,6 +361,10 @@ END CLASS
             RETURN overlay
 
         INTERNAL PROPERTY HasRebuiltIndexes AS LOGIC GET SELF:_cdxOverlays:Values:Any({overlay => overlay:Replacement != NULL})
+
+        // Commit can reopen detached indexes only while the writer is standalone.
+        INTERNAL METHOD HasOpenIndexes(indexes AS CdxOrderBagList) AS LOGIC
+            RETURN SELF:_cdxOverlays:Keys:All({path => indexes:FindByPath(path) != NULL})
 
         INTERNAL METHOD StageRebuiltIndex(bag AS CdxOrderBag, stream AS FileStream, level AS INT) AS VOID
             VAR path := bag:FullPath

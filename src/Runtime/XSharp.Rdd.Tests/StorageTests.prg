@@ -534,6 +534,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             WithCdxTable({table, name, indexName =>
                 IF indexed
                     Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                    CreateIndependentCdx(table, name)
                 ENDIF
                 Assert.True(table:Flush())
                 IF staged
@@ -544,7 +545,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(table:PutValue(2, "Paris"))
                     Assert.True(table:GoCold())
                 ENDIF
-                // Fail the FPT or CDX header read after attaching the DBF.
+                // Fail the FPT or second CDX header read after attaching the earlier streams.
                 VAR stream := (FileStream)IIF(indexed, table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}), ;
                     table:Info(DbInfo.DBI_MEMOSTREAM, NULL))
                 VAR saved := BYTE[]{(INT)stream:Length}
@@ -562,6 +563,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 IF indexed
                     Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
                     AssertCdxSeek(reader, 7, 1)
+                    Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "doubleid"}))
+                    AssertCdxSeek(reader, 14, 1)
                 ENDIF
                 IF staged
                     // A failed reader must not count as a parked writer.
@@ -1067,6 +1070,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := tag}))
             RETURN reader
 
+        PRIVATE STATIC METHOD CreateIndependentCdx(table AS DBFCDX, name AS STRING) AS STRING
+            VAR extra := Path.ChangeExtension(name, ".extra.cdx")
+            Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := extra, Order := "doubleid", Expression := "ID * 2"}))
+            RETURN extra
+
         PRIVATE STATIC METHOD AssertCdxSeek(area AS IRdd, key AS OBJECT, record AS DWORD) AS VOID
             Assert.True(area:Seek(DbSeekInfo{}{Value := key}))
             Assert.Equal(record != 0, area:Found)
@@ -1119,6 +1127,97 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal(persistent, File.Exists(name))
                 Assert.Equal(persistent .AND. memo, File.Exists(Path.ChangeExtension(name, ".fpt")))
             }, driver, memo)
+            RETURN
+
+        [Theory, InlineData("temporary", TRUE), InlineData("temporary", FALSE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFVFP", TRUE)];
+        PUBLIC METHOD CursorReaderIndependentBags(driver AS STRING, structural AS LOGIC) AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR areas := RuntimeState.Workareas
+                VAR ids := Path.ChangeExtension(name, ".ids.cdx")
+                VAR cities := Path.ChangeExtension(name, ".names.cdx")
+                LOCAL last := IIF(structural, 3, 2) AS INT
+                // Duplicate tag names in different bags, with the structural bag in between.
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := ids, Order := "byid", Expression := "ID"}))
+                IF structural
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "doubleid", Expression := "ID * 2"}))
+                ENDIF
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := cities, Order := "byid", Expression := "CITY"}))
+                VAR reader := OpenCdxReader(table)
+                Assert.Equal(last, (INT)reader:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                Assert.Equal(1, (INT)reader:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
+                Assert.Equal(last, (INT)table:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
+                Assert.Equal(ids, (STRING)reader:OrderInfo(DBOI_BAGNAME, DbOrderInfo{}{Order := 1}))
+                Assert.Equal(cities, (STRING)reader:OrderInfo(DBOI_FULLPATH, DbOrderInfo{}{Order := last}))
+                VAR firstStream := (FileStream)reader:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                VAR lastStream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                Assert.NotSame(firstStream, lastStream)
+                FOREACH VAR area IN <DBFCDX>{table, reader}
+                    Assert.False(area:OrderListDelete(DbOrderInfo{}{AllTags := TRUE}))
+                    AssertCursorInUse()
+                    Assert.False(area:OrderListDelete(DbOrderInfo{}{BagName := cities}))
+                    AssertCursorInUse()
+                    Assert.Equal(last, (INT)area:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                NEXT
+                AssertCdxSeek(reader, 7, 1)
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byid", BagName := cities}))
+                Assert.Same(lastStream, reader:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                AssertCdxSeek(reader, "Rome", 1)
+                Assert.True(table:PutValue(2, "Paris"))
+                AssertCdxSeek(reader, "Paris", 0)
+                AssertCdxSeek(reader, "Rome", 1)
+                Assert.True(table:GoCold())
+                AssertCdxSeek(reader, "Rome", 0)
+                AssertCdxSeek(reader, "Paris", 1)
+                Assert.True(table:PutValue(1, 8))
+                Assert.True(table:GoCold())
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := 1}))
+                AssertCdxSeek(reader, 7, 0)
+                AssertCdxSeek(reader, 8, 1)
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, 9))
+                Assert.True(table:PutValue(2, "Oslo"))
+                Assert.True(table:GoCold())
+                // Query a changed, non-controlling bag without disturbing the current order.
+                Assert.Equal(2u, (DWORD)reader:OrderInfo(DBOI_KEYCOUNT, DbOrderInfo{}{Order := last}))
+                AssertCdxSeek(reader, 9, 2)
+                Assert.True(areas:CloseArea(table))
+                VAR second := OpenCdxReader(reader, "secondview")
+                Assert.True(areas:CloseArea(reader))
+                Assert.Same(firstStream, second:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                AssertCdxSeek(second, 8, 1)
+                IF structural
+                    Assert.True(second:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                    AssertCdxSeek(second, 16, 1)
+                ENDIF
+                Assert.True(second:OrderListFocus(DbOrderInfo{}{Order := last}))
+                AssertCdxSeek(second, "Paris", 1)
+                AssertCdxSeek(second, "Oslo", 2)
+                Assert.True(areas:CloseArea(second))
+                Assert.False(firstStream:CanRead)
+                Assert.False(lastStream:CanRead)
+                Assert.True(File.Exists(ids))
+                Assert.True(File.Exists(cities))
+                Assert.Equal(structural .AND. driver != "temporary", File.Exists(indexName))
+            }, driver)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnsupportedIndependentTag(candidate AS LOGIC) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                VAR extra := Path.ChangeExtension(name, ".extra.cdx")
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := extra, Order := "other", ;
+                    Expression := "ID", Candidate := candidate}))
+                IF !candidate
+                    table:OrderInfo(DBOI_CUSTOM, DbOrderInfo{}{Result := TRUE})
+                ENDIF
+                Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, table, "failed"))
+                Assert.Same(table, RuntimeState.Workareas:CurrentWorkarea)
+                Assert.True(table:OrderListDelete(DbOrderInfo{}{AllTags := TRUE}))
+                AssertCdxSeek(OpenCdxReader(table), 7, 1)
+            })
             RETURN
 
         [Theory, InlineData("temporary"), InlineData("DBFCDX"), InlineData("DBFVFP")];
@@ -1185,6 +1284,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PUBLIC METHOD CursorReaderCdxFailedSave() AS VOID
             WithCdxTable({table, name, indexName =>
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                CreateIndependentCdx(table, name)
                 VAR reader := OpenCdxReader(table)
                 Assert.True(table:PutValue(1, 9))
                 // Fail only the DBF record write, after the CDX pages have been updated.
@@ -1206,11 +1306,16 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(table:GoCold())
                 Assert.Throws<RddError>({ => reader:Seek(DbSeekInfo{}{Value := 9}) })
                 RuntimeState.LastRddError := NULL
+                Assert.Throws<RddError>({ => reader:OrderInfo(DBOI_KEYCOUNT, DbOrderInfo{}{Order := 2}) })
+                RuntimeState.LastRddError := NULL
                 Assert.True(CoreDb.CloseArea())
                 Assert.True(table:OrderListRebuild())
                 reader := OpenCdxReader(table)
                 AssertCdxSeek(reader, 7, 1)
                 AssertCdxSeek(reader, 9, 0)
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                AssertCdxSeek(reader, 14, 1)
+                AssertCdxSeek(reader, 18, 0)
             }, "temporary", TRUE)
             RETURN
 
@@ -1218,8 +1323,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PUBLIC METHOD CursorReaderCdxFailedClose() AS VOID
             WithCdxTable({table, name, indexName =>
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                VAR extra := CreateIndependentCdx(table, name)
                 VAR reader := OpenCdxReader(table)
                 VAR stream := (FileStream)reader:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                VAR other := (FileStream)reader:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}{Order := 2})
                 Assert.True(table:PutValue(1, 9))
                 table:SetReadOnly(TRUE)
                 Assert.False(RuntimeState.Workareas:CloseArea(table))
@@ -1227,26 +1334,33 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 RuntimeState.LastRddError := NULL
                 AssertCdxSeek(reader, 7, 1)
                 Assert.Equal(7, Convert.ToInt32(reader:GetValue(1)))
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                AssertCdxSeek(reader, 14, 1)
                 Assert.True(CoreDb.CloseArea())
                 Assert.False(stream:CanRead)
+                Assert.False(other:CanRead)
+                Assert.True(File.Exists(extra))
                 Assert.False(File.Exists(name))
                 Assert.False(File.Exists(indexName))
                 Assert.False(File.Exists(Path.ChangeExtension(name, ".fpt")))
             }, "temporary", TRUE)
             RETURN
 
-        [Fact];
-        PUBLIC METHOD CursorReaderCdxScopes() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CursorReaderCdxScopes(secondBag AS LOGIC) AS VOID
             WithCdxTable({table, name, indexName =>
                 FOREACH VAR city IN <STRING>{"Paris", "Rome"}
                     Assert.True(table:Append(TRUE))
                     Assert.True(table:PutValue(1, 8))
                     Assert.True(table:PutValue(2, city))
                 NEXT
+                IF secondBag
+                    CreateIndependentCdx(table, name)
+                ENDIF
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY", Unique := TRUE}))
                 VAR reader := OpenCdxReader(table)
-                Assert.Equal(2, (INT)reader:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+                Assert.Equal(IIF(secondBag, 3, 2), (INT)reader:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
                 reader:OrderInfo(DBOI_SCOPETOP, DbOrderInfo{}{Result := 9})
                 reader:OrderInfo(DBOI_SCOPEBOTTOM, DbOrderInfo{}{Result := 10})
                 Assert.True(reader:GoTop())
@@ -1331,14 +1445,14 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID", BagName := indexName}))
                 Assert.True(File.Exists(indexName))
                 IF independent
-                    Assert.False(CoreDb.UseCursorAgain(TRUE, table, "externalview"))
-                ELSE
-                    RuntimeState.AutoOpen := FALSE
-                    VAR reader := OpenCdxReader(table)
-                    AssertCdxSeek(reader, 7, 1)
-                    Assert.True(RuntimeState.Workareas:CloseArea(reader))
-                    RuntimeState.AutoOpen := TRUE
+                    Assert.True(table:Flush())
+                    table:SetReadOnly(TRUE)
                 ENDIF
+                RuntimeState.AutoOpen := FALSE
+                VAR reader := OpenCdxReader(table)
+                AssertCdxSeek(reader, 7, 1)
+                Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                RuntimeState.AutoOpen := TRUE
                 VAR handle := (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
                 VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
                 Assert.Same(stream, FGetStream(handle))
@@ -1651,11 +1765,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PUBLIC METHOD CursorReaderCdxSpill() AS VOID
             WithCdxTable({table, name, indexName =>
                 Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY"}))
+                VAR extra := CreateIndependentCdx(table, name)
                 VAR reader := OpenCdxReader(table, "spillreader", "bycity")
                 AssertCdxSeek(reader, "Rome", 1)
                 Assert.False(File.Exists(indexName))
                 FOR LOCAL n := 2 AS INT TO 6600
                     Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, n))
                     Assert.True(table:PutValue(2, n:ToString("D5"):PadRight(140, c'x')))
                 NEXT
                 Assert.True(table:Flush())
@@ -1667,8 +1783,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(File.Exists(indexName))
                 Assert.True(reader:GoTop())
                 Assert.Equal(2u, reader:RecNo)
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                AssertCdxSeek(reader, 13200, 6600)
                 Assert.True(CoreDb.CloseArea())
                 Assert.False(File.Exists(indexName))
+                Assert.True(File.Exists(extra))
             })
             RETURN
 

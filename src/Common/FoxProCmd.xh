@@ -155,12 +155,13 @@
              [<ro: NOUPDATE>]                                           ;
              [CONNSTRING <connection> ]                                 ;
              =>                                                         ;
-      ;  DbUseAreaFox( <(area)>, <(db)>, <(ALIAS)>, iif(<.sh.> .or. <.ex.>, !<.ex.>, NIL), <.ro.>, ;
-               <.on.>, <.ad.>, <.ag.>, <.nd.>, <.nr.>, <nSession>, <connection>) ;
-      [; DbSetIndex( <(index1)> )] [; DbSetIndex( <(indexn)> )]           ;
-      [; IIF( <.ord.>,  OrdSetFocus( <(ordername)>, <(bagname)>) , NIL )] ;
+      ;  IF DbUseAreaFox( <(area)>, <(db)>, <(ALIAS)>, iif(<.sh.> .or. <.ex.>, !<.ex.>, NIL), <.ro.>, ;
+               <.on.>, <.ad.>, <.ag.>, <.nd.>, <.nr.>, <nSession>, <connection>, ;
+               IIF(<.index1.>, \<CODEBLOCK\>{ [{|| <(index1)> }] [, {|| <(indexn)> }] }, NIL)) ;
+      ;  IIF( <.ord.>,  OrdSetFocus( <(ordername)>, <(bagname)>) , NIL )  ;
       [; IIF( <.desc.>, OrdDescend(<(ordername)>, <(bagname)>, <.desc.>) , NIL )]  ;
-      [; IIF( <.asc.> , OrdDescend(<(ordername)>, <(bagname)>, <.desc.>) , NIL )]
+      [; IIF( <.asc.> , OrdDescend(<(ordername)>, <(bagname)>, <.desc.>) , NIL )] ;
+      ; ENDIF
 
 
 #command INDEX ON <(key)>         										;

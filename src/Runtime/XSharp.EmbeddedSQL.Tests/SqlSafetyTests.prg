@@ -507,14 +507,19 @@ PUBLIC CLASS SqlSafetyTests
         NEXT
         RETURN readers:Count
 
-    [Theory, InlineData("DBF"), InlineData("DBFCDX"), InlineData("DBFVFP")];
-    PUBLIC METHOD ExclusiveTableReaders(driver AS STRING) AS VOID
+    [Theory, InlineData("DBF", FALSE), InlineData("DBFCDX", FALSE), InlineData("DBFVFP", FALSE), ;
+        InlineData("DBFCDX", TRUE), InlineData("DBFVFP", TRUE)];
+    PUBLIC METHOD ExclusiveTableReaders(driver AS STRING, independent AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             Check.True(DbCreate("chain.dbf", {{"id","N",8,0},{"amount","N",8,0}}, driver, TRUE, "chain"))
             FOR VAR n := 1 TO 4
                 INSERT INTO chain VALUES (n, n * 10)
             NEXT
-            IF driver != "DBF"
+            IF independent
+                INDEX ON amount TAG byamount OF amounts.cdx
+                INDEX ON id TAG byid OF ids.cdx ADDITIVE
+                Check.Equal(2, BagCount())
+            ELSEIF driver != "DBF"
                 INDEX ON id TAG byid
             ENDIF
             VAR source := RuntimeState.Workareas:CurrentWorkarea
@@ -554,16 +559,36 @@ PUBLIC CLASS SqlSafetyTests
             ENDIF
             INSERT INTO chain VALUES (1, 10, "first")
             INSERT INTO chain VALUES (2, 20, "second")
+            VAR amountPath := Path.Combine(SetDefault(), "amounts.cdx")
+            INDEX ON amount TAG byamount OF (amountPath) ADDITIVE
             VAR writer := RuntimeState.Workareas:CurrentWorkarea
             VAR tablePath := DBF()
             BEGIN TRANSACTION
                 UPDATE chain SET amount = 11 WHERE id = 1
                 INSERT INTO chain VALUES (3, 30, "third")
+                IF !linked
+                    // The transaction still has changes for the detached CDX.
+                    Check.True(OrdListClear())
+                    Check.Null(writer:Info(DBI_CURSORSTORAGE, NULL))
+                    Check.ThrowsAny<Error>({ =>
+                        USE (tablePath) AGAIN IN 0 ALIAS oldchain NOUPDATE
+                    })
+                    Check.False(Used("oldchain"))
+                    Check.Same(writer, RuntimeState.Workareas:CurrentWorkarea)
+                    Check.Equal(0, CountCursorReaders(writer, { =>
+                        SELECT a.id, b.amount FROM chain a JOIN chain b ON a.id = b.id ORDER BY a.id INTO CURSOR pairs
+                    }))
+                    VerifyTable(3, "Snapshot includes staged changes", TRUE, {{1, 11}, {2, 20}, {3, 30}})
+                    DbSelectArea("chain")
+                    Check.True(OrdListAdd(amountPath))
+                ENDIF
                 USE (tablePath) AGAIN IN 0 ALIAS oldchain NOUPDATE
                 VAR reader := RuntimeState.Workareas:CurrentWorkarea
                 Check.True(IsTransactable())
                 Check.True(IsReadOnly())
                 Check.Same(writer:Info(DBI_CURSORSTORAGE, NULL), reader:Info(DBI_CURSORSTORAGE, NULL))
+                SET ORDER TO TAG byamount
+                Check.True(DbSeek(30))
                 IF linked
                     Check.Equal(3, (INT)FieldPos("LongDescription"))
                     Check.Equal(writer:GetField(3):ColumnName, reader:GetField(3):ColumnName)
@@ -578,6 +603,9 @@ PUBLIC CLASS SqlSafetyTests
                 UPDATE chain SET amount = p.amount FROM oldchain p WHERE chain.id = p.id + 1
                 Check.Equal(2, (INT)_TALLY)
                 DbSelectArea("oldchain")
+                Check.False(DbSeek(30))
+                Check.True(DbSeek(20))
+                Check.Equal(3, (INT)FieldGet(1))
                 VerifyTable(3, "UPDATE FROM snapshots staged amounts", FALSE, {{1, 11}, {2, 11}, {3, 20}})
             IF publish
                 END TRANSACTION
@@ -586,6 +614,7 @@ PUBLIC CLASS SqlSafetyTests
                 ROLLBACK
                 VerifyTable(2, "Reader sees restored rows", FALSE, {{1, 10}, {2, 20}})
             ENDIF
+            Check.Equal(!publish, DbSeek(10))
             IF linked
                 Check.ThrowsAny<Error>({ =>
                     ALTER TABLE chain ADD COLUMN extra I
@@ -677,22 +706,30 @@ PUBLIC CLASS SqlSafetyTests
             DbSelectArea("filter_src")
             Check.Equal(3, (INT)OrdScope(0))
             OrdScope(0, NIL)
-            INDEX ON id TAG someids FOR id < 3
+            VAR selected := Path.Combine(SetDefault(), "selected.cdx")
+            INDEX ON id TAG someids OF (selected) FOR id < 3 ADDITIVE
+            Check.NotNull(source:Info(DBI_CURSORSTORAGE, NULL))
             Check.Equal(0, CountCursorReaders(source, joinRows))
             VerifyTable(4, "Conditional order uses a snapshot", TRUE, {{1, 1}, {1, 2}, {2, 1}, {2, 2}})
         }, disabled)
         RETURN
 
-    [Theory, InlineData(TRUE), InlineData(FALSE)];
-    PUBLIC METHOD DuplicateCursorOrders(disabled AS LOGIC) AS VOID
+    [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(FALSE, TRUE)];
+    PUBLIC METHOD DuplicateCursorOrders(disabled AS LOGIC, multiCdx AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             CREATE CURSOR indexed_src (id I, grp I)
             INSERT INTO indexed_src VALUES (2, 7)
             INSERT INTO indexed_src VALUES (1, 7)
-            INSERT INTO indexed_src VALUES (3, 9)
+            INSERT INTO indexed_src VALUES (3, 5)
             INDEX ON grp TAG bygroup
-            INDEX ON id TAG byid
-            OrdDescend("byid",, TRUE)
+            IF multiCdx
+                // The same tag name in the first CDX orders the filtered rows in reverse.
+                VAR idBag := Path.Combine(SetDefault(), "ids.cdx")
+                INDEX ON id TAG bygroup OF (idBag) ADDITIVE
+            ELSE
+                INDEX ON id TAG byid
+            ENDIF
+            OrdDescend(,, TRUE)
             DbGoTo(2)
             VAR source := RuntimeState.Workareas:CurrentWorkarea
             VAR before := SqlOptimizationCount("IndexJoins")
@@ -704,8 +741,8 @@ PUBLIC CLASS SqlSafetyTests
             VerifyTable(5, "Self-join uses the matching tag", TRUE, {{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 3}})
             DbSelectArea("indexed_src")
             Check.Equal(2, (INT)RecNo())
-            Check.Equal("BYID", (STRING)OrdName())
-            Check.True(OrdDescend("byid"))
+            Check.Equal(2, (INT)OrdNumber())
+            Check.True(OrdDescend())
             DbSetFilter("id > 1")
             Check.Equal(1, CountCursorReaders(source, { =>
                 SELECT a.id, b.id AS secondid FROM indexed_src a CROSS JOIN indexed_src b INTO CURSOR indexed_result

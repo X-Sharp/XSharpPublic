@@ -687,36 +687,33 @@ INTERNAL STATIC CLASS FoxTagInfo
     INTERNAL STATIC METHOD Fill(aResult AS __FoxArray, cBagFilter as STRING) AS INT
         LOCAL nTags AS LONG
         LOCAL nRow AS INT
-        LOCAL cTag AS STRING
         LOCAL cFilter AS STRING
-        LOCAL i AS LONG
         nTags := (LONG) DbOrderInfo(DBOI_ORDERCOUNT)
         IF nTags == 0
             RETURN 0
         ENDIF
-        cFilter := BagKey(cBagFilter)
-        VAR aTags := List<STRING>{}
-        FOR i := 1 TO nTags
-            cTag := Text(DbOrderInfo(DBOI_NAME, NIL, i))
-            // DBOI_BAGNAME with a number is the bag number, not the tag number:
-            // ask by tag name to get the file that holds this tag
-            IF cFilter:Length > 0 .AND. BagKey(Text(DbOrderInfo(DBOI_BAGNAME, NIL, cTag))) != cFilter
+        VAR fullPath := !String.IsNullOrEmpty(cBagFilter) .AND. !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBagFilter))
+        cFilter := BagKey(cBagFilter, fullPath)
+        // Tag names can repeat across bags. Keep the global order number throughout.
+        VAR aTags := List<INT>{nTags}
+        FOR VAR i := 1 TO nTags
+            IF cFilter:Length > 0 .AND. BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) != cFilter
                 LOOP
             ENDIF
-            aTags:Add(cTag)
+            aTags:Add(i)
         NEXT
         IF aTags:Count == 0
             RETURN 0
         ENDIF
         aResult:ReDim((DWORD) aTags:Count, Columns)
         nRow := 1
-        FOREACH cName AS STRING IN aTags
-            aResult[nRow, 1] := cName:ToUpper()
-            aResult[nRow, 2] := TypeName(cName)
-            aResult[nRow, 3] := Text(DbOrderInfo(DBOI_EXPRESSION, NIL, cName)):ToUpper()
-            aResult[nRow, 4] := Text(DbOrderInfo(DBOI_CONDITION, NIL, cName))
-            aResult[nRow, 5] := IIF((LOGIC) DbOrderInfo(DBOI_ISDESC, NIL, cName), "DESCENDING", "ASCENDING")
-            aResult[nRow, 6] := Collation(cName)
+        FOREACH tag AS INT IN aTags
+            aResult[nRow, 1] := Text(DbOrderInfo(DBOI_NAME, NIL, tag)):ToUpper()
+            aResult[nRow, 2] := TypeName(tag)
+            aResult[nRow, 3] := Text(DbOrderInfo(DBOI_EXPRESSION, NIL, tag)):ToUpper()
+            aResult[nRow, 4] := Text(DbOrderInfo(DBOI_CONDITION, NIL, tag))
+            aResult[nRow, 5] := IIF((LOGIC) DbOrderInfo(DBOI_ISDESC, NIL, tag), "DESCENDING", "ASCENDING")
+            aResult[nRow, 6] := Collation(tag)
             nRow++
         NEXT
         RETURN aTags:Count
@@ -751,13 +748,16 @@ INTERNAL STATIC CLASS FoxTagInfo
         ENDIF
         RETURN nTag
 
-    INTERNAL STATIC METHOD Collation(cTag AS STRING) AS STRING
-        VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, cTag))
+    INTERNAL STATIC METHOD Collation(tag AS INT) AS STRING
+        VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, tag))
         RETURN IIF(cName:Length == 0, "MACHINE", cName:ToUpper())
 
-    INTERNAL STATIC METHOD BagKey(cFile AS STRING) AS STRING
+    PRIVATE STATIC METHOD BagKey(cFile AS STRING, fullPath AS LOGIC) AS STRING
         IF String.IsNullOrEmpty(cFile)
             RETURN ""
+        ENDIF
+        IF fullPath
+            RETURN System.IO.Path.ChangeExtension(System.IO.Path.GetFullPath(cFile), NULL):ToUpper()
         ENDIF
 
         RETURN System.IO.Path.GetFileNameWithoutExtension(cFile):ToUpper()

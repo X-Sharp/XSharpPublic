@@ -78,10 +78,15 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 
-STATIC FUNCTION CreateTemporaryIndexes() AS VOID
+STATIC FUNCTION CreateTemporaryIndexes(cdxCount := 1 AS INT) AS VOID
     // At 16384 rows the wide key spills the CDX even on a narrow DBF.
     INDEX ON STR(Id, 8) + REPLICATE("x", 64) TAG bywide
-    INDEX ON Id TAG byid
+    IF cdxCount == 2
+        VAR idBag := System.IO.Path.Combine(SetDefault(), "alias_ids.cdx")
+        INDEX ON Id TAG byid OF (idBag) ADDITIVE
+    ELSE
+        INDEX ON Id TAG byid
+    ENDIF
     RETURN
 
 STATIC FUNCTION SeekTemporaryIndex(rows AS INT) AS VOID
@@ -165,18 +170,21 @@ FUNCTION ExclusiveTableAliasesBenchmark(rows AS INT, warmups AS INT, iterations 
     RETURN
 
 FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, ;
-        memoSize := 0 AS INT, indexed := FALSE AS LOGIC) AS VOID
+        memoSize := 0 AS INT, cdxCount := 0 AS INT) AS VOID
     VAR memoText := STRING{c'x', memoSize}
     CreateTemporaryInput(rows, memoText)
-    IF indexed
+    IF cdxCount > 0
         SELECT * FROM temp_input INTO CURSOR alias_src READWRITE
-        CreateTemporaryIndexes()
+        CreateTemporaryIndexes(cdxCount)
+        IF BagCount() != cdxCount .OR. (INT)OrdNumber() != 2
+            THROW Exception{"Unexpected CDX count or controlling tag"}
+        ENDIF
         VAR indexOnDisk := System.IO.File.Exists(System.IO.Path.ChangeExtension(DBF(), ".cdx"))
-        Console.WriteLine(i"  Source CDX on disk = {indexOnDisk}")
+        Console.WriteLine(i"  Open CDXs = {cdxCount}, structural CDX on disk = {indexOnDisk}")
     ELSE
         SELECT * FROM temp_input INTO CURSOR alias_src
     ENDIF
-    MeasureTableAliases(rows, warmups, iterations, memoText, indexed)
+    MeasureTableAliases(rows, warmups, iterations, memoText, cdxCount > 0)
     RETURN
 
 STATIC FUNCTION MeasureTableAliases(rows AS INT, warmups AS INT, iterations AS INT, memoText AS STRING, indexed AS LOGIC) AS VOID

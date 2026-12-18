@@ -156,6 +156,115 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MultipleIndexFiles(structural AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE original FREE (id I, code C(5))
+                INSERT INTO original VALUES (2, "beta")
+                INSERT INTO original VALUES (1, "alpha")
+                IF structural
+                    INDEX ON id TAG byid
+                ENDIF
+                INDEX ON id TAG lookup OF numbers.cdx ADDITIVE
+                INDEX ON code TAG lookup OF codes.cdx ADDITIVE
+                INDEX ON id * 2 TAG doubled OF weights.cdx ADDITIVE
+                VAR tablePath := DBF()
+                VAR codePath := Path.Combine(SetDefault(), "codes.cdx")
+                VAR count := IIF(structural, 4, 3)
+                Check.Equal(count, BagCount())
+
+                USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE INDEX NUMBERS, (codePath), weights.cdx
+                Check.Equal(count, BagCount())
+                Check.Equal(0, (INT)OrdNumber())
+                Check.Equal(2, (INT)FieldGet(1))
+                Check.True(DbSetOrder("lookup", "numbers"))
+                Check.True(DbSeek(1))
+
+                USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE INDEX numbers, codes, weights ORDER TAG lookup OF codes
+                Check.Equal(count - 1, (INT)OrdNumber())
+                Check.True(DbSeek("beta"))
+                Check.Equal(2, (INT)FieldGet(1))
+                DbSelectArea("firstreader")
+                Check.Equal(count - 2, (INT)OrdNumber())
+                Check.Equal(1, (INT)FieldGet(1))
+                DbSelectArea("original")
+                Check.Equal("DOUBLED", (STRING)OrdName())
+                Check.True(DbSeek(4))
+                DbCloseArea("firstreader")
+                DbCloseArea("secondreader")
+                DbCloseArea()
+
+                // Ordinary USE evaluates each INDEX expression after opening the previous file.
+                USE (tablePath) EXCLUSIVE INDEX (IIF(Used(), "numbers.cdx", "missing.cdx")), ;
+                    (IIF(BagCount() == count - 2, "codes.cdx", "missing.cdx")), weights ORDER TAG doubled
+                Check.Equal(count, BagCount())
+                Check.True(DbSeek(2))
+                Check.Equal(1, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FixedIndexListAllowsChangingOrder() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR original (id I)
+                INSERT INTO original VALUES (1)
+                VAR indexPath := Path.Combine(SetDefault(), "numbers.cdx")
+                INDEX ON id TAG byid OF (indexPath)
+                VAR tablePath := DBF()
+                USE (tablePath) AGAIN IN 0 ALIAS reader NOUPDATE INDEX (indexPath) ORDER TAG byid
+                SET INDEX TO
+                Check.NotNull(RuntimeState.LastRddError)
+                RuntimeState.LastRddError := NULL
+                Check.Equal("BYID", (STRING)OrdName())
+                SET ORDER TO 0
+                Check.Equal(0, (INT)OrdNumber())
+                Check.Equal(1, BagCount())
+                DbSelectArea("original")
+                Check.Equal("BYID", (STRING)OrdName())
+                Check.True(DbSeek(1))
+                DbCloseArea("reader")
+                SET INDEX TO
+                Check.Equal(0, BagCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MismatchedIndexListLeavesOriginalOpen() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE original FREE (id I)
+                INSERT INTO original VALUES (1)
+                INDEX ON id TAG byid
+                INDEX ON id + 1 TAG plusone OF extraone.cdx ADDITIVE
+                INDEX ON id + 2 TAG plustwo OF extratwo.cdx ADDITIVE
+                VAR source := RuntimeState.Workareas:CurrentWorkarea
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone ORDER TAG byid
+                })
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extratwo, extraone
+                })
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone, extraone
+                })
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone, extratwo, missing
+                })
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX original, extraone, extratwo
+                })
+                Check.ThrowsAny<Error>({ =>
+                    USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone, (Path.Combine(SetDefault(), "other", "extratwo.cdx"))
+                })
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                Check.Equal(3, BagCount())
+                Check.Equal("PLUSTWO", (STRING)OrdName())
+                USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone, extratwo
+                Check.Equal(0, (INT)OrdNumber())
+                Check.Equal(3, BagCount())
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("DBF"), InlineData("DBFCDX"), InlineData("DBFVFP")];
         PUBLIC METHOD ExclusiveFreeTableReaders(driver AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>

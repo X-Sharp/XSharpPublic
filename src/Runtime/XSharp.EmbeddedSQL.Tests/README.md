@@ -431,7 +431,11 @@ Schema changes that require physical files, transactional writes and clearing `D
 
 `USE (DBF("cities")) AGAIN IN 0 ALIAS otherCities NOUPDATE` opens a read-only work area on the same exclusive table in the current data session. X# requires `NOUPDATE` for this operation. The original can be writable or read-only. Ordinary file opens remain subject to the exclusive lock.
 
-The built-in DBF driver supports plain free tables. DBFCDX and DBFVFP also support FPT memos and one attached structural CDX. DBFVFP supports free tables, database members and temporary cursors. Temporary cursors can keep the DBF and CDX in memory. Database containers, Blob fields, custom tags, independent indexes and detached structural indexes are ineligible.
+The built-in DBF driver supports plain free tables. DBFCDX and DBFVFP also support FPT memos and multiple independent CDX files, with or without a structural CDX. DBFVFP supports free tables, database members and temporary cursors. Temporary cursors can keep the DBF and structural CDX in memory. Independent CDXs stay on disk and survive closing the cursor. Database containers, Blob fields, custom tags, nonstructural candidate tags and detached structural indexes are ineligible.
+
+The new alias inherits all open CDXs in the same order. Omit `INDEX` or name every independent CDX in that order, leaving the structural CDX implicit. For example, with `cities.cdx`, `names.cdx` and `regions.cdx` open, use `USE (DBF("cities")) AGAIN IN 0 ALIAS otherCities NOUPDATE INDEX names, regions ORDER TAG byname OF names`. Recompile with the updated FoxPro command definitions to validate an explicit `INDEX` list before opening the alias.
+
+Visual FoxPro 9 propagates changes to the open index list across aliases. X# keeps the list fixed while readers are attached. Use `SET ORDER TO 0` to return to record order, or select a different tag independently in each work area. If a transaction has staged changes in a CDX that has since been closed, reopen that CDX or finish the transaction before using `AGAIN`.
 
 The new alias starts unfiltered in record order. It can select any tag and has its own record pointer, filter, active order, direction and scopes. Closing the original alias leaves the other aliases usable. The exclusive lock lasts until the last work area closes and any pending transaction on the table finishes. Only temporary cursors delete their DBF, FPT and structural CDX files.
 

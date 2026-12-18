@@ -148,6 +148,33 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         END METHOD
 
         [Fact, Trait("Category", "ATagInfo")];
+        METHOD DuplicateNamesKeepTheirOwnBagMetadata AS VOID
+            LOCAL ARRAY aTags[1]
+            TRY
+                SELF:Setup()
+                INDEX ON Id TAG lookup
+                INDEX ON Name TAG lookup OF names.cdx DESCENDING UNIQUE
+                USE (DBF()) AGAIN IN 0 ALIAS tagreader NOUPDATE
+                Assert.Equal(2, ATagInfo(aTags))
+                Assert.Equal("ID", (STRING)aTags[1, 3])
+                Assert.Equal("REGULAR", (STRING)aTags[1, 2])
+                Assert.Equal("ASCENDING", (STRING)aTags[1, 5])
+                Assert.Equal("NAME", (STRING)aTags[2, 3])
+                Assert.Equal("UNIQUE", (STRING)aTags[2, 2])
+                Assert.Equal("DESCENDING", (STRING)aTags[2, 5])
+                Assert.Equal(1, ATagInfo(aTags, "names"))
+                Assert.Equal("NAME", (STRING)aTags[1, 3])
+                Assert.Equal(1, ATagInfo(aTags, Path.Combine(cTempPath, "names.cdx")))
+                Assert.Equal(0, ATagInfo(aTags, Path.Combine(cTempPath, "other", "names.cdx")))
+                Assert.Equal(1, ATagInfo(aTags, "tagtest", "TagTest"))
+                Assert.Equal("ID", (STRING)aTags[1, 3])
+                Assert.Equal(0, (INT)OrdNumber())
+            FINALLY
+                SELF:Teardown()
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "ATagInfo")];
         METHOD UnknownCdxNameReturnsZeroAndLeavesTheArrayAlone AS VOID
             LOCAL ARRAY aTags[2, 2]
             TRY

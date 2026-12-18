@@ -57,9 +57,9 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET !SELF:IsAttachedReader .OR. ;
             SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
 
-        PRIVATE METHOD CheckIndexState() AS VOID
+        PRIVATE METHOD CheckIndexState(tag AS CdxTag) AS VOID
             IF SELF:IsAttachedReader
-                SELF:_indexList:First?:CheckIndexGeneration()
+                tag?:OrderBag:CheckIndexGeneration()
             ENDIF
             RETURN
 
@@ -159,27 +159,28 @@ BEGIN NAMESPACE XSharp.RDD
             OVERRIDE METHOD OrderCondition(info AS DbOrderCondInfo) AS LOGIC
                 RETURN SUPER:OrderCondition(info)
 
+            PRIVATE METHOD ResolveBagPath(fileName AS STRING) AS STRING
+                IF File(fileName)
+                    RETURN FPathName()
+                ENDIF
+                IF String.IsNullOrEmpty(Path.GetExtension(fileName))
+                    fileName := Path.ChangeExtension(fileName, CdxOrderBag.CDX_EXTENSION)
+                    IF File(fileName)
+                        RETURN FPathName()
+                    ENDIF
+                ENDIF
+                IF String.IsNullOrEmpty(Path.GetDirectoryName(fileName))
+                    RETURN Path.Combine(Path.GetDirectoryName(SELF:_FileName), fileName)
+                ENDIF
+                RETURN fileName
+
             OVERRIDE METHOD OrderListAdd( orderInfo AS DbOrderInfo) AS LOGIC
                 IF SELF:RejectStorageChange("DBFCDX.OrderListAdd")
                     RETURN FALSE
                 ENDIF
                 BEGIN LOCK SELF
                     SELF:GoCold()
-                    LOCAL fullPath AS STRING
-                    fullPath := orderInfo:BagName
-                    IF File(fullPath)
-                        fullPath := FPathName()
-                    ELSEIF String.IsNullOrEmpty(Path.GetExtension(fullPath))
-                        fullPath := Path.ChangeExtension(fullPath, CdxOrderBag.CDX_EXTENSION)
-                        IF File(fullPath)
-                            fullPath := FPathName()
-                            orderInfo:BagName := fullPath
-                        ENDIF
-                    ENDIF
-                    IF String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(fullPath))
-                        fullPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SELF:_FileName), fullPath)
-                        orderInfo:BagName := fullPath
-                    ENDIF
+                    orderInfo:BagName := SELF:ResolveBagPath(orderInfo:BagName)
                     LOCAL lOk := FALSE AS LOGIC
                     IF SELF:_indexList:FindOrderBag(orderInfo:BagName) == NULL
                         lOk := SELF:_indexList:Add(orderInfo)
@@ -199,7 +200,8 @@ BEGIN NAMESPACE XSharp.RDD
 
 
             METHOD _CloseAllIndexes(orderInfo AS DbOrderInfo, lCloseStructural AS LOGIC) AS LOGIC
-                IF (lCloseStructural .OR. !orderInfo:AllTags) .AND. SELF:RejectStorageChange("DBFCDX.OrderListDelete")
+                IF (lCloseStructural .OR. !orderInfo:AllTags .OR. SELF:_indexList:Bags:Exists({bag => !bag:Structural})) .AND. ;
+                    SELF:RejectStorageChange("DBFCDX.OrderListDelete")
                     RETURN FALSE
                 ENDIF
                 SELF:GoCold()
@@ -282,6 +284,11 @@ BEGIN NAMESPACE XSharp.RDD
                 END LOCK
 
             OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD , info AS DbOrderInfo ) AS OBJECT
+                // Numeric DBOI_BAGNAME uses the bag ordinal. Skip tag lookup and refresh.
+                IF nOrdinal == DBOI_BAGNAME .AND. info:Order IS LONG VAR nOrder
+                    info:Result := SELF:_indexList:BagName(nOrder)
+                    RETURN info:Result
+                ENDIF
                 IF (nOrdinal == DBOI_KEYADD .OR. nOrdinal == DBOI_KEYDELETE .OR. ;
                     (nOrdinal == DBOI_CUSTOM .AND. info:Result IS LOGIC)) .AND. SELF:RejectStorageChange("DBFCDX.OrderInfo")
                     RETURN FALSE
@@ -291,7 +298,6 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL oBag := NULL AS CdxOrderBag
                 LOCAL hasBagName := FALSE AS LOGIC
                 result := 0
-                SELF:CheckIndexState()
                 SELF:_indexList:FindOrder(info, OUT VAR workOrder)
                 IF ! String.IsNullOrEmpty(info:BagName)
                      hasBagName := TRUE
@@ -302,6 +308,7 @@ BEGIN NAMESPACE XSharp.RDD
                     workOrder := SELF:CurrentOrder
                 ENDIF
 
+                SELF:CheckIndexState(workOrder)
                 BEGIN SWITCH nOrdinal
                 CASE DBOI_DEFBAGEXT
                     info:Result := CdxOrderBag.CDX_EXTENSION
@@ -371,9 +378,7 @@ BEGIN NAMESPACE XSharp.RDD
                     info:Result := SELF:_indexList:BagCount
                 CASE DBOI_BAGNAME
                     //CASE DBOI_INDEXNAME // alias
-                    IF info:Order IS LONG VAR nOrder
-                        info:Result := SELF:_indexList:BagName(nOrder)
-                    ELSEIF workOrder != NULL
+                    IF workOrder != NULL
                         info:Result := workOrder:FileName
                     ELSE
                         info:Result :=String.Empty
@@ -608,7 +613,9 @@ BEGIN NAMESPACE XSharp.RDD
                 FINALLY
                     // A failed writer save must not strand the other areas' streams.
                     IF SELF:HasOtherAreas
-                        SELF:_indexList:First?:CloseStream()
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            bag:CloseStream()
+                        NEXT
                         SELF:_CloseStorage(TRUE)
                     ENDIF
                 END TRY
@@ -646,29 +653,47 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD IsStructuralIndex(fileName AS STRING) AS LOGIC
             RETURN String.Equals(Path.ChangeExtension(SELF:FullPath, ".cdx"), Path.GetFullPath(fileName), StringComparison.OrdinalIgnoreCase)
 
-        INTERNAL METHOD CanAttachIndex() AS LOGIC
+        INTERNAL METHOD CanAttachIndex(indexes AS STRING[]) AS LOGIC
             IF SELF:_indexList:DetachedStructural
                 RETURN FALSE
             ENDIF
-            VAR bag := SELF:_indexList:First
-            IF bag == NULL
-                RETURN !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+            LOCAL structural := FALSE AS LOGIC
+            LOCAL independent := 0 AS INT
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                IF bag:Structural != SELF:IsStructuralIndex(bag:FullPath) .OR. ;
+                    bag:Tags:Any({tag => !tag:IsOpen .OR. tag:Custom .OR. (tag:Candidate .AND. !tag:OrderBag:Structural)})
+                    RETURN FALSE
+                ENDIF
+                IF bag:Structural
+                    structural := TRUE
+                ELSEIF indexes != NULL
+                    // USE AGAIN INDEX may repeat the existing list, in order.
+                    IF independent >= indexes:Length .OR. String.IsNullOrWhiteSpace(indexes[independent]) .OR. ;
+                        !String.Equals(bag:FullPath, Path.GetFullPath(SELF:ResolveBagPath(indexes[independent])), StringComparison.OrdinalIgnoreCase)
+                        RETURN FALSE
+                    ENDIF
+                    independent++
+                ENDIF
+            NEXT
+            IF (!structural .AND. SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)) .OR. ;
+                (indexes != NULL .AND. independent != indexes:Length)
+                RETURN FALSE
             ENDIF
-            RETURN SELF:_indexList:BagCount == 1 .AND. bag:Structural .AND. SELF:IsStructuralIndex(bag:FullPath) .AND. ;
-                bag:Tags:All({tag => tag:IsOpen .AND. !tag:Custom})
+            VAR transaction := SELF:GetActiveTxnTable(FALSE)
+            RETURN transaction == NULL .OR. transaction:HasOpenIndexes(SELF:_indexList)
 
         OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
             LOCAL lOk AS LOGIC
             lOk := SUPER:Open(info)
             IF lOk
                 IF info:CursorSource IS DBFCDX VAR source
-                    IF source:_indexList:First != NULL
+                    FOREACH VAR original IN source:_indexList:Bags
                         VAR bag := CdxOrderBag{SELF}
-                        IF !bag:AttachIndexStorage(source:_indexList:First)
+                        SELF:_indexList:_AddBag(bag)
+                        IF !bag:AttachIndexStorage(original)
                             RETURN FALSE
                         ENDIF
-                        SELF:_indexList:_AddBag(bag)
-                    ENDIF
+                    NEXT
                     RETURN SELF:GoTop()
                 ENDIF
                 // Open structural index
@@ -745,9 +770,9 @@ BEGIN NAMESPACE XSharp.RDD
 
             isOk := FALSE
             BEGIN LOCK SELF
-                SELF:CheckIndexState()
                 VAR index := SELF:CurrentOrder
                 IF index != NULL
+                    SELF:CheckIndexState(index)
                     isOk := index:Seek(seekInfo)
                 ENDIF
                 IF  !isOk
@@ -761,7 +786,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
-                    SELF:CheckIndexState()
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:GoBottom()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -779,7 +804,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
-                    SELF:CheckIndexState()
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:GoTop()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -813,7 +838,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF move == 0 .AND. (SUPER:_fLocked .OR. SUPER:_Locks:Contains(SUPER:RecNo)) .AND. SUPER:_BufferValid
                     return self:GoCold()
                 ELSEIF SELF:CurrentOrder != NULL
-                    SELF:CheckIndexState()
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:SkipRaw(move)
                     SELF:_CheckEofBof()
                 ELSE
@@ -834,13 +859,14 @@ BEGIN NAMESPACE XSharp.RDD
                     RETURN FALSE
                 ENDIF
                 // Do not publish pages from a failed save on a later, unrelated write.
-                VAR bag := IIF(SELF:HasOtherAreas, SELF:_indexList:First, NULL)
-                VAR publish := bag != NULL .AND. bag:Generation == SELF:_storageContext:IndexGeneration
+                VAR publish := SELF:HasOtherAreas .AND. SELF:_indexList:Bags:TrueForAll({bag => bag:IsPublished})
                 IF !SELF:_indexList:GoCold() .OR. !SUPER:GoCold()
                     RETURN FALSE
                 ENDIF
                 IF publish
-                    bag:PublishIndexGeneration()
+                    FOREACH VAR bag IN SELF:_indexList:Bags
+                        bag:PublishIndexGeneration()
+                    NEXT
                 ENDIF
                 IF SELF:_pendingMemoChanges != NULL
                     SELF:ReleasePendingMemoBlocks(TRUE)

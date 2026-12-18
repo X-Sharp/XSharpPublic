@@ -2218,7 +2218,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         oResult := NULL
         SWITCH nOrdinal
         CASE DbInfo.DBI_CURSORSTORAGE
-            IF SELF:CanAttachStorage()
+            IF SELF:CanAttachStorage(oNewValue ASTYPE STRING[])
                 oResult := SELF:StorageIdentity
             ENDIF
         CASE DbInfo.DBI_ISDBF

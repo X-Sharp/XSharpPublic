@@ -1126,7 +1126,7 @@ FUNCTION CheckUpdateFailure(mode AS INT, joined AS LOGIC) AS VOID
     _TALLY := 17
     TRY
         IF joined
-            UPDATE dstrows SET note = "changed", qty = qty+1 FROM srcrows WHERE dstrows.id = srcrows.sid
+            UPDATE dstrows SET note = "changed", qty = qty+1 FROM srcrows WHERE dstrows.id = srcrows.sid AND dstrows.id <= 2
         ELSE
             UPDATE dstrows SET note = "changed", qty = qty+1 WHERE id >= 1
         ENDIF

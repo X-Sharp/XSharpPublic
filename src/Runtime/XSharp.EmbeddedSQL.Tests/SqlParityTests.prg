@@ -221,7 +221,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD DmlReplay(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9Dml.tsv"))
             XunitAssert.StartsWith("Visual FoxPro 09.", lines[1])
-            XunitAssert.Equal(57, lines:Length)
+            XunitAssert.Equal(79, lines:Length)
             VAR failures := List<STRING>{}
             FOR VAR n := 2 TO lines:Length
                 VAR parts := lines[n]:Split((CHAR)9)
@@ -302,7 +302,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             DbGoTo(2)
             CREATE CURSOR srcrows (id I, delta I)
             VAR src := RuntimeState.DataSession:CurrentWorkarea
-            IF scenario != "emptySource"
+            IF scenario != "emptySource" .AND. scenario != "idxEmpty"
                 INSERT INTO srcrows VALUES (2,5)
                 INSERT INTO srcrows VALUES (2,9)
                 INSERT INTO srcrows VALUES (4,3)

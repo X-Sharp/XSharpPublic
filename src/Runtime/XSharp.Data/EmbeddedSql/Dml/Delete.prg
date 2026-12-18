@@ -111,26 +111,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF targetRowCount <= 0
             RETURN 0
         ENDIF
-        // Joined DELETE finishes on the last physical target, even without matches.
-        IF sourceRows:Count == 0
+        VAR targetCandidates := DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan, targetInfo)
+        IF sourceRows:Count == 0 .AND. targetCandidates == NULL
             PositionDmlTarget(targetRdd, targetRowCount)
             RETURN 0
         ENDIF
 
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         VAR sources := BuildDmlSources(executionContext, sourceRows, targetInfo, whereClause, aliases, plan)
-        LOCAL targetCandidates := NULL AS RecordBitmap
-        IF targetInfo:TargetSourceIndex < 0 .AND. whereClause != NULL .AND. ;
-           plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
-            VAR targetCounts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-            targetCounts[targetInfo:TargetArea] := targetRowCount
-            VAR optPlan := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, targetCounts, TRUE)
-            IF optPlan != NULL .AND. ;
-               optPlan:CandidateBitmaps:TryGetValue(targetInfo:TargetArea, OUT VAR candidateBitmap) .AND. ;
-               !candidateBitmap:IsAllMatch()
-                targetCandidates := candidateBitmap
-            ENDIF
-        ENDIF
 
         // Defer deletions until matching completes so self-joins and correlated subqueries
         // observe a consistent pre-delete snapshot under SET DELETED ON.
@@ -143,7 +131,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDDO
 
         VAR deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets)
-        PositionDmlTarget(targetRdd, targetRowCount)
+        IF targetRecord > 0
+            PositionDmlTarget(targetRdd, targetRecord)
+        ENDIF
         RETURN deletedCount
 
     PRIVATE STATIC METHOD ApplyDeferredDeletions(targetRdd AS IRdd, matchedRecords AS IList<LONG>) AS LONG

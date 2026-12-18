@@ -282,7 +282,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
-        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS RecordBitmap
+        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
+        joinedTarget := NULL AS SqlDmlTargetInfo) AS RecordBitmap
+        IF joinedTarget != NULL .AND. joinedTarget:TargetSourceIndex >= 0
+            // Targets in FROM already participate in source planning.
+            RETURN NULL
+        ENDIF
         IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF
@@ -292,7 +297,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
                 SetDeleted(FALSE)
-                bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+                IF joinedTarget == NULL
+                    bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+                ELSE
+                    VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+                    counts[joinedTarget:TargetArea] := recordCount
+                    VAR candidates := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, counts, TRUE)
+                    IF !candidates:CandidateBitmaps:TryGetValue(joinedTarget:TargetArea, OUT bitmap)
+                        RETURN NULL
+                    ENDIF
+                ENDIF
             FINALLY
                 SetDeleted(savedDeleted)
             END TRY

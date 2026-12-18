@@ -1833,6 +1833,43 @@ FUNCTION TestUpdateFromPhysicalRecords() AS VOID
     Xunit.Assert.Equal(201, (INT)upd_phys->Qty)
     ("upd_phys")->DbGoto(2)
     Xunit.Assert.Equal(501, (INT)upd_phys->Qty)
+
+    SET DELETED OFF
+    SELECT upd_phys
+    DbSetFilter(NULL)
+    INDEX ON Id TAG phys_live FOR !DELETED()
+    DbSetFilter("Id = 4")
+    // Only the target has a usable index. The first physical duplicate must win.
+    VAR seeks := QueryOptimizerIndexSeekCount()
+    UPDATE upd_phys SET Qty = s.Delta FROM upd_vals s ;
+        WHERE upd_phys.Id = s.Id AND upd_phys.Qty = 201
+    VerifyIndexEqualitySeek(seeks, EmbeddedSqlRuntimeOptions.OptimizationsEnabled())
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    Xunit.Assert.Equal("Id = 4", DbFilter())
+    Xunit.Assert.True(String.Equals(OrdName(), "phys_live", StringComparison.OrdinalIgnoreCase))
+    GO 1
+    Xunit.Assert.Equal(900, (INT)FieldGet(2))
+
+    // The filtered Id tag omits the deleted row, which is visible to this statement.
+    seeks := QueryOptimizerIndexSeekCount()
+    UPDATE upd_phys SET Qty = s.Delta FROM upd_vals s WHERE upd_phys.Id = s.Id AND upd_phys.Id = 3
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    GO 3
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.Equal(800, (INT)FieldGet(2))
+
+    UPDATE upd_phys SET Qty = s.Delta FROM upd_vals s WHERE upd_phys.Id = s.Id AND s.Id = 2
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    UPDATE upd_phys SET Qty = s.Delta FROM upd_vals s ;
+        WHERE upd_phys.Id = s.Id AND (upd_phys.Qty = 900 OR s.Id = 2)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    UPDATE upd_phys SET Qty = SqlVolatileProbe(s.Delta) FROM upd_vals s ;
+        WHERE upd_phys.Id = s.Id AND upd_phys.Qty = 900
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    UPDATE upd_phys SET Qty = s.Delta FROM upd_vals s ;
+        WHERE upd_phys.Id = s.Id AND upd_phys.Qty = 900 AND SqlVolatileProbe(s.Delta) = 200
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    VerifyIndexEqualitySeek(seeks, FALSE)
     RETURN
 
 FUNCTION TestUpdateFrom() AS VOID

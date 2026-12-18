@@ -181,10 +181,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         VAR sources := BuildDmlSources(executionContext, sourceRows, targetInfo, updateContext:WhereClause, ;
             aliases, plan, outerRuntimeState)
+        VAR candidates := DmlCandidates(targetRdd, updateContext:WhereClause, targetRowCount, aliases, plan, targetInfo)
         LOCAL updatedCount := 0 AS LONG
         LOCAL targetRecord := 0 AS LONG
         TRY
-            DO WHILE NextVisibleTarget(targetRdd, NULL, targetRowCount, respectDeleted, REF targetRecord)
+            DO WHILE NextVisibleTarget(targetRdd, candidates, targetRowCount, respectDeleted, REF targetRecord)
                 IF MatchDmlSource(sources, targetRdd, targetRecord, updateContext:WhereClause, plan)
                     PositionDmlTarget(targetRdd, targetRecord)
                     ApplyUpdateAssignments(targetRdd, plan)

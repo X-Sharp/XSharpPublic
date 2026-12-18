@@ -108,6 +108,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UpdateFromTargetIndex", { warmup, runs => UpdateFromTargetIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
@@ -466,6 +467,52 @@ FUNCTION SparseUpdateFromBenchmark(warmups AS INT, iterations AS INT) AS VOID
         VAR label := IIF(useHash, "Hash join", "Nested scan")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
     NEXT
+    RETURN
+
+FUNCTION UpdateFromTargetIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR previousOptimize := RuntimeState.Optimize
+    TRY
+        SET OPTIMIZE ON
+        CREATE CURSOR sparse_source (Id I, Delta I)
+        INSERT INTO sparse_source VALUES (17000, 5)
+        INSERT INTO sparse_source VALUES (17001, 9)
+        CREATE CURSOR sparse_target (Id I, Qty I)
+        FOR VAR n := 1 TO 20000
+            DbAppend()
+            FieldPut(1, n)
+        NEXT
+        FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
+            IF indexed
+                INDEX ON Id TAG sparse_id
+                OrdSetFocus(0)
+            ENDIF
+            VAR samples := List<REAL8>{iterations}
+            VAR timer := Stopwatch{}
+            FOR VAR sample := -warmups TO iterations - 1
+                DbGoTop()
+                VAR seeks := QueryOptimizerIndexSeekCount()
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                timer:Restart()
+                UPDATE sparse_target SET Qty = s.Delta FROM sparse_source s ;
+                    WHERE sparse_target.Id = s.Id AND sparse_target.Id = 17000
+                timer:Stop()
+                VerifySqlOptimization("HashJoins", hashes)
+                VerifyRushmoreSeeks(seeks, IIF(indexed, 1, 0))
+                DbGoTo(17000)
+                IF _TALLY != 1 .OR. (INT)FieldGet(2) != 5
+                    THROW Exception{"Unexpected indexed UPDATE FROM result"}
+                ENDIF
+                FieldPut(2, 0)
+                IF sample >= 0
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            VAR label := IIF(indexed, "Indexed target", "Target scan")
+            Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+        NEXT
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+    END TRY
     RETURN
 
 FUNCTION CorrelatedDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID

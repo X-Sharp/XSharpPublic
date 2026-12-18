@@ -172,6 +172,46 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             END TRY
         END METHOD
 
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        METHOD TemporaryCursorIndexes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR price_rows (id I, amount I, notes M)
+                INSERT INTO price_rows VALUES (1, 30, "first")
+                INSERT INTO price_rows VALUES (2, 0, "second")
+                INSERT INTO price_rows VALUES (3, 10, "third")
+                VAR source := DBF()
+                VAR structural := Path.ChangeExtension(source, ".cdx")
+                VAR independent := Path.Combine(SetDefault(), "amounts.cdx")
+                INDEX ON id TAG byid
+                Assert.True(DbCreateOrder("allamount", independent, "amount"))
+                INDEX ON amount TAG positive FOR amount > 0
+                Assert.True(File.Exists(source))
+                Assert.True(File.Exists(Path.ChangeExtension(source, ".fpt")))
+                Assert.True(File.Exists(independent))
+                Assert.False(File.Exists(structural))
+                Assert.True(OrdListRebuild())
+                Assert.Equal("POSITIVE", (STRING)OrdName())
+                Assert.False(DbSeek(0))
+                DbGoTop()
+                Assert.Equal("third", (STRING)FieldGet(3))
+                DbSkip()
+                Assert.Equal("first", (STRING)FieldGet(3))
+                Assert.True(Seek(0, "price_rows", "allamount"))
+                Assert.True(Seek(2, "price_rows", "byid"))
+                Assert.False(File.Exists(structural))
+                Assert.True(DbZap())
+                Assert.Equal(3, (INT)OrdCount())
+                Assert.False(DbSeek(30))
+                INSERT INTO price_rows VALUES (4, 20, "fourth")
+                Assert.True(Seek(20, "price_rows", "positive"))
+                Assert.True(Seek(20, "price_rows", "allamount"))
+                Assert.False(File.Exists(structural))
+                DbCloseArea()
+                Assert.False(File.Exists(source))
+                Assert.True(File.Exists(independent))
+            }, FALSE)
+        END METHOD
+
         [Fact];
         METHOD TestIndexSeek() AS VOID
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()

@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _bags AS List<CdxOrderBag>
 
         INTERNAL PROPERTY CurrentOrder AS CdxTag AUTO
+        INTERNAL PROPERTY DetachedStructural AS LOGIC AUTO GET PRIVATE SET
         INTERNAL PROPERTY BagCount AS LONG GET _bags:Count
         INTERNAL PROPERTY Bags AS List<CdxOrderBag> GET _bags
 
@@ -38,7 +39,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF SELF:FindOrderBag(info:BagName) == NULL_OBJECT
                 TRY
                     oBag := CdxOrderBag{_oRdd}
-                    oBag:Structural := lStructural
+                    oBag:Structural := lStructural .OR. (SELF:DetachedStructural .AND. _oRdd IS DBFVFP VAR fox .AND. ;
+                        fox:IsStructuralIndex(info:BagName))
                     _bags:Add(oBag)
                     isOk := oBag:Open(info)
                     IF isOk
@@ -47,14 +49,17 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                             SELF:CurrentOrder := oBag:Tags[0]
                         ENDIF
                     ELSE
+                        oBag:CloseStream()
                         _bags:Remove(oBag)
                     ENDIF
-                    IF lStructural
+                    IF isOk .AND. oBag:Structural
+                        SELF:DetachedStructural := FALSE
                         SELF:_oRdd:Header:TableFlags |= DBFTableFlags.HasStructuralCDX
                     ENDIF
                 CATCH e AS Exception
                     XSharp.RuntimeState.LastRddError := e
-                    IF oBag != NULL .AND. SELF:_bags:Contains(oBag)
+                    IF oBag != NULL
+                        oBag:CloseStream()
                         SELF:_bags:Remove(oBag)
                     ENDIF
                     isOk := FALSE
@@ -64,22 +69,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD _AddBag(oBag AS CdxOrderBag) AS VOID
             _bags:Add(oBag)
             RETURN
-        PRIVATE METHOD _CreateBag(info AS DbOrderCreateInfo) AS CdxOrderBag
-            // Create new OrderBag on disk
-            LOCAL oBag AS CdxOrderBag
-            oBag := CdxOrderBag{_oRdd}
-            oBag:CreateBag(info:BagName)
-            VAR cBag := oBag:FullPath
-            VAR cDbf := SELF:_oRdd:FullPath
-            info:BagName := oBag:FullPath
-            VAR lStructural := String.Compare(Path.GetFileNameWithoutExtension(cDbf), Path.GetFileNameWithoutExtension(cBag),TRUE) == 0
-            oBag:Structural := lStructural
-            _bags:Add(oBag)
-            RETURN oBag
-
         INTERNAL METHOD Create(info AS DbOrderCreateInfo) AS LOGIC
-                LOCAL oBag AS CdxOrderBag
-                //
+                LOCAL oBag := NULL AS CdxOrderBag
+                LOCAL success := FALSE AS LOGIC
+                VAR previous := SELF:CurrentOrder
                 TRY
                     IF String.IsNullOrEmpty(info:BagName)
                         info:BagName := Path.ChangeExtension(_oRdd:FullPath, CdxOrderBag.CDX_EXTENSION)
@@ -93,30 +86,47 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         IF String.IsNullOrEmpty(Path.GetExtension(info:BagName))
                             info:BagName := Path.ChangeExtension(info:BagName, CdxOrderBag.CDX_EXTENSION)
                         ENDIF
-                        if File(info:BagName)
-                            local orderInfo as DbOrderInfo
-                            orderInfo := DbOrderInfo{}
-                            orderInfo:BagName := FPathName()
-                            IF SELF:Add(orderInfo, FALSE)
-                                oBag := SELF:FindOrderBag(info:BagName)
+                        VAR temporary := _oRdd IS DBFVFP VAR fox .AND. fox:IsTemporaryIndex(info:BagName)
+                        IF File(info:BagName) .AND. (!temporary .OR. SELF:DetachedStructural)
+                            IF !SELF:Add(DbOrderInfo{}{BagName := FPathName()})
+                                RETURN FALSE
                             ENDIF
+                            oBag := SELF:FindOrderBag(info:BagName)
                         ELSE
-                            oBag := SELF:_CreateBag(info)
-                        endif
+                            oBag := CdxOrderBag{_oRdd}
+                            IF !oBag:CreateBag(info:BagName)
+                                SELF:_oRdd:_dbfError(FException(), Subcodes.EDB_CREATEINDEX, Gencode.EG_CREATE, "CdxOrderBagList.Create")
+                                RETURN FALSE
+                            ENDIF
+                            info:BagName := oBag:FullPath
+                            IF _oRdd IS DBFVFP VAR cursor .AND. cursor:DeleteOnClose
+                                oBag:Structural := cursor:IsStructuralIndex(info:BagName)
+                            ELSE
+                                oBag:Structural := String.Equals(Path.GetFileNameWithoutExtension(_oRdd:FullPath), ;
+                                    Path.GetFileNameWithoutExtension(info:BagName), StringComparison.OrdinalIgnoreCase)
+                            ENDIF
+                            _bags:Add(oBag)
+                        ENDIF
                     ENDIF
-                    VAR lOk := oBag:OrderCreate(info)
-                    IF lOk
-                        LOCAL oI AS DbOrderInfo
-                        oI := DbOrderInfo{}
-                        oI:BagName := info:BagName
-                        oI:Order   := info:Order
-                        lOk := SELF:Focus(oI)
-                    ENDIF
-                    RETURN lOk
-
+                    success := oBag:OrderCreate(info)
+                    RETURN success .AND. SELF:Focus(DbOrderInfo{}{BagName := info:BagName, Order := info:Order})
+                CATCH AS RddError
+                    THROW
                 CATCH ex AS Exception
                     SELF:_oRdd:_dbfError(ex, Subcodes.EDB_CREATEINDEX,Gencode.EG_CORRUPTION,  "CdxOrderBagList.Create")
                     RETURN FALSE
+                FINALLY
+                    IF !success .AND. oBag != NULL
+                        IF oBag:Created .AND. (oBag:Tags == NULL .OR. oBag:Tags:Count == 0)
+                            _bags:Remove(oBag)
+                            IF oBag:CloseStream() .AND. oBag:ClosedFile
+                                FErase(oBag:FullPath)
+                            ENDIF
+                        ENDIF
+                        IF previous != NULL .AND. previous:OrderBag:Tags:Contains(previous)
+                            SELF:CurrentOrder := previous
+                        ENDIF
+                    ENDIF
                 END TRY
 
         INTERNAL METHOD Close(orderInfo AS DbOrderInfo) AS LOGIC
@@ -129,19 +139,22 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN FALSE
 
-        INTERNAL METHOD _CloseBag(oBag AS CdxOrderBag) AS LOGIC
+        INTERNAL METHOD _CloseBag(oBag AS CdxOrderBag, dropping := FALSE AS LOGIC) AS LOGIC
+            IF !dropping .AND. !oBag:IsPersistent
+                oBag:RequireFileStream()
+            ENDIF
             VAR lOk := oBag:Close()
             // worker method to close bags and remove them from the list
-            IF lOk .AND. _bags:Contains(oBag)
-                _bags:Remove(oBag)
+            IF lOk .AND. _bags:Remove(oBag) .AND. oBag:Structural
+                SELF:DetachedStructural := !dropping
             ENDIF
             RETURN lOk
 
         INTERNAL METHOD Delete(orderInfo AS DbOrderInfo, lCloseStructural AS LOGIC) AS LOGIC
             LOCAL oStruct := NULL AS CdxOrderBag
             LOCAL lOk := TRUE AS LOGIC
-            SELF:CurrentOrder := NULL
             IF orderInfo:AllTags
+                SELF:CurrentOrder := NULL
                 FOREACH oBag AS CdxOrderBag IN _bags
                     IF lCloseStructural
                         oBag:Close()
@@ -152,6 +165,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 NEXT
                 _bags:Clear()
+                IF lCloseStructural
+                    SELF:DetachedStructural := FALSE
+                ENDIF
                 IF oStruct != NULL
                     _bags:Add(oStruct)
                 ENDIF
@@ -169,7 +185,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         ENDIF
                     ENDIF
                 ENDIF
-
+                SELF:CurrentOrder := NULL
             ENDIF
             RETURN lOk
 

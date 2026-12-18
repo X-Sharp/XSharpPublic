@@ -45,6 +45,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oLeaf)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewLeafPage","Could not allocate Leaf page")
             END TRY
@@ -69,6 +71,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oBranch)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewBranchPage","Could not alPagelocate Branch page")
             END TRY
@@ -142,6 +146,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDDO
 
 
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.DoAction","Error performing action "+action:ToString())
 
@@ -163,7 +169,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF oParent == NULL .AND. oPage == Stack:Root:Page
                // Then this was the top level leaf page. So the tag has no keys anymore is empty now
                 oPage:SetEmptyRoot()
-                SELF:OrderBag:FlushPages()
+                SELF:OrderBag:SavePages()
                 SELF:ClearStack()
                 RETURN CdxAction.Ok
             ENDIF

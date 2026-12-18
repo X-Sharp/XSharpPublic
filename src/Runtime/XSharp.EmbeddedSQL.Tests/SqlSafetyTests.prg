@@ -193,13 +193,14 @@ PUBLIC CLASS SqlSafetyTests
             Check.False(File.Exists(resultPath))
             INDEX ON id TAG byid
             VAR indexPath := Path.ChangeExtension(resultPath, ".cdx")
-            Check.True(File.Exists(indexPath))
+            Check.False(File.Exists(indexPath))
             INSERT INTO streamout VALUES (8)
             Check.True(DbSeek(7))
             REPLACE id WITH 9
             DbCommit()
             Check.False(DbSeek(7))
             Check.True(DbSeek(9))
+            Check.False(File.Exists(indexPath))
             Check.False(File.Exists(resultPath))
             DbCloseArea()
             Check.False(File.Exists(resultPath))
@@ -212,8 +213,8 @@ PUBLIC CLASS SqlSafetyTests
         })
         RETURN
 
-    [Theory, InlineData(TRUE), InlineData(FALSE)];
-    PUBLIC METHOD CopyMemoryCursor(raw AS LOGIC) AS VOID
+    [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(FALSE, TRUE)];
+    PUBLIC METHOD CopyMemoryCursor(raw AS LOGIC, indexed AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             CREATE CURSOR file_src (id I)
             INSERT INTO file_src VALUES (7)
@@ -222,7 +223,13 @@ PUBLIC CLASS SqlSafetyTests
             DbCommit()
             Check.False(File.Exists(source))
             VAR target := Path.Combine(SetDefault(), "copied.dbf")
-            IF raw
+            IF indexed
+                INDEX ON id TAG byid
+                COPY TO (target) WITH CDX
+                Check.False(File.Exists(source))
+                Check.False(File.Exists(Path.ChangeExtension(source, ".cdx")))
+                Check.True(File.Exists(Path.ChangeExtension(target, ".cdx")))
+            ELSEIF raw
                 Check.True(DBFileCopy((IntPtr)DbInfo(DBI_FILEHANDLE), target, source))
                 Check.True(File.Exists(source))
                 Check.Equal(7, (INT)FieldGet(1))
@@ -232,6 +239,9 @@ PUBLIC CLASS SqlSafetyTests
             DbCloseArea()
             Check.False(File.Exists(source))
             Check.True(DbUseArea(TRUE, "DBFVFP", target, "copied", FALSE, TRUE))
+            IF indexed
+                Check.True(Seek(7, "copied", "byid"))
+            ENDIF
             Check.Equal(7, (INT)FieldGet(1))
         }, FALSE)
         RETURN
@@ -242,15 +252,20 @@ PUBLIC CLASS SqlSafetyTests
             CREATE CURSOR file_src (id I)
             INSERT INTO file_src VALUES (7)
             SELECT id FROM file_src INTO CURSOR file_alter READWRITE
+            INDEX ON id TAG byid
             VAR source := DBF()
+            VAR indexPath := Path.ChangeExtension(source, ".cdx")
             Check.False(File.Exists(source))
+            Check.False(File.Exists(indexPath))
             Check.True(__SqlAlterTableCommon("ALTER TABLE file_alter ADD COLUMN extra I"))
             Check.True(File.Exists(source))
             Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
             Check.Equal(2, (INT)FCount())
+            Check.True(Seek(7, "file_alter", "byid"))
             Check.Equal(7, (INT)FieldGet(1))
             DbCloseArea()
             Check.False(File.Exists(source))
+            Check.False(File.Exists(indexPath))
         }, FALSE)
         RETURN
 
@@ -432,6 +447,10 @@ PUBLIC CLASS SqlSafetyTests
                 INSERT INTO size_result VALUES (0, "denied")
             })
             IF rows > 0
+                INDEX ON id TAG byid
+                Check.True(DbSeek(rows))
+                Check.True((LOGIC)DbInfo(DBI_READONLY))
+                Check.False(File.Exists(Path.ChangeExtension(DBF(), ".cdx")))
                 Check.ThrowsAny<Error>({ =>
                     UPDATE size_result SET id=0
                 })

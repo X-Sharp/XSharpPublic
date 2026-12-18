@@ -56,6 +56,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorDerived", { warmup, runs => TemporaryCursorBenchmark(32, TRUE, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorBelowLimit", { warmup, runs => TemporaryCursorBenchmark(4094, FALSE, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxSmall", { warmup, runs => TemporaryCursorCdxBenchmark(256, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxSpill", { warmup, runs => TemporaryCursorCdxBenchmark(16384, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesInMemory", { warmup, runs => TemporaryCursorAliasesBenchmark(4094, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(4095, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
@@ -179,7 +181,7 @@ FUNCTION ReportBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT,
     ENDIF
     RETURN
 
-STATIC FUNCTION AllocationCounter() AS Func<INT64>
+FUNCTION AllocationCounter() AS Func<INT64>
     // The .NET 4.7 reference assemblies predate this optional runtime counter.
     VAR counter := typeof(GC):GetMethod("GetAllocatedBytesForCurrentThread")
     LOCAL allocated := NULL AS Func<INT64>

@@ -360,7 +360,7 @@ END CLASS
             VAR normalized := bag:FullPath
             IF !SELF:_cdxOverlays:TryGetValue(normalized, OUT VAR overlay)
                 VAR baseRootVersion := bag:ReadDiskRootVersionDirect(TRUE)
-                VAR streamLen := IIF(bag:Stream != NULL, bag:Stream:Length, 0L)
+                VAR streamLen := bag:Length
                 overlay := CdxTransactionOverlay{normalized, baseRootVersion, streamLen}
                 SELF:_cdxOverlays[normalized] := overlay
             ENDIF
@@ -380,7 +380,7 @@ END CLASS
             ENDIF
             VAR version := IIF(previous != NULL, previous:BaseRootVersion, bag:ReadDiskRootVersionDirect(TRUE))
             VAR overlay := CdxTransactionOverlay{path, version, stream:Length}
-            overlay:BaseLength := bag:Stream:Length
+            overlay:BaseLength := bag:Length
             overlay:Replacement := stream
             SELF:_cdxOverlays[path] := overlay
             IF SELF:_rebuildStreams == NULL

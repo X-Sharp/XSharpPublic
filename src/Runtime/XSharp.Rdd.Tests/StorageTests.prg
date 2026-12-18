@@ -866,6 +866,294 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD WithCdxTable(work AS Action<DBFCDX, STRING, STRING>, driver := "temporary" AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"CDX storage"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                VAR autoOpen := RuntimeState.AutoOpen
+                TRY
+                    RuntimeState.AutoOpen := TRUE
+                    VAR name := Path.Combine(dir, "cities.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}, RddFieldInfo{"City", "C", 140, 0}}
+                    VAR rdd := IIF(driver == "DBFCDX", TYPEOF(DBFCDX), TYPEOF(DBFVFP))
+                    Assert.True(CoreDb.Create(name, fields, rdd, TRUE, "cities", "", TRUE, FALSE, 1252, driver == "temporary"))
+                    VAR table := (DBFCDX)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, 7))
+                    Assert.True(table:PutValue(2, "Rome"))
+                    work(table, name, Path.ChangeExtension(name, ".cdx"))
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.AutoOpen := autoOpen
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("temporary")];
+        PUBLIC METHOD PhysicalCdxLifetime(driver AS STRING) AS VOID
+            WithCdxTable({table, name, indexName =>
+                // An independent bag with the same base name must stay on disk.
+                VAR independent := driver == "temporary"
+                IF independent
+                    VAR folder := Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(name), "other"))
+                    indexName := Path.Combine(folder:FullName, Path.GetFileName(indexName))
+                ENDIF
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID", BagName := indexName}))
+                Assert.True(File.Exists(indexName))
+                VAR handle := (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
+                VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                Assert.Same(stream, FGetStream(handle))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(stream:CanRead)
+                Assert.Null(FGetStream(handle))
+                Assert.True(File.Exists(indexName))
+                Assert.Equal(!independent, File.Exists(name))
+                IF !independent
+                    Assert.True(CoreDb.UseArea(TRUE, table:GetType(), name, "cities", TRUE, TRUE))
+                    VAR reopened := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.True(reopened:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                    Assert.True(reopened:Seek(DbSeekInfo{}{Value := 7}))
+                    Assert.True(reopened:Found)
+                    Assert.False(((FileStream)reopened:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})):CanWrite)
+                ENDIF
+            }, driver)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PhysicalCdxOpenFailure() AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR corrupt := Path.ChangeExtension(name, ".bad.cdx")
+                File.WriteAllBytes(corrupt, BYTE[]{0})
+                Assert.False(table:OrderListAdd(DbOrderInfo{}{BagName := corrupt}))
+                Assert.NotNull(RuntimeState.LastRddError)
+                RuntimeState.LastRddError := NULL
+                Assert.Equal(0, (INT)table:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                File.Delete(corrupt)
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+            })
+            RETURN
+
+        [Theory, InlineData("stream"), InlineData("handle"), InlineData("retain")];
+        PUBLIC METHOD MemoryCdxFileRequest(request AS STRING) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.True(table:Flush())
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+                VAR retain := request == "retain"
+                VAR ordinal := IIF(request == "stream", DBOI_FILESTREAM, DBOI_FILEHANDLE)
+                LOCAL requestFile := { => IIF(retain, table:Info(DbInfo.DBI_ISTEMPORARY, FALSE), ;
+                    table:OrderInfo((DWORD)ordinal, DbOrderInfo{})) } AS Func<OBJECT>
+                File.WriteAllText(indexName, "occupied")
+                Assert.Throws<RddError>({ => requestFile() })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("occupied", File.ReadAllText(indexName))
+                Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                Assert.True(table:Found)
+                File.Delete(indexName)
+                VAR result := requestFile()
+                Assert.True(File.Exists(indexName))
+                Assert.Equal(retain, File.Exists(name))
+                VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                VAR handle := (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
+                Assert.Same(stream, FGetStream(handle))
+                IF request == "stream"
+                    Assert.Same(stream, result)
+                ELSEIF !retain
+                    Assert.Equal(handle, (IntPtr)result)
+                ENDIF
+                Assert.True(table:PutValue(1, 8))
+                Assert.True(table:Flush())
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(stream:CanRead)
+                Assert.Null(FGetStream(handle))
+                Assert.Equal(retain, File.Exists(name))
+                Assert.Equal(retain, File.Exists(indexName))
+                IF retain
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                    VAR reopened := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.True(reopened:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                    Assert.True(reopened:Seek(DbSeekInfo{}{Value := 7}))
+                    Assert.False(reopened:Found)
+                    Assert.True(reopened:Seek(DbSeekInfo{}{Value := 8}))
+                    Assert.True(reopened:Found)
+                ENDIF
+            })
+            RETURN
+
+        [Theory, InlineData(DbInfo.DBI_FILEHANDLE), InlineData(DbInfo.DBI_FILESTREAM)];
+        PUBLIC METHOD MemoryCdxRebuild(request AS DbInfo) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, 8))
+                Assert.True(table:PutValue(2, "Paris"))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY"}))
+                Assert.True(table:OrderListRebuild())
+                Assert.True(table:GoTop())
+                Assert.Equal(2u, table:RecNo)
+                Assert.Equal(2, (INT)table:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+                table:Info((INT)request, NULL)
+                Assert.True(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+                Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                Assert.True(table:Found)
+                Assert.Equal(1u, table:RecNo)
+                VAR streams := ((ISchemaStorage)table):SchemaStreams()
+                Assert.True(File.Exists(indexName))
+                Assert.Equal(2, streams:Count)
+                Assert.Same(streams[0], table:Info(DbInfo.DBI_FILESTREAM, NULL))
+                Assert.Same(streams[1], table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+            })
+            RETURN
+
+        [Theory, InlineData("create"), InlineData("drop"), InlineData("close"), InlineData("replace"), InlineData("reindex"), InlineData("detach")];
+        PUBLIC METHOD MemoryCdxPathCollision(operation AS STRING) AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR tag := DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}
+                IF operation != "create"
+                    Assert.True(table:OrderCreate(tag))
+                    Assert.False(File.Exists(indexName))
+                ENDIF
+                File.WriteAllText(indexName, "unrelated")
+                IF operation == "create"
+                    Assert.Throws<RddError>({ => table:OrderCreate(tag) })
+                    Assert.NotNull(RuntimeState.LastRddError)
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal(0, (INT)table:OrderInfo(DBOI_BAGCOUNT, DbOrderInfo{}))
+                ELSEIF operation == "drop"
+                    Assert.True(table:OrderDestroy(DbOrderInfo{}{Order := "byid"}))
+                    Assert.Null(table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                    Assert.Equal(IntPtr.Zero, (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{}))
+                ELSEIF operation != "close"
+                    IF operation == "replace"
+                        Assert.Throws<RddError>({ => table:OrderCreate(tag) })
+                    ELSEIF operation == "detach"
+                        Assert.Throws<RddError>({ => table:OrderListDelete(DbOrderInfo{}{BagName := indexName}) })
+                    ELSE
+                        Assert.Throws<RddError>({ => table:OrderListRebuild() })
+                    ENDIF
+                    RuntimeState.LastRddError := NULL
+                    Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                    Assert.True(table:Found)
+                ENDIF
+                Assert.True(CoreDb.CloseArea())
+                Assert.Equal("unrelated", File.ReadAllText(indexName))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryCdxDetach() AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:GoCold())
+                table:SetReadOnly(TRUE)
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.False(File.Exists(indexName))
+                Assert.True(table:OrderListDelete(DbOrderInfo{}{BagName := indexName}))
+                Assert.True(File.Exists(indexName))
+                Assert.Null(table:Info(DbInfo.DBI_CURSORSTORAGE, NULL))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(indexName))
+                Assert.False(File.Exists(name))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryCdxReattach() AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.True(table:OrderListDelete(DbOrderInfo{}{BagName := indexName}))
+                Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := indexName}))
+                Assert.True(table:OrderListDelete(DbOrderInfo{}{AllTags := TRUE}))
+                Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                Assert.True(table:Found)
+                Assert.True(table:OrderDestroy(DbOrderInfo{}{Order := "byid"}))
+                Assert.False(File.Exists(indexName))
+                File.WriteAllText(indexName, "unrelated")
+                Assert.True(CoreDb.CloseArea())
+                Assert.Equal("unrelated", File.ReadAllText(indexName))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TemporaryCdxTransaction(commit AS LOGIC) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    Assert.False(File.Exists(indexName))
+                    Assert.True(table:OrderListRebuild())
+                    Assert.True(File.Exists(indexName))
+                    Assert.True(File.Exists(name))
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(1, 9))
+                    Assert.True(table:GoCold())
+                    IF commit
+                        scope:Commit()
+                    ENDIF
+                END USING
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                Assert.Equal(!commit, table:Found)
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 9}))
+                Assert.Equal(commit, table:Found)
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryCdxSpill() AS VOID
+            WithCdxTable({table, name, indexName =>
+                // At most three 140-byte keys per leaf even after prefix compression.
+                // 6,600 rows still fit in the DBF, while the leaves alone exceed 1 MiB.
+                LOCAL key := { n => n:ToString("D5"):PadRight(140, c'x') } AS Func<INT, STRING>
+                FOR LOCAL n := 2 AS INT TO 6600
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(2, key(n)))
+                NEXT
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                File.WriteAllText(indexName, "occupied")
+                VAR byCity := DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY"}
+                Assert.Throws<RddError>({ => table:OrderCreate(byCity) })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("occupied", File.ReadAllText(indexName))
+                Assert.Equal(1, (INT)table:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 7}))
+                Assert.True(table:Found)
+                File.Delete(indexName)
+                Assert.True(table:OrderCreate(byCity))
+                Assert.True(File.Exists(indexName))
+                Assert.False(File.Exists(name))
+                Assert.True(((FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})):Length > 1024 * 1024)
+                VAR seek := DbSeekInfo{}{Value := key(3300)}
+                Assert.True(table:Seek(seek))
+                Assert.True(table:Found)
+                Assert.Equal(3300u, table:RecNo)
+                Assert.True(table:PutValue(2, "London"))
+                Assert.True(table:Flush())
+                Assert.True(table:Seek(seek))
+                Assert.False(table:Found)
+                Assert.True(table:Seek(DbSeekInfo{}{Value := "London"}))
+                Assert.True(table:Found)
+                Assert.Equal(3300u, table:RecNo)
+                Assert.False(File.Exists(name))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(indexName))
+            })
+            RETURN
+
         // The last in-memory row leaves room for exactly the EOF byte in the first
         // case. In the second the next record fits, but its EOF byte does not.
         [Theory, InlineData(196, 5215, TRUE), InlineData(99, 10078, FALSE)];
@@ -885,7 +1173,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     SetMacroCompiler(previous)
                 END TRY
                 VAR indexName := Path.ChangeExtension(name, ".cdx")
-                Assert.True(File.Exists(indexName))
+                Assert.False(File.Exists(indexName))
                 Assert.False(File.Exists(name))
                 File.WriteAllText(name, "occupied")
                 Assert.Throws<RddError>({ => table:Append(TRUE) })
@@ -900,6 +1188,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(table:Append(TRUE))
                 Assert.True(File.Exists(name))
                 Assert.True(table:Flush())
+                Assert.False(File.Exists(indexName))
                 Assert.True(table:Seek(seek))
                 Assert.True(table:Found)
                 Assert.Equal(rows + 1, (INT)table:GetValue(1))

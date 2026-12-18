@@ -218,27 +218,33 @@ BEGIN NAMESPACE XSharp.RDD
                     FINALLY
                         SELF:GoTo(previousRecord)
                     END TRY
-                    // because of caching mechanisms we have to close the indexes and reopen them after rebuilding
-                    // therefor we save the names of the orderbags that are open, so we can reopen them later
-                    // we also save the active order
-                    local current := SELF:CurrentOrder as CdxTag
-                    var bags := List<DbOrderInfo>{}
-                    foreach var index in SELF:_indexList:Bags
-                        bags:Add(DbOrderInfo{} {BagName := index:FullPath})
-                    next
-                    var lOk := SELF:_indexList:Rebuild() .and. RuntimeState.LastRddError == null
-                    foreach var index in SELF:_indexList:Bags
-                        index:Close()
-                    next
+                    // Reload tag headers and caches after rebuilding, preserving the original bag order.
+                    VAR current := SELF:CurrentOrder
+                    IF !SELF:_indexList:Rebuild() .OR. RuntimeState.LastRddError != NULL
+                        RETURN FALSE
+                    ENDIF
+                    VAR bags := SELF:_indexList:Bags:ToArray()
+                    FOREACH VAR bag IN bags
+                        IF bag:IsPersistent .AND. !bag:Close()
+                            RETURN FALSE
+                        ENDIF
+                    NEXT
+                    SELF:_indexList:CurrentOrder := NULL
                     SELF:_indexList:Bags:Clear()
-                    var baseName := System.IO.Path.ChangeExtension(SELF:FileName,"")
-                    foreach var bag in bags
-                        var indexBase := System.IO.Path.ChangeExtension(bag:BagName,"")
-                        lOk := SELF:_indexList:Add(bag, String.Compare(indexBase, baseName, true) == 0)
-                        IF ! lOk
+                    LOCAL lOk := TRUE AS LOGIC
+                    FOREACH VAR bag IN bags
+                        IF bag:ClosedFile
+                            VAR structural := String.Equals(Path.ChangeExtension(bag:FullPath, ""), ;
+                                Path.ChangeExtension(SELF:FileName, ""), StringComparison.OrdinalIgnoreCase)
+                            lOk := SELF:_indexList:Add(DbOrderInfo{}{BagName := bag:FullPath}, structural)
+                        ELSE
+                            SELF:_indexList:_AddBag(bag)
+                            lOk := bag:LoadTags()
+                        ENDIF
+                        IF !lOk
                             EXIT
                         ENDIF
-                    next
+                    NEXT
                     IF lOk .and. current != null
                         var orderInfo := DbOrderInfo{}
                         orderInfo:BagName := current:OrderBag:FullPath
@@ -366,7 +372,7 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 CASE DBOI_FILESTREAM
                     IF workOrder != NULL
-                        info:Result := workOrder:OrderBag:Stream
+                        info:Result := workOrder:OrderBag:RequireFileStream()
                     ELSE
                         info:Result := NULL
                     ENDIF
@@ -628,7 +634,13 @@ BEGIN NAMESPACE XSharp.RDD
             IF ! String.IsNullOrEmpty(cExt)
                 VAR cCdxFileName := System.IO.Path.ChangeExtension(cFileName, cExt)
                 var wanted := SELF:Header:TableFlags
-                IF System.IO.File.Exists(cCdxFileName)
+                LOCAL structural AS LOGIC
+                IF SELF IS DBFVFP VAR fox .AND. fox:IsTemporaryIndex(cCdxFileName)
+                    structural := SELF:_indexList:DetachedStructural .OR. SELF:_indexList:Bags:Exists({bag => bag:Structural})
+                ELSE
+                    structural := System.IO.File.Exists(cCdxFileName)
+                ENDIF
+                IF structural
                     wanted |= DBFTableFlags.HasStructuralCDX
                 ELSE
                     wanted &= _NOT(DBFTableFlags.HasStructuralCDX)

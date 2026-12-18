@@ -95,7 +95,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             ENDIF
             isOk := SELF:_Build()
-            SELF:_bag:FlushPages()
+            SELF:_bag:SavePages()
             GC.Collect()
             SELF:IsOpen := isOk
             SELF:_mustCheckEof := TRUE

@@ -34,6 +34,8 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
         SELF:FileHandle := fileHandle
         SELF:_stream := file
 
+    /// <summary>Counts successful writes and length changes through this instance, independent of persistence.</summary>
+    PUBLIC PROPERTY Generation AS INT64 AUTO GET PRIVATE SET
     /// <summary>Absolute path of the current or future backing file.</summary>
     PUBLIC PROPERTY FileName AS STRING AUTO GET PRIVATE SET
     /// <summary>Underlying file stream, or NULL while in memory. Owned by this instance.</summary>
@@ -164,7 +166,12 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
         IF length < 0
             THROW ArgumentOutOfRangeException{nameof(length)}
         ENDIF
-        SELF:PrepareWrite(length, TRUE):SetLength(length)
+        VAR stream := SELF:PrepareWrite(length, TRUE)
+        VAR changed := stream:Length != length
+        stream:SetLength(length)
+        IF changed
+            SELF:Generation++
+        ENDIF
 
     /// <inheritdoc />
     PUBLIC OVERRIDE METHOD Read(buffer AS BYTE[], offset AS INT, count AS INT) AS INT
@@ -186,10 +193,14 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
             RETURN
         ENDIF
         SELF:PrepareWrite(count):Write(buffer, offset, count)
+        IF count > 0
+            SELF:Generation++
+        ENDIF
 
     /// <inheritdoc />
     PUBLIC OVERRIDE METHOD WriteByte(value AS BYTE) AS VOID
         SELF:PrepareWrite(1):WriteByte(value)
+        SELF:Generation++
 
     /// <inheritdoc />
     PUBLIC OVERRIDE METHOD Flush() AS VOID
@@ -244,16 +255,22 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
         VAR file := SELF:FileStream
         RETURN file != NULL .AND. offset >= 0 .AND. length > 0 .AND. file:SafeUnlock(offset, length)
 
+    /// <summary>Close the stream and report any failure closing the registered file handle.</summary>
+    PUBLIC METHOD SafeClose() AS LOGIC
+        VAR stream := SELF:_stream
+        VAR handle := SELF:FileHandle
+        SELF:_stream := NULL
+        SELF:FileHandle := IntPtr.Zero
+        IF handle != IntPtr.Zero .AND. FClose(handle)
+            RETURN TRUE
+        ENDIF
+        stream?:Dispose()
+        RETURN handle == IntPtr.Zero
+
     /// <inheritdoc />
     PROTECTED OVERRIDE METHOD Dispose(disposing AS LOGIC) AS VOID
-        IF disposing .AND. SELF:_stream != NULL
-            VAR stream := SELF:_stream
-            VAR handle := SELF:FileHandle
-            SELF:_stream := NULL
-            SELF:FileHandle := IntPtr.Zero
-            IF handle == IntPtr.Zero .OR. !FClose(handle)
-                stream:Dispose()
-            ENDIF
+        IF disposing
+            SELF:SafeClose()
         ENDIF
         SUPER:Dispose(disposing)
 END CLASS

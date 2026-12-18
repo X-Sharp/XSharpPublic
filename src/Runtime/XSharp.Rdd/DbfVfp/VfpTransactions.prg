@@ -16,6 +16,15 @@ USING STATIC XSharp.Conversions
 
 BEGIN NAMESPACE XSharp.RDD
 PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
+    PRIVATE METHOD PersistCursorFiles() AS VOID
+        SELF:RequireFileStream()
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            IF !bag:IsPersistent
+                bag:RequireFileStream()
+            ENDIF
+        NEXT
+        RETURN
+
     PUBLIC METHOD SchemaStreams() AS List<FileStream>
         IF !SELF:Flush()
             THROW IOException{"Cannot flush schema files " + SELF:FullPath}
@@ -27,7 +36,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         FOREACH VAR bag IN SELF:_indexList:Bags
             IF bag:Structural
-                streams:Add(bag:Stream)
+                streams:Add(bag:RequireFileStream())
             ENDIF
         NEXT
         RETURN streams
@@ -133,7 +142,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN NULL
         ENDIF
         // Commit captures before-images from the physical DBF.
-        SELF:RequireFileStream()
+        SELF:PersistCursorFiles()
         VAR created := DbfVfpTransactionTable{RuntimeState.DataSession, SELF:FullPath, SELF:DeleteOnClose}
         session:RegisterParticipant(created)
         RETURN created
@@ -423,6 +432,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             cMemoName := memo:FileName
         ENDIF
         VAR hasFile := SELF:Stream != NULL .AND. SELF:Stream:IsPersistent
+        LOCAL index := NULL AS CdxOrderBag
+        VAR detached := SELF:_indexList:DetachedStructural
+        IF SELF:DeleteOnClose
+            index := SELF:_indexList:Bags:Find({bag => bag:Structural})
+        ENDIF
         lOk := SUPER:Close()
         IF lOk .and. SELF:DeleteOnClose
             SELF:DeleteOnClose := SELF IS DBFVFPSQL
@@ -432,7 +446,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             IF ! String.IsNullOrEmpty(cMemoName) .AND. File(cMemoName)
                 FErase(FPathName())
             ENDIF
-            IF SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+            IF IIF(index != NULL, index:ClosedFile, detached)
                 cFileName := System.IO.Path.ChangeExtension(cFileName, "cdx")
                 IF File(cFileName)
                     FErase(FPathName())

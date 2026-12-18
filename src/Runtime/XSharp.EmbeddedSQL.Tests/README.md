@@ -415,13 +415,17 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 `CREATE CURSOR` and `SELECT` open temporary cursors exclusively, regardless of `SET EXCLUSIVE`. This includes read-only results. Changing `DBI_ISTEMPORARY` on an open table controls deletion on close and preserves its sharing mode.
 
-SQL intermediates and `SELECT` results, including read-only cursors, start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. Indexes use disk-based CDX files. `CREATE CURSOR` reopens a physical DBF.
+SQL intermediates and `SELECT` results, including read-only cursors, start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. `CREATE CURSOR` reopens a physical DBF.
+
+A new structural CDX on an exclusive, nontransactional temporary DBFVFP cursor starts in memory, even when the DBF or FPT is on disk. All tags in that CDX share an independent 1 MiB limit. Each file moves to disk when it exceeds its own limit. Ordinary flushes and `REINDEX` can keep a small index in memory. Existing and independent index files stay on disk.
 
 When a `SELECT` replaces its own source, it builds the result under a temporary alias in a spare work area. Once the query finishes reading the source, the open result takes its alias and work-area number without reopening the DBF.
 
 SQL and the RDD enforce read-only access to `SELECT` results unless you specify `READWRITE`. The underlying DBF and memo files remain writable. Writing directly through `DBI_FILESTREAM`, `DBI_FILEHANDLE`, `DBI_MEMOSTREAM` or `DBI_MEMOHANDLE` bypasses this protection and can corrupt the cursor.
 
-`DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE`, clearing `DBI_ISTEMPORARY`, or starting transactional writes creates the DBF if needed. Once created, it stays on disk until close. A temporary cursor removes its files on close unless retained by clearing `DBI_ISTEMPORARY`.
+`DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE` creates only the DBF if needed. Requesting `DBOI_FILESTREAM` or `DBOI_FILEHANDLE` creates only the selected CDX. Detaching a structural CDX also creates its file so it can be reopened. Direct writes through a physical handle or stream bypass `DbStream.Generation` and can invalidate cached index pages.
+
+Schema changes that require physical files, transactional writes and clearing `DBI_ISTEMPORARY` materialize both files as needed. The cursor removes its temporary files on close unless retained by clearing `DBI_ISTEMPORARY`.
 
 ### Read-only work areas on a temporary cursor
 

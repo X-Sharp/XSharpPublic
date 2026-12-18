@@ -535,9 +535,18 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN isOk
 
-    PRIVATE PROPERTY CanShareCursor AS LOGIC GET SELF:DeleteOnClose .AND. SELF:Exclusive .AND. ;
-        SELF:GetType() == typeof(DBFVFP) .AND. !SELF:IsTransactable .AND. ;
-        SELF:_indexList:Bags:Count == 0 .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .AND. ;
+    PRIVATE PROPERTY CanUseCursorStorage AS LOGIC GET SELF:DeleteOnClose .AND. SELF:Exclusive .AND. ;
+        SELF:GetType() == typeof(DBFVFP) .AND. !SELF:IsTransactable
+
+    INTERNAL METHOD IsStructuralIndex(fileName AS STRING) AS LOGIC
+        RETURN String.Equals(Path.ChangeExtension(SELF:FullPath, ".cdx"), Path.GetFullPath(fileName), StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL METHOD IsTemporaryIndex(fileName AS STRING) AS LOGIC
+        RETURN SELF:CanUseCursorStorage .AND. SELF:IsStructuralIndex(fileName)
+
+    PRIVATE PROPERTY CanShareCursor AS LOGIC GET SELF:CanUseCursorStorage .AND. ;
+        SELF:_indexList:Bags:Count == 0 .AND. !SELF:_indexList:DetachedStructural .AND. ;
+        !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .AND. ;
         (!SELF:_HasMemo .OR. (SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen)) .AND. ;
         !SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
 
@@ -566,7 +575,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF oNewValue IS LOGIC VAR lValue .AND. lValue != SELF:DeleteOnClose .AND. ;
                 !SELF:RejectSharedCursorChange("DBI_ISTEMPORARY")
                 IF SELF:DeleteOnClose .AND. !lValue .AND. SELF:IsOpen
-                    SELF:RequireFileStream()
+                    SELF:PersistCursorFiles()
                 ENDIF
                 SELF:DeleteOnClose := lValue
             ENDIF
@@ -1185,9 +1194,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
 
     PRIVATE METHOD DestroyOrder(orderInfo AS DbOrderInfo) AS LOGIC
         VAR destroyed := SUPER:OrderDestroy(orderInfo)
-        IF destroyed .AND. !SELF:_Header:Version:IsVfp()
+        IF destroyed .AND. (SELF:DeleteOnClose .OR. !SELF:_Header:Version:IsVfp())
             SELF:MarkDbfHeader(SELF:_FileName, FALSE)
-            SELF:InitializeVfpLocks()
+            IF !SELF:_Header:Version:IsVfp()
+                SELF:InitializeVfpLocks()
+            ENDIF
         ENDIF
         RETURN destroyed
 

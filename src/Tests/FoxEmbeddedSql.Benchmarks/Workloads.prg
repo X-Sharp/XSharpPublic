@@ -78,6 +78,74 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 
+FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
+    CreateTemporaryInput(rows)
+    VAR builds := List<REAL8>{iterations}
+    VAR seeks := List<REAL8>{iterations}
+    VAR updates := List<REAL8>{iterations}
+    VAR allocations := List<REAL8>{iterations}
+    VAR allocated := AllocationCounter()
+    VAR timer := Stopwatch{}
+    VAR fileBacked := FALSE
+    FOR VAR sample := -warmups TO iterations - 1
+        SELECT Id FROM temp_input INTO CURSOR cdx_work READWRITE
+        VAR path := DBF()
+        VAR indexPath := System.IO.Path.ChangeExtension(path, ".cdx")
+        TRY
+            // A wide key spills the CDX at 16384 rows while the DBF still fits in memory.
+            VAR before := IIF(allocated == NULL, 0L, allocated())
+            timer:Restart()
+            INDEX ON STR(Id, 8) + REPLICATE("x", 64) TAG bywide
+            INDEX ON Id TAG byid
+            timer:Stop()
+            IF sample >= 0
+                IF allocated != NULL
+                    allocations:Add((REAL8)(allocated() - before))
+                ENDIF
+                builds:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            fileBacked := System.IO.File.Exists(indexPath)
+            timer:Restart()
+            FOR VAR n := 1 TO 256
+                IF !DbSeek(1 + (n * 97) % rows)
+                    THROW Exception{"Missing CDX key"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                seeks:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            FOR VAR n := 1 TO 32
+                DbGoTo(n)
+                FieldPut(1, rows + n)
+            NEXT
+            DbCommit()
+            timer:Stop()
+            IF sample >= 0
+                updates:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            IF DbSeek(32) .OR. !DbSeek(rows + 32) .OR. RecNo() != 32 .OR. ;
+                    !Seek(Str(rows + 32, 8) + Replicate("x", 64), "cdx_work", "bywide") .OR. RecNo() != 32
+                THROW Exception{"Unexpected CDX keys after update"}
+            ENDIF
+            IF System.IO.File.Exists(path)
+                THROW Exception{"Unexpected DBF spill"}
+            ENDIF
+        FINALLY
+            DbCloseArea("cdx_work")
+        END TRY
+        IF System.IO.File.Exists(indexPath)
+            THROW Exception{"Temporary CDX survived close"}
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  {rows} rows, CDX on disk = {fileBacked}")
+    Console.WriteLine(i"  Median ms, build two tags {SampleMedian(builds):F3}, 256 seeks {SampleMedian(seeks):F3}, 32 updates {SampleMedian(updates):F3}")
+    IF allocations:Count > 0
+        Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes building indexes")
+    ENDIF
+    RETURN
+
 FUNCTION TemporaryCursorAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT, memoSize := 0 AS INT) AS VOID
     VAR memoText := STRING{c'x', memoSize}
     CreateTemporaryInput(rows, memoText)

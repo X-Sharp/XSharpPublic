@@ -199,6 +199,9 @@ FUNCTION TestCreateKeys() AS VOID
         Xunit.Assert.Equal(1580u, ex:SubCode)
     END TRY
     CREATE CURSOR keyrows (id I NULL UNIQUE, quantity_value I DEFAULT 5, UNIQUE STR(quantity_value, 8) TAG qtykey)
+    VAR oldPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR oldIndex := System.IO.Path.ChangeExtension(oldPath, ".cdx")
+    Xunit.Assert.False(System.IO.File.Exists(oldIndex))
     INSERT INTO keyrows VALUES (1, 7)
     INSERT INTO keyrows (id) VALUES (2)
     TRY
@@ -236,8 +239,8 @@ FUNCTION TestCreateKeys() AS VOID
     SetDeleted(FALSE)
     Xunit.Assert.True(OrdListRebuild())
     INDEX ON id TAG manualkey CUSTOM
+    Xunit.Assert.False(System.IO.File.Exists(oldIndex))
     GO 2
-    VAR oldPath := (STRING)DbInfo(DBI_FULLPATH)
     CREATE CURSOR rollback_peer (id I)
     VAR autoOpen := RuntimeState.AutoOpen
     TRY
@@ -252,6 +255,7 @@ FUNCTION TestCreateKeys() AS VOID
         RuntimeState.AutoOpen := autoOpen
     END TRY
     SELECT keyrows
+    Xunit.Assert.True(System.IO.File.Exists(oldIndex))
     Xunit.Assert.Equal(2, (INT)RecNo())
     Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualkey"))
     TRY
@@ -270,7 +274,7 @@ FUNCTION TestCreateKeys() AS VOID
     CREATE CURSOR keyrows (replacement I)
     Xunit.Assert.Equal(0, (INT)RecCount())
     Xunit.Assert.False(System.IO.File.Exists(oldPath))
-    Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.ChangeExtension(oldPath, ".cdx")))
+    Xunit.Assert.False(System.IO.File.Exists(oldIndex))
 
     CREATE TABLE ambiguous_key FREE (id I UNIQUE)
     INSERT INTO ambiguous_key VALUES (1)

@@ -37,6 +37,46 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.Equal(stream:FileName, stream:FileStream:Name)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GenerationCountsOnlySuccessfulChanges(persistent AS LOGIC) AS VOID
+            USING VAR stream := DbStream{SELF:FileName}
+            IF persistent
+                Assert.True(stream:Persist())
+            ENDIF
+            VAR bytes := <BYTE>{1, 2}
+            Assert.True(stream:SafeEnsureCapacity(64))
+            Assert.Equal(0L, stream:Generation)
+            stream:Write(bytes, 0, 2)
+            stream:WriteByte(3)
+            Assert.Equal(2L, stream:Generation)
+            Assert.True(stream:SafeWriteAt(0, bytes, 2))
+            Assert.True(stream:SafeWriteByte(4))
+            Assert.True(stream:SafeWrite(bytes, 2))
+            Assert.Equal(5L, stream:Generation)
+            stream:SetLength(5)
+            stream:Write(bytes, 0, 0)
+            Assert.False(stream:SafeWrite(bytes, 3))
+            Assert.True(stream:SafeReadAt(0, bytes, 2))
+            stream:Flush(TRUE)
+            Assert.True(stream:Persist())
+            stream:FileStream:WriteByte(7)
+            Assert.Equal(5L, stream:Generation)
+            stream:SetLength(1)
+            Assert.True(stream:SafeSetLength(Limit + 1))
+            Assert.Equal(7L, stream:Generation)
+            Assert.True(stream:SafeClose())
+            Assert.False(stream:CanRead)
+            Assert.True(stream:SafeClose())
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SafeCloseReportsAnInvalidatedHandle() AS VOID
+            USING VAR stream := DbStream{FCreate(SELF:FileName)}
+            Assert.True(FClose(stream:FileHandle))
+            Assert.False(stream:SafeClose())
+            Assert.False(stream:CanRead)
+            RETURN
+
         [Fact];
         PUBLIC METHOD RelativeNameIsResolvedWithoutCreatingFile() AS VOID
             VAR name := Guid.NewGuid():ToString("N") + ".dbf"
@@ -205,9 +245,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.Equal(1L, stream:Length)
             stream:Position := 0
             Assert.Equal(33, stream:ReadByte())
+            Assert.Equal(1L, stream:Generation)
             Directory.CreateDirectory(folder)
             stream:Position := Limit
             stream:WriteByte(44)
+            Assert.Equal(2L, stream:Generation)
             CheckFile(stream)
             stream:Position := Limit
             Assert.Equal(44, stream:ReadByte())
@@ -410,6 +452,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.False(stream:SafeWriteAt(0, <BYTE>{7}, 1))
                 Assert.False(stream:SafeSetLength(0))
                 Assert.False(stream:SafeEnsureCapacity(1))
+                Assert.Equal(0L, stream:Generation)
                 Assert.Same(stream:FileStream, stream:GetFileStream())
                 VAR bytes := BYTE[]{1}
                 Assert.True(stream:SafeReadAt(0, bytes, 1))

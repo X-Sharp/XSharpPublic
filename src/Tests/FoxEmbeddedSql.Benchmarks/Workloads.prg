@@ -1288,6 +1288,55 @@ STATIC FUNCTION VerifyTopRows(expected AS INT) AS VOID
     ENDIF
     RETURN
 
+FUNCTION IndexedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR indexed_top (id I, grp I, samekey I, bucket I, descr C(32))
+    FOR VAR n := 1 TO 20000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 100)
+        FieldPut(3, 1)
+        FieldPut(4, n % 20)
+        FieldPut(5, "row " + n:ToString())
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON grp TAG bygrp
+    INDEX ON samekey TAG bysame
+    OrdSetFocus(0)
+
+    FOREACH VAR limit IN <INT>{10, 100, 1000, 16000}
+        ReportIndexedTop(warmups, iterations, limit, "ORDER BY id", limit, 1, 1)
+        ReportIndexedTop(warmups, iterations, limit, "ORDER BY id DESC", limit, 20000, -1)
+    NEXT
+    ReportIndexedTop(warmups, iterations, 10, "WHERE bucket = 0 ORDER BY id", 10, 20, 20)
+    // Both ties at the cutoff and all-equal keys must retain physical row order.
+    ReportIndexedTop(warmups, iterations, 10, "ORDER BY grp DESC", 200, 99, 100)
+    ReportIndexedTop(warmups, iterations, 10, "ORDER BY samekey", 20000, 1, 1)
+    RETURN
+
+STATIC FUNCTION ReportIndexedTop(warmups AS INT, iterations AS INT, limit AS INT, clause AS STRING, ;
+        expected AS INT, firstId AS INT, stride AS INT) AS VOID
+    Console.WriteLine(i"  TOP {limit} {clause}")
+    VAR query := i"SELECT TOP {limit} id,descr FROM indexed_top {clause} INTO CURSOR top_result"
+    // Older runtimes used for comparison do not report indexed TOP visits.
+    VAR visits := TYPEOF(XSharp.Parsers.SQLParser):Assembly:GetType("XSharp.Data.Sql.SqlOptimizationDiagnostics", TRUE):GetField( ;
+        "IndexOrderedTopRows", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+    VAR before := IIF(visits == NULL, 0, (INT)visits:GetValue(NULL))
+    ReportBenchmark(query, "top_result", warmups, iterations, { =>
+        VerifyTopRows(expected)
+        FOREACH VAR row IN <INT>{1, limit, expected}
+            DbGoTo(row)
+            IF (INT)FieldGet(1) != firstId + (row - 1) * stride
+                THROW Exception{i"Unexpected indexed TOP result at row {row}"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    IF visits != NULL
+        VAR scanned := ((INT)visits:GetValue(NULL) - before) / (warmups + iterations)
+        Console.WriteLine(i"  Indexed rows visited per query {scanned:F0}")
+    ENDIF
+    RETURN
+
 FUNCTION OrderedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR top_input (id I, grp I, descr C(100), amount N(12,2), price Y)
     TRY

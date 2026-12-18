@@ -99,6 +99,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedExpression", { warmup, runs => GroupedExpressionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedImplicitOrder", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, FALSE, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"OrderedTop", { warmup, runs => OrderedTopBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexedTop", { warmup, runs => IndexedTopBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedPaddedText", { warmup, runs => GroupedPaddedTextBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedCurrency", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})

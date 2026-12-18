@@ -462,6 +462,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("bottom"), InlineData("skip"), InlineData("field")];
+        PUBLIC METHOD IndexOrderedTopReadFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(2)
+                SET OPTIMIZE ON
+                driver:Fault := operation
+                LOCAL execute := { =>
+                    SELECT TOP 1 id FROM faultrows ORDER BY id DESC INTO CURSOR failedresult
+                } AS Action
+                IF operation == "field"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("failedresult"))
+                DbSelectArea("faultrows")
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(2, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             RunInEmbeddedSqlScope({ =>

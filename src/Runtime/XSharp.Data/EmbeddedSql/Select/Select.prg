@@ -232,6 +232,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
+    INTERNAL STATIC IndexOrderedTopPlans AS INT
+    INTERNAL STATIC IndexOrderedTopRows AS INT
     INTERNAL STATIC ExistsExecutions AS INT
     INTERNAL STATIC JoinedExistsExecutions AS INT
     INTERNAL STATIC ScalarExecutions AS INT
@@ -613,7 +615,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             executionState:HavingNeedsSubqueryRefresh := havingNeedsRefresh
             executionState:HavingCodeBlock := havingCodeBlock
 
-            MaterializeSelectRows(executionState, existsResult)
+            LOCAL indexedTop := NULL AS SqlSelectIndexTopRows
+            IF outputPlan:HasOrderBy .AND. outputPlan:MaxRecords > 0 .AND. SqlOptimizationsEnabled() .AND. ;
+               !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(aggregateMode .AND. outputPlan:IsDistinct)
+                indexedTop := TryIndexOrderedTop(executionState, aliasScope)
+                IF indexedTop == NULL
+                    outputPlan:TopRows := SqlTopRows{outputPlan, selectCtx:OrderByClause}
+                ENDIF
+            ENDIF
+            IF indexedTop != NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+                accessPlan:RowSource := indexedTop
+            ELSE
+                SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
+            ENDIF
+            TRY
+                MaterializeSelectRows(executionState, existsResult)
+            FINALLY
+                indexedTop?:Restore()
+            END TRY
             IF existsResult != NULL
                 existsResult:IsPrepared := TRUE
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
@@ -807,6 +827,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
+        VAR indexedTop := rowSource ASTYPE SqlSelectIndexTopRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
@@ -879,7 +900,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     PrepareSubqueryExpression(projection:Expression, ;
                         childCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                IF projection:Evaluator != NULL
+                IF indexedTop != NULL .AND. orderProjectionIndices[1] == (INT)i
+                    sourceValues[i] := indexedTop:Key()
+                ELSEIF projection:Evaluator != NULL
                     sourceValues[i] := projection:Evaluator:Value()
                 ELSE
                     sourceValues[i] := &(projection:ResolvedExpression)
@@ -898,6 +921,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         VAR projIdx := orderProjectionIndices[(INT)i]
                         IF projIdx > 0
                             sortValues[i] := sourceValues[projIdx]
+                        ELSEIF indexedTop != NULL
+                            sortValues[i] := indexedTop:Key()
                         ELSE
                             IF orderNeedsRefresh != NULL .AND. orderNeedsRefresh[(INT)i]
                                 PrepareSubqueryExpression(selectCtx:OrderByClause[(INT)i - 1]:Expression, ;
@@ -908,7 +933,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     NEXT
                 ENDIF
                 IF spare == NULL
-                    spare := SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount}
+                    spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedTop != NULL, indexedTop:Sequence, (LONG)recordCount)}
                 ELSE
                     spare:Sequence := (LONG)recordCount
                 ENDIF

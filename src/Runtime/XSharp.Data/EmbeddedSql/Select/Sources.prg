@@ -12,6 +12,7 @@ USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -43,6 +44,81 @@ INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
         ENDDO
         RETURN FALSE
+END CLASS
+
+INTERNAL SEALED CLASS SqlSelectIndexTopRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _rdd AS IRdd
+    PRIVATE _output AS SqlSelectOutputPlan
+    PRIVATE _keyPosition AS INT
+    PRIVATE _key AS USUAL
+    PRIVATE _hasKey AS LOGIC
+    PRIVATE _temporaryOrder AS LONG
+    PRIVATE _step AS INT
+    PRIVATE _visited AS INT
+
+    INTERNAL CONSTRUCTOR(rdd AS IRdd, output AS SqlSelectOutputPlan, keyPosition AS INT, temporaryOrder AS LONG, reverse AS LOGIC)
+        SELF:_rdd := rdd
+        SELF:_output := output
+        SELF:_keyPosition := keyPosition
+        SELF:_temporaryOrder := temporaryOrder
+        SELF:_step := IIF(reverse, -1, 1)
+
+    // WHERE can reject a row before its key is needed. Reuse the boundary check's read for ties.
+    INTERNAL METHOD Key() AS USUAL
+        IF !SELF:_hasKey
+            SELF:_key := SqlValue.FromField(SELF:_rdd:GetValue(SELF:_keyPosition))
+            SELF:_hasKey := TRUE
+        ENDIF
+        RETURN SELF:_key
+
+    // The final sort must break ties in the original scan order, even when walking backwards.
+    INTERNAL PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
+
+    INTERNAL METHOD NeedsTieSort() AS LOGIC
+        VAR rows := SELF:_output:OrderedRows
+        FOR VAR i := 1 TO rows:Count - 1
+            IF rows[i - 1]:Sequence > rows[i]:Sequence .AND. SqlSelectResultRowComparer.AreSortKeysEqual(rows[i - 1], rows[i])
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_visited == 0
+            IF SELF:_temporaryOrder != 0
+                SELF:SetOrder(SELF:_temporaryOrder)
+            ENDIF
+            IF SELF:_step > 0
+                SqlWorkarea.GoTopChecked(SELF:_rdd)
+            ELSE
+                SqlWorkarea.GoBottomChecked(SELF:_rdd)
+            ENDIF
+        ELSE
+            SqlWorkarea.SkipChecked(SELF:_rdd, SELF:_step)
+        ENDIF
+        IF SELF:_rdd:EoF .OR. SELF:_rdd:BoF
+            RETURN FALSE
+        ENDIF
+        SELF:_visited++
+        SELF:_hasKey := FALSE
+        // Check the boundary before WHERE so even a nonmatching row can end the scan.
+        VAR rows := SELF:_output:OrderedRows
+        RETURN rows:Count < SELF:_output:MaxRecords .OR. ;
+            SqlSelectResultRowComparer.CompareKeyValues(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key()) == 0
+
+    PRIVATE METHOD SetOrder(number AS LONG) AS VOID
+        RuntimeState.LastRddError := NULL
+        IF !SELF:_rdd:OrderListFocus(DbOrderInfo{}{Order := number})
+            SqlWorkarea.ThrowRddError("Set index order", SELF:_rdd:Alias)
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Restore() AS VOID
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexOrderedTopRows, SELF:_visited)
+        IF SELF:_temporaryOrder != 0
+            SELF:SetOrder(0)
+        ENDIF
+        RETURN
 END CLASS
 
 INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource

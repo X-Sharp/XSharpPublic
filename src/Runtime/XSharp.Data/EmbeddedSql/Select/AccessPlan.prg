@@ -12,6 +12,7 @@ USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -163,9 +164,47 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Ordinary bitmaps only prune candidates. An exact bitmap or the OR
         // row source has already evaluated the complete predicate.
         VAR requiresWhere := hasWhereClause .AND. !predicateBitmapIsExact .AND. indexedOrSeed == NULL
-        VAR accessPlan := SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason}
-        SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
-        RETURN accessPlan
+        RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason}
+
+    PRIVATE STATIC METHOD TryIndexOrderedTop(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexTopRows
+        VAR output := state:OutputPlan
+        VAR query := state:SelectContext
+        IF !RuntimeState.Optimize .OR. output:IsDistinct .OR. state:AggregateMode .OR. ;
+           aliases:Parent != NULL .OR. state:TableNames:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
+           query:OrderByClause:Count != 1 .OR. state:HasRowHaving .OR. ;
+           state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.Unfiltered
+            RETURN NULL
+        ENDIF
+
+        VAR tableName := state:TableNames[0]
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF !(rdd IS Workarea VAR area) .OR. area:HasRelations .OR. output:MaxRecords >= rdd:RecCount
+            RETURN NULL
+        ENDIF
+        VAR item := query:OrderByClause[0]
+        VAR ordinal := output:OrderProjectionIndices[1]
+        VAR expression := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
+        VAR field := EarlyExitField(expression, aliases)
+        IF field == NULL .OR. !(field:FieldType == DbFieldType.Date .OR. ;
+            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+            RETURN NULL
+        ENDIF
+        VAR order := SqlIndexHelper.FindSimpleFieldOrder(tableName, field:Name, TRUE)
+        IF order <= 0
+            RETURN NULL
+        ENDIF
+        VAR current := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        IF (current != 0 .AND. current != order) .OR. !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
+            RETURN NULL
+        ENDIF
+        FOREACH VAR projection IN output:Projections
+            IF EarlyExitField(projection:Expression, aliases) == NULL
+                RETURN NULL
+            ENDIF
+        NEXT
+        VAR descending := (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := order})
+        RETURN SqlSelectIndexTopRows{rdd, output, field:Ordinal, IIF(current == 0, order, 0), descending != item:Descending}
 
     PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, facts AS SqlExpressionFacts, ;

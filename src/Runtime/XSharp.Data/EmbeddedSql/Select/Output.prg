@@ -148,10 +148,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
-        IF SqlOptimizationsEnabled() .AND. plan:HasOrderBy .AND. plan:MaxRecords > 0 .AND. ;
-                !plan:TopPercent .AND. !plan:HasDynamicProjections .AND. !(aggregateMode .AND. plan:IsDistinct)
-            plan:TopRows := SqlTopRows{plan, selectCtx:OrderByClause}
-        ENDIF
         IF plan:HasOrderBy .AND. !aggregateMode
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
@@ -179,7 +175,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
-            IF outputPlan:HasOrderBy
+            IF outputPlan:HasOrderBy .AND. ;
+               (!(state:AccessPlan:RowSource IS SqlSelectIndexTopRows VAR indexedTop) .OR. indexedTop:NeedsTieSort())
                 outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
             LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG

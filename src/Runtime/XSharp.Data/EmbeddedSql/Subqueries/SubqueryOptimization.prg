@@ -122,36 +122,47 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR join := query:Joins[0]
         RETURN (join:Kind == FoxSelectJoinKind.Inner .OR. join:Kind == FoxSelectJoinKind.Cross) .AND. ;
-            IsSafeExistsPredicate(join:OnClause, aliases) .AND. IsSafeExistsPredicate(query:WhereClause, aliases) .AND. ;
+            IsSafeEarlyExitPredicate(join:OnClause, aliases) .AND. IsSafeEarlyExitPredicate(query:WhereClause, aliases) .AND. ;
             SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[0])) .AND. ;
             SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[1]))
 
-    // Even a pure function or arithmetic expression can raise an error on a later pair.
-    PRIVATE STATIC METHOD IsSafeExistsPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
+    // Even a pure function or arithmetic expression can raise an error on a later row.
+    PRIVATE STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
         expression := UnwrapParens(expression)
         IF expression == NULL
             RETURN TRUE
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
-            RETURN IsSafeExistsPredicate(logicExpr:Left, aliases) .AND. IsSafeExistsPredicate(logicExpr:Right, aliases)
+            RETURN IsSafeEarlyExitPredicate(logicExpr:Left, aliases) .AND. IsSafeEarlyExitPredicate(logicExpr:Right, aliases)
         ELSEIF expression IS SqlIsNullExpressionContext VAR nullTest
-            RETURN ExistsOperandType(nullTest:Expr, aliases) != NULL
+            RETURN EarlyExitOperandType(nullTest:Expr, aliases) != NULL
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
-            VAR leftType := ExistsOperandType(comparison:Left, aliases)
-            VAR rightType := ExistsOperandType(comparison:Right, aliases)
+            VAR leftType := EarlyExitOperandType(comparison:Left, aliases)
+            VAR rightType := EarlyExitOperandType(comparison:Right, aliases)
             RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
                 (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType))
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD ExistsOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS STRING
+    PRIVATE STATIC METHOD EarlyExitOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS STRING
         expression := UnwrapParens(expression)
-        IF expression IS SqlNameExpressionContext VAR field .AND. ;
-           aliases:TryResolveField(field, OUT VAR tableName, OUT VAR _, FALSE)
-            RETURN HashJoinFieldType(tableName, field:Name)
-        ELSEIF expression IS SqlLiteralExpressionContext
+        IF expression IS SqlLiteralExpressionContext
             RETURN InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
         ENDIF
-        RETURN NULL
+        RETURN EarlyExitField(expression, aliases)?:FieldTypeStr
+
+    PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS RddFieldInfo
+        IF !(UnwrapParens(expression) IS SqlNameExpressionContext VAR name) .OR. ;
+           !aliases:TryResolveField(name, OUT VAR tableName, OUT VAR _, FALSE)
+            RETURN NULL
+        ENDIF
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        VAR pos := IIF(rdd != NULL, rdd:FieldIndex(name:Name), 0)
+        VAR field := IIF(pos > 0, rdd:GetField(pos), NULL)
+        // A later memo read can fail even in a simple field projection or IS NULL test.
+        IF field == NULL .OR. field:IsMemo .OR. field:FieldType == DbFieldType.Blob .OR. field:FieldType == DbFieldType.Unknown
+            RETURN NULL
+        ENDIF
+        RETURN field
 
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID

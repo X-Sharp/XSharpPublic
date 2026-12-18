@@ -46,6 +46,87 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        PRIVATE STATIC METHOD VerifyIndexedTop(sql AS STRING, visited AS INT, expected AS ARRAY) AS VOID
+            VAR before := Position()
+            VAR plans := SqlOptimizationCount("IndexOrderedTopPlans")
+            VAR rows := SqlOptimizationCount("IndexOrderedTopRows")
+            __SqlSelect(sql + " INTO CURSOR best")
+            XunitAssert.Equal((INT)expected:Count, (INT)_TALLY)
+            VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
+            DbSelectArea("top_rows")
+            XunitAssert.Equal(before, Position())
+            VAR enabled := XSharp.VFP.EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+            XunitAssert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("IndexOrderedTopPlans") - plans)
+            XunitAssert.Equal(IIF(enabled, visited, 0), SqlOptimizationCount("IndexOrderedTopRows") - rows)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexOrderedTop(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, grp I NULL)
+                INSERT INTO top_rows VALUES (5, 3)
+                INSERT INTO top_rows VALUES (4, .NULL.)
+                INSERT INTO top_rows VALUES (2, 3)
+                INSERT INTO top_rows VALUES (8, 1)
+                INSERT INTO top_rows VALUES (3, 2)
+                INSERT INTO top_rows VALUES (6, 1)
+                INSERT INTO top_rows VALUES (1, 4)
+                INDEX ON grp TAG bygrp
+                FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bygrp",, isDesc)
+                    OrdSetFocus(0)
+                    DbGoTo(5)
+                    VerifyIndexedTop("SELECT TOP 2 id, grp AS score FROM top_rows ORDER BY score", ;
+                        4, {{4,.NULL.}, {8,1}, {6,1}})
+                    DbGoTop()
+                    DbSkip(-1)
+                    VerifyIndexedTop("SELECT TOP 2 * FROM top_rows ORDER BY 2 DESC", 4, {{1,4}, {5,3}, {2,3}})
+
+                    // The original active order determines the order within each tie.
+                    OrdSetFocus("bygrp")
+                    DbGoBottom()
+                    DbSkip()
+                    VerifyIndexedTop("SELECT TOP 2 t.id FROM top_rows t ORDER BY t.grp", ;
+                        4, IIF(isDesc, {{4}, {6}, {8}}, {{4}, {8}, {6}}))
+                    VerifyIndexedTop("SELECT TOP 2 id FROM top_rows ORDER BY grp DESC", ;
+                        4, IIF(isDesc, {{1}, {2}, {5}}, {{1}, {5}, {2}}))
+                    XunitAssert.Equal(isDesc, OrdDescend())
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IndexOrderedTopVisibility(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, amt N(8,2) NULL, dayval D NULL, grp I)
+                INSERT INTO top_rows VALUES (7, 1.50, {^2024-01-02}, 1)
+                INSERT INTO top_rows VALUES (5, .NULL., .NULL., 1)
+                INSERT INTO top_rows VALUES (4, -1.25, STOD(""), 1)
+                INSERT INTO top_rows VALUES (2, 0, {^2024-01-01}, 1)
+                INSERT INTO top_rows VALUES (8, -1.25, STOD(""), 1)
+                INSERT INTO top_rows VALUES (1, 3, {^2024-01-04}, 1)
+                INDEX ON amt TAG byamt
+                INDEX ON dayval TAG byday DESCENDING
+                INDEX ON grp TAG bygrp
+                OrdSetFocus(0)
+                SetDeleted(FALSE)
+                DbGoTo(2)
+                DbDelete()
+                VerifyIndexedTop("SELECT TOP 2 id FROM top_rows ORDER BY dayval", 4, {{5}, {4}, {8}})
+                VerifyIndexedTop("SELECT TOP 2 id FROM top_rows WHERE id < 5 ORDER BY amt", 5, {{4}, {2}})
+                // The first row past the cutoff fails WHERE. It must still end traversal.
+                VerifyIndexedTop("SELECT TOP 2 id FROM top_rows WHERE id >= 4 AND id <= 7 ORDER BY amt", 4, {{5}, {4}})
+                SetDeleted(TRUE)
+                DbGoTo(1)
+                VerifyIndexedTop("SELECT TOP 1 id FROM top_rows ORDER BY dayval", 3, {{4}, {8}})
+                VerifyIndexedTop("SELECT TOP 3 id,amt FROM top_rows ORDER BY amt DESC", 4, {{1,3}, {7,1.50}, {2,0}})
+                VerifyIndexedTop("SELECT TOP 1 id FROM top_rows ORDER BY grp DESC", 5, {{7}, {4}, {2}, {8}, {1}})
+                VerifyIndexedTop("SELECT TOP 2 id FROM top_rows WHERE id > 10 ORDER BY amt DESC", 5, {})
+                DELETE FROM top_rows
+                VerifyIndexedTop("SELECT TOP 1 id FROM top_rows ORDER BY amt DESC", 0, {})
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TopRowReuse(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

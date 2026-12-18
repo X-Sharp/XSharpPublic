@@ -1696,7 +1696,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 // Write Current Data Buffer
                 VAR offSet  := SELF:_getRecordPos(SELF:_RecNo)
 #ifdef INPUTBUFFER
-                isOK := _inBuffer:Write(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
+                isOK := _inBuffer:Write(offSet, SELF:_RecordBuffer, SELF:_RecordLength, OUT VAR failure)
+                IF !isOK
+                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", FALSE)
+                ENDIF
 #else
                 isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
@@ -1882,7 +1885,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:HeaderLock( DbLockMode.UnLock )
         ENDIF
         //
-        IF SELF:HasMemo .AND. (isOK .OR. SELF:_storageContext == NULL)
+        IF isOK .AND. SELF:HasMemo
             isOK := _Memo:Flush()
         ENDIF
         RETURN isOK

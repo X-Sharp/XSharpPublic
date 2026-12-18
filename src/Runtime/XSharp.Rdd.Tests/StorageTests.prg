@@ -1,10 +1,10 @@
 ﻿USING System
 USING System.IO
-USING System.Reflection
 USING Xunit
 USING XSharp.RDD
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
+USING XSharp.TestSupport
 
 FUNCTION WithRddDirectory(work AS Action<STRING>) AS VOID
     VAR dir := Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid():ToString("N")))
@@ -40,6 +40,90 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 RETURN DBFVFP{}
             END SWITCH
             THROW ArgumentException{driver}
+
+        PRIVATE STATIC METHOD AssertFailedFlush(table AS DBF, commitAll := FALSE AS LOGIC) AS VOID
+            USING VAR fault := DbfWriteFault{table}
+            Assert.False(IIF(commitAll, CoreDb.CommitAll(), table:Flush()))
+            VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+            Assert.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
+            Assert.Equal((DWORD)Subcodes.ERDD_WRITE, failure:SubCode)
+            Assert.Equal(table:Driver, failure:SubSystem)
+            Assert.Equal(table:FileName, failure:FileName)
+            Assert.Same(fault:Failure, failure:InnerException)
+            Assert.True(table:IsHot)
+            RuntimeState.LastRddError := NULL
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD InputBufferWrite(writable AS LOGIC) AS VOID
+            USING VAR stream := MemoryStream{<BYTE>{1, 2, 3}, writable}
+            VAR buffer := InputBuffer{stream, 0, 1, FALSE}
+            VAR bytes := BYTE[]{3}
+            Assert.True(buffer:Read(0, bytes, 3))
+            Assert.Equal(writable, buffer:Write(1, <BYTE>{4}, 1))
+            Assert.True(buffer:Read(0, bytes, 3))
+            Assert.Equal(IIF(writable, 4, 2), (INT)bytes[2])
+            Assert.Equal(stream:ToArray(), bytes)
+            RETURN
+
+        [Theory, InlineData("DBF"), InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFFPT"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD FailedRecordFlush(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR name := Path.Combine(dir, "records.dbf")
+                VAR table := NewTable(driver)
+                VAR city := RddFieldInfo{"City", "C", 12, 0}
+                VAR fields := IIF(driver == "DBF", <RddFieldInfo>{city}, ;
+                    <RddFieldInfo>{city, RddFieldInfo{"Notes", "M", IIF(driver == "DBFVFP", 4, 10), 0}})
+                TRY
+                    table:SetFieldExtent(fields:Length)
+                    table:CreateFields(fields)
+                    Assert.True(table:Create(DbOpenInfo{name, "records", 1, FALSE, FALSE}))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:Flush())
+                    Assert.True(table:PutValue(1, "Paris"))
+                    AssertFailedFlush(table)
+                    Assert.True(table:Flush())
+                    Assert.False(table:IsHot)
+                    Assert.True(table:Refresh())
+                    Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
+        PRIVATE CLASS FailingMemo INHERIT BaseMemo
+            INTERNAL Calls AS INT
+
+            CONSTRUCTOR(area AS Workarea)
+                SUPER(area)
+
+            OVERRIDE METHOD Flush() AS LOGIC
+                SELF:Calls++
+                RETURN FALSE
+        END CLASS
+
+        [Fact];
+        PUBLIC METHOD CommitAllFlushOrder() AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR area := (Workarea)table
+                VAR memo := area:Memo
+                VAR failing := FailingMemo{area}
+                TRY
+                    area:Memo := failing
+                    AssertFailedFlush(table, TRUE)
+                    Assert.Equal(0, failing:Calls)
+                    Assert.False(CoreDb.CommitAll())
+                    Assert.Equal(1, failing:Calls)
+                    Assert.False(table:IsHot)
+                FINALLY
+                    area:Memo := memo
+                END TRY
+                Assert.True(CoreDb.CommitAll())
+                Assert.False(File.Exists(name))
+            }, "temporary", TRUE)
+            RETURN
 
         [Theory, InlineData("DBF"), InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
         PUBLIC METHOD DbfStreamLifetime(driver AS STRING) AS VOID
@@ -799,7 +883,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     table:SetReadOnly(FALSE)
                     RuntimeState.LastRddError := NULL
                 END TRY
-                Assert.True(table:IsHot)
+                AssertFailedFlush(table)
                 Assert.Equal("pending", (STRING)reader:GetValue(1))
                 Assert.True(table:Refresh())
                 Assert.Equal("safe", (STRING)reader:GetValue(1))
@@ -1424,17 +1508,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 VAR reader := IIF(attached, OpenCdxReader(table), NULL)
                 Assert.True(table:PutValue(1, 9))
                 // Fail only the DBF record write, after the CDX pages have been updated.
-                VAR flags := BindingFlags.Instance | BindingFlags.NonPublic
-                VAR buffer := TYPEOF(DBF):GetField("_inBuffer", flags):GetValue(table)
-                VAR field := buffer:GetType():GetField("_stream", flags)
-                VAR saved := field:GetValue(buffer)
-                USING VAR blocked := MemoryStream{Array.Empty<BYTE>(), FALSE}
-                TRY
-                    field:SetValue(buffer, blocked)
-                    Assert.False(IIF(attached, table:Flush(), table:GoCold()))
-                FINALLY
-                    field:SetValue(buffer, saved)
-                END TRY
+                AssertFailedFlush(table)
                 Assert.True(table:Refresh())
                 AssertCdxReaderRejected(table)
                 IF attached

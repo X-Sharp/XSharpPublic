@@ -14,6 +14,7 @@
     <cs>false</cs>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\TestSupport\DbfWriteFault.prg" Link="DbfWriteFault.prg" />
     <Compile Include="..\XSharp.Core.Tests\Support.prg">
       <Link>Support.prg</Link>
     </Compile>

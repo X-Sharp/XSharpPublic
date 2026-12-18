@@ -130,17 +130,6 @@ BEGIN NAMESPACE XSharp.RDD
             END TRY
             RETURN result
         END METHOD
-        PRIVATE METHOD WriteAt(position AS INT64, buffer AS BYTE[], offset AS LONG, length AS LONG) AS LOGIC
-            LOCAL result AS LOGIC
-            TRY
-                _stream:Position := position
-                _stream:Write(buffer, offset, length)
-                result := TRUE
-            CATCH
-                result := FALSE
-            END TRY
-            RETURN result
-            END METHOD
 
         METHOD Read(offset AS INT64, buffer AS BYTE[], size AS LONG) AS LOGIC
             LOCAL tick := 0 AS INT
@@ -212,8 +201,19 @@ BEGIN NAMESPACE XSharp.RDD
             END METHOD
 
         METHOD Write(offset AS INT64, buffer AS BYTE[], size AS LONG) AS LOGIC
-            VAR res := SELF:WriteAt(offset, buffer, 0, size)
-            IF res .AND. _inBuffer != NULL
+            RETURN SELF:Write(offset, buffer, size, OUT NULL)
+        END METHOD
+
+        INTERNAL METHOD Write(offset AS INT64, buffer AS BYTE[], size AS LONG, failure OUT Exception) AS LOGIC
+            failure := NULL
+            TRY
+                _stream:Position := offset
+                _stream:Write(buffer, 0, size)
+            CATCH ex AS Exception
+                failure := ex
+                RETURN FALSE
+            END TRY
+            IF _inBuffer != NULL
                 BEGIN LOCK _weakBuffer
                     IF offset < _inBufferOfs+_inBufferLen .AND. offset+size > _inBufferOfs
                         VAR buffer_ofs := Math.Max( (int64) 0, _inBufferOfs - offset )
@@ -223,7 +223,7 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 END LOCK
             ENDIF
-            RETURN res
+            RETURN TRUE
         END METHOD
 
 

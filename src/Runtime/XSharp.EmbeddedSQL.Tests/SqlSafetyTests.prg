@@ -459,6 +459,57 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    PUBLIC METHOD FailedCursorFlush(replaceSource AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR flush_src (id I, notes M)
+            INSERT INTO flush_src VALUES (1, "saved")
+            VAR areas := RuntimeState.Workareas
+            VAR original := areas:CurrentWorkarea
+            LOCAL staged := NULL AS DBF
+            LOCAL fault := NULL AS DbfWriteFault
+            LOCAL onCreate := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                    staged := (DBF)sender
+                    Check.IsAssignableFrom<FileStream>(sender:Info(DBI_FILESTREAM, NULL))
+                    Check.IsAssignableFrom<FileStream>(sender:Info(DBI_MEMOSTREAM, NULL))
+                    // GoTop on a plain result tries to save in both DBFCDX.GoTo and DBF.GoTo
+                    // before the read-only flush. Let the subsequent cleanup write succeed.
+                    fault := DbfWriteFault{staged, IIF(replaceSource, 1, 3)}
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += onCreate
+            TRY
+                VAR failure := Check.Throws<RddError>({ =>
+                    IF replaceSource
+                        SELECT * FROM flush_src INTO CURSOR flush_src
+                    ELSE
+                        SELECT * FROM flush_src INTO CURSOR flush_result
+                    ENDIF
+                })
+                Check.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
+                Check.Same(fault:Failure, failure:InnerException)
+                Check.Equal(staged:FileName, failure:FileName)
+                Check.True(staged:Closed)
+                Check.False(File.Exists(staged:FileName))
+                Check.False(File.Exists(Path.ChangeExtension(staged:FileName, ".fpt")))
+                IF replaceSource
+                    // VFP closes the original once replacement has started.
+                    Check.True(((Workarea)original):Closed)
+                    Check.Empty(areas:OpenAliases)
+                ELSE
+                    Check.Equal(1, areas:OpenAliases:Count)
+                    Check.Same(original, areas:CurrentWorkarea)
+                    Check.True(original:GoTop())
+                    Check.Equal("saved", (STRING)FieldGet(2))
+                ENDIF
+            FINALLY
+                CoreDb.Notify -= onCreate
+                fault?:Dispose()
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
     PUBLIC METHOD ReadOnlyCursorStreams(withMemo AS LOGIC, replaceSource AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

@@ -30,6 +30,7 @@
   </PropertyGroup>
   <Import Project="..\TestSupport\FoxTests.props" />
   <ItemGroup>
+    <Compile Include="..\TestSupport\DbfWriteFault.prg" Link="DbfWriteFault.prg" />
     <None Update="Vfp9.tsv;Vfp9Dml.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">

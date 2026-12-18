@@ -253,6 +253,43 @@ namespace XSharp.Syntax.Tests
         }
 
         [Theory]
+        [InlineData("CUSTOMER->NAME->CITY")]
+        [InlineData("CUSTOMER->(nArea)->NAME")]
+        [InlineData("CUSTOMER->(NAME)->(RecNo()) + 1")]
+        [InlineData("(nArea)->(x)->(RecNo())")]
+        [InlineData("(nArea)->A->B->C")]
+        [InlineData("(nArea + 1)->A->B")]
+        [InlineData("A->(B(1, (2)))->C")]
+        [InlineData("FIELD->A->B->C")]
+        [InlineData("FIELD->A->(RecNo())")]
+        [InlineData("FIELD->&fld")]
+        [InlineData("FIELD->A->&fld")]
+        [InlineData("CUSTOMER->&fld")]
+        [InlineData("CUSTOMER->&(fld)")]
+        [InlineData("CUSTOMER->&fld[1]")]
+        [InlineData("CUSTOMER->&fld:ToString()")]
+        [InlineData("(nArea)->&fld")]
+        [InlineData("(o:Area)->&fld + 1")]
+        public void Alias_BridgedTreeEqualsAntlr(string expression)
+        {
+            var fe = Run("FUNCTION F(nArea, fld, x, o) AS USUAL\r\nRETURN " + expression + "\r\n");
+            Assert.False(fe.AntlrError);
+            Assert.False(fe.NewError);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, reason);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
+        [Fact]
+        public void Alias_BehindACall_SyntaxError()
+        {
+            // the left side of '->' is an identifier or an expression in parentheses
+            var fe = Run("FUNCTION F() AS USUAL\r\nRETURN A->B(1)->C\r\n");
+            Assert.True(fe.AntlrError);
+            Assert.Equal(new[] { "ERR_UnexpectedToken 2:14 '->' ->C" }, SyntaxErrors(fe).Select(Describe));
+        }
+
+        [Theory]
         [InlineData("xs", "Xs")]
         [InlineData("XS-Verify", "XsVerify")]
         [InlineData("antlr", "Antlr")]

@@ -1669,6 +1669,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     case "MEMV":
                     case "MEMVA":
                     case "MEMVAR":
+                    case "_MEMVAR":
                         _fieldType = MemvarType.Memvar;
                         Alias = XSharpSpecialNames.MemVarPrefix;
                         break;

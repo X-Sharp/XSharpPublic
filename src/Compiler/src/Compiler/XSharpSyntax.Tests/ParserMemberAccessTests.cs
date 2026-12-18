@@ -378,6 +378,23 @@ namespace XSharp.Syntax.Tests
             Assert.Equal("Binary(->)[Paren[Name], Binary(+)[Unary(++)[Name], Literal]]", Shape("(c)-> ++n + 1"));
             // a right side in parentheses is the parenthesized expression alone (the first alternative of #aliasedExpr)
             Assert.Equal("Binary(+)[Binary(->)[Name, Paren[Name]], Literal]", Shape("RETURN a->(b) + 1"));
+            // a further '->' belongs to the right side
+            Assert.Equal("Binary(->)[Name, Binary(->)[Name, Name]]", Shape("RETURN a->b->c"));
+            Assert.Equal("Binary(->)[Name, Binary(+)[Binary(->)[Paren[Name], Name], Literal]]", Shape("RETURN a->(b)->c + 1"));
+        }
+
+        /// <summary>
+        /// The extent of '&amp;' behind '-&gt;': its operand with the calls, indices and members behind it, as the macro compiler reads it.
+        /// Operators, the assignment and ++ included, apply to the field. (ANTLR takes the whole rest of the expression.)
+        /// </summary>
+        [Fact]
+        public void Alias_LateFieldExtent()
+        {
+            Assert.Equal("Assignment[Binary(->)[Name, Unary(&)[Name]], Literal]", Shape("CUSTOMER->&fld := 1"));
+            Assert.Equal("Postfix(++)[Binary(->)[Paren[Name], Unary(&)[Name]]]", Shape("(nArea)->&fld ++"));
+            Assert.Equal("Binary(==)[Binary(->)[Name, Unary(&)[Name]], Literal]", Shape("RETURN CUSTOMER->&fld == 1"));
+            Assert.Equal("Assignment[Binary(->)[Name, Binary(->)[Name, Unary(&)[Name]]], Literal]", Shape("_FIELD->CUSTOMER->&fld := 1"));
+            Assert.Equal("Assignment[Binary(->)[Name, Unary(&)[Invocation[MemberAccess(:)[Name, Name], Args(0)]]], Literal]", Shape("CUSTOMER->&fld:Trim() := 1"));
         }
 
         /// <summary>

@@ -15,8 +15,10 @@ namespace XSharp.Syntax.Bridge
 {
     /// <summary>
     /// The side object of a bridged context: one per context that has an <see cref="XsOrigin"/>, also when two contexts are built
-    /// from one node (keyed like <see cref="XsLowerTable"/>: node, stream ordinal and role). It is to take the context's place
-    /// as the source of the C# nodes the tree transformation generates; for now every answer comes from <see cref="Context"/>.
+    /// from one node (keyed like <see cref="XsLowerTable"/>: node, stream ordinal and role). It takes the context's place as the
+    /// source of the C# nodes the tree transformation generates. Every fact is answered from the new tree (its <c>Tree*</c>
+    /// method); <see cref="Context"/> answers only the cases a <c>Tree*</c> method leaves <see cref="Unanswered"/>, each of which
+    /// is documented at that method.
     /// </summary>
     internal sealed partial class XsNode : IXNodeFacts
     {
@@ -40,7 +42,10 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- tree answers
 
-        /// <summary>The answer of a <c>Tree*</c> method for a fact that is not read from the new tree yet: the context answers it.</summary>
+        /// <summary>
+        /// The answer of a <c>Tree*</c> method for a case the new tree does not answer (documented at the method, mostly where the
+        /// context's answer throws or is set by the transformation): the context answers it.
+        /// </summary>
         private static readonly object Unanswered = new object();
 
         /// <summary>
@@ -51,7 +56,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The parameterless facts (<see cref="IXNodeFacts"/> and <see cref="IXParseTree"/>, without the <c>CsNode</c> state): name, the
-        /// answer of a context and the answer of the new tree (<see cref="Unanswered"/> when not ported). Read by <see cref="XsFactsCheck"/>.
+        /// answer of a context and the answer of the new tree (<see cref="Unanswered"/> in a case it does not answer). Read by
+        /// <see cref="XsFactsCheck"/>, which compares the two answers directly (not the members below, which use the tree answer).
         /// </summary>
         internal static readonly (string Name, Func<IXNodeFacts, object> Context, Func<XsNode, object> Tree)[] FactTable =
         {
@@ -128,14 +134,17 @@ namespace XSharp.Syntax.Bridge
             (nameof(IXNodeFacts.IsMethodDeclaration), f => f.IsMethodDeclaration, n => n.TreeIsMethodDeclaration())
         };
 
-        /// <summary>The tree answer of a fact of <see cref="FactTable"/> (the test hook first); false when the fact is not ported.</summary>
+        /// <summary>The tree answer of a fact of <see cref="FactTable"/> (the test hook first); false when the tree leaves the case unanswered.</summary>
         internal bool TryTreeAnswer(string fact, Func<XsNode, object> tree, out object answer)
         {
             answer = TestOverride?.Invoke(fact, this) ?? tree(this);
             return !ReferenceEquals(answer, Unanswered);
         }
 
-        /// <summary>The tree answer of a fact (<paramref name="tree"/>, its <c>Tree*</c> method; the test hook first); false when not ported.</summary>
+        /// <summary>
+        /// The tree answer of a fact (<paramref name="tree"/>, its <c>Tree*</c> method; the test hook first); false when the tree leaves
+        /// the case unanswered. The facts below use the tree answer and ask the context only then.
+        /// </summary>
         private bool Tree<T>(string fact, object tree, out T answer)
         {
             tree = TestOverride?.Invoke(fact, this) ?? tree;

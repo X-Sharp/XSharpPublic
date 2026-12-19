@@ -145,8 +145,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The parameters of the parameter list of the declaration; 0 when the node declares no member. A member without a parameter
-        /// list (a property, an event, a DEFINE, ..., or a function or method written without parentheses) stays with the context,
-        /// whose answer throws.
+        /// list (a property, also an indexed one, whose context has no parameter list; an event, a DEFINE, ..., or a function or method
+        /// written without parentheses) stays with the context, whose answer throws.
         /// </summary>
         private object TreeDeclaredParameterCount()
         {

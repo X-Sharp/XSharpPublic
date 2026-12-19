@@ -357,6 +357,42 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        [Fact]
+        public void Facts_UseTheTreeAnswer_CheckStillComparesWithTheContext()
+        {
+            var define = Contexts(Bridge(DefineSource)).OfType<XP.VodefineContext>().Single();
+            var facts = (IXNodeFacts)define.XsNode!;
+            Assert.True(facts.IsDefine);
+            Assert.Null(XsFactsCheck.Compare(define.XsNode!));
+            try
+            {
+                // a planted tree answer: the side object answers with it, not with its context, and the check still reports it
+                XsNode.TestOverride = WrongIsDefine;
+                Assert.False(facts.IsDefine);
+                Assert.True(((IXNodeFacts)define).IsDefine);
+                Assert.Equal("IsDefine at line 1: context true vs tree false", XsFactsCheck.Compare(define.XsNode!));
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+            }
+        }
+
+        [Fact]
+        public void Facts_Unanswered_TheContextAnswers()
+        {
+            // a call with a REF argument: the transformation sets the flag on the context, the tree leaves the fact to it
+            var call = Contexts(Bridge("FUNCTION F(x)\r\nFoo(REF x)\r\nRETURN NIL\r\n")).OfType<XP.MethodCallContext>().Single();
+            var xsnode = call.XsNode!;
+            var tree = XsNode.FactTable.Single(f => f.Name == nameof(IXNodeFacts.CallHasRefArguments)).Tree;
+            Assert.False(xsnode.TryTreeAnswer(nameof(IXNodeFacts.CallHasRefArguments), tree, out _));
+            var facts = (IXNodeFacts)xsnode;
+            call.HasRefArguments = true;
+            Assert.True(facts.CallHasRefArguments);
+            call.HasRefArguments = false;
+            Assert.False(facts.CallHasRefArguments);
+        }
+
         // ---------------------------------------------------------------- the facts from the new tree: position
 
         /// <summary>

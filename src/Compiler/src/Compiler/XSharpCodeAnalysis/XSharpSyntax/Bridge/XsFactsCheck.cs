@@ -15,8 +15,8 @@ namespace XSharp.Syntax.Bridge
 {
     /// <summary>
     /// The facts check of the <c>xs-facts</c> parser mode: for every side object (<see cref="XsNode"/>) of a file, each parameterless fact
-    /// that the new tree answers is compared with the answer of the side object's context. While no fact is read from the new tree
-    /// there is nothing to compare.
+    /// that the new tree answers is compared with the answer of the side object's context. The compiler uses the tree answer; the check
+    /// asks the context itself (<see cref="XsNode.Context"/>), so it compares the two answers and not the used answer with itself.
     /// </summary>
     internal static class XsFactsCheck
     {

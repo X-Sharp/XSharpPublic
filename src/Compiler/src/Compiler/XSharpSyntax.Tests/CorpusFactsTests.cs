@@ -15,6 +15,7 @@ using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XSharp.Syntax.Bridge;
 using XSharp.Syntax.Shared;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace XSharp.Syntax.Tests
 {
@@ -29,8 +30,124 @@ namespace XSharp.Syntax.Tests
     {
         private const int Listed = 20;
 
+        private readonly ITestOutputHelper _output;
+
+        public CorpusFactsTests(ITestOutputHelper output) => _output = output;
+
         [Fact]
         public void CorpusFacts_NoDifference()
+        {
+            var differences = new ConcurrentBag<(string File, string[] Lines)>();
+            int bridged = 0;
+            int count = ForEachCorpusFile((path, options) =>
+            {
+                var lines = Check(path, options, ref bridged);
+                if (lines.Length > 0)
+                {
+                    differences.Add((CorpusFiles.ToRelative(path), lines));
+                }
+            });
+            // the check ran: most files are bridged (the others fall back to ANTLR and have no side objects)
+            Assert.True(bridged > count / 2, bridged + " of " + count + " files bridged");
+            var all = differences.OrderBy(d => d.File, StringComparer.Ordinal)
+                .SelectMany(d => d.Lines.Select(l => d.File + ": " + l)).ToList();
+            Assert.True(all.Count == 0, all.Count + " fact differences, the first " + Listed + ":\n" + string.Join("\n", all.Take(Listed)));
+        }
+
+        /// <summary>
+        /// Every fact of every side object of the corpus is answered from the new tree, but in the documented cases of
+        /// <see cref="UnansweredFacts.Rules"/>, where the context answers it. Writes the count of each documented case.
+        /// </summary>
+        [Fact]
+        public void AllFacts_Answered()
+        {
+            // every parameterless member of the facts (but the CsNode state) is in the fact table; the methods are known
+            var interfaces = new[] { typeof(IXNodeFacts), typeof(IXParseTree) };
+            var properties = interfaces.SelectMany(t => t.GetProperties()).Select(p => p.Name)
+                .Where(n => n != nameof(IXParseTree.CsNode)).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            Assert.Equal(properties, XsNode.FactTable.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal).ToList());
+            var methods = interfaces.SelectMany(t => t.GetMethods()).Where(m => !m.IsSpecialName).Select(m => m.Name)
+                .OrderBy(n => n, StringComparer.Ordinal).ToList();
+            // GetLeadingTrivia and GetFunctionDoc read the C# nodes; MarkEnclosingMemberHasUndeclared is checked as a pseudo fact below;
+            // GetLocation is the span of the context's tokens
+            Assert.Equal(new[]
+            {
+                nameof(IXNodeFacts.GetFunctionDoc), nameof(IXNodeFacts.GetLeadingTrivia), nameof(IXParseTree.GetLocation),
+                nameof(IXNodeFacts.MarkEnclosingMemberHasUndeclared),
+            }, methods);
+
+            var rules = UnansweredFacts.Rules;
+            var counts = new int[rules.Length];
+            var undocumented = new ConcurrentBag<(string Key, string Where)>();
+            int bridged = 0, sideObjects = 0;
+            int files = ForEachCorpusFile((path, options) =>
+            {
+                var tree = SyntaxFactory.ParseSyntaxTree(File.ReadAllText(path), options.WithOutput(new StringWriter()), path);
+                var root = (LanguageService.CodeAnalysis.XSharp.Syntax.CompilationUnitSyntax)tree.GetRoot();
+                bool any = false;
+                foreach (var xsnode in XsFactsCheck.SideObjects(root.XSource))
+                {
+                    any = true;
+                    Interlocked.Increment(ref sideObjects);
+                    foreach (var (name, _, answer) in XsNode.FactTable)
+                    {
+                        string? error = null;
+                        try
+                        {
+                            if (xsnode.TryTreeAnswer(name, answer, out _))
+                            {
+                                continue;
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            error = "throws " + e.GetType().Name;
+                        }
+                        Unanswered(name, xsnode, error);
+                    }
+                    if (!xsnode.TryMarkTarget(out _))
+                    {
+                        Unanswered(UnansweredFacts.MarkEnclosingMember, xsnode, null);
+                    }
+                }
+                if (any)
+                {
+                    Interlocked.Increment(ref bridged);
+                }
+
+                void Unanswered(string fact, XsNode xsnode, string? error)
+                {
+                    var rule = error == null ? UnansweredFacts.Find(fact, xsnode) : null;
+                    if (rule != null)
+                    {
+                        Interlocked.Increment(ref counts[Array.IndexOf(rules, rule)]);
+                        return;
+                    }
+                    var parent = xsnode.Context.Parent;
+                    var key = fact + " " + (error ?? "unanswered") + ": " + xsnode.Context.GetType().Name + "/" + xsnode.Role
+                        + " in " + (parent == null ? "-" : parent.GetType().Name + (parent is XSharpParserRuleContext { XsNode: null } ? " (no side object)" : ""));
+                    undocumented.Add((key, CorpusFiles.ToRelative(path) + ":" + xsnode.Context.Start?.Line));
+                }
+            });
+            Assert.True(bridged > files / 2, bridged + " of " + files + " files bridged");
+
+            _output.WriteLine(files + " files, " + bridged + " bridged, " + sideObjects + " side objects");
+            _output.WriteLine("documented unanswered cases (fact: rule = count):");
+            for (int r = 0; r < rules.Length; r++)
+            {
+                _output.WriteLine("  " + rules[r] + " = " + counts[r]);
+            }
+            var groups = undocumented.GroupBy(u => u.Key).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => g.Count() + " x " + g.Key + " (first: " + g.Select(u => u.Where).OrderBy(w => w, StringComparer.Ordinal).First() + ")")
+                .ToList();
+            Assert.True(groups.Count == 0, undocumented.Count + " undocumented unanswered facts in " + groups.Count + " groups:\n" + string.Join("\n", groups));
+        }
+
+        /// <summary>
+        /// Runs <paramref name="check"/> on each corpus file (but the known lexer gaps) with the parse options of its compile, on worker
+        /// threads; rethrows the first failure. Returns the number of files.
+        /// </summary>
+        private static int ForEachCorpusFile(Action<string, XSharpParseOptions> check)
         {
             var files = CorpusFiles.Files().Where(f => CorpusFiles.KnownGapReason(f) == null).ToList();
             // the options are made up front: the command line parser that maps the option values is shared
@@ -48,8 +165,6 @@ namespace XSharp.Syntax.Tests
                 }
                 optionsOf[k] = o;
             }
-            var differences = new ConcurrentBag<(string File, string[] Lines)>();
-            int bridged = 0;
             var failures = new ConcurrentQueue<Exception>();
             int next = -1;
             // ANTLR and the bridge recurse on deep expressions: worker threads with a large stack, as the bridge gate runs them
@@ -60,11 +175,7 @@ namespace XSharp.Syntax.Tests
                 {
                     try
                     {
-                        var lines = Check(files[i], optionsOf[i], ref bridged);
-                        if (lines.Length > 0)
-                        {
-                            differences.Add((CorpusFiles.ToRelative(files[i]), lines));
-                        }
+                        check(files[i], optionsOf[i]);
                     }
                     catch (Exception e)
                     {
@@ -78,11 +189,7 @@ namespace XSharp.Syntax.Tests
             {
                 throw failure;
             }
-            // the check ran: most files are bridged (the others fall back to ANTLR and have no side objects)
-            Assert.True(bridged > files.Count / 2, bridged + " of " + files.Count + " files bridged");
-            var all = differences.OrderBy(d => d.File, StringComparer.Ordinal)
-                .SelectMany(d => d.Lines.Select(l => d.File + ": " + l)).ToList();
-            Assert.True(all.Count == 0, all.Count + " fact differences, the first " + Listed + ":\n" + string.Join("\n", all.Take(Listed)));
+            return files.Count;
         }
 
         /// <summary>

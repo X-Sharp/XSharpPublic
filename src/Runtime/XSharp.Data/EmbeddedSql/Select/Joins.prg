@@ -645,6 +645,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             areaScope:Restore()
         END TRY
 
+    PRIVATE STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair, tableAliases AS IDictionary<STRING,STRING>, ;
+        innerTable AS STRING) AS LONG
+        VAR outerTable := ResolveOuterTableFor(pair, tableAliases)
+        IF !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name) .OR. ;
+           !IsIndexJoinSeekFieldPair(HashJoinFieldType(outerTable, pair:OuterField:Name), ;
+                HashJoinFieldType(innerTable, pair:InnerField:Name))
+            RETURN 0
+        ENDIF
+        RETURN SqlIndexHelper.FindSimpleFieldOrder(innerTable, pair:InnerField:Name, TRUE)
+
     PRIVATE STATIC METHOD TryCreateJoinIndexLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
@@ -673,17 +683,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
         FOREACH VAR pair IN keyPairs
-            VAR resolvedOuterTable := ResolveOuterTableFor(pair, tableAliases)
-            VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, pair:OuterField:Name)
-            VAR innerFieldType := HashJoinFieldType(innerTable, pair:InnerField:Name)
-            VAR compatibleFields := SqlEqualityKeyFieldsCompatible(resolvedOuterTable, pair:OuterField:Name, ;
-                innerTable, pair:InnerField:Name)
-            IF !compatibleFields .OR. !IsIndexJoinSeekFieldPair(outerFieldType, innerFieldType)
-                LOOP
-            ENDIF
-            // Rushmore multi-tag discovery on the join column (rejects filtered workareas,
-            // UNIQUE, and CUSTOM tags, preferring the currently active order).
-            LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(innerTable, pair:InnerField:Name, TRUE) AS LONG
+            VAR tagOrder := FindJoinOrder(pair, tableAliases, innerTable)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(innerTable, tagOrder, innerRecCount)
                 LOOP
             ENDIF
@@ -834,7 +834,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL hashCursor := NULL AS SqlHashJoinCursor
         LOCAL indexLookup := NULL AS SqlJoinIndexLookup
         // The complete ON and WHERE predicates remain checked per candidate pair.
-        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
+        IF SqlOptimizationsEnabled() .AND. !selectCtx:HasNestedJoinGroups .AND. ;
+           tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;
            (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause))

@@ -2216,11 +2216,13 @@ FUNCTION TestCommaAndMultiwayJoinOptimization() AS VOID
         // 3. 3-table comma join with WHERE equi-join keys and Rushmore prefiltering.
         hashBefore := SqlOptimizationCount("HashJoins")
         preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
         SELECT a.Id, b.Val, c.Info FROM cm_a a, cm_b b, cm_c c ;
             WHERE a.Id = b.AId AND b.BId = c.BId AND a.Score BETWEEN 200 AND 220 ;
             ORDER BY a.Id INTO CURSOR cm_res
         VerifyTable(3, "3-table comma join with WHERE equi-join + Rushmore BETWEEN", TRUE, ;
             {{20, 40, "C20"}, {21, 42, "C21"}, {22, 44, "C22"}})
+        Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("StreamingMultiTableJoins") - streams)
         VerifySqlOptimization("HashJoins", hashBefore)
         VerifySqlOptimization("WherePrefilteredJoins", preBefore)
 
@@ -3186,27 +3188,39 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         INSERT INTO gj_r VALUES (2)
         INSERT INTO gj_r VALUES (3)
 
+        VAR grouped := SqlOptimizationCount("StreamingGroupedJoins")
         VAR hashBefore := SqlOptimizationCount("HashJoins")
         SELECT l.Id, m.Id, r.Id FROM gj_l l ;
             LEFT JOIN (gj_m m RIGHT JOIN gj_r r ON m.Id = r.Id) ON l.Id = r.Id ;
             ORDER BY l.Id INTO CURSOR oj_res
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 1), SqlOptimizationCount("StreamingGroupedJoins") - grouped)
         Xunit.Assert.Equal(IIF(disableOptimizations, 0, 2), SqlOptimizationCount("HashJoins") - hashBefore)
         VerifyTable(3, "Grouped LEFT/RIGHT join must use HashJoin at both join nodes", TRUE, ;
             { {1, NULL, NULL}, {2, 2, 2}, {3, NULL, 3} })
 
         // Only one pair passes the non-equality scan over the hashed subtree.
+        grouped := SqlOptimizationCount("StreamingGroupedJoins")
         hashBefore := SqlOptimizationCount("HashJoins")
         SELECT l.Id, m.Id, r.Id FROM gj_l l ;
             FULL JOIN (gj_m m RIGHT JOIN gj_r r ON m.Id = r.Id) ON l.Id < m.Id INTO CURSOR oj_res
+        VerifySqlOptimization("StreamingGroupedJoins", grouped)
         Xunit.Assert.Equal(IIF(disableOptimizations, 0, 1), SqlOptimizationCount("HashJoins") - hashBefore)
         VerifyTable(4, "Grouped scan preserves both unmatched sides and nested NULLs", TRUE, ;
             {{1, 2, 2}, {2, NULL, NULL}, {3, NULL, NULL}, {NULL, NULL, 3}})
 
+        // A grouped pair already has its own lookup when the SELECT access plan is built.
+        indexBefore := SqlOptimizationCount("IndexJoins")
+        SELECT l.Id, r.Val FROM (gj_l l JOIN oj_right r ON l.Id = r.LeftId) INTO CURSOR oj_res
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 1), SqlOptimizationCount("IndexJoins") - indexBefore)
+        VerifyTable(3, "Single lookup for a parenthesized pair", TRUE, {{1, 10}, {2, 20}, {3, 30}})
+
         // Grouped tree with indexed leaf right operand activates IndexJoin.
+        grouped := SqlOptimizationCount("StreamingGroupedJoins")
         indexBefore := SqlOptimizationCount("IndexJoins")
         SELECT l.Id, r.Val FROM (gj_l l LEFT JOIN gj_m m ON l.Id = m.Id) ;
             LEFT JOIN oj_right r ON l.Id = r.LeftId ;
             ORDER BY l.Id INTO CURSOR oj_res
+        VerifySqlOptimization("StreamingGroupedJoins", grouped)
         VerifySqlOptimization("IndexJoins", indexBefore)
         VerifyTable(3, "Grouped join tree with larger indexed right leaf must activate IndexJoin", TRUE, ;
             { {1, 10}, {2, 20}, {3, 30} })
@@ -3219,7 +3233,65 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifyTable(6, "Comma + RIGHT JOIN must activate HashJoin on the RIGHT JOIN group", TRUE, ;
             { {1, 2, 2}, {1, NULL, 3}, {2, 2, 2}, {2, NULL, 3}, {3, 2, 2}, {3, NULL, 3} })
 
+        // Two right rows share m. WHERE discards the ON match without making it unmatched.
+        grouped := SqlOptimizationCount("StreamingGroupedJoins")
+        SELECT r.Id, COUNT(*) AS RowCount FROM gj_l l FULL JOIN (gj_m m CROSS JOIN gj_r r) ;
+            ON l.Id = m.Id AND r.Id = 2 WHERE l.Id IS NULL OR l.Id <> 2 ;
+            GROUP BY r.Id ORDER BY r.Id INTO CURSOR oj_res
+        VerifySqlOptimization("StreamingGroupedJoins", grouped)
+        VerifyTable(2, "Track matches by grouped row before WHERE", TRUE, {{NULL, 2}, {3, 1}})
+
+        // Unmatched rows from an intermediate FULL JOIN must reach the final indexed lookup.
+        VAR multi := SqlOptimizationCount("StreamingMultiTableJoins")
+        indexBefore := SqlOptimizationCount("IndexJoins")
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT l.Id, m.Id, r.Id, o.Val FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id ;
+            FULL JOIN gj_r r ON m.Id = r.Id LEFT JOIN oj_right o ON r.Id = o.LeftId INTO CURSOR oj_res
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 1), SqlOptimizationCount("StreamingMultiTableJoins") - multi)
+        VerifySqlOptimization("HashJoins", hashBefore)
+        VerifySqlOptimization("IndexJoins", indexBefore)
+        VerifyTable(4, "Mixed join preserves match order and extends the whole prefix", TRUE, ;
+            {{1, NULL, NULL, NULL}, {2, 2, 2, 20}, {3, NULL, NULL, NULL}, {NULL, NULL, 3, 30}})
+
+        multi := SqlOptimizationCount("StreamingMultiTableJoins")
+        SELECT l.Id, m.Id, r.Id FROM gj_l l JOIN gj_m m ON l.Id = m.Id AND l.Id = 1 ;
+            RIGHT JOIN gj_r r ON m.Id = r.Id INTO CURSOR oj_res
+        VerifySqlOptimization("StreamingMultiTableJoins", multi)
+        VerifyTable(2, "RIGHT JOIN after an empty prefix", TRUE, {{NULL, NULL, 2}, {NULL, NULL, 3}})
+
+        // RIGHT emits one match and one right-only row. The next FULL JOIN
+        // matches the latter and then emits a new right-only row of its own.
+        multi := SqlOptimizationCount("StreamingMultiTableJoins")
+        SELECT l.Id, m.Id, r.Id, o.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id ;
+            RIGHT JOIN gj_r r ON m.Id = r.Id FULL JOIN oj_left o ON r.Id = o.Id ;
+            WHERE o.Id <= 3 INTO CURSOR oj_res
+        VerifySqlOptimization("StreamingMultiTableJoins", multi)
+        VerifyTable(3, "Successive right-only rows keep independent NULLs", TRUE, ;
+            {{2, 2, 2, 2}, {NULL, NULL, 3, 3}, {NULL, NULL, NULL, 1}})
+
+        // The intermediate three rows outnumber the two indexed right rows.
+        SELECT gj_r
+        INDEX ON Id TAG gj_id
+        OrdSetFocus(0)
+        indexBefore := SqlOptimizationCount("IndexJoins")
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT DISTINCT TOP 2 l.Id, r.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id ;
+            LEFT JOIN gj_r r ON l.Id = r.Id ORDER BY l.Id DESC INTO CURSOR oj_res
+        Xunit.Assert.Equal(indexBefore, SqlOptimizationCount("IndexJoins"))
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 2), SqlOptimizationCount("HashJoins") - hashBefore)
+        VerifyTable(2, "Keep hash lookup for a smaller indexed right side", TRUE, {{3, 3}, {2, 2}})
+
         // 3. Preserve eager outer join evaluation for early exits, expressions and work area state.
+        multi := SqlOptimizationCount("StreamingMultiTableJoins")
+        grouped := SqlOptimizationCount("StreamingGroupedJoins")
+        SELECT TOP 1 l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id ;
+            LEFT JOIN gj_r r ON l.Id = r.Id INTO CURSOR oj_res
+        VerifyTable(1, "Unordered TOP over a join chain", TRUE, {{1}})
+        SELECT l.Id, r.Id FROM gj_l l LEFT JOIN (gj_m m JOIN gj_r r ON m.Id + 1 = r.Id) ;
+            ON l.Id = m.Id INTO CURSOR oj_res
+        VerifyTable(3, "Computed ON in a nested join", TRUE, {{1, NULL}, {2, 3}, {3, NULL}})
+        Xunit.Assert.Equal(multi, SqlOptimizationCount("StreamingMultiTableJoins"))
+        Xunit.Assert.Equal(grouped, SqlOptimizationCount("StreamingGroupedJoins"))
         SELECT TOP 1 l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
         VerifyTable(1, "Unordered TOP", TRUE, {{1}})
         SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id + 1 = m.Id INTO CURSOR oj_res

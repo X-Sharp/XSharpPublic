@@ -611,78 +611,131 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
-INTERNAL SEALED CLASS SqlSelectStreamingOuterRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _left AS IRdd
-    PRIVATE _right AS IRdd
-    PRIVATE _leftRecords AS List<LONG>
-    PRIVATE _rightRecords AS List<LONG>
-    PRIVATE _leftTable AS STRING
+// Each step owns the position of its right operand. The left input stays
+// positioned until all its matches have been consumed.
+INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _left AS ISqlSelectRowSource
+    PRIVATE _query AS FoxSelectContext
+    PRIVATE _rdds AS IRdd[]
+    PRIVATE _rightIndex AS INT
     PRIVATE _rightTable AS STRING
+    PRIVATE _right AS IRdd
     PRIVATE _preserveLeft AS LOGIC
+    PRIVATE _preserveRight AS LOGIC
     PRIVATE _matchedRight AS HashSet<LONG>
-    PRIVATE _findMatches AS Func<List<LONG>>
+    PRIVATE _matchedRows AS LOGIC[]
     PRIVATE _predicate AS SqlExpressionPlan
     PRIVATE _state AS SqlOuterJoinRuntimeState
     PRIVATE _candidates AS List<LONG>
-    PRIVATE _leftIndex AS INT
-    PRIVATE _rightIndex AS INT
     PRIVATE _candidateIndex AS INT
+    PRIVATE _unmatchedIndex AS INT
     PRIVATE _matched AS LOGIC
+    PRIVATE _finishedLeft AS LOGIC
 
-    INTERNAL CONSTRUCTOR(tables AS STRING[], rdds AS IRdd[], records AS List<LONG>[], kind AS FoxSelectJoinKind, ;
-        findMatches AS Func<List<LONG>>, predicate AS SqlExpressionPlan, state AS SqlOuterJoinRuntimeState)
-        SELF:_left := rdds[1]
-        SELF:_right := rdds[2]
-        SELF:_leftTable := tables[1]
-        SELF:_rightTable := tables[2]
-        SELF:_leftRecords := records[1]
-        SELF:_preserveLeft := kind != FoxSelectJoinKind.Right
-        IF kind != FoxSelectJoinKind.Left
-            SELF:_rightRecords := records[2]
+    INTERNAL PrepareRight AS Action<SqlSelectStreamingJoinRows, LOGIC>
+    INTERNAL IndexLookup AS SqlJoinIndexLookup
+    INTERNAL HashLookup AS SqlJoinHashLookup
+    INTERNAL RightRecords AS List<LONG>
+    // A composite operand is replayed by row ordinal, including duplicate records.
+    INTERNAL RightRows AS List<LONG[]>
+    PRIVATE _rightLeaves AS List<INT>
+
+    INTERNAL CONSTRUCTOR(left AS ISqlSelectRowSource, query AS FoxSelectContext, rdds AS IRdd[], ;
+        rightIndex AS INT, kind AS FoxSelectJoinKind, predicate AS SqlExpressionPlan, state AS SqlOuterJoinRuntimeState, ;
+        rightLeaves := NULL AS List<INT>)
+        SELF:_left := left
+        SELF:_query := query
+        SELF:_rdds := rdds
+        SELF:_rightIndex := rightIndex
+        SELF:_rightLeaves := rightLeaves
+        SELF:_rightTable := (STRING)query:TableList[rightIndex]
+        SELF:_right := rdds[rightIndex + 1]
+        SELF:_preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
+        SELF:_preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
+        IF SELF:_preserveRight .AND. rightLeaves == NULL
             SELF:_matchedRight := HashSet<LONG>{}
         ENDIF
-        SELF:_findMatches := findMatches
         SELF:_predicate := predicate
         SELF:_state := state
+        SELF:_candidateIndex := -1
+        RETURN
+
+    PRIVATE METHOD PositionRight(record AS LONG) AS VOID
+        IF SELF:RightRows == NULL
+            SqlWorkarea.GoToChecked(SELF:_right, (DWORD)record)
+        ELSE
+            SqlEngine.PositionJoinLeafSources(SELF:_query, SELF:_rdds, SELF:_rightLeaves, SELF:RightRows[record], SELF:_state)
+        ENDIF
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
-        DO WHILE TRUE
-            IF SELF:_candidates == NULL
-                IF SELF:_leftIndex >= SELF:_leftRecords:Count
-                    RETURN SELF:NextUnmatchedRight()
+        DO WHILE !SELF:_finishedLeft
+            IF SELF:_candidateIndex < 0
+                SELF:_finishedLeft := !SELF:_left:MoveNext()
+                IF SELF:PrepareRight != NULL .AND. (!SELF:_finishedLeft .OR. SELF:_preserveRight)
+                    SELF:PrepareRight(SELF, !SELF:_finishedLeft)
+                    SELF:PrepareRight := NULL
+                    IF SELF:_preserveRight .AND. SELF:RightRows != NULL
+                        SELF:_matchedRows := LOGIC[]{SELF:RightRows:Count}
+                    ELSEIF !SELF:_preserveRight .AND. SELF:HashLookup != NULL
+                        // Only the unmatched pass still needs the complete record list.
+                        SELF:RightRecords := NULL
+                    ENDIF
+                ENDIF
+                IF SELF:_finishedLeft
+                    EXIT
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
-                SqlWorkarea.GoToChecked(SELF:_left, (DWORD)SELF:_leftRecords[SELF:_leftIndex++])
-                SELF:_candidates := SELF:_findMatches()
+                SELF:_candidates := SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords
                 SELF:_candidateIndex := 0
                 SELF:_matched := FALSE
             ENDIF
-            DO WHILE SELF:_candidateIndex < SELF:_candidates:Count
-                VAR rightRecord := SELF:_candidates[SELF:_candidateIndex++]
-                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)rightRecord)
-                IF SELF:_predicate:Evaluate() == SqlTriState.True
+            VAR count := IIF(SELF:_candidates != NULL, SELF:_candidates:Count, SELF:RightRows:Count)
+            DO WHILE SELF:_candidateIndex < count
+                VAR i := SELF:_candidateIndex++
+                VAR record := IIF(SELF:_candidates != NULL, SELF:_candidates[i], i)
+                SELF:PositionRight(record)
+                IF SELF:_predicate == NULL .OR. SELF:_predicate:Evaluate() == SqlTriState.True
                     // A later WHERE rejection must not produce an unmatched row.
                     SELF:_matched := TRUE
-                    SELF:_matchedRight?:Add(rightRecord)
+                    IF SELF:_matchedRows != NULL
+                        SELF:_matchedRows[record + 1] := TRUE
+                    ELSE
+                        SELF:_matchedRight?:Add(record)
+                    ENDIF
                     RETURN TRUE
                 ENDIF
             ENDDO
-            SELF:_candidates := NULL
+            SELF:_candidateIndex := -1
             IF !SELF:_matched .AND. SELF:_preserveLeft
-                SELF:_state:SetNullExtended(SELF:_rightTable, TRUE)
+                IF SELF:_rightLeaves == NULL
+                    SELF:_state:SetNullExtended(SELF:_rightTable, TRUE)
+                ELSE
+                    FOREACH VAR leaf IN SELF:_rightLeaves
+                        SELF:_state:SetNullExtended((STRING)SELF:_query:TableList[leaf], TRUE)
+                    NEXT
+                ENDIF
                 RETURN TRUE
             ENDIF
         ENDDO
+        RETURN SELF:NextUnmatchedRight()
 
     // RIGHT and FULL append right-only rows in the original source order.
     PRIVATE METHOD NextUnmatchedRight() AS LOGIC
-        DO WHILE SELF:_rightRecords != NULL .AND. SELF:_rightIndex < SELF:_rightRecords:Count
-            VAR rightRecord := SELF:_rightRecords[SELF:_rightIndex++]
-            IF !SELF:_matchedRight:Contains(rightRecord)
-                SELF:_state:SetNullExtended(SELF:_leftTable, TRUE)
+        IF !SELF:_preserveRight
+            RETURN FALSE
+        ENDIF
+        VAR count := IIF(SELF:RightRows != NULL, SELF:RightRows:Count, SELF:RightRecords:Count)
+        DO WHILE SELF:_unmatchedIndex < count
+            VAR i := SELF:_unmatchedIndex++
+            VAR record := IIF(SELF:RightRows != NULL, i, SELF:RightRecords[i])
+            VAR matched := IIF(SELF:_matchedRows != NULL, SELF:_matchedRows[i + 1], SELF:_matchedRight:Contains(record))
+            IF !matched
+                FOR LOCAL leaf := 0 AS INT TO SELF:_rightIndex - 1
+                    SELF:_state:SetNullExtended((STRING)SELF:_query:TableList[leaf], TRUE)
+                NEXT
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
-                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)rightRecord)
+                SELF:PositionRight(record)
                 RETURN TRUE
             ENDIF
         ENDDO
@@ -690,30 +743,40 @@ INTERNAL SEALED CLASS SqlSelectStreamingOuterRows IMPLEMENTS ISqlSelectRowSource
 END CLASS
 
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _tables AS STRING[]
+    PRIVATE _tables AS IList<STRING>
     PRIVATE _tableRdds AS IRdd[]
     PRIVATE _rows AS List<LONG[]>
     PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
+    PRIVATE _records AS List<LONG>
+    PRIVATE _count AS INT
 
-    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS List<LONG[]>)
-        LOCAL tableCount := tables:Count AS INT
-        SELF:_tables := STRING[]{tableCount}
-        SELF:_tableRdds := IRdd[]{tableCount}
-        FOR LOCAL i := 1 AS INT TO tableCount
-            VAR tableName := tables[(INT)i - 1]
-            SELF:_tables[i] := tableName
-            SELF:_tableRdds[i] := SqlWorkarea.TryGetRdd(tableName)
-        NEXT
+    INTERNAL CONSTRUCTOR(first AS IRdd, records AS List<LONG>)
+        SELF:_tableRdds := <IRdd>{first}
+        SELF:_records := records
+        RETURN
+
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS List<LONG[]>, ;
+        count := -1 AS INT)
+        SELF:_tables := tables
+        SELF:_tableRdds := SqlWorkarea.ResolveRdds(tables)
         SELF:_rows := rows
         SELF:_outerJoinState := outerJoinState
+        SELF:_count := count
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_records != NULL
+            IF SELF:_index >= SELF:_records:Count
+                RETURN FALSE
+            ENDIF
+            SqlWorkarea.GoToChecked(SELF:_tableRdds[1], (DWORD)SELF:_records[SELF:_index++])
+            RETURN TRUE
+        ENDIF
         IF SELF:_index >= SELF:_rows:Count
             RETURN FALSE
         ENDIF
-        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState)
+        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState, SELF:_count)
         SELF:_index++
         RETURN TRUE
 END CLASS

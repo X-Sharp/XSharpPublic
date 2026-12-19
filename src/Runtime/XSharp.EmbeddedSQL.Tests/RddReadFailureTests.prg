@@ -213,18 +213,35 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        [Theory, InlineData("goto", FALSE), InlineData("field", FALSE), InlineData("goto", TRUE), InlineData("field", TRUE)];
-        PUBLIC METHOD StreamingOuterJoinFailure(operation AS STRING, unmatchedRight AS LOGIC) AS VOID
+        [Theory, InlineData("goto", "left"), InlineData("field", "left"), InlineData("goto", "right"), InlineData("field", "right")];
+        [InlineData("id", "flat"), InlineData("id", "grouped")];
+        PUBLIC METHOD StreamingOuterJoinFailure(operation AS STRING, shape AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 DbGoTo(3)
                 CREATE CURSOR feed (id I)
                 INSERT INTO feed VALUES (1)
+                VAR multi := shape == "flat" .OR. shape == "grouped"
+                VAR diagnostic := "StreamingOuterJoins"
+                IF multi
+                    diagnostic := IIF(shape == "flat", "StreamingMultiTableJoins", "StreamingGroupedJoins")
+                    CREATE CURSOR extra (id I)
+                    INSERT INTO extra VALUES (9)
+                    INSERT INTO extra VALUES (1)
+                    DbGoTo(1)
+                ENDIF
                 VAR areas := RuntimeState.Workareas
                 VAR caller := areas:CurrentWorkarea
-                VAR plans := SqlOptimizationCount("StreamingOuterJoins")
+                VAR plans := SqlOptimizationCount(diagnostic)
                 LOCAL execute := { =>
-                    IF unmatchedRight
+                    // Only the first ON reads f.id in the three-table queries.
+                    IF shape == "flat"
+                        SELECT f.qty, x.id AS matched FROM faultrows f LEFT JOIN feed j ON f.id <= j.id ;
+                            LEFT JOIN extra x ON j.id = x.id INTO CURSOR joined
+                    ELSEIF shape == "grouped"
+                        SELECT f.qty, x.id AS matched FROM (faultrows f LEFT JOIN feed j ON f.id <= j.id) ;
+                            LEFT JOIN extra x ON j.id = x.id INTO CURSOR joined
+                    ELSEIF shape == "right"
                         SELECT f.id, j.id AS matched FROM feed j RIGHT JOIN faultrows f ON j.id = f.id INTO CURSOR joined
                     ELSE
                         SELECT f.id, j.id AS matched FROM faultrows f LEFT JOIN feed j ON f.id = j.id INTO CURSOR joined
@@ -234,27 +251,33 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 driver:FailWhen := { => Used("joined") .AND. areas:GetRDD(areas:FindAlias("joined")):RecCount == 1 }
                 driver:Fault := operation
                 _TALLY := 77
-                IF operation == "field"
+                IF operation == "field" .OR. operation == "id"
                     Check.ThrowsAny<IOException>(execute)
                 ELSE
                     Check.ThrowsAny<RddError>(execute)
                 ENDIF
-                Check.Equal(plans + 1, SqlOptimizationCount("StreamingOuterJoins"))
+                Check.Equal(plans + 1, SqlOptimizationCount(diagnostic))
                 Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("joined"))
                 Check.Same(caller, areas:CurrentWorkarea)
+                Check.Equal(1, (INT)caller:RecNo)
                 Check.Equal(3, (INT)driver:RecNo)
-                Check.Equal(2, areas:OpenAliases:Count)
+                Check.Equal(IIF(multi, 3, 2), areas:OpenAliases:Count)
 
                 driver:FailWhen := NULL
                 execute()
+                Check.Equal(plans + 2, SqlOptimizationCount(diagnostic))
                 VAR original := areas:CurrentWorkarea
                 // An existing target must survive a failed ON evaluation.
-                driver:Fault := "field"
+                driver:Fault := IIF(multi, "id", "field")
                 Check.ThrowsAny<IOException>(execute)
-                Check.Equal(plans + 2, SqlOptimizationCount("StreamingOuterJoins"))
+                Check.Equal(plans + 2, SqlOptimizationCount(diagnostic))
                 Check.Same(original, areas:CurrentWorkarea)
-                VerifyTable(3, "Preserve the successful retry", TRUE, {{1,1}, {2,NULL}, {3,NULL}})
+                IF multi
+                    VerifyTable(3, "Preserve the successful retry", TRUE, {{10,1}, {20,NULL}, {NULL,NULL}})
+                ELSE
+                    VerifyTable(3, "Preserve the successful retry", TRUE, {{1,1}, {2,NULL}, {3,NULL}})
+                ENDIF
             }, FALSE)
             RETURN
 

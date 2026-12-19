@@ -16,6 +16,12 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query
 
+INTERNAL ENUM SqlTermCoverage AS BYTE
+    MEMBER None := 0
+    MEMBER Candidate := 1
+    MEMBER Exact := 2
+END ENUM
+
 PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
         terms AS List<SqlExpressionContext>) AS VOID
@@ -30,13 +36,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD TryEvaluateConjunction(conjuncts AS IList<SqlExpressionContext>, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable AS STRING, isExact OUT LOGIC) AS RecordBitmap
+        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlTermCoverage[]) AS RecordBitmap
+        partialTerms := NULL
         isExact := FALSE
         IF conjuncts == NULL .OR. conjuncts:Count == 0
             RETURN NULL
         ENDIF
         IF conjuncts:Count == 1
-            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly, targetTable, OUT isExact)
+            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT VAR _)
         ENDIF
 
         // Group same-target range comparisons (<, <=, >, >=) so pairs like
@@ -67,10 +74,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
         NEXT
 
-        LOCAL consumed := LOGIC[]{conjuncts:Count} AS LOGIC[]
+        VAR coverage := SqlTermCoverage[]{conjuncts:Count}
         LOCAL combinedBitmap := NULL AS RecordBitmap
         LOCAL combinedTable := NULL AS STRING
-        VAR allExact := TRUE
+        VAR exactCount := 0
 
         FOREACH VAR groupEntry IN rangeGroups
             VAR indices := groupEntry:Value
@@ -94,28 +101,34 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ELSE
                 combinedBitmap:And(boundedBitmap)
             ENDIF
-            allExact := allExact .AND. rangeExact
+            // Even a redundant bound must be safe to omit from the residual check.
             FOREACH VAR idx IN indices
-                // Even a redundant bound must be safe to omit from the residual check.
-                allExact := allExact .AND. rangeValues[idx] IS LONG .AND. IsIndexLiteral(rangeInfos[idx]:InvariantExpression)
-                consumed[idx + 1] := TRUE
+                rangeExact := rangeExact .AND. rangeValues[idx] IS LONG .AND. IsIndexLiteral(rangeInfos[idx]:InvariantExpression)
             NEXT
+            FOREACH VAR idx IN indices
+                coverage[idx + 1] := IIF(rangeExact, SqlTermCoverage.Exact, SqlTermCoverage.Candidate)
+            NEXT
+            IF rangeExact
+                exactCount += indices:Count
+            ENDIF
         NEXT
 
         FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
-            IF consumed[i + 1]
+            IF coverage[i + 1] != SqlTermCoverage.None
                 LOOP
             ENDIF
             VAR expr := conjuncts[i]
             IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable) .OR. ;
                (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase))
-                allExact := FALSE
                 LOOP
             ENDIF
-            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable, OUT VAR termExact)
-            allExact := allExact .AND. bitmap != NULL .AND. termExact
+            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable, OUT VAR termExact, OUT VAR _)
             IF bitmap == NULL
                 LOOP
+            ENDIF
+            IF termExact
+                coverage[i + 1] := SqlTermCoverage.Exact
+                exactCount++
             ENDIF
             IF combinedTable == NULL
                 combinedTable := exprTable
@@ -129,7 +142,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
         NEXT
 
-        isExact := allExact .AND. combinedBitmap != NULL
+        isExact := exactCount == conjuncts:Count
+        IF !isExact .AND. exactCount > 0
+            partialTerms := coverage
+        ENDIF
         RETURN combinedBitmap
 
     PRIVATE STATIC METHOD TryResolveConjunctTable(expr AS SqlExpressionContext, ;
@@ -176,51 +192,80 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         merged:Target := firstInfo:Target
 
         FOREACH VAR idx IN indices
-            VAR info := rangeInfos[idx]
-            VAR val := rangeValues[idx]
-            LOCAL op := info:NormalizedOperator AS XTokenType
-            IF op == XTokenType.GT .OR. op == XTokenType.GTE
-                LOCAL isInc := (op == XTokenType.GTE) AS LOGIC
-                IF !merged:HasLower
-                    merged:HasLower := TRUE
-                    merged:LowerValue := val
-                    merged:LowerInclusive := isInc
-                ELSE
-                    IF !TryCompareInvariantValues(merged:LowerValue, val, OUT VAR cmp)
-                        RETURN FALSE
-                    ENDIF
-                    IF cmp < 0
-                        merged:LowerValue := val
-                        merged:LowerInclusive := isInc
-                    ELSEIF cmp == 0
-                        merged:LowerInclusive := merged:LowerInclusive .AND. isInc
-                    ENDIF
-                ENDIF
-            ELSEIF op == XTokenType.LT .OR. op == XTokenType.LTE
-                LOCAL isInc := (op == XTokenType.LTE) AS LOGIC
-                IF !merged:HasUpper
-                    merged:HasUpper := TRUE
-                    merged:UpperValue := val
-                    merged:UpperInclusive := isInc
-                ELSE
-                    IF !TryCompareInvariantValues(merged:UpperValue, val, OUT VAR cmp)
-                        RETURN FALSE
-                    ENDIF
-                    IF cmp > 0
-                        merged:UpperValue := val
-                        merged:UpperInclusive := isInc
-                    ELSEIF cmp == 0
-                        merged:UpperInclusive := merged:UpperInclusive .AND. isInc
-                    ENDIF
-                ENDIF
+            IF !MergeRangeBound(merged, rangeInfos[idx]:NormalizedOperator, rangeValues[idx])
+                RETURN FALSE
             ENDIF
         NEXT
-
-        IF !merged:HasLower .AND. !merged:HasUpper
-            RETURN FALSE
-        ENDIF
         bounds := merged
         RETURN TRUE
+
+    PRIVATE STATIC METHOD MergeRangeBound(bounds AS SqlRangeBounds, op AS XTokenType, val AS OBJECT) AS LOGIC
+        VAR lower := op == XTokenType.GT .OR. op == XTokenType.GTE
+        VAR inclusive := op == XTokenType.GTE .OR. op == XTokenType.LTE
+        VAR previous := IIF(lower, bounds:LowerValue, bounds:UpperValue)
+        IF previous != NULL
+            IF !TryCompareInvariantValues(previous, val, OUT VAR cmp)
+                RETURN FALSE
+            ENDIF
+            IF IIF(lower, cmp > 0, cmp < 0) .OR. (cmp == 0 .AND. inclusive)
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        IF lower
+            bounds:HasLower := TRUE
+            bounds:LowerValue := val
+            bounds:LowerInclusive := inclusive
+        ELSE
+            bounds:HasUpper := TRUE
+            bounds:UpperValue := val
+            bounds:UpperInclusive := inclusive
+        ENDIF
+        RETURN TRUE
+
+    // A direct walk needs the entire predicate to describe one contiguous integer range.
+    INTERNAL STATIC METHOD IntegerRange(expression AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        rdd AS IRdd, field AS RddFieldInfo) AS SqlRangeBounds
+        IF field == NULL .OR. field:FieldType != DbFieldType.Integer .OR. field:Length != 4
+            RETURN NULL
+        ENDIF
+        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := field:Name}
+        IF !AddIntegerBounds(bounds, expression, aliases)
+            RETURN NULL
+        ENDIF
+        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, field:Name, TRUE, 0, FALSE, TRUE)
+        IF tag == NULL .OR. !IsIntegerKey(tag, field:Flags:HasFlag(DBFFieldFlags.Nullable))
+            RETURN NULL
+        ENDIF
+        bounds:OrderNumber := tag:OrderNumber
+        RETURN bounds
+
+    PRIVATE STATIC METHOD AddIntegerBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
+        aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        expression := UnwrapParentheses(expression)
+        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            RETURN AddIntegerBounds(bounds, pair:Left, aliases) .AND. AddIntegerBounds(bounds, pair:Right, aliases)
+        ENDIF
+        IF expression IS SqlBetweenExpressionContext VAR between .AND. !between:IsNegated
+            RETURN TryExtractSingleTableField(between:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .AND. ;
+                String.Equals(bounds:TableName, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                AddIntegerBound(bounds, XTokenType.GTE, between:LowerExpression) .AND. ;
+                AddIntegerBound(bounds, XTokenType.LTE, between:UpperExpression)
+        ENDIF
+        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
+            TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
+            String.Equals(bounds:TableName, info:TableName, StringComparison.OrdinalIgnoreCase) .AND. ;
+            String.Equals(bounds:FieldName, info:FieldName, StringComparison.OrdinalIgnoreCase) .AND. ;
+            AddIntegerBound(bounds, info:NormalizedOperator, info:InvariantExpression)
+
+    PRIVATE STATIC METHOD AddIntegerBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext) AS LOGIC
+        IF !IsIndexLiteral(expression) .OR. !(TryEvaluateIndexInvariant(expression) IS LONG VAR value)
+            RETURN FALSE
+        ENDIF
+        IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
+            RETURN MergeRangeBound(bounds, XTokenType.GTE, value) .AND. MergeRangeBound(bounds, XTokenType.LTE, value)
+        ENDIF
+        RETURN IsRangeOperator(op) .AND. MergeRangeBound(bounds, op, value)
 
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC

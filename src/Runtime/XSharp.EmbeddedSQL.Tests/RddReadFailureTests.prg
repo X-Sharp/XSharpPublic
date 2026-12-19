@@ -574,10 +574,37 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("top"), InlineData("seek"), InlineData("bottom"), InlineData("field"), InlineData("skip")];
-        PUBLIC METHOD AggregateReadFailure(operation AS STRING) AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PartialBitmapEvaluation(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTo(1)
+                driver:Fault := "id"
+                SELECT qty FROM faultrows WHERE qty + 0 > 100 AND qty = 20 AND id > 0 INTO CURSOR nohits
+                Check.Equal(0, driver:Hits)
+                Check.Equal(0, (INT)_TALLY)
+                SELECT faultrows
+                LOCAL execute := { =>
+                    SELECT qty FROM faultrows WHERE qty = .NULL. AND qty = 20 AND id > 0 INTO CURSOR failedresult
+                } AS Action
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("failedresult"))
+                Check.Equal(1, (INT)RecNo())
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData("top", FALSE), InlineData("seek", FALSE), InlineData("bottom", FALSE)];
+        [InlineData("field", FALSE), InlineData("skip", FALSE)];
+        [InlineData("seek", TRUE), InlineData("field", TRUE), InlineData("bottom", TRUE)];
+        PUBLIC METHOD AggregateReadFailure(operation AS STRING, filtered AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                IF filtered
+                    INSERT INTO faultrows VALUES (4, 30)
+                ENDIF
                 INDEX ON id TAG byid
                 INDEX ON qty TAG byqty
                 OrdSetFocus(0)
@@ -585,7 +612,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR savedOptimize := RuntimeState.Optimize
                 VAR savedDeleted := SetDeleted()
                 LOCAL execute := { =>
-                    IF operation == "top"
+                    IF filtered .AND. operation == "bottom"
+                        SELECT MAX(qty) FROM faultrows WHERE id <= 3 INTO CURSOR failedresult
+                    ELSEIF filtered
+                        SELECT MAX(id) FROM faultrows WHERE id <= 2 INTO CURSOR failedresult
+                    ELSEIF operation == "top"
                         SELECT COUNT(*) FROM faultrows INTO CURSOR failedresult
                     ELSEIF operation == "seek"
                         SELECT COUNT(*) FROM faultrows WHERE id = 2 INTO CURSOR failedresult
@@ -619,7 +650,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData("bottom", TRUE), InlineData("skip", TRUE), InlineData("field", TRUE)];
-        [InlineData("skip", FALSE), InlineData("id", FALSE)];
+        [InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("seek", TRUE)];
         PUBLIC METHOD IndexOrderedReadFailure(operation AS STRING, withTop AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
@@ -638,7 +669,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 _TALLY := 77
                 driver:Fault := operation
                 LOCAL execute := { =>
-                    IF withTop
+                    IF operation == "seek"
+                        SELECT TOP 1 id FROM faultrows WHERE id >= 2 ORDER BY id INTO CURSOR failedresult
+                    ELSEIF withTop
                         SELECT TOP 1 id FROM faultrows ORDER BY id DESC INTO CURSOR failedresult
                     ELSE
                         SELECT qty FROM faultrows ORDER BY id INTO CURSOR failedresult

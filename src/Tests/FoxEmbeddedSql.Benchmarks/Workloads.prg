@@ -426,6 +426,62 @@ STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projecti
     }, FALSE)
     RETURN
 
+FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR exact_rows (id I, rev I, grp I, bucket I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, 10001 - n)
+        FieldPut(3, (n - 1) % 100)
+        FieldPut(4, n % 2)
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON rev TAG byrev
+    INDEX ON grp TAG bygrp
+    OrdSetFocus(0)
+
+    ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)
+    ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1, 10000)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4000}, " WHERE id >= 1001 AND id <= 9000 AND bucket = 0")
+    ReportBitmapRows(warmups, iterations, "id >= 1001 ORDER BY id", 1001, 1)
+    ReportBitmapRows(warmups, iterations, "id >= 1001 AND id <= 9000 ORDER BY id DESC", 9000, -1)
+    ReportExactAggregate(warmups, iterations, "MIN(id)", <INT>{1001}, " WHERE id >= 1001")
+    ReportExactAggregate(warmups, iterations, "MAX(id)", <INT>{9000}, " WHERE id <= 9000")
+    ReportExactAggregate(warmups, iterations, "MIN(id), MAX(id)", <INT>{1001, 9000}, " WHERE id >= 1001 AND id <= 9000")
+
+    // At 75% the first 2500 keys in the requested order miss the bitmap.
+    ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1)
+    ReportBitmapRows(warmups, iterations, "id >= 2501 ORDER BY rev DESC", 2501, 1)
+    ReportBitmapRows(warmups, iterations, "grp < 90 ORDER BY rev DESC", 1, 1)
+    ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1, 100)
+    ReportBitmapRows(warmups, iterations, "id >= 2501 ORDER BY rev DESC", 2501, 1, 7500)
+    ReportBitmapRows(warmups, iterations, "id <= 9000 ORDER BY rev", 9000, -1, 9000)
+    ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{11, 10000}, " WHERE grp < 90")
+    ReportExactAggregate(warmups, iterations, "MAX(rev)", <INT>{7500}, " WHERE id >= 2501")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{5050}, " WHERE id <= 100")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{46878750}, " WHERE id >= 2501")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{44959500}, " WHERE grp < 90")
+    RETURN
+
+STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS STRING, ;
+        first AS INT, stride AS INT, fullCount := 0 AS INT) AS VOID
+    VAR columns := IIF(fullCount == 0, "TOP 10 id", "id")
+    VAR query := i"SELECT {columns} FROM exact_rows WHERE {clause} INTO CURSOR exact_out"
+    Console.WriteLine(i"  {columns} WHERE {clause}")
+    ReportBenchmark(query, "exact_out", warmups, iterations, { =>
+        VAR count := IIF(fullCount == 0, 10, fullCount)
+        VerifyTopRows(count)
+        FOR VAR row := 1 TO count
+            DbGoTo(row)
+            IF (INT)FieldGet(1) != first + (row - 1) * stride
+                THROW Exception{i"Unexpected row {row} in {query}"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    RETURN
+
 FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
     FOR LOCAL rowIndex := 1 AS INT TO 2000

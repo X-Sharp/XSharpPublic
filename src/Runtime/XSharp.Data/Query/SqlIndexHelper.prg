@@ -680,6 +680,31 @@ PUBLIC STATIC CLASS SqlIndexHelper
             SetDeleted(savedDeleted)
         END TRY
 
+    INTERNAL STATIC METHOD PositionIndex(rdd AS IRdd, fromTop AS LOGIC, descending AS LOGIC, bounds AS SqlRangeBounds) AS VOID
+        IF bounds != NULL
+            VAR lower := fromTop != descending
+            IF IIF(lower, bounds:HasLower, bounds:HasUpper)
+                VAR op := IIF(lower, IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT), ;
+                    IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT))
+                VAR key := IIF(lower, bounds:LowerValue, bounds:UpperValue)
+                VAR wasFound := rdd:Found
+                TRY
+                    IF !TryPositionRangeStart(rdd, key, op, descending, OUT VAR _)
+                        THROW RddError{"Range seek failed on work area: " + rdd:Alias}
+                    ENDIF
+                FINALLY
+                    rdd:Found := wasFound
+                END TRY
+                RETURN
+            ENDIF
+        ENDIF
+        IF fromTop
+            SqlWorkarea.GoTopChecked(rdd)
+        ELSE
+            SqlWorkarea.GoBottomChecked(rdd)
+        ENDIF
+        RETURN
+
     /// <summary>
     /// Positions the currently selected order at the starting entry of a
     /// range operator (&lt;, &lt;=, &gt;, &gt;=) and returns the skip direction.

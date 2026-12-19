@@ -54,6 +54,9 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _key AS USUAL
     PRIVATE _hasKey AS LOGIC
     PRIVATE _temporaryOrder AS LONG
+    INTERNAL Bounds AS SqlRangeBounds
+    INTERNAL Bitmap AS RecordBitmap
+    PRIVATE _descending AS LOGIC
     PRIVATE _step AS INT
     PRIVATE _visited AS INT
     PRIVATE _reverseTies AS LOGIC
@@ -67,6 +70,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         SELF:_keyPosition := keyPosition
         SELF:_positions := positions
         SELF:_temporaryOrder := temporaryOrder
+        SELF:_descending := descending
         SELF:_step := IIF(descending == orderBy[0]:Descending, 1, -1)
         SELF:_reverseTies := IIF(temporaryOrder != 0, orderBy[0]:Descending, SELF:_step < 0)
         SELF:_comparer := SqlSelectResultRowComparer{orderBy}
@@ -132,27 +136,37 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
-        IF SELF:_visited == 0
-            IF SELF:_temporaryOrder != 0
-                SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
-            ENDIF
-            IF SELF:_step > 0
-                SqlWorkarea.GoTopChecked(SELF:_rdd)
+        IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
+            SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
+        ENDIF
+        DO WHILE TRUE
+            IF SELF:_visited == 0
+                SqlIndexHelper.PositionIndex(SELF:_rdd, SELF:_step > 0, SELF:_descending, SELF:Bounds)
             ELSE
-                SqlWorkarea.GoBottomChecked(SELF:_rdd)
+                SqlWorkarea.SkipChecked(SELF:_rdd, SELF:_step)
             ENDIF
-        ELSE
-            SqlWorkarea.SkipChecked(SELF:_rdd, SELF:_step)
-        ENDIF
-        IF SELF:_rdd:EoF .OR. SELF:_rdd:BoF
-            RETURN FALSE
-        ENDIF
-        SELF:_visited++
-        SELF:_hasKey := FALSE
-        // Check the boundary before WHERE so even a nonmatching row can end the scan.
-        VAR rows := SELF:_output:OrderedRows
-        RETURN SELF:_output:MaxRecords < 0 .OR. rows:Count < SELF:_output:MaxRecords .OR. ;
-            SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
+            IF SELF:_rdd:EoF .OR. SELF:_rdd:BoF
+                RETURN FALSE
+            ENDIF
+            SELF:_visited++
+            SELF:_hasKey := FALSE
+            // A nonmatching key can still end the cutoff tie group.
+            VAR rows := SELF:_output:OrderedRows
+            IF SELF:_output:MaxRecords > 0 .AND. rows:Count >= SELF:_output:MaxRecords .AND. ;
+               !SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
+                RETURN FALSE
+            ENDIF
+            IF SELF:Bounds != NULL
+                VAR key := SELF:Key()
+                IF key:IsNull
+                    LOOP
+                ENDIF
+                RETURN SELF:Bounds:ContainsInteger((LONG)key)
+            ENDIF
+            IF SELF:Bitmap == NULL .OR. SELF:Bitmap:GetMatchState((LONG)SELF:_rdd:RecNo) == RecordBitmap.RecordMatchState.Match
+                RETURN TRUE
+            ENDIF
+        ENDDO
 
     INTERNAL METHOD Restore() AS VOID
         IF SELF:_output:MaxRecords > 0
@@ -232,21 +246,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             SELF:_started := TRUE
             IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
                 VAR firstRdd := SELF:_tableRdds[1]
-                // Fast O(1) short-circuit when the index bitmap has zero matches.
-                IF SELF:_predicateBitmap:NextMatch(1) == 0
-                    SqlWorkarea.GoTopChecked(firstRdd)
-                    SELF:_finished := TRUE
-                    RETURN FALSE
-                ENDIF
-                // When the workarea has no active index order and no active filter,
-                // jump directly between matching physical RecNos via GoTo.
-                // When an active order or filter is set, preserve its traversal order.
                 IF SqlWorkarea.IsWorkareaUnfilteredUnordered(firstRdd)
                     SELF:_useDirectBitmapSkip := TRUE
-                    SELF:_nextBitmapRecNo := 1
                     RETURN SELF:AdvanceDirectBitmap(firstRdd)
                 ENDIF
                 SqlWorkarea.GoTopChecked(firstRdd)
+                IF SELF:_predicateBitmap:NextMatch(1) == 0
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:SeekBitmapMatch(firstRdd)
             ENDIF
 

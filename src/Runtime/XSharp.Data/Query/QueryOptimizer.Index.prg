@@ -26,9 +26,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN expression IS SqlLiteralExpressionContext
 
     PRIVATE STATIC METHOD IsExactIntegerTag(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS LOGIC
-        RETURN tag:MatchKind == SqlIndexMatchKind.SimpleField .AND. meta:FieldType == "I" .AND. ;
-            meta:FieldLength == 4 .AND. tag:KeyType == (INT)__UsualType.Long .AND. ;
-            tag:KeySize == IIF(meta:NullableField, 5, 4)
+        RETURN meta:FieldType == "I" .AND. meta:FieldLength == 4 .AND. IsIntegerKey(tag, meta:NullableField)
+
+    PRIVATE STATIC METHOD IsIntegerKey(tag AS SqlIndexTagMatch, nullable AS LOGIC) AS LOGIC
+        RETURN tag:MatchKind == SqlIndexMatchKind.SimpleField .AND. tag:KeyType == (INT)__UsualType.Long .AND. ;
+            tag:KeySize == IIF(nullable, 5, 4)
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap

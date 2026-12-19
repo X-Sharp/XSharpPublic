@@ -44,7 +44,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
-                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _)
+                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF
@@ -93,8 +93,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
 
-        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE, leftTable, OUT VAR _)
-        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE, rightTable, OUT VAR _)
+        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE, leftTable, OUT VAR _, OUT VAR _)
+        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE, rightTable, OUT VAR _, OUT VAR _)
         IF leftBitmap == NULL .OR. rightBitmap == NULL
             RETURN FALSE
         ENDIF
@@ -132,7 +132,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             LOCAL unionBitmap := NULL AS RecordBitmap
             FOREACH VAR grouped IN armConjuncts
                 // Each arm needs an indexed restriction in this record domain.
-                VAR bitmap := TryEvaluateConjunction(grouped[tableName], recordCount, tableAliases, TRUE, tableName, OUT VAR _)
+                VAR bitmap := TryEvaluateConjunction(grouped[tableName], recordCount, tableAliases, TRUE, tableName, OUT VAR _, OUT VAR _)
                 IF bitmap == NULL
                     unionBitmap := NULL
                     EXIT

@@ -264,9 +264,11 @@ FUNCTION TestIndexMinMax() AS VOID
         Xunit.Assert.Equal(0, (INT)IndexOrd())
         Xunit.Assert.Equal(3, (INT)RecNo())
 
-        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        VAR rangePlans := SqlOptimizationCount("IndexRangeMinMaxPlans")
         SELECT MAX(Id) FROM edge_src WHERE Id < 9 INTO CURSOR edge_res
+        VerifySqlOptimization("IndexRangeMinMaxPlans", rangePlans)
         VerifyTable(1, "Filtered extrema", TRUE, {{5}})
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
         SELECT MIN(Id), MAX(Qty) FROM edge_src INTO CURSOR edge_res
         VerifyTable(1, "Mixed keys", TRUE, {{-4, 7.50}})
         SELECT MIN(Id + 1) FROM edge_src INTO CURSOR edge_res
@@ -1899,14 +1901,49 @@ FUNCTION TestExactBitmapPlans() AS VOID
         VerifyTable(5, "An exact predicate may match every row", TRUE, {{1}, {2}, {3}, {4}, {5}})
         Xunit.Assert.Equal(3 * expected, SqlOptimizationCount("ExactBitmapPlans") - plans)
 
+        VAR ordered := SqlOptimizationCount("IndexOrderedPlans")
+        SELECT Id FROM exact_rows WHERE Id > 0 ORDER BY Units DESC INTO CURSOR exact_result
+        VerifySqlOptimization("IndexOrderedPlans", ordered)
+        VerifyTable(5, "All-match bitmap preserves ordered traversal", TRUE, {{1}, {2}, {3}, {5}, {4}})
+        VAR topPlans := SqlOptimizationCount("IndexOrderedTopPlans")
+        VAR visits := SqlOptimizationCount("IndexOrderedTopRows")
+        SELECT TOP 1 Id FROM exact_rows WHERE Id > 0 ORDER BY Id INTO CURSOR exact_result
+        VerifySqlOptimization("IndexOrderedTopPlans", topPlans)
+        VerifyTable(1, "All-match bitmap preserves indexed TOP", TRUE, {{1}})
+        Xunit.Assert.Equal(2 * expected, SqlOptimizationCount("IndexOrderedTopRows") - visits)
+        SELECT TOP 2 Id FROM exact_rows WHERE Id > 0 ORDER BY Units DESC INTO CURSOR exact_result
+        VerifyTable(3, "All-match bitmap preserves cutoff ties", TRUE, {{1}, {2}, {3}})
+        Xunit.Assert.Equal(2 * expected, SqlOptimizationCount("IndexOrderedTopPlans") - topPlans)
+
         plans := SqlOptimizationCount("ExactBitmapPlans")
         FOREACH VAR predicate IN <STRING>{"Units = 20 AND Extra = 1", "Extra = 1 AND Units = 20", ;
             "(Units = 20 AND Extra = 1) OR Id > 9", "Label LIKE 'A_C'"}
             SELECT Id FROM exact_rows WHERE &predicate INTO CURSOR exact_result
             VerifyTable(1, predicate, TRUE, {{3}})
         NEXT
+        VAR partial := SqlOptimizationCount("PartialBitmapPlans")
+        SELECT COUNT(*) FROM exact_rows WHERE Units >= 10 AND Extra = 1 AND Units < 30 INTO CURSOR exact_result
+        VerifyTable(1, "Merged exact bounds with a residual", TRUE, {{1}})
+        SELECT Id FROM exact_rows WHERE (Units = 20 AND Extra = 1 OR Units = 10) AND Id <= 4 INTO CURSOR exact_result
+        VerifyTable(1, "Partially covered OR remains intact", TRUE, {{3}})
+        SELECT Id FROM exact_rows WHERE (Units IS NULL OR Units = 20) AND Extra = 1 INTO CURSOR exact_result
+        VerifyTable(2, "Fully covered OR inside AND", TRUE, {{3}, {4}})
+        SELECT Id FROM exact_rows WHERE Id >= 2 AND (Extra = 1 AND (Units = 20 AND Label LIKE "A_C")) INTO CURSOR exact_result
+        VerifyTable(1, "Multiple residual terms", TRUE, {{3}})
+        SELECT (SELECT COUNT(*) FROM exact_rows WHERE Units = 20 AND Extra = 1) AS Hits ;
+            FROM exact_rows s WHERE s.Extra = 0 AND s.Label = "BCD" INTO CURSOR exact_result
+        VerifyTable(2, "Partial scalar COUNT keeps the residual", TRUE, {{1}, {1}})
+        SELECT Id FROM exact_rows WHERE Extra = 0 AND Id IN (SELECT Id FROM exact_rows WHERE Id > 0 AND Units + 1 <= 21) ;
+            INTO CURSOR exact_result
+        VerifyTable(2, "All-match candidates keep the nullable IN subquery residual", TRUE, {{2}, {5}})
+        Xunit.Assert.Equal(6 * expected, SqlOptimizationCount("PartialBitmapPlans") - partial)
+
+        partial := SqlOptimizationCount("PartialBitmapPlans")
         SELECT Id FROM exact_rows WHERE Units >= ABS(10) AND Units >= 20 AND Units < 30 INTO CURSOR exact_result
         VerifyTable(2, "Even a discarded range bound must be safe", TRUE, {{2}, {3}})
+        SELECT Id FROM exact_rows WHERE Units = 20 AND SqlVolatileProbe(Extra) = 1 INTO CURSOR exact_result
+        VerifyTable(1, "Volatile residual", TRUE, {{3}})
+        Xunit.Assert.Equal(partial, SqlOptimizationCount("PartialBitmapPlans"))
         SELECT SqlVolatileProbe(Id) AS RowId FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
         VerifyTable(2, "Volatile projections require a residual check", TRUE, {{2}, {3}})
         SELECT TOP (SqlVolatileProbe(1)) Id FROM exact_rows WHERE Units = 20 ORDER BY Id INTO CURSOR exact_result

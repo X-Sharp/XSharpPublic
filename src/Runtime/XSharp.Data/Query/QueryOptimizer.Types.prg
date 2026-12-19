@@ -69,12 +69,17 @@ INTERNAL CLASS SqlRangeBounds
     INTERNAL TableName AS STRING
     INTERNAL FieldName AS STRING
     INTERNAL Target AS SqlOptimizableTarget
+    INTERNAL OrderNumber AS LONG
     INTERNAL HasLower AS LOGIC
     INTERNAL LowerValue AS OBJECT
     INTERNAL LowerInclusive AS LOGIC
     INTERNAL HasUpper AS LOGIC
     INTERNAL UpperValue AS OBJECT
     INTERNAL UpperInclusive AS LOGIC
+
+    INTERNAL METHOD ContainsInteger(value AS LONG) AS LOGIC
+        RETURN (!SELF:HasLower .OR. IIF(SELF:LowerInclusive, value >= (LONG)SELF:LowerValue, value > (LONG)SELF:LowerValue)) .AND. ;
+            (!SELF:HasUpper .OR. IIF(SELF:UpperInclusive, value <= (LONG)SELF:UpperValue, value < (LONG)SELF:UpperValue))
 END CLASS
 
 INTERNAL CLASS SqlOptimizerWorkAreaScope

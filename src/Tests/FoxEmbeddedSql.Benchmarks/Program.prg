@@ -2,6 +2,7 @@
 USING System.Collections.Generic
 USING System.Diagnostics
 USING System.Globalization
+USING XSharp.Data
 USING XSharp.VFP
 
 FUNCTION Start(args AS STRING[]) AS VOID STRICT
@@ -79,6 +80,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExactSelection", { warmup, runs => ExactSelectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessPrimitives", { warmup, runs => BitmapAccessPrimitivesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapDensity", { warmup, runs => BitmapDensityBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreMultiTag", { warmup, runs => RushmoreMultiTagBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreNegatedResidual", { warmup, runs => RushmoreNegatedResidualBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreStandaloneNot", { warmup, runs => RushmoreStandaloneNotBenchmark(warmup, runs) }})
@@ -287,6 +291,139 @@ FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
     RETURN samples[middle]
+
+STATIC FUNCTION BitmapAccessPrimitivesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR pct IN <INT>{1, 90, 100}
+        VAR bitmap := RecordBitmap{}
+        bitmap:Length := 1000003
+        VAR matches := 0
+        LOCAL expected := 0 AS INT64
+        FOR VAR n := 1 TO bitmap:Length
+            IF n * 37 % 100 < pct
+                bitmap:SetMatchState(n, RecordBitmap.RecordMatchState.Match)
+                expected += n
+                matches++
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {pct}% matches, " + bitmap:Length:ToString() + " bits")
+        VAR count := 0
+        VAR allMatched := FALSE
+        VAR elapsed := MeasureStatement({ =>
+            count := bitmap:CountMatches()
+            allMatched := bitmap:IsAllMatch()
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF count != matches .OR. allMatched != (pct == 100)
+                THROW Exception{"Unexpected bitmap count"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  CountMatches and IsAllMatch median {elapsed:F3} ms")
+        LOCAL checksum := 0 AS INT64
+        elapsed := MeasureStatement({ =>
+            checksum := 0
+            VAR n := bitmap:NextMatch(1)
+            DO WHILE n > 0
+                checksum += n
+                n := bitmap:NextMatch(n + 1)
+            ENDDO
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF checksum != expected
+                THROW Exception{"Unexpected bitmap traversal checksum"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  NextMatch median {elapsed:F3} ms")
+    NEXT
+    RETURN
+
+STATIC FUNCTION BitmapDensityBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR physical IN <LOGIC>{FALSE, TRUE}
+        SET DELETED OFF
+        IF physical
+            CREATE TABLE density FREE (id I)
+        ELSE
+            CREATE CURSOR density (id I)
+        ENDIF
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        FOR VAR n := 1 TO 10000
+            DbAppend()
+            FieldPut(1, n)
+            IF n % 13 == 0 .AND. !rdd:Delete()
+                THROW Exception{"Cannot mark density row deleted"}
+            ENDIF
+        NEXT
+        FOREACH VAR hideDeleted IN <LOGIC>{FALSE, TRUE}
+            SetDeleted(hideDeleted)
+            FOREACH VAR clustered IN <LOGIC>{FALSE, TRUE}
+                VAR storage := IIF(physical, "DBF", "Memory")
+                VAR layout := IIF(clustered, "Clustered", "Interleaved")
+                Console.WriteLine(i"  {storage} {layout}, SET DELETED {hideDeleted}")
+                FOREACH VAR pct IN <INT>{1, 25, 50, 75, 90, 100}
+                    VAR bitmap := RecordBitmap{}
+                    bitmap:Length := 10000
+                    VAR matches := 0
+                    VAR expected := 0
+                    FOR VAR n := 1 TO bitmap:Length
+                        IF IIF(clustered, n <= pct * 100, n * 37 % 100 < pct)
+                            bitmap:SetMatchState(n, RecordBitmap.RecordMatchState.Match)
+                            IF !hideDeleted .OR. n % 13 != 0
+                                matches++
+                                expected += n
+                            ENDIF
+                        ENDIF
+                    NEXT
+                    VAR direct := TimeBitmapWalk(rdd, bitmap, TRUE, matches, expected, warmups, iterations)
+                    VAR scanTime := TimeBitmapWalk(rdd, bitmap, FALSE, matches, expected, warmups, iterations)
+                    Console.WriteLine(i"  {pct}% median GoTo {direct:F3} ms, Skip {scanTime:F3} ms")
+                NEXT
+            NEXT
+        NEXT
+        DbCloseArea("density")
+    NEXT
+    RETURN
+
+STATIC FUNCTION TimeBitmapWalk(rdd AS XSharp.RDD.IRdd, bitmap AS RecordBitmap, direct AS LOGIC, ;
+        matches AS INT, expected AS INT, warmups AS INT, iterations AS INT) AS REAL8
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    VAR hideDeleted := SetDeleted()
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR count := 0
+        VAR checksum := 0
+        timer:Restart()
+        IF direct
+            VAR n := bitmap:NextMatch(1)
+            DO WHILE n > 0
+                IF !rdd:GoTo((DWORD)n) .OR. rdd:EoF
+                    THROW Exception{"Density GoTo failed"}
+                ENDIF
+                IF !hideDeleted .OR. !rdd:Deleted
+                    count++
+                    checksum += (INT)rdd:GetValue(1)
+                ENDIF
+                n := bitmap:NextMatch(n + 1)
+            ENDDO
+        ELSE
+            IF !rdd:GoTop()
+                THROW Exception{"Density GoTop failed"}
+            ENDIF
+            DO WHILE !rdd:EoF
+                IF bitmap:GetMatchState((INT)rdd:RecNo) == RecordBitmap.RecordMatchState.Match
+                    count++
+                    checksum += (INT)rdd:GetValue(1)
+                ENDIF
+                IF !rdd:Skip(1)
+                    THROW Exception{"Density Skip failed"}
+                ENDIF
+            ENDDO
+        ENDIF
+        timer:Stop()
+        IF count != matches .OR. checksum != expected
+            THROW Exception{"Unexpected density traversal count or checksum"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    RETURN SampleMedian(samples)
 
 STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR memo_writer (Notes M)

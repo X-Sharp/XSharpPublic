@@ -153,10 +153,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             END TRY
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
-            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
+            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. ;
                !ContainsPotentiallyVolatileExpression(query:WhereClause)
-                VAR candidateBitmap := QueryOptimizer.TryEvaluateExpression(query:WhereClause, ;
-                    recordCount, aliasScope, TRUE, innerTable, OUT VAR exact)
+                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact)
                 IF exact .AND. aggContext != NULL
                     aggContext:ExactBitmap := candidateBitmap
                 ENDIF
@@ -253,7 +252,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         kind AS SqlInMemorySubqueryKind, result AS SqlSubqueryResult) AS LOGIC
         LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
         VAR bitmap := plan:InnerBitmap
-        LOCAL emptyByBitmap := bitmap != NULL .AND. bitmap:NextMatch(1) == 0 AS LOGIC
+        VAR firstMatch := IIF(bitmap != NULL, bitmap:NextMatch(1), 0)
 
         LOCAL aggGroup := NULL AS SqlAggregateGroup
         IF kind == SqlInMemorySubqueryKind.Scalar .AND. plan:AggregationContext != NULL
@@ -274,13 +273,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR direct := aggGroup != NULL .AND. TryReadDirectAggregate(plan:GroupScope:SelectContext, plan:AggregationContext, aggGroup)
-        IF !direct .AND. recordCount > 0 .AND. !emptyByBitmap
+        IF !direct .AND. recordCount > 0 .AND. (bitmap == NULL .OR. firstMatch > 0)
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
             VAR predicate := plan:WherePlan
 
             IF useDirectBitmap
-                LOCAL nextRec := bitmap:NextMatch(1) AS LONG
+                VAR nextRec := firstMatch
                 DO WHILE nextRec > 0
                     IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)

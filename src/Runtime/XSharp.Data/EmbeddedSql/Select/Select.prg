@@ -89,6 +89,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
+    INTERNAL IndexRange AS SqlRangeBounds
 END CLASS
 
 // The root is the worst retained row. Keep ties outside the heap because
@@ -268,10 +269,15 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC MultiTableCandidatePlans AS INT
     INTERNAL STATIC WherePrefilteredJoins AS INT
     INTERNAL STATIC ExactBitmapPlans AS INT
+    INTERNAL STATIC PartialBitmapPlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
     INTERNAL STATIC RecordCountPlans AS INT
     INTERNAL STATIC BitmapCountPlans AS INT
     INTERNAL STATIC IndexMinMaxPlans AS INT
+    INTERNAL STATIC IndexRangeOrderPlans AS INT
+    INTERNAL STATIC IndexRangeMinMaxPlans AS INT
+    INTERNAL STATIC BitmapIndexOrderPlans AS INT
+    INTERNAL STATIC BitmapIndexMinMaxPlans AS INT
     INTERNAL STATIC IndexedOrPlans AS INT
     INTERNAL STATIC IndexedOrResidualEvaluations AS INT
     INTERNAL STATIC AccessPlanFallbacks AS INT
@@ -591,11 +597,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 hasOuterJoin, outerJoinState, aliasScope)
             VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                 wherePlan, multiTableWhereCandidates, childCorrelationScope)
+            VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
+            LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
+            IF wherePlan:HasWhereClause
+                wherePlan:IndexRange := IIF(aggregateMode, aggregationContext:IndexRange, ;
+                    OrderedIntegerRange(selectCtx, aliasScope, projections))
+            ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                 hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
 
-            VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
-            LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
             outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, ;
@@ -647,6 +657,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
             IF indexedOrder != NULL
                 accessPlan:RowSource := indexedOrder
+                IF indexedOrder:Bounds != NULL
+                    accessPlan:RequiresWhereEvaluation := FALSE
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
+                ELSEIF indexedOrder:Bitmap != NULL
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
+                ENDIF
                 IF outputPlan:BufferRows
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
                 ELSE
@@ -715,7 +731,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN FALSE
 
     PRIVATE STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
-        projections AS IList<SqlSelectProjection>) AS INT
+        projections AS IList<SqlSelectProjection>, validate := TRUE AS LOGIC) AS INT
         IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
             RETURN 0
         ENDIF
@@ -723,6 +739,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST
             IF Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ordinal)
                 IF ordinal < 1 .OR. ordinal > projections:Count
+                    IF !validate
+                        RETURN 0
+                    ENDIF
                     THROW Error{"ORDER BY ordinal is outside the SELECT list"}
                 ENDIF
                 RETURN ordinal
@@ -870,7 +889,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             List<USUAL>{}, NULL) AS List<USUAL>
 
         IF aggregateMode .AND. (aggregationContext:DirectCount .OR. aggregationContext:MinMaxField != NULL)
-            aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
+            IF aggregationContext:DirectCount .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
+                aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
+            ENDIF
             continueProcessing := !TryReadDirectAggregate(selectCtx, aggregationContext, aggregationContext:Groups[0])
         ENDIF
         IF indexedOrder == NULL .AND. (continueProcessing .OR. state:AccessPlan:ExactBitmap != NULL)

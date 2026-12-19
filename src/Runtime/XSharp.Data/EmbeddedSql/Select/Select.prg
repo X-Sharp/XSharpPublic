@@ -276,6 +276,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC PartialBitmapPlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
     INTERNAL STATIC RecordCountPlans AS INT
+    INTERNAL STATIC RangeCountPlans AS INT
     INTERNAL STATIC BitmapCountPlans AS INT
     INTERNAL STATIC IndexMinMaxPlans AS INT
     INTERNAL STATIC IndexRangeOrderPlans AS INT
@@ -629,7 +630,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 wherePlan:Probe := wherePlan:ProbeRange != NULL
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
+                hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope, aggregationContext)
 
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 

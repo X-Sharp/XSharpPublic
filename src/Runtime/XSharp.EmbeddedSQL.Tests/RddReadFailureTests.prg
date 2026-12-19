@@ -46,6 +46,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             RETURN SUPER:Seek(info)
 
+        PUBLIC OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD, info AS XSharp.RDD.Support.DbOrderInfo) AS OBJECT
+            IF nOrdinal == DBOI_POSITION
+                IF SELF:FailOnce("position")
+                    THROW IOException{"Index position failed"}
+                ELSEIF SELF:FailOnce("storage")
+                    RuntimeState.LastRddError := RddError{"Index position failed"}
+                    RETURN 0u
+                ELSEIF SELF:FailOnce("missing")
+                    RETURN 0u
+                ELSEIF SELF:FailOnce("invalid")
+                    RETURN SELF:RecCount + 1u
+                ENDIF
+            ENDIF
+            RETURN SUPER:OrderInfo(nOrdinal, info)
+
         PUBLIC OVERRIDE METHOD GoBottom() AS LOGIC
             IF SELF:FailOnce("bottom")
                 RETURN FALSE
@@ -820,30 +835,62 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        PRIVATE STATIC METHOD PrepareRangeRows() AS ReadFaultRdd
+            VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+            FOR VAR n := 4 TO 1024
+                DbAppend()
+                FieldPut(1, n)
+                FieldPut(2, n * 10)
+            NEXT
+            INDEX ON id TAG byid
+            INDEX ON qty TAG byqty
+            OrdSetFocus(0)
+            DbGoTo(512)
+            SET OPTIMIZE ON
+            SET DELETED OFF
+            RETURN driver
+
+        [Fact];
+        PUBLIC METHOD RangePositionFallback() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                VAR ranges := SqlOptimizationCount("BroadRangePlans")
+                VAR bitmaps := SqlOptimizationCount("BitmapCountPlans")
+                driver:Fault := "missing"
+                SELECT COUNT(*) FROM faultrows WHERE id > 65 INTO CURSOR hits
+                VerifyTable(1, "Missing key position falls back to a bitmap", TRUE, {{959}})
+                Check.Equal(bitmaps + 1, SqlOptimizationCount("BitmapCountPlans"))
+                SELECT faultrows
+                driver:Fault := "invalid"
+                SELECT SUM(id) FROM faultrows WHERE id > 65 INTO CURSOR hits
+                VerifyTable(1, "Invalid key position falls back to scanning matches", TRUE, {{522655}})
+                Check.Equal(2, driver:Hits)
+                Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
+                Check.Equal(ranges, SqlOptimizationCount("BroadRangePlans"))
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("bottom", FALSE), InlineData("seek", FALSE)];
         [InlineData("top", TRUE), InlineData("bottom", TRUE), InlineData("skip", TRUE), InlineData("id", TRUE)];
+        [InlineData("position", TRUE), InlineData("storage", TRUE)];
         PUBLIC METHOD AdaptiveReadFailure(operation AS STRING, broad AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
-                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
-                FOR VAR n := 4 TO 1024
-                    DbAppend()
-                    FieldPut(1, n)
-                    FieldPut(2, n * 10)
-                NEXT
-                INDEX ON id TAG byid
-                INDEX ON qty TAG byqty
-                OrdSetFocus(0)
-                DbGoTo(512)
-                SET OPTIMIZE ON
-                SET DELETED OFF
+                VAR driver := PrepareRangeRows()
                 VAR fallbacks := SqlOptimizationCount("AdaptiveTopFallbacks")
                 VAR endpoints := SqlOptimizationCount("AdaptiveMinMaxFallbacks")
                 VAR ranges := SqlOptimizationCount("BroadRangePlans")
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
                 _TALLY := 77
                 driver:Fault := operation
                 LOCAL execute := { =>
-                    IF broad
-                        SELECT COUNT(*) FROM faultrows WHERE id BETWEEN 4 AND 1022 INTO CURSOR failedresult
+                    IF operation == "position" .OR. operation == "storage"
+                        SELECT COUNT(*) FROM faultrows WHERE id > 65 INTO CURSOR failedresult
+                    ELSEIF broad
+                        SELECT SUM(id) FROM faultrows WHERE id BETWEEN 2 AND 1022 INTO CURSOR failedresult
                     ELSEIF operation == "bottom"
                         SELECT MIN(qty), MAX(qty) FROM faultrows WHERE id > 0 INTO CURSOR failedresult
                     ELSEIF operation == "seek"
@@ -853,7 +900,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         SELECT TOP 5 id FROM faultrows WHERE id > 0 ORDER BY qty INTO CURSOR failedresult
                     ENDIF
                 } AS Action
-                IF operation == "id"
+                IF operation == "id" .OR. operation == "position"
                     Check.ThrowsAny<IOException>(execute)
                 ELSE
                     Check.ThrowsAny<RddError>(execute)
@@ -862,6 +909,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(fallbacks + IIF(operation == "seek", 1, 0), SqlOptimizationCount("AdaptiveTopFallbacks"))
                 Check.Equal(endpoints, SqlOptimizationCount("AdaptiveMinMaxFallbacks"))
                 Check.Equal(ranges, SqlOptimizationCount("BroadRangePlans"))
+                Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
                 Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("failedresult"))
                 Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)

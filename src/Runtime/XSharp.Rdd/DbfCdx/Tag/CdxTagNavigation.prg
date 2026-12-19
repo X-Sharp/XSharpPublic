@@ -491,23 +491,27 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         PRIVATE METHOD _findItemPos() AS DWORD
-
-            IF SELF:Stack:Empty
+            VAR entry := SELF:CurrentStack
+            IF entry == NULL .OR. !(entry:Page IS CdxLeafPage) .OR. entry:Pos >= entry:Page:NumKeys
                 RETURN MISSING_PAGE
             ENDIF
-            // this assumes the top of the stack has the leaf page where our key is.
-            // we count the # of keys to the right of that page and add the pos on the top of the stack
-            LOCAL page  := (CdxTreePage) SELF:CurrentStack:Page AS CdxTreePage
-            LOCAL pos AS DWORD
-            pos := SELF:CurrentStack:Pos
+            // Count preceding leaf keys in physical order, even for a descending tag.
+            VAR page := entry:Page
+            VAR start := page:PageNo
+            LOCAL pos := (DWORD)entry:Pos + 1 AS DWORD
             DO WHILE page:HasLeft
-                VAR nextPage := page:LeftPtr
-                page := SELF:GetPage(nextPage)
+                VAR previous := SELF:GetPage(page:LeftPtr)
+                // A cycle must revisit the starting page or violate a back link.
+                IF !(previous IS CdxLeafPage) .OR. previous:PageNo == start .OR. ;
+                   previous:RightPtr != page:PageNo .OR. pos >= MISSING_PAGE - previous:NumKeys
+                    SELF:ThrowException(Subcodes.ERDD_INVALID_ORDER, Gencode.EG_CORRUPTION, ;
+                        "CdxTag._findItemPos", "Invalid CDX leaf chain at page " + page:PageNoX)
+                    RETURN MISSING_PAGE
+                ENDIF
+                page := previous
                 pos += page:NumKeys
             ENDDO
-            RETURN pos+1
-
-
+            RETURN pos
 
         PRIVATE METHOD _getScopePos() AS DWORD
             LOCAL first AS DWORD

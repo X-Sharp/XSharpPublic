@@ -76,9 +76,12 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL Groups AS List<SqlAggregateGroup>
     INTERNAL SourceRdds AS IRdd[]
     INTERNAL DirectCount AS LOGIC
+    INTERNAL RangeCount := -1 AS LONG
+    INTERNAL RangeRecords AS LONG
     INTERNAL MinMaxField AS RddFieldInfo
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL ProbeAliases AS SqlAliasScope
+    INTERNAL ProbeRange AS SqlRangeBounds
     INTERNAL ExactBitmap AS RecordBitmap
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
@@ -384,16 +387,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context:MinMaxField := field
         RETURN
 
+    PRIVATE STATIC METHOD CanBoundEndpoint(field AS RddFieldInfo) AS LOGIC
+        RETURN !SetDeleted() .AND. !field:Flags:HasFlag(DBFFieldFlags.Nullable)
+
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
         group AS SqlAggregateGroup) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         IF context:MinMaxField != NULL
-            IF query:WhereClause != NULL .AND. context:IndexRange == NULL .AND. !DenseBitmap(context:ExactBitmap, rdd)
-                RETURN FALSE
+            VAR limit := 64
+            IF query:WhereClause != NULL .AND. context:IndexRange == NULL
+                IF !DenseBitmap(context:ExactBitmap, rdd, OUT VAR excluded)
+                    RETURN FALSE
+                ENDIF
+                // A complete, nonnullable order must have a match within this many keys.
+                IF CanBoundEndpoint(context:MinMaxField)
+                    limit := excluded + 1
+                ENDIF
             ENDIF
-            RETURN IsStableDbfSource(rdd) .AND. TryReadIndexMinMax(context, group)
+            RETURN IsStableDbfSource(rdd) .AND. TryReadIndexMinMax(context, group, NULL, limit)
         ENDIF
-        IF !context:DirectCount .OR. SetDeleted() .OR. (query:WhereClause != NULL .AND. context:ExactBitmap == NULL) .OR. ;
+        IF !context:DirectCount .OR. SetDeleted() .OR. ;
+           (query:WhereClause != NULL .AND. context:ExactBitmap == NULL .AND. context:RangeCount < 0) .OR. ;
            !IsStableDbfSource(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN FALSE
         ENDIF
@@ -404,7 +418,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF records > Int32.MaxValue
             RETURN FALSE
         ENDIF
-        IF context:ExactBitmap != NULL
+        IF context:RangeCount >= 0
+            IF context:RangeRecords != records
+                RETURN FALSE
+            ENDIF
+            group:InputCount := context:RangeCount
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.RangeCountPlans)
+        ELSEIF context:ExactBitmap != NULL
             IF context:ExactBitmap:Length != (LONG)records
                 RETURN FALSE
             ENDIF
@@ -418,15 +438,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryReadIndexMinMax(context AS SqlSelectAggregationContext, group AS SqlAggregateGroup, ;
-        predicate := NULL AS SqlExpressionPlan) AS LOGIC
+        predicate := NULL AS SqlExpressionPlan, limit := 64 AS INT) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         IF !TryFindFieldOrder(rdd, context:MinMaxField, context:IndexRange, OUT VAR temporaryOrder, OUT VAR descending)
             RETURN FALSE
         ENDIF
         IF predicate == NULL
-            RETURN ReadIndexEndpoints(context, group, temporaryOrder, descending, NULL)
+            RETURN ReadIndexEndpoints(context, group, temporaryOrder, descending, NULL, limit)
         ENDIF
-        IF RunIndexProbe(rdd, { => ReadIndexEndpoints(context, group, temporaryOrder, descending, predicate) })
+        IF RunIndexProbe(rdd, { => ReadIndexEndpoints(context, group, temporaryOrder, descending, predicate, limit) })
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxPlans)
             RETURN TRUE
         ENDIF
@@ -434,13 +454,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF context:ProbeAliases != NULL
             context:AggregateEvaluators[1] := SqlExpressionPlan.ForField(rdd, (DWORD)context:MinMaxField:Ordinal)
         ENDIF
-        context:MinMaxField := NULL
+        // Avoid repeating the same 64 visits when the bitmap cannot extend the probe.
+        IF !CanBoundEndpoint(context:MinMaxField)
+            context:MinMaxField := NULL
+        ENDIF
         context:ProbeAliases := NULL
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxFallbacks)
         RETURN FALSE
 
     PRIVATE STATIC METHOD ReadIndexEndpoints(context AS SqlSelectAggregationContext, group AS SqlAggregateGroup, ;
-        temporaryOrder AS LONG, descending AS LOGIC, predicate AS SqlExpressionPlan) AS LOGIC
+        temporaryOrder AS LONG, descending AS LOGIC, predicate AS SqlExpressionPlan, limit AS INT) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         VAR states := group:States
         VAR fromTop := (states[1]:FunctionType == XTokenType.MAX) == descending
@@ -449,13 +472,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF temporaryOrder != 0
                 SqlWorkarea.SetOrderChecked(rdd, temporaryOrder)
             ENDIF
-            IF !TryReadIndexEndpoint(rdd, context, fromTop, descending, predicate, REF visited, OUT VAR first)
+            IF !TryReadIndexEndpoint(rdd, context, fromTop, descending, predicate, limit, REF visited, OUT VAR first)
                 RETURN FALSE
             ENDIF
             IF !first:IsNull
                 // Leave both aggregate slots untouched if either boundary needs a scan.
                 IF states:Length == 2
-                    IF !TryReadIndexEndpoint(rdd, context, !fromTop, descending, predicate, REF visited, OUT VAR second)
+                    IF !TryReadIndexEndpoint(rdd, context, !fromTop, descending, predicate, limit, REF visited, OUT VAR second)
                         RETURN FALSE
                     ENDIF
                     UpdateAggregate(states[2], second, FALSE)
@@ -480,7 +503,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     PRIVATE STATIC METHOD TryReadIndexEndpoint(rdd AS IRdd, context AS SqlSelectAggregationContext, ;
-        fromTop AS LOGIC, descending AS LOGIC, predicate AS SqlExpressionPlan, visited REF INT, value OUT USUAL) AS LOGIC
+        fromTop AS LOGIC, descending AS LOGIC, predicate AS SqlExpressionPlan, limit AS INT, visited REF INT, value OUT USUAL) AS LOGIC
         VAR field := context:MinMaxField
         VAR bitmap := context:ExactBitmap
         VAR start := visited
@@ -502,7 +525,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
             // Even a dense filter can have a long gap at either end of a different tag.
-            IF (predicate != NULL .OR. bitmap != NULL) .AND. visited - start >= 64
+            IF (predicate != NULL .OR. bitmap != NULL) .AND. visited - start >= limit
                 RETURN FALSE
             ENDIF
             SqlWorkarea.SkipChecked(rdd, IIF(fromTop, 1, -1))

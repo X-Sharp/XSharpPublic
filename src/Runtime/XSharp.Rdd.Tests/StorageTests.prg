@@ -1301,6 +1301,85 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             ENDIF
             RETURN
 
+        PRIVATE STATIC METHOD CreatePositionOrder(table AS DBFCDX) AS VOID
+            // Reverse physical order, with three records per key across multiple leaves.
+            FOR VAR id := 256 DOWNTO 1
+                FOR VAR n := 1 TO 3
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, id))
+                NEXT
+            NEXT
+            Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD CdxKeyPosition(driver AS STRING) AS VOID
+            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}}, {table, name, indexName =>
+                CreatePositionOrder(table)
+                FOREACH VAR descending IN <LOGIC>{TRUE, FALSE}
+                    table:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
+                    Assert.True(table:GoTop())
+                    Assert.Equal((DWORD)IIF(descending, 768, 1), (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}))
+                    Assert.True(table:Seek(DbSeekInfo{}{Value := 128, Last := descending}))
+                    FOR VAR i := 0 TO 2
+                        Assert.Equal((DWORD)(382 + i), (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}))
+                        Assert.Equal((DWORD)(385 + i), table:RecNo)
+                        Assert.True(table:Skip(IIF(descending, -1, 1)))
+                    NEXT
+                    Assert.True(table:GoBottom())
+                    Assert.Equal((DWORD)IIF(descending, 1, 768), (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}))
+                    Assert.True(table:Skip(1))
+                    Assert.True(table:EoF)
+                    Assert.Equal(0u, (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}))
+                NEXT
+                table:OrderInfo(DBOI_SCOPETOP, DbOrderInfo{}{Result := 128})
+                table:OrderInfo(DBOI_SCOPEBOTTOM, DbOrderInfo{}{Result := 130})
+                Assert.True(table:GoBottom())
+                Assert.Equal(9u, (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}))
+            }, driver)
+            RETURN
+
+        [Theory, InlineData("cycle"), InlineData("backlink"), InlineData("missing"), InlineData("branch")];
+        PUBLIC METHOD CorruptCdxKeyPosition(fault AS STRING) AS VOID
+            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Id", "N", 7, 0}}, {table, name, indexName =>
+                CreatePositionOrder(table)
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                VAR bytes := File.ReadAllBytes(indexName)
+                // Find the last non-root leaf. Its sibling pointers are at offsets 4 and 8.
+                VAR last := 0
+                FOR VAR offset := 1024 TO bytes:Length - 512 STEP 512
+                    VAR kind := BitConverter.ToUInt16(bytes, offset)
+                    IF (kind == 2 .OR. kind == 6) .AND. BitConverter.ToInt32(bytes, offset + 8) == -1
+                        last := offset
+                        EXIT
+                    ENDIF
+                NEXT
+                Assert.True(last > 0)
+                VAR previous := BitConverter.ToInt32(bytes, last + 4)
+                Assert.Equal(last, BitConverter.ToInt32(bytes, previous + 8))
+                SWITCH fault
+                CASE "cycle"
+                    BitConverter.GetBytes(last):CopyTo(bytes, previous + 4)
+                    BitConverter.GetBytes(previous):CopyTo(bytes, last + 8)
+                CASE "backlink"
+                    BitConverter.GetBytes(-1):CopyTo(bytes, previous + 8)
+                CASE "missing"
+                    BitConverter.GetBytes(bytes:Length):CopyTo(bytes, last + 4)
+                CASE "branch"
+                    BitConverter.GetBytes((WORD)0):CopyTo(bytes, previous)
+                END SWITCH
+                File.WriteAllBytes(indexName, bytes)
+                Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                Assert.True(reader:GoBottom())
+                VAR failure := Assert.Throws<RddError>({ => reader:OrderInfo(DBOI_POSITION, DbOrderInfo{}) })
+                Assert.Same(failure, RuntimeState.LastRddError)
+                Assert.Equal((DWORD)Gencode.EG_CORRUPTION, failure:GenCode)
+                Assert.Equal((DWORD)Subcodes.ERDD_INVALID_ORDER, failure:SubCode)
+            })
+            RETURN
+
         [Theory, InlineData("F", 4, FALSE), InlineData("F:N", 5, TRUE), InlineData("F", 8, TRUE), ;
             InlineData("F", 12, FALSE), InlineData("B", 8, TRUE), InlineData("B:N", 8, FALSE)];
         PUBLIC METHOD FloatingPointCdx(fieldType AS STRING, width AS INT, populated AS LOGIC) AS VOID

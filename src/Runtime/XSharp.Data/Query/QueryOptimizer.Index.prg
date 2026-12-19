@@ -64,10 +64,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF fieldType == "I"
             RETURN value IS LONG
         ENDIF
-        // The fast literal reader uses Double for integers outside Int32. From 2^53
-        // onward adjacent integers can map to the same key.
         RETURN (value IS LONG VAR n .AND. n != 0) .OR. ;
-            (value IS REAL8 VAR number .AND. number != 0 .AND. Math.Abs(number) < 9007199254740992.0)
+            (value IS REAL8 VAR number .AND. IsExactNumber(number))
+
+    // CDX distinguishes signed zero. From 2^53 adjacent integers can map to the same key.
+    PRIVATE STATIC METHOD IsExactNumber(number AS REAL8) AS LOGIC
+        RETURN number != 0 .AND. Math.Abs(number) < 9007199254740992.0
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap

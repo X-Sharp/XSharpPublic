@@ -275,9 +275,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     RETURN FALSE
                 ENDIF
                 VAR field := rdd:GetField(pos)
-                // Without an ordering field, only a nonnullable Integer range can be inverted.
-                IF bounds:RangeField == NULL .AND. (field:FieldType != DbFieldType.Integer .OR. ;
-                   field:Flags:HasFlag(DBFFieldFlags.Nullable))
+                // Inverting a range would include NULL keys.
+                IF bounds:RangeField == NULL .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable)
                     RETURN FALSE
                 ENDIF
                 bounds:RangeField := field
@@ -339,7 +338,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN FALSE
             ENDIF
             VAR key := (REAL8)number
-            IF key == 0 .OR. Double.IsNaN(key) .OR. Double.IsInfinity(key)
+            IF !IsExactNumber(key)
                 RETURN FALSE
             ENDIF
             value := key

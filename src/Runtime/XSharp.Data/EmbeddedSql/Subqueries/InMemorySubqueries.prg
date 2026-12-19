@@ -154,15 +154,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             END TRY
             IF aggContext?:MinMaxField != NULL
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
-                    aggContext:MinMaxField, TRUE, OUT VAR probe)
-                IF probe != NULL
+                    aggContext:MinMaxField, TRUE, OUT aggContext:ProbeRange)
+                IF aggContext:ProbeRange != NULL
                     aggContext:ProbeAliases := aliasScope
                 ENDIF
             ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL .AND. ;
                !ContainsPotentiallyVolatileExpression(query:WhereClause)
-                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact)
+                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, aggContext)
                 IF exact .AND. aggContext != NULL
                     aggContext:ExactBitmap := candidateBitmap
                 ENDIF
@@ -287,7 +287,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 direct := TryReadIndexMinMax(context, aggGroup, plan:WherePlan)
                 IF !direct
-                    plan:InnerBitmap := SelectBitmap(query, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, OUT VAR _)
+                    plan:InnerBitmap := SelectBitmap(query, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, ;
+                        OUT VAR exact, context, context:ProbeRange)
+                    IF exact
+                        context:ExactBitmap := plan:InnerBitmap
+                        direct := TryReadDirectAggregate(query, context, aggGroup)
+                    ENDIF
                 ENDIF
             ENDIF
         ENDIF

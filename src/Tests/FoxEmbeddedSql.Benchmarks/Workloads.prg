@@ -493,6 +493,27 @@ STATIC FUNCTION PrepareBitmapRows(rows AS INT) AS VOID
     OrdSetFocus(0)
     RETURN
 
+FUNCTION RangeAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(10000)
+    FOREACH VAR excluded IN <INT>{0, 64, 65, 100, 1000, 2500, 5000, 7500, 9000, 9900}
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{10000 - excluded}, i" WHERE id > {excluded}")
+    NEXT
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{100}, " WHERE id <= 100")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE id BETWEEN 501 AND 9500")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{45004500}, " WHERE grp BETWEEN 5 AND 94")
+
+    // Both ends of the rev index miss the first 500 records.
+    ReportBitmapRows(warmups, iterations, "id BETWEEN 501 AND 9500 ORDER BY rev", 9500, -1)
+    ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{501, 9500}, " WHERE id BETWEEN 501 AND 9500")
+    ReportExactAggregate(warmups, iterations, "(SELECT MIN(rev) FROM exact_rows WHERE id <= 9000) AS lo", ;
+        <INT>{1001}, " s WHERE s.id = 1")
+    DbCloseArea("exact_rows")
+
+    PrepareTypedBitmapRows()
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9900}, " WHERE dayval > {^2024-04-09}")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty BETWEEN 501.25 AND 9500.25")
+    RETURN
+
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)
@@ -547,6 +568,14 @@ FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOI
         DbCloseArea("exact_rows")
     NEXT
 
+    PrepareTypedBitmapRows()
+    ReportBitmapRows(warmups, iterations, "dayval >= {^2024-01-21} ORDER BY dayval", 21, 1)
+    ReportBitmapRows(warmups, iterations, "qty <= 9000.25 ORDER BY qty DESC", 9000, -1)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty <= 9000.25")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{182}, " WHERE dayval <= {^2024-06-30}")
+    RETURN
+
+STATIC FUNCTION PrepareTypedBitmapRows() AS VOID
     CREATE CURSOR exact_rows (id I, dayval D, qty N(8,2))
     VAR startDate := SToD("20231231")
     FOR VAR n := 1 TO 10000
@@ -558,10 +587,6 @@ FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOI
     INDEX ON dayval TAG byday
     INDEX ON qty TAG byqty
     OrdSetFocus(0)
-    ReportBitmapRows(warmups, iterations, "dayval >= {^2024-01-21} ORDER BY dayval", 21, 1)
-    ReportBitmapRows(warmups, iterations, "qty <= 9000.25 ORDER BY qty DESC", 9000, -1)
-    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty <= 9000.25")
-    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{182}, " WHERE dayval <= {^2024-06-30}")
     RETURN
 
 STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS STRING, ;

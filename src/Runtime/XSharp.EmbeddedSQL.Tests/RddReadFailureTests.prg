@@ -574,6 +574,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("top"), InlineData("seek"), InlineData("bottom"), InlineData("field"), InlineData("skip")];
+        PUBLIC METHOD AggregateReadFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTo(2)
+                VAR savedOptimize := RuntimeState.Optimize
+                VAR savedDeleted := SetDeleted()
+                LOCAL execute := { =>
+                    IF operation == "top"
+                        SELECT COUNT(*) FROM faultrows INTO CURSOR failedresult
+                    ELSEIF operation == "seek"
+                        SELECT COUNT(*) FROM faultrows WHERE id = 2 INTO CURSOR failedresult
+                    ELSEIF operation == "skip"
+                        SELECT MIN(qty) FROM faultrows INTO CURSOR failedresult
+                    ELSE
+                        SELECT MAX(qty) FROM faultrows INTO CURSOR failedresult
+                    ENDIF
+                } AS Action
+                TRY
+                    SET OPTIMIZE ON
+                    SET DELETED OFF
+                    _TALLY := 77
+                    driver:Fault := operation
+                    IF operation == "field"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                    SetDeleted(savedDeleted)
+                END TRY
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(2, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("bottom", TRUE), InlineData("skip", TRUE), InlineData("field", TRUE)];
         [InlineData("skip", FALSE), InlineData("id", FALSE)];
         PUBLIC METHOD IndexOrderedReadFailure(operation AS STRING, withTop AS LOGIC) AS VOID

@@ -151,6 +151,13 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN FALSE
 
+    INTERNAL STATIC METHOD SetOrderChecked(rdd AS IRdd, number AS LONG) AS VOID
+        RuntimeState.LastRddError := NULL
+        IF !rdd:OrderListFocus(DbOrderInfo{}{Order := number})
+            ThrowRddError("Set index order", rdd:Alias)
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD GoTopChecked(rdd AS IRdd) AS VOID
         IF !rdd:GoTop()
             THROW RddError{"GoTop failed on work area: " + rdd:Alias}

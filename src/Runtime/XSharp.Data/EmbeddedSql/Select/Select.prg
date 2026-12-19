@@ -267,7 +267,11 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC StreamingGroupedJoins AS INT
     INTERNAL STATIC MultiTableCandidatePlans AS INT
     INTERNAL STATIC WherePrefilteredJoins AS INT
+    INTERNAL STATIC ExactBitmapPlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
+    INTERNAL STATIC RecordCountPlans AS INT
+    INTERNAL STATIC BitmapCountPlans AS INT
+    INTERNAL STATIC IndexMinMaxPlans AS INT
     INTERNAL STATIC IndexedOrPlans AS INT
     INTERNAL STATIC IndexedOrResidualEvaluations AS INT
     INTERNAL STATIC AccessPlanFallbacks AS INT
@@ -648,8 +652,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSE
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
                 ENDIF
-            ELSE
-                SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
             ENDIF
             TRY
                 MaterializeSelectRows(executionState, subquery)
@@ -867,6 +869,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
+        IF aggregateMode .AND. (aggregationContext:DirectCount .OR. aggregationContext:MinMaxField != NULL)
+            aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
+            continueProcessing := !TryReadDirectAggregate(selectCtx, aggregationContext, aggregationContext:Groups[0])
+        ENDIF
+        IF indexedOrder == NULL .AND. (continueProcessing .OR. state:AccessPlan:ExactBitmap != NULL)
+            SqlOptimizationDiagnostics.RecordSelectAccessPlan(state:AccessPlan)
+        ENDIF
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
             SqlWorkarea.SelectAreaFast(primarySourceArea)
             LOCAL includeRecord := TRUE AS LOGIC

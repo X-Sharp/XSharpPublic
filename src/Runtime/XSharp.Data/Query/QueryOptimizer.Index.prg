@@ -17,8 +17,22 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
+    INTERNAL STATIC METHOD IsIndexLiteral(expression AS SqlExpressionContext) AS LOGIC
+        expression := UnwrapParentheses(expression)
+        IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
+           (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
+            expression := UnwrapParentheses(prefix:Expr)
+        ENDIF
+        RETURN expression IS SqlLiteralExpressionContext
+
+    PRIVATE STATIC METHOD IsExactIntegerTag(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS LOGIC
+        RETURN tag:MatchKind == SqlIndexMatchKind.SimpleField .AND. meta:FieldType == "I" .AND. ;
+            meta:FieldLength == 4 .AND. tag:KeyType == (INT)__UsualType.Long .AND. ;
+            tag:KeySize == IIF(meta:NullableField, 5, 4)
+
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
-        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR comparison)
             RETURN NULL
         ENDIF
@@ -33,8 +47,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
             IF orderCount > 0
                 TRY
-                    VAR bitmap := EvaluateWithIndex(comparison, recordCount, scope:SavedOrder, tableAliases)
+                    VAR bitmap := EvaluateWithIndex(comparison, recordCount, scope:SavedOrder, tableAliases, OUT VAR exact)
                     IF bitmap != NULL
+                        isExact := exact
                         RETURN bitmap
                     ENDIF
                 CATCH ex AS Exception
@@ -171,7 +186,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateIsNullExpression(isNullExpr AS SqlIsNullExpressionContext, ;
-        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF isNullExpr == NULL .OR. isNullExpr:IsNegated .OR. isNullExpr:Expr == NULL
             RETURN NULL
         ENDIF
@@ -190,6 +206,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             // Non-nullable DBF columns can never contain NULL values.
             IF !meta:NullableField
                 System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.NullIndexScans)
+                isExact := TRUE
                 RETURN result
             ENDIF
             LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
@@ -212,6 +229,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.NullIndexScans)
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+            isExact := TRUE
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
@@ -223,7 +241,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
-        savedOrder AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
+        savedOrder AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         LOCAL opText := comparison:NormalizedOperator AS XTokenType
         IF opText != XTokenType.EQ .AND. opText != XTokenType.EEQ .AND. ;
            opText != XTokenType.LT .AND. opText != XTokenType.LTE .AND. ;
@@ -268,6 +287,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        isExact := IsExactIntegerTag(meta, tagMatch) .AND. IsIndexLiteral(comparison:InvariantExpression)
         LOCAL result := RecordBitmap{} AS RecordBitmap
         result:Length := recordCount
 
@@ -330,7 +350,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN result
 
     PRIVATE STATIC METHOD EvaluateBetweenExpression(betweenExpr AS SqlBetweenExpressionContext, ;
-        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF betweenExpr == NULL .OR. betweenExpr:IsNegated .OR. ;
            betweenExpr:ValueExpression == NULL .OR. ;
            betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
@@ -359,9 +380,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         bounds:HasUpper := TRUE
         bounds:UpperValue := upperValue
         bounds:UpperInclusive := TRUE
-        RETURN EvaluateRangeBoundsWithIndex(bounds, recordCount)
+        VAR bitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR exact)
+        isExact := exact .AND. IsIndexLiteral(betweenExpr:LowerExpression) .AND. IsIndexLiteral(betweenExpr:UpperExpression)
+        RETURN bitmap
 
-    PRIVATE STATIC METHOD EvaluateRangeBoundsWithIndex(bounds AS SqlRangeBounds, recordCount AS LONG) AS RecordBitmap
+    PRIVATE STATIC METHOD EvaluateRangeBoundsWithIndex(bounds AS SqlRangeBounds, recordCount AS LONG, ;
+        isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF bounds == NULL .OR. bounds:Target == NULL .OR. (!bounds:HasLower .AND. !bounds:HasUpper)
             RETURN NULL
         ENDIF
@@ -411,6 +436,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
+            isExact := IsExactIntegerTag(meta, tagMatch)
             LOCAL result := RecordBitmap{} AS RecordBitmap
             result:Length := recordCount
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
@@ -492,7 +518,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateInListExpression(inExpr AS SqlInListExpressionContext, ;
-        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF inExpr == NULL .OR. inExpr:IsNegated .OR. ;
            inExpr:ValueExpression == NULL .OR. inExpr:Items == NULL .OR. inExpr:Items:Count == 0
             RETURN NULL
@@ -502,6 +529,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        VAR literalsOnly := TRUE
         VAR rawValues := List<OBJECT>{inExpr:Items:Count}
         FOREACH VAR item IN inExpr:Items
             LOCAL unwrapped := UnwrapParentheses(item) AS SqlExpressionContext
@@ -510,6 +538,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 // Positive IN ignores NULL list entries (x = NULL is UNKNOWN, never TRUE).
                 LOOP
             ENDIF
+            literalsOnly := literalsOnly .AND. IsIndexLiteral(unwrapped)
             IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
                 RETURN NULL
             ENDIF
@@ -583,6 +612,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             NEXT
 
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
+            isExact := literalsOnly .AND. IsExactIntegerTag(meta, tagMatch)
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)

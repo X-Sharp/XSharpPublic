@@ -86,6 +86,229 @@ FUNCTION VerifyIndexEqualitySeek(previous AS INT, expected AS LOGIC) AS VOID
     ENDIF
     RETURN
 
+FUNCTION TestCountStarPlans() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        CREATE CURSOR count_src (Id I, Grp I, Qty I NULL)
+        VAR records := SqlOptimizationCount("RecordCountPlans")
+        SELECT COUNT(*) AS Total FROM count_src INTO CURSOR count_res
+        VerifySqlOptimization("RecordCountPlans", records)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        VerifySchemaColumn(DbStruct(), 1, "N", 10, 0, FALSE)
+        VerifyTable(1, "Empty COUNT still produces a row", TRUE, {{0}})
+
+        INSERT INTO count_src VALUES (1, 1, 7)
+        INSERT INTO count_src VALUES (2, 2, .NULL.)
+        INSERT INTO count_src VALUES (3, 1, 2)
+        INSERT INTO count_src VALUES (4, 2, 7)
+        SELECT count_src
+        INDEX ON Grp TAG bygrp
+        INDEX ON Qty TAG byqty
+        OrdSetFocus(0)
+        DbGoTo(3)
+        DbDelete()
+        records := SqlOptimizationCount("RecordCountPlans")
+        SELECT CNT(*) FROM count_src INTO CURSOR count_res
+        VerifySqlOptimization("RecordCountPlans", records)
+        VerifyTable(1, "CNT includes deleted records when visible", TRUE, {{4}})
+        VAR bitmaps := SqlOptimizationCount("BitmapCountPlans")
+        SELECT COUNT(*) FROM count_src s WHERE s.Grp = 1 INTO CURSOR count_res
+        VerifyTable(1, "Exact equality includes duplicate and deleted keys", TRUE, {{2}})
+        SELECT COUNT(*) FROM count_src WHERE Grp = 99 INTO CURSOR count_res
+        VerifyTable(1, "No matching keys", TRUE, {{0}})
+        SELECT COUNT(*) FROM count_src WHERE Grp > 0 INTO CURSOR count_res
+        VerifyTable(1, "All keys match", TRUE, {{4}})
+        SELECT COUNT(*) FROM count_src WHERE Qty IS NULL INTO CURSOR count_res
+        VerifyTable(1, "Indexed NULL", TRUE, {{1}})
+        SELECT COUNT(*) FROM count_src WHERE NOT (Grp = 1) INTO CURSOR count_res
+        VerifyTable(1, "Exact nonnullable complement", TRUE, {{2}})
+        Xunit.Assert.Equal(IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 5, 0), ;
+            SqlOptimizationCount("BitmapCountPlans") - bitmaps)
+        SELECT count_src
+        Xunit.Assert.Equal(3, (INT)RecNo())
+        Xunit.Assert.Equal(0, (INT)IndexOrd())
+
+        records := SqlOptimizationCount("RecordCountPlans")
+        bitmaps := SqlOptimizationCount("BitmapCountPlans")
+        SELECT (SELECT COUNT(*) FROM count_src) AS Total, (SELECT COUNT(*) FROM count_src WHERE Grp = 2) AS Hits ;
+            FROM count_src o WHERE o.Id = 1 INTO CURSOR count_res
+        VerifySqlOptimization("RecordCountPlans", records)
+        VerifySqlOptimization("BitmapCountPlans", bitmaps)
+        VerifyTable(1, "Uncorrelated scalar counts", TRUE, {{4, 2}})
+
+        records := SqlOptimizationCount("RecordCountPlans")
+        bitmaps := SqlOptimizationCount("BitmapCountPlans")
+        SELECT COUNT(Qty), COUNT(DISTINCT Qty), COUNT(*) FROM count_src INTO CURSOR count_res
+        VerifyTable(1, "Mixed counts skip NULLs only for fields", TRUE, {{3, 2, 4}})
+        SELECT COUNT(*) FROM count_src GROUP BY Grp INTO CURSOR count_res
+        VerifyTable(2, "Grouped COUNT", TRUE, {{2}, {2}})
+        SELECT COUNT(*) FROM count_src HAVING COUNT(*) > 4 INTO CURSOR count_res
+        VerifyTable(0, "HAVING suppresses the aggregate row", TRUE)
+        SELECT COUNT(*) FROM count_src WHERE Grp = 1 AND Id > 1 INTO CURSOR count_res
+        VerifyTable(1, "Partial bitmap still requires a residual check", TRUE, {{1}})
+        SELECT COUNT(*) FROM count_src WHERE NOT (Qty = 7) INTO CURSOR count_res
+        VerifyTable(1, "Negating a nullable key still excludes UNKNOWN", TRUE, {{1}})
+        SELECT COUNT(*) FROM count_src WHERE Grp = 1 OR Id = 2 INTO CURSOR count_res
+        VerifyTable(1, "Indexed OR includes residual matches", TRUE, {{3}})
+        SqlExpressionEvaluationCount := 0
+        SELECT COUNT(*) FROM count_src WHERE CountSqlExpression(Id) > 1 INTO CURSOR count_res
+        Xunit.Assert.Equal(4, SqlExpressionEvaluationCount)
+        VerifyTable(1, "Volatile COUNT predicate", TRUE, {{3}})
+        SET DELETED ON
+        SELECT COUNT(*) FROM count_src INTO CURSOR count_res
+        VerifyTable(1, "Hidden deleted record", TRUE, {{3}})
+        SELECT COUNT(*) FROM count_src WHERE Grp = 1 INTO CURSOR count_res
+        VerifyTable(1, "Hidden deleted index entry", TRUE, {{1}})
+        SET DELETED OFF
+        SELECT count_src
+        DbSetFilter("Id = 4")
+        SELECT COUNT(*) FROM count_src INTO CURSOR count_res
+        VerifyTable(1, "Filtered count", TRUE, {{1}})
+        SELECT count_src
+        DbClearFilter()
+        OrdSetFocus("bygrp")
+        OrdScope(0, 2)
+        SELECT COUNT(*) FROM count_src INTO CURSOR count_res
+        VerifyTable(1, "Scoped count", TRUE, {{2}})
+        SELECT count_src
+        OrdScope(0, NIL)
+        OrdSetFocus(0)
+        SET OPTIMIZE OFF
+        SELECT COUNT(*) FROM count_src INTO CURSOR count_res
+        VerifyTable(1, "SET OPTIMIZE OFF counts all rows", TRUE, {{4}})
+        SELECT COUNT(*) FROM count_src WHERE Grp = 1 INTO CURSOR count_res
+        VerifyTable(1, "SET OPTIMIZE OFF", TRUE, {{2}})
+        Xunit.Assert.Equal(records, SqlOptimizationCount("RecordCountPlans"))
+        Xunit.Assert.Equal(bitmaps, SqlOptimizationCount("BitmapCountPlans"))
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+FUNCTION TestIndexMinMax() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDeleted := SetDeleted()
+    VAR savedDelta := RuntimeState.FloatDelta
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        CREATE CURSOR edge_src (Id I NULL, DayVal D NULL, Qty N(8,2) NULL, Label C(1))
+        INDEX ON Id TAG byid DESCENDING
+        OrdSetFocus(0)
+        SELECT MIN(Id), MAX(Id) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Empty extrema", TRUE, {{NULL, NULL}})
+        INSERT INTO edge_src VALUES (.NULL., .NULL., .NULL., "X")
+        SELECT MIN(Id), MAX(Id) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "All keys NULL", TRUE, {{NULL, NULL}})
+
+        INSERT INTO edge_src VALUES (5, {^2024-01-02}, 3.25, "B")
+        INSERT INTO edge_src VALUES (-4, {^2024-01-03}, 1.25, "C")
+        INSERT INTO edge_src VALUES (9, {^2024-01-01}, 7.50, "A")
+        INSERT INTO edge_src VALUES (5, {^2024-01-04}, 3.25, "D")
+        SELECT edge_src
+        INDEX ON Label TAG bylabel
+        INDEX ON DayVal TAG partday FOR Label = "A"
+        OrdSetFocus(0)
+        VAR plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT MIN(Label) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Character tag", TRUE, {{"A"}})
+        SELECT MAX(DayVal) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Conditional tag omits the maximum", TRUE, {{{^2024-01-04}}})
+        SELECT MIN(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "No matching tag", TRUE, {{1.25}})
+        Xunit.Assert.Equal(plans, SqlOptimizationCount("IndexMinMaxPlans"))
+
+        SELECT edge_src
+        INDEX ON DayVal TAG byday
+        INDEX ON Qty TAG byqty
+        OrdSetFocus("byid")
+        DbGoTo(3)
+        DbDelete()
+        SET DELETED ON
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT MAX(s.Id), MIN(s.Id) FROM edge_src s INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
+        VerifyTable(1, "Descending extrema skip NULL and deleted keys", TRUE, {{9, 5}})
+        SELECT edge_src
+        Xunit.Assert.Equal(3, (INT)RecNo())
+        Xunit.Assert.True(String.Equals(OrdName(), "byid", StringComparison.OrdinalIgnoreCase))
+        OrdSetFocus(0)
+        SET DELETED OFF
+        DbGoTop()
+        DbSkip(-1)
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT MIN(Qty), MAX(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
+        VerifyTable(1, "Numeric endpoints include visible deleted rows", TRUE, {{1.25, 7.50}})
+        SELECT edge_src
+        Xunit.Assert.True(Bof())
+        DbGoTo(0)
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT MAX(DayVal) FROM edge_src INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
+        VerifyTable(1, "Date endpoint", TRUE, {{{^2024-01-04}}})
+        SELECT edge_src
+        Xunit.Assert.True(Eof())
+        DbGoTo(3)
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT (SELECT MIN(Id) FROM edge_src) AS LowKey FROM edge_src s WHERE s.Id = 9 INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
+        VerifyTable(1, "Uncorrelated scalar minimum", TRUE, {{-4}})
+        SELECT edge_src
+        Xunit.Assert.Equal(0, (INT)IndexOrd())
+        Xunit.Assert.Equal(3, (INT)RecNo())
+
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
+        SELECT MAX(Id) FROM edge_src WHERE Id < 9 INTO CURSOR edge_res
+        VerifyTable(1, "Filtered extrema", TRUE, {{5}})
+        SELECT MIN(Id), MAX(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Mixed keys", TRUE, {{-4, 7.50}})
+        SELECT MIN(Id + 1) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Computed minimum", TRUE, {{-3}})
+        SELECT edge_src
+        OrdSetFocus("byqty")
+        SELECT MIN(Id) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Different active tag", TRUE, {{-4}})
+        SELECT edge_src
+        OrdSetFocus(0)
+        DbSetFilter("Label <> 'A'")
+        SELECT MAX(Id) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Active filter", TRUE, {{5}})
+        SELECT edge_src
+        DbClearFilter()
+        RuntimeState.FloatDelta := 0.01
+        SELECT MAX(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Nonzero FLOATDELTA", TRUE, {{7.50}})
+        RuntimeState.FloatDelta := 0
+        INSERT INTO edge_src VALUES (4, SToD(""), 0, "E")
+        SELECT MAX(Qty), MIN(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Second endpoint needs a scan at zero", TRUE, {{7.50, 0}})
+        SELECT MIN(DayVal) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "Empty date boundary", TRUE, {{SToD("")}})
+        SET OPTIMIZE OFF
+        SELECT MIN(Id) FROM edge_src INTO CURSOR edge_res
+        VerifyTable(1, "SET OPTIMIZE OFF", TRUE, {{-4}})
+        Xunit.Assert.Equal(plans, SqlOptimizationCount("IndexMinMaxPlans"))
+
+        SET OPTIMIZE ON
+        DELETE FROM edge_src
+        SET DELETED ON
+        SELECT MIN(Id), MAX(Id) FROM edge_src INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
+        VerifyTable(1, "All records hidden by SET DELETED", TRUE, {{NULL, NULL}})
+    FINALLY
+        RuntimeState.FloatDelta := savedDelta
+        RuntimeState.Optimize := savedOptimize
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
 FUNCTION TestIndexedEqualityOptimizer() AS VOID
     LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     CREATE CURSOR indexed_equality_table (Id I, Age I, Label C(10))
@@ -1631,6 +1854,98 @@ FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
                 (a)->DbCloseArea()
             ENDIF
         NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestExactBitmapPlans() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDeleted := SetDeleted()
+    VAR expected := IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 1, 0)
+    CREATE CURSOR exact_rows (Id I, Units I NULL, Extra I, Label C(3))
+    TRY
+        SET OPTIMIZE ON
+        SetDeleted(FALSE)
+        IF !DbCreateOrder("IdTag",, "Id") .OR. !DbCreateOrder("UnitsTag",, "Units") .OR. !DbCreateOrder("LblTag",, "Label")
+            THROW Exception{"Could not create exact bitmap test orders"}
+        ENDIF
+        OrdSetFocus(0)
+        VAR plans := SqlOptimizationCount("ExactBitmapPlans")
+        SELECT Id FROM exact_rows WHERE Id = 1 INTO CURSOR exact_result
+        VerifyTable(0, "Empty indexed source", TRUE)
+        Xunit.Assert.Equal(expected, SqlOptimizationCount("ExactBitmapPlans") - plans)
+
+        INSERT INTO exact_rows VALUES (1, 30, 0, "BCD")
+        INSERT INTO exact_rows VALUES (2, 20, 0, "ABD")
+        INSERT INTO exact_rows VALUES (3, 20, 1, "ABC")
+        INSERT INTO exact_rows VALUES (4, .NULL., 1, "BCD")
+        INSERT INTO exact_rows VALUES (5, 10, 0, "BCD")
+        DbSelectArea("exact_rows")
+        DbGoTop()
+        FOREACH VAR predicate IN <STRING>{"Units = 20", "20 == Units", "10 < Units AND 30 > Units", ;
+            "Units >= 10 AND Units >= 20 AND Units < 30", "Units BETWEEN 20 AND 20", ;
+            "Units IN (20, 20, .NULL.)", "Units BETWEEN 10 AND 20 AND Id <= 3"}
+            VAR before := SqlOptimizationCount("ExactBitmapPlans")
+            SELECT Id FROM exact_rows WHERE &predicate INTO CURSOR exact_result
+            VerifyTable(2, predicate, TRUE, {{2}, {3}})
+            Xunit.Assert.Equal(expected, SqlOptimizationCount("ExactBitmapPlans") - before)
+        NEXT
+
+        plans := SqlOptimizationCount("ExactBitmapPlans")
+        SELECT Id FROM exact_rows WHERE Units IS NULL OR Units <= 10 INTO CURSOR exact_result
+        VerifyTable(2, "Both OR arms have exact bitmaps", TRUE, {{4}, {5}})
+        SELECT Id FROM exact_rows WHERE Units = 99 INTO CURSOR exact_result
+        VerifyTable(0, "An indexed miss is exact", TRUE)
+        SELECT Id FROM exact_rows WHERE Id > 0 INTO CURSOR exact_result
+        VerifyTable(5, "An exact predicate may match every row", TRUE, {{1}, {2}, {3}, {4}, {5}})
+        Xunit.Assert.Equal(3 * expected, SqlOptimizationCount("ExactBitmapPlans") - plans)
+
+        plans := SqlOptimizationCount("ExactBitmapPlans")
+        FOREACH VAR predicate IN <STRING>{"Units = 20 AND Extra = 1", "Extra = 1 AND Units = 20", ;
+            "(Units = 20 AND Extra = 1) OR Id > 9", "Label LIKE 'A_C'"}
+            SELECT Id FROM exact_rows WHERE &predicate INTO CURSOR exact_result
+            VerifyTable(1, predicate, TRUE, {{3}})
+        NEXT
+        SELECT Id FROM exact_rows WHERE Units >= ABS(10) AND Units >= 20 AND Units < 30 INTO CURSOR exact_result
+        VerifyTable(2, "Even a discarded range bound must be safe", TRUE, {{2}, {3}})
+        SELECT SqlVolatileProbe(Id) AS RowId FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
+        VerifyTable(2, "Volatile projections require a residual check", TRUE, {{2}, {3}})
+        SELECT TOP (SqlVolatileProbe(1)) Id FROM exact_rows WHERE Units = 20 ORDER BY Id INTO CURSOR exact_result
+        VerifyTable(1, "Volatile TOP requires a residual check", TRUE, {{2}})
+        SET OPTIMIZE OFF
+        SELECT Id FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
+        VerifyTable(2, "SET OPTIMIZE OFF retains WHERE evaluation", TRUE, {{2}, {3}})
+        SET OPTIMIZE ON
+        DbSelectArea("exact_rows")
+        OrdSetFocus("UnitsTag")
+        SELECT Id FROM exact_rows WHERE Id >= 2 INTO CURSOR exact_result
+        VerifyTable(4, "Active order controls traversal", TRUE, {{4}, {5}, {2}, {3}})
+        DbSelectArea("exact_rows")
+        OrdSetFocus(0)
+        DbSetFilter("Id >= 3")
+        SELECT Id FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
+        VerifyTable(1, "Active filter controls visibility", TRUE, {{3}})
+        Xunit.Assert.Equal(plans, SqlOptimizationCount("ExactBitmapPlans"))
+
+        DbSelectArea("exact_rows")
+        DbClearFilter()
+        DbGoto(2)
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT Id FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
+        VerifyTable(1, "An exact bitmap respects SET DELETED ON", TRUE, {{3}})
+        SetDeleted(FALSE)
+        SELECT Id FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
+        VerifyTable(2, "SET DELETED OFF restores deleted matches", TRUE, {{2}, {3}})
+        Xunit.Assert.Equal(2 * expected, SqlOptimizationCount("ExactBitmapPlans") - plans)
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
+        SetDeleted(savedDeleted)
+        IF Used("exact_result")
+            USE IN exact_result
+        ENDIF
+        IF Used("exact_rows")
+            USE IN exact_rows
+        ENDIF
     END TRY
     RETURN
 

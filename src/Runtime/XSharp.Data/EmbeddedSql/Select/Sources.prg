@@ -97,7 +97,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         RETURN
 
     // CDX encodes an empty date and 00010101 alike. SQL orders them separately.
-    PRIVATE STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
+    INTERNAL STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
         RETURN key:IsDate .AND. ((DATE)key):Value == DateTime.MinValue
 
     PRIVATE STATIC METHOD SameKeyGroup(left AS USUAL, right AS USUAL) AS LOGIC
@@ -134,7 +134,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_visited == 0
             IF SELF:_temporaryOrder != 0
-                SELF:SetOrder(SELF:_temporaryOrder)
+                SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
             ENDIF
             IF SELF:_step > 0
                 SqlWorkarea.GoTopChecked(SELF:_rdd)
@@ -154,13 +154,6 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         RETURN SELF:_output:MaxRecords < 0 .OR. rows:Count < SELF:_output:MaxRecords .OR. ;
             SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
 
-    PRIVATE METHOD SetOrder(number AS LONG) AS VOID
-        RuntimeState.LastRddError := NULL
-        IF !SELF:_rdd:OrderListFocus(DbOrderInfo{}{Order := number})
-            SqlWorkarea.ThrowRddError("Set index order", SELF:_rdd:Alias)
-        ENDIF
-        RETURN
-
     INTERNAL METHOD Restore() AS VOID
         IF SELF:_output:MaxRecords > 0
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexOrderedTopRows, SELF:_visited)
@@ -168,7 +161,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
             SqlOptimizationDiagnostics.LastIndexOrderPeak := SELF:_output:OrderedRows:Count
         ENDIF
         IF SELF:_temporaryOrder != 0
-            SELF:SetOrder(0)
+            SqlWorkarea.SetOrderChecked(SELF:_rdd, 0)
         ENDIF
         RETURN
 END CLASS

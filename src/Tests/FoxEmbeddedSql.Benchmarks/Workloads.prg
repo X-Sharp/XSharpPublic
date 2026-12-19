@@ -387,6 +387,45 @@ FUNCTION MembershipBitmapBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { => VerifyResultCount(2) }, TRUE, { disabled => CheckMembershipCounters(disabled) })
     RETURN
 
+FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR exact_rows (id I, bucket I, score I NULL)
+    FOR VAR n := 1 TO 20000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 2)
+        FieldPut(3, IIF(n % 100 == 0, (USUAL).NULL., (USUAL)(n - 10000)))
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON score TAG byscore
+    OrdSetFocus(0)
+
+    Console.WriteLine("  Project id WHERE id <= 18000")
+    ReportBenchmark("SELECT id FROM exact_rows WHERE id <= 18000 INTO CURSOR exact_out", ;
+        "exact_out", warmups, iterations, { => VerifyStreamingProjection(18000) }, FALSE)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000})
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " WHERE id <= 200")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{18000}, " WHERE id <= 18000")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE id <= 18000 AND bucket = 1")
+    ReportExactAggregate(warmups, iterations, "MIN(id)", <INT>{1})
+    ReportExactAggregate(warmups, iterations, "MAX(id)", <INT>{20000})
+    ReportExactAggregate(warmups, iterations, "MIN(id), MAX(id)", <INT>{1, 20000})
+    ReportExactAggregate(warmups, iterations, "MIN(score), MAX(score)", <INT>{-9999, 9999})
+    RETURN
+
+STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projection AS STRING, ;
+        expected AS INT[], whereClause := "" AS STRING) AS VOID
+    Console.WriteLine(i"  {projection}{whereClause}")
+    VAR query := i"SELECT {projection} FROM exact_rows{whereClause} INTO CURSOR exact_out"
+    ReportBenchmark(query, "exact_out", warmups, iterations, { =>
+        VerifyResultCount(expected[1])
+        IF FCount() != expected:Length .OR. (expected:Length == 2 .AND. (INT)FieldGet(2) != expected[2])
+            THROW Exception{"Unexpected aggregate result for " + query}
+        ENDIF
+    }, FALSE)
+    RETURN
+
 FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
     FOR LOCAL rowIndex := 1 AS INT TO 2000

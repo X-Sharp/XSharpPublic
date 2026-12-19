@@ -155,8 +155,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
                !ContainsPotentiallyVolatileExpression(query:WhereClause)
-                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(query:WhereClause, ;
-                    recordCount, aliasScope, TRUE, innerTable)
+                VAR candidateBitmap := QueryOptimizer.TryEvaluateExpression(query:WhereClause, ;
+                    recordCount, aliasScope, TRUE, innerTable, OUT VAR exact)
+                IF exact .AND. aggContext != NULL
+                    aggContext:ExactBitmap := candidateBitmap
+                ENDIF
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     innerBitmap := candidateBitmap
                 ENDIF
@@ -270,7 +273,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        IF recordCount > 0 .AND. !emptyByBitmap
+        VAR direct := aggGroup != NULL .AND. TryReadDirectAggregate(plan:GroupScope:SelectContext, plan:AggregationContext, aggGroup)
+        IF !direct .AND. recordCount > 0 .AND. !emptyByBitmap
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
             VAR predicate := plan:WherePlan

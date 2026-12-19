@@ -30,12 +30,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD TryEvaluateConjunction(conjuncts AS IList<SqlExpressionContext>, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable := NULL AS STRING) AS RecordBitmap
+        targetTable AS STRING, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF conjuncts == NULL .OR. conjuncts:Count == 0
             RETURN NULL
         ENDIF
         IF conjuncts:Count == 1
-            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly, targetTable)
+            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly, targetTable, OUT isExact)
         ENDIF
 
         // Group same-target range comparisons (<, <=, >, >=) so pairs like
@@ -69,6 +70,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         LOCAL consumed := LOGIC[]{conjuncts:Count} AS LOGIC[]
         LOCAL combinedBitmap := NULL AS RecordBitmap
         LOCAL combinedTable := NULL AS STRING
+        VAR allExact := TRUE
 
         FOREACH VAR groupEntry IN rangeGroups
             VAR indices := groupEntry:Value
@@ -78,7 +80,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT VAR bounds)
                 LOOP
             ENDIF
-            VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount)
+            VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR rangeExact)
             IF boundedBitmap == NULL
                 LOOP
             ENDIF
@@ -92,7 +94,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ELSE
                 combinedBitmap:And(boundedBitmap)
             ENDIF
+            allExact := allExact .AND. rangeExact
             FOREACH VAR idx IN indices
+                // Even a redundant bound must be safe to omit from the residual check.
+                allExact := allExact .AND. rangeValues[idx] IS LONG .AND. IsIndexLiteral(rangeInfos[idx]:InvariantExpression)
                 consumed[idx + 1] := TRUE
             NEXT
         NEXT
@@ -102,14 +107,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 LOOP
             ENDIF
             VAR expr := conjuncts[i]
-            IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable)
+            IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable) .OR. ;
+               (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase))
+                allExact := FALSE
                 LOOP
             ENDIF
-            IF !String.IsNullOrEmpty(targetTable) .AND. ;
-               !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase)
-                LOOP
-            ENDIF
-            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable)
+            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable, OUT VAR termExact)
+            allExact := allExact .AND. bitmap != NULL .AND. termExact
             IF bitmap == NULL
                 LOOP
             ENDIF
@@ -125,6 +129,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
         NEXT
 
+        isExact := allExact .AND. combinedBitmap != NULL
         RETURN combinedBitmap
 
     PRIVATE STATIC METHOD TryResolveConjunctTable(expr AS SqlExpressionContext, ;

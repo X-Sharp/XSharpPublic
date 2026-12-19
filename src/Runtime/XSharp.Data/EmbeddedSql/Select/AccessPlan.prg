@@ -38,6 +38,7 @@ END ENUM
 INTERNAL CLASS SqlSelectAccessPlan
     INTERNAL RowSource AS ISqlSelectRowSource
     INTERNAL RequiresWhereEvaluation AS LOGIC
+    INTERNAL ExactBitmap AS RecordBitmap
     INTERNAL CandidateStrategy AS SqlSelectCandidateStrategy
     INTERNAL FallbackReason AS SqlSelectAccessFallbackReason
 
@@ -121,7 +122,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     hasWhereClause, needsPerRowSubqueryRefresh, safeForOuterBitmapPruning, joinPlan, hasLeftOuterJoin, ;
-                    multiTableWhereCandidates, effectiveAliases, OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+                    multiTableWhereCandidates, effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact, ;
+                    OUT candidateRows, OUT hasVolatilePredicate)
             ENDIF
         ENDIF
 
@@ -164,7 +166,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Ordinary bitmaps only prune candidates. An exact bitmap or the OR
         // row source has already evaluated the complete predicate.
         VAR requiresWhere := hasWhereClause .AND. !predicateBitmapIsExact .AND. indexedOrSeed == NULL
-        RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason}
+        RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason} { ;
+            ExactBitmap := IIF(predicateBitmapIsExact, predicateBitmap, NULL) }
 
     PRIVATE STATIC METHOD TryIndexOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
         VAR output := state:OutputPlan
@@ -186,17 +189,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR ordinal := output:OrderProjectionIndices[1]
         VAR expression := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
         VAR field := EarlyExitField(expression, aliases)
-        IF field == NULL .OR. !(field:FieldType == DbFieldType.Date .OR. ;
-            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
-            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
-            RETURN NULL
-        ENDIF
-        VAR order := SqlIndexHelper.FindSimpleFieldOrder(tableName, field:Name, TRUE)
-        IF order <= 0
-            RETURN NULL
-        ENDIF
-        VAR current := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
-        IF (current != 0 .AND. current != order) .OR. !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
+        IF !TryFindFieldOrder(tableName, rdd, field, OUT VAR temporaryOrder, OUT VAR descending) .OR. ;
+           !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
             RETURN NULL
         ENDIF
         VAR positions := INT[]{output:Projections:Count}
@@ -207,8 +201,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             positions[i] := projected:Ordinal
         NEXT
-        VAR descending := (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := order})
-        RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, IIF(current == 0, order, 0), descending, query:OrderByClause}
+        RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, temporaryOrder, descending, query:OrderByClause}
+
+    PRIVATE STATIC METHOD TryFindFieldOrder(tableName AS STRING, rdd AS IRdd, field AS RddFieldInfo, ;
+        temporaryOrder OUT LONG, descending OUT LOGIC) AS LOGIC
+        temporaryOrder := 0
+        descending := FALSE
+        IF field == NULL .OR. !(field:FieldType == DbFieldType.Date .OR. ;
+            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+            RETURN FALSE
+        ENDIF
+        VAR order := SqlIndexHelper.FindSimpleFieldOrder(tableName, field:Name, TRUE)
+        IF order <= 0
+            RETURN FALSE
+        ENDIF
+        VAR current := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        IF current != 0 .AND. current != order
+            RETURN FALSE
+        ENDIF
+        temporaryOrder := IIF(current == 0, order, 0)
+        descending := (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := order})
+        RETURN TRUE
 
     PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, facts AS SqlExpressionFacts, ;
@@ -400,15 +414,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
 
-        LOCAL literal := UnwrapSqlParentheses(info:InvariantExpression) AS SqlExpressionContext
-        IF literal IS SqlPrefixExpressionContext VAR prefix
-            IF !(UnwrapSqlParentheses(prefix:Expr) IS SqlLiteralExpressionContext)
-                RETURN FALSE
-            ENDIF
-        ELSEIF !(literal IS SqlLiteralExpressionContext)
+        IF !QueryOptimizer.IsIndexLiteral(info:InvariantExpression)
             RETURN FALSE
         ENDIF
-        VAR value := QueryOptimizer.TryEvaluateIndexInvariant(literal)
+        VAR value := QueryOptimizer.TryEvaluateIndexInvariant(info:InvariantExpression)
         IF value == NULL
             RETURN FALSE
         ENDIF
@@ -587,14 +596,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN !ContainsVolatileSelectOutput(selectCtx)
 
+    PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd) AS LOGIC
+        RETURN rdd IS Workarea VAR area .AND. area:Exclusive .AND. !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
+            rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .AND. ;
+            !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))
+
     PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, needsPerRowSubqueryRefresh AS LOGIC, ;
         safeForOuterBitmapPruning AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
         aliases AS IDictionary<STRING,STRING>, ;
-        predicateBitmap OUT RecordBitmap, candidateRows OUT Dictionary<STRING,List<LONG>>, ;
-        hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
+        predicateBitmap OUT RecordBitmap, predicateBitmapIsExact OUT LOGIC, ;
+        candidateRows OUT Dictionary<STRING,List<LONG>>, hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
         predicateBitmap := NULL
+        predicateBitmapIsExact := FALSE
         candidateRows := NULL
         hasVolatilePredicate := FALSE
 
@@ -611,13 +626,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
             LOCAL recordCount := IIF(tableRdd != NULL, (LONG)tableRdd:RecCount, 0) AS LONG
 
-            // Pass indexOnly=TRUE for single-table queries so unindexed predicates
-            // avoid a redundant full-table DbSetFilter scan before row evaluation.
-            // Pass targetTable so outer-table predicates in correlated subqueries
-            // cannot seek an outer index into the inner table's bitmap.
-            VAR queryBitmap := QueryOptimizer.OptimizeQuery( ;
-                selectCtx:WhereClause, recordCount, aliases, TRUE, tableName)
-            IF queryBitmap != NULL .AND. !queryBitmap:IsAllMatch()
+            // Use indexes only, and restrict correlated predicates to this record domain.
+            VAR queryBitmap := QueryOptimizer.TryEvaluateExpression( ;
+                selectCtx:WhereClause, recordCount, aliases, TRUE, tableName, OUT VAR exact)
+            IF queryBitmap == NULL
+                RETURN SqlSelectCandidateStrategy.Unfiltered
+            ENDIF
+            IF exact .AND. RuntimeState.Optimize .AND. aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. ;
+               IsStableDbfSource(tableRdd) .AND. SqlIndexHelper.GetOrderIntDirect(tableRdd, DBOI_NUMBER) == 0 .AND. ;
+               !ContainsVolatileSelectOutput(selectCtx) .AND. !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression)
+                predicateBitmapIsExact := TRUE
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExactBitmapPlans)
+            ENDIF
+            IF predicateBitmapIsExact .OR. !queryBitmap:IsAllMatch()
                 predicateBitmap := queryBitmap
                 RETURN SqlSelectCandidateStrategy.SingleTableBitmap
             ENDIF

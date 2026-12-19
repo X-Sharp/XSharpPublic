@@ -73,6 +73,9 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
     INTERNAL Groups AS List<SqlAggregateGroup>
     INTERNAL SourceRdds AS IRdd[]
+    INTERNAL DirectCount AS LOGIC
+    INTERNAL MinMaxField AS RddFieldInfo
+    INTERNAL ExactBitmap AS RecordBitmap
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
         SELF:Aggregates := aggregates
@@ -310,10 +313,124 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF context:GroupExpressions:Count == 0
             VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
             context:Groups:Add(emptyGroup)
+            PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
             context:LookupKey := USUAL[]{context:GroupExpressions:Count}
         ENDIF
         RETURN context
+
+    PRIVATE STATIC METHOD PrepareDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
+        aliases AS IDictionary<STRING,STRING>) AS VOID
+        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. query:SelectList:Count > 2 .OR. ;
+           query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
+           query:HavingClause != NULL .OR. query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. ;
+           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount) .OR. ;
+           !(aliases IS SqlAliasScope VAR scope) .OR. scope:Parent != NULL
+            RETURN
+        ENDIF
+        LOCAL field := NULL AS RddFieldInfo
+        FOREACH VAR expression IN query:SelectList
+            IF !(UnwrapParens(expression) IS SqlAggregateExpressionContext VAR item) .OR. item:IsDistinct
+                RETURN
+            ENDIF
+            IF item:IsStar
+                context:DirectCount := query:SelectList:Count == 1
+                RETURN
+            ENDIF
+            VAR kind := item:FunctionToken:Type
+            IF query:WhereClause != NULL .OR. (kind != XTokenType.MIN .AND. kind != XTokenType.MAX)
+                RETURN
+            ENDIF
+            VAR current := EarlyExitField(item:Argument, scope, TRUE)
+            IF current == NULL .OR. (field != NULL .AND. ;
+               (field:Ordinal != current:Ordinal .OR. kind == context:Aggregates[0]:FunctionToken:Type))
+                RETURN
+            ENDIF
+            field := current
+        NEXT
+        context:MinMaxField := field
+        RETURN
+
+    PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
+        group AS SqlAggregateGroup) AS LOGIC
+        VAR rdd := context:SourceRdds[1]
+        IF context:MinMaxField != NULL
+            RETURN IsStableDbfSource(rdd) .AND. TryReadIndexMinMax(rdd, context:MinMaxField, group)
+        ENDIF
+        IF !context:DirectCount .OR. SetDeleted() .OR. (query:WhereClause != NULL .AND. context:ExactBitmap == NULL) .OR. ;
+           !IsStableDbfSource(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+            RETURN FALSE
+        ENDIF
+
+        // Complete pending edits and retain the scan's checked positioning.
+        SqlWorkarea.GoTopChecked(rdd)
+        VAR records := rdd:RecCount
+        IF records > Int32.MaxValue
+            RETURN FALSE
+        ENDIF
+        IF context:ExactBitmap != NULL
+            IF context:ExactBitmap:Length != (LONG)records
+                RETURN FALSE
+            ENDIF
+            group:InputCount := context:ExactBitmap:CountMatches()
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapCountPlans)
+        ELSE
+            group:InputCount := (LONG)records
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.RecordCountPlans)
+        ENDIF
+        group:States[1]:Count := group:InputCount
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryReadIndexMinMax(rdd AS IRdd, field AS RddFieldInfo, group AS SqlAggregateGroup) AS LOGIC
+        IF !TryFindFieldOrder(rdd:Alias, rdd, field, OUT VAR temporaryOrder, OUT VAR descending)
+            RETURN FALSE
+        ENDIF
+        VAR states := group:States
+        VAR fromTop := (states[1]:FunctionType == XTokenType.MAX) == descending
+        TRY
+            IF temporaryOrder != 0
+                SqlWorkarea.SetOrderChecked(rdd, temporaryOrder)
+            ENDIF
+            IF !TryReadIndexEndpoint(rdd, field, fromTop, OUT VAR first)
+                RETURN FALSE
+            ENDIF
+            IF !first:IsNull
+                // Leave both aggregate slots untouched if either boundary needs a scan.
+                IF states:Length == 2
+                    IF !TryReadIndexEndpoint(rdd, field, !fromTop, OUT VAR second)
+                        RETURN FALSE
+                    ENDIF
+                    UpdateAggregate(states[2], second, FALSE)
+                ENDIF
+                UpdateAggregate(states[1], first, FALSE)
+                group:InputCount := 1
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexMinMaxPlans)
+            RETURN TRUE
+        FINALLY
+            IF temporaryOrder != 0
+                SqlWorkarea.SetOrderChecked(rdd, 0)
+            ENDIF
+        END TRY
+
+    PRIVATE STATIC METHOD TryReadIndexEndpoint(rdd AS IRdd, field AS RddFieldInfo, fromTop AS LOGIC, ;
+        value OUT USUAL) AS LOGIC
+        IF fromTop
+            SqlWorkarea.GoTopChecked(rdd)
+        ELSE
+            SqlWorkarea.GoBottomChecked(rdd)
+        ENDIF
+        DO WHILE !rdd:BoF .AND. !rdd:EoF
+            value := SqlValue.FromField(rdd:GetValue(field:Ordinal))
+            IF !value:IsNull
+                // CDX ties empty and minimum dates and can reorder signed zero.
+                RETURN !SqlSelectIndexRows.IsMinimumDate(value) .AND. ;
+                    !(field:FieldType == DbFieldType.Number .AND. (REAL8)value == 0)
+            ENDIF
+            SqlWorkarea.SkipChecked(rdd, IIF(fromTop, 1, -1))
+        ENDDO
+        value := SqlValue.NullValue
+        RETURN TRUE
 
     PRIVATE STATIC METHOD ValidateGroupByFieldType(resolvedGroupItem AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>) AS VOID

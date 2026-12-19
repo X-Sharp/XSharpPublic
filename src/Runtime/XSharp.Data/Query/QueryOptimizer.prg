@@ -25,7 +25,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS IDictionary<STRING, STRING>, indexOnly := FALSE AS LOGIC, ;
         targetTable := NULL AS STRING) AS RecordBitmap
-        VAR candidates := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly, targetTable)
+        VAR candidates := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly, targetTable, OUT VAR _)
         IF candidates != NULL
             RETURN candidates
         ENDIF
@@ -163,36 +163,40 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN TryResolveConjunctTable(expression, tableAliases, OUT VAR resolvedTable) .AND. ;
                String.Equals(resolvedTable, targetTable, StringComparison.OrdinalIgnoreCase)
 
-    PRIVATE STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
+    // A non-null exact bitmap covers the complete predicate for this table.
+    // The caller must still account for work-area visibility.
+    INTERNAL STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable := NULL AS STRING) AS RecordBitmap
+        targetTable AS STRING, isExact OUT LOGIC) AS RecordBitmap
+        isExact := FALSE
         IF expression == NULL
             RETURN NULL
         ENDIF
         TRY
             IF expression IS SqlParenExpressionContext VAR parenExpr
-                RETURN TryEvaluateExpression(parenExpr:Expr, recordCount, tableAliases, indexOnly, targetTable)
+                RETURN TryEvaluateExpression(parenExpr:Expr, recordCount, tableAliases, indexOnly, targetTable, OUT isExact)
             ENDIF
 
             IF expression IS SqlLogicExpressionContext VAR logicExpr
                 IF logicExpr:Op:Type == XTokenType.AND
                     VAR conjuncts := List<SqlExpressionContext>{}
                     FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
-                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable)
+                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
                     IF GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
                        !MatchesTargetTable(logicExpr, tableAliases, targetTable)
                         RETURN NULL
                     ENDIF
-                    VAR leftOr := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly, targetTable)
+                    VAR leftOr := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly, targetTable, OUT VAR leftExact)
                     IF leftOr == NULL
                         RETURN NULL
                     ENDIF
-                    VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly, targetTable)
+                    VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly, targetTable, OUT VAR rightExact)
                     IF rightOr == NULL
                         RETURN NULL
                     ENDIF
                     leftOr:Or(rightOr)
+                    isExact := leftExact .AND. rightExact
                     RETURN leftOr
                 ENDIF
                 RETURN NULL
@@ -203,7 +207,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
 
             IF expression IS SqlIsNullExpressionContext VAR isNullExpr
-                RETURN EvaluateIsNullExpression(isNullExpr, recordCount, tableAliases)
+                RETURN EvaluateIsNullExpression(isNullExpr, recordCount, tableAliases, OUT isExact)
             ENDIF
 
             IF expression IS SqlFunctionCallExpressionContext VAR fnCall
@@ -231,15 +235,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 IF !IsOptimizable(compExpr, tableAliases)
                     RETURN NULL
                 ENDIF
-                RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases, indexOnly)
+                RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases, indexOnly, OUT isExact)
             ENDIF
 
             IF expression IS SqlBetweenExpressionContext VAR betweenExpr
-                RETURN EvaluateBetweenExpression(betweenExpr, recordCount, tableAliases)
+                RETURN EvaluateBetweenExpression(betweenExpr, recordCount, tableAliases, OUT isExact)
             ENDIF
 
             IF expression IS SqlInListExpressionContext VAR inExpr
-                RETURN EvaluateInListExpression(inExpr, recordCount, tableAliases)
+                RETURN EvaluateInListExpression(inExpr, recordCount, tableAliases, OUT isExact)
             ENDIF
 
             IF expression IS SqlLikeExpressionContext VAR likeExpr

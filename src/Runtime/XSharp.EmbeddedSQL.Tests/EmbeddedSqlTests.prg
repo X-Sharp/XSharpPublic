@@ -522,6 +522,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CountStarPlans(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCountStarPlans() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexMinMax(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexMinMax() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD IndexedEqualityOptimizer(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestIndexedEqualityOptimizer() }, disableOptimizations)
             RETURN
@@ -556,6 +566,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD BetweenAndBoundedRangeOptimization(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestBetweenAndBoundedRangeOptimization() }, disableOptimizations)
             RunInEmbeddedSqlScope({ => TestDateIndexWithDateTimeBounds() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExactBitmapPlans(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExactBitmapPlans() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

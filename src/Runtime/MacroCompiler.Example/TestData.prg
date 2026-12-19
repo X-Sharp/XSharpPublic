@@ -253,6 +253,12 @@ global wag := "" as string
     FUNCTION MyFieldSetWa(wa AS STRING, name AS STRING, VALUE AS USUAL) AS USUAL
         RETURN "FieldSet(" + wa + "," + name +"):" + VALUE:ToString()
 
+    FUNCTION MyFieldGetWa2(wa AS STRING, name AS STRING, allow AS LOGIC) AS USUAL
+        RETURN "FieldGetWa2(" + wa + "," + name + "," + allow:Tostring() + ")"
+
+    FUNCTION MyFieldSetWa2(wa AS STRING, name AS STRING, VALUE AS USUAL, allow AS LOGIC) AS USUAL
+        RETURN "FieldSetWa2(" + wa + "," + name + "," + allow:Tostring() + "):" + VALUE:ToString()
+
     FUNCTION MyFoxFieldSetWa(wa AS STRING, name AS STRING, VALUE AS USUAL) AS USUAL
         RETURN "FoxFieldSet(" + wa + "," + name +"):" + VALUE:ToString()
 

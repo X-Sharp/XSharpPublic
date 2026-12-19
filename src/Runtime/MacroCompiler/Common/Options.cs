@@ -51,6 +51,7 @@ namespace XSharp.MacroCompiler
             Dialect = XSharpDialect.FoxPro,
             FoxParenArrayAccess = XSharp.RuntimeState.CompilerOptionFox2,
             AllowOldStyleAssignments = true,
+            FoxCursorSupport = true,
         }; }
 
         public XSharpDialect Dialect = XSharpDialect.VO;
@@ -63,6 +64,7 @@ namespace XSharp.MacroCompiler
         public bool AllowMissingSyntax = true;
         public bool AllowExtraneousSyntax = true;
         public bool AllowOldStyleAssignments = false;
+        public bool FoxCursorSupport = false;
 
         public bool VOFloatConstants = true;
         public bool VODateConstants = true;

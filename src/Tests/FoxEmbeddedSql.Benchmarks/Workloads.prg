@@ -1100,6 +1100,51 @@ FUNCTION JoinKeySelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("a.grp = b.grp AND a.rev = b.rev", 48 * 16)
     RETURN
 
+FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR join_grid (id I, k1 I, k2 I, linked I, hot I)
+    // Rotate k2 in each block so every pair occurs once and both keys stay evenly distributed.
+    FOR VAR n := 0 TO 4095
+        DbAppend()
+        FieldPut(1, n + 1)
+        FieldPut(2, n % 64)
+        FieldPut(3, (n + (n >> 6)) % 64)
+        FieldPut(4, n % 64)
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON k1 TAG byk1
+    INDEX ON k2 TAG byk2
+    INDEX ON linked TAG bylink
+    OrdSetFocus(0)
+    SELECT id, k1, k2, hot FROM join_grid WHERE id <= 1120 INTO CURSOR grid_feed READWRITE
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+
+    LOCAL measure := { predicate, expected =>
+        Console.WriteLine("  " + predicate)
+        ReportBenchmark("SELECT COUNT(*) AS matches FROM grid_feed a JOIN join_grid b ON " + predicate + ;
+            " INTO CURSOR grid_out", "grid_out", warmups, iterations, { => VerifyResultCount(expected) }, ;
+            FALSE, { disabled => CheckJoinStrategy() })
+    } AS Action<STRING, INT>
+    VAR keys := "a.k1 = b.k1 AND a.k2 = b.k2"
+    VAR subset := " WHERE a.id <= 352 AND b.id <= 1024"
+    measure(keys, 1120)
+    measure("a.k2 = b.k2 AND a.k1 = b.k1", 1120)
+    measure(keys + subset + " AND b.id > 128", 224)
+    measure("a.k1 = b.k1 AND a.k1 = b.linked" + subset, 352 * 16)
+    measure("a.hot = b.k1 AND a.hot = b.k2" + subset, 352)
+    measure(keys + " WHERE a.id <= 16", 16)
+    RETURN
+
+STATIC FUNCTION CheckJoinStrategy() AS Action
+    VAR before := SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins")
+    RETURN { =>
+        IF SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins") != before + 1
+            THROW Exception{"Expected one indexed or hash join"}
+        ENDIF
+    }
+
 FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR jw_bench_orders (Id I, CustId I, Score I)
     CREATE CURSOR jw_bench_customers (Id I, Tier I)

@@ -2898,6 +2898,132 @@ FUNCTION TestIndexJoinKeySelection() AS VOID
     END TRY
     RETURN
 
+STATIC FUNCTION FillAdaptiveJoinRows(rows AS INT, isOuter AS LOGIC) AS VOID
+    FOR VAR n := 0 TO rows - 1
+        DbAppend()
+        FieldPut(1, n + 1)
+        // The inner table contains two mirrored 8 x 8 grids followed by unrelated rows.
+        IF !isOuter .AND. n >= 128
+            LOOP
+        ENDIF
+        VAR cell := IIF(isOuter, n % 64, Math.Min(n, 127 - n))
+        IF isOuter .AND. cell == 32
+            // Give the middle sample a distinct first key and repeat one outer pair.
+            cell++
+        ENDIF
+        VAR x := 1 + cell % 8
+        VAR y := 1 + (INT)Math.Floor(cell / 8.0)
+        FieldPut(2, x)
+        FieldPut(3, y)
+        FieldPut(4, SToD("20240101") + x)
+        FieldPut(5, y)
+        IF !isOuter
+            FieldPut(6, IIF(y <= 4, x, 1 + x % 8))
+        ENDIF
+    NEXT
+    RETURN
+
+STATIC FUNCTION VerifyAdaptiveJoin(clause AS STRING, expected AS INT, useHash AS LOGIC) AS VOID
+    VAR adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+    VAR indexed := SqlOptimizationCount("IndexJoins")
+    VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    __SqlSelect("SELECT COUNT(*) AS hits FROM aj_left l " + clause + " INTO CURSOR aj_out")
+    Xunit.Assert.True(SqlOptimizationCount("AdaptiveHashJoins") - adaptive == IIF(enabled .AND. useHash, 1, 0), clause)
+    Xunit.Assert.True(SqlOptimizationCount("IndexJoins") - indexed == IIF(enabled .AND. !useHash, 1, 0), clause)
+    VerifyTable(1, clause, TRUE, {{expected}})
+    RETURN
+
+FUNCTION TestAdaptiveJoin(large AS LOGIC) AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDelta := RuntimeState.FloatDelta
+    VAR savedDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        RuntimeState.FloatDelta := 0
+        CREATE CURSOR aj_left (Seq I, Grp I NULL, Part I, DayKey D, Qty N(8,2))
+        FillAdaptiveJoinRows(IIF(large, 4800, 64), TRUE)
+        INDEX ON Seq TAG byseq
+        OrdSetFocus(0)
+        CREATE CURSOR aj_right (Rid I, Grp I, Part I, DayKey D, Qty N(8,2), HalfKey I)
+        FillAdaptiveJoinRows(IIF(large, 16385, 225), FALSE)
+        INDEX ON Rid TAG byrid
+        INDEX ON Grp TAG bygrp
+        INDEX ON Part TAG bypart
+        INDEX ON DayKey TAG bydate
+        INDEX ON Qty TAG byqty
+        INDEX ON HalfKey TAG byhalf
+        OrdSetFocus(0)
+
+        VAR prefix := "JOIN aj_right r ON l.Grp = r.Grp AND "
+        VAR keys := prefix + "l.Part = r.Part"
+        IF large
+            // The memory guard applies to the filtered build, including the left-build path.
+            VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 16384", 9600, TRUE)
+            VerifyAdaptiveJoin(keys, 9600, FALSE)
+            RETURN
+        ENDIF
+        // Each index yields 16 rows per key, of which two match both fields.
+        // 64 x 14 rejected candidates exactly pays for 4 x 224 inner rows.
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 224", 128, TRUE)
+        VerifyAdaptiveJoin(keys, 128, FALSE)
+        VerifyAdaptiveJoin(", aj_right r WHERE l.Part = r.Part AND l.Grp = r.Grp AND r.Rid <= 128", 128, TRUE)
+        VerifyAdaptiveJoin(keys + " AND l.DayKey = r.DayKey WHERE r.Rid <= 128", 128, TRUE)
+        VerifyAdaptiveJoin(keys + " AND l.DayKey = r.DayKey AND l.Qty = r.Qty WHERE r.Rid <= 128", 128, TRUE)
+        VerifyAdaptiveJoin(keys + " AND l.Qty = r.Part WHERE r.Rid <= 128", 128, FALSE)
+        // The first grid supplies eight candidates per key. Shifting it drops one sampled key to seven.
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 64", 64, TRUE)
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid >= 2 AND r.Rid <= 65", 64, FALSE)
+        VerifyAdaptiveJoin(prefix + "l.Grp = r.HalfKey WHERE r.Rid <= 128", 512, TRUE)
+        VAR correlated := prefix + "l.DayKey = r.DayKey WHERE r.Rid <= 128"
+        VerifyAdaptiveJoin(correlated, 1024, FALSE)
+        VAR stops := SqlOptimizationCount("IndexJoinKeyEarlyStops")
+        VAR entries := SqlOptimizationCount("IndexJoinKeyEntries")
+        VerifyAdaptiveJoin(correlated + " AND l.Seq <= 63", 1008, FALSE)
+        VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("IndexJoinKeyEarlyStops") - stops)
+        Xunit.Assert.Equal(IIF(enabled, 48 + 25, 0), SqlOptimizationCount("IndexJoinKeyEntries") - entries)
+
+        VAR adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+        VAR indexed := SqlOptimizationCount("IndexJoins")
+        SELECT SqlVolatileProbe(l.Seq) AS n FROM aj_left l JOIN aj_right r ON l.Grp = r.Grp AND l.Part = r.Part ;
+            WHERE r.Rid <= 128 INTO CURSOR aj_out
+        VerifySqlOptimization("IndexJoins", indexed)
+        Xunit.Assert.Equal(adaptive, SqlOptimizationCount("AdaptiveHashJoins"))
+        Xunit.Assert.Equal(128, (INT)_TALLY)
+        DbCloseArea()
+        SELECT l.Seq, r.Rid FROM aj_left l JOIN aj_right r ON l.Grp = r.Grp AND l.Part = r.Part ;
+            WHERE r.Rid <= 128 INTO CURSOR aj_out
+        VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+        Xunit.Assert.Equal(128, (INT)_TALLY)
+        DbGoTop()
+        FOR VAR i := 1 TO 64
+            VAR rid := IIF(i == 33, 34, i)
+            Xunit.Assert.Equal(i, (INT)FieldGet(1))
+            Xunit.Assert.Equal(rid, (INT)FieldGet(2))
+            DbSkip()
+            Xunit.Assert.Equal(i, (INT)FieldGet(1))
+            Xunit.Assert.Equal(129 - rid, (INT)FieldGet(2))
+            DbSkip()
+        NEXT
+        DbCloseArea()
+        // Both runs for (1, 1) exceed the sample cap. All twelve extra visible rows must still match.
+        UPDATE aj_right SET Grp = 1, Part = 1 WHERE Rid > 128
+        entries := SqlOptimizationCount("IndexJoinKeyEntries")
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 140", 140, TRUE)
+        Xunit.Assert.Equal(IIF(enabled, 2 * (17 + 16 + 16), 0), SqlOptimizationCount("IndexJoinKeyEntries") - entries)
+        VerifyAdaptiveJoin(keys + " AND l.Seq < r.Rid WHERE r.Rid <= 140", 77, TRUE)
+        UPDATE aj_left SET Grp = .NULL. WHERE Seq = 64
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 128", 126, FALSE)
+        UPDATE aj_left SET Grp = 1 WHERE Seq = 64
+        VerifyAdaptiveJoin(keys + " WHERE r.Rid <= 128", 128, FALSE)
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
+        RuntimeState.FloatDelta := savedDelta
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
 FUNCTION SqlVolatileProbe(nVal AS INT) AS INT
     RETURN nVal
 

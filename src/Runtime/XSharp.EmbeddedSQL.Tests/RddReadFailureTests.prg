@@ -1493,6 +1493,74 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData("incomplete"), InlineData("id"), InlineData("skip"), InlineData("goto")];
+        PUBLIC METHOD AdaptiveJoinReadFailure(fault AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                SET DELETED OFF
+                CREATE TABLE faultrows FREE (id I, qty I)
+                VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+                CREATE CURSOR feed (id I, qty I)
+                // Skip fails while building the outer keys. The other failures target the inner table.
+                VAR lhs := IIF(fault == "skip", "faultrows", "feed")
+                VAR rhs := IIF(fault == "skip", "feed", "faultrows")
+                LOCAL populate := { groups =>
+                    FOR VAR groupId := 1 TO groups
+                        FOR VAR n := 0 TO 15
+                            DbAppend()
+                            FieldPut(1, groupId)
+                            FieldPut(2, (n + groupId) % 16 + 1)
+                        NEXT
+                    NEXT
+                } AS Action<INT>
+                DbSelectArea(rhs)
+                populate(16)
+                INDEX ON id TAG byid
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTo(31)
+                DbSelectArea(lhs)
+                populate(8)
+                DbGoTo(17)
+                VAR sql := "SELECT COUNT(*) AS matches FROM " + lhs + " j JOIN " + rhs + ;
+                    " f ON j.id = f.id AND j.qty = f.qty" + IIF(fault == "goto", " WHERE f.id <= 12", "") + ;
+                    " INTO CURSOR joined"
+                LOCAL execute := { => __SqlSelect(sql) } AS Action
+                VAR entries := SqlOptimizationCount("IndexJoinKeyEntries")
+                VAR joins := SqlOptimizationCount("AdaptiveHashJoins")
+                VAR fallbacks := SqlOptimizationCount("AdaptiveHashFallbacks")
+                VAR indexes := SqlOptimizationCount("IndexJoins")
+                driver:FailWhen := { => IndexOrd() == 0 .AND. SqlOptimizationCount("IndexJoinKeyEntries") > entries }
+                driver:Fault := fault
+                _TALLY := 77
+                IF fault == "incomplete"
+                    execute()
+                    VerifyTable(1, "The retained index replaces an incomplete hash", TRUE, {{128}})
+                ELSE
+                    IF fault == "id"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("joined"))
+                    Check.Equal(Select(lhs), Select())
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(joins, SqlOptimizationCount("AdaptiveHashJoins"))
+                VAR fallback := IIF(fault == "incomplete", 1, 0)
+                Check.Equal(fallbacks + fallback, SqlOptimizationCount("AdaptiveHashFallbacks"))
+                Check.Equal(indexes + fallback, SqlOptimizationCount("IndexJoins"))
+                DbSelectArea(rhs)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(31, (INT)RecNo())
+                DbSelectArea(lhs)
+                Check.Equal(17, (INT)RecNo())
+                execute()
+                VerifyTable(1, "Retry builds the complete composite hash", TRUE, {{128}})
+                Check.Equal(joins + 1, SqlOptimizationCount("AdaptiveHashJoins"))
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             WithOptimization(FALSE, { =>

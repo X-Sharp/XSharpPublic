@@ -37,16 +37,9 @@ INTERNAL CLASS SqlJoinPredicate
 END CLASS
 
 INTERNAL CLASS SqlSelectJoinPlan
-    INTERNAL OnPredicates AS List<SqlJoinPredicate>
-    INTERNAL HashCursor AS SqlHashJoinCursor
-    INTERNAL IndexLookup AS SqlJoinIndexLookup
-
-    INTERNAL CONSTRUCTOR(onPredicates AS List<SqlJoinPredicate>, hashCursor AS SqlHashJoinCursor, ;
-        indexLookup AS SqlJoinIndexLookup)
-        SELF:OnPredicates := onPredicates
-        SELF:HashCursor := hashCursor
-        SELF:IndexLookup := indexLookup
-        RETURN
+    INTERNAL OnPredicates := List<SqlJoinPredicate>{} AS List<SqlJoinPredicate>
+    INTERNAL Cursor AS ISqlTwoTableJoinCursor
+    INTERNAL OuterCandidates AS List<LONG>
 END CLASS
 
 // Buckets preserve incoming order. Flat joins store physical record numbers
@@ -56,6 +49,8 @@ INTERNAL CLASS SqlJoinHashLookup
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
     PRIVATE INITONLY _buckets AS Dictionary<USUAL[],List<LONG>>
     PRIVATE _key AS USUAL[]
+    INTERNAL SingleKey AS SqlEqualityKeyFieldPair
+    INTERNAL PROPERTY KeyCount AS INT GET SELF:_buckets:Count
 
     STATIC CONSTRUCTOR
         EmptyMatches := List<LONG>{}
@@ -114,8 +109,42 @@ INTERNAL CLASS SqlJoinHashLookup
         ENDIF
         RETURN EmptyMatches
 
-    INTERNAL METHOD CreateCursor(outerTable AS STRING, outerCandidates := NULL AS IList<LONG>) AS SqlHashJoinCursor
-        RETURN SqlHashJoinCursor{outerTable, SELF, outerCandidates}
+    // Probe each distinct non-NULL key once. A failed trial must leave the hash usable.
+    INTERNAL METHOD CollectOuterRecords(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
+        limit AS LONG, rows AS List<LONG>) AS LOGIC
+        LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
+        TRY
+            FOREACH VAR key IN SELF:_buckets:Keys
+                VAR value := key[1]
+                IF SqlSelectIndexRows.IsMinimumDate(value) .OR. ;
+                   (field:FieldType == DbFieldType.Number .AND. !QueryOptimizer.IsExactNumber((REAL8)value)) .OR. ;
+                   QueryOptimizer.TryPrepareEqualitySeekForField(rdd, field:Ordinal, (OBJECT)value, ;
+                       order, FALSE, OUT VAR normalized) != SqlSeekValueStatus.Valid
+                    RETURN FALSE
+                ENDIF
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyProbes)
+                // The duplicate walk may reach EOF just after exceeding its traversal limit.
+                IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalized, limit - rows:Count, collect, field:Name) .OR. ;
+                   rows:Count > limit
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
+            RETURN FALSE
+        END TRY
+        // Return each physical left row once in scan order, keeping the right buckets intact.
+        rows:Sort()
+        VAR previous := 0
+        FOREACH VAR recNo IN rows
+            IF recNo <= previous
+                RETURN FALSE
+            ENDIF
+            previous := recNo
+        NEXT
+        RETURN previous <= rdd:RecCount
 END CLASS
 
 // Uses any eligible simple-field CDX order on the incoming source to probe one
@@ -594,6 +623,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF leftBuilt
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
+            ELSEIF keyPairs:Count == 1
+                lookup:SingleKey := keyPairs[0]
             ENDIF
             RETURN lookup
         CATCH failure AS Exception
@@ -818,22 +849,57 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
+    // DirectFieldScope limits this trial to stable top-level SELECTs. Bound both
+    // the number of seeks and the number of records visited before bitmap filtering.
+    PRIVATE STATIC METHOD TryFilterJoinKeys(query AS FoxSelectContext, scope AS SqlAliasScope, ;
+        lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
+        candidates AS SqlMultiTableWhereCandidates) AS List<LONG>
+        VAR pair := lookup:SingleKey
+        IF pair == NULL .OR. !SupportsCdxProbes(outerRdd, outerEst) .OR. ;
+           lookup:KeyCount > Math.Min(64, outerEst >> 5) .OR. ;
+           !CanFilterJoinSources(query) .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
+           !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
+           !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+            RETURN NULL
+        ENDIF
+        VAR field := EarlyExitField(pair:OuterField, scope, TRUE)
+        IF !SupportsIndexOrder(field) .OR. field:FieldType != EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
+            RETURN NULL
+        ENDIF
+        VAR order := QueryOptimizer.FindExactFieldOrder(outerRdd:Alias, field:Name, field)
+        IF order == 0
+            RETURN NULL
+        ENDIF
+
+        VAR records := outerRdd:RecCount
+        VAR limit := Math.Min(4096, outerEst >> 3)
+        VAR rows := List<LONG>{lookup:KeyCount}
+        IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(outerRdd, ;
+           { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows) }, order) .OR. outerRdd:RecCount != records)
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
+            RETURN NULL
+        ENDIF
+        IF candidates != NULL .AND. candidates:TryGetBitmap((STRING)query:TableList[0], OUT VAR bitmap)
+            rows:RemoveAll({ recNo => bitmap:GetMatchState(recNo) != RecordBitmap.RecordMatchState.Match })
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFilters)
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.JoinKeyCandidates, rows:Count)
+        RETURN rows
+
     PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
         multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
         childCorrelationScope := NULL AS SqlCorrelationScope) AS SqlSelectJoinPlan
-        VAR onPredicates := List<SqlJoinPredicate>{}
+        VAR plan := SqlSelectJoinPlan{}
         VAR effectiveScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
             SqlCorrelationScope.Create(selectCtx:TableAliases, evaluationContext:NullExtendedTables))
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                onPredicates:Add(CompileJoinPredicate(joinContext:OnClause, effectiveScope, evaluationContext))
+                plan:OnPredicates:Add(CompileJoinPredicate(joinContext:OnClause, effectiveScope, evaluationContext))
             ENDIF
         NEXT
 
-        LOCAL hashCursor := NULL AS SqlHashJoinCursor
-        LOCAL indexLookup := NULL AS SqlJoinIndexLookup
         // The complete ON and WHERE predicates remain checked per candidate pair.
         IF SqlOptimizationsEnabled() .AND. !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
@@ -864,7 +930,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:SafeForOuterBitmapPruning .AND. ;
                 !wherePlan:Facts:ContainsSubquery)) .AND. ;
                !ContainsVolatileSelectOutput(selectCtx)
-                RETURN SqlSelectJoinPlan{onPredicates, NULL, NULL}
+                RETURN plan
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
@@ -884,25 +950,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, ;
                     { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
+                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
 
-                IF indexLookup != NULL
-                    RegisterIndexJoin(indexLookup, selectCtx, stable)
-                ELSEIF hashLookup != NULL
-                    LOCAL outerCandidates := IIF(multiTableWhereCandidates != NULL, ;
-                        multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) AS IList<LONG>
-                    hashCursor := hashLookup:CreateCursor(outerTable, outerCandidates)
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-                ENDIF
-
-                IF (indexLookup != NULL .OR. hashCursor != NULL) .AND. multiTableWhereCandidates != NULL .AND. ;
-                   (multiTableWhereCandidates:HasSelectiveBitmap(outerTable) .OR. ;
-                    multiTableWhereCandidates:HasSelectiveBitmap(innerTable))
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
+                IF indexLookup != NULL .OR. hashLookup != NULL
+                    IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL
+                        plan:OuterCandidates := TryFilterJoinKeys(selectCtx, evaluationContext:DirectFieldScope, ;
+                            hashLookup, outerRdd, innerRdd, outerEst, multiTableWhereCandidates)
+                    ENDIF
+                    plan:OuterCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
+                    IF indexLookup != NULL
+                        RegisterIndexJoin(indexLookup, selectCtx, stable)
+                        plan:Cursor := SqlIndexJoinCursor{outerTable, plan:OuterCandidates, indexLookup}
+                    ELSE
+                        plan:Cursor := SqlHashJoinCursor{outerTable, hashLookup, plan:OuterCandidates}
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+                    ENDIF
+                    IF innerBitmap != NULL .OR. (multiTableWhereCandidates != NULL .AND. ;
+                       multiTableWhereCandidates:HasSelectiveBitmap(outerTable))
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
+                    ENDIF
                 ENDIF
             ENDIF
         ENDIF
-        RETURN SqlSelectJoinPlan{onPredicates, hashCursor, indexLookup}
+        RETURN plan
 
 END CLASS
 END NAMESPACE

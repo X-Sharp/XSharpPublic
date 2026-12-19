@@ -245,6 +245,10 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
+    INTERNAL STATIC JoinKeyFilters AS INT
+    INTERNAL STATIC JoinKeyProbes AS INT
+    INTERNAL STATIC JoinKeyCandidates AS INT
+    INTERNAL STATIC JoinKeyFallbacks AS INT
     INTERNAL STATIC IndexOrderedPlans AS INT
     [ThreadStatic];
     INTERNAL STATIC LastIndexOrderPeak AS INT

@@ -68,7 +68,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             (value IS REAL8 VAR number .AND. IsExactNumber(number))
 
     // CDX distinguishes signed zero. From 2^53 adjacent integers can map to the same key.
-    PRIVATE STATIC METHOD IsExactNumber(number AS REAL8) AS LOGIC
+    INTERNAL STATIC METHOD IsExactNumber(number AS REAL8) AS LOGIC
         RETURN number != 0 .AND. Math.Abs(number) < 9007199254740992.0
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;

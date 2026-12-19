@@ -580,13 +580,17 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE grp > 98 AND id BETWEEN 3001 AND 6250")
     RETURN
 
-FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+STATIC FUNCTION PrepareJoinedRows() AS VOID
     PrepareBitmapRows(3200)
     SELECT id, rev, grp FROM exact_rows INTO CURSOR paired_rows READWRITE
     INDEX ON id TAG byid
     INDEX ON rev TAG byrev
     INDEX ON grp TAG bygrp
     OrdSetFocus(0)
+    RETURN
+
+FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareJoinedRows()
     VAR joinClause := " a INNER JOIN paired_rows b ON a.id = b.id WHERE "
     FOREACH VAR source IN <STRING>{"a", "b"}
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{28}, ;
@@ -596,6 +600,27 @@ FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, ;
             joinClause + i"{source}.grp BETWEEN 10 AND 39 AND {source}.id <= 40")
     NEXT
+    RETURN
+
+FUNCTION JoinKeyFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareJoinedRows()
+    SELECT id FROM exact_rows WHERE id <= 32 INTO CURSOR small_keys READWRITE
+    VAR smallJoin := " a INNER JOIN small_keys b ON "
+    VAR pairJoin := " a INNER JOIN paired_rows b ON "
+    VAR byId := pairJoin + "a.id = b.id"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, smallJoin + "a.id = b.id")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{16}, byId + " WHERE a.id >= 17 AND b.id <= 32")
+    // Each right key occurs 32 times. Only keys 1 through 7 match.
+    ReportExactAggregate(warmups, iterations, "COUNT(*), SUM(a.id)", <INT>{224, 896}, ;
+        pairJoin + "a.id = b.grp WHERE b.grp < 8")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{256}, pairJoin + "a.grp = b.id WHERE b.id <= 8")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{257}, byId + " WHERE b.id <= 257")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3200}, byId)
+    // Compare the same 32 matches without a left tag, then overflow the record budget on one hot key.
+    UPDATE exact_rows SET bucket = id
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, smallJoin + "a.bucket = b.id")
+    UPDATE exact_rows SET grp = 1 WHERE id <= 2400
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2656}, smallJoin + "a.grp = b.id")
     RETURN
 
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID

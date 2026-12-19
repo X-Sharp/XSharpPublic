@@ -73,6 +73,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             VAR callback := SELF:OnSkip
             SELF:OnSkip := NULL
             callback?:Invoke()
+            IF SELF:FailOnce("incomplete")
+                THROW InvalidOperationException{"Incomplete duplicate run"}
+            ENDIF
             IF SELF:FailOnce("skip")
                 RETURN FALSE
             ENDIF
@@ -1096,6 +1099,87 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        PRIVATE STATIC METHOD PrepareJoinKeys(runKey AS INT, hits AS INT) AS ReadFaultRdd
+            VAR driver := PrepareRangeRows()
+            // The first key contributes one match. The existing runKey contributes another.
+            FOR VAR n := runKey - hits + 2 TO runKey - 1
+                DbGoTo(n)
+                FieldPut(1, runKey)
+            NEXT
+            DbGoTo(512)
+            CREATE CURSOR feed (id I)
+            INSERT INTO feed VALUES (1)
+            INSERT INTO feed VALUES (runKey)
+            INSERT INTO feed VALUES (runKey)
+            DbGoTo(1)
+            driver:SeekKeys := List<INT>{}
+            RETURN driver
+
+        [Theory, InlineData(127, 1024, FALSE), InlineData(128, 1024, FALSE), InlineData(129, 1024, FALSE)];
+        [InlineData(129, 500, FALSE), InlineData(8, 1024, TRUE)];
+        PUBLIC METHOD JoinKeyTraversalLimit(hits AS INT, runKey AS INT, interrupt AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareJoinKeys(runKey, hits)
+                IF interrupt
+                    driver:Fault := "incomplete"
+                    driver:FailWhen := { => driver:SeekKeys:Count == 2 }
+                ENDIF
+                VAR filters := SqlOptimizationCount("JoinKeyFilters")
+                VAR probes := SqlOptimizationCount("JoinKeyProbes")
+                VAR candidates := SqlOptimizationCount("JoinKeyCandidates")
+                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                // At 1024 rows the budget is 128 across both keys, even when the last skip reaches EOF.
+                VAR fallback := interrupt .OR. hits > 128
+                SELECT COUNT(*) AS matches FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR joined
+                Check.Equal(2 * hits - 1, (INT)FieldGet(1))
+                Check.Equal(IIF(interrupt, 1, 0), driver:Hits)
+                Check.Equal(2, driver:SeekKeys:Count)
+                Check.Equal(2, SqlOptimizationCount("JoinKeyProbes") - probes)
+                Check.Equal(IIF(fallback, 0, 1), SqlOptimizationCount("JoinKeyFilters") - filters)
+                Check.Equal(IIF(fallback, 0, hits), SqlOptimizationCount("JoinKeyCandidates") - candidates)
+                Check.Equal(IIF(fallback, 1, 0), SqlOptimizationCount("JoinKeyFallbacks") - fallbacks)
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("seek"), InlineData("skip"), InlineData("id"), InlineData("goto")];
+        PUBLIC METHOD JoinKeyReadFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareJoinKeys(2, 2)
+                driver:Fault := fault
+                IF fault == "goto"
+                    // Fail while restoring the saved position after both probes.
+                    driver:FailWhen := { => IndexOrd() == 0 .AND. driver:SeekKeys:Count == 2 }
+                    Check.True(driver:GoTo(2))
+                ELSE
+                    driver:FailWhen := { => IndexOrd() == 1 .AND. (fault == "id" .OR. driver:SeekKeys:Count == 2) }
+                ENDIF
+                VAR filters := SqlOptimizationCount("JoinKeyFilters")
+                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                _TALLY := 77
+                LOCAL execute := { =>
+                    SELECT COUNT(*) FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR failedresult
+                } AS Action
+                IF fault == "id"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(filters, SqlOptimizationCount("JoinKeyFilters"))
+                Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Equal("FEED", Alias())
+                Check.Equal(1, (INT)RecNo())
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(IIF(fault == "goto", 2, 512), (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -1109,9 +1193,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 // Interrupt the first duplicate run. Only the second seek can supply the cache.
                 driver:SeekKeys := List<INT>{}
-                driver:OnSkip := { =>
-                    THROW InvalidOperationException{"Incomplete duplicate run"}
-                }
+                driver:Fault := "incomplete"
                 SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
                 Check.Equal(12, (INT)FieldGet(1))
                 Check.Equal(2, driver:SeekKeys:Count)

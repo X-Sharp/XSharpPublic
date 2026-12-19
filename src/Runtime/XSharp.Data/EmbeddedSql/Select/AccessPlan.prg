@@ -132,27 +132,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        IF !hasOuterJoinRows .AND. (joinPlan:HashCursor != NULL .OR. joinPlan:IndexLookup != NULL) .AND. ;
-           multiTableWhereCandidates != NULL .AND. tableNames:Count >= 1
-            LOCAL outerTable := tableNames[0] AS STRING
-            VAR outerCandidates := multiTableWhereCandidates:GetOrMaterializeRows(outerTable)
-            IF outerCandidates != NULL
-                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-                candidateRows[outerTable] := outerCandidates
-            ENDIF
-        ENDIF
-
         LOCAL rowSource AS ISqlSelectRowSource
         IF hasOuterJoinRows
             rowSource := outerJoinState:OuterJoinRows
-        ELSEIF joinPlan:HashCursor != NULL
-            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
-        ELSEIF joinPlan:IndexLookup != NULL
-            LOCAL outerCandidates := IIF(candidateRows != NULL .AND. ;
-                candidateRows:TryGetValue(tableNames[0], OUT VAR foundOuterCandidates), ;
-                foundOuterCandidates, NULL) AS List<LONG>
-            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
-                SqlIndexJoinCursor{tableNames[0], outerCandidates, joinPlan:IndexLookup}}
+        ELSEIF joinPlan:Cursor != NULL
+            IF joinPlan:OuterCandidates != NULL
+                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+                candidateRows[tableNames[0]] := joinPlan:OuterCandidates
+            ENDIF
+            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, joinPlan:Cursor}
         ELSEIF optimizationsEnabled .AND. safeForOuterBitmapPruning .AND. !needsPerRowSubqueryRefresh .AND. ;
                TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan:Facts, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
@@ -580,6 +568,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN candidateRecNos
 
+    PRIVATE STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
+        RETURN query:Joins:Count == 1 .AND. ;
+            (query:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. query:Joins[0]:IsCommaSource) .AND. ;
+            RuntimeState.Optimize .AND. !SetDeleted() .AND. ;
+            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+
     PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
@@ -600,12 +594,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan:Facts)
-        VAR adaptive := stable .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
-            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. selectCtx:Joins[0]:IsCommaSource) .AND. ;
-            RuntimeState.Optimize .AND. !SetDeleted() .AND. ;
+        VAR adaptive := stable .AND. tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. ;
             aliasScope IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. ;
-            wherePlan:ThreeValueWhere?:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-            selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)
+            wherePlan:ThreeValueWhere?:Kind == SqlExpressionPlanKind.AndOp
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
             selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, stable, IIF(adaptive, wherePlan:ThreeValueWhere, NULL))
         FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
@@ -979,14 +970,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN result
 
-    PRIVATE STATIC METHOD SupportsRangePositions(rdd AS IRdd, records AS LONG) AS LOGIC
+    PRIVATE STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
         RETURN records >= 1024 .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
 
     INTERNAL STATIC METHOD JoinRangeBitmap(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, records AS LONG, ;
         sourceTerms AS IList<SqlExpressionContext>) AS RecordBitmap
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF rdd == NULL .OR. !SupportsRangePositions(rdd, records) .OR. !IsStableDbfSource(rdd) .OR. ;
+        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. !IsStableDbfSource(rdd) .OR. ;
            IsMemoryVariableAlias(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
@@ -1032,7 +1023,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL bitmap := NULL AS RecordBitmap
         LOCAL terms := NULL AS SqlTermCoverage[]
         VAR complete := TRUE
-        IF canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsRangePositions(rdd, records)
+        IF canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, records)
             VAR bounds := probeRange ?? QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _)
             IF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
                 bitmap := RangeBitmap(rdd, bounds, records, aggregation)
@@ -1111,8 +1102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlSelectCandidateStrategy.Unfiltered
         ENDIF
 
-        IF tableNames:Count > 1 .AND. joinPlan:HashCursor == NULL .AND. ;
-           joinPlan:IndexLookup == NULL .AND. !hasLeftOuterJoin
+        IF tableNames:Count > 1 .AND. joinPlan:Cursor == NULL .AND. !hasLeftOuterJoin
             IF multiTableWhereCandidates != NULL
                 hasVolatilePredicate := multiTableWhereCandidates:HasVolatilePredicate
                 IF hasVolatilePredicate
@@ -1165,7 +1155,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlSelectAccessFallbackReason.AlternativePlan
         ELSEIF needsPerRowSubqueryRefresh
             RETURN SqlSelectAccessFallbackReason.CorrelatedPredicate
-        ELSEIF hasOuterJoinRows .OR. joinPlan:HashCursor != NULL .OR. joinPlan:IndexLookup != NULL
+        ELSEIF hasOuterJoinRows .OR. joinPlan:Cursor != NULL
             RETURN SqlSelectAccessFallbackReason.AlternativePlan
         ELSEIF hasVolatilePredicate
             RETURN SqlSelectAccessFallbackReason.VolatilePredicate

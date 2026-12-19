@@ -258,16 +258,20 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN !bounds:HasLower .OR. !bounds:HasUpper .OR. ;
             (TryCompareInvariantValues(bounds:LowerValue, bounds:UpperValue, OUT VAR cmp) .AND. cmp < 0)
 
+    INTERNAL STATIC METHOD FindExactFieldOrder(tableName AS STRING, fieldName AS STRING, field AS RddFieldInfo) AS LONG
+        VAR tag := SqlIndexHelper.FindMatchingOrder(tableName, fieldName, TRUE, 0, FALSE, TRUE)
+        RETURN IIF(HasExactKey(tag, field:FieldTypeStr, field:Length, field:Flags:HasFlag(DBFFieldFlags.Nullable)), ;
+            tag:OrderNumber, 0)
+
     INTERNAL STATIC METHOD BindSelectRange(bounds AS SqlRangeBounds) AS LOGIC
         VAR field := bounds:RangeField
-        VAR tag := SqlIndexHelper.FindMatchingOrder(bounds:TableName, bounds:FieldName, TRUE, 0, FALSE, TRUE)
-        IF !HasExactKey(tag, field:FieldTypeStr, field:Length, field:Flags:HasFlag(DBFFieldFlags.Nullable))
+        bounds:OrderNumber := FindExactFieldOrder(bounds:TableName, bounds:FieldName, field)
+        IF bounds:OrderNumber == 0
             RETURN FALSE
         ENDIF
         IF field:FieldType != DbFieldType.Integer
             bounds:Compare := BuildFieldToBoundComparer(field:FieldTypeStr)
         ENDIF
-        bounds:OrderNumber := tag:OrderNumber
         RETURN TRUE
 
     PRIVATE STATIC METHOD MatchesRangeField(bounds AS SqlRangeBounds, tableName AS STRING, fieldName AS STRING) AS LOGIC

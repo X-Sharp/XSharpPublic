@@ -212,7 +212,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal set => xflags = xflags.SetFlag(XNodeFlags.XDocComments, value);
         }
 
-        internal XSharpParser.SourceContext XSource => XNode as XSharpParser.SourceContext; // xnode-facts: public api
+        internal XSharpParser.SourceContext XSource => XNode.ContextOf() as XSharpParser.SourceContext; // xnode-facts: public api
         internal Dictionary<String, FieldDeclarationSyntax> LiteralSymbols { get; set; } = new Dictionary<string, FieldDeclarationSyntax>();
         internal Dictionary<String, Tuple<string, FieldDeclarationSyntax>> LiteralPSZs { get; set; } = new Dictionary<string, Tuple<string, FieldDeclarationSyntax>>();
     }

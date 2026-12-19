@@ -302,7 +302,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     var name = memvar.Name;
                     var exp = GenerateMemVarDecl(memvar.Context, GenerateLiteral(name), false);
-                    exp.XNode = memvar.Context;
+                    exp.XNode = memvar.Context.LinkTarget();
                     stmts.Add(GenerateExpressionStatement(exp, memvar.Context, true));
                     ExpressionSyntax initializer = null;
                     if (memvar.Context is XP.MemvarContext context)
@@ -325,7 +325,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         initializer.XGenerated = true;
                         exp = GenerateMemVarPut(memvar.Context, GenerateLiteral(name), initializer);
-                        exp.XNode = memvar.Context;
+                        exp.XNode = memvar.Context.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, memvar.Context, true));
                     }
                 }
@@ -745,7 +745,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 expressionBody: null,
                 semicolonToken: (body != null) ? null : SyntaxFactory.SemicolonToken);
             ep.XGenerated = true;
-            ep.XNode = context;
+            ep.XNode = context.LinkTarget();
             GlobalEntities.GlobalClassMembers.Add(ep);
         }
 
@@ -785,13 +785,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (expr is BinaryExpressionSyntax bin)
                     {
                         bool nestedAssign = false;
-                        var xNode1 = bin.XNode as XP.BinaryExpressionContext;
+                        var xNode1 = bin.XNode.ContextOf() as XP.BinaryExpressionContext;
                         var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
                         if (bin.Left is BinaryExpressionSyntax binLeft)
                         {
                             if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
                             {
-                                nestedAssign = binLeft.XNode is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
+                                nestedAssign = binLeft.XNode.ContextOf() is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
                             }
                         }
                         if (oldStyleAssign || nestedAssign)
@@ -811,7 +811,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                             // check to see if the LHS is Late bound access
                             // because we need to generate a IVarPut() then
-                            var left = LHS.XNode;
+                            var left = LHS.XNode.ContextOf();
                             if (left is XP.AccessMemberLateContext)
                             {
                                 // lhs is then an InvocationExpression
@@ -1385,7 +1385,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var name = memvar.GetText();
                         ++i;
                         var exp = GenerateMemVarDecl(context, GenerateLiteral(name), true);
-                        exp.XNode = context;
+                        exp.XNode = context.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, context, true));
 
                         var val = GenerateGetClipperParam(GenerateLiteral(i), context);
@@ -1404,7 +1404,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var parts = MemvarParts(memvar);
                         var varname = GetAmpBasedName(parts.Amp, parts.Id);
                         var exp = GenerateMemVarDecl(memvar, varname, isprivate);
-                        exp.XNode = memvar;
+                        exp.XNode = memvar.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, memvar, true));
                         var initializer = MemvarInitializer(memvar);
                         if (initializer == null && token.Type == XP.PUBLIC)
@@ -1503,7 +1503,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var chainExpr = MakeSimpleMemberAccess(
                     chain.Start.Type == XP.SELF ? GenerateSelf() : GenerateSuper(),
                     GenerateSimpleName(WellKnownMemberNames.InstanceConstructorName));
-                chainExpr.XNode = chain;
+                chainExpr.XNode = chain.LinkTarget();
                 body = MakeBlock(MakeList<StatementSyntax>(
                     GenerateExpressionStatement(_syntaxFactory.InvocationExpression(chainExpr, chainArgs), chain),
                     body));
@@ -1669,7 +1669,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var ctor = _syntaxFactory.ConstructorDeclaration(attributeLists, mods, id, pars, chain, body, null, null);
             ctor.XGenerated = true;
             _pool.Free(attributeLists);
-            ctor.XNode = classctx;
+            ctor.XNode = classctx.LinkTarget();
             return ctor;
         }
 
@@ -2285,7 +2285,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     leftContext.Put(field);
                 }
-                if (left.XNode is XP.AccessMemberLateContext)
+                if (left.XNode.ContextOf() is XP.AccessMemberLateContext)
                 {
                     var mcall = left as InvocationExpressionSyntax;
                     var obj = mcall.ArgumentList.Arguments[0].Expression;
@@ -2445,7 +2445,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // endif
                 // statements
                 var idName = GenerateSimpleName(Id.GetText());
-                idName.XNode = Id;
+                idName.XNode = Id.LinkTarget();
 
                 var condition2 = _syntaxFactory.BinaryExpression(SyntaxKind.IsExpression, objName,
                     SyntaxFactory.MakeToken(SyntaxKind.IsKeyword), GenerateQualifiedName(_errorType));
@@ -3212,7 +3212,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                parameterList: paramList,
                constraintClauses: null,
                semicolonToken: SyntaxFactory.SemicolonToken);
-            m.XNode = context; // link the Delegate to the calling code
+            m.XNode = context.LinkTarget(); // link the Delegate to the calling code
             ClassEntities.Peek().Members.Add(m);    // add to current class
             // Now change the context and create the call to the delegate
             return GeneratePCCallDelegateCall(context, argListContext, name);
@@ -3278,7 +3278,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var args = MakeArgumentList(MakeArgument(expr));
             expr = CreateObject(PszType, args);
             expr.XGenerated = true;
-            expr.XNode = context;
+            expr.XNode = context.LinkTarget();
             if (_options.MacroScript || _options.Kind == SourceCodeKind.Script)
                 return false;
             var str = context.GetText();
@@ -3299,17 +3299,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // INTERNAL STATIC INITONLY _psz := Psz{"value"} AS __PSZ
                 var init = _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, expr);
                 init.XGenerated = true;
-                init.XNode = context;
+                init.XNode = context.LinkTarget();
                 var vars = _syntaxFactory.VariableDeclarator(SyntaxFactory.MakeIdentifier(fieldname), EmptyBracketedArgumentList(), init);
                 vars.XGenerated = true;
-                vars.XNode = context;
+                vars.XNode = context.LinkTarget();
 
                 var fielddecl = _syntaxFactory.FieldDeclaration(
                                             default(SyntaxList<AttributeListSyntax>),
                                             TokenList(SyntaxKind.InternalKeyword, SyntaxKind.StaticKeyword, SyntaxKind.ReadOnlyKeyword),
                                             _syntaxFactory.VariableDeclaration(PszType, variables: MakeSeparatedList(vars)),
                                             SyntaxFactory.SemicolonToken);
-                fielddecl.XNode = context;
+                fielddecl.XNode = context.LinkTarget();
                 fielddecl.XGenerated = true;
                 _literalPSZs.Add(fieldname, new Tuple<string, FieldDeclarationSyntax>(str, fielddecl));
             }
@@ -3728,7 +3728,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     SyntaxFactory.MakeToken(SyntaxKind.ThrowKeyword),
                     GenerateLiteralNull(),
                     SyntaxFactory.SemicolonToken);
-                stmt.XNode = context;
+                stmt.XNode = context.LinkTarget();
                 stmts.Add(stmt);
                 body = MakeBlock(stmts);
                 context.Data.UsesPSZ = false;
@@ -4296,7 +4296,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var initializer = GenerateMethodCall(
                 XSharpQualifiedFunctionNames.ArrayNew,
                 MakeArgumentList(args.ToArray()), true);
-            initializer.XNode = arraysub;
+            initializer.XNode = arraysub.LinkTarget();
             return initializer;
         }
 

@@ -487,7 +487,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         expressionBody: null,
                         initializer: initializer,
                         semicolonToken: SyntaxFactory.SemicolonToken);
-                    fdecl.XNode = id;
+                    fdecl.XNode = id.LinkTarget();
                     ClassEntities.Peek().Members.Add(fdecl);
                     fieldList.Add(fdecl);
                     varList.Clear();
@@ -503,7 +503,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         modifiers: modifiers,
                         declaration: decl,
                         semicolonToken: SyntaxFactory.SemicolonToken);
-                    fdecl.XNode = id;
+                    fdecl.XNode = id.LinkTarget();
                     ClassEntities.Peek().Members.Add(fdecl);
                     fieldList.Add(fdecl);
                 }
@@ -899,7 +899,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         default,
                         SyntaxFactory.MakeToken(SyntaxKind.GetKeyword),
                         block, null, SyntaxFactory.SemicolonToken);
-                accessor.XNode = method;
+                accessor.XNode = method.LinkTarget();
                 accessors.Add(accessor);
             }
             #endregion
@@ -925,7 +925,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         default, default,
                         SyntaxFactory.MakeToken(SyntaxKind.SetKeyword),
                         block, null, SyntaxFactory.SemicolonToken);
-                accessor.XNode = method;
+                accessor.XNode = method.LinkTarget();
                 accessors.Add(accessor);
             }
             #endregion
@@ -940,7 +940,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     expressionBody: null,
                     initializer: null,
                     semicolonToken: SyntaxFactory.SemicolonToken);
-            prop.XNode = (IXParseTree)propDecl.Declaration;
+            prop.XNode = ((IXParseTree)propDecl.Declaration).LinkTarget();
             if (methType.ToFullString() != propType.ToFullString())
             {
                 prop = prop.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_XPPPropertyDeclarationTypeMismatch, propName));
@@ -962,7 +962,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // Add a check to see if we do not add a field with the same name as a property
                     if (member is FieldDeclarationSyntax fd)
                     {
-                        var xnode = member.XNode as XSharpParserRuleContext;
+                        var xnode = member.XNode.ContextOf();
                         var name = fd.Declaration.Variables[0].Identifier.Text;
                         if (current.HasProperty(name))
                         {

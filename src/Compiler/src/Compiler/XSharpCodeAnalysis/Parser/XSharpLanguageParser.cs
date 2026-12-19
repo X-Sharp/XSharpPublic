@@ -456,7 +456,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         treeTransform.GlobalEntities.Usings,
                         treeTransform.GlobalEntities.Attributes,
                         treeTransform.GlobalEntities.Members, eof);
-                result.XNode = tree;
+                result.XNode = tree.LinkTarget();
                 tree.CsNode = result;
                 result.XTokens = _lexerTokenStream;
                 result.XPPTokens = _preprocessorTokenStream;
@@ -596,7 +596,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         {
                             var incNode = SyntaxFactory.BadToken(null, inc.ToString(), null);
                             incNode = incNode.WithAdditionalDiagnostics(diag);
-                            incNode.XNode = e.Node;
+                            incNode.XNode = e.Node.LinkTarget();
                             builder.Add(incNode);
                         }
                         else

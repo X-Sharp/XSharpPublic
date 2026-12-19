@@ -53,7 +53,7 @@ namespace XSharp.Syntax.Tests
 
         /// <summary>Do the transformed nodes come from bridged contexts (contexts with a link to the new tree)?</summary>
         private static bool FromBridge(SyntaxTree tree)
-            => tree.GetRoot().DescendantNodesAndSelf().Any(n => n.XNode is XSharpParserRuleContext { XsOrigin: not null });
+            => tree.GetRoot().DescendantNodesAndSelf().Any(n => n.XNode.ContextOf() is { XsOrigin: not null });
 
         [Theory]
         [InlineData("1 + 2")]

@@ -171,18 +171,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             {
                                 var declstmt = GenerateReturnVar(_impliedType, expr);
                                 declstmt.XGenerated = true;
-                                declstmt.XNode = context;
+                                declstmt.XNode = context.LinkTarget();
                                 stmt = declstmt;
                             }
                             var retstmt = GenerateReturn(null);
-                            retstmt.XNode = context;
+                            retstmt.XNode = context.LinkTarget();
                             var block = MakeBlock(MakeList<StatementSyntax>(stmt, retstmt));
                             context.Put(block);
                         }
                         else
                         {
                             var stmt = GenerateReturn(null);
-                            stmt.XNode = context;
+                            stmt.XNode = context.LinkTarget();
                             context.Put(stmt);
                         }
                     }
@@ -190,14 +190,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else
                 {
                     var stmt = GenerateReturn(expr);
-                    stmt.XNode = context;
+                    stmt.XNode = context.LinkTarget();
                     context.Put(stmt);
                 }
                 if ((int)errcode != 0)
                 {
                     var stmt = context.CsNode as StatementSyntax;
                     stmt = stmt.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(errcode));
-                    stmt.XNode = context;
+                    stmt.XNode = context.LinkTarget();
                     context.Put(stmt);
                 }
             }

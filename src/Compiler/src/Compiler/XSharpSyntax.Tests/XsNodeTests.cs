@@ -5,6 +5,7 @@
 //
 using System.Collections.Generic;
 using System.Linq;
+using LanguageService.CodeAnalysis;
 using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using LanguageService.SyntaxTree.Tree;
@@ -17,8 +18,11 @@ namespace XSharp.Syntax.Tests
 {
     /// <summary>
     /// The side object of a bridged context (<see cref="XsNode"/>): one per context that has an origin, also when two contexts
-    /// are built from one node.
+    /// are built from one node; it is the XNode of the C# nodes the transformation generates from the context.
+    /// Runs alone: a few generated nodes are shared by every tree (the cached empty parameter and argument lists), and a parse
+    /// running in parallel (another mode) sets their XNode.
     /// </summary>
+    [Collection(nameof(CompilerLexerEnvironmentCollection))]
     public class XsNodeTests
     {
         private const string Source = "CLASS C\r\nPUBLIC METHOD M() AS VOID\r\nEND CLASS\r\n";
@@ -80,6 +84,164 @@ namespace XSharp.Syntax.Tests
             var member = Assert.IsType<XP.ClsmethodContext>(method.Parent);
             Assert.Equal(XsRole.Member, member.XsNode!.Role);
             Assert.NotSame(method.XsNode, member.XsNode);
+        }
+
+        // ---------------------------------------------------------------- the XNode of the transformed nodes
+
+        private const string FunctionSource = "FUNCTION F() AS INT\r\nLOCAL x := 1 AS INT\r\nRETURN x + 1\r\n";
+        private const string MemvarSource = "MEMVAR m\r\nFUNCTION F()\r\nPRIVATE p := 1\r\nm := p\r\nRETURN m\r\n";
+        private const string PartialAccessAssignSource =
+            "PARTIAL CLASS C\r\nACCESS A AS INT\r\nRETURN 1\r\nEND CLASS\r\nPARTIAL CLASS C\r\nASSIGN A(v AS INT)\r\nEND CLASS\r\n";
+
+        /// <summary>The parse options of a compile: the default parser mode of the command line (xs) or antlr.</summary>
+        private static XSharpParseOptions CompileOptions(XSharpDialect dialect, string parserMode, bool memvars = false)
+        {
+            var x = new XSharpSpecificCompilationOptions
+            {
+                Dialect = dialect,
+                NoStdDef = true,
+                MemVars = memvars,
+                RuntimeAssemblies = dialect == XSharpDialect.Core ? RuntimeAssemblies.None : RuntimeAssemblies.XSharpCore | RuntimeAssemblies.XSharpRT,
+                ParserMode = parserMode,
+                LexerMode = parserMode == "antlr" ? "antlr" : "native",
+            };
+            return (XSharpParseOptions)XSharpParseOptions.Default.WithXSharpSpecificOptions(x);
+        }
+
+        /// <summary>The tree of a full parse and transformation (XSharpLanguageParser) of one file.</summary>
+        private static LanguageService.CodeAnalysis.SyntaxTree Compile(string source, XSharpDialect dialect, string parserMode, bool memvars = false)
+            => SyntaxFactory.ParseSyntaxTree(source, CompileOptions(dialect, parserMode, memvars), "xsnode.prg");
+
+        /// <summary>The XNode of every node and token of the tree (its own, not the inherited one of a red node).</summary>
+        private static List<IXParseTree> XNodes(LanguageService.CodeAnalysis.SyntaxTree tree)
+        {
+            var result = new List<IXParseTree>();
+            foreach (var item in tree.GetRoot().DescendantNodesAndTokensAndSelf(descendIntoTrivia: true))
+            {
+                var green = item.IsNode ? item.AsNode()!.Green : item.AsToken().Node;
+                if (green is LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode cs && cs.XNode != null)
+                {
+                    result.Add(cs.XNode);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>The transformed tree (normalized text), the sorted diagnostic codes and the tree of the compiler generated code.</summary>
+        private static string Transformed(string source, XSharpDialect dialect, string parserMode)
+        {
+            var tree = Compile(source, dialect, parserMode);
+            var codes = tree.GetDiagnostics().Select(d => d.Id).OrderBy(c => c, System.StringComparer.Ordinal);
+            var generated = Generated(tree, dialect, parserMode);
+            return tree.GetRoot().NormalizeWhitespace().ToFullString() + "\n" + string.Join(",", codes) + "\n"
+                + (generated?.GetRoot().NormalizeWhitespace().ToFullString() ?? "<no generated code>");
+        }
+
+        /// <summary>The tree of the compiler generated code for one file (XSharpCompilerGeneratedCode), null when there is none.</summary>
+        private static LanguageService.CodeAnalysis.SyntaxTree? Generated(LanguageService.CodeAnalysis.SyntaxTree tree, XSharpDialect dialect, string parserMode)
+            => LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpLanguageParser.ProcessTrees(new[] { tree }, CompileOptions(dialect, parserMode));
+
+        private static void AssertLinkedToXsNodes(LanguageService.CodeAnalysis.SyntaxTree tree)
+        {
+            var xnodes = XNodes(tree);
+            Assert.Contains(xnodes, x => x is XsNode);
+            foreach (var x in xnodes)
+            {
+                Assert.False(x is XSharpParserRuleContext { XsNode: not null }, x.GetType().Name + " is linked instead of its XsNode");
+            }
+        }
+
+        [Fact]
+        public void Transformed_XNodeIsXsNode()
+        {
+            AssertLinkedToXsNodes(Compile(FunctionSource, XSharpDialect.VO, "xs"));
+        }
+
+        [Fact]
+        public void Memvar_DirectXNode_IsXsNode()
+        {
+            AssertLinkedToXsNodes(Compile(MemvarSource, XSharpDialect.VO, "xs", memvars: true));
+        }
+
+        [Fact]
+        public void Unregistered_And_Terminal_Unchanged()
+        {
+            Assert.Contains(XNodes(Compile(FunctionSource, XSharpDialect.VO, "xs")), x => x is XTerminalNodeImpl);
+            var terminal = new XTerminalNodeImpl(new XSharpToken(XSharpLexer.ID, "x"));
+            Assert.Same(terminal, terminal.LinkTarget());
+            Assert.Null(terminal.ContextOf());
+            var unregistered = new XSharpParserRuleContext();
+            Assert.Same(unregistered, unregistered.LinkTarget());
+            Assert.Same(unregistered, unregistered.ContextOf());
+            Assert.Null(((IXParseTree?)null).LinkTarget());
+            Assert.Null(((IXParseTree?)null).ContextOf());
+            var registered = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            Assert.Same(registered.XsNode, registered.LinkTarget());
+            Assert.Same(registered.XsNode, registered.XsNode!.LinkTarget());
+            Assert.Same(registered, registered.ContextOf());
+            Assert.Same(registered, registered.XsNode.ContextOf());
+        }
+
+        [Fact]
+        public void XSource_IsTheSourceContext()
+        {
+            var root = (LanguageService.CodeAnalysis.XSharp.Syntax.CompilationUnitSyntax)Compile(FunctionSource, XSharpDialect.VO, "xs").GetRoot();
+            // the source context has no side object today (the bridge gives it no origin); XSource is the context either way
+            var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+            Assert.IsType<XP.SourceContext>(root.XSource);
+            Assert.Same(xnode.ContextOf(), root.XSource);
+        }
+
+        [Fact]
+        public void Fallback_NoXsNode()
+        {
+            var xnodes = XNodes(Compile(FunctionSource, XSharpDialect.VO, "antlr"));
+            Assert.NotEmpty(xnodes);
+            Assert.DoesNotContain(xnodes, x => x is XsNode);
+            Assert.DoesNotContain(xnodes, x => x is XSharpParserRuleContext { XsNode: not null });
+        }
+
+        [Fact]
+        public void Put_SetsCsNodeOnContextAndXsNode()
+        {
+            var tree = Compile(FunctionSource, XSharpDialect.VO, "xs");
+            foreach (var xsnode in XNodes(tree).OfType<XsNode>())
+            {
+                Assert.NotNull(xsnode.CsNode);
+                Assert.NotNull(xsnode.Context.CsNode);
+            }
+        }
+
+        /// <summary>
+        /// The transformation and the compiler generated code type-test the XNode of a generated node against a context type (a
+        /// partial class, an old style assignment, an address-of argument, the argument of Chr()); with the XsNode as XNode they look
+        /// at its context: the same output as with ANTLR.
+        /// </summary>
+        [Theory]
+        [InlineData(XSharpDialect.VO, "PARTIAL CLASS C\r\nEXPORT a AS INT\r\nEND CLASS\r\n")]
+        [InlineData(XSharpDialect.VO, PartialAccessAssignSource)]
+        [InlineData(XSharpDialect.Vulcan, PartialAccessAssignSource)]
+        [InlineData(XSharpDialect.VO, "FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nx = 1\r\nRETURN\r\n")]
+        [InlineData(XSharpDialect.Core, "FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nx = 1\r\nRETURN\r\n")]
+        [InlineData(XSharpDialect.VO, "FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nLOCAL y AS LOGIC\r\ny = x = 1\r\nRETURN\r\n")]
+        [InlineData(XSharpDialect.VO, "FUNCTION F(i REF INT) AS VOID\r\nFUNCTION G() AS VOID\r\nLOCAL i AS INT\r\nF(@i)\r\nRETURN\r\n")]
+        [InlineData(XSharpDialect.VO, "FUNCTION F() AS STRING\r\nRETURN Chr(65)\r\n")]
+        public void TypeTestedXNode_SameAsAntlr(XSharpDialect dialect, string source)
+        {
+            Assert.Equal(Transformed(source, dialect, "antlr"), Transformed(source, dialect, "xs"));
+        }
+
+        [Fact]
+        public void CompilerGeneratedCode_StillSeesPartialClass()
+        {
+            // ACCESS and ASSIGN in two parts of a partial class: the compiler generated code joins them into one property
+            var tree = Compile(PartialAccessAssignSource, XSharpDialect.VO, "xs");
+            AssertLinkedToXsNodes(tree);
+            var generated = Generated(tree, XSharpDialect.VO, "xs");
+            Assert.NotNull(generated);
+            var text = generated!.GetRoot().NormalizeWhitespace().ToFullString();
+            Assert.Contains("A$Access()", text);
+            Assert.Contains("A$Assign(value)", text);
         }
     }
 }

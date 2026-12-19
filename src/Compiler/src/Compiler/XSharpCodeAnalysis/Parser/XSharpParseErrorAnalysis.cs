@@ -380,7 +380,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitFoxdimvar([NotNull] XSharpParser.FoxdimvarContext context)
         {
             // only comes here in the Fox dialect
-            if (context._Dims.Count > 2)
+            if (XSharpTreeTransformationRT.FoxdimvarParts(context).Dims.Count > 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FoxDimensionDeclaration));
             }
@@ -652,7 +652,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 NotInDialect(context, "DECLARE - DLL statement");
             }
-            if (context.Attributes != null)
+            if (XSharpTreeTransformationRT.FoxdllParts(context).Attributes != null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_Unsupported, "Adding Attributes to a DECLARE - DLL declaration"));
             }
@@ -702,7 +702,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void EnterFoxfield([NotNull] XSharpParser.FoxfieldContext context)
         {
-            string name = context.Initializer.Name.GetText();
+            string name = XSharpTreeTransformationRT.FoxfieldinitializerParts(XSharpTreeTransformationRT.FoxfieldParts(context).Initializer).Name.GetText();
             if (name.EndsWith("_COMATTRIB", System.StringComparison.OrdinalIgnoreCase))
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_FoxUnsupportedClause, "PEMName_COMATTRIB"));
@@ -725,25 +725,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxclass([NotNull] XSharpParser.FoxclassContext context)
         {
-            if (context.BaseType == null)
+            var parts = XSharpTreeTransformationRT.FoxclassParts(context);
+            if (parts.BaseType == null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FoxAsClauseMandatory));
             }
-            if (context.OLEPUBLIC() != null)
+            if (parts.OlePublic != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.OLEPUBLIC(), ErrorCode.WRN_FoxUnsupportedClause, "OLEPUBLIC"));
+                _parseErrors.Add(new ParseErrorData(parts.OlePublic, ErrorCode.WRN_FoxUnsupportedClause, "OLEPUBLIC"));
             }
         }
 
         public override void ExitFoxaddobjectclause([NotNull] XSharpParser.FoxaddobjectclauseContext context)
         {
-            if (context.NoInit != null)
+            var parts = XSharpTreeTransformationRT.FoxaddobjectclauseParts(context);
+            if (parts.NoInit != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.NoInit, ErrorCode.WRN_FoxUnsupportedClause, context.NoInit.Text));
+                _parseErrors.Add(new ParseErrorData(parts.NoInit, ErrorCode.WRN_FoxUnsupportedClause, parts.NoInit.Text));
             }
-            if (context.W != null)
+            if (parts.W != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.W, ErrorCode.WRN_FoxUnsupportedClause, context.W.Text));
+                _parseErrors.Add(new ParseErrorData(parts.W, ErrorCode.WRN_FoxUnsupportedClause, parts.W.Text));
             }
         }
 
@@ -753,13 +755,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoximplementsclause([NotNull] XSharpParser.FoximplementsclauseContext context)
         {
-            if (context.Excl != null)
+            var (_, excl, library) = XSharpTreeTransformationRT.FoximplementsclauseParts(context);
+            if (excl != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.Excl, ErrorCode.WRN_FoxUnsupportedClause, "EXCLUDED"));
+                _parseErrors.Add(new ParseErrorData(excl, ErrorCode.WRN_FoxUnsupportedClause, "EXCLUDED"));
             }
-            if (context.Library != null)
+            if (library != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.Library, ErrorCode.WRN_FoxUnsupportedClause, "IN <classlibrary>"));
+                _parseErrors.Add(new ParseErrorData(library, ErrorCode.WRN_FoxUnsupportedClause, "IN <classlibrary>"));
             }
         }
 
@@ -969,15 +972,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoxmethod([NotNull] XSharpParser.FoxmethodContext context)
         {
-            if (context.HelpString != null)
+            var (keyword, helpString, thisAccess, t1, t2) = XSharpTreeTransformationRT.FoxmethodClauses(context);
+            if (helpString != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.HelpString, ErrorCode.WRN_FoxUnsupportedClause, "HELPSTRING"));
+                _parseErrors.Add(new ParseErrorData(helpString, ErrorCode.WRN_FoxUnsupportedClause, "HELPSTRING"));
             }
-            if (context.ThisAccess != null)
+            if (thisAccess != null)
             {
-                _parseErrors.Add(new ParseErrorData(context.ThisAccess, ErrorCode.WRN_FoxUnsupportedClause, "THISACCESS"));
+                _parseErrors.Add(new ParseErrorData(thisAccess, ErrorCode.WRN_FoxUnsupportedClause, "THISACCESS"));
             }
-            ValidateFuncProcEnd(context.T.Token, context.T1, context.T2?.Token);
+            ValidateFuncProcEnd(keyword, t1, t2);
         }
         public override void ExitMethod([NotNull] XSharpParser.MethodContext context)
         {
@@ -1199,9 +1203,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoxtypedecl([NotNull] XSharpParser.FoxtypedeclContext context)
         {
-            if (context.Type != null && !(context.Parent is XSharpParser.FoxlparameterContext))
+            var (asToken, type) = XSharpTreeTransformationRT.FoxtypedeclParts(context);
+            if (type != null && !(context.Parent is XSharpParser.FoxlparameterContext))
             {
-                _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_FoxUnsupportedClause, context.As.Text + context.Type.SourceText));
+                _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_FoxUnsupportedClause, asToken.Text + type.SourceText));
             }
         }
 
@@ -1288,11 +1293,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, amp.Text));
                     }
                 }
-                foreach (var memvar in context._FoxVars)
+                foreach (var memvar in XSharpTreeTransformationRT.FilewideFoxVars(context))
                 {
-                    if (memvar.Amp != null)
+                    var amp = XSharpTreeTransformationRT.FoxmemvarParts(memvar).Amp;
+                    if (amp != null)
                     {
-                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, memvar.Amp.Text));
+                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, amp.Text));
                     }
                 }
             }

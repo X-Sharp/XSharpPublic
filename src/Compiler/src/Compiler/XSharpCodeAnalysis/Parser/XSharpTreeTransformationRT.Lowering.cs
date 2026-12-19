@@ -381,6 +381,379 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #endregion
 
+        #region FoxPro statements
+
+        /// <summary>The variables of the FoxPro form of a file wide PUBLIC: empty for the other forms.</summary>
+        internal static IList<XP.FoxmemvarContext> FilewideFoxVars(XP.FilewidevarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return context._FoxVars;
+            }
+            var vars = new List<XP.FoxmemvarContext>();
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.FoxFileWideVariableDeclarationSyntax f)
+            {
+                foreach (var v in f.Variables)
+                {
+                    vars.Add(o.Context<XP.FoxmemvarContext>(v));
+                }
+            }
+            return vars;
+        }
+
+        /// <summary>
+        /// The parts of a FoxPro memory variable (also of a file wide PUBLIC); T is the keyword of the declaration it belongs to and
+        /// XT the type declaration (null without one).
+        /// </summary>
+        internal static (IToken T, IToken Amp, XP.VaridentifierNameContext Id, XP.ExpressionContext Expression, XP.FoxtypedeclContext XT) FoxmemvarParts(XP.FoxmemvarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context.Amp, context.Id, context.Expression, context.XT);
+            }
+            var v = o.Red<XS.FoxMemvarSyntax>();
+            return (((XSharpParserRuleContext)context.Parent).XsOrigin.FirstToken,
+                o.Token(v.AmpToken),
+                o.Own<XP.VaridentifierNameContext>(XsRole.Name),
+                o.ContextOpt<XP.ExpressionContext>(v.Initializer),
+                o.ContextOpt<XP.FoxtypedeclContext>(v.TypeDecl));
+        }
+
+        /// <summary>The keyword, the variables and the end of a FoxPro MEMVAR, PARAMETERS, PRIVATE or PUBLIC statement.</summary>
+        internal static (IToken T, IList<XP.FoxmemvarContext> Vars, XP.EosContext End) FoxmemvardeclParts(XP.FoxmemvardeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context._FoxVars, context.end);
+            }
+            var s = o.Red<XS.FoxMemvarDeclarationStatementSyntax>();
+            var vars = new List<XP.FoxmemvarContext>();
+            foreach (var v in s.Variables)
+            {
+                vars.Add(o.Context<XP.FoxmemvarContext>(v));
+            }
+            return (o.Token(s.Keyword), vars, o.Context<XP.EosContext>(s.Eos));
+        }
+
+        /// <summary>The keyword (LPARAMETERS), the parameters and the end of an LPARAMETERS statement.</summary>
+        internal static (IToken T, IList<XP.FoxlparameterContext> Parameters, XP.EosContext End) FoxlparametersParts(XP.FoxlparametersContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context._LParameters, context.end);
+            }
+            var s = o.Red<XS.FoxLParametersStatementSyntax>();
+            var ps = new List<XP.FoxlparameterContext>();
+            foreach (var p in s.Parameters)
+            {
+                ps.Add(o.Context<XP.FoxlparameterContext>(p));
+            }
+            return (o.Token(s.Keyword), ps, o.Context<XP.EosContext>(s.Eos));
+        }
+
+        /// <summary>The keyword of the statement, the name and the type declaration (null without one) of an LPARAMETERS parameter.</summary>
+        internal static (IToken T, XP.VaridentifierNameContext Name, XP.FoxtypedeclContext XT) FoxlparameterParts(XP.FoxlparameterContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context.Name, context.XT);
+            }
+            var p = o.Red<XS.FoxMemvarSyntax>();
+            return (((XSharpParserRuleContext)context.Parent).XsOrigin.FirstToken,
+                o.Own<XP.VaridentifierNameContext>(XsRole.Name),
+                o.ContextOpt<XP.FoxtypedeclContext>(p.TypeDecl));
+        }
+
+        /// <summary>The variables and the end of a DIMENSION, DECLARE, LOCAL ARRAY or PUBLIC ARRAY statement.</summary>
+        internal static (IList<XP.FoxdimvarContext> Vars, XP.EosContext End) FoxdimvardeclParts(XP.FoxdimvardeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context._DimVars, context.end);
+            }
+            var s = o.Red<XS.FoxDimensionStatementSyntax>();
+            var vars = new List<XP.FoxdimvarContext>();
+            foreach (var v in s.Variables)
+            {
+                vars.Add(o.Context<XP.FoxdimvarContext>(v));
+            }
+            return (vars, o.Context<XP.EosContext>(s.Eos));
+        }
+
+        /// <summary>
+        /// The parts of a dimensioned variable: the keyword of the statement, either the name (with the ampersand of a name at
+        /// runtime) or the expression of <c>DIMENSION this.Field(10)</c>, and the dimensions.
+        /// </summary>
+        internal static (IToken T, IToken Amp, XP.VaridentifierNameContext Id, XP.ExpressionContext Expr, IList<XP.ExpressionContext> Dims) FoxdimvarParts(XP.FoxdimvarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context.Amp, context.Id, context.Expr, context._Dims);
+            }
+            var v = o.Red<XS.FoxDimVarSyntax>();
+            var dims = new List<XP.ExpressionContext>();
+            foreach (var d in v.Dimensions)
+            {
+                dims.Add(o.Context<XP.ExpressionContext>(d.Expression!));
+            }
+            return (((XSharpParserRuleContext)context.Parent).XsOrigin.FirstToken,
+                o.Token(v.AmpToken),
+                v.Expression == null ? o.Own<XP.VaridentifierNameContext>(XsRole.Name) : null,
+                o.ContextOpt<XP.ExpressionContext>(v.Expression),
+                dims);
+        }
+
+        /// <summary>The AS keyword and the type of a FoxPro type declaration.</summary>
+        internal static (IToken As, XP.DatatypeContext Type) FoxtypedeclParts(XP.FoxtypedeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.As, context.Type);
+            }
+            var d = o.Red<XS.FoxTypeDeclSyntax>();
+            return (o.Token(d.AsKeyword), o.Context<XP.DatatypeContext>(d.Type));
+        }
+
+        /// <summary>The expression of a FoxPro <c>= expression</c> statement, as a list of one.</summary>
+        protected static IList<XP.ExpressionContext> FoxexpressionStmtExprs(XP.FoxexpressionStmtContext context)
+            => context.XsOrigin != null
+                ? new List<XP.ExpressionContext> { context.XsOrigin.Context<XP.ExpressionContext>(context.XsOrigin.Red<XS.FoxExpressionStatementSyntax>().Expression) }
+                : context._Exprs;
+
+        /// <summary>The backslash token (<c>\</c> or <c>\\</c>) and the text of a FoxPro text output statement.</summary>
+        protected static (IToken B, IToken String) FoxtextoutParts(XP.FoxtextoutStmtContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.B, context.String);
+            }
+            var s = o.Red<XS.FoxTextOutStatementSyntax>();
+            return (o.Token(s.BackslashToken), o.Token(s.Text));
+        }
+
+        /// <summary>The declaration of a FoxPro declaration statement: from the node (role Declaration) or the context.</summary>
+        protected static T FoxDeclPart<T>(XSharpParserRuleContext stmt, T decl) where T : XSharpParserRuleContext
+            => stmt.XsOrigin != null ? stmt.XsOrigin.Own<T>(XsRole.Declaration) : decl;
+
+        #endregion
+
+        #region FoxPro DECLARE DLL and class members
+
+        /// <summary>The parts of a FoxPro DECLARE DLL; the type, the extension and the alias are null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.FuncprocModifiersContext Modifiers, XP.DatatypeContext Type, XP.IdentifierContext Id,
+            XP.IdentifierContext Dll, XP.IdentifierStringContext Extension, XP.IdentifierContext Alias, IList<XP.FoxdllparamContext> Params) FoxdllParts(XP.FoxdllContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Type, context.Id, context.Dll, context.Extension, context.Alias, context._Params);
+            }
+            var d = o.Red<XS.FoxDllDeclarationSyntax>();
+            var ps = new List<XP.FoxdllparamContext>();
+            foreach (var p in d.Parameters)
+            {
+                ps.Add(o.Context<XP.FoxdllparamContext>(p));
+            }
+            return (o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                d.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                o.ContextOpt<XP.DatatypeContext>(d.ReturnType),
+                o.Context<XP.IdentifierContext>(d.Identifier),
+                o.Context<XP.IdentifierContext>(d.DllName),
+                o.Token(d.ExtensionDot) != null ? o.Context<XP.IdentifierStringContext>(d.Extension) : null,
+                o.Token(d.AsKeyword) != null ? o.Context<XP.IdentifierContext>(d.Alias) : null,
+                ps);
+        }
+
+        /// <summary>The attributes, the type, the @ of a parameter by reference and the name (null without one) of a DECLARE DLL parameter.</summary>
+        internal static (XP.AttributesContext Attributes, XP.DatatypeContext Type, IToken Address, XP.IdentifierContext Name) FoxdllparamParts(XP.FoxdllparamContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Type, context.Address, context.Name);
+            }
+            var p = o.Red<XS.FoxDllParameterSyntax>();
+            return (o.Attributes<XP.AttributesContext>(p.AttributeLists),
+                o.Context<XP.DatatypeContext>(p.Type),
+                o.Token(p.AddressToken),
+                o.Token(p.Identifier) != null ? o.Context<XP.IdentifierContext>(p.Identifier) : null);
+        }
+
+        /// <summary>The member of a FoxPro class member context (foxclsvars, foxclsfield, foxaddobject): from the node (role Node) or the context.</summary>
+        protected static T FoxMemberPart<T>(XSharpParserRuleContext context, T member) where T : XSharpParserRuleContext
+            => context.XsOrigin != null ? context.XsOrigin.Own<T>(XsRole.Node) : member;
+
+        /// <summary>The parts of a FoxPro property or field list (<c>[FIELD] a, b AS INT</c>); the type is null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, IToken Fld, IList<XP.IdentifierContext> Vars,
+            XP.DatatypeContext DataType, XP.EosContext End) FoxclassvarsParts(XP.FoxclassvarsContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Fld, context._Vars, context.DataType, context.end);
+            }
+            var v = o.Red<XS.FoxClassVarsSyntax>();
+            var vars = new List<XP.IdentifierContext>();
+            foreach (var id in v.Identifiers)
+            {
+                vars.Add(o.Context<XP.IdentifierContext>(id.Identifier));
+            }
+            return (o.Attributes<XP.AttributesContext>(v.AttributeLists),
+                v.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Token(v.FieldKeyword),
+                vars,
+                o.ContextOpt<XP.DatatypeContext>(v.Type),
+                o.Context<XP.EosContext>(v.Eos));
+        }
+
+        /// <summary>The parts of a FoxPro property or field with a value (<c>[FIELD] a = 1 AS INT</c>); the type is null without one.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, IToken Fld, XP.FoxfieldinitializerContext Initializer,
+            XP.DatatypeContext DataType, XP.EosContext End) FoxfieldParts(XP.FoxfieldContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Fld, context.Initializer, context.DataType, context.end);
+            }
+            var f = o.Red<XS.FoxFieldSyntax>();
+            return (o.Attributes<XP.AttributesContext>(f.AttributeLists),
+                f.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Token(f.FieldKeyword),
+                o.Context<XP.FoxfieldinitializerContext>(f.Initializer),
+                o.ContextOpt<XP.DatatypeContext>(f.Type),
+                o.Context<XP.EosContext>(f.Eos));
+        }
+
+        /// <summary>The name and the value of a FoxPro field initializer (<c>Name = value</c>).</summary>
+        internal static (XP.NameContext Name, XP.ExpressionContext Expr) FoxfieldinitializerParts(XP.FoxfieldinitializerContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Name, context.Expr);
+            }
+            var f = o.Red<XS.FoxFieldInitializerSyntax>();
+            return (o.Context<XP.NameContext>(f.Name, XsRole.Name), o.Context<XP.ExpressionContext>(f.Value));
+        }
+
+        /// <summary>The parts of ADD OBJECT; NOINIT and WITH are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassvarModifiersContext Modifiers, XP.IdentifierContext Id, XP.DatatypeContext Type,
+            IToken NoInit, IToken W, IList<XP.FoxfieldinitializerContext> FieldsInits, XP.EosContext End) FoxaddobjectclauseParts(XP.FoxaddobjectclauseContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Id, context.Type, context.NoInit, context.W, context._FieldsInits, context.end);
+            }
+            var a = o.Red<XS.FoxAddObjectSyntax>();
+            var inits = new List<XP.FoxfieldinitializerContext>();
+            foreach (var i in a.Initializers)
+            {
+                inits.Add(o.Context<XP.FoxfieldinitializerContext>(i));
+            }
+            return (o.Attributes<XP.AttributesContext>(a.AttributeLists),
+                a.Modifiers.Count > 0 ? o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers) : null,
+                o.Context<XP.IdentifierContext>(a.Identifier),
+                o.Context<XP.DatatypeContext>(a.Type),
+                o.Token(a.NoInitKeyword),
+                o.Token(a.WithKeyword),
+                inits,
+                o.Context<XP.EosContext>(a.Eos));
+        }
+
+        /// <summary>The type, EXCLUDE (null without it) and the library expression (null without IN) of a FoxPro IMPLEMENTS clause.</summary>
+        internal static (XP.DatatypeContext Type, IToken Excl, XP.ExpressionContext Library) FoximplementsclauseParts(XP.FoximplementsclauseContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Type, context.Excl, context.Library);
+            }
+            var i = o.Red<XS.FoxImplementsSyntax>();
+            return (o.Context<XP.DatatypeContext>(i.Type), o.Token(i.ExcludeKeyword), o.ContextOpt<XP.ExpressionContext>(i.Library));
+        }
+
+        /// <summary>The parts of a FoxPro DEFINE CLASS; the namespace, the type parameters and the base type are null without them.</summary>
+        internal static (XP.AttributesContext Attributes, XP.ClassModifiersContext Modifiers, XP.NameDotContext Namespace, XP.IdentifierContext Id,
+            XP.TypeparametersContext TypeParameters, XP.DatatypeContext BaseType, IList<XP.TypeparameterconstraintsclauseContext> Constraints,
+            IList<XP.FoxclassmemberContext> Members, IToken OlePublic) FoxclassParts(XP.FoxclassContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Attributes, context.Modifiers, context.Namespace, context.Id, context.TypeParameters, context.BaseType,
+                    context._ConstraintsClauses, context._Members, context.OLEPUBLIC()?.Symbol);
+            }
+            var c = o.Red<XS.FoxClassDeclarationSyntax>();
+            var constraints = new List<XP.TypeparameterconstraintsclauseContext>();
+            foreach (var cc in c.ConstraintClauses)
+            {
+                constraints.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(cc));
+            }
+            var members = new List<XP.FoxclassmemberContext>();
+            foreach (var m in c.Members)
+            {
+                members.Add(o.Context<XP.FoxclassmemberContext>(m, XsRole.Member));
+            }
+            return (o.Attributes<XP.AttributesContext>(c.AttributeLists),
+                c.Modifiers.Count > 0 ? o.Own<XP.ClassModifiersContext>(XsRole.Modifiers) : null,
+                o.ContextOpt<XP.NameDotContext>(c.NamePrefix),
+                o.Context<XP.IdentifierContext>(c.Identifier),
+                o.ContextOpt<XP.TypeparametersContext>(c.TypeParameterList),
+                o.Token(c.AsKeyword) != null ? o.Context<XP.DatatypeContext>(c.BaseType) : null,
+                constraints,
+                members,
+                o.Token(c.OlePublicKeyword));
+        }
+
+        /// <summary>The parts of a FoxPro method (<see cref="MemberParts"/>), from the node or the context.</summary>
+        protected static MemberParts FoxmethodParts(XP.FoxmethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return MemberParts.Of(context);
+            }
+            var m = o.Red<XS.FoxMethodSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(m.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
+                End = o.Context<XP.EosContext>(m.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+            };
+            if (m.Modifiers.Count > 0)
+            {
+                parts.Modifiers = o.Own<XP.MemberModifiersContext>(XsRole.Modifiers);
+                parts.ModifierTokens = ModifierTokens(o);
+            }
+            return WithSignature(parts, o);
+        }
+
+        /// <summary>The keyword, HELPSTRING, THISACCESS and the end tokens (ENDFUNC/ENDPROC or the kind after END) of a FoxPro method; null without them.</summary>
+        internal static (IToken Keyword, IToken HelpString, IToken ThisAccess, IToken T1, IToken T2) FoxmethodClauses(XP.FoxmethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T.Token, context.HelpString, context.ThisAccess, context.T1, context.T2?.Token);
+            }
+            var m = o.Red<XS.FoxMethodSyntax>();
+            var kind = o.Token(m.EndKind);
+            return (o.Token(m.Keyword), o.Token(m.HelpStringKeyword), o.Token(m.ThisAccessKeyword), kind == null ? o.Token(m.EndKeyword) : null, kind);
+        }
+
+        #endregion
+
         #region Memory variables and fields
 
         /// <summary>The parts of a memory variable; T is the keyword of the declaration it belongs to.</summary>
@@ -422,6 +795,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 // after a syntax error ANTLR can leave the keyword empty
                 return (context.Token, context.Token?.Type == XP.FIELD ? context._Fields : context._Vars, context._XVars, context.Alias);
+            }
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.FoxFileWideVariableDeclarationSyntax fox)
+            {
+                return (o.Token(fox.Keyword), new List<XP.IdentifierNameContext>(), new List<XP.MemvarContext>(), null);
             }
             var f = o.Red<XS.FileWideVariableDeclarationSyntax>();
             var token = o.Token(f.Keyword);

@@ -480,6 +480,214 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(new[] { true, false, false, false, false }, all.Select(c => c.HasThisReference));
         }
 
+        [Fact]
+        public void FoxStatements_Parts()
+        {
+            // the parts read from the nodes of the FoxPro statements are those of the contexts
+            var tree = Bridge("PUBLIC gA, &gB, gC := 1\r\nFUNCTION F\r\nLPARAMETERS n AS INT, M.s, t AS STRING OF Lib\r\n" +
+                "PRIVATE pA, M.pB := 2 AS INT\r\nPUBLIC ARRAY pa(2)\r\nDIMENSION da(2, 3), &db[4], o.Items(5)\r\nLOCAL ARRAY la(3)\r\n" +
+                "= F(1)\r\n\\Text\r\n\\\\More\r\nRETURN NIL\r\n", "FoxPro", "memvar+");
+            var wide = All<XP.FilewidevarContext>(tree).Single();
+            Assert.NotNull(wide.XsOrigin);
+            Assert.Equal(wide._FoxVars, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewideFoxVars(wide));
+            Assert.Same(wide.Token, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewidevarParts(wide).Token);
+            foreach (var decl in All<XP.FoxmemvardeclContext>(tree))
+            {
+                Assert.Same(decl, ((XP.FoxmemvardeclStmtContext)decl.Parent).XsOrigin!.Own<XP.FoxmemvardeclContext>(XsRole.Declaration));
+                var (t, vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmemvardeclParts(decl);
+                Assert.Same(decl.T, t);
+                Assert.Equal(decl._FoxVars, vars);
+                Assert.Same(decl.end, end);
+            }
+            var memvars = All<XP.FoxmemvarContext>(tree).ToList();
+            Assert.Equal(5, memvars.Count);
+            foreach (var v in memvars)
+            {
+                Assert.NotNull(v.XsOrigin);
+                var (t, amp, id, expression, xt) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmemvarParts(v);
+                Assert.Same(v.T, t);
+                Assert.Same(v.Amp, amp);
+                Assert.Same(v.Id, id);
+                Assert.Same(v.Expression, expression);
+                Assert.Same(v.XT, xt);
+            }
+            var lps = All<XP.FoxlparametersContext>(tree).Single();
+            Assert.Same(lps, ((XP.FoxlparametersStmtContext)lps.Parent).XsOrigin!.Own<XP.FoxlparametersContext>(XsRole.Declaration));
+            var (lt, ps, lend) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxlparametersParts(lps);
+            Assert.Same(lps.T, lt);
+            Assert.Equal(lps._LParameters, ps);
+            Assert.Same(lps.end, lend);
+            foreach (var p in ps)
+            {
+                var (t, name, xt) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxlparameterParts(p);
+                Assert.Same(p.T, t);
+                Assert.Same(p.Name, name);
+                Assert.Same(p.XT, xt);
+            }
+            foreach (var decl in All<XP.FoxdimvardeclContext>(tree))
+            {
+                var (vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdimvardeclParts(decl);
+                Assert.Equal(decl._DimVars, vars);
+                Assert.Same(decl.end, end);
+            }
+            var dims = All<XP.FoxdimvarContext>(tree).ToList();
+            Assert.Equal(5, dims.Count);
+            foreach (var d in dims)
+            {
+                var (t, amp, id, expr, ds) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdimvarParts(d);
+                Assert.Same(d.T, t);
+                Assert.Same(d.Amp, amp);
+                Assert.Same(d.Id, id);
+                Assert.Same(d.Expr, expr);
+                Assert.Equal(d._Dims, ds);
+            }
+            Assert.NotNull(dims[2].Amp);
+            Assert.NotNull(dims[3].Expr);
+            var types = All<XP.FoxtypedeclContext>(tree).ToList();
+            Assert.Equal(3, types.Count);
+            foreach (var x in types)
+            {
+                var (asToken, type) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxtypedeclParts(x);
+                Assert.Same(x.As, asToken);
+                Assert.Same(x.Type, type);
+            }
+            Assert.NotNull(All<XP.FoxexpressionStmtContext>(tree).Single().XsOrigin);
+            Assert.Equal(2, All<XP.FoxtextoutStmtContext>(tree).Count(s => s.XsOrigin != null));
+        }
+
+        [Fact]
+        public void FoxDllAndClassMembers_Parts()
+        {
+            var tree = Bridge("DECLARE INTEGER MessageBox IN user32.dll AS MsgBox INTEGER hWnd, STRING @ cText, LONG\r\n" +
+                "DECLARE Beep IN kernel32\r\n" +
+                "DEFINE CLASS C AS Custom\r\nCount := 3 AS INT\r\nFIELD Total := 10\r\nHIDDEN Secret AS STRING\r\nPROTECTED FIELD Kept AS LOGIC\r\n" +
+                "ADD OBJECT Inner AS Custom\r\nADD OBJECT PROTECTED Second AS Custom NOINIT WITH Name := \"x\", Tag := 1\r\n" +
+                "IMPLEMENTS IFoo EXCLUDE IN \"lib.dll\"\r\nENDDEFINE\r\n", "FoxPro");
+            var dlls = All<XP.FoxdllContext>(tree).ToList();
+            Assert.Equal(2, dlls.Count);
+            foreach (var d in dlls)
+            {
+                Assert.NotNull(d.XsOrigin);
+                var (attributes, modifiers, type, id, dll, extension, alias, ps) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdllParts(d);
+                Assert.Same(d.Attributes, attributes);
+                Assert.Same(d.Modifiers, modifiers);
+                Assert.Same(d.Type, type);
+                Assert.Same(d.Id, id);
+                Assert.Same(d.Dll, dll);
+                Assert.Same(d.Extension, extension);
+                Assert.Same(d.Alias, alias);
+                Assert.Equal(d._Params, ps);
+                foreach (var p in ps)
+                {
+                    var (pa, pt, address, name) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdllparamParts(p);
+                    Assert.Same(p.Attributes, pa);
+                    Assert.Same(p.Type, pt);
+                    Assert.Same(p.Address, address);
+                    Assert.Same(p.Name, name);
+                }
+            }
+            Assert.NotNull(dlls[0].Extension);
+            foreach (var v in All<XP.FoxclassvarsContext>(tree))
+            {
+                Assert.Same(v, ((XP.FoxclsvarsContext)v.Parent).XsOrigin!.Own<XP.FoxclassvarsContext>(XsRole.Node));
+                var (attributes, modifiers, fld, vars, dataType, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxclassvarsParts(v);
+                Assert.Same(v.Attributes, attributes);
+                Assert.Same(v.Modifiers, modifiers);
+                Assert.Same(v.Fld, fld);
+                Assert.Equal(v._Vars, vars);
+                Assert.Same(v.DataType, dataType);
+                Assert.Same(v.end, end);
+            }
+            var fields = All<XP.FoxfieldContext>(tree).ToList();
+            Assert.Equal(2, fields.Count);
+            foreach (var f in fields)
+            {
+                var (attributes, modifiers, fld, init, dataType, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxfieldParts(f);
+                Assert.Same(f.Modifiers, modifiers);
+                Assert.Same(f.Fld, fld);
+                Assert.Same(f.Initializer, init);
+                Assert.Same(f.DataType, dataType);
+                Assert.Same(f.end, end);
+            }
+            foreach (var i in All<XP.FoxfieldinitializerContext>(tree))
+            {
+                var (name, expr) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxfieldinitializerParts(i);
+                Assert.Same(i.Name, name);
+                Assert.Same(i.Expr, expr);
+            }
+            var objects = All<XP.FoxaddobjectclauseContext>(tree).ToList();
+            Assert.Equal(2, objects.Count);
+            foreach (var a in objects)
+            {
+                var (attributes, modifiers, id, type, noInit, w, inits, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxaddobjectclauseParts(a);
+                Assert.Same(a.Modifiers, modifiers);
+                Assert.Same(a.Id, id);
+                Assert.Same(a.Type, type);
+                Assert.Same(a.NoInit, noInit);
+                Assert.Same(a.W, w);
+                Assert.Equal(a._FieldsInits, inits);
+                Assert.Same(a.end, end);
+            }
+            Assert.Equal(2, objects[1]._FieldsInits.Count);
+            var impl = All<XP.FoximplementsclauseContext>(tree).Single();
+            var (itype, excl, library) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoximplementsclauseParts(impl);
+            Assert.Same(impl.Type, itype);
+            Assert.Same(impl.Excl, excl);
+            Assert.Same(impl.Library, library);
+        }
+
+        [Fact]
+        public void FoxClassAndMethods_Parts()
+        {
+            var tree = Bridge("DEFINE CLASS Demo.Shape<T> AS Custom WHERE T IS CLASS\r\n" +
+                "Count := 1\r\n" +
+                "PROTECTED FUNCTION Area(n AS INT) AS INT HELPSTRING \"area\" THIS_ACCESS (Count)\r\nRETURN n\r\nENDFUNC\r\n" +
+                "PROCEDURE Run\r\nEND PROCEDURE\r\n" +
+                "FUNCTION Many(a, b) CLIPPER\r\nRETURN 1\r\n" +
+                "ENDDEFINE\r\n" +
+                "DEFINE CLASS Plain OLEPUBLIC\r\nENDDEFINE\r\n", "FoxPro");
+            var classes = All<XP.FoxclassContext>(tree).ToList();
+            Assert.Equal(2, classes.Count);
+            foreach (var c in classes)
+            {
+                Assert.NotNull(c.XsOrigin);
+                var (attributes, modifiers, ns, id, typeParameters, baseType, constraints, members, olePublic) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxclassParts(c);
+                Assert.Same(c.Attributes, attributes);
+                Assert.Same(c.Modifiers, modifiers);
+                Assert.Same(c.Namespace, ns);
+                Assert.Same(c.Id, id);
+                Assert.Same(c.TypeParameters, typeParameters);
+                Assert.Same(c.BaseType, baseType);
+                Assert.Equal(c._ConstraintsClauses, constraints);
+                Assert.Equal(c._Members, members);
+                Assert.Same(c.OLEPUBLIC()?.Symbol, olePublic);
+            }
+            Assert.NotNull(classes[0].Namespace);
+            Assert.NotNull(classes[1].OLEPUBLIC());
+            Assert.Single(classes[0]._ConstraintsClauses);
+            Assert.Equal(4, classes[0]._Members.Count);
+            Assert.Null(classes[1].BaseType);
+            var methods = All<XP.FoxmethodContext>(tree).ToList();
+            Assert.Equal(3, methods.Count);
+            foreach (var m in methods)
+            {
+                Assert.NotNull(m.XsOrigin);
+                Assert.Same(m, ((XP.FoxclsmethodContext)m.Parent).XsOrigin!.Own<XP.FoxmethodContext>(XsRole.Node));
+                Assert.Same(m.Sig, m.XsOrigin!.Own<XP.SignatureContext>(XsRole.Signature));
+                var (keyword, helpString, thisAccess, t1, t2) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmethodClauses(m);
+                Assert.Same(m.T.Token, keyword);
+                Assert.Same(m.HelpString, helpString);
+                Assert.Same(m.ThisAccess, thisAccess);
+                Assert.Same(m.T1, t1);
+                Assert.Same(m.T2?.Token, t2);
+            }
+            Assert.NotNull(methods[0].HelpString);
+            Assert.NotNull(methods[0].ThisAccess);
+            Assert.NotNull(methods[0].T1);
+            Assert.NotNull(methods[1].T2);
+            Assert.NotNull(methods[2].Sig.CallingConvention!.XsOrigin);
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

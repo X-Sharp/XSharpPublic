@@ -34,6 +34,8 @@ CLASS FoxTestClass
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSet)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa)
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa2)
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa2)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___pushWorkarea)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___popWorkarea)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___MemVarGet)
@@ -53,6 +55,8 @@ CLASS FoxTestClass
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSet, "MyFieldSet")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa, "MyFieldGetWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa, "MyFoxFieldSetWa")
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa2, "MyFieldGetWa2")
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa2, "MyFieldSetWa2")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___pushWorkarea, "MyPushWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___popWorkarea, "MyPopWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___MemVarGet, "MyMemVarGet")
@@ -95,12 +99,17 @@ CLASS FoxTestClass
         */
         TestMacro(mc, e"{|| TestGlobals.tsi.v1 }", Args(), 1, typeof(INT))
         TestMacro(mc, e"{|| TestGlobals.tci.v1 := 10, TestGlobals.tci.v1++, TestGlobals.tci.v1 }", Args(), 11, typeof(INT))
+        TestMacro(mc, e"{|| DEVS.NIKOS}", Args(), "FieldGetWa2(DEVS,NIKOS,True)", typeof(STRING))
+        TestMacro(mc, e"{|| DEVS.NIKOS := \"123\"}", Args(), "FieldSetWa2(DEVS,NIKOS,True):123", typeof(STRING))
+        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGetWa2(M,NAME,True)", typeof(STRING))
+        //TestMacro(mc, e"{|| @@M.NAME := \"Nikos\"}", Args(), "FoxFieldSet(M,NAME):Nikos", typeof(STRING))
+        mc:Options:FoxCursorSupport := FALSE
         TestMacro(mc, e"{|| DEVS.NIKOS}", Args(), "FieldGet(DEVS,NIKOS)", typeof(STRING))
         TestMacro(mc, e"{|| DEVS.NIKOS := \"123\"}", Args(), "FoxFieldSet(DEVS,NIKOS):123", typeof(STRING))
+        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGet(M,NAME)", typeof(STRING))
+        mc:Options:FoxCursorSupport := TRUE
         TestMacro(mc, e"{|| M.NAME}", Args(), "MemVarGet(NAME)", typeof(STRING))
         TestMacro(mc, e"{|| M.NAME := \"Nikos\"}", Args(), "FoxMemVarPut(NAME):Nikos", typeof(STRING))
-        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGet(M,NAME)", typeof(STRING))
-        //TestMacro(mc, e"{|| @@M.NAME := \"Nikos\"}", Args(), "FoxFieldSet(M,NAME):Nikos", typeof(STRING))
         TestMacro(mc, e"{|| Alltrim('abc')}", Args(), "MyAlltrim()", typeof(STRING))
 
         // FoxPro literal dates and datetimes. For simplicity we return them all as DateTime

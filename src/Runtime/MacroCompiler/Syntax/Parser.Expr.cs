@@ -582,6 +582,11 @@ namespace XSharp.MacroCompiler
                 else
                     op = e == null ? ParsePrefixOper(out n) : ParseOper(out n);
 
+                if ((op is null || op.level > 3) && e is QualifiedNameExpr q && q.Expr is IdExpr && q.Member is IdExpr)
+                {
+                    q.CompleteTerm = true;
+                }
+
                 AssocType at;
 
                 do

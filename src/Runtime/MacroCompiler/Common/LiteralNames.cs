@@ -119,8 +119,10 @@
         internal const string VarPut = "global::XSharp.RT.Functions.__VarPut";
         internal const string FieldGet = "global::XSharp.RT.Functions.__FieldGet";
         internal const string FieldGetWa = "global::XSharp.RT.Functions.__FieldGetWa";
+        internal const string FieldGetWa2 = "global::XSharp.RT.Functions.__FieldGetWa2";
         internal const string FieldSet = "global::XSharp.RT.Functions.__FieldSet";
         internal const string FieldSetWa = "global::XSharp.RT.Functions.__FieldSetWa";
+        internal const string FieldSetWa2 = "global::XSharp.RT.Functions.__FieldSetWa2";
         internal const string MemVarGet = "global::XSharp.RT.Functions.__MemVarGet";
         internal const string MemVarPut = "global::XSharp.RT.Functions.__MemVarPut";
         internal const string IVarGet = "global::XSharp.RT.Functions.IVarGet";

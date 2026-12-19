@@ -59,6 +59,7 @@ namespace XSharp.MacroCompiler.Syntax
     {
         internal Expr Expr;
         internal NameExpr Member;
+        internal bool CompleteTerm = false;
         internal QualifiedNameExpr(TypeExpr e, NameExpr n) : base(n.Token, n.Name, n.Arity) { Expr = e; Member = n; }
         public override string ToString() { return "(" + Expr.ToString() + '.' + Member.ToString() + ")"; }
     }

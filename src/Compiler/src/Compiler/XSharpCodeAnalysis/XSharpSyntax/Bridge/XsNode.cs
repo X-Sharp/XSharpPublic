@@ -188,7 +188,21 @@ namespace XSharp.Syntax.Bridge
         MemberData IXNodeFacts.OwnMemberData => Tree(nameof(IXNodeFacts.OwnMemberData), TreeOwnMemberData(), out MemberData tree) ? tree : Facts.OwnMemberData;
         int IXNodeFacts.DeclaredParameterCount => Tree(nameof(IXNodeFacts.DeclaredParameterCount), TreeDeclaredParameterCount(), out int tree) ? tree : Facts.DeclaredParameterCount;
         MemberData IXNodeFacts.EnclosingMemberData => Tree(nameof(IXNodeFacts.EnclosingMemberData), TreeEnclosingMemberData(), out MemberData tree) ? tree : Facts.EnclosingMemberData;
-        void IXNodeFacts.MarkEnclosingMemberHasUndeclared() => Facts.MarkEnclosingMemberHasUndeclared();
+        void IXNodeFacts.MarkEnclosingMemberHasUndeclared()
+        {
+            // the member the tree chooses (this declaration or the enclosing one), the same member data as the context's walk
+            if (TryMarkTarget(out var target))
+            {
+                if (target != null)
+                {
+                    target.HasUndeclared = true;
+                }
+            }
+            else
+            {
+                Facts.MarkEnclosingMemberHasUndeclared();
+            }
+        }
         bool IXNodeFacts.IsFoxDefineClass => Tree(nameof(IXNodeFacts.IsFoxDefineClass), TreeIsFoxDefineClass(), out bool tree) ? tree : Facts.IsFoxDefineClass;
         bool IXNodeFacts.IsMemberAccess => Tree(nameof(IXNodeFacts.IsMemberAccess), TreeIsMemberAccess(), out bool tree) ? tree : Facts.IsMemberAccess;
         IToken IXNodeFacts.MemberAccessOperator => Tree(nameof(IXNodeFacts.MemberAccessOperator), TreeMemberAccessOperator(), out IToken tree) ? tree : Facts.MemberAccessOperator;
@@ -246,13 +260,6 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- the new tree's answers (Unanswered: not ported yet)
 
-        private object TreeEntityMemberData() => Unanswered;
-        private object TreeDeclaredMemberData() => Unanswered;
-        private object TreeHasClipperCallingConvention() => Unanswered;
-        private object TreeOwnMemberData() => Unanswered;
-        private object TreeDeclaredParameterCount() => Unanswered;
-        private object TreeEnclosingMemberData() => Unanswered;
-        private object TreeIsFoxDefineClass() => Unanswered;
         private object TreeIsMemberAccess() => Unanswered;
         private object TreeMemberAccessOperator() => Unanswered;
         private object TreeMemberAccessNameText() => Unanswered;

@@ -55,7 +55,16 @@ namespace XSharp.Syntax.Bridge
             }
             if (i < members.Count && members[i] is FoxMainProgramSyntax main)
             {
-                src.StmtBlk = StatementBlock(src, main.Body);
+                // the transformation makes the main program a function: its member has no declaration in the new tree
+                _inFoxMainProgram = true;
+                try
+                {
+                    src.StmtBlk = StatementBlock(src, main.Body);
+                }
+                finally
+                {
+                    _inFoxMainProgram = false;
+                }
                 i++;
             }
             else

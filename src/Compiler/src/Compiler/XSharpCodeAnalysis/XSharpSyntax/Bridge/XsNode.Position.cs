@@ -42,6 +42,7 @@ namespace XSharp.Syntax.Bridge
         {
             Parent = parent?.XsNode;
             ParentHasNoSideObject = parent != null && parent.XsNode == null;
+            LinkWrapper();
         }
 
         /// <summary>The bridge wrapped this node's context in a plain wrapper rule (<see cref="_inPlainWrapper"/>).</summary>
@@ -63,8 +64,12 @@ namespace XSharp.Syntax.Bridge
                 _keyNode = node;
                 _keyOrdinal = ordinal;
                 Role = role;
+                Registered(node, ordinal, role);
             }
         }
+
+        /// <summary>Is the context registered (<see cref="Register"/>)?</summary>
+        internal bool IsRegistered => _registered;
 
         /// <summary>Is the side object registered under a token other than its origin (a rule without a node of its own, keyed by its first token)?</summary>
         private bool KeyedByOtherToken => _registered && _keyNode.IsToken && !(ReferenceEquals(_keyNode, Origin.Green) && _keyOrdinal == Origin.Ordinal);

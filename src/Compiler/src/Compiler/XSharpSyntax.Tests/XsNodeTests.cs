@@ -407,6 +407,13 @@ namespace XSharp.Syntax.Tests
         /// asserts that the tree answers <paramref name="fact"/> and that no fact answered from the tree differs from its context's.
         /// </summary>
         private static void AssertTreeEqualsContext(string fact, params (XSharpDialect Dialect, string Source)[] sources)
+            => AssertTreeEqualsContext(fact, null, sources);
+
+        /// <summary>
+        /// <see cref="AssertTreeEqualsContext(string, (XSharpDialect, string)[])"/>, where <paramref name="staysWithContext"/> names the
+        /// side objects whose fact is answered by the context (null: none).
+        /// </summary>
+        private static void AssertTreeEqualsContext(string fact, System.Func<XsNode, bool>? staysWithContext, params (XSharpDialect Dialect, string Source)[] sources)
         {
             var tree = XsNode.FactTable.Single(f => f.Name == fact).Tree;
             foreach (var (dialect, source) in sources)
@@ -423,6 +430,12 @@ namespace XSharp.Syntax.Tests
                     // wrappers (primaryExpression, entity) that take no sequence point
                     bool mayStayWithContext = fact == nameof(IXNodeFacts.SequencePointNode) && xsnode.ParentHasNoSideObject
                         && !(xsnode.Context.Parent is XP.PrimaryExpressionContext or XP.EntityContext);
+                    if (staysWithContext != null)
+                    {
+                        // exactly the named side objects stay with the context
+                        mayStayWithContext = staysWithContext(xsnode);
+                        Assert.True(mayStayWithContext != xsnode.TryTreeAnswer(fact, tree, out _), fact + (mayStayWithContext ? " answered" : " not answered") + " from the tree: " + what);
+                    }
                     Assert.True(mayStayWithContext || xsnode.TryTreeAnswer(fact, tree, out _), fact + " not answered from the tree: " + what);
                     Assert.Null(XsFactsCheck.Compare(xsnode));
                 }
@@ -461,6 +474,172 @@ namespace XSharp.Syntax.Tests
 
         [Fact]
         public void IsDefine_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDefine), PositionSources);
+
+        // ---------------------------------------------------------------- the facts from the new tree: member info
+
+        /// <summary>
+        /// Sources for the member info facts: every member declaration (each with and without a parameter list where it can have one),
+        /// the class member wrappers around them, local functions, members nested in members (accessors) and the parts of a declaration
+        /// that are contexts of their own (signature, modifiers, calling convention, attributes); with the position sources.
+        /// </summary>
+        private static readonly (XSharpDialect Dialect, string Source)[] MemberSources = PositionSources.Concat(new[]
+        {
+            (XSharpDialect.VO, "FUNCTION NoParens AS INT\r\nRETURN 1\r\nPROCEDURE P1(a, b) CLIPPER\r\nRETURN\r\n" +
+                "FUNCTION LF() AS INT\r\n    LOCAL FUNCTION Inner(a AS INT) AS INT\r\n        RETURN a + 1\r\n    END FUNCTION\r\n" +
+                "    LOCAL PROCEDURE NoArgs\r\n        QOut()\r\n    END PROCEDURE\r\n    NoArgs()\r\n    RETURN Inner(1)\r\n" +
+                "_DLL FUNCTION Tick() AS DWORD PASCAL:KERNEL32.GetTickCount\r\n_DLL FUNCTION Tock AS DWORD PASCAL:KERNEL32.GetTickCount\r\n" +
+                "DELEGATE DG(x AS INT) AS INT\r\nDELEGATE DG2 AS VOID\r\nMETHOD Ext(a AS INT) AS VOID CLASS C2\r\nRETURN\r\n" +
+                "ACCESS Acc CLASS C2\r\nRETURN 1\r\nCLASS C2\r\n    CONSTRUCTOR\r\n    RETURN\r\nEND CLASS\r\n"),
+            (XSharpDialect.VO, "CLASS E1\r\n    PRIVATE _h AS System.EventHandler\r\n    EVENT Ev AS System.EventHandler\r\n" +
+                "    EVENT Lined AS System.EventHandler ADD _h += VALUE REMOVE _h -= VALUE\r\n    EVENT Ev2 AS System.EventHandler\r\n" +
+                "        ADD\r\n            QOut(VALUE)\r\n        END\r\n        REMOVE\r\n            QOut(VALUE)\r\n        END\r\n    END EVENT\r\n" +
+                "    PROPERTY Q AS INT\r\n        GET\r\n            RETURN 1\r\n        END GET\r\n        SET\r\n            QOut(VALUE)\r\n        END SET\r\n    END PROPERTY\r\n" +
+                "    PROPERTY Self[i AS INT] AS INT GET i\r\n    PROPERTY Auto AS INT AUTO\r\n" +
+                "    DELEGATE ND(a AS INT) AS VOID\r\n    CLASS Nested\r\n        METHOD NM() AS VOID\r\n        RETURN\r\n    END CLASS\r\n" +
+                "    ENUM En\r\n        One\r\n    END ENUM\r\n    METHOD NoParens AS VOID\r\n    RETURN\r\n" +
+                "    STATIC OPERATOR -(a AS E1) AS E1\r\n    RETURN a\r\nEND CLASS\r\n"),
+            // FoxPro statements before the first entity: the transformation makes them the body of a function of its own
+            (XSharpDialect.FoxPro, "LOCAL i1\r\nFOR i1 := 1 TO 3\r\n    QOut(i1)\r\nNEXT\r\n" +
+                "FUNCTION AfterMain(a)\r\n    RETURN a\r\nENDFUNC\r\n"),
+            (XSharpDialect.FoxPro, "DEFINE CLASS FC AS System.Object\r\n    nVal = 1\r\n    PROCEDURE Init(a)\r\n        THIS.nVal = a\r\n    ENDPROC\r\n" +
+                "    FUNCTION Get\r\n        RETURN THIS.nVal\r\n    ENDFUNC\r\nENDDEFINE\r\n" +
+                "DECLARE INTEGER GetTickCount IN kernel32\r\nFUNCTION FF(x)\r\n    RETURN x\r\nENDFUNC\r\n"),
+            (XSharpDialect.XPP, "CLASS XD\r\nEXPORTED:\r\n    VAR v\r\n    METHOD Plain\r\n    METHOD WithArgs(a)\r\n" +
+                "    INLINE METHOD NoParens\r\n        RETURN 1\r\n    ACCESS ASSIGN METHOD Prop VAR v\r\nENDCLASS\r\n" +
+                "METHOD XD:Plain\r\nRETURN SELF\r\nMETHOD XD:WithArgs(a)\r\nRETURN a\r\nFUNCTION XF(b)\r\nRETURN b\r\n"),
+        }).ToArray();
+
+        /// <summary>Does the context answer of <paramref name="fact"/> throw (a member without a parameter list for <c>DeclaredParameterCount</c>)?</summary>
+        private static bool ContextThrows(XsNode xsnode, string fact)
+        {
+            try
+            {
+                XsNode.FactTable.Single(f => f.Name == fact).Context(xsnode.Context);
+                return false;
+            }
+            catch (System.NullReferenceException)
+            {
+                return true;
+            }
+        }
+
+        [Fact]
+        public void EntityMemberData_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.EntityMemberData), MemberSources);
+
+        [Fact]
+        public void DeclaredMemberData_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.DeclaredMemberData), MemberSources);
+
+        [Fact]
+        public void HasClipperCallingConvention_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.HasClipperCallingConvention), MemberSources);
+
+        [Fact]
+        public void OwnMemberData_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.OwnMemberData), MemberSources);
+
+        [Fact]
+        public void DeclaredParameterCount_TreeEqualsContext()
+            // a member without a parameter list (a property, an event, FUNCTION F without parentheses, ...): the context answer
+            // throws, the fact stays with the context
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.DeclaredParameterCount), x => ContextThrows(x, nameof(IXNodeFacts.DeclaredParameterCount)), MemberSources);
+
+        /// <summary>
+        /// Is the member that encloses the context (from <paramref name="from"/> up) one the transformation makes, without a node in
+        /// the new tree (the function around FoxPro's leading statements)?
+        /// </summary>
+        private static bool InMemberOfTheTransformation(IParseTree? from)
+        {
+            for (var p = from; p != null; p = p.Parent)
+            {
+                if (p is XP.IMemberContext)
+                {
+                    return ((XSharpParserRuleContext)p).XsNode == null;
+                }
+            }
+            return false;
+        }
+
+        [Fact]
+        public void EnclosingMemberData_TreeEqualsContext()
+            // below the function the transformation makes for FoxPro's leading statements: the fact stays with the context
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.EnclosingMemberData), x => InMemberOfTheTransformation(x.Context.Parent), MemberSources);
+
+        [Fact]
+        public void IsFoxDefineClass_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsFoxDefineClass), MemberSources);
+
+        [Fact]
+        public void MemberData_SameInstanceAsContext()
+        {
+            // the transformation fills the member data in: the tree answers the context's own instance
+            int members = 0;
+            var tree = XsNode.FactTable.Single(f => f.Name == nameof(IXNodeFacts.OwnMemberData)).Tree;
+            foreach (var (dialect, source) in MemberSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    if (xsnode.Context is XP.IMemberContext member)
+                    {
+                        members++;
+                        Assert.True(xsnode.TryTreeAnswer(nameof(IXNodeFacts.OwnMemberData), tree, out var own));
+                        Assert.Same(member.Data, own);
+                    }
+                }
+            }
+            Assert.True(members > 40, "member declarations: " + members);
+        }
+
+        [Fact]
+        public void XsFacts_ReportsAnEqualCopyOfTheMemberData()
+        {
+            // member data is compared by identity: a copy is a different object the transformation does not fill in
+            var method = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            try
+            {
+                XsNode.TestOverride = (fact, node) => fact == nameof(IXNodeFacts.OwnMemberData) ? new MemberData() : null;
+                Assert.StartsWith("OwnMemberData at line 2: context ", XsFactsCheck.Compare(method.XsNode!));
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+            }
+            Assert.Null(XsFactsCheck.Compare(method.XsNode!));
+        }
+
+        [Fact]
+        public void MarkEnclosingMemberHasUndeclared_TreeEqualsContext()
+        {
+            // the action marks the member the tree chooses: the node itself when it declares a member, else the enclosing member; the
+            // same member data as the context's walk (from the node itself up its parents)
+            int marked = 0;
+            foreach (var (dialect, source) in MemberSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    XSharpParserRuleContext? walk = xsnode.Context;
+                    while (walk != null && walk is not XP.IMemberContext)
+                    {
+                        walk = walk.Parent as XSharpParserRuleContext;
+                    }
+                    var expected = (walk as XP.IMemberContext)?.Data;
+                    var what = xsnode.Context.GetType().Name + "/" + xsnode.Role + " at line " + xsnode.Context.Start.Line;
+                    // below the function the transformation makes for FoxPro's leading statements the context marks the member
+                    bool staysWithContext = InMemberOfTheTransformation(xsnode.Context);
+                    Assert.True(staysWithContext != xsnode.TryMarkTarget(out var target), (staysWithContext ? "answered" : "not answered") + " from the tree: " + what);
+                    Assert.True(staysWithContext || ReferenceEquals(expected, target), "other member: " + what);
+                    if (expected != null)
+                    {
+                        marked++;
+                        expected.HasUndeclared = false;
+                        ((IXNodeFacts)xsnode).MarkEnclosingMemberHasUndeclared();
+                        Assert.True(expected.HasUndeclared, "not marked: " + what);
+                        expected.HasUndeclared = false;
+                    }
+                }
+            }
+            Assert.True(marked > 100, "marked: " + marked);
+        }
 
         private const string DocSource = "/// <summary>The function.</summary>\r\nFUNCTION F(a AS INT) AS INT\r\n// a comment\r\nLOCAL x := a AS INT\r\nRETURN x\r\n" +
             "/// <summary>The class.</summary>\r\nCLASS C\r\n    /// <summary>The method.</summary>\r\n    METHOD M() AS VOID\r\n    RETURN\r\nEND CLASS\r\n";

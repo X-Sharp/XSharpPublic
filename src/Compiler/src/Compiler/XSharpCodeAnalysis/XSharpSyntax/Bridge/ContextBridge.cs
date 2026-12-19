@@ -60,13 +60,14 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>Links a second context to the node of a context of a lowered family (both contexts are built from one node).</summary>
-        private static T Origin<T>(T ctx, XsOrigin origin) where T : XSharpParserRuleContext
+        private T Origin<T>(T ctx, XsOrigin origin) where T : XSharpParserRuleContext
         {
             ctx.XsOrigin = origin;
             // its own side object, also when another context has the same origin; the role is set when the context is registered
             var xsnode = new XsNode(origin, XsRole.Node, ctx);
             ctx.XsNode = xsnode;
-            origin.Table.RegisterEarlier(xsnode);
+            // the member declaration of the new tree the bridge is in
+            xsnode.InMember(_member, _inFoxMainProgram);
             // the side objects mirror the contexts' nesting: linked to the side object of the enclosing context, and the contexts
             // already below this one (a wrapped left operand) to this side object
             xsnode.LinkParent(ctx.Parent as XSharpParserRuleContext);
@@ -74,8 +75,19 @@ namespace XSharp.Syntax.Bridge
             {
                 (ctx.GetChild(i) as XSharpParserRuleContext)?.XsNode?.LinkParent(ctx);
             }
+            origin.Table.RegisterEarlier(xsnode);
             return ctx;
         }
+
+        /// <summary>
+        /// The side object of the innermost member declaration of the new tree the bridge is in (a function, method, accessor, local
+        /// function, ...), null outside a member: entered when the declaration's context is registered (<see cref="Child"/>), left
+        /// with the context (<see cref="Exit"/>).
+        /// </summary>
+        private XsNode? _member;
+
+        /// <summary>The bridge is in the statements of a FoxPro main program (<c>FoxMainProgramSyntax</c>).</summary>
+        private bool _inFoxMainProgram;
 
         /// <summary>
         /// Marks the side objects of the contexts directly in <paramref name="wrapper"/>: <paramref name="wrapper"/> is a rule the bridge
@@ -104,7 +116,14 @@ namespace XSharp.Syntax.Bridge
         /// <summary>Registers a child context of a lowered family, built from <paramref name="node"/> at stream ordinal <paramref name="at"/>.</summary>
         private T Child<T>(T ctx, GreenNode node, int at, XsRole role = XsRole.Node) where T : XSharpParserRuleContext
         {
+            var xsnode = ctx.XsNode;
+            bool first = xsnode != null && !xsnode.IsRegistered;
             _table.Register(node, at, ctx, role);
+            if (first && xsnode!.DeclaresMember)
+            {
+                // the declaration is registered when it is entered: its parts and body are in this member
+                _member = xsnode;
+            }
             return ctx;
         }
 
@@ -174,6 +193,10 @@ namespace XSharp.Syntax.Bridge
         private T Exit<T>(T ctx) where T : ParserRuleContext
         {
             ctx.stop = _pos > 0 ? _tokens[_pos - 1] : null;
+            if (_member != null && ReferenceEquals((ctx as XSharpParserRuleContext)?.XsNode, _member))
+            {
+                _member = _member.EnclosingMemberNode;
+            }
             return ctx;
         }
 
@@ -306,6 +329,7 @@ namespace XSharp.Syntax.Bridge
         {
             int savedPos = _pos;
             int savedChildren = parent.ChildCount;
+            var savedMember = _member;
             T built;
             try
             {
@@ -318,6 +342,7 @@ namespace XSharp.Syntax.Bridge
                     parent.RemoveLastChild();
                 }
                 _pos = savedPos;
+                _member = savedMember;
                 ParserRuleContext marker = createMarker(parent, e);
                 parent.AddChild(marker);
                 marker.start = Lt1();

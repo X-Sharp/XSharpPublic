@@ -222,7 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             tableRdds[i + 1] := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope, !physicalRecordOrder)
         VAR firstStream := IIF(allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope), ;
             FirstStreamingStep(selectCtx, hasOuter), tableCount)
         LOCAL input := NULL AS ISqlSelectRowSource
@@ -523,7 +523,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         emit AS Action<LONG[]>) AS List<LONG[]>
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope, !physicalRecordOrder)
         IF allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
             runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
@@ -655,13 +655,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN MatchesPredicate(predicate:Plan)
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
-        state AS SqlOuterJoinRuntimeState, outerScope AS SqlCorrelationScope) AS SqlJoinPredicateBundle
+        state AS SqlOuterJoinRuntimeState, outerScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
         VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR nullExtendedTables := state?:NullExtendedTables
         VAR aliasScope := state?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
         VAR childScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
+        VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, selectPlan}
         evaluationContext:DirectFieldScope := state?:DirectFieldScope
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR onClause := selectCtx:Joins[joinIndex]:OnClause

@@ -80,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateExistsProjection(query, aliasScope)
         ENDIF
 
-        LOCAL evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls} AS SqlExpressionEvaluationContext
+        VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls, TRUE}
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
@@ -116,7 +116,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregates:Count > 0
                     aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
-                    VAR groupEvalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls}
+                    VAR groupEvalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls, TRUE}
                     TRY
                         valuePlan := SqlExpressionExecutor.CompileValue(projExpr, groupEvalContext)
                     CATCH failure AS Exception

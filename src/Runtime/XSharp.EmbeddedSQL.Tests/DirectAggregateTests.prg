@@ -45,6 +45,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ResidualCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                Verify("SELECT COUNT(Id), CNT(*) FROM broad_rows WHERE Extra = 2", {{0, 0}})
+                VAR partial := SqlOptimizationCount("PartialBitmapPlans")
+                Verify("SELECT COUNT(*), CNT(Id), COUNT(Rev) FROM broad_rows WHERE Id <= 63 AND Extra = 1", {{32, 32, 32}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("PartialBitmapPlans") - partial)
+                Verify("SELECT COUNT(MaybeId), COUNT(DISTINCT Extra), COUNT(*) FROM broad_rows WHERE Extra = 1", {{511, 1, 512}})
+                SqlExpressionEvaluationCount := 0
+                Verify("SELECT COUNT(CountSqlExpression(Id)) FROM broad_rows WHERE Id <= 15 AND Extra = 1", {{8}})
+                Check.Equal(8, SqlExpressionEvaluationCount)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD FieldCountTypes(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize

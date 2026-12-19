@@ -608,7 +608,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     childCorrelationScope, SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             NEXT
 
-            VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
+            VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, TRUE}
             VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
             IF outerJoinState != NULL
                 expressionEvaluationContext:DirectFieldScope := outerJoinState:DirectFieldScope
@@ -999,7 +999,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF aggregationContext:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
                 aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
             ENDIF
-            continueProcessing := !TryReadDirectAggregate(selectCtx, aggregationContext, aggregationContext:Groups[0])
+            continueProcessing := !TryReadDirectAggregate(selectCtx, aggregationContext, aggregationContext:Groups[0], wherePlan:Facts)
         ENDIF
         IF indexedOrder == NULL .AND. (continueProcessing .OR. state:AccessPlan:ExactBitmap != NULL)
             SqlOptimizationDiagnostics.RecordSelectAccessPlan(state:AccessPlan)

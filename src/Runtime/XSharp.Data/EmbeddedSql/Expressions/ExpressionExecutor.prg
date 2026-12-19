@@ -207,6 +207,7 @@ END CLASS
 INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL CheckTarget AS IRdd
     INTERNAL UseSqlComparison := TRUE AS LOGIC
+    INTERNAL ReuseValues AS LOGIC
     INTERNAL TableAliases AS IDictionary<STRING,STRING>
     INTERNAL DirectFieldScope AS SqlAliasScope
     INTERNAL GroupExpressionSourceResolver AS Func<SqlExpressionContext,STRING>
@@ -218,8 +219,9 @@ INTERNAL CLASS SqlExpressionEvaluationContext
         groupExpressionSourceResolver := NULL AS Func<SqlExpressionContext,STRING>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         groupScope := NULL AS SqlGroupEvaluationScope, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, selectPlan := FALSE AS LOGIC)
         SELF:TableAliases := tableAliases
+        SELF:ReuseValues := selectPlan .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
         SELF:GroupExpressionSourceResolver := groupExpressionSourceResolver
         SELF:SubqueryResults := subqueryResults
         SELF:GroupScope := groupScope
@@ -526,6 +528,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         LOCAL source := context:ResolveExpressionSource(expression) AS STRING
         VAR operand := SqlExpressionPlan{}
         operand:Kind := SqlExpressionPlanKind.Value
+        operand:IsLiteral := context:ReuseValues .AND. QueryOptimizer.IsIndexLiteral(expression)
         operand:ValueBlock := MCompile(source)
         IF operand:ValueBlock == NULL
             THROW Error{"Could not compile SQL expression operand: " + source}
@@ -583,6 +586,21 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             // prepared in the current runtime context.
             RETURN NULL
         END TRY
+
+    PRIVATE STATIC METHOD CompileMembership(node AS SqlExpressionPlan, candidate AS SqlExpressionContext, ;
+        items AS IList<SqlExpressionContext>, context AS SqlExpressionEvaluationContext) AS VOID
+        VAR first := IIF(node:UseExactMembership, 1, 0)
+        node:Kind := SqlExpressionPlanKind.InOp
+        node:Left := CompileOperand(candidate, context)
+        node:Items := List<SqlExpressionPlan>{items:Count - first}
+        node:ReuseList := context:ReuseValues
+        node:LiteralList := context:ReuseValues
+        FOR VAR i := first TO items:Count - 1
+            VAR item := CompileOperand(items[i], context)
+            node:Items:Add(item)
+            node:LiteralList := node:LiteralList .AND. (item:IsLiteral .OR. item:Kind == SqlExpressionPlanKind.NullLiteral)
+        NEXT
+        RETURN
 
     PRIVATE STATIC METHOD CompilePredicateNode(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
@@ -657,27 +675,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Kind := SqlExpressionPlanKind.Bool
             node:Subquery := scalarExpression
         ELSEIF expression IS SqlInListExpressionContext VAR inList
-            node:Kind := SqlExpressionPlanKind.InOp
             node:Negated := inList:IsNegated
-            node:Left := CompileOperand(inList:ValueExpression, context)
-            node:Items := List<SqlExpressionPlan>{inList:Items:Count}
-            FOREACH VAR item IN inList:Items
-                node:Items:Add(CompileOperand(item, context))
-            NEXT
-            node:InitializeArgumentBuffer(node:Items:Count)
+            CompileMembership(node, inList:ValueExpression, inList:Items, context)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             IF functionCall:FunctionToken:Type == XTokenType.ISNULL
                 node:Kind := SqlExpressionPlanKind.IsNull
                 node:Left := CompileOperand(functionCall:Exprs[0], context)
             ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
-                node:Kind := SqlExpressionPlanKind.InOp
                 node:UseExactMembership := TRUE
-                node:Left := CompileOperand(functionCall:Exprs[0], context)
-                node:Items := List<SqlExpressionPlan>{functionCall:Exprs:Count - 1}
-                FOR LOCAL itemIndex := 1 AS INT TO functionCall:Exprs:Count - 1
-                    node:Items:Add(CompileOperand(functionCall:Exprs[itemIndex], context))
-                NEXT
-                node:InitializeArgumentBuffer(node:Items:Count)
+                CompileMembership(node, functionCall:Exprs[0], functionCall:Exprs, context)
             ELSE
                 node:Kind := SqlExpressionPlanKind.FunctionCall
                 node:FunctionToken := functionCall:FunctionToken
@@ -686,7 +692,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
                 IF !SqlFunctionClassification.IsSqlScalar(functionCall)
-                    node:InitializeArgumentBuffer(node:Items:Count)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF
@@ -695,13 +700,11 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:OperatorToken := arithmeticExpression:Op
             node:Left := CompileOperand(arithmeticExpression:Left, context)
             node:Right := CompileOperand(arithmeticExpression:Right, context)
-            node:InitializeArgumentBuffer(2)
             node:ValueEvaluator := CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
         ELSEIF expression IS SqlPrefixExpressionContext VAR valuePrefix
             node:Kind := SqlExpressionPlanKind.Prefix
             node:OperatorToken := valuePrefix:Op
             node:Left := CompileOperand(valuePrefix:Expr, context)
-            node:InitializeArgumentBuffer(1)
             node:ValueEvaluator := CompileOperationEvaluator(valuePrefix:Op, TRUE)
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
                expression IS SqlSimpleExpressionContext
@@ -736,14 +739,14 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FieldRdd AS IRdd
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
-    PRIVATE _argBufferSize AS INT
+    INTERNAL IsLiteral AS LOGIC
+    INTERNAL ReuseList AS LOGIC
+    INTERNAL LiteralList AS LOGIC
+    PRIVATE _literalValue AS USUAL
+    PRIVATE _listValues AS USUAL[]
 
     INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD) AS SqlExpressionPlan
         RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, FieldRdd := rdd, FieldPosition := position}
-
-    INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
-        SELF:_argBufferSize := size
-        RETURN
 
     INTERNAL UseSqlComparison := TRUE AS LOGIC
 
@@ -766,11 +769,18 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN scalarValue
         ENDIF
+        IF SELF:IsLiteral .AND. SELF:ValueBlock == NULL
+            RETURN SELF:_literalValue
+        ENDIF
         IF SELF:ValueBlock != NULL
             VAR result := SELF:ValueBlock:Eval()
             // Outside FoxPro the macro compiler returns NIL for database NULLs.
             IF IsNil(result) .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
-                RETURN SqlValue.NullValue
+                result := SqlValue.NullValue
+            ENDIF
+            IF SELF:IsLiteral
+                SELF:_literalValue := result
+                SELF:ValueBlock := NULL
             ENDIF
             RETURN result
         ENDIF
@@ -950,15 +960,20 @@ INTERNAL CLASS SqlExpressionPlan
 
     INTERNAL STATIC METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, ;
         negated AS LOGIC, useSqlAnsi := TRUE AS LOGIC) AS SqlTriState
-        IF values:Count == 0
+        VAR count := values:Count
+        IF count == 0
             RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+        ENDIF
+        IF IsUnknown(candidate)
+            RETURN SqlTriState.Unknown
         ENDIF
         LOCAL hasNull := FALSE AS LOGIC
         LOCAL found := FALSE AS LOGIC
-        FOREACH VAR value IN values
+        FOR VAR i := 0 TO count - 1
+            VAR value := values[i]
             IF IsUnknown(value)
                 hasNull := TRUE
-            ELSEIF !IsUnknown(candidate)
+            ELSE
                 LOCAL matched AS LOGIC
                 IF useSqlAnsi
                     matched := CompareValues(candidate, value, XTokenType.EQ) == SqlTriState.True
@@ -970,9 +985,6 @@ INTERNAL CLASS SqlExpressionPlan
                 ENDIF
             ENDIF
         NEXT
-        IF IsUnknown(candidate)
-            RETURN SqlTriState.Unknown
-        ENDIF
         IF found
             RETURN IIF(negated, SqlTriState.False, SqlTriState.True)
         ENDIF
@@ -1101,7 +1113,7 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN Round(number, (INT)places)
         END SWITCH
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := USUAL[]{IIF(SELF:_argBufferSize > 0, SELF:_argBufferSize, SELF:Items:Count)}
+            VAR arguments := USUAL[]{SELF:Items:Count}
             FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
                 arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
             NEXT
@@ -1201,12 +1213,20 @@ INTERNAL CLASS SqlExpressionPlan
                 ENDIF
                 RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
             ENDIF
-            // Evaluate every list argument exactly once, in source order.
-            VAR values := USUAL[]{SELF:Items:Count}
+            IF SELF:LiteralList .AND. SELF:_listValues != NULL
+                RETURN MembershipState(candidate, SELF:_listValues, SELF:Negated, !SELF:UseExactMembership)
+            ENDIF
+            // Keep the buffer private until all arguments and comparisons finish, even on reentry.
+            VAR values := SELF:_listValues ?? USUAL[]{SELF:Items:Count}
+            SELF:_listValues := NULL
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT
-            RETURN MembershipState(candidate, values, SELF:Negated, !SELF:UseExactMembership)
+            VAR membership := MembershipState(candidate, values, SELF:Negated, !SELF:UseExactMembership)
+            IF SELF:ReuseList
+                SELF:_listValues := values
+            ENDIF
+            RETURN membership
         CASE SqlExpressionPlanKind.LikeOp
             VAR likeValue := SELF:Left:Value()
             VAR likePattern := SELF:Right:Value()

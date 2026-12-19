@@ -921,6 +921,65 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ResidualCountReads(disabled AS LOGIC) AS VOID
+            WithOptimization(disabled, { =>
+                VAR driver := PrepareRangeRows()
+                driver:QtyReads := 0
+                SELECT COUNT(qty), CNT(*) FROM faultrows WHERE bucket + 1 <= 16 INTO CURSOR hits
+                VerifyTable(1, "Count rows passing the scan predicate", TRUE, {{512, 512}})
+                Check.Equal(IIF(disabled, 512, 0), driver:QtyReads)
+
+                CREATE CURSOR feed (x I)
+                INSERT INTO feed VALUES (1)
+                driver:QtyReads := 0
+                SELECT (SELECT CNT(qty) FROM faultrows WHERE id <= 64 AND bucket + 1 <= 16) AS total ;
+                    FROM feed INTO CURSOR hits
+                VerifyTable(1, "Count only matching bitmap candidates", TRUE, {{32}})
+                Check.Equal(IIF(disabled, 32, 0), driver:QtyReads)
+
+                SELECT faultrows
+                driver:QtyReads := 0
+                SELECT COUNT(qty) FROM faultrows WHERE CountSqlExpression(id) <= 3 INTO CURSOR hits
+                VerifyTable(1, "Volatile predicates retain field reads", TRUE, {{3}})
+                Check.Equal(3, driver:QtyReads)
+
+                SELECT faultrows
+                DbSetFilter("id <= 3")
+                driver:QtyReads := 0
+                SELECT COUNT(qty) FROM faultrows WHERE bucket + 1 <= 16 INTO CURSOR hits
+                VerifyTable(1, "Filtered counts retain field reads", TRUE, {{3}})
+                Check.Equal(3, driver:QtyReads)
+
+                SELECT faultrows
+                DbClearFilter()
+                OrdSetFocus("byid")
+                driver:QtyReads := 0
+                SELECT COUNT(qty) FROM faultrows WHERE bucket + 1 <= 16 INTO CURSOR hits
+                VerifyTable(1, "Ordered scans retain field reads", TRUE, {{512}})
+                Check.Equal(512, driver:QtyReads)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ResidualCountFailure(disabled AS LOGIC) AS VOID
+            WithOptimization(disabled, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                SET DELETED OFF
+                DbGoTo(3)
+                driver:Fault := "id"
+                _TALLY := 77
+                Check.ThrowsAny<IOException>({ =>
+                    SELECT COUNT(id) FROM faultrows WHERE id > 0 INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(3, (INT)RecNo())
+            })
+            RETURN
+
         [Theory, InlineData("invalid"), InlineData("missing")];
         PUBLIC METHOD IncompleteRangeCounts(fault AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>

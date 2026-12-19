@@ -65,6 +65,93 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RunInEmbeddedSqlScope({ => CheckPredicateFailures() }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LiteralMembership(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR optimize := RuntimeState.Optimize
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                VAR exact := RuntimeState.GetValue<LOGIC>(Set.Exact)
+                TRY
+                    SET OPTIMIZE ON
+                    CREATE CURSOR lit_rows (Id I, Qty N(8,2) NULL, Code V(8))
+                    INSERT INTO lit_rows VALUES (1, .NULL., "AB")
+                    INSERT INTO lit_rows VALUES (2, -1.25, "ABC")
+                    INSERT INTO lit_rows VALUES (3, 10.50, "O'Brien")
+                    __SqlSelect("SELECT .T. AS Flag, 3.125 AS Price, 'O''Brien' AS Label, {^2024-02-29} AS DayVal, " + ;
+                        "{^2024-02-29 12:34:56} AS Stamp FROM lit_rows WHERE .T. AND Id IN (1, 3, 3) INTO CURSOR lit_out")
+                    VAR stamp := DateTime{2024, 2, 29, 12, 34, 56}
+                    VerifyTable(2, "Repeated typed literals", TRUE, ;
+                        {{TRUE,3.125,"O'Brien",{^2024-02-29},stamp}, {TRUE,3.125,"O'Brien",{^2024-02-29},stamp}})
+
+                    SELECT Qty IN (10.50, 10.50, NULL) AS Hit, Qty NOT IN (.NULL., 10.5) AS Miss, ;
+                        INLIST(Qty, (-1.25), 0) AS Listed, ISNULL(Qty) IN (.F.) AS HasQty FROM lit_rows INTO CURSOR lit_out
+                    VerifyTable(3, "NULL candidates, matching duplicates and unknown misses", TRUE, ;
+                        {{NULL,NULL,NULL,FALSE}, {NULL,NULL,TRUE,TRUE}, {TRUE,FALSE,FALSE,TRUE}})
+
+                    SELECT a.Id, COUNT(b.Id) FROM lit_rows a LEFT JOIN lit_rows b ON a.Id = b.Id AND b.Id IN (1, 3) ;
+                        WHERE a.Id BETWEEN 1 AND 3 AND a.Code LIKE 'A%' GROUP BY a.Id HAVING COUNT(b.Id) IN (0, 1) ;
+                        ORDER BY a.Id INTO CURSOR lit_out
+                    VerifyTable(2, "Literal predicates across joined and grouped rows", TRUE, {{1,1}, {2,0}})
+
+                    VAR sql := "SELECT Code IN ('AB', 'O''Brien') AS SqlHit, INLIST(Code, 'AB', 'O''Brien') AS HostHit " + ;
+                        "FROM lit_rows INTO CURSOR lit_out"
+                    RuntimeState.SetValue(Set.Exact, TRUE)
+                    RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+                    __SqlSelect(sql)
+                    VerifyTable(3, "SQL prefix match and exact host comparison", TRUE, {{TRUE,TRUE}, {TRUE,FALSE}, {TRUE,TRUE}})
+                    RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+                    __SqlSelect(sql)
+                    VerifyTable(3, "Reused SQL text observes SET ANSI", TRUE, {{TRUE,TRUE}, {FALSE,FALSE}, {TRUE,TRUE}})
+                FINALLY
+                    RuntimeState.SetValue(Set.Exact, exact)
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                    RuntimeState.Optimize := optimize
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MembershipArgumentOrder(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR eval_rows (Id I, Qty I NULL)
+                INSERT INTO eval_rows VALUES (1, .NULL.)
+                INSERT INTO eval_rows VALUES (2, 2)
+                INSERT INTO eval_rows VALUES (3, 33)
+                PRIVATE wanted := 2
+                DifferentialTests.Calls := List<INT>{}
+                TRY
+                    SELECT SqlParityProbe(Id) IN (1, SqlParityProbe(Id + 10), m.wanted, SqlParityProbe(Id + 20)) AS Hit, ;
+                        INLIST(Qty, 2, SqlParityProbe(Id + 30)) AS Listed FROM eval_rows INTO CURSOR eval_out
+                    VerifyTable(3, "Mixed lists evaluate each row", TRUE, {{TRUE,NULL}, {TRUE,TRUE}, {FALSE,TRUE}})
+                    Xunit.Assert.Equal("1,11,21,31,2,12,22,32,3,13,23,33", String.Join(",", DifferentialTests.Calls))
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+                VAR sql := "SELECT Id FROM eval_rows WHERE Id IN (1, m.wanted) INTO CURSOR eval_out"
+                __SqlSelect(sql)
+                VerifyTable(2, "Dynamic operand", TRUE, {{1}, {2}})
+                m.wanted := 3
+                __SqlSelect(sql)
+                VerifyTable(2, "Dynamic operand after reassignment", TRUE, {{1}, {3}})
+
+                // A match still compares later literals, even when the first row is the only candidate.
+                Xunit.Assert.ThrowsAny<Error>({ =>
+                    SELECT Id FROM eval_rows WHERE Id = 1 AND Id IN (1, 'one') INTO CURSOR eval_out
+                })
+                Xunit.Assert.False(Used("eval_out"))
+                // A match or a NULL candidate still evaluates the last argument.
+                FOREACH VAR predicate IN <STRING>{"Id IN (1, SqlDynamicThrowUdf(Id))", "INLIST(Qty, 2, SqlDynamicThrowUdf(Id))"}
+                    VAR failure := Xunit.Assert.ThrowsAny<Error>({ =>
+                        __SqlSelect("SELECT Id FROM eval_rows WHERE " + predicate + " INTO CURSOR eval_out")
+                    })
+                    Xunit.Assert.Contains("Dynamic UDF error for id 1", failure:Message)
+                    Xunit.Assert.False(Used("eval_out"))
+                NEXT
+                SELECT Id FROM eval_rows WHERE Id > 0 OR Id IN (1, SqlDynamicThrowUdf(Id)) INTO CURSOR eval_out
+                VerifyTable(3, "Short-circuited membership skips its arguments", TRUE, {{1}, {2}, {3}})
+            }, disabled)
+            RETURN
+
         [Theory];
         [InlineData(FALSE)];
         [InlineData(TRUE)];

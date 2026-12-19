@@ -1630,8 +1630,19 @@ FUNCTION ResidualScanBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
     INDEX ON Grp TAG group_tag
     OrdSetFocus(0)
-    ReportBenchmark("SELECT COUNT(*) AS Matches FROM residual_rows WHERE Grp = 2 AND Flag = 1 INTO CURSOR ResidualResult", ;
-        "ResidualResult", warmups, iterations, { => VerifyResultCount(500) }, TRUE)
+    LOCAL measure := { fieldName, predicate, expected =>
+        Console.WriteLine(i"  COUNT({fieldName}) WHERE {predicate}")
+        ReportBenchmark(i"SELECT COUNT({fieldName}) AS Matches FROM residual_rows WHERE {predicate} INTO CURSOR ResidualResult", ;
+            "ResidualResult", warmups, iterations, { => VerifyResultCount(expected) }, TRUE)
+    } AS Action<STRING, STRING, INT>
+    measure("*", "Flag = 1", 2500)
+    measure("*", "Flag IN (1, 3)", 5000)
+    measure("*", "Id IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32)", 32)
+    measure("*", "Flag IN (1, Grp)", 4000)
+    measure("*", "INLIST(Flag, 1, 3)", 5000)
+    measure("*", "Grp = 2 AND Flag = 1", 500)
+    measure("*", "Grp = 2 AND Flag IN (1, 3)", 1000)
+    measure("Id", "Grp = 2 AND Flag IN (1, 3)", 1000)
     RETURN
 
 FUNCTION RepeatedSelectBenchmark(warmups AS INT, iterations AS INT) AS VOID

@@ -49,6 +49,7 @@ INTERNAL CLASS SqlAggregateGroup
     PUBLIC PROPERTY States AS SqlAggregateState[] AUTO
     PUBLIC PROPERTY Sequence AS LONG AUTO
     PUBLIC PROPERTY InputCount AS LONG AUTO
+    INTERNAL CountRowsOnly AS LOGIC
     PUBLIC PROPERTY SourceRecordNumbers AS LONG[] AUTO
 
     INTERNAL CONSTRUCTOR(keyValues AS USUAL[], aggregates AS IList<SqlAggregateExpressionContext>, ;
@@ -262,6 +263,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END SWITCH
 
     INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup) AS USUAL
+        IF group:CountRowsOnly
+            RETURN group:InputCount
+        ENDIF
         RETURN FinalizeAggregateState(group:States[slotIndex], group:InputCount > 0)
 
     INTERNAL STATIC METHOD TryMatchGroupExpressionIndex(expression AS SqlExpressionContext, ;
@@ -302,6 +306,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD UpdateGroup(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext) AS VOID
         group:InputCount++
+        IF group:CountRowsOnly
+            RETURN
+        ENDIF
         VAR evaluators := context:AggregateEvaluators
         VAR inputs := context:AggregateInputs
         VAR values := context:InputValues
@@ -474,7 +481,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN !SetDeleted() .AND. !field:Flags:HasFlag(DBFFieldFlags.Nullable)
 
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
-        group AS SqlAggregateGroup) AS LOGIC
+        group AS SqlAggregateGroup, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         IF !context:CanReadDirect .OR. !IsStableDbfSource(rdd)
             RETURN FALSE
@@ -487,8 +494,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !context:HasCount
             RETURN TryReadIndexMinMax(context, group, NULL, excluded)
         ENDIF
-        IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0 .OR. ;
-           (query:WhereClause != NULL .AND. context:ExactBitmap == NULL .AND. context:RangeCount < 0)
+        IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+            RETURN FALSE
+        ENDIF
+        IF query:WhereClause != NULL .AND. context:ExactBitmap == NULL .AND. context:RangeCount < 0
+            // Count only rows accepted by the remaining predicate. Every eligible COUNT has the same result.
+            whereFacts ??= SqlExpressionAnalysis.Analyze(query:WhereClause)
+            group:CountRowsOnly := context:CountOnly .AND. !whereFacts:ContainsPotentiallyVolatileOperation
             RETURN FALSE
         ENDIF
 
@@ -725,7 +737,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Precompile HAVING, SELECT, and ORDER BY plans once per query using
         // group-key and aggregate-slot readers (zero per-group MCompile calls).
         VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables}
+        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables, TRUE}
 
         LOCAL havingPlan := NULL AS SqlExpressionPlan
         LOCAL havingHasCorrelated := FALSE AS LOGIC

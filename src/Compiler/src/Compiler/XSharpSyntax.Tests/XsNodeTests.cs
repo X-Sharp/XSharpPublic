@@ -860,6 +860,208 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        // ---------------------------------------------------------------- the facts from the new tree: casts, literals and operators, declarations
+
+        /// <summary>
+        /// Sources for the cast, literal, operator and declaration facts: VO casts and conversions (also <c>__CASTCLASS</c>, DATE(_CAST, x),
+        /// nested, as an operand, in an argument, a DEFINE, a LOCAL, a GLOBAL, an IF condition), type casts, NIL and NULL_PTR alone and as the
+        /// start of a larger expression, binary expressions and assignments as codeblock bodies and array elements, assignment operators,
+        /// DEFINEs with and without a type, VOSTRUCT and UNION members with named and native typed pointers, METHOD, ACCESS and ASSIGN, FoxPro
+        /// DIMENSION, DECLARE and LOCAL ARRAY; with the call sources.
+        /// </summary>
+        private static readonly (XSharpDialect Dialect, string Source)[] OperatorSources = CallSources.Concat(new[]
+        {
+            (XSharpDialect.VO, "VOSTRUCT SP\r\n    MEMBER p AS SP PTR\r\n    MEMBER q AS BYTE PTR\r\n    MEMBER r IS SP\r\n    MEMBER s AS INT\r\n" +
+                "    MEMBER DIM d[2] AS SP PTR\r\n    MEMBER t\r\nUNION UP\r\n    MEMBER a AS INT\r\n    MEMBER b AS SP PTR\r\n" +
+                "DEFINE D1 := INT(_CAST, 1)\r\nDEFINE D2 := 2 AS INT\r\nDEFINE D3 := NIL\r\nGLOBAL gp := NULL_PTR AS SP PTR\r\n" +
+                "FUNCTION Ops(o AS OBJECT, p AS PTR) AS VOID\r\n    LOCAL n := INT(_CAST, o) AS INT\r\n    LOCAL w := WORD(n) AS WORD\r\n" +
+                "    LOCAL u AS USUAL\r\n    LOCAL lp AS SP PTR\r\n    n := (INT) w + DWORD(_CAST, n) - INT(w)\r\n    u := NIL\r\n    u := NIL == u\r\n" +
+                "    Ops(NIL, NULL_PTR)\r\n    Ops(NIL == u, NULL_PTR)\r\n    p := NULL_PTR\r\n    u := {NIL, n + 1, NULL_PTR, {|| NIL}, n := 2, NIL + 1}\r\n" +
+                "    u := {|a| a + 1}\r\n    u := {|a| a:ToString(), a + 1}\r\n    u := {|| NIL == u}\r\n    u := {|a| a := 1}\r\n" +
+                "    o := __CASTCLASS(OBJECT, o)\r\n    n += INT(_CAST, PTR(_CAST, p))\r\n    n -= INT(_CAST, (INT) w)\r\n" +
+                "    IF INT(n) > 1 .AND. n != 2\r\n        QOut(INT(_CAST, n) + 1, (WORD) n)\r\n    ENDIF\r\n    u := DATE(_CAST, n)\r\n" +
+                "    u := PTR(BYTE, p)\r\n    QOut(INT(_CAST, n := 1))\r\n    WORD(n)\r\n    RETURN\r\n" +
+                "CLASS CM\r\n    EXPORT e := INT(_CAST, 1) AS INT\r\n    METHOD M1(a := 1 AS INT) AS VOID\r\n    RETURN\r\n    ACCESS A1 AS INT\r\n" +
+                "    RETURN INT(_CAST, 1)\r\n    ASSIGN A1(v AS INT)\r\n    RETURN\r\nEND CLASS\r\n" +
+                "CLASS CN INHERIT CM\r\n    CONSTRUCTOR(o)\r\n        SUPER(NIL)\r\n    RETURN\r\n    CONSTRUCTOR(o, p)\r\n        SUPER(NULL_PTR, NIL)\r\n    RETURN\r\nEND CLASS\r\n"),
+            (XSharpDialect.FoxPro, "FUNCTION FoxDim()\r\n    DIMENSION arr(3)\r\n    DECLARE arr2(2, 2)\r\n    LOCAL ARRAY la(2)\r\n    arr(1) = NIL\r\n" +
+                "    RETURN arr\r\nENDFUNC\r\n"),
+        }).ToArray();
+
+        /// <summary>Is the context no DEFINE (the context answer of the DEFINE facts casts to one and throws for any other context)?</summary>
+        private static bool NotADefine(XsNode xsnode) => xsnode.Context is not XP.VodefineContext;
+
+        [Fact]
+        public void CastForm_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.CastForm), OperatorSources);
+
+        [Fact]
+        public void IsCastClass_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsCastClass), OperatorSources);
+
+        [Fact]
+        public void EnclosingCastForm_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.EnclosingCastForm), OperatorSources);
+
+        [Fact]
+        public void ContainsCast_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.ContainsCast), OperatorSources);
+
+        /// <summary>
+        /// Is the context the argument list of a constructor chain (<c>SUPER(...)</c>, registered without a role of its own) that starts
+        /// with <paramref name="type"/>? Whether it has one child (one argument) stays with the context.
+        /// </summary>
+        private static bool ChainArgumentsStartingWith(XsNode xsnode, int type)
+            => xsnode.Context is XP.ArgumentListContext && xsnode.Role == XsRole.Node && xsnode.Context.Start.Type == type;
+
+        [Fact]
+        public void IsNullPtrLiteral_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsNullPtrLiteral), x => ChainArgumentsStartingWith(x, XSharpLexer.NULL_PTR), OperatorSources);
+
+        [Fact]
+        public void IsNilLiteral_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsNilLiteral), x => ChainArgumentsStartingWith(x, XSharpLexer.NIL), OperatorSources);
+
+        [Fact]
+        public void LiteralToken_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.LiteralToken), OperatorSources);
+
+        [Fact]
+        public void PrimaryFirstToken_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.PrimaryFirstToken), OperatorSources);
+
+        [Fact]
+        public void IsAliasedPrimary_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsAliasedPrimary), OperatorSources);
+
+        [Fact]
+        public void BinaryOperator_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.BinaryOperator), OperatorSources);
+
+        [Fact]
+        public void BinaryExpressionInCodeblock_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.BinaryExpressionInCodeblock), OperatorSources);
+
+        [Fact]
+        public void BinaryExpressionThroughWrappers_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.BinaryExpressionThroughWrappers), OperatorSources);
+
+        [Fact]
+        public void AssignmentOperator_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.AssignmentOperator), OperatorSources);
+
+        [Fact]
+        public void IsDefineInitializer_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDefineInitializer), OperatorSources);
+
+        [Fact]
+        public void IsLocalVariableDeclaration_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsLocalVariableDeclaration), OperatorSources);
+
+        [Fact]
+        public void IsClassVarDeclaration_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsClassVarDeclaration), OperatorSources);
+
+        [Fact]
+        public void IsStructMemberDeclaration_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsStructMemberDeclaration), OperatorSources);
+
+        [Fact]
+        public void DeclarationAsToken_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.DeclarationAsToken), OperatorSources);
+
+        [Fact]
+        public void TypedPointerTypeName_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.TypedPointerTypeName), OperatorSources);
+
+        [Fact]
+        public void IsNamedTypedPointer_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsNamedTypedPointer), OperatorSources);
+
+        [Fact]
+        public void DefineName_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.DefineName), NotADefine, OperatorSources);
+
+        [Fact]
+        public void DefineHasType_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.DefineHasType), NotADefine, OperatorSources);
+
+        [Fact]
+        public void IsFoxDimensionVariable_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsFoxDimensionVariable), OperatorSources);
+
+        [Fact]
+        public void IsMethodDeclaration_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsMethodDeclaration), OperatorSources);
+
+        [Fact]
+        public void OperatorFacts_SourcesReachEveryAnswer()
+        {
+            // the sources give every fact of the group an answer other than false/null/None somewhere (the tests above compare them)
+            var seen = new HashSet<string>();
+            foreach (var (dialect, source) in OperatorSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    foreach (var (name, context, tree) in XsNode.FactTable)
+                    {
+                        object? answer;
+                        try
+                        {
+                            answer = context(xsnode.Context);
+                        }
+                        catch (System.Exception)
+                        {
+                            continue;
+                        }
+                        if (answer != null && !(answer is bool b && !b) && !(answer is XCastForm f && f == XCastForm.None))
+                        {
+                            seen.Add(name);
+                        }
+                    }
+                }
+            }
+            // CastForm, PrimaryFirstToken, IsAliasedPrimary, IsLocalVariableDeclaration and IsClassVarDeclaration answer for contexts
+            // without a side object only (OperatorFacts_ContextsWithoutSideObject)
+            var group = new[]
+            {
+                nameof(IXNodeFacts.IsCastClass), nameof(IXNodeFacts.EnclosingCastForm), nameof(IXNodeFacts.ContainsCast),
+                nameof(IXNodeFacts.IsNullPtrLiteral), nameof(IXNodeFacts.IsNilLiteral), nameof(IXNodeFacts.LiteralToken),
+                nameof(IXNodeFacts.BinaryOperator), nameof(IXNodeFacts.BinaryExpressionInCodeblock), nameof(IXNodeFacts.BinaryExpressionThroughWrappers),
+                nameof(IXNodeFacts.AssignmentOperator), nameof(IXNodeFacts.IsDefineInitializer), nameof(IXNodeFacts.IsStructMemberDeclaration),
+                nameof(IXNodeFacts.DeclarationAsToken), nameof(IXNodeFacts.TypedPointerTypeName), nameof(IXNodeFacts.IsNamedTypedPointer),
+                nameof(IXNodeFacts.DefineName), nameof(IXNodeFacts.DefineHasType), nameof(IXNodeFacts.IsFoxDimensionVariable),
+                nameof(IXNodeFacts.IsMethodDeclaration),
+            };
+            Assert.Empty(group.Except(seen));
+        }
+
+        [Fact]
+        public void OperatorFacts_ContextsWithoutSideObject()
+        {
+            // the tree answers CastForm, PrimaryFirstToken and IsAliasedPrimary (a primaryExpression), IsLocalVariableDeclaration (a
+            // localvar) and IsClassVarDeclaration (a classvar) with a constant: the bridge builds these rules without an origin
+            int seen = 0;
+            foreach (var (dialect, source) in OperatorSources)
+            {
+                var root = (LanguageService.CodeAnalysis.XSharp.Syntax.CompilationUnitSyntax)Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var ctx in Contexts((xnode as XsNode)?.Context ?? (IParseTree)xnode!))
+                {
+                    if (ctx is XP.PrimaryExpressionContext or XP.LocalvarContext or XP.ClassvarContext)
+                    {
+                        seen++;
+                        Assert.True(ctx.XsNode == null, ctx.GetType().Name + " has a side object at line " + ctx.Start.Line);
+                    }
+                }
+            }
+            Assert.True(seen > 100, "contexts seen: " + seen);
+        }
+
+        [Fact]
+        public void OperatorFacts_EnclosingIsTheNearestSideObject()
+        {
+            // the enclosing side object (the walk of EnclosingCastForm): the parent's when the parent has one, else the nearest above
+            foreach (var (dialect, source) in OperatorSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    var above = xsnode.Context.Parent as XSharpParserRuleContext;
+                    while (above != null && above.XsNode == null)
+                    {
+                        above = above.Parent as XSharpParserRuleContext;
+                    }
+                    Assert.Same(above?.XsNode, xsnode.Enclosing);
+                    Assert.True(xsnode.Parent == null || xsnode.Parent == xsnode.Enclosing, "parent and enclosing differ: " + xsnode.Context.GetType().Name);
+                }
+            }
+        }
+
         private const string DocSource = "/// <summary>The function.</summary>\r\nFUNCTION F(a AS INT) AS INT\r\n// a comment\r\nLOCAL x := a AS INT\r\nRETURN x\r\n" +
             "/// <summary>The class.</summary>\r\nCLASS C\r\n    /// <summary>The method.</summary>\r\n    METHOD M() AS VOID\r\n    RETURN\r\nEND CLASS\r\n";
 

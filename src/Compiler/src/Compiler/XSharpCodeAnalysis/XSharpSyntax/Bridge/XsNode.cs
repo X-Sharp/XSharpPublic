@@ -257,32 +257,5 @@ namespace XSharp.Syntax.Bridge
         bool IXNodeFacts.DefineHasType => Tree(nameof(IXNodeFacts.DefineHasType), TreeDefineHasType(), out bool tree) ? tree : Facts.DefineHasType;
         bool IXNodeFacts.IsFoxDimensionVariable => Tree(nameof(IXNodeFacts.IsFoxDimensionVariable), TreeIsFoxDimensionVariable(), out bool tree) ? tree : Facts.IsFoxDimensionVariable;
         bool IXNodeFacts.IsMethodDeclaration => Tree(nameof(IXNodeFacts.IsMethodDeclaration), TreeIsMethodDeclaration(), out bool tree) ? tree : Facts.IsMethodDeclaration;
-
-        // ---------------------------------------------------------------- the new tree's answers (Unanswered: not ported yet)
-
-        private object TreeCastForm() => Unanswered;
-        private object TreeIsCastClass() => Unanswered;
-        private object TreeEnclosingCastForm() => Unanswered;
-        private object TreeContainsCast() => Unanswered;
-        private object TreeIsNullPtrLiteral() => Unanswered;
-        private object TreeIsNilLiteral() => Unanswered;
-        private object TreeLiteralToken() => Unanswered;
-        private object TreePrimaryFirstToken() => Unanswered;
-        private object TreeIsAliasedPrimary() => Unanswered;
-        private object TreeBinaryOperator() => Unanswered;
-        private object TreeBinaryExpressionInCodeblock() => Unanswered;
-        private object TreeBinaryExpressionThroughWrappers() => Unanswered;
-        private object TreeAssignmentOperator() => Unanswered;
-        private object TreeIsDefineInitializer() => Unanswered;
-        private object TreeIsLocalVariableDeclaration() => Unanswered;
-        private object TreeIsClassVarDeclaration() => Unanswered;
-        private object TreeIsStructMemberDeclaration() => Unanswered;
-        private object TreeDeclarationAsToken() => Unanswered;
-        private object TreeTypedPointerTypeName() => Unanswered;
-        private object TreeIsNamedTypedPointer() => Unanswered;
-        private object TreeDefineName() => Unanswered;
-        private object TreeDefineHasType() => Unanswered;
-        private object TreeIsFoxDimensionVariable() => Unanswered;
-        private object TreeIsMethodDeclaration() => Unanswered;
     }
 }

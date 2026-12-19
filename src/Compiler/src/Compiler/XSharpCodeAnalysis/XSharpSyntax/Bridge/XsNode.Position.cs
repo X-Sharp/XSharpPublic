@@ -119,7 +119,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>
         /// Computes the spans and the parts (<see cref="ComputeParts"/>) of the side objects of a bridged tree, while the bridge still
         /// runs on one thread: they read the origins (<see cref="XsOrigin"/>), whose token counts are built on first use and shared by
-        /// every node of the file. The parts read the rules of the enclosing side objects, classified first.
+        /// every node of the file. The parts read the rules of the enclosing side objects, classified first; whether a context contains
+        /// a cast reads the spans and the cast rules of all side objects.
         /// </summary>
         internal static void ComputeSpans(IEnumerable<XsNode> xsnodes, CSharpParseOptions options, IList<PragmaOption> pragmaOptions)
         {
@@ -128,12 +129,15 @@ namespace XSharp.Syntax.Bridge
             {
                 xsnode.Span();
                 xsnode._shape = xsnode.Classify();
+                xsnode._castKind = xsnode.ClassifyCast();
             }
             foreach (var xsnode in all)
             {
                 xsnode.ComputeParts(options, pragmaOptions);
+                xsnode.ComputeOperatorParts();
                 xsnode._shapeKnown = true;
             }
+            ComputeContainsCast(all);
         }
 
         /// <summary>

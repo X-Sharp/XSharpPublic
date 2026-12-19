@@ -299,6 +299,7 @@ namespace XSharp.Syntax.Bridge
                     return null;
                 }
                 // the facts are read during binding and emit, in parallel: what they read is computed now, on this thread
+                ContextBridge.LinkEnclosing(result);
                 XsNode.ComputeSpans(XsFactsCheck.SideObjects(result), options, pragmaOptions);
                 return result;
             }

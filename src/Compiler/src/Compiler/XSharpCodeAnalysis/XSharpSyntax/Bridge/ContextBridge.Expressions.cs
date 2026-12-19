@@ -659,6 +659,68 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>
+        /// The VO cast form <see cref="Invocation"/> builds for <paramref name="inv"/>: a <c>voCastExpression</c> (<c>TYPE(_CAST, x)</c>,
+        /// <c>__CASTCLASS(TYPE, x)</c>, <c>DATE(_CAST, x)</c>), a <c>voConversionExpression</c> (<c>TYPE(x)</c>) or none (a method call or
+        /// another rule of its own). The same decisions as Invocation.
+        /// </summary>
+        internal static XCastForm CastFormOf(InvocationExpressionSyntax inv)
+        {
+            if (inv.Expression is not NameExpressionSyntax callee || IsMethodCall(inv))
+            {
+                return XCastForm.None;
+            }
+            int type = TypeOf(callee.Identifier);
+            var args = inv.Arguments;
+            bool cast;
+            switch (type)
+            {
+                case XSharpLexer.TYPEOF:
+                case XSharpLexer.SIZEOF:
+                case XSharpLexer.DEFAULT:
+                case XSharpLexer.IIF:
+                case XSharpLexer.IF:
+                case XSharpLexer.BIT_AND:
+                case XSharpLexer.BIT_OR:
+                case XSharpLexer.BIT_XOR:
+                case XSharpLexer.BIT_NOT:
+                    return XCastForm.None;
+                case XSharpLexer.CHECKED:
+                case XSharpLexer.UNCHECKED:
+                    if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
+                    {
+                        // checkedExpression
+                        return XCastForm.None;
+                    }
+                    break;
+                case XSharpLexer.CASTCLASS:
+                    if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax ct &&
+                        (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
+                    {
+                        return XCastForm.VoCast;
+                    }
+                    break;
+                case XSharpLexer.PTR:
+                    if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                        !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                    {
+                        // voCastPtrExpression
+                        return XCastForm.None;
+                    }
+                    break;
+                case XSharpLexer.ARRAY:
+                case XSharpLexer.DATE:
+                case XSharpLexer.DATETIME:
+                    // TYPE(_CAST, x) or an xFunctionExpression
+                    return IsConversionArgs(args, out cast) && cast ? XCastForm.VoCast : XCastForm.None;
+            }
+            if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out cast))
+            {
+                return cast ? XCastForm.VoCast : XCastForm.VoConversion;
+            }
+            return XCastForm.None;
+        }
+
+        /// <summary>
         /// Does <see cref="Expr"/> build an <c>accessMember</c> for <paramref name="m"/>, not an <c>accessMemberLate</c> (<c>a:&amp;b</c>), an
         /// <c>accessMemberWith</c> (<c>a:(b)</c>) or a <c>typeExpression</c> (<c>GLOBAL::A.B</c>)? The same decisions as Expr.
         /// </summary>

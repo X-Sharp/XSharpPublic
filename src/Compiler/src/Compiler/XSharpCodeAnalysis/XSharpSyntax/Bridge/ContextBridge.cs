@@ -11,6 +11,7 @@ using System.Linq.Expressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Antlr4.Runtime;
+using Antlr4.Runtime.Tree;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP =LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
@@ -123,6 +124,32 @@ namespace XSharp.Syntax.Bridge
             for (int i = 0; i < bare.ChildCount; i++)
             {
                 (bare.GetChild(i) as XSharpParserRuleContext)?.XsNode?.UnderBareParent(kind);
+            }
+        }
+
+        /// <summary>
+        /// Links every side object of a bridged tree to the side object of its nearest enclosing context that has one
+        /// (<see cref="XsNode.Enclosing"/>), once the tree is built: the contexts between are rules the bridge builds without an origin.
+        /// </summary>
+        internal static void LinkEnclosing(IParseTree root)
+        {
+            var stack = new Stack<(IParseTree Tree, XsNode? Enclosing)>();
+            stack.Push((root, null));
+            while (stack.Count > 0)
+            {
+                var (current, enclosing) = stack.Pop();
+                if (current is XSharpParserRuleContext { XsNode: { } xsnode })
+                {
+                    xsnode.LinkEnclosing(enclosing);
+                    enclosing = xsnode;
+                }
+                for (int i = current.ChildCount - 1; i >= 0; i--)
+                {
+                    if (current.GetChild(i) is ParserRuleContext child)
+                    {
+                        stack.Push((child, enclosing));
+                    }
+                }
             }
         }
 

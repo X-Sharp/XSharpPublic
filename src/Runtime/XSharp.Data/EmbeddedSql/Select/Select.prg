@@ -855,14 +855,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN predicate:Evaluate() == SqlTriState.True
 
     // A failed probe must leave the bitmap planner on the original work area and record.
-    PRIVATE STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>) AS LOGIC
+    PRIVATE STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>, order := 0 AS LONG) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
         VAR savedRec := (LONG)rdd:RecNo
         VAR wasBof := rdd:BoF
         VAR wasEof := rdd:EoF
         VAR wasFound := rdd:Found
         TRY
-            RETURN work()
+            IF order == 0
+                RETURN work()
+            ENDIF
+            TRY
+                SqlWorkarea.SetOrderChecked(rdd, order)
+                RETURN work()
+            FINALLY
+                SqlWorkarea.SetOrderChecked(rdd, 0)
+            END TRY
         FINALLY
             TRY
                 IF rdd:RecNo != savedRec .OR. rdd:BoF != wasBof .OR. rdd:EoF != wasEof

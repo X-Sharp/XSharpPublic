@@ -562,6 +562,10 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp < 30 AND id <= 40")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE id BETWEEN 101 AND 140 AND grp BETWEEN 10 AND 39")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp BETWEEN 10 AND 39 AND id BETWEEN 101 AND 140")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp BETWEEN 10 AND 39 AND id <= 40")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE id <= 40 AND grp BETWEEN 10 AND 39")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, ;
+        " WHERE id BETWEEN 6 AND 5000 AND grp BETWEEN 10 AND 39 AND rev >= 6371")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{5600}, " WHERE id > 400 AND rev > 400")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{0}, " WHERE id <= 1600 AND rev <= 1600")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3000}, " WHERE id <= 6000 AND bucket = 1")
@@ -570,6 +574,28 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4800}, " WHERE id BETWEEN 801 AND 4000 OR id BETWEEN 2401 AND 5600")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{64}, " WHERE grp = 2")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6000}, " WHERE rev >= 401")
+    // Skew the group tag so only the last four blocks contain key 99.
+    UPDATE exact_rows SET grp = 0 WHERE id <= 6000
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE id BETWEEN 3001 AND 6250 AND grp > 98")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE grp > 98 AND id BETWEEN 3001 AND 6250")
+    RETURN
+
+FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(3200)
+    SELECT id, rev, grp FROM exact_rows INTO CURSOR paired_rows READWRITE
+    INDEX ON id TAG byid
+    INDEX ON rev TAG byrev
+    INDEX ON grp TAG bygrp
+    OrdSetFocus(0)
+    VAR joinClause := " a INNER JOIN paired_rows b ON a.id = b.id WHERE "
+    FOREACH VAR source IN <STRING>{"a", "b"}
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{28}, ;
+            joinClause + i"{source}.rev > 400 AND {source}.grp = 7")
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{56}, ;
+            joinClause + i"{source}.grp IN (7, 8) AND {source}.rev > 400")
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, ;
+            joinClause + i"{source}.grp BETWEEN 10 AND 39 AND {source}.id <= 40")
+    NEXT
     RETURN
 
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID

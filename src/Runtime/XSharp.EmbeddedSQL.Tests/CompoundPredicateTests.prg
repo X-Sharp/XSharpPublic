@@ -77,6 +77,39 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DeferredRangeIntersections(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byid",, descending)
+                    OrdDescend("byqty",, !descending)
+                    OrdDescend("bydate",, descending)
+                    OrdSetFocus(0)
+                    DbGoTo(0)
+                    FOR VAR limit := 63 TO 65
+                        VAR plan := IIF(limit > 64, "BitmapCountPlans", "PartialBitmapPlans")
+                        VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+                        VerifyCount(i"Qty <= 300.5 AND Id <= {limit}", limit, 0, plan)
+                        VerifyCount(i"Id <= {limit} AND Qty <= 300.5", limit, 0, plan)
+                        VAR work := limit + IIF(limit > 64, 300, 0)
+                        Check.Equal(IIF(disabled, 0, 2 * work), QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
+
+                        VAR broad := IIF(limit > 64, 1, 0)
+                        VerifyCount(i"Qty BETWEEN 20.25 AND 800.75 AND Id BETWEEN 1 AND {limit}", limit - 20, broad, plan)
+                        VerifyCount(i"Id BETWEEN 1 AND {limit} AND Qty BETWEEN 20.25 AND 800.75", limit - 20, broad, plan)
+                    NEXT
+                    VerifyCount("DayKey BETWEEN {^2024-01-21} AND {^2024-10-26} AND Qty <= 64.5", 44, 0, "PartialBitmapPlans")
+                    VerifyCount("Qty BETWEEN 20.25 AND 800.75 AND DayKey <= {^2024-03-04}", 44, 0, "PartialBitmapPlans")
+                    // Coalesced bounds must all stay in the residual, along with the third range.
+                    VerifyCount("Qty > 12 AND (Qty < 700 AND Qty > 20) AND Id <= 63 AND Rev > 980", 24, 0, "PartialBitmapPlans")
+                    VerifyCount("Extra >= 0 AND Extra < 2 AND Qty BETWEEN 21 AND 800 AND Id <= 64", 44, 0, "PartialBitmapPlans")
+                    Verify("SELECT Id FROM broad_rows WHERE Qty <= 300 AND Twin <= 3", {{3}, {2}, {1}}, 0, "PartialBitmapPlans")
+                    VerifyCount("Qty <= 700 AND Id < 1", 0, 0, "ExactBitmapPlans")
+                    VerifyCount("Id < 1 AND Qty <= 700", 0, 0, "ExactBitmapPlans")
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD IntersectRanges(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}

@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Parsers
 USING XSharp.Data
+USING XSharp.Data.Sql
 USING XSharp
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -30,7 +31,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
-        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC) AS QueryOptimizationPlan
+        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC, predicate := NULL AS SqlExpressionPlan) AS QueryOptimizationPlan
 
         VAR plan := QueryOptimizationPlan{}
         IF query != NULL
@@ -44,7 +45,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
-                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
+                LOCAL candidateBitmap := NULL AS RecordBitmap
+                IF predicate != NULL .AND. entry:Value:Count > 1
+                    candidateBitmap := SqlEngine.JoinRangeBitmap(query, predicate, tableAliases, entry:Key, recordCount, entry:Value)
+                ENDIF
+                candidateBitmap ??= TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF

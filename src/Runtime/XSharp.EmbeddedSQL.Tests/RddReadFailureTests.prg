@@ -14,6 +14,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL NextFault := "" AS STRING
         INTERNAL Hits AS INT
         INTERNAL QtyReads AS INT
+        INTERNAL PositionReads AS INT
         INTERNAL SeekKeys AS List<INT>
         INTERNAL OnSkip AS Action
         INTERNAL FailWhen AS Func<LOGIC>
@@ -48,6 +49,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         PUBLIC OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD, info AS XSharp.RDD.Support.DbOrderInfo) AS OBJECT
             IF nOrdinal == DBOI_POSITION
+                SELF:PositionReads++
                 IF SELF:FailOnce("position")
                     THROW IOException{"Index position failed"}
                 ELSEIF SELF:FailOnce("storage")
@@ -98,6 +100,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             INSERT INTO faultrows VALUES (1, 10)
             INSERT INTO faultrows VALUES (2, 20)
             INSERT INTO faultrows VALUES (3, .NULL.)
+            RETURN OpenFaultRows(driver, shared)
+
+        PRIVATE STATIC METHOD OpenFaultRows(driver AS Type, shared AS LOGIC) AS IRdd
             VAR path := (STRING)DbInfo(DBI_FULLPATH)
             DbCloseArea()
             Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", shared, FALSE))
@@ -836,8 +841,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         PRIVATE STATIC METHOD PrepareRangeRows() AS ReadFaultRdd
-            VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
-            FOR VAR n := 4 TO 1024
+            CREATE TABLE faultrows FREE (id I, qty I)
+            VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+            FOR VAR n := 1 TO 1024
                 DbAppend()
                 FieldPut(1, n)
                 FieldPut(2, n * 10)
@@ -846,6 +852,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             INDEX ON qty TAG byqty
             OrdSetFocus(0)
             DbGoTo(512)
+            driver:PositionReads := 0
             SET OPTIMIZE ON
             SET DELETED OFF
             RETURN driver
@@ -919,6 +926,78 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 SELECT SUM(id) FROM faultrows WHERE id <= 32 INTO CURSOR hits
                 VerifyTable(1, "Reposition after an invalid rank", TRUE, {{528}})
                 Check.Equal(2, driver:SeekKeys:Count)
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DeferredRangePositions() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                SELECT COUNT(*) FROM faultrows WHERE qty <= 640 AND id <= 300 INTO CURSOR hits
+                VerifyTable(1, "A sparse first range skips the second probe", TRUE, {{64}})
+                Check.Equal(1, driver:PositionReads)
+                SELECT faultrows
+                driver:FailWhen := { => driver:PositionReads == 2 }
+                FOREACH VAR fault IN <STRING>{"", "missing", "invalid"}
+                    driver:PositionReads := 0
+                    driver:Fault := fault
+                    VAR before := driver:Hits
+                    SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR hits
+                    VerifyTable(1, "Resume the first range without repeating its position probe", TRUE, {{100}})
+                    Check.Equal(2, driver:PositionReads)
+                    Check.Equal(IIF(fault == "", 0, 1), driver:Hits - before)
+                    SELECT faultrows
+                    Check.Equal(0, (INT)IndexOrd())
+                    Check.Equal(512, (INT)RecNo())
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("position"), InlineData("storage"), InlineData("skip")];
+        PUBLIC METHOD DeferredRangeReadFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                driver:Fault := fault
+                // Fail on the second rank, or during collection of the resumed first range.
+                driver:FailWhen := { => driver:PositionReads == 2 .AND. (fault != "skip" .OR. IndexOrd() == 1) }
+                _TALLY := 77
+                LOCAL execute := { =>
+                    SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR failedresult
+                } AS Action
+                IF fault == "position"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DeferredJoinReadFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                CREATE CURSOR join_keys (id I)
+                INSERT INTO join_keys VALUES (1)
+                SELECT faultrows
+                driver:Fault := "id"
+                driver:FailWhen := { => driver:PositionReads == 2 .AND. IndexOrd() == 0 }
+                _TALLY := 77
+                Check.ThrowsAny<IOException>({ =>
+                    SELECT COUNT(*) FROM faultrows r INNER JOIN join_keys j ON r.id = j.id ;
+                        WHERE r.id > 200 AND r.qty <= 640 INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
             }, FALSE)
             RETURN
 

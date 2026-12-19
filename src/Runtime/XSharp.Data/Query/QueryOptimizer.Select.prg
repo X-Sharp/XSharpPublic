@@ -17,35 +17,51 @@ INTERNAL CLASS SqlSelectIndexTerm
     INTERNAL Lookup AS SqlExpressionContext
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Intervals AS List<SqlRangeBounds>
+    INTERNAL Probed AS LOGIC
     INTERNAL Covered AS LOGIC
+    INTERNAL FirstPosition AS LONG
+    INTERNAL LastPosition AS LONG
 
     INTERNAL PROPERTY Priority AS INT GET IIF(SELF:Lookup != NULL, 0, IIF(SELF:Bounds:HasLower .AND. SELF:Bounds:HasUpper, 1, 2))
 END CLASS
 
 PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd) AS List<SqlSelectIndexTerm>
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
+        sourceTerms := NULL AS IList<SqlExpressionContext>) AS List<SqlSelectIndexTerm>
+        rangeCount := 0
         VAR terms := List<SqlSelectIndexTerm>{}
         VAR ranges := Dictionary<INT,SqlSelectIndexTerm>{}
-        IF !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges)
+        IF !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms) .OR. ;
+           (sourceTerms != NULL .AND. terms:Count != sourceTerms:Count)
             RETURN NULL
         ENDIF
         FOREACH VAR term IN ranges:Values
-            IF !HasRangeSpan(term:Bounds)
+            // A join needs all its source ranges before it can discard candidate pairs.
+            IF !HasRangeSpan(term:Bounds) .OR. (sourceTerms != NULL .AND. !BindSelectRange(term:Bounds))
                 RETURN NULL
             ENDIF
         NEXT
+        rangeCount := ranges:Count
         RETURN terms
 
     PRIVATE STATIC METHOD AddSelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, ;
-        ranges AS Dictionary<INT,SqlSelectIndexTerm>) AS LOGIC
+        ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>) AS LOGIC
         expression := UnwrapParentheses(expression)
-        IF expression IS SqlLogicExpressionContext VAR pair
-            IF pair:Op:Type == XTokenType.AND
-                RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-                    AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges) .AND. ;
-                    AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges)
+        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
+                AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms) .AND. ;
+                AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges, sourceTerms)
+        ENDIF
+        // CollectTableConjuncts keeps the original leaves in order, even when aliases interleave.
+        IF sourceTerms != NULL .AND. (terms:Count == sourceTerms:Count .OR. ;
+           !Object.ReferenceEquals(sourceTerms[terms:Count], expression))
+            RETURN TRUE
+        ENDIF
+        IF expression IS SqlLogicExpressionContext
+            IF sourceTerms != NULL
+                RETURN FALSE
             ENDIF
             VAR intervals := SelectIntervals(expression, predicate, aliases, rdd, OUT VAR merged)
             IF !merged

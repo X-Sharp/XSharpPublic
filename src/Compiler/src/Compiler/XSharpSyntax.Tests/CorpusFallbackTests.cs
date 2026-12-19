@@ -28,8 +28,7 @@ namespace XSharp.Syntax.Tests
         [Fact]
         public void CorpusFallbacks_AreTheKnownOnes()
         {
-            var known = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "CorpusFallbacks.txt"))
-                .Where(line => line.Length > 0).ToList();
+            var known = KnownLines(File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "CorpusFallbacks.txt")));
             var actual = Collect();
             var added = actual.Except(known, StringComparer.Ordinal).ToList();
             var removed = known.Except(actual, StringComparer.Ordinal).ToList();
@@ -37,6 +36,17 @@ namespace XSharp.Syntax.Tests
                 "new fallbacks:\n" + string.Join("\n", added) + "\nfallbacks that are gone:\n" + string.Join("\n", removed));
             Assert.Equal(known, actual);
         }
+
+        [Fact]
+        public void KnownLines_SkipsCommentsAndBlankLines()
+        {
+            var lines = new[] { "# known difference", "", "a.prg|VO|reason", "   ", "  # indented comment", "b.prg|Core|other" };
+            Assert.Equal(new[] { "a.prg|VO|reason", "b.prg|Core|other" }, KnownLines(lines));
+        }
+
+        /// <summary>The entries of the list of known fallbacks: blank lines and lines starting with '#' (comments) are skipped.</summary>
+        private static List<string> KnownLines(IEnumerable<string> lines) =>
+            lines.Where(line => line.Trim().Length > 0 && !line.TrimStart().StartsWith("#", StringComparison.Ordinal)).ToList();
 
         /// <summary>The fallback line of every corpus file the bridge cannot take, sorted ordinal.</summary>
         private static List<string> Collect()

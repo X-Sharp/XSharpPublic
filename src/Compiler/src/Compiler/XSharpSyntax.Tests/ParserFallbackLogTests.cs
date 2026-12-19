@@ -6,6 +6,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using LanguageService.CodeAnalysis;
 using LanguageService.CodeAnalysis.XSharp;
@@ -108,6 +109,43 @@ namespace XSharp.Syntax.Tests
                 Assert.Equal(200, lines.Length);
                 Assert.Equal(200, lines.Distinct().Count());
                 Assert.All(lines, l => Assert.EndsWith("|reason  second line", l));
+            }
+            finally
+            {
+                File.Delete(log);
+            }
+        }
+
+        // the name of the machine-wide mutex of a log file (FNV-1a of the lower-case path), as CompilerBridge.LogFallback derives it
+        private static string MutexName(string logPath)
+        {
+            uint hash = 2166136261;
+            foreach (var c in logPath.ToLowerInvariant())
+            {
+                hash = (hash ^ c) * 16777619;
+            }
+            return "XSharpParserLog_" + hash.ToString("x");
+        }
+
+        [Fact]
+        public void LogFallback_AbandonedMutex_StillWritesAndDoesNotBlockLaterCalls()
+        {
+            var log = TempLog();
+            try
+            {
+                // a writer that died while holding the mutex: the thread ends without releasing it
+                var mutex = new Mutex(false, MutexName(log));
+                var owner = new Thread(() => mutex.WaitOne());
+                owner.Start();
+                owner.Join();
+                var work = Task.Run(() =>
+                {
+                    CompilerBridge.LogFallback(log, "first.prg", "reason");
+                    CompilerBridge.LogFallback(log, "second.prg", "reason");
+                });
+                Assert.True(work.Wait(TimeSpan.FromSeconds(30)), "LogFallback hangs on an abandoned mutex");
+                Assert.Equal(new[] { "first.prg|reason", "second.prg|reason" }, Lines(log));
+                mutex.Dispose();
             }
             finally
             {

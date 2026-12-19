@@ -76,7 +76,21 @@ namespace XSharp.Syntax.Bridge
                     // two handles opened for appending at the same time can seek to the same end and overwrite each other's line
                     // (also across processes): a machine-wide mutex per log file serializes the writes
                     using var mutex = new System.Threading.Mutex(false, "XSharpParserLog_" + StableHash(logPath).ToString("x"));
-                    mutex.WaitOne();
+                    // a writer that died while holding the mutex abandons it: the wait then throws, but the caller owns the mutex
+                    bool acquired;
+                    try
+                    {
+                        acquired = mutex.WaitOne(5000);
+                    }
+                    catch (System.Threading.AbandonedMutexException)
+                    {
+                        acquired = true;
+                    }
+                    if (!acquired)
+                    {
+                        // a writer that holds the mutex for seconds is stuck: skip the line instead of blocking the compilation
+                        return;
+                    }
                     try
                     {
                         using var stream = new System.IO.FileStream(logPath, System.IO.FileMode.Append, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);

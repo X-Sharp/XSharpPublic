@@ -64,7 +64,40 @@ namespace XSharp.Syntax.Bridge
         {
             ctx.XsOrigin = origin;
             // its own side object, also when another context has the same origin; the role is set when the context is registered
-            ctx.XsNode = new XsNode(origin, XsRole.Node, ctx);
+            var xsnode = new XsNode(origin, XsRole.Node, ctx);
+            ctx.XsNode = xsnode;
+            origin.Table.RegisterEarlier(xsnode);
+            // the side objects mirror the contexts' nesting: linked to the side object of the enclosing context, and the contexts
+            // already below this one (a wrapped left operand) to this side object
+            xsnode.LinkParent(ctx.Parent as XSharpParserRuleContext);
+            for (int i = 0; i < ctx.ChildCount; i++)
+            {
+                (ctx.GetChild(i) as XSharpParserRuleContext)?.XsNode?.LinkParent(ctx);
+            }
+            return ctx;
+        }
+
+        /// <summary>
+        /// Marks the side objects of the contexts directly in <paramref name="wrapper"/>: <paramref name="wrapper"/> is a rule the bridge
+        /// builds around the context of a node without a node of its own (the <c>primaryExpression</c> around a primary, the
+        /// <c>entity</c> around a declaration), a rule that takes no sequence point (<see cref="XsNode.InPlainWrapper"/>).
+        /// </summary>
+        private static void PlainWrapper(XSharpParserRuleContext wrapper)
+        {
+            for (int i = 0; i < wrapper.ChildCount; i++)
+            {
+                (wrapper.GetChild(i) as XSharpParserRuleContext)?.XsNode?.InPlainWrapper();
+            }
+        }
+
+        /// <summary>
+        /// Gives the side object of <paramref name="ctx"/> a role of its own before (or without) the registration of the context: a
+        /// part of the node that the role the context is registered with does not tell apart (<see cref="XsRole.NameDot"/>,
+        /// <see cref="XsRole.Accessors"/>).
+        /// </summary>
+        private static T SideRole<T>(T ctx, XsRole role) where T : XSharpParserRuleContext
+        {
+            ctx.XsNode!.Register(ctx.XsOrigin!.Green, ctx.XsOrigin.Ordinal, role);
             return ctx;
         }
 

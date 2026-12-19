@@ -27,21 +27,29 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
 #if !VSPARSER
 
-        public SyntaxTriviaList ParseTrivia(String comments)
+        public SyntaxTriviaList ParseTrivia(String comments) => TriviaOf(comments);
+
+        private static SyntaxTriviaList TriviaOf(String comments)
         {
             var source = MCT.SourceText.From(comments);
             using var lexer = new InternalSyntax.Lexer(source, CSharpParseOptions.Default);
             return lexer.LexSyntaxLeadingTrivia();
 
         }
-        public SyntaxTriviaList GetFunctionDoc(CSharpSyntaxNode node, CompilationUnitSyntax cu)
+        public SyntaxTriviaList GetFunctionDoc(CSharpSyntaxNode node, CompilationUnitSyntax cu) => FunctionDoc(node, cu);
+
+        /// <summary>
+        /// <see cref="GetFunctionDoc"/>: it depends on the generated node only, not on the context, so the side objects of the new
+        /// tree answer it the same way.
+        /// </summary>
+        internal static SyntaxTriviaList FunctionDoc(CSharpSyntaxNode node, CompilationUnitSyntax cu)
         {
             // We only generate the function doc for the default tree to avoid generating an empty line for every prg file.
             if (node is ClassDeclarationSyntax && node.XDefaultTree)
             {
                 var options = (CSharpParseOptions)cu.SyntaxTree.Options;
                 var modName = options.CommandLineArguments.CompilationOptions.ModuleName;
-                return ParseTrivia($"/// <summary>This compiler generated class contains all the functions, globals and defines that are defined in the {modName} assembly. </summary>");
+                return TriviaOf($"/// <summary>This compiler generated class contains all the functions, globals and defines that are defined in the {modName} assembly. </summary>");
             }
             else if (node is MethodDeclarationSyntax mdecl)
             {
@@ -65,16 +73,22 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     summary = "Compiler generated helper method.";
                 }
-                return ParseTrivia("/// <summary>" + summary + "</summary>");
+                return TriviaOf("/// <summary>" + summary + "</summary>");
             }
             else if (node is MemberDeclarationSyntax && node is not ClassDeclarationSyntax)
             {
                 var summary = "Compiler generated member";
-                return ParseTrivia("/// <summary>" + summary + "</summary>");
+                return TriviaOf("/// <summary>" + summary + "</summary>");
             }
             return default;
         }
-        public SyntaxTriviaList GetLeadingTrivia(CSharpSyntaxNode parent, CompilationUnitSyntax cu)
+        public SyntaxTriviaList GetLeadingTrivia(CSharpSyntaxNode parent, CompilationUnitSyntax cu) => LeadingTrivia(parent, cu);
+
+        /// <summary>
+        /// <see cref="GetLeadingTrivia"/>: it reads the facts of the generated node (its first token, IsDefine), not the context, so
+        /// the side objects of the new tree answer it the same way.
+        /// </summary>
+        internal static SyntaxTriviaList LeadingTrivia(CSharpSyntaxNode parent, CompilationUnitSyntax cu)
         {
             if (parent is MethodDeclarationSyntax mdecl && mdecl.Identifier.Text.Contains("$"))
             {
@@ -91,11 +105,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         // we have stored the XML comments of an entity in the first token of the ContextNode
                         if (start.HasXmlComments)
                         {
-                            return ParseTrivia(start.XmlComments);
+                            return TriviaOf(start.XmlComments);
                         }
                         if (start.SourceSymbol != null && start.SourceSymbol.HasXmlComments)
                         {
-                            return ParseTrivia(start.SourceSymbol.XmlComments);
+                            return TriviaOf(start.SourceSymbol.XmlComments);
                         }
                     }
                 }
@@ -108,7 +122,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         var start = accessor.XFacts?.FirstToken as XSharpToken;
                         if (start?.HasXmlComments == true)
                         {
-                            return ParseTrivia(start.XmlComments);
+                            return TriviaOf(start.XmlComments);
                         }
                     }
                 }
@@ -117,7 +131,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             {
                 if (fdecl.XFacts?.IsDefine == true)
                 {
-                    return ParseTrivia("/// <exclude />");
+                    return TriviaOf("/// <exclude />");
                 }
             }
             return default;
@@ -291,48 +305,85 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             return s.Substring(s.LastIndexOfAny(".+".ToCharArray()) + 1).Replace("Context", "");
         }
 #if !VSPARSER
+        // the side object (XsNode) keeps the state the transformation sets on the context, for its position facts: a moved first
+        // or last token and a sequence point
+        public override IToken Start
+        {
+            get => start;
+            set
+            {
+                start = value;
+                XsNode?.SetStart(value);
+            }
+        }
+        public override IToken Stop
+        {
+            get => stop;
+            set
+            {
+                stop = value;
+                XsNode?.SetStop(value);
+            }
+        }
+
         public void SetSequencePoint(IToken start, IToken end)
         {
-            if (end != null && start != null)
-            {
-                iBpStart = start.StartIndex;
-                if (end.StopIndex >= start.StartIndex)
-                {
-                    iBPLength = end.StopIndex - start.StartIndex + 1;
-                }
-                else if (end.StartIndex >= start.StartIndex)
-                {
-                    iBPLength = end.StartIndex - start.StartIndex + 1;
-                }
-                else
-                {
-                    iBPLength = 1;
-                }
-            }
+            SequencePointSpan(start, end, ref iBpStart, ref iBPLength);
+            XsNode?.SetSequencePoint(start, end);
         }
 
         public void SetSequencePoint(IToken next)
         {
-            if (next != null)
-            {
-                if (next.StartIndex > this.Start.StartIndex)
-                    iBPLength = next.StartIndex - this.Start.StartIndex;
-                else if (next.StopIndex > this.Start.StartIndex)
-                    iBPLength = next.StopIndex - this.Start.StartIndex;
-                else
-                    iBPLength = 1;
-                if (iBPLength < 0)
-                    iBPLength = 1;
-            }
+            SequencePointLength(Start, next, ref iBPLength);
+            XsNode?.SetSequencePoint(next);
         }
         public void ClearSequencePoint()
         {
             iBpStart = -1;
             iBPLength = -1;
+            XsNode?.ClearSequencePoint();
         }
         public void SetSequencePoint()
         {
-            SetSequencePoint(Start, Stop);
+            SequencePointSpan(Start, Stop, ref iBpStart, ref iBPLength);
+            XsNode?.SetSequencePoint();
+        }
+
+        /// <summary>The start and length of a sequence point from <paramref name="start"/> to <paramref name="end"/>.</summary>
+        internal static void SequencePointSpan(IToken start, IToken end, ref int bpStart, ref int bpLength)
+        {
+            if (end != null && start != null)
+            {
+                bpStart = start.StartIndex;
+                if (end.StopIndex >= start.StartIndex)
+                {
+                    bpLength = end.StopIndex - start.StartIndex + 1;
+                }
+                else if (end.StartIndex >= start.StartIndex)
+                {
+                    bpLength = end.StartIndex - start.StartIndex + 1;
+                }
+                else
+                {
+                    bpLength = 1;
+                }
+            }
+        }
+
+        /// <summary>The length of a sequence point from <paramref name="first"/> (the node's first token) up to <paramref name="next"/>.</summary>
+        internal static void SequencePointLength(IToken first, IToken next, ref int bpLength)
+        {
+            if (next != null)
+            {
+                if (next.StartIndex > first.StartIndex)
+                    bpLength = next.StartIndex - first.StartIndex;
+                else if (next.StopIndex > first.StartIndex)
+                    bpLength = next.StopIndex - first.StartIndex;
+                else
+                    bpLength = 1;
+                if (bpLength < 0)
+                    bpLength = 1;
+            }
         }
 
         IToken GetLastToken(IParseTree pt)

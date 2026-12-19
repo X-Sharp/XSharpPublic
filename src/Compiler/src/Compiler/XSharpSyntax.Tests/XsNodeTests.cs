@@ -357,6 +357,195 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        // ---------------------------------------------------------------- the facts from the new tree: position
+
+        /// <summary>
+        /// Sources for the position facts: declarations with attributes, modifiers, signatures and members (the contexts of one node in
+        /// other roles), statements with and without sequence points, expressions of every kind of parent, empty rules (an empty
+        /// argument list), merged tokens (<c>&gt;&gt;</c>), a UDC and a DEFINE.
+        /// </summary>
+        private static readonly (XSharpDialect Dialect, string Source)[] PositionSources =
+        {
+            (XSharpDialect.VO, "[assembly: System.CLSCompliant(TRUE)]\r\nDEFINE X := 1\r\nSTATIC DEFINE Y := 2 AS INT\r\nGLOBAL g := 1 AS INT\r\n" +
+                "[Obsolete] PUBLIC FUNCTION F(a AS INT, b := 2 AS INT) AS INT STRICT\r\nLOCAL x := a + b * 2, y AS INT\r\nVAR z := F(1)\r\n" +
+                "IF x > 1 .AND. IIF(y == 0, TRUE, FALSE)\r\n    x := y := (x + 1)\r\nELSEIF x < 0\r\n    x++\r\nENDIF\r\n" +
+                "DO CASE\r\nCASE x == 1\r\n    y := 2\r\nOTHERWISE\r\n    y := 3\r\nENDCASE\r\n" +
+                "FOR VAR i := 1 TO 10\r\n    x += i\r\nNEXT\r\nWHILE x > 0\r\n    x--\r\nENDDO\r\nRETURN x\r\n"),
+            (XSharpDialect.VO, "CLASS C INHERIT System.Object\r\n    PROTECT fld := 1 AS INT\r\n    EXPORT a, b AS STRING\r\n" +
+                "    CONSTRUCTOR(n AS INT)\r\n        SUPER()\r\n        SELF:fld := n\r\n    RETURN\r\n" +
+                "    [Obsolete] PUBLIC VIRTUAL METHOD M(o AS OBJECT) AS System.Collections.Generic.List<System.Collections.Generic.List<INT>>\r\n" +
+                "        LOCAL l := System.Collections.Generic.List<System.Collections.Generic.List<INT>>{} AS System.Collections.Generic.List<System.Collections.Generic.List<INT>>\r\n" +
+                "        LOCAL d := System.EventHandler{SELF, @H()} AS System.EventHandler\r\n" +
+                "        LOCAL q := FROM n IN <INT>{1, 2} WHERE n > 1 SELECT n\r\n" +
+                "        LOCAL cb := {|p| p + 1}\r\n        l:Add(System.Collections.Generic.List<INT>{})\r\n        SELF:M(NULL):Clear()\r\n    RETURN l\r\n" +
+                "    METHOD H(s AS OBJECT, e AS System.EventArgs) AS VOID\r\n    PROPERTY P AS INT GET fld SET fld := VALUE\r\n" +
+                "    ACCESS A2 AS INT\r\n    RETURN fld\r\n    ASSIGN A2(v AS INT)\r\n    fld := v\r\n    OPERATOR +(x AS C, y AS C) AS C\r\n    RETURN x\r\n" +
+                "    DESTRUCTOR()\r\n    RETURN\r\nEND CLASS\r\n"),
+            (XSharpDialect.VO, "#command MYCMD <x> => QOut(<x>)\r\n#define TWO 2\r\nFUNCTION G() AS VOID STRICT\r\nMYCMD TWO\r\nQOut()\r\nRETURN\r\n"),
+            // name prefixes (nameDot), explicit interfaces, calling conventions, TRY and BEGIN SEQUENCE, lambdas and codeblocks
+            (XSharpDialect.VO, "CLASS N1.N2.D IMPLEMENTS System.IDisposable\r\n    METHOD System.IDisposable.Dispose() AS VOID\r\n" +
+                "    LOCAL f := {x AS INT => x * 2} AS System.Func<INT, INT>\r\n    LOCAL c := {|a, b| QOut(a), a + b}\r\n" +
+                "    TRY\r\n        f(1)\r\n    CATCH e AS System.Exception\r\n        QOut(e:Message)\r\n    FINALLY\r\n        QOut()\r\n    END TRY\r\n" +
+                "    BEGIN SEQUENCE\r\n        Eval(c, 1, 2)\r\n    RECOVER USING u\r\n        QOut(u)\r\n    END SEQUENCE\r\n    RETURN\r\n" +
+                "    METHOD Old(p) CLIPPER\r\n    RETURN p\r\nEND CLASS\r\n"),
+            // anonymous methods (parameter list and code) and a join with INTO (a rule keyed by its first token)
+            (XSharpDialect.VO, "FUNCTION AM() AS VOID\r\n    LOCAL f := DELEGATE(x AS INT) { x * 2 } AS System.Func<INT, INT>\r\n" +
+                "    LOCAL a := DELEGATE(x AS INT) { QOut(x), x := 1 } AS System.Action<INT>\r\n" +
+                "    LOCAL g := DELEGATE(x AS INT) {\r\n        RETURN x * 3\r\n    } AS System.Func<INT, INT>\r\n" +
+                "    LOCAL q := FROM i IN <INT>{1, 2} JOIN j IN <INT>{2, 3} ON i EQUALS j INTO g2 SELECT g2\r\n    RETURN\r\n"),
+            // declaration expressions (VAR (a, b) := ...), a VOSTRUCT member with dimensions
+            (XSharpDialect.VO, "VOSTRUCT S1\r\n    MEMBER DIM b[4] AS BYTE\r\nFUNCTION DX() AS VOID\r\n    VAR (p, q) := (1, 2)\r\n    LOCAL (r AS INT, s AS INT) := (3, 4)\r\n    RETURN\r\n"),
+            // XBase++: a class with ACCESS ASSIGN methods (xppaccessors), class variables and an inline method
+            (XSharpDialect.XPP, "CLASS XC\r\nEXPORTED:\r\n    VAR v\r\n    ACCESS ASSIGN METHOD Val\r\n    INLINE METHOD Twice(n)\r\n        RETURN n * 2\r\nENDCLASS\r\n" +
+                "METHOD XC:Val(n)\r\n    IF PCount() > 0\r\n        ::v := n\r\n    ENDIF\r\nRETURN ::v\r\n"),
+            // FoxPro: variables written with M.
+            (XSharpDialect.FoxPro, "FUNCTION FX(aFiles AS ARRAY) AS LOGIC\r\n    LOCAL M.lcFile AS USUAL\r\n    FOR EACH M.lcFile IN aFiles\r\n        QOut(M.lcFile)\r\n    ENDFOR\r\n    RETURN .T.\r\n"),
+        };
+
+        /// <summary>
+        /// Compiles <paramref name="sources"/> (parse and transformation, which sets the sequence points), and for every side object
+        /// asserts that the tree answers <paramref name="fact"/> and that no fact answered from the tree differs from its context's.
+        /// </summary>
+        private static void AssertTreeEqualsContext(string fact, params (XSharpDialect Dialect, string Source)[] sources)
+        {
+            var tree = XsNode.FactTable.Single(f => f.Name == fact).Tree;
+            foreach (var (dialect, source) in sources)
+            {
+                var root = (LanguageService.CodeAnalysis.XSharp.Syntax.CompilationUnitSyntax)Compile(source, dialect, "xs").GetRoot();
+                // the source context (foxsource in FoxPro)
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                var xsnodes = XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree).ToList();
+                Assert.True(xsnodes.Count > 0, "not bridged: " + source);
+                foreach (var xsnode in xsnodes)
+                {
+                    var what = xsnode.Context.GetType().Name + "/" + xsnode.Role + " at line " + xsnode.Context.Start.Line;
+                    // SequencePointNode stays with the context below an enclosing rule without a side object, except the plain
+                    // wrappers (primaryExpression, entity) that take no sequence point
+                    bool mayStayWithContext = fact == nameof(IXNodeFacts.SequencePointNode) && xsnode.ParentHasNoSideObject
+                        && !(xsnode.Context.Parent is XP.PrimaryExpressionContext or XP.EntityContext);
+                    Assert.True(mayStayWithContext || xsnode.TryTreeAnswer(fact, tree, out _), fact + " not answered from the tree: " + what);
+                    Assert.Null(XsFactsCheck.Compare(xsnode));
+                }
+            }
+        }
+
+        [Fact]
+        public void Position_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.Position), PositionSources);
+
+        [Fact]
+        public void FullWidth_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.FullWidth), PositionSources);
+
+        [Fact]
+        public void SourceFileName_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.SourceFileName), PositionSources);
+
+        [Fact]
+        public void Line_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.Line), PositionSources);
+
+        [Fact]
+        public void Column_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.Column), PositionSources);
+
+        [Fact]
+        public void SourceSymbol_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXParseTree.SourceSymbol), PositionSources);
+
+        [Fact]
+        public void FirstToken_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.FirstToken), PositionSources);
+
+        [Fact]
+        public void SequencePointNode_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.SequencePointNode), PositionSources);
+
+        [Fact]
+        public void SourceText_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.SourceText), PositionSources);
+
+        [Fact]
+        public void IsScript_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsScript), PositionSources);
+
+        [Fact]
+        public void IsDefine_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDefine), PositionSources);
+
+        private const string DocSource = "/// <summary>The function.</summary>\r\nFUNCTION F(a AS INT) AS INT\r\n// a comment\r\nLOCAL x := a AS INT\r\nRETURN x\r\n" +
+            "/// <summary>The class.</summary>\r\nCLASS C\r\n    /// <summary>The method.</summary>\r\n    METHOD M() AS VOID\r\n    RETURN\r\nEND CLASS\r\n";
+
+        /// <summary>The leading trivia and the function documentation of every node of <paramref name="tree"/> whose XNode is a side object: (from the side object, from its context).</summary>
+        private static List<(string Tree, string Context)> TriviaOfXsNodes(LanguageService.CodeAnalysis.SyntaxTree tree, bool functionDoc)
+        {
+            var cu = (LanguageService.CodeAnalysis.XSharp.Syntax.CompilationUnitSyntax)tree.GetRoot();
+            var result = new List<(string, string)>();
+            foreach (var node in cu.DescendantNodesAndSelf().OfType<LanguageService.CodeAnalysis.XSharp.XSharpSyntaxNode>())
+            {
+                if (((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)node.Green).XNode is XsNode xsnode)
+                {
+                    IXNodeFacts side = xsnode, context = xsnode.Context;
+                    result.Add(functionDoc
+                        ? (side.GetFunctionDoc(node, cu).ToFullString(), context.GetFunctionDoc(node, cu).ToFullString())
+                        : (side.GetLeadingTrivia(node, cu).ToFullString(), context.GetLeadingTrivia(node, cu).ToFullString()));
+                }
+            }
+            return result;
+        }
+
+        [Fact]
+        public void PositionSpans_ComputedWhenBridged()
+        {
+            // the facts are read while method bodies are bound and emitted in parallel: nothing is left to compute after the parse
+            foreach (var (dialect, source) in PositionSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    Assert.True(xsnode.SpanKnown, "span computed after the parse: " + xsnode.Context.GetType().Name + "/" + xsnode.Role);
+                }
+            }
+        }
+
+        [Fact]
+        public void PositionFacts_SameAnswersFromManyThreads()
+        {
+            foreach (var (dialect, source) in PositionSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                var xsnodes = XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree).ToList();
+                // every thread reads the position facts of every side object, in its own order; all answers must be the same
+                static string Answers(XsNode x)
+                {
+                    var t = (IXParseTree)x;
+                    var f = (IXNodeFacts)x;
+                    return t.Position + "/" + t.FullWidth + "/" + t.Line + "/" + t.Column + "/" + f.SourceText + "/" + f.FirstToken?.StartIndex;
+                }
+                var results = new string[8][];
+                System.Threading.Tasks.Parallel.For(0, results.Length, k =>
+                {
+                    var order = Enumerable.Range(0, xsnodes.Count).Select(i => (i * (k + 1) * 7919) % xsnodes.Count).Distinct().ToList();
+                    var answers = new string[xsnodes.Count];
+                    foreach (var i in order.Concat(Enumerable.Range(0, xsnodes.Count)))
+                    {
+                        answers[i] = Answers(xsnodes[i]);
+                    }
+                    results[k] = answers;
+                });
+                var expected = xsnodes.Select(x => Answers(x)).ToArray();
+                Assert.All(results, r => Assert.Equal(expected, r));
+            }
+        }
+
+        [Fact]
+        public void GetLeadingTrivia_TreeEqualsContext()
+        {
+            var trivia = TriviaOfXsNodes(Compile(DocSource, XSharpDialect.VO, "xs"), functionDoc: false);
+            Assert.Contains(trivia, t => t.Context.Contains("The method."));
+            Assert.All(trivia, t => Assert.Equal(t.Context, t.Tree));
+        }
+
+        [Fact]
+        public void GetFunctionDoc_TreeEqualsContext()
+        {
+            // the documentation of the members of the generated Functions class: read off the generated node
+            var docs = TriviaOfXsNodes(Compile(DocSource, XSharpDialect.VO, "xs"), functionDoc: true);
+            Assert.Contains(docs, t => t.Context.Contains("Compiler generated"));
+            Assert.All(docs, t => Assert.Equal(t.Context, t.Tree));
+        }
+
         [Fact]
         public void FactTable_CoversEveryParameterlessFact()
         {

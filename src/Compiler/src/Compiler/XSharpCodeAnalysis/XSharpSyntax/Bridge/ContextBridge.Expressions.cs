@@ -42,6 +42,7 @@ namespace XSharp.Syntax.Bridge
         private XP.ExpressionContext Done<T>(XP.PrimaryExpressionContext outer, T inner) where T : ParserRuleContext
         {
             Exit(inner);
+            PlainWrapper(outer);
             return Exit(outer);
         }
 
@@ -578,6 +579,78 @@ namespace XSharp.Syntax.Bridge
             Match(inner, inv.CloseParenToken);
             return Done(outer, inner);
         }
+
+        /// <summary>
+        /// Does <see cref="Invocation"/> build a <c>methodCall</c> for <paramref name="inv"/>, not a rule of its own (DEFAULT, TYPEOF,
+        /// SIZEOF, IIF, CHECKED, a VO cast or conversion, an intrinsic, an xBase function)? The same decisions as Invocation.
+        /// </summary>
+        internal static bool IsMethodCall(InvocationExpressionSyntax inv)
+        {
+            if (inv.Expression is LiteralExpressionSyntax literal && TypeOf(literal.Token) == XSharpLexer.NULL)
+            {
+                return false;
+            }
+            if (inv.Expression is NameExpressionSyntax callee)
+            {
+                int type = TypeOf(callee.Identifier);
+                var args = inv.Arguments;
+                switch (type)
+                {
+                    case XSharpLexer.TYPEOF:
+                    case XSharpLexer.SIZEOF:
+                    case XSharpLexer.DEFAULT:
+                    case XSharpLexer.IIF:
+                    case XSharpLexer.IF:
+                    case XSharpLexer.BIT_AND:
+                    case XSharpLexer.BIT_OR:
+                    case XSharpLexer.BIT_XOR:
+                    case XSharpLexer.BIT_NOT:
+                    case XSharpLexer.ARRAY:
+                    case XSharpLexer.DATE:
+                    case XSharpLexer.DATETIME:
+                        return false;
+                    case XSharpLexer.CHECKED:
+                    case XSharpLexer.UNCHECKED:
+                        if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
+                        {
+                            return false;
+                        }
+                        break;
+                    case XSharpLexer.CASTCLASS:
+                        if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax ct &&
+                            (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
+                        {
+                            return false;
+                        }
+                        break;
+                    case XSharpLexer.PTR:
+                        if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                            !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                        {
+                            return false;
+                        }
+                        break;
+                }
+                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out _))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Does <see cref="Expr"/> build an <c>accessMember</c> for <paramref name="m"/>, not an <c>accessMemberLate</c> (<c>a:&amp;b</c>), an
+        /// <c>accessMemberWith</c> (<c>a:(b)</c>) or a <c>typeExpression</c> (<c>GLOBAL::A.B</c>)? The same decisions as Expr.
+        /// </summary>
+        internal static bool IsAccessMember(MemberAccessExpressionSyntax m)
+            => !(m.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP)
+            && m.Name is not ParenthesizedExpressionSyntax
+            && !(TypeOf(m.OperatorToken) == XSharpLexer.DOT && HasAliasQualifiedBase(m));
+
+        /// <summary>Does <see cref="Expr"/> build an <c>accessMember</c> for <paramref name="im"/>, not an <c>accessMemberLate</c>?</summary>
+        internal static bool IsAccessMember(ImplicitMemberAccessExpressionSyntax im)
+            => !(im.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP);
 
         private XP.ExpressionContext Invocation(ParserRuleContext parent, InvocationExpressionSyntax inv)
         {

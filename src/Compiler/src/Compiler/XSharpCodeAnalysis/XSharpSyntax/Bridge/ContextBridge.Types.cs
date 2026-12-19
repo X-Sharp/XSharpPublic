@@ -132,9 +132,10 @@ namespace XSharp.Syntax.Bridge
         private XP.VaridentifierContext Varidentifier(ParserRuleContext parent, XsGreenToken? mKeyword, XsGreenToken? mDot, XsGreenToken? id)
         {
             var ctx = Enter<XP.VaridentifierContext>(parent);
+            int mAt = _pos;
             MatchOpt(ctx, mKeyword);
             MatchOpt(ctx, mDot);
-            Origin(ctx, id!, _pos);
+            Origin(ctx, id!, _pos).XsNode!.StartsAt(mAt);
             ctx.Id = Identifier(ctx, id);
             return Exit(ctx);
         }
@@ -142,9 +143,10 @@ namespace XSharp.Syntax.Bridge
         private XP.VaridentifierNameContext VaridentifierName(ParserRuleContext parent, XsGreenToken? mKeyword, XsGreenToken? mDot, XsGreenToken? id)
         {
             var ctx = Enter<XP.VaridentifierNameContext>(parent);
+            int mAt = _pos;
             MatchOpt(ctx, mKeyword);
             MatchOpt(ctx, mDot);
-            Origin(ctx, id!, _pos);
+            Origin(ctx, id!, _pos).XsNode!.StartsAt(mAt);
             ctx.Id = IdentifierName(ctx, id);
             return Exit(ctx);
         }

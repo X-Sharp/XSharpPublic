@@ -18,7 +18,7 @@ namespace XSharp.Syntax.Bridge
     /// from one node (keyed like <see cref="XsLowerTable"/>: node, stream ordinal and role). It is to take the context's place
     /// as the source of the C# nodes the tree transformation generates; for now every answer comes from <see cref="Context"/>.
     /// </summary>
-    internal sealed class XsNode : IXNodeFacts
+    internal sealed partial class XsNode : IXNodeFacts
     {
         internal XsNode(XsOrigin origin, XsRole role, XSharpParserRuleContext context)
         {
@@ -30,8 +30,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>The node and stream ordinal the context was built from.</summary>
         internal XsOrigin Origin { get; }
 
-        /// <summary>Which of the node's contexts this is; set when the bridge registers the context with another role.</summary>
-        internal XsRole Role { get; set; }
+        /// <summary>Which of the node's contexts this is; set when the bridge registers the context (<see cref="Register"/>).</summary>
+        internal XsRole Role { get; private set; }
 
         /// <summary>The context this side object belongs to.</summary>
         internal XSharpParserRuleContext Context { get; }
@@ -180,8 +180,8 @@ namespace XSharp.Syntax.Bridge
         string IXNodeFacts.SourceText => Tree(nameof(IXNodeFacts.SourceText), TreeSourceText(), out string tree) ? tree : Facts.SourceText;
         bool IXNodeFacts.IsScript => Tree(nameof(IXNodeFacts.IsScript), TreeIsScript(), out bool tree) ? tree : Facts.IsScript;
         bool IXNodeFacts.IsDefine => Tree(nameof(IXNodeFacts.IsDefine), TreeIsDefine(), out bool tree) ? tree : Facts.IsDefine;
-        SyntaxTriviaList IXNodeFacts.GetLeadingTrivia(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxNode parent, Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax cu) => Facts.GetLeadingTrivia(parent, cu);
-        SyntaxTriviaList IXNodeFacts.GetFunctionDoc(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxNode node, Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax cu) => Facts.GetFunctionDoc(node, cu);
+        SyntaxTriviaList IXNodeFacts.GetLeadingTrivia(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxNode parent, Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax cu) => XSharpParserRuleContext.LeadingTrivia(parent, cu);
+        SyntaxTriviaList IXNodeFacts.GetFunctionDoc(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxNode node, Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax cu) => XSharpParserRuleContext.FunctionDoc(node, cu);
         MemberData IXNodeFacts.EntityMemberData => Tree(nameof(IXNodeFacts.EntityMemberData), TreeEntityMemberData(), out MemberData tree) ? tree : Facts.EntityMemberData;
         MemberData IXNodeFacts.DeclaredMemberData => Tree(nameof(IXNodeFacts.DeclaredMemberData), TreeDeclaredMemberData(), out MemberData tree) ? tree : Facts.DeclaredMemberData;
         bool? IXNodeFacts.HasClipperCallingConvention => Tree(nameof(IXNodeFacts.HasClipperCallingConvention), TreeHasClipperCallingConvention(), out bool? tree) ? tree : Facts.HasClipperCallingConvention;
@@ -246,17 +246,6 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- the new tree's answers (Unanswered: not ported yet)
 
-private object TreePosition() => Unanswered;
-        private object TreeFullWidth() => Unanswered;
-        private object TreeSourceFileName() => Unanswered;
-        private object TreeLine() => Unanswered;
-        private object TreeColumn() => Unanswered;
-        private object TreeSourceSymbol() => Unanswered;
-        private object TreeFirstToken() => Unanswered;
-        private object TreeSequencePointNode() => Unanswered;
-        private object TreeSourceText() => Unanswered;
-        private object TreeIsScript() => Unanswered;
-        private object TreeIsDefine() => Unanswered;
         private object TreeEntityMemberData() => Unanswered;
         private object TreeDeclaredMemberData() => Unanswered;
         private object TreeHasClipperCallingConvention() => Unanswered;

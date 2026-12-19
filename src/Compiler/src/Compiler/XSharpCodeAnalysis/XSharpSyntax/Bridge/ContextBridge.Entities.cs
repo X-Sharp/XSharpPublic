@@ -156,6 +156,7 @@ namespace XSharp.Syntax.Bridge
                 default:
                     throw Gap(member, "entity");
             }
+            PlainWrapper(entity);
             return Exit(entity);
         }
 

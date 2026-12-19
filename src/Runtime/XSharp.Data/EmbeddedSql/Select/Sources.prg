@@ -662,10 +662,13 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _keyFilter AS RecordBitmap
     PRIVATE _skipState AS RecordBitmap.RecordMatchState
     PRIVATE _middle AS SqlSelectStreamingJoinRows
+    PRIVATE _probes AS LONG
+    PRIVATE _cacheHits AS INT64
+    PRIVATE _consecutiveMisses AS LONG
 
     INTERNAL PrepareRight AS Action<SqlSelectStreamingJoinRows, LOGIC>
     INTERNAL BuildHash AS Func<SqlJoinHashLookup>
-    INTERNAL RemainingProbes AS LONG
+    INTERNAL ProbeLimit AS LONG
     INTERNAL RemainingCandidates AS INT64
     INTERNAL IndexLookup AS SqlJoinIndexLookup
     INTERNAL HashLookup AS SqlJoinHashLookup
@@ -758,8 +761,24 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
         ENDIF
         VAR matches := SELF:IndexLookup:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
-        IF matches == NULL .AND. SELF:RemainingProbes-- == 0
+        IF matches != NULL
+            // Cached empty results also have a key. NULL and impossible keys cost no lookup.
+            IF normalizedKey != NULL
+                SELF:_cacheHits++
+                SELF:_consecutiveMisses := 0
+            ENDIF
+            RETURN matches
+        ENDIF
+
+        // After a full budget of lookups, two cache capacities of consecutive misses
+        // justify switching if at least half the probe budget has been spent.
+        IF SELF:_probes == SELF:ProbeLimit .OR. ;
+           (SELF:_consecutiveMisses >= 2 * SqlJoinIndexLookup.MaxCachedKeys .AND. ;
+            SELF:_probes + SELF:_cacheHits >= SELF:ProbeLimit .AND. (INT64)SELF:_probes * 2 >= SELF:ProbeLimit)
             matches := SELF:TryHashMatches()
+        ELSE
+            SELF:_probes++
+            SELF:_consecutiveMisses++
         ENDIF
         RETURN matches ?? SELF:IndexLookup:ReadMatches(outerKey, normalizedKey, key)
 

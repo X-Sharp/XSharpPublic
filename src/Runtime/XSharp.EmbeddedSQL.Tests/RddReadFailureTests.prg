@@ -1361,8 +1361,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD BufferedJoinCacheBudget(mixed AS LOGIC) AS VOID
+        PRIVATE STATIC METHOD VerifyBufferedJoinCache(keyAt AS Func<INT, INT>, seeks AS INT, cached AS INT, ;
+            switched AS LOGIC, expected := 1024 AS INT, firstKey := -1 AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 CREATE CURSOR prefix_rows (id I)
@@ -1371,13 +1371,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 FOR VAR n := 0 TO 1023
                     DbAppend()
                     FieldPut(1, 1)
-                    // Zero is a cacheable miss. The mixed stream uses NULL instead, then distinct keys 16..527.
-                    IF mixed .AND. n >= 512
-                        FieldPut(2, 16 + n - 512)
-                    ELSEIF mixed .AND. n % 16 == 0
+                    VAR key := keyAt(n)
+                    IF key < 0
                         FieldPut(2, NULL)
                     ELSE
-                        FieldPut(2, n % 16)
+                        FieldPut(2, key)
                     ENDIF
                 NEXT
                 VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
@@ -1386,25 +1384,57 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 driver:SeekKeys := List<INT>{}
                 SELECT COUNT(*) AS matches FROM prefix_rows p JOIN links b ON p.id = b.seed ;
                     JOIN faultrows f ON b.id = f.id WHERE f.qty <= 5120 INTO CURSOR joined
-                VerifyTable(1, "Only uncached lookups spend the 512 filtered probes", TRUE, {{IIF(mixed, 977, 960)}})
+                VerifyTable(1, "Preserve all matches across cached probes and hash transitions", TRUE, {{expected}})
                 VerifySqlOptimization("WherePrefilteredJoins", filtered)
                 // Exclude the Qty range boundary from the Id seeks.
                 driver:SeekKeys:RemoveAll({ key => key == 5120 })
-                Check.Equal(IIF(mixed, 512, 16), driver:SeekKeys:Count)
-                FOR VAR i := 0 TO driver:SeekKeys:Count - 1
-                    Check.Equal(IIF(mixed, i + 1, i), driver:SeekKeys[i])
-                NEXT
-                Check.Equal(IIF(mixed, 465, 1008), SqlOptimizationCount("IndexJoinCacheHits") - hits)
-                Check.Equal(IIF(mixed, 1, 0), SqlOptimizationCount("JoinHashSwitches") - switches)
+                Check.Equal(seeks, driver:SeekKeys:Count)
+                IF firstKey >= 0
+                    FOR VAR i := 0 TO seeks - 1
+                        Check.Equal(firstKey + i, driver:SeekKeys[i])
+                    NEXT
+                ENDIF
+                Check.Equal(cached, SqlOptimizationCount("IndexJoinCacheHits") - hits)
+                Check.Equal(IIF(switched, 1, 0), SqlOptimizationCount("JoinHashSwitches") - switches)
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("seek"), InlineData("id"), InlineData("key")];
-        PUBLIC METHOD BufferedJoinTailFailure(fault AS STRING) AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BufferedJoinCacheBudget(mixed AS LOGIC) AS VOID
+            // Zero is a cacheable miss. The mixed stream uses NULL instead, then distinct keys 16..527.
+            IF mixed
+                VerifyBufferedJoinCache({ n => IIF(n >= 512, 16 + n - 512, IIF(n % 16 == 0, -1, n % 16)) }, ;
+                    256, 465, TRUE, 977, 1)
+            ELSE
+                VerifyBufferedJoinCache({ n => n % 16 }, 16, 1008, FALSE, 960, 0)
+            ENDIF
+            RETURN
+
+        [Theory, InlineData(64), InlineData(65), InlineData(300)];
+        PUBLIC METHOD BufferedJoinCacheChurn(keys AS INT) AS VOID
+            // Start the capacity tests at key 1. The benchmark's 300-key cycle resumes at key 257.
+            VAR offset := IIF(keys == 300, 0, 256)
+            VerifyBufferedJoinCache({ n => IIF(n < 256, 1, 1 + (n - offset) % keys) }, ;
+                IIF(keys == 64, 64, 256), IIF(keys == 64, 960, 256), keys > 64)
+            RETURN
+
+        [Theory, InlineData(128), InlineData(129)];
+        PUBLIC METHOD BufferedJoinCacheBurst(burst AS INT) AS VOID
+            // Repeat key 128 through tuple 512. After 128 cold probes only a new key warrants switching.
+            VerifyBufferedJoinCache({ n => IIF(n < 512, Math.Min(n + 1, 128), 128 + Math.Min(n - 511, burst)) }, ;
+                256, IIF(burst == 128, 768, 384), burst > 128, 1024, 1)
+            RETURN
+
+        [Theory, InlineData("seek", FALSE), InlineData("id", FALSE), InlineData("key", FALSE)];
+        [InlineData("id", TRUE), InlineData("key", TRUE)];
+        PUBLIC METHOD BufferedJoinTailFailure(fault AS STRING, early AS LOGIC) AS VOID
             WithOptimization(FALSE, { =>
                 SET DELETED OFF
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
-                FOR VAR n := 4 TO 257
+                VAR rightRows := IIF(early, 512, 257)
+                VAR leftRows := IIF(early, 1024, 260)
+                VAR probes := IIF(early, 256, 257)
+                FOR VAR n := 4 TO rightRows
                     DbAppend()
                     FieldPut(1, n)
                 NEXT
@@ -1412,12 +1442,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 OrdSetFocus(0)
                 DbGoTo(3)
                 CREATE CURSOR links (id I)
-                FOR VAR i := 0 TO 259
+                FOR VAR i := 0 TO leftRows - 1
                     DbAppend()
-                    FieldPut(1, 1 + i % 257)
+                    FieldPut(1, IIF(early, IIF(i < 256, 1, 1 + i % 300), 1 + i % 257))
                 NEXT
                 CREATE CURSOR prefix_rows (id I)
-                INSERT INTO prefix_rows VALUES (258)
+                INSERT INTO prefix_rows VALUES (rightRows + 1)
                 LOCAL execute := { =>
                     SELECT COUNT(*) AS hits FROM prefix_rows p JOIN links b ON p.id <= b.id ;
                         JOIN faultrows f ON b.id = f.id INTO CURSOR joined
@@ -1437,13 +1467,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO prefix_rows VALUES (1)
                 DbGoTo(1)
                 driver:Fault := fault
-                // Fail on the second indexed lookup or reading the second key in the late hash build.
-                driver:FailWhen := { => driver:SeekKeys:Count == IIF(fault == "seek", 2, 257) }
+                // Fail on the second indexed lookup or reading the second key in the hash build.
+                driver:FailWhen := { => driver:SeekKeys:Count == IIF(fault == "seek", 2, probes) }
                 _TALLY := 77
                 IF fault == "key"
                     execute()
-                    VerifyTable(1, "An incomplete hash keeps the index for the remaining rows", TRUE, {{260}})
-                    Check.Equal(260, driver:SeekKeys:Count)
+                    VerifyTable(1, "An incomplete hash keeps the index for the remaining rows", TRUE, {{leftRows}})
+                    Check.Equal(IIF(early, 768, 260), driver:SeekKeys:Count)
                 ELSE
                     IF fault == "seek"
                         Check.ThrowsAny<RddError>(execute)
@@ -1464,9 +1494,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 driver:SeekKeys:Clear()
                 buffered := SqlOptimizationCount("BufferedJoinRows")
                 execute()
-                VerifyTable(1, "Retry switches once without losing or repeating a row", TRUE, {{260}})
+                VerifyTable(1, "Retry switches once without losing or repeating a row", TRUE, {{leftRows}})
                 Check.Equal(256, SqlOptimizationCount("BufferedJoinRows") - buffered)
-                Check.Equal(257, driver:SeekKeys:Count)
+                Check.Equal(probes, driver:SeekKeys:Count)
                 Check.Equal(switches + 1, SqlOptimizationCount("JoinHashSwitches"))
             })
             RETURN

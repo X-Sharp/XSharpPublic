@@ -212,7 +212,7 @@ END CLASS
 // record subset is supplied. The complete ON/WHERE predicate remains the
 // caller's responsibility.
 INTERNAL CLASS SqlJoinIndexLookup
-    PRIVATE CONST MaxCachedKeys := 64 AS INT
+    INTERNAL CONST MaxCachedKeys := 64 AS INT
     PRIVATE CONST MaxCachedRecords := 4096 AS INT
     PRIVATE STATIC EmptyMatches AS List<LONG>
     INTERNAL OuterKeyPlan AS SqlExpressionPlan

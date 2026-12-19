@@ -1219,6 +1219,22 @@ FUNCTION LaterJoinPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure(fanout + "b.rid = c.id" + subset, 1024)
     // Each cached hot key returns all 512 candidates. Each right row matches exactly one b.id.
     measure(fanout + "a.hot = c.hot AND b.id = c.rid" + subset, 512)
+    FOREACH VAR keyCount IN <INT>{64, 65, 128, 129}
+        VAR cycling := keyCount <= 65
+        Console.WriteLine(IIF(cycling, i"  One hot key followed by {keyCount} cycling keys", ;
+            i"  128 distinct keys, then a burst of {keyCount} new keys after row 512"))
+        DbSelectArea("later_b")
+        DbGoTop()
+        FOR VAR rowIndex := 1 TO 1024
+            IF cycling
+                FieldPut(3, IIF(rowIndex <= 256, 1, 1 + (rowIndex - 257) % keyCount))
+            ELSE
+                FieldPut(3, IIF(rowIndex <= 512, Math.Min(rowIndex, 128), 128 + Math.Min(rowIndex - 512, keyCount)))
+            ENDIF
+            DbSkip()
+        NEXT
+        measure(fanout + "b.rid = c.id" + subset, 1024)
+    NEXT
     RETURN
 
 FUNCTION AdjacentJoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID

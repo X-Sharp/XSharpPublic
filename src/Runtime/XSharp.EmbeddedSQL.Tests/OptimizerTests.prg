@@ -3175,6 +3175,14 @@ FUNCTION TestJoinHashSwitch() AS VOID
         // Key 2 has been evicted. Switch before seeking it, then return both duplicates in order.
         UPDATE js_feed SET Id = 2 WHERE Seq = 258
         VerifyJoinHashSwitch({{257,1}, {258,2}, {259,1}, {259,257}}, TRUE)
+        // After 128 hits and 129 probes, the last 128 probes were consecutive.
+        UPDATE js_feed SET Id = IIF(Seq <= 129, 1, -Seq) WHERE Seq <= 256
+        VerifyJoinHashSwitch({{257,1}, {258,2}, {259,1}, {259,257}}, TRUE, 128)
+        // A cached miss at the boundary breaks the run before the next physical seek.
+        UPDATE js_feed SET Id = -256 WHERE Seq = 258
+        UPDATE js_feed SET Id = 2 WHERE Seq = 259
+        VerifyJoinHashSwitch({{257,1}, {259,2}}, FALSE, 129)
+        UPDATE js_feed SET Id = Seq WHERE Seq <= 256
         // A cached empty result also avoids switching after the last paid lookup.
         UPDATE js_feed SET Id = 0 WHERE Seq >= 257
         VerifyJoinHashSwitch({}, FALSE, 2)

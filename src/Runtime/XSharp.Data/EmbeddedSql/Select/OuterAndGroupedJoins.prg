@@ -440,9 +440,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, query, TRUE)
             step:IndexLookup := indexLookup
-            // Reconsider once after one uncached lookup per right row or four composite candidate visits per row.
+            // Only a partial prefix can justify reconsidering the lookup during execution.
             IF prefix:HasContinuation .AND. estimate <= count .AND. !indexLookup:PreferHash
-                step:RemainingProbes := count
+                step:ProbeLimit := count
                 step:RemainingCandidates := (INT64)count * 4
                 step:BuildHash := { => TryCreateJoinHashLookup(onClause, query:WhereClause, TRUE, ;
                     query:TableAliases, leftTables, rightTable, getRecords(), NULL, state:DirectFieldScope) }

@@ -878,7 +878,14 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF !TryPositionRangeStart(oRdd, startValue, startOp, descending, OUT VAR skipDirection)
             RETURN FALSE
         ENDIF
+        RETURN CollectPositionedRange(oRdd, skipDirection, descending, maxTraversal, onMatch, OUT entriesScanned, ;
+            fieldPos, getCurrentKey, stopValue, stopOnGreater, stopInclusive, compareToBound)
 
+    INTERNAL STATIC METHOD CollectPositionedRange(oRdd AS IRdd, skipDirection AS LONG, descending AS LOGIC, ;
+        maxTraversal AS LONG, onMatch AS Action<LONG>, entriesScanned OUT LONG, fieldPos := 0 AS INT, ;
+        getCurrentKey := NULL AS Func<USUAL>, stopValue := NULL AS OBJECT, stopOnGreater := FALSE AS LOGIC, ;
+        stopInclusive := FALSE AS LOGIC, compareToBound := NULL AS Func<USUAL, OBJECT, INT>) AS LOGIC
+        entriesScanned := 0
         LOCAL movingTowardSmaller := (!descending .AND. skipDirection < 0) .OR. ;
                                      (descending .AND. skipDirection > 0) AS LOGIC
 

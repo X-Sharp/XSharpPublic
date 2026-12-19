@@ -270,7 +270,9 @@ FUNCTION TestIndexMinMax() AS VOID
         VerifyTable(1, "Filtered extrema", TRUE, {{5}})
         plans := SqlOptimizationCount("IndexMinMaxPlans")
         SELECT MIN(Id), MAX(Qty) FROM edge_src INTO CURSOR edge_res
+        VerifySqlOptimization("IndexMinMaxPlans", plans)
         VerifyTable(1, "Mixed keys", TRUE, {{-4, 7.50}})
+        plans := SqlOptimizationCount("IndexMinMaxPlans")
         SELECT MIN(Id + 1) FROM edge_src INTO CURSOR edge_res
         VerifyTable(1, "Computed minimum", TRUE, {{-3}})
         SELECT edge_src

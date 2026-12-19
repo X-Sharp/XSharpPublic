@@ -1,0 +1,181 @@
+﻿USING XSharp.TestSupport
+USING XSharp.VFP
+USING Xunit
+USING Check := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS DirectAggregateTests
+        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, countPlan := "" AS STRING, ;
+                extrema := FALSE AS LOGIC, saved := 0 AS INT) AS VOID
+            VAR records := SqlOptimizationCount("RecordCountPlans")
+            VAR bitmaps := SqlOptimizationCount("BitmapCountPlans")
+            VAR ranges := SqlOptimizationCount("RangeCountPlans")
+            VAR endpoints := SqlOptimizationCount("IndexMinMaxPlans")
+            VAR states := SqlOptimizationCount("SharedAggregateStates")
+            BroadRangeTests.VerifyRows(sql, expected)
+            VAR active := RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+            Check.True(SqlOptimizationCount("RecordCountPlans") - records == IIF(active .AND. countPlan == "RecordCountPlans", 1, 0), sql)
+            Check.True(SqlOptimizationCount("BitmapCountPlans") - bitmaps == IIF(active .AND. countPlan == "BitmapCountPlans", 1, 0), sql)
+            Check.True(SqlOptimizationCount("RangeCountPlans") - ranges == IIF(active .AND. countPlan == "RangeCountPlans", 1, 0), sql)
+            Check.True(SqlOptimizationCount("IndexMinMaxPlans") - endpoints == IIF(active .AND. extrema, 1, 0), sql)
+            Check.True(SqlOptimizationCount("SharedAggregateStates") - states == IIF(active, saved, 0), sql)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FieldCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                Verify("SELECT COUNT(Extra) FROM broad_rows", {{1024}}, "RecordCountPlans")
+                Verify("SELECT COUNT(*), CNT(*), COUNT(Id), CNT(b.Id), COUNT(b.Rev) FROM broad_rows b", ;
+                    {{1024, 1024, 1024, 1024, 1024}}, "RecordCountPlans", FALSE, 2)
+                Verify("SELECT CNT(Id), COUNT(*), COUNT(Qty) FROM broad_rows WHERE Twin = 2", ;
+                    {{2, 2, 2}}, "BitmapCountPlans")
+                Verify("SELECT COUNT(Extra), COUNT(Rev) FROM broad_rows WHERE Id IN (7, 7, 12, .NULL.)", ;
+                    {{2, 2}}, "BitmapCountPlans")
+                Verify("SELECT COUNT(Id), COUNT(*), CNT(DayKey) FROM broad_rows WHERE Rev > 65", ;
+                    {{959, 959, 959}}, "RangeCountPlans")
+                Verify("SELECT (SELECT COUNT(Id) FROM broad_rows WHERE Id > 65) AS Hits FROM broad_rows b WHERE b.Id = 7", ;
+                    {{959}}, "RangeCountPlans")
+                Verify("SELECT (SELECT COUNT(MaybeId) FROM broad_rows) AS Hits FROM broad_rows b WHERE b.Id = 7", {{1023}})
+                Verify("SELECT COUNT(MaybeId), COUNT(*), COUNT(Id) FROM broad_rows", {{1023, 1024, 1024}})
+                Verify("SELECT COUNT(*), COUNT(Id + 1) FROM broad_rows WHERE Id = 7", {{1, 1}})
+                Verify("SELECT COUNT(DISTINCT Twin), COUNT(Twin) FROM broad_rows", {{1022, 1024}})
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FieldCountTypes(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR savedOptimize := RuntimeState.Optimize
+                TRY
+                    SET OPTIMIZE ON
+                    SET DELETED OFF
+                    CREATE CURSOR broad_rows (Label C(10), Flag L, Amount Y, Stamp T, Note M)
+                    DbAppend()
+                    INSERT INTO broad_rows VALUES ("A", .T., 17.50, {^2024-01-02 12:00:00}, "text")
+                    Verify("SELECT COUNT(Label), CNT(Flag), COUNT(Amount), COUNT(Stamp) FROM broad_rows", ;
+                        {{2, 2, 2, 2}}, "RecordCountPlans")
+                    Verify("SELECT COUNT(Note), COUNT(*) FROM broad_rows", {{2, 2}})
+                    SELECT COUNT(*) AS Hits, CNT(*) AS RowsSeen, SUM(Amount) AS Total, SUM(Amount) AS Repeated, ;
+                        AVG(Amount) AS Mean FROM broad_rows INTO CURSOR broad_out
+                    VerifyFieldType("broad_out", "Total", "Y:0", "Currency after a repeated count")
+                    VerifyFieldType("broad_out", "Repeated", "Y:0", "Repeated currency projection")
+                    VerifyFieldType("broad_out", "Mean", "Y:0", "Currency after a repeated sum")
+                    VerifyTable(1, "Repeated aggregates retain output types and aliases", TRUE, {{2, 2, 17.50, 17.50, 8.75}})
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MixedEndpoints(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                OrdDescend("byrev",, TRUE)
+                OrdSetFocus(0)
+                DbGoTop()
+                DbSkip(-1)
+                Verify("SELECT MIN(DayKey), MAX(Rev), MIN(Rev), MAX(Qty) FROM broad_rows", ;
+                    {{{^2024-01-01}, 1024, 1, 1024}}, "", TRUE)
+                Verify("SELECT MAX(Id), COUNT(*), MIN(Rev), MIN(Id), MAX(b.Id), CNT(Extra) FROM broad_rows b", ;
+                    {{1024, 1024, 1, 1, 1024, 1024}}, "RecordCountPlans", TRUE, 1)
+                DbGoTo(0)
+                Verify("SELECT MAX(Id), CNT(Rev), MIN(Id), COUNT(*) FROM broad_rows WHERE Id BETWEEN 129 AND 896", ;
+                    {{896, 768, 129, 768}}, "RangeCountPlans", TRUE)
+                Verify("SELECT COUNT(*), MIN(Rev), MAX(Rev) FROM broad_rows WHERE Id > 65", ;
+                    {{959, 1, 959}}, "BitmapCountPlans", TRUE)
+                Verify("SELECT MIN(Id), COUNT(Qty), MAX(Rev) FROM broad_rows WHERE Id > 64 AND Rev > 64", ;
+                    {{65, 896, 960}}, "BitmapCountPlans", TRUE)
+                // A missing tag, a nullable count or a sparse bitmap requires a complete scan of the candidates.
+                Verify("SELECT COUNT(*), MIN(Id), MAX(Extra) FROM broad_rows", {{1024, 1, 1}})
+                Verify("SELECT MIN(Id), COUNT(MaybeId), MAX(Rev) FROM broad_rows", {{1, 1023, 1024}})
+                Verify("SELECT COUNT(*), MAX(Rev) FROM broad_rows WHERE Id > 990", {{34, 34}})
+                VAR exact := SqlOptimizationCount("ExactBitmapPlans")
+                Verify("SELECT COUNT(*), MIN(Id), MAX(Id) FROM broad_rows WHERE Id > 1023", {{1, 1024, 1024}})
+                Verify("SELECT COUNT(Id), MAX(Id) FROM broad_rows WHERE Id = 42", {{1, 42}})
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("ExactBitmapPlans") - exact)
+                // A zero boundary on the second tag requires a scan, even after the first tag succeeded.
+                DbGoTo(1)
+                FieldPut(5, 0)
+                DbGoTo(512)
+                Verify("SELECT MIN(Id), COUNT(*), MAX(Qty), MIN(Qty) FROM broad_rows", {{1, 1024, 1023, 0}})
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD EmptyAndNullInputs(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR sql := "SELECT COUNT(Id), MIN(MaybeId), MAX(DayVal), COUNT(*) FROM broad_rows"
+                Verify(sql, {{0, NULL, NULL, 0}}, "RecordCountPlans", TRUE)
+                INSERT INTO broad_rows (Id, MaybeId, DayVal) VALUES (7, .NULL., .NULL.)
+                Verify(sql, {{1, NULL, NULL, 1}}, "RecordCountPlans", TRUE)
+                Verify("SELECT COUNT(MaybeId), MAX(DayVal), COUNT(*) FROM broad_rows", {{0, NULL, 1}})
+                INSERT INTO broad_rows (Id, MaybeId, DayVal) VALUES (8, .NULL., {^2024-02-29})
+                Verify(sql, {{2, NULL, {^2024-02-29}, 2}}, "RecordCountPlans", TRUE)
+            }, 0)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD RepeatedAggregates(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                Verify("SELECT COUNT(DISTINCT b.Twin), COUNT(DISTINCT Twin), SUM(Twin), SUM(DISTINCT b.Twin), " + ;
+                    "SUM(DISTINCT Twin) FROM broad_rows b", {{1022, 1022, 524800, 523775, 523775}}, "", FALSE, 2)
+                Verify("SELECT Extra, SUM(b.Id), SUM(Id) FROM broad_rows b GROUP BY Extra " + ;
+                    "HAVING SUM(Id) > 0 ORDER BY SUM(b.Id) DESC", ;
+                    {{0, 262656, 262656}, {1, 262144, 262144}}, "", FALSE, 3)
+                Verify("SELECT SUM(Id + 1), SUM(Id + 1) FROM broad_rows WHERE Id <= 3", {{9, 9}})
+                SqlExpressionEvaluationCount := 0
+                Verify("SELECT SUM(CountSqlExpression(Id)), SUM(CountSqlExpression(Id)) FROM broad_rows WHERE Id <= 3", {{6, 6}})
+                Check.Equal(6, SqlExpressionEvaluationCount)
+                // Both Id fields have ordinal 1 but belong to different sources.
+                CREATE CURSOR agg_other (Id I)
+                INSERT INTO agg_other VALUES (10)
+                DbSelectArea("broad_rows")
+                Verify("SELECT SUM(b.Id), SUM(x.Id), SUM(b.Id), SUM(x.Id) FROM broad_rows b, agg_other x WHERE b.Id <= 2", ;
+                    {{3, 20, 3, 20}}, "", FALSE, 2)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD VisibilityGuards(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR sql := "SELECT COUNT(Id), MAX(Id) FROM broad_rows"
+                DbSetFilter("Id <= 3")
+                Verify(sql, {{3, 3}})
+                DbClearFilter()
+                OrdSetFocus("byid")
+                Verify(sql, {{1024, 1024}})
+                OrdSetFocus(0)
+                DbGoTo(1)
+                DbDelete()
+                DbGoTo(512)
+                SET DELETED ON
+                Verify(sql, {{1023, 1023}})
+                SET DELETED OFF
+                Verify(sql, {{1024, 1024}}, "RecordCountPlans", TRUE)
+                SET OPTIMIZE OFF
+                Verify(sql, {{1024, 1024}})
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SharedSource(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR savedOptimize := RuntimeState.Optimize
+                TRY
+                    SET OPTIMIZE ON
+                    CREATE TABLE broad_rows FREE (Id I)
+                    INSERT INTO broad_rows VALUES (7)
+                    VAR path := DBF()
+                    DbCloseArea()
+                    Check.True(DbUseArea(TRUE, "DBFVFP", path, "broad_rows", TRUE, FALSE))
+                    Verify("SELECT COUNT(Id), CNT(b.Id), SUM(Id), SUM(b.Id) FROM broad_rows b", {{1, 1, 7, 7}})
+                    Verify("SELECT COUNT(*), CNT(*) FROM broad_rows", {{1, 1}})
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                END TRY
+            }, disabled)
+            RETURN
+    END CLASS
+END NAMESPACE

@@ -678,13 +678,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         FOREACH VAR tableName IN tableNames
-            // The macro compiler interprets a physical M->field as a memory variable.
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableDbfSource(rdd, FALSE) .OR. String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
+            IF !IsStableDbfSource(rdd, FALSE) .OR. IsMemoryVariableAlias(rdd)
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
+
+    // The macro compiler interprets a physical M->field as a memory variable.
+    PRIVATE STATIC METHOD IsMemoryVariableAlias(rdd AS IRdd) AS LOGIC
+        RETURN String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
 
     PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
         RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
@@ -750,53 +753,89 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN -1
 
+    PRIVATE STATIC METHOD RunRangeProbe(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, ;
+        read AS Func<LOGIC,LOGIC>) AS LOGIC
+        RETURN RunIndexProbe(rdd, { =>
+            TRY
+                SqlWorkarea.SetOrderChecked(rdd, bounds:OrderNumber)
+                RETURN read((LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := bounds:OrderNumber}))
+            FINALLY
+                SqlWorkarea.SetOrderChecked(rdd, 0)
+            END TRY
+        }) .AND. rdd:RecCount == records
+
+    PRIVATE STATIC METHOD RangeSpan(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, descending AS LOGIC, ;
+        first OUT LONG, last OUT LONG) AS LONG
+        first := RangePosition(rdd, bounds, records, descending, TRUE)
+        last := IIF(first > 0, RangePosition(rdd, bounds, records, descending, FALSE), first)
+        IF last == 0
+            RETURN 0
+        ENDIF
+        RETURN IIF(first > 0 .AND. last >= first, last - first + 1, -1)
+
+    // Count sorted, disjoint intervals under one order. Never publish a partial count.
+    PRIVATE STATIC METHOD IndexedRangeCount(rdd AS IRdd, intervals AS List<SqlRangeBounds>, records AS LONG) AS LONG
+        VAR bounds := intervals[0]
+        VAR total := 0
+        IF !RunRangeProbe(rdd, bounds, records, { descending =>
+            VAR previous := 0
+            FOREACH VAR range IN intervals
+                range:Compare := bounds:Compare
+                VAR matches := RangeSpan(rdd, range, records, descending, OUT VAR first, OUT VAR last)
+                IF matches < 0 .OR. (matches > 0 .AND. first <= previous)
+                    RETURN FALSE
+                ENDIF
+                IF matches > 0
+                    total += matches
+                    previous := last
+                ENDIF
+            NEXT
+            RETURN TRUE
+        })
+            RETURN -1
+        ENDIF
+        RETURN total
+
     PRIVATE STATIC METHOD RangeBitmap(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, ;
         aggregation AS SqlSelectAggregationContext) AS RecordBitmap
         LOCAL bitmap := NULL AS RecordBitmap
         VAR matches := -1
-        IF !RunIndexProbe(rdd, { =>
-            TRY
-                SqlWorkarea.SetOrderChecked(rdd, bounds:OrderNumber)
-                VAR descending := (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := bounds:OrderNumber})
-                VAR first := RangePosition(rdd, bounds, records, descending, TRUE)
-                VAR last := IIF(first > 0, RangePosition(rdd, bounds, records, descending, FALSE), first)
-                IF last == 0
-                    matches := 0
-                ELSEIF first > 0 .AND. last >= first
-                    matches := last - first + 1
-                ENDIF
-                IF matches >= 0 .AND. aggregation != NULL .AND. aggregation:DirectCount
-                    RETURN TRUE
-                ENDIF
-                bitmap := RecordBitmap{}{Length := records}
-                IF matches == 0
-                    RETURN TRUE
-                ENDIF
-                VAR field := bounds:RangeField
-                IF matches <= (records >> 1)
-                    // This also handles drivers that could not supply a valid position.
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-                    RETURN QueryOptimizer.CollectRangeBitmap(bitmap, descending, bounds:LowerValue, bounds:LowerInclusive, ;
-                        bounds:UpperValue, bounds:UpperInclusive, field:FieldTypeStr, field:Ordinal, TRUE) != NULL
-                ENDIF
-                // The two excluded tails are disjoint. Invert only after both scans succeed.
-                IF (first > 1 .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, NULL, FALSE, ;
-                        bounds:LowerValue, !bounds:LowerInclusive, field:FieldTypeStr, field:Ordinal, TRUE) == NULL) .OR. ;
-                   (last < records .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, ;
-                        bounds:UpperValue, !bounds:UpperInclusive, NULL, FALSE, field:FieldTypeStr, field:Ordinal, TRUE) == NULL)
-                    RETURN FALSE
-                ENDIF
-                bitmap:Not()
+        IF !RunRangeProbe(rdd, bounds, records, { descending =>
+            matches := RangeSpan(rdd, bounds, records, descending, OUT VAR first, OUT VAR last)
+            IF matches >= 0 .AND. aggregation != NULL .AND. aggregation:HasCount .AND. ;
+               (aggregation:CountOnly .OR. aggregation:MinMaxField?:Ordinal == bounds:RangeField:Ordinal)
                 RETURN TRUE
-            FINALLY
-                SqlWorkarea.SetOrderChecked(rdd, 0)
-            END TRY
-        }) .OR. rdd:RecCount != records
+            ENDIF
+            bitmap := RecordBitmap{}{Length := records}
+            IF matches == 0
+                RETURN TRUE
+            ENDIF
+            VAR field := bounds:RangeField
+            IF matches <= (records >> 1)
+                // Only a validated upper-only range is still at its first key. Lower probes can look ahead.
+                VAR upperPosition := IIF(!bounds:HasLower .AND. matches > 0, last, 0)
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+                RETURN QueryOptimizer.CollectRangeBitmap(bitmap, descending, bounds:LowerValue, bounds:LowerInclusive, ;
+                    bounds:UpperValue, bounds:UpperInclusive, field:FieldTypeStr, field:Ordinal, TRUE, NULL, upperPosition) != NULL
+            ENDIF
+            // The two excluded tails are disjoint. Invert only after both scans succeed.
+            IF (first > 1 .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, NULL, FALSE, ;
+                    bounds:LowerValue, !bounds:LowerInclusive, field:FieldTypeStr, field:Ordinal, TRUE) == NULL) .OR. ;
+               (last < records .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, ;
+                    bounds:UpperValue, !bounds:UpperInclusive, NULL, FALSE, field:FieldTypeStr, field:Ordinal, TRUE) == NULL)
+                RETURN FALSE
+            ENDIF
+            bitmap:Not()
+            RETURN TRUE
+        })
             RETURN NULL
         ENDIF
         IF bitmap == NULL
             aggregation:RangeCount := matches
             aggregation:RangeRecords := records
+            IF !aggregation:CountOnly
+                aggregation:IndexRange := bounds
+            ENDIF
         ELSEIF matches > (records >> 1)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BroadRangePlans)
         ENDIF
@@ -812,16 +851,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN rec == 0
 
-    PRIVATE STATIC METHOD TermRangeBitmap(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
-        aggregation AS SqlSelectAggregationContext) AS RecordBitmap
+    PRIVATE STATIC METHOD TermRangeBitmap(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG) AS RecordBitmap
+        VAR bitmap := RangeBitmap(rdd, term:Bounds, records, NULL)
         VAR ranges := term:Intervals
-        IF ranges == NULL
-            RETURN RangeBitmap(rdd, term:Bounds, records, NULL)
-        ENDIF
-        // All arms use the same tag. Only a single interval covering the entire WHERE can supply COUNT.
-        VAR bitmap := RangeBitmap(rdd, term:Bounds, records, IIF(ranges:Count == 1, aggregation, NULL))
-        IF bitmap == NULL .AND. (aggregation == NULL .OR. aggregation:RangeCount < 0)
-            RETURN NULL
+        IF ranges == NULL .OR. bitmap == NULL
+            RETURN bitmap
         ENDIF
         FOR VAR i := 1 TO ranges:Count - 1
             VAR bounds := ranges[i]
@@ -837,14 +871,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN bitmap
 
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, aliases AS IDictionary<STRING,STRING>, ;
-        terms AS List<SqlSelectIndexTerm>, aggregation AS SqlSelectAggregationContext, ;
-        complete OUT LOGIC, coverage OUT SqlTermCoverage[]) AS RecordBitmap
+        terms AS List<SqlSelectIndexTerm>, complete OUT LOGIC, coverage OUT SqlTermCoverage[]) AS RecordBitmap
         complete := TRUE
         coverage := NULL
         LOCAL result := NULL AS RecordBitmap
+        VAR checkSize := FALSE
         // Try point lookups before bounded and then open-ended ranges.
         FOR VAR priority := 0 TO 2
-            VAR checkSize := result != NULL
             FOREACH VAR term IN terms
                 IF term:Covered .OR. term:Priority != priority
                     LOOP
@@ -858,13 +891,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                 ELSE
                     IF checkSize .AND. SmallCandidateSet(result)
+                        complete := FALSE
                         EXIT
                     ENDIF
                     checkSize := FALSE
                     IF !QueryOptimizer.BindSelectRange(term:Bounds)
                         LOOP
                     ENDIF
-                    bitmap := TermRangeBitmap(rdd, term, records, IIF(terms:Count == 1, aggregation, NULL))
+                    bitmap := TermRangeBitmap(rdd, term, records)
                     IF bitmap == NULL
                         RETURN NULL
                     ENDIF
@@ -878,7 +912,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF result:NextMatch(1) == 0
                     RETURN IIF(rdd:RecCount == records, result, NULL)
                 ENDIF
+                checkSize := TRUE
             NEXT
+            IF !complete
+                EXIT
+            ENDIF
         NEXT
         IF result == NULL .OR. rdd:RecCount != records
             RETURN NULL
@@ -910,11 +948,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR bounds := probeRange ?? QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _)
             IF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
                 bitmap := RangeBitmap(rdd, bounds, records, aggregation)
+            ELSEIF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
+                VAR intervals := QueryOptimizer.SelectIntervals(query:WhereClause, predicate, aliases, rdd, OUT VAR merged)
+                IF intervals != NULL .AND. QueryOptimizer.BindSelectRange(intervals[0])
+                    VAR count := IndexedRangeCount(rdd, intervals, records)
+                    IF count >= 0
+                        aggregation:RangeCount := count
+                        aggregation:RangeRecords := records
+                        IF merged
+                            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MergedRangePlans)
+                        ENDIF
+                    ENDIF
+                ENDIF
             ELSEIF (predicate:Kind == SqlExpressionPlanKind.AndOp .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
                    SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
                 VAR probes := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd)
                 IF probes != NULL
-                    bitmap := CompoundBitmap(rdd, records, aliases, probes, aggregation, OUT complete, OUT terms)
+                    bitmap := CompoundBitmap(rdd, records, aliases, probes, OUT complete, OUT terms)
                 ENDIF
             ENDIF
             IF aggregation != NULL .AND. aggregation:RangeCount >= 0

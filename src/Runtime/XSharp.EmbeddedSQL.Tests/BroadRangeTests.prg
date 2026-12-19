@@ -105,6 +105,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyCount("Id BETWEEN 33 AND 992", 960)
                     VerifyCount("Id > 63", 962)
                     VerifyCount("Id > 65", 960)
+                    VerifyCount("Id > 50 OR Id < 2", 976)
                     VerifyCount("Id < 1", 0)
                     VerifyCount("Id > 1025", 0)
                     // A single match at the far end is cheaper to read than to rank.
@@ -234,7 +235,6 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyCount("Id BETWEEN 42 AND 42", 1, FALSE)
                 VerifyCount("Id > 42 AND Id <= 42", 0, FALSE)
                 VerifyCount("MaybeId > 0", 1024, FALSE)
-                VerifyCount("Id > 50 OR Id < 2", 976, FALSE)
                 VerifyCount("Id > 0 AND SqlVolatileProbe(Id) > 2", 1023, FALSE)
                 DbSetFilter("Id <= 5")
                 VerifyCount("Id > 0", 5, FALSE)

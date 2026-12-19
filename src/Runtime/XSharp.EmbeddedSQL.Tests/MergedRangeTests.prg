@@ -50,6 +50,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DisjointCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    FOREACH VAR tag IN <STRING>{"byid", "bytwin", "byqty", "bydate"}
+                        OrdDescend(tag,, descending)
+                    NEXT
+                    OrdSetFocus(0)
+                    DbGoTo(0)
+                    VAR counts := SqlOptimizationCount("RangeCountPlans")
+                    VAR bitmaps := SqlOptimizationCount("BitmapCountPlans")
+                    VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+                    VerifyCount("Id >= 997 OR Id < 17", 45, 0)
+                    VerifyCount("Id BETWEEN 700 AND 753 OR Id BETWEEN 3 AND 34 OR Id BETWEEN 850 AND 880", 117, 0)
+                    VerifyCount("Id <= 12 OR Id >= 1015 OR Id BETWEEN 9 AND 20", 31)
+                    VerifyCount("Id < 1 OR Id > 1025", 0, 0)
+                    VerifyCount("Twin <= 2 OR Twin >= 1024", 4, 0)
+                    VerifyCount("Twin < 1024 OR Twin > 1024", 1023, 0)
+                    VerifyCount("Qty BETWEEN 3.005 AND 6.01 OR Qty BETWEEN 11.99 AND 15.001", 7, 0)
+                    VerifyCount("DayKey < {^2024-02-29} OR DayKey > {^2024-03-01}", 1023, 0)
+                    Verify("Id < 100 OR Id > 100", {{1024}}, 0, "CNT(*)")
+                    BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(*) FROM broad_rows WHERE Id < 10 OR Id > 1000) AS Hits " + ;
+                        "FROM broad_rows b WHERE b.Id = 7", {{34}})
+                    Check.Equal(IIF(disabled, 0, 10), SqlOptimizationCount("RangeCountPlans") - counts)
+                    Check.Equal(bitmaps, SqlOptimizationCount("BitmapCountPlans"))
+                    Check.Equal(scanned, QueryOptimizerDiagnostic("IndexRangeEntriesScanned"))
+
+                    // A tiny last interval must discard the first interval's provisional count.
+                    VerifyCount("Id <= 5 OR Id > 1024", 6, 0)
+                    VerifyCount("(Id <= 5 OR Id > 1000) AND Rev > 10", 20, 0)
+                    VerifyCount("MaybeId < 7 OR MaybeId > 7", 1024, 0)
+                    VerifyCount("Id <= 4 OR Rev <= 4", 8, 0)
+                    Check.Equal(IIF(disabled, 0, 10), SqlOptimizationCount("RangeCountPlans") - counts)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TypedUnions(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 DbGoTo(1025)

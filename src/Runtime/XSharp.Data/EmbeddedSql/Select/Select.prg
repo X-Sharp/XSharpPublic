@@ -278,6 +278,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC NegatedBitmapPlans AS INT
     INTERNAL STATIC RecordCountPlans AS INT
     INTERNAL STATIC RangeCountPlans AS INT
+    INTERNAL STATIC SharedAggregateStates AS INT
     INTERNAL STATIC BitmapCountPlans AS INT
     INTERNAL STATIC IndexMinMaxPlans AS INT
     INTERNAL STATIC IndexRangeOrderPlans AS INT
@@ -619,7 +620,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF wherePlan:HasWhereClause
                 VAR allowProbe := originalTarget == NULL .AND. subquery == NULL
                 IF aggregateMode
-                    IF aggregationContext:MinMaxField != NULL
+                    IF !aggregationContext:HasCount .AND. aggregationContext:MinMaxField != NULL
                         wherePlan:IndexRange := TrySelectRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
                             aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:ProbeRange)
                         aggregationContext:IndexRange := wherePlan:IndexRange
@@ -979,8 +980,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
-        IF continueProcessing .AND. aggregateMode .AND. (aggregationContext:DirectCount .OR. aggregationContext:MinMaxField != NULL)
-            IF aggregationContext:DirectCount .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
+        IF continueProcessing .AND. aggregateMode .AND. aggregationContext:CanReadDirect
+            IF aggregationContext:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
                 aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
             ENDIF
             continueProcessing := !TryReadDirectAggregate(selectCtx, aggregationContext, aggregationContext:Groups[0])

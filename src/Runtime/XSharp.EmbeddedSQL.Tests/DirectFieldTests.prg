@@ -88,6 +88,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 CREATE CURSOR m (Id I)
                 INSERT INTO m VALUES (42)
                 Verify("SELECT Id FROM m", {{77}}, 0)
+                MemVarPut("Id", .NULL.)
+                Verify("SELECT COUNT(Id), COUNT(*) FROM m", {{0,1}}, 0)
             })
             RETURN
 

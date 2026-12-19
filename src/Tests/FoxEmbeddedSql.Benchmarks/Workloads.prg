@@ -470,9 +470,14 @@ STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projecti
     VAR query := i"SELECT {projection} FROM exact_rows{whereClause} INTO CURSOR exact_out"
     ReportBenchmark(query, "exact_out", warmups, iterations, { =>
         VerifyResultCount(expected[1])
-        IF FCount() != expected:Length .OR. (expected:Length == 2 .AND. (INT)FieldGet(2) != expected[2])
+        IF FCount() != expected:Length
             THROW Exception{"Unexpected aggregate result for " + query}
         ENDIF
+        FOR VAR i := 2 TO expected:Length
+            IF (INT)FieldGet(i) != expected[i]
+                THROW Exception{"Unexpected aggregate value for " + query}
+            ENDIF
+        NEXT
     }, FALSE)
     RETURN
 
@@ -491,6 +496,32 @@ STATIC FUNCTION PrepareBitmapRows(rows AS INT) AS VOID
     INDEX ON rev TAG byrev
     INDEX ON grp TAG bygrp
     OrdSetFocus(0)
+    RETURN
+
+FUNCTION DirectAggregatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(10000)
+    ReportExactAggregate(warmups, iterations, "COUNT(bucket)", <INT>{10000})
+    ReportExactAggregate(warmups, iterations, "COUNT(*), COUNT(id), CNT(rev)", <INT>{10000, 10000, 10000})
+    ReportExactAggregate(warmups, iterations, "COUNT(id), MIN(id), MAX(id)", <INT>{10000, 1, 10000})
+    ReportExactAggregate(warmups, iterations, "MIN(id), COUNT(*), MAX(id)", <INT>{101, 9000, 9100}, " WHERE id BETWEEN 101 AND 9100")
+    ReportExactAggregate(warmups, iterations, "MIN(id), MAX(grp)", <INT>{1, 99})
+    ReportExactAggregate(warmups, iterations, "COUNT(*), MIN(rev), MAX(grp)", <INT>{10000, 1, 99})
+    ReportExactAggregate(warmups, iterations, "(SELECT COUNT(bucket) FROM exact_rows WHERE id > 1000) AS hits", ;
+        <INT>{9000}, " s WHERE s.id = 1")
+    ReportExactAggregate(warmups, iterations, "SUM(id), SUM(id), SUM(id)", <INT>{50005000, 50005000, 50005000})
+    VAR query := "SELECT grp, SUM(id) AS total, SUM(id) AS repeated FROM exact_rows " + ;
+        "GROUP BY grp HAVING SUM(id) > 500000 ORDER BY SUM(id) DESC"
+    Console.WriteLine("  " + query)
+    ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+        VerifyTopRows(50)
+        FOR VAR i := 1 TO 50
+            DbGoTo(i)
+            VAR total := (5051 - i) * 100
+            IF (INT)FieldGet(1) != 100 - i .OR. (INT)FieldGet(2) != total .OR. (INT)FieldGet(3) != total
+                THROW Exception{"Unexpected grouped aggregate values"}
+            ENDIF
+        NEXT
+    }, FALSE)
     RETURN
 
 FUNCTION RangeAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -527,6 +558,10 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{61}, " WHERE grp = 0 AND rev >= 401")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{60}, " WHERE rev >= 401 AND grp = 2")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE rev >= 401 AND id BETWEEN 101 AND 120")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE id <= 40 AND grp < 30")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp < 30 AND id <= 40")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE id BETWEEN 101 AND 140 AND grp BETWEEN 10 AND 39")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp BETWEEN 10 AND 39 AND id BETWEEN 101 AND 140")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{5600}, " WHERE id > 400 AND rev > 400")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{0}, " WHERE id <= 1600 AND rev <= 1600")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3000}, " WHERE id <= 6000 AND bucket = 1")

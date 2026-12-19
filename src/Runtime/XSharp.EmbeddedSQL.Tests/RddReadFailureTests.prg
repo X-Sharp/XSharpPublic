@@ -640,7 +640,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     ORDER BY SUM(qty) DESC INTO CURSOR totals
                 // Seven uses of qty per row, including HAVING and ORDER BY.
                 Check.Equal(IIF(disabled .OR. shared, 42, 6), driver:QtyReads)
-                VerifyTable(3, "Repeated inputs retain independent aggregate states", TRUE, ;
+                VerifyTable(3, "Repeated field values with different aggregates", TRUE, ;
                     {{1,32,3,1,10,2,22}, {2,20,1,2,20,1,20}, {3,NULL,1,3,NULL,0,NULL}})
             })
             RETURN
@@ -849,6 +849,78 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             SET OPTIMIZE ON
             SET DELETED OFF
             RETURN driver
+
+        [Fact];
+        PUBLIC METHOD DirectAggregateReads() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                driver:QtyReads := 0
+                driver:Fault := "id"
+                SELECT COUNT(id), MIN(id), MAX(id), MAX(qty) FROM faultrows INTO CURSOR hits
+                VerifyTable(1, "Counts and endpoints avoid interior records", TRUE, {{1024, 1, 1024, 10240}})
+                Check.Equal(0, driver:Hits)
+                Check.Equal(1, driver:QtyReads)
+
+                SELECT faultrows
+                VAR counts := SqlOptimizationCount("RecordCountPlans")
+                VAR extrema := SqlOptimizationCount("IndexMinMaxPlans")
+                driver:Fault := "bottom"
+                _TALLY := 77
+                Check.ThrowsAny<RddError>({ =>
+                    SELECT COUNT(*), MIN(id), MAX(qty) FROM faultrows INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(counts, SqlOptimizationCount("RecordCountPlans"))
+                Check.Equal(extrema, SqlOptimizationCount("IndexMinMaxPlans"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("invalid"), InlineData("missing")];
+        PUBLIC METHOD IncompleteRangeCounts(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                driver:Fault := fault
+                driver:FailWhen := { => driver:RecNo > 900 }
+                SELECT COUNT(id), COUNT(*) FROM faultrows WHERE id <= 100 OR id >= 901 INTO CURSOR hits
+                VerifyTable(1, "A failed second range discards the first count", TRUE, {{224, 224}})
+                Check.Equal(1, driver:Hits)
+                SELECT faultrows
+                driver:FailWhen := NULL
+                driver:Fault := fault
+                SELECT COUNT(id), MIN(id), MAX(id) FROM faultrows WHERE id BETWEEN 17 AND 900 INTO CURSOR hits
+                VerifyTable(1, "A mixed aggregate can retry the original WHERE", TRUE, {{884, 17, 900}})
+                Check.Equal(2, driver:Hits)
+                Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UpperRangeSeek(descending AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                OrdDescend("byid",, descending)
+                OrdSetFocus(0)
+                driver:SeekKeys := List<INT>{}
+                SELECT SUM(id) FROM faultrows WHERE id <= 32 INTO CURSOR hits
+                VerifyTable(1, "Resume at the validated upper endpoint", TRUE, {{528}})
+                Check.Equal(1, driver:SeekKeys:Count)
+                SELECT faultrows
+                driver:SeekKeys:Clear()
+                driver:Fault := "invalid"
+                SELECT SUM(id) FROM faultrows WHERE id <= 32 INTO CURSOR hits
+                VerifyTable(1, "Reposition after an invalid rank", TRUE, {{528}})
+                Check.Equal(2, driver:SeekKeys:Count)
+            }, FALSE)
+            RETURN
 
         [Fact];
         PUBLIC METHOD RangePositionFallback() AS VOID

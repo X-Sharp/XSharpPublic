@@ -56,6 +56,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SparseRangeIntersections(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byid",, descending)
+                    OrdSetFocus(0)
+                    DbGoTo(512)
+                    // Both ranges have the same priority. Only the first 64 candidates qualify for a residual scan.
+                    FOR VAR limit := 63 TO 65
+                        VAR broad := IIF(limit > 64, 1, 0)
+                        VAR plan := IIF(limit > 64, "BitmapCountPlans", "PartialBitmapPlans")
+                        VerifyCount(i"Id <= {limit} AND Rev <= 1000", limit - 24, broad, plan)
+                        VerifyCount(i"Id BETWEEN 1 AND {limit} AND Rev BETWEEN 11 AND 1000", limit - 24, broad, plan)
+                    NEXT
+                    VerifyCount("Rev <= 1000 AND Id <= 64", 40, 1, "ExactBitmapPlans")
+                    VerifyCount("Id <= 64 AND Extra > 0 AND Rev <= 1000", 20, 0, "PartialBitmapPlans")
+                    VerifyCount("Id <= 65 AND Rev <= 1000 AND Qty > 40", 25, 1, "PartialBitmapPlans")
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD IntersectRanges(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}

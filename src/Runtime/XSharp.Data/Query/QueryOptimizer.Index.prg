@@ -381,7 +381,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD CollectRangeBitmap(result AS RecordBitmap, descending AS LOGIC, ;
         lowerKey AS OBJECT, lowerInc AS LOGIC, upperKey AS OBJECT, upperInc AS LOGIC, ;
-        fieldType AS STRING, fieldPos AS INT, nonNullableKey AS LOGIC, keyReader := NULL AS Func<USUAL>) AS RecordBitmap
+        fieldType AS STRING, fieldPos AS INT, nonNullableKey AS LOGIC, keyReader := NULL AS Func<USUAL>, ;
+        upperPosition := 0 AS LONG) AS RecordBitmap
         LOCAL compare := NULL AS Func<USUAL, OBJECT, INT>
         IF lowerKey != NULL .AND. upperKey != NULL
             compare := BuildFieldToBoundComparer(fieldType)
@@ -390,10 +391,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             // A one-sided seek already establishes the boundary. No per-row NULL check remains.
             fieldPos := 0
         ENDIF
-        IF !SqlIndexHelper.TryCollectRangeRecNos( ;
-            lowerKey != NULL, lowerKey, lowerInc, upperKey != NULL, upperKey, upperInc, ;
-            descending, fieldPos, result:Length, compare, ;
-            { recNo => result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match) }, OUT VAR scanned, keyReader)
+        LOCAL onMatch := { recNo => result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match) } AS Action<LONG>
+        LOCAL scanned AS LONG
+        IF upperPosition > 0
+            IF !SqlIndexHelper.CollectPositionedRange(RuntimeState.DataSession:CurrentWorkarea, IIF(descending, 1, -1), ;
+                descending, result:Length, onMatch, OUT scanned) .OR. scanned != upperPosition
+                RETURN NULL
+            ENDIF
+        ELSEIF !SqlIndexHelper.TryCollectRangeRecNos(lowerKey != NULL, lowerKey, lowerInc, upperKey != NULL, upperKey, ;
+            upperInc, descending, fieldPos, result:Length, compare, onMatch, OUT scanned, keyReader)
             RETURN NULL
         ENDIF
         System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)

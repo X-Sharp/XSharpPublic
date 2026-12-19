@@ -47,8 +47,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges) .AND. ;
                     AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges)
             ENDIF
-            VAR intervals := SelectIntervals(expression, predicate, aliases, rdd)
-            IF intervals == NULL
+            VAR intervals := SelectIntervals(expression, predicate, aliases, rdd, OUT VAR merged)
+            IF !merged
                 RETURN FALSE
             ENDIF
             terms:Add(SqlSelectIndexTerm{}{Bounds := intervals[0], Intervals := intervals})
@@ -116,8 +116,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         // A closed interval can bridge two intervals open at the same endpoint.
         RETURN IIF(cmp == 0, right:LowerInclusive:CompareTo(left:LowerInclusive), cmp)
 
-    PRIVATE STATIC METHOD SelectIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd) AS List<SqlRangeBounds>
+    INTERNAL STATIC METHOD SelectIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, merged OUT LOGIC) AS List<SqlRangeBounds>
+        merged := FALSE
         VAR intervals := List<SqlRangeBounds>{}
         IF !AddIntervals(expression, predicate, aliases, rdd, intervals)
             RETURN NULL
@@ -141,10 +142,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 current:UpperInclusive := other:UpperInclusive
             ENDIF
         NEXT
-        IF last + 1 == intervals:Count
-            RETURN NULL
+        IF last + 1 < intervals:Count
+            merged := TRUE
+            intervals:RemoveRange(last + 1, intervals:Count - last - 1)
         ENDIF
-        intervals:RemoveRange(last + 1, intervals:Count - last - 1)
         RETURN intervals
 
 END CLASS

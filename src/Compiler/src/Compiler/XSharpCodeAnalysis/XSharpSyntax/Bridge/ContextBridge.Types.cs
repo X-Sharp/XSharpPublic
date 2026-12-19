@@ -59,7 +59,9 @@ namespace XSharp.Syntax.Bridge
         };
 
         /// <summary>XSharp.g4 AllowTypeAsNumber: Core, VO, Vulcan and XBaseNet do not take type keywords as identifiers.</summary>
-        private bool AllowTypeAsNumber => _options.Dialect switch
+        private bool AllowTypeAsNumber => TypeAsNumber(_options.Dialect);
+
+        private static bool TypeAsNumber(XSharpDialect dialect) => dialect switch
         {
             XSharpDialect.Core or XSharpDialect.VO or XSharpDialect.Vulcan or XSharpDialect.XBaseNet => true,
             _ => false,
@@ -68,8 +70,10 @@ namespace XSharp.Syntax.Bridge
         private static int TypeOf(XsGreenToken? t) => t?.RawKind ?? 0;
 
         /// <summary>The token may be an <c>identifier</c> (ID, keywordsoft, or a type keyword where the dialect allows it).</summary>
-        private bool IsIdentifierToken(int type)
-            => type == XSharpLexer.ID || s_keywordSoft.Contains(type) || (!AllowTypeAsNumber && (s_xbaseType.Contains(type) || s_nativeType.Contains(type)));
+        private bool IsIdentifierToken(int type) => IsIdentifierToken(type, _options.Dialect);
+
+        private static bool IsIdentifierToken(int type, XSharpDialect dialect)
+            => type == XSharpLexer.ID || s_keywordSoft.Contains(type) || (!TypeAsNumber(dialect) && (s_xbaseType.Contains(type) || s_nativeType.Contains(type)));
 
         // ---------------------------------------------------------------- identifiers
 
@@ -299,7 +303,7 @@ namespace XSharp.Syntax.Bridge
             {
                 case ArrayOfTypeSyntax a:
                     {
-                        var ctx = Origin(Enter<XP.ArrayOfTypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.ArrayOfTypeContext>(parent), type, at);
                         Match(ctx, a.ArrayKeyword);
                         Match(ctx, a.OfKeyword);
                         ctx.TypeName = TypeName(ctx, a.ElementType);
@@ -307,14 +311,14 @@ namespace XSharp.Syntax.Bridge
                     }
                 case PointerTypeSyntax p:
                     {
-                        var ctx = Origin(Enter<XP.PtrDatatypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.PtrDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, p.ElementType);
                         Match(ctx, p.PtrKeyword);
                         return Exit(ctx);
                     }
                 case ArrayTypeSyntax a:
                     {
-                        var ctx = Origin(Enter<XP.ArrayDatatypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.ArrayDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, a.ElementType);
                         foreach (var rank in a.RankSpecifiers)
                         {
@@ -349,7 +353,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case NullableTypeSyntax n:
                     {
-                        var ctx = Origin(Enter<XP.NullableDatatypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.NullableDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, n.ElementType);
                         Match(ctx, n.QuestionToken);
                         return Exit(ctx);
@@ -358,7 +362,7 @@ namespace XSharp.Syntax.Bridge
                     {
                         // #tupleDatatype; tupleType: T=TUPLE (LPAREN|LCURLY) Elements+=tupleTypeElement (COMMA ...)* (RPAREN|RCURLY)
                         //   | LPAREN Elements+=tupleTypeElement COMMA Elements+=tupleTypeElement (COMMA ...)* RPAREN; tupleTypeElement: (identifierName AS)? datatype
-                        var ctx = Origin(Enter<XP.TupleDatatypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.TupleDatatypeContext>(parent), type, at);
                         var tc = Child(Origin(Enter<XP.TupleTypeContext>(ctx), tt, at), tt, at, XsRole.Value);
                         tc.T = MatchOpt(tc, tt.TupleKeyword);
                         Match(tc, tt.OpenParenToken);
@@ -387,7 +391,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case PredefinedTypeSyntax or NameSyntax:
                     {
-                        var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), type, at);
+                        var ctx = DatatypeOrigin(Enter<XP.SimpleDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, type);
                         return Exit(ctx);
                     }

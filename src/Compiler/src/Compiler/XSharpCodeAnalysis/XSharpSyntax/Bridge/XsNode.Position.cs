@@ -11,6 +11,7 @@ using System.Text;
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Green = XSharp.Syntax.InternalSyntax;
 
 namespace XSharp.Syntax.Bridge
@@ -116,14 +117,22 @@ namespace XSharp.Syntax.Bridge
         internal bool SpanKnown => _spanKnown;
 
         /// <summary>
-        /// Computes the spans of the side objects of a bridged tree, while the bridge still runs on one thread: the span reads the
-        /// origins (<see cref="XsOrigin"/>), whose token counts are built on first use and shared by every node of the file.
+        /// Computes the spans and the parts (<see cref="ComputeParts"/>) of the side objects of a bridged tree, while the bridge still
+        /// runs on one thread: they read the origins (<see cref="XsOrigin"/>), whose token counts are built on first use and shared by
+        /// every node of the file. The parts read the rules of the enclosing side objects, classified first.
         /// </summary>
-        internal static void ComputeSpans(IEnumerable<XsNode> xsnodes)
+        internal static void ComputeSpans(IEnumerable<XsNode> xsnodes, CSharpParseOptions options, IList<PragmaOption> pragmaOptions)
         {
-            foreach (var xsnode in xsnodes)
+            var all = new List<XsNode>(xsnodes);
+            foreach (var xsnode in all)
             {
                 xsnode.Span();
+                xsnode._shape = xsnode.Classify();
+            }
+            foreach (var xsnode in all)
+            {
+                xsnode.ComputeParts(options, pragmaOptions);
+                xsnode._shapeKnown = true;
             }
         }
 

@@ -113,6 +113,23 @@ namespace XSharp.Syntax.Bridge
             return ctx;
         }
 
+        /// <summary>
+        /// Marks the side objects of the contexts directly in <paramref name="bare"/>, a rule the bridge builds without an origin (it
+        /// has no node of its own in the new tree): which rule it is, for the facts that read the enclosing rule
+        /// (<see cref="XsNode.UnderBareParent"/>).
+        /// </summary>
+        private static void BareParent(XSharpParserRuleContext bare, XsBareParent kind)
+        {
+            for (int i = 0; i < bare.ChildCount; i++)
+            {
+                (bare.GetChild(i) as XSharpParserRuleContext)?.XsNode?.UnderBareParent(kind);
+            }
+        }
+
+        /// <summary>Links a <c>datatype</c> context to its node (<see cref="XsRole.Datatype"/>).</summary>
+        private T DatatypeOrigin<T>(T ctx, GreenNode node, int at) where T : XSharpParserRuleContext
+            => SideRole(Origin(ctx, node, at), XsRole.Datatype);
+
         /// <summary>Registers a child context of a lowered family, built from <paramref name="node"/> at stream ordinal <paramref name="at"/>.</summary>
         private T Child<T>(T ctx, GreenNode node, int at, XsRole role = XsRole.Node) where T : XSharpParserRuleContext
         {

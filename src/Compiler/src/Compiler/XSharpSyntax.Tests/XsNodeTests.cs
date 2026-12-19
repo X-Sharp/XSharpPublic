@@ -437,7 +437,8 @@ namespace XSharp.Syntax.Tests
                         Assert.True(mayStayWithContext != xsnode.TryTreeAnswer(fact, tree, out _), fact + (mayStayWithContext ? " answered" : " not answered") + " from the tree: " + what);
                     }
                     Assert.True(mayStayWithContext || xsnode.TryTreeAnswer(fact, tree, out _), fact + " not answered from the tree: " + what);
-                    Assert.Null(XsFactsCheck.Compare(xsnode));
+                    var difference = XsFactsCheck.Compare(xsnode);
+                    Assert.True(difference == null, difference + " (" + what + ", '" + xsnode.Context.GetText() + "', " + dialect + ")");
                 }
             }
         }
@@ -639,6 +640,224 @@ namespace XSharp.Syntax.Tests
                 }
             }
             Assert.True(marked > 100, "marked: " + marked);
+        }
+
+        // ---------------------------------------------------------------- the facts from the new tree: member access, calls, arguments
+
+        /// <summary>
+        /// Sources for the member access, call and argument facts: member access with every operator (also implicit, in a WITH block,
+        /// as a callee, as an array element, as a type, as a qualified generic name, late bound), calls of every kind with and without
+        /// REF, OUT and @ arguments, omitted arguments, element access, constructor calls and chains, DO WITH, ? and ??, assignments
+        /// (also of a plain FOR), codeblocks, lambdas and anonymous methods (also as array elements), FoxPro M., THIS. and alias.field
+        /// with and without the fox3 pragma, XBase++ ::; with the member sources.
+        /// </summary>
+        private static readonly (XSharpDialect Dialect, string Source)[] CallSources = MemberSources.Concat(new[]
+        {
+            (XSharpDialect.VO, "FUNCTION Calls(a REF INT, o AS OBJECT) AS VOID\r\n    LOCAL s := System.String.Empty AS STRING\r\n" +
+                "    LOCAL arr := {1, {|x| x + 1}, {|y AS INT| y}, {x => x}, {|| 2}, s:Length, o:ToString(), System.Text.Encoding.UTF8, DELEGATE() { 1 }} AS ARRAY\r\n" +
+                "    LOCAL n := 0 AS INT\r\n    Calls(REF n, o)\r\n    Calls(@n, o)\r\n    QOut(1, , 3)\r\n    QOut(, )\r\n    s := o:ToString():Trim()\r\n" +
+                "    n := s?:Length\r\n    s := o?:ToString()\r\n    o := System.Text.StringBuilder{}\r\n    o := System.Text.StringBuilder{s}\r\n" +
+                "    o := System.Text.StringBuilder{REF s}\r\n    ? s + \"x\", n * 2\r\n    ?? s:Length\r\n    ?\r\n    FOR n := 1 TO 3\r\n        arr[n] := n\r\n    NEXT\r\n" +
+                "    FOR n := n + 1 TO 3\r\n        arr[n, 1] := n\r\n    NEXT\r\n    FOR VAR i := 1 TO 3\r\n        n += i\r\n    NEXT\r\n" +
+                "    VAR t := TYPEOF(System.String)\r\n    VAR z := SIZEOF(INT)\r\n    VAR q := System.Collections.Generic.List<INT>.Equals(o, o)\r\n" +
+                "    LOCAL g := GLOBAL::System.String.Empty AS STRING\r\n    System.Int32.TryParse(\"1\", OUT VAR r)\r\n    System.Int32.TryParse(\"1\", OUT r2 AS INT)\r\n" +
+                "    System.Int32.TryParse(\"1\", OUT NULL)\r\n    n := o:&Name\r\n    n := (o:ToString()):Length\r\n    n := SELF:n + SUPER:n\r\n    RETURN\r\n" +
+                "CLASS CC INHERIT System.Object\r\n    PROTECT p AS INT\r\n    CONSTRUCTOR(a AS INT, b REF INT)\r\n        SUPER(a, REF b)\r\n        SELF:p := a\r\n" +
+                "        p := SELF:p + a\r\n        LOCAL h := System.EventHandler{SELF, @H()} AS System.EventHandler\r\n    RETURN\r\n" +
+                "    METHOD H(s AS OBJECT, e AS System.EventArgs) AS VOID\r\n        WITH s\r\n            :ToString()\r\n            .GetHashCode()\r\n        END WITH\r\n" +
+                "    RETURN\r\nEND CLASS\r\n"),
+            (XSharpDialect.FoxPro, "FUNCTION FoxAcc(o)\r\n    LOCAL lcVal\r\n    lcVal = M.lcVal\r\n    lcVal = m.lcVal + o.Name\r\n    lcVal = customer.name\r\n" +
+                "    o.Method()\r\n    o.Name.Trim()\r\n    DO FoxAcc WITH lcVal, 1\r\n    DO FoxAcc\r\n    FOR lcVal := 1 TO 3\r\n        ? lcVal\r\n    ENDFOR\r\n" +
+                "    RETURN lcVal\r\nENDFUNC\r\n" +
+                "#pragma options(\"fox3\", on)\r\nFUNCTION FoxCur(o)\r\n    RETURN o.Name + customer.name + M.o\r\nENDFUNC\r\n"),
+            (XSharpDialect.XPP, "CLASS XA\r\nEXPORTED:\r\n    VAR v\r\n    METHOD Get\r\nENDCLASS\r\nMETHOD XA:Get\r\n    ::v := ::v + self:v\r\n    ::Get()\r\nRETURN ::v\r\n"),
+        }).ToArray();
+
+        /// <summary>Is the context an access member (the context answer of the facts that read the parts of one throws for any other context)?</summary>
+        private static bool NotAnAccessMember(XsNode xsnode) => xsnode.Context is not XP.AccessMemberContext;
+
+        /// <summary>
+        /// Is the context a call written with a REF, OUT or @ argument, or a DO WITH with arguments? The transformation decides whether
+        /// it passes the arguments by reference (an intrinsic it generates otherwise, the /vo7 pragma for @, a DO WITH name): the fact
+        /// stays with the context.
+        /// </summary>
+        private static bool CallDecidedByTheTransformation(XsNode xsnode, bool methodCallOnly)
+        {
+            var context = xsnode.Context;
+            if (context is XP.DoStmtContext doStmt)
+            {
+                return !methodCallOnly && doStmt.ArgList != null && doStmt.ArgList._Args.Count > 0 && !doStmt.ArgList.IsMissing;
+            }
+            if (context is not XP.ICallContext call || (methodCallOnly && context is not XP.MethodCallContext) || call.Arguments == null)
+            {
+                return false;
+            }
+            return call.Arguments._Args.Any(a => a.RefOut != null || (a.Expr is XP.PrefixExpressionContext pe && pe.Op.Type == XSharpLexer.ADDROF));
+        }
+
+        /// <summary>Is the enclosing context an access member without a side object (a qualified generic name used as an expression)?</summary>
+        private static bool BelowAccessMemberWithoutSideObject(XsNode xsnode)
+            => xsnode.Context is not XP.AccessMemberContext && xsnode.Context.Parent is XP.AccessMemberContext { XsNode: null };
+
+        [Fact]
+        public void IsMemberAccess_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsMemberAccess), CallSources);
+
+        [Fact]
+        public void MemberAccessOperator_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.MemberAccessOperator), CallSources);
+
+        [Fact]
+        public void MemberAccessNameText_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.MemberAccessNameText), NotAnAccessMember, CallSources);
+
+        [Fact]
+        public void MemberAccessOperatorThroughArrayElement_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.MemberAccessOperatorThroughArrayElement), CallSources);
+
+        [Fact]
+        public void TypeOrNamespaceText_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.TypeOrNamespaceText), CallSources);
+
+        [Fact]
+        public void InvokedExpression_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.InvokedExpression), CallSources);
+
+        [Fact]
+        public void InvokedExpressionText_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.InvokedExpressionText), CallSources);
+
+        [Fact]
+        public void AssignmentLeft_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.AssignmentLeft), CallSources);
+
+        [Fact]
+        public void AssignmentRight_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.AssignmentRight), CallSources);
+
+        [Fact]
+        public void IsCall_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsCall), CallSources);
+
+        [Fact]
+        public void CallHasRefArguments_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.CallHasRefArguments), x => CallDecidedByTheTransformation(x, methodCallOnly: false), CallSources);
+
+        [Fact]
+        public void MethodCallHasRefArguments_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.MethodCallHasRefArguments), x => CallDecidedByTheTransformation(x, methodCallOnly: true), CallSources);
+
+        [Fact]
+        public void PrimaryCtorCallHasRefArguments_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.PrimaryCtorCallHasRefArguments), CallSources);
+
+        [Fact]
+        public void IsNamedArgument_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsNamedArgument), CallSources);
+
+        [Fact]
+        public void ArgumentRefOutToken_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.ArgumentRefOutToken), CallSources);
+
+        [Fact]
+        public void IsFoxMemberAccess_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsFoxMemberAccess), CallSources);
+
+        [Fact]
+        public void IsDotExpression_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDotExpression), CallSources);
+
+        [Fact]
+        public void HasMPrefix_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.HasMPrefix), CallSources);
+
+        [Fact]
+        public void FoxAreaName_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.FoxAreaName), NotAnAccessMember, CallSources);
+
+        [Fact]
+        public void FoxFieldName_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.FoxFieldName), NotAnAccessMember, CallSources);
+
+        [Fact]
+        public void HasThisReference_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.HasThisReference), NotAnAccessMember, CallSources);
+
+        [Fact]
+        public void FoxReceiverIsSimpleName_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.FoxReceiverIsSimpleName), NotAnAccessMember, CallSources);
+
+        [Fact]
+        public void SelfOrParentMemberAccess_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.SelfOrParentMemberAccess), BelowAccessMemberWithoutSideObject, CallSources);
+
+        [Fact]
+        public void IsDirectArgument_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDirectArgument), CallSources);
+
+        [Fact]
+        public void IsDirectArgumentOrAssignmentOperand_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsDirectArgumentOrAssignmentOperand), CallSources);
+
+        [Fact]
+        public void ParentIsQoutStatement_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.ParentIsQoutStatement), CallSources);
+
+        [Fact]
+        public void IsMissingArgument_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsMissingArgument), CallSources);
+
+        [Fact]
+        public void IsRealCodeBlock_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsRealCodeBlock), CallSources);
+
+        [Fact]
+        public void CodeBlockSource_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.CodeBlockSource), CallSources);
+
+        [Fact]
+        public void CallFacts_SourcesReachEveryAnswer()
+        {
+            // the sources give every fact of the group an answer other than false/null somewhere (the tests above compare them)
+            var seen = new HashSet<string>();
+            int unansweredCalls = 0, sideObjects = 0;
+            foreach (var (dialect, source) in CallSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    sideObjects++;
+                    foreach (var (name, context, tree) in XsNode.FactTable)
+                    {
+                        object? answer;
+                        try
+                        {
+                            answer = context(xsnode.Context);
+                        }
+                        catch (System.Exception)
+                        {
+                            continue;
+                        }
+                        if (answer != null && !(answer is bool b && !b) && !(answer is string s && s.Length == 0))
+                        {
+                            seen.Add(name);
+                        }
+                    }
+                    if (CallDecidedByTheTransformation(xsnode, methodCallOnly: false))
+                    {
+                        unansweredCalls++;
+                    }
+                }
+            }
+            var group = new[]
+            {
+                nameof(IXNodeFacts.IsMemberAccess), nameof(IXNodeFacts.MemberAccessOperator), nameof(IXNodeFacts.MemberAccessOperatorThroughArrayElement),
+                nameof(IXNodeFacts.TypeOrNamespaceText), nameof(IXNodeFacts.InvokedExpression), nameof(IXNodeFacts.InvokedExpressionText),
+                nameof(IXNodeFacts.AssignmentLeft), nameof(IXNodeFacts.AssignmentRight), nameof(IXNodeFacts.IsCall), nameof(IXNodeFacts.CallHasRefArguments),
+                nameof(IXNodeFacts.MethodCallHasRefArguments), nameof(IXNodeFacts.IsNamedArgument), nameof(IXNodeFacts.ArgumentRefOutToken),
+                nameof(IXNodeFacts.IsFoxMemberAccess), nameof(IXNodeFacts.IsDotExpression), nameof(IXNodeFacts.HasMPrefix), nameof(IXNodeFacts.FoxAreaName),
+                nameof(IXNodeFacts.FoxFieldName), nameof(IXNodeFacts.HasThisReference), nameof(IXNodeFacts.FoxReceiverIsSimpleName),
+                nameof(IXNodeFacts.SelfOrParentMemberAccess), nameof(IXNodeFacts.IsDirectArgument), nameof(IXNodeFacts.IsDirectArgumentOrAssignmentOperand),
+                nameof(IXNodeFacts.ParentIsQoutStatement), nameof(IXNodeFacts.IsMissingArgument), nameof(IXNodeFacts.IsRealCodeBlock),
+                nameof(IXNodeFacts.CodeBlockSource),
+            };
+            Assert.Empty(group.Except(seen));
+            Assert.True(unansweredCalls > 0 && unansweredCalls * 50 < sideObjects, "calls decided by the transformation: " + unansweredCalls + " of " + sideObjects);
+        }
+
+        [Fact]
+        public void CallFacts_ComputedWhenBridged()
+        {
+            // the facts are read while method bodies are bound and emitted in parallel: the parts they read are found at the parse
+            foreach (var (dialect, source) in CallSources)
+            {
+                var root = Compile(source, dialect, "xs").GetRoot();
+                var xnode = ((LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)root.Green).XNode;
+                foreach (var xsnode in XsFactsCheck.SideObjects((xnode as XsNode)?.Context ?? xnode as IParseTree))
+                {
+                    Assert.True(xsnode.ShapeKnown, "shape found after the parse: " + xsnode.Context.GetType().Name + "/" + xsnode.Role);
+                }
+            }
         }
 
         private const string DocSource = "/// <summary>The function.</summary>\r\nFUNCTION F(a AS INT) AS INT\r\n// a comment\r\nLOCAL x := a AS INT\r\nRETURN x\r\n" +

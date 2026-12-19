@@ -518,6 +518,7 @@ namespace XSharp.Syntax.Bridge
                 asg.Left = ChildExpr(asg, f.Variable);
                 asg.Op = Match(asg, f.AssignToken);
                 asg.Right = ChildExpr(asg, f.InitialValue);
+                BareParent(asg, XsBareParent.Assignment);
                 ctx.AssignExpr = Child(Exit(asg), f, at, XsRole.ForAssignment);
             }
             else

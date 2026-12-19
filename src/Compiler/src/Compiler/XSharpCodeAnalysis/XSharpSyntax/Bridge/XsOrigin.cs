@@ -282,6 +282,13 @@ namespace XSharp.Syntax.Bridge
         /// its own. Only the role of the side object; the context is not registered.
         /// </summary>
         Accessors,
+
+        /// <summary>
+        /// A <c>datatype</c> (a type, also one written as an expression: the type of a constructor call, a type argument of TYPEOF):
+        /// tells it apart from the expression contexts of the same node kinds (a name, a member access). Only the role of the side
+        /// object; the context is registered with <see cref="Node"/>.
+        /// </summary>
+        Datatype,
     }
 
     /// <summary>

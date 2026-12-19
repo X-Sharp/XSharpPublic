@@ -298,8 +298,8 @@ namespace XSharp.Syntax.Bridge
                     reason = "not bridged: " + bridge.NotBridged[0].Kind + " (" + bridge.NotBridged[0].Reason + ")";
                     return null;
                 }
-                // the position facts are read during binding and emit, in parallel: their spans are computed now, on this thread
-                XsNode.ComputeSpans(XsFactsCheck.SideObjects(result));
+                // the facts are read during binding and emit, in parallel: what they read is computed now, on this thread
+                XsNode.ComputeSpans(XsFactsCheck.SideObjects(result), options, pragmaOptions);
                 return result;
             }
             catch (NotBridgedException e)

@@ -260,29 +260,6 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- the new tree's answers (Unanswered: not ported yet)
 
-        private object TreeIsMemberAccess() => Unanswered;
-        private object TreeMemberAccessOperator() => Unanswered;
-        private object TreeMemberAccessNameText() => Unanswered;
-        private object TreeMemberAccessOperatorThroughArrayElement() => Unanswered;
-        private object TreeTypeOrNamespaceText() => Unanswered;
-        private object TreeInvokedExpression() => Unanswered;
-        private object TreeInvokedExpressionText() => Unanswered;
-        private object TreeAssignmentLeft() => Unanswered;
-        private object TreeAssignmentRight() => Unanswered;
-        private object TreeIsCall() => Unanswered;
-        private object TreeCallHasRefArguments() => Unanswered;
-        private object TreeMethodCallHasRefArguments() => Unanswered;
-        private object TreePrimaryCtorCallHasRefArguments() => Unanswered;
-        private object TreeIsNamedArgument() => Unanswered;
-        private object TreeArgumentRefOutToken() => Unanswered;
-        private object TreeIsFoxMemberAccess() => Unanswered;
-        private object TreeIsDotExpression() => Unanswered;
-        private object TreeHasMPrefix() => Unanswered;
-        private object TreeFoxAreaName() => Unanswered;
-        private object TreeFoxFieldName() => Unanswered;
-        private object TreeHasThisReference() => Unanswered;
-        private object TreeFoxReceiverIsSimpleName() => Unanswered;
-        private object TreeSelfOrParentMemberAccess() => Unanswered;
         private object TreeCastForm() => Unanswered;
         private object TreeIsCastClass() => Unanswered;
         private object TreeEnclosingCastForm() => Unanswered;
@@ -297,12 +274,6 @@ namespace XSharp.Syntax.Bridge
         private object TreeBinaryExpressionThroughWrappers() => Unanswered;
         private object TreeAssignmentOperator() => Unanswered;
         private object TreeIsDefineInitializer() => Unanswered;
-        private object TreeIsDirectArgument() => Unanswered;
-        private object TreeIsDirectArgumentOrAssignmentOperand() => Unanswered;
-        private object TreeParentIsQoutStatement() => Unanswered;
-        private object TreeIsMissingArgument() => Unanswered;
-        private object TreeIsRealCodeBlock() => Unanswered;
-        private object TreeCodeBlockSource() => Unanswered;
         private object TreeIsLocalVariableDeclaration() => Unanswered;
         private object TreeIsClassVarDeclaration() => Unanswered;
         private object TreeIsStructMemberDeclaration() => Unanswered;

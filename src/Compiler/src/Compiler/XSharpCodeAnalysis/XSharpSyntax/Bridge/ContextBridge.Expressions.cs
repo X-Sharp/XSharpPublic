@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using Antlr4.Runtime;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
@@ -309,6 +310,7 @@ namespace XSharp.Syntax.Bridge
                         ctx.Expr = Expr(ctx, q.Left);
                         ctx.Op = Match(ctx, q.DotToken);
                         ctx.Name = SimpleName(ctx, q.Right);
+                        BareParent(ctx, XsBareParent.AccessMember);
                         return Exit(ctx);
                     }
                 case IdentifierNameSyntax idn:
@@ -526,7 +528,7 @@ namespace XSharp.Syntax.Bridge
                         return Done(outer, inner);
                     }
             }
-            if (IsIdentifierToken(type))
+            if (IsNameToken(type, _options.Dialect))
             {
                 int at = _pos;
                 var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
@@ -556,6 +558,23 @@ namespace XSharp.Syntax.Bridge
             }
             throw Gap(node, "name token " + type + " '" + token?.Text + "'");
         }
+
+        /// <summary>Does <see cref="NamePrimary"/> build a <c>nameExpression</c> for a name token (not SELF, SUPER, ARGLIST or a type keyword)?</summary>
+        private static bool IsNameToken(int type, XSharpDialect dialect)
+            => type != XSharpLexer.SELF && type != XSharpLexer.SUPER && type != XSharpLexer.ARGLIST && IsIdentifierToken(type, dialect);
+
+        /// <summary>
+        /// Does <see cref="Expr"/> build a <c>nameExpression</c> for <paramref name="expr"/> (a name, a generic name)? The same decisions
+        /// as Expr and <see cref="NamePrimary"/>.
+        /// </summary>
+        internal static bool IsNameExpression(ExpressionSyntax expr, XSharpDialect dialect) => expr switch
+        {
+            NameExpressionSyntax n => IsNameToken(TypeOf(n.Identifier), dialect),
+            IdentifierNameSyntax idn => IsNameToken(TypeOf(idn.Identifier), dialect),
+            PredefinedTypeSyntax p => IsNameToken(TypeOf(p.Keyword), dialect),
+            GenericNameSyntax => true,
+            _ => false,
+        };
 
         // ---------------------------------------------------------------- calls
 
@@ -819,8 +838,11 @@ namespace XSharp.Syntax.Bridge
             return Exit(call);
         }
 
-        /// <summary><c>Type{obj, @func()}</c>: two plain arguments, the second the address of a parameterless call of a name.</summary>
-        private static bool IsDelegateCtor(ObjectCreationExpressionSyntax oc, out InvocationExpressionSyntax func)
+        /// <summary>
+        /// <c>Type{obj, @func()}</c>: two plain arguments, the second the address of a parameterless call of a name. Builds a
+        /// <c>delegateCtorCall</c>, else the node is a <c>ctorCall</c>.
+        /// </summary>
+        internal static bool IsDelegateCtor(ObjectCreationExpressionSyntax oc, out InvocationExpressionSyntax func)
         {
             func = null!;
             var args = oc.Arguments;
@@ -1525,7 +1547,7 @@ namespace XSharp.Syntax.Bridge
             int at = _pos;
             if (expr is NameExpressionSyntax n && (s_nativeType.Contains(TypeOf(n.Identifier)) || s_xbaseType.Contains(TypeOf(n.Identifier))))
             {
-                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
                 var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 if (s_nativeType.Contains(TypeOf(n.Identifier)))
                 {
@@ -1548,7 +1570,7 @@ namespace XSharp.Syntax.Bridge
                     ranks.Insert(0, r);
                     e = r.Expression;
                 }
-                var ctx = Origin(Enter<XP.ArrayDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.ArrayDatatypeContext>(parent), expr, at);
                 var inner = TypeFromExpr(ctx, e);
                 if (inner is not XP.SimpleDatatypeContext simple)
                 {
@@ -1580,7 +1602,7 @@ namespace XSharp.Syntax.Bridge
             }
             if (expr is NameExpressionSyntax or MemberAccessExpressionSyntax)
             {
-                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
                 var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 tn.Name = NameFromExpr(tn, expr);
                 ctx.TypeName = Exit(tn);

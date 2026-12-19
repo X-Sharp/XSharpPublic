@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -42,7 +43,7 @@ namespace XSharp.Syntax.Tests
                 var key = dialect + "\t" + string.Join("\t", values);
                 if (!options.TryGetValue(key, out var o))
                 {
-                    o = LexParity.OptionsFor(dialect, values.Concat(new[] { "parser:xs-facts", "lexer:native" }).ToList(), noStdDef: false);
+                    o = CompileOptions(dialect, values);
                     options.Add(key, o);
                 }
                 optionsOf[k] = o;
@@ -97,6 +98,13 @@ namespace XSharp.Syntax.Tests
             {
                 Interlocked.Increment(ref bridged);
             }
+            // the facts the transformation sets while it walks (the FoxPro member access flags) need a complete walk: an internal
+            // error stops it, and every context after that point would lack that state
+            var internalError = tree.GetDiagnostics().FirstOrDefault(d => d.Id == InternalErrorId);
+            if (internalError != null)
+            {
+                return new[] { "the transformation stopped: " + internalError.GetMessage().Split('\n')[0] };
+            }
             if (!output.ToString().Contains("fact differs"))
             {
                 return Array.Empty<string>();
@@ -113,6 +121,34 @@ namespace XSharp.Syntax.Tests
             // the output lines when the check after the parse finds nothing (state that changed after the parser's check)
             return detailed.Count > 0 ? detailed.ToArray()
                 : output.ToString().Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).Where(l => l.Contains("fact differs")).ToArray();
+        }
+
+        private const string InternalErrorId = "XS9999";
+
+        /// <summary>
+        /// The parse options of a compile of a corpus file: its dialect and project option values in xs-facts mode, with what the
+        /// transformation reads from the compilation: the X# runtime references of a non-Core dialect (XSharpRuntime: the CLIPPER
+        /// attribute, default parameters, ...) and the command line arguments (the output kind of the entry point check, the module
+        /// name and the source files of the global class name). Without them the transformation stops with an internal error on
+        /// files that need them, which <see cref="Check"/> reports as a difference. Not thread-safe: the
+        /// command line parser that maps the option values is shared.
+        /// </summary>
+        private static XSharpParseOptions CompileOptions(string dialect, IReadOnlyList<string> values)
+        {
+            var all = values.Concat(new[] { "parser:xs-facts", "lexer:native" });
+            if (!string.Equals(dialect, nameof(XSharpDialect.Core), StringComparison.OrdinalIgnoreCase))
+            {
+                all = all.Concat(new[] { "r:XSharp.Core.dll", "r:XSharp.RT.dll" });
+            }
+            var options = LexParity.OptionsFor(dialect, all.ToList(), noStdDef: false);
+            // the arguments of a console application, as a compile without /target has them (not from the command line parser: it is
+            // shared with the tests that run in parallel)
+            options.SetOptions(new XSharpCommandLineArguments
+            {
+                CompilationOptions = new XSharpCompilationOptions(LanguageService.CodeAnalysis.OutputKind.ConsoleApplication),
+                SourceFiles = ImmutableArray<LanguageService.CodeAnalysis.CommandLineSourceFile>.Empty,
+            });
+            return options;
         }
     }
 }

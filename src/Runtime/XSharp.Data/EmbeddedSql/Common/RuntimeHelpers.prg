@@ -823,13 +823,13 @@ INTERNAL CLASS SqlOuterJoinRuntimeState
         RETURN SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
                SELF:NullExtendedTables:TryGetValue(tableName, OUT VAR isNull) .AND. isNull
 
-    INTERNAL METHOD ResetNullState() AS VOID
+    INTERNAL METHOD ResetNullState(tables AS IList<STRING>) AS VOID
         IF SELF:NullExtendedTables == NULL .OR. SELF:NullExtendedTables:Count == 0
             RETURN
         ENDIF
-        VAR keys := List<STRING>{SELF:NullExtendedTables:Keys}
-        FOREACH VAR key IN keys
-            SELF:NullExtendedTables[key] := FALSE
+        // A correlated join must preserve NULLs inherited from its enclosing query.
+        FOREACH VAR tableName IN tables
+            SELF:SetNullExtended(tableName, FALSE)
         NEXT
         RETURN
 END CLASS

@@ -237,6 +237,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedExistsPlans AS INT
     INTERNAL STATIC CorrelatedScalarPlans AS INT
     INTERNAL STATIC HashJoins AS INT
+    INTERNAL STATIC JoinedDmlHashLookups AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
@@ -247,6 +248,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC IndexOrderedTopRows AS INT
     INTERNAL STATIC ExistsExecutions AS INT
     INTERNAL STATIC JoinedExistsExecutions AS INT
+    INTERNAL STATIC JoinedScalarExecutions AS INT
+    INTERNAL STATIC JoinedValueListExecutions AS INT
     INTERNAL STATIC ScalarExecutions AS INT
     INTERNAL STATIC InMemoryExistsExecutions AS INT
     INTERNAL STATIC InMemoryScalarExecutions AS INT
@@ -463,7 +466,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             selectCtx:OrderByClause:Count == 0
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState, existsResult := NULL AS SqlSubqueryResult, ;
+        outerJoinState AS SqlOuterJoinRuntimeState, subquery := NULL AS SqlSubqueryCursorExecution, ;
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
@@ -476,11 +479,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
+            IF subquery != NULL .AND. !CanUseSubqueryOutput(selectCtx, subquery:Kind)
+                subquery := NULL
+            ENDIF
             derivedScope:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(selectCtx, outerJoinState, existsResult, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
+            ExecuteSelectCore(selectCtx, outerJoinState, subquery, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
         CATCH failure AS Exception
             statementFailure := failure
             areaScope:Restore()
@@ -499,7 +505,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN FALSE
 
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState, existsResult AS SqlSubqueryResult, ;
+        outerJoinState AS SqlOuterJoinRuntimeState, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
@@ -519,7 +525,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
             ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, ;
-                outerScope, resolvedLongFieldNames, existsResult)
+                outerScope, resolvedLongFieldNames, subquery)
             RETURN
         ENDIF
 
@@ -540,16 +546,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         TRY
             VAR aliasScope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
-            IF existsResult != NULL
-                ValidateExistsProjection(selectCtx, aliasScope)
-                // A full scan may still be necessary, but its projection is never used.
-                IF !CanStopJoinedExists(selectCtx, aliasScope)
-                    existsResult := NULL
-                ENDIF
-                selectCtx := CopySelectBranch(selectCtx, selectCtx:TargetCursor)
-                selectCtx:SelectList := List<SqlExpressionContext>{}
-                selectCtx:SelectList:Add(SqlLiteralExpressionContext{} { Token := XSqlLexer{"1"}:NextToken() })
-                selectCtx:FieldSelectionList := NULL
+            IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
+                selectCtx := PrepareExistsSelect(selectCtx, aliasScope, REF subquery)
             ENDIF
             // Prepare uncorrelated projection subqueries once. Correlated values are
             // deferred until their current outer row or group is positioned.
@@ -600,7 +598,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 selfReplacing, fieldList, projections, ;
                 aggregateMode, expressionEvaluationContext, orderNeedsRefresh)
             outputPlan:OriginalTarget := originalTarget
-            IF existsResult == NULL .AND. !outputPlan:HasDynamicProjections
+            IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
+               !CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
+                subquery := NULL
+            ENDIF
+            IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
 
@@ -650,13 +652,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
             ENDIF
             TRY
-                MaterializeSelectRows(executionState, existsResult)
+                MaterializeSelectRows(executionState, subquery)
             FINALLY
                 indexedOrder?:Restore()
             END TRY
-            IF existsResult != NULL
-                existsResult:IsPrepared := TRUE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
+            IF subquery != NULL
+                subquery:Result:IsPrepared := TRUE
+                SWITCH subquery:Kind
+                CASE SqlInMemorySubqueryKind.Exists
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
+                CASE SqlInMemorySubqueryKind.Scalar
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedScalarExecutions)
+                CASE SqlInMemorySubqueryKind.ValueList
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedValueListExecutions)
+                END SWITCH
             ELSE
                 FinalizeSelectExecution(executionState)
             ENDIF
@@ -813,7 +822,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
         RETURN predicate:Evaluate() == SqlTriState.True
 
-    PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, existsResult AS SqlSubqueryResult) AS VOID
+    PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS IList<STRING>
@@ -853,6 +862,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL continueProcessing := TRUE AS LOGIC
         LOCAL streamingValues := NULL AS USUAL[]
         LOCAL spare := NULL AS SqlSelectResultRow
+        VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
+        LOCAL firstValue := NULL AS USUAL
+        LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
+            List<USUAL>{}, NULL) AS List<USUAL>
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
             SqlWorkarea.SelectAreaFast(primarySourceArea)
@@ -895,8 +908,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             IF !includeRecord
                 LOOP
-            ELSEIF existsResult != NULL
-                existsResult:HasRows := TRUE
+            ELSEIF existsOnly
+                subquery:Result:HasRows := TRUE
                 RETURN
             ENDIF
 
@@ -909,7 +922,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR tieRow := IIF(!bufferRows .AND. indexedOrder != NULL, indexedOrder:PrepareTieRow(), NULL)
             IF tieRow != NULL
                 sourceValues := tieRow:Values
-            ELSEIF !isDistinct .AND. !bufferRows .AND. writeRdd != NULL
+            ELSEIF !isDistinct .AND. !bufferRows .AND. (writeRdd != NULL .OR. subquery != NULL)
                 IF streamingValues == NULL
                     streamingValues := USUAL[]{projections:Count}
                 ENDIF
@@ -936,7 +949,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
 
-            IF bufferRows
+            IF subquery != NULL
+                IF values != NULL
+                    values:Add(NormalizeInMemorySubqueryValue(sourceValues[1]))
+                ELSEIF recordCount == 0
+                    firstValue := NormalizeInMemorySubqueryValue(sourceValues[1])
+                ENDIF
+            ELSEIF bufferRows
                 LOCAL sortValues := NULL AS USUAL[]
                 IF hasOrderBy
                     sortValues := spare?:SortValues ?? USUAL[]{orderCodeBlocks:Count}
@@ -973,8 +992,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF indexedOrder != NULL .AND. !bufferRows
             indexedOrder:FlushTies()
-        ELSEIF existsResult != NULL
-            existsResult:HasRows := FALSE
+        ELSEIF existsOnly
+            subquery:Result:HasRows := FALSE
+        ELSEIF values != NULL
+            subquery:Result:Values := values
+        ELSEIF subquery != NULL
+            // The cursor path finishes SELECT before checking scalar cardinality.
+            IF recordCount > 1
+                THROW Error{"Scalar subquery returned more than one record"}
+            ENDIF
+            subquery:Result:Value := firstValue
+            subquery:Result:ResultFieldDefinition := outputPlan:FieldList[1]
         ELSEIF aggregateMode
             VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope, outputPlan:TopRows)
             FOREACH VAR aggregateRow IN aggregateRows

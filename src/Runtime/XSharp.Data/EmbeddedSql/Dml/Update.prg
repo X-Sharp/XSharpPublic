@@ -48,18 +48,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL statementFailure := NULL AS Exception
         TRY
             VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
-            PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, ;
-                OUT VAR executionContext, OUT VAR outerRuntimeState, OUT VAR aliases, OUT VAR sourceRows)
+            VAR sources := PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
+                derivedScope, sourceWorkAreaScope, OUT VAR aliases)
 
-            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
+            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, sources?:OuterState?:NullExtendedTables)
             CheckWriteTarget(targetInfo:Target)
             LOCAL updatedCount AS LONG
-            IF executionContext == NULL
+            IF sources == NULL
                 updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
             ELSE
-                updatedCount := ApplyUpdateRows(updateContext, targetInfo, sourceRows, ;
-                    executionContext, outerRuntimeState, aliases, updatePlan)
+                updatedCount := ApplyUpdateRows(updateContext, targetInfo, sources, aliases, updatePlan)
             ENDIF
 
             SetSqlTally(updatedCount)
@@ -169,8 +167,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN updatedCount
 
     PRIVATE STATIC METHOD ApplyUpdateRows(updateContext AS FoxUpdateContext, ;
-        targetInfo AS SqlDmlTargetInfo, sourceRows AS List<LONG[]>, ;
-        executionContext AS FoxSelectContext, outerRuntimeState AS SqlOuterJoinRuntimeState, ;
+        targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
         VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "UPDATE target")
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
@@ -179,9 +176,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN 0
         ENDIF
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR sources := BuildDmlSources(executionContext, sourceRows, targetInfo, updateContext:WhereClause, ;
-            aliases, plan, outerRuntimeState)
         VAR candidates := DmlCandidates(targetRdd, updateContext:WhereClause, targetRowCount, aliases, plan, targetInfo)
+        sources:Lookup := TryCreateDmlSourceLookup(sources, targetInfo, updateContext:WhereClause, aliases, plan, candidates)
         LOCAL updatedCount := 0 AS LONG
         LOCAL targetRecord := 0 AS LONG
         TRY
@@ -193,7 +189,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDDO
         FINALLY
-            outerRuntimeState?:ResetNullState()
+            sources:OuterState?:ResetNullState(sources:Context:TableList)
         END TRY
         RETURN updatedCount
 

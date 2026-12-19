@@ -3110,6 +3110,8 @@ FUNCTION TestSubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VO
         VerifySqlOptimization("CorrelatedInPlans", inBefore)
         VerifyTable(2, "SELECT must compose Rushmore index bitmap with general correlated IN", TRUE, {{1}, {3}})
 
+        TestJoinedSubqueryValues(disableOptimizations)
+
         // UPDATE: Rushmore index on Region composes with decorrelated EXISTS.
         seeksBefore := QueryOptimizerIndexSeekCount()
         existsBefore := SqlOptimizationCount("CorrelatedExistsPlans")
@@ -3129,12 +3131,97 @@ FUNCTION TestSubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VO
         Xunit.Assert.Equal(2, (INT)_TALLY)
     FINALLY
         RuntimeState.Optimize := previousOptimize
-        FOREACH VAR aliasName IN <STRING>{"comp_outer", "comp_inner", "comp_res"}
+        FOREACH VAR aliasName IN <STRING>{"comp_outer", "comp_inner", "comp_map", "comp_res"}
             IF Used(aliasName)
                 DbCloseArea(aliasName)
             ENDIF
         NEXT
     END TRY
+    RETURN
+
+STATIC FUNCTION TestJoinedSubqueryValues(disableOptimizations AS LOGIC) AS VOID
+    CREATE CURSOR comp_map (CustId I, Answer I NULL, DayVal D, Moment T, Amount Y, Ratio B, Label C(4))
+    VAR stamp := System.DateTime{2024, 1, 2, 12, 34, 56}
+    INSERT INTO comp_map VALUES (1, 2, {^2024-01-02}, m.stamp, $1.125, -2.25, "ok")
+    INSERT INTO comp_map (CustId, Answer) VALUES (3, .NULL.)
+    INSERT INTO comp_map (CustId, Answer) VALUES (3, .NULL.)
+
+    VAR scalar := SqlOptimizationCount("JoinedScalarExecutions")
+    SELECT o.Id, (SELECT DISTINCT k.Answer FROM comp_inner i LEFT JOIN comp_map k ON i.CustId = k.CustId ;
+        WHERE i.CustId = o.Id) AS Hit FROM comp_outer o WHERE o.Id <= 5 ORDER BY o.Id INTO CURSOR comp_res
+    VerifySqlOptimization("JoinedScalarExecutions", scalar)
+    VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
+    VerifyTable(5, "Scalar resets after each probe, including empty and NULL results", TRUE, ;
+        {{1, 2}, {2, NULL}, {3, NULL}, {4, NULL}, {5, NULL}})
+
+    VAR failure := Xunit.Assert.ThrowsAny<Exception>({ =>
+        SELECT (SELECT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 3) AS Hit ;
+            FROM comp_outer o WHERE o.Id = 1 INTO CURSOR comp_res
+    })
+    Xunit.Assert.Contains("more than one record", failure:Message)
+    Xunit.Assert.False(Used("comp_res"))
+
+    scalar := SqlOptimizationCount("JoinedScalarExecutions")
+    SELECT (SELECT i.Active FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Flag, ;
+        (SELECT k.DayVal FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS DayVal, ;
+        (SELECT k.Moment FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Moment, ;
+        (SELECT k.Amount FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Amount, ;
+        (SELECT k.Ratio FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Ratio ;
+        FROM comp_outer o WHERE o.Id = 1 INTO CURSOR comp_res
+    Xunit.Assert.Equal(IIF(disableOptimizations, 0, 5), SqlOptimizationCount("JoinedScalarExecutions") - scalar)
+    VerifyTable(1, "Joined scalar field types", TRUE, {{.T., {^2024-01-02}, stamp, $1.125, -2.25}})
+
+    VAR lists := SqlOptimizationCount("JoinedValueListExecutions")
+    SELECT o.Id FROM comp_outer o WHERE o.Id IN ;
+        (SELECT DISTINCT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) INTO CURSOR comp_res
+    VerifySqlOptimization("JoinedValueListExecutions", lists)
+    VerifyTable(1, "Joined IN with DISTINCT and NULL", TRUE, {{2}})
+    SELECT o.Id FROM comp_outer o WHERE o.Id NOT IN ;
+        (SELECT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) INTO CURSOR comp_res
+    VerifyTable(0, "Joined NOT IN preserves UNKNOWN", TRUE)
+
+    lists := SqlOptimizationCount("JoinedValueListExecutions")
+    SELECT o.Id FROM comp_outer o WHERE o.Id <= 4 AND o.Id > ANY ;
+        (SELECT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) ORDER BY o.Id INTO CURSOR comp_res
+    VerifySqlOptimization("JoinedValueListExecutions", lists)
+    VerifyTable(2, "Joined ANY allows TRUE despite NULL", TRUE, {{3}, {4}})
+
+    lists := SqlOptimizationCount("JoinedValueListExecutions")
+    SELECT o.Id FROM comp_outer o WHERE o.Id <= 6 AND o.Id < ALL ;
+        (SELECT k.Answer FROM comp_inner i LEFT JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = o.Id) ;
+        ORDER BY o.Id INTO CURSOR comp_res
+    VerifySqlOptimization("JoinedValueListExecutions", lists)
+    VerifyTable(4, "Joined ALL distinguishes empty lists from NULL rows", TRUE, {{1}, {2}, {4}, {6}})
+
+    SELECT o.Id FROM comp_outer o WHERE o.Id = 1 AND (SELECT DISTINCT k.Moment ;
+        FROM comp_inner i LEFT JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 3) IS NULL INTO CURSOR comp_res
+    VerifyTable(1, "A blank DateTime becomes NULL in a nullable output field", TRUE, {{1}})
+
+    VAR probes := SqlOptimizationCount("JoinedExistsExecutions")
+    SELECT o.Id FROM comp_outer o LEFT JOIN comp_inner i ON o.Id = i.CustId ;
+        WHERE o.Id <= 2 AND EXISTS (SELECT 1 FROM comp_map k LEFT JOIN comp_map j ON k.CustId = j.CustId ;
+            WHERE i.CustId IS NULL) INTO CURSOR comp_res
+    VerifySqlOptimization("JoinedExistsExecutions", probes)
+    VerifyTable(1, "Joined EXISTS preserves NULL from the enclosing LEFT JOIN", TRUE, {{2}})
+
+    scalar := SqlOptimizationCount("JoinedScalarExecutions")
+    lists := SqlOptimizationCount("JoinedValueListExecutions")
+    SELECT o.Id, (SELECT k.Label FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Label, ;
+        (SELECT COUNT(*) FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) AS Hits ;
+        FROM comp_outer o WHERE o.Id IN ;
+        (SELECT k.Answer + 1 FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) INTO CURSOR comp_res
+    VerifyTable(1, "Character fields, aggregates and expressions retain normal execution", TRUE, {{3, "ok", 3}})
+    TRY
+        SET OPTIMIZE OFF
+        SELECT (SELECT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId WHERE i.CustId = 1) AS Hit ;
+            FROM comp_outer o WHERE o.Id IN (SELECT k.Answer FROM comp_inner i JOIN comp_map k ON i.CustId = k.CustId) ;
+            INTO CURSOR comp_res
+        VerifyTable(1, "SET OPTIMIZE OFF retains the subquery cursors", TRUE, {{2}})
+    FINALLY
+        SET OPTIMIZE ON
+    END TRY
+    Xunit.Assert.Equal(scalar, SqlOptimizationCount("JoinedScalarExecutions"))
+    Xunit.Assert.Equal(lists, SqlOptimizationCount("JoinedValueListExecutions"))
     RETURN
 
 FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS VOID

@@ -232,6 +232,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinedDmlSources(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestJoinedDmlSources() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ExplicitTargetDelete(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestExplicitTargetDelete() }, disableOptimizations)
             RETURN

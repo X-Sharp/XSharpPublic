@@ -281,8 +281,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData(TRUE), InlineData(FALSE)];
-        PUBLIC METHOD JoinedExistsRead(disabled AS LOGIC) AS VOID
+        [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD JoinedExistsRead(disabled AS LOGIC, grouped AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
                 DbGoTo(3)
@@ -298,8 +298,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 LOCAL execute := { =>
                     TRY
                         SET OPTIMIZE ON
-                        SELECT c.qty FROM caller c WHERE EXISTS ;
-                            (SELECT 1 FROM joinfeed j JOIN faultrows f ON j.id=f.id WHERE f.qty=c.qty) INTO CURSOR probe_rows
+                        IF grouped
+                            SELECT c.qty FROM caller c WHERE EXISTS ;
+                                (SELECT 1 FROM (faultrows f LEFT JOIN joinfeed j ON f.id <= j.id) WHERE f.qty=c.qty) INTO CURSOR probe_rows
+                        ELSE
+                            SELECT c.qty FROM caller c WHERE EXISTS ;
+                                (SELECT 1 FROM joinfeed j JOIN faultrows f ON j.id=f.id WHERE f.qty=c.qty) INTO CURSOR probe_rows
+                        ENDIF
                     FINALLY
                         RuntimeState.Optimize := optimize
                     END TRY
@@ -342,6 +347,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(2, (INT)feed:RecNo)
                 Check.Equal(3, RuntimeState.Workareas:OpenAliases:Count)
                 Check.False(Used("probe_rows"))
+                IF !grouped
+                    TRY
+                        SET OPTIMIZE ON
+                        // A late read error takes precedence over the first row's two scalar matches.
+                        driver:Fault := "field"
+                        Check.ThrowsAny<IOException>({ =>
+                            SELECT (SELECT f.qty FROM faultrows f CROSS JOIN joinfeed j) AS Hit FROM caller INTO CURSOR probe_rows
+                        })
+                        Check.Equal(77, (INT)_TALLY)
+                        Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                        Check.Equal(3, (INT)driver:RecNo)
+                        Check.Equal(2, (INT)feed:RecNo)
+                        Check.False(Used("probe_rows"))
+
+                        created := 0
+                        CoreDb.Notify += observe
+                        SELECT c.qty, (SELECT f.qty FROM faultrows f JOIN joinfeed j ON f.id=j.id WHERE j.id=1) AS Hit ;
+                            FROM caller c WHERE c.qty IN (SELECT f.qty FROM faultrows f JOIN joinfeed j ON f.id=j.id) INTO CURSOR probe_rows
+                        Check.Equal(IIF(disabled, 3, 1), created)
+                        VerifyTable(1, "Joined scalar and IN recover after failed read", TRUE, {{20, 10}})
+                    FINALLY
+                        CoreDb.Notify -= observe
+                        RuntimeState.Optimize := optimize
+                    END TRY
+                ENDIF
             }, disabled)
             RETURN
 
@@ -396,17 +426,30 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData(TRUE), InlineData(FALSE)];
-        PUBLIC METHOD JoinedDmlRestoreFailure(disabled AS LOGIC) AS VOID
+        [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD JoinedDmlRestoreFailure(disabled AS LOGIC, joined AS LOGIC) AS VOID
             FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
                 RunInEmbeddedSqlScope({ =>
                     VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
                     DbGoTo(0)
+                    IF joined
+                        CREATE CURSOR feed (id I)
+                        INSERT INTO feed VALUES (1)
+                        INSERT INTO feed VALUES (2)
+                        INSERT INTO feed VALUES (3)
+                    ENDIF
                     CREATE CURSOR destrows (id I, qty I)
                     INSERT INTO destrows VALUES (2, 100)
+                    IF joined
+                        INSERT INTO destrows VALUES (2, 100)
+                    ENDIF
                     LOCAL execute AS Action
                     execute := { =>
-                        IF deleting
+                        IF joined .AND. deleting
+                            DELETE destrows FROM faultrows, feed WHERE destrows.id = faultrows.id
+                        ELSEIF joined
+                            UPDATE destrows SET qty = faultrows.qty FROM faultrows, feed WHERE destrows.id = faultrows.id
+                        ELSEIF deleting
                             DELETE destrows FROM faultrows WHERE destrows.id = faultrows.id
                         ELSE
                             UPDATE destrows SET qty = faultrows.qty FROM faultrows WHERE destrows.id = faultrows.id

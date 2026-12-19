@@ -25,6 +25,8 @@ END ENUM
 /// Owns the temporary cursor, temp files, and work-area changes for one subquery execution.
 INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Query AS FoxSelectContext
+    INTERNAL Result AS SqlSubqueryResult
+    INTERNAL Kind AS SqlInMemorySubqueryKind
     INTERNAL Alias AS STRING
     PRIVATE _cursor AS SqlOwnedCursor
     PRIVATE _previousTarget AS STRING
@@ -40,9 +42,11 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         query:TargetCursor := SELF:Alias
         RETURN
 
-    INTERNAL METHOD Execute(existsResult := NULL AS SqlSubqueryResult) AS IRdd
-        SqlEngine.ExecuteSelect(SELF:Query, NULL, existsResult, SELF:_outerScope)
-        IF existsResult != NULL .AND. existsResult:IsPrepared
+    INTERNAL METHOD Execute(output AS SqlSubqueryResult, kind AS SqlInMemorySubqueryKind) AS IRdd
+        SELF:Result := output
+        SELF:Kind := kind
+        SqlEngine.ExecuteSelect(SELF:Query, NULL, SELF, SELF:_outerScope)
+        IF output:IsPrepared
             RETURN NULL
         ENDIF
         VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
@@ -242,22 +246,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerScope, scalarCorrelated}
         TRY
-            VAR scalarRdd := scalarExecution:Execute()
-            IF scalarRdd == NULL .OR. scalarRdd:FieldCount != 1
-                THROW Error{"Scalar subquery must return exactly one column"}
-            ENDIF
-            SqlWorkarea.SelectAreaFast(scalarRdd:Area)
-            result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
-            SqlWorkarea.GoTopChecked(scalarRdd)
-            result:Value := NULL
-            IF !scalarRdd:EoF
-                result:Value := SqlValue.FromField(scalarRdd:GetValue(1))
-                SqlWorkarea.SkipChecked(scalarRdd, 1)
-                IF !scalarRdd:EoF
-                    THROW Error{"Scalar subquery returned more than one record"}
+            VAR scalarRdd := scalarExecution:Execute(result, SqlInMemorySubqueryKind.Scalar)
+            IF !result:IsPrepared
+                IF scalarRdd == NULL .OR. scalarRdd:FieldCount != 1
+                    THROW Error{"Scalar subquery must return exactly one column"}
                 ENDIF
+                SqlWorkarea.SelectAreaFast(scalarRdd:Area)
+                result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
+                SqlWorkarea.GoTopChecked(scalarRdd)
+                result:Value := NULL
+                IF !scalarRdd:EoF
+                    result:Value := SqlValue.FromField(scalarRdd:GetValue(1))
+                    SqlWorkarea.SkipChecked(scalarRdd, 1)
+                    IF !scalarRdd:EoF
+                        THROW Error{"Scalar subquery returned more than one record"}
+                    ENDIF
+                ENDIF
+                result:IsPrepared := TRUE
             ENDIF
-            result:IsPrepared := TRUE
             IF canCacheMemoKey
                 scalarMemo:StoreValue(memoKeyBuffer, result:Value)
             ENDIF
@@ -315,7 +321,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerScope, existsCorrelated}
         TRY
-            VAR existsRdd := existsExecution:Execute(IIF(CanSkipExistsProjection(existsQuery), result, NULL))
+            VAR existsRdd := existsExecution:Execute(result, SqlInMemorySubqueryKind.Exists)
             IF existsRdd != NULL
                 SqlWorkarea.GoTopChecked(existsRdd)
                 result:HasRows := !existsRdd:EoF
@@ -364,7 +370,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             // Correlated names are lexical references resolved via SqlAliasScope
             // without mutating the parsed subquery AST.
-            VAR cursorRdd := execution:Execute()
+            VAR cursorRdd := execution:Execute(result, SqlInMemorySubqueryKind.ValueList)
+            IF result:IsPrepared
+                RETURN isCorrelated
+            ENDIF
             IF cursorRdd == NULL
                 THROW Error{shortKind + " subquery did not produce a result cursor"}
             ENDIF

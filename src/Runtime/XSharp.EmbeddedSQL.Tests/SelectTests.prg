@@ -1872,6 +1872,86 @@ FUNCTION TestUpdateFromPhysicalRecords() AS VOID
     VerifyIndexEqualitySeek(seeks, FALSE)
     RETURN
 
+FUNCTION TestJoinedDmlSources() AS VOID
+    VAR previousOptimize := RuntimeState.Optimize
+    VAR previousDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED ON
+        CREATE CURSOR jd_t (Id I, Grp I NULL, Slot I, MinQty I, Qty I)
+        CREATE CURSOR jd_a (Grp I NULL, LinkId I)
+        CREATE CURSOR jd_b (LinkId I, Slot I, Delta I)
+        INSERT INTO jd_t VALUES (1, 1, 10, 5, 0)
+        INSERT INTO jd_t VALUES (2, 1, 10, 0, 0)
+        INSERT INTO jd_t VALUES (3, 1, 20, 0, 0)
+        INSERT INTO jd_t VALUES (4, 3, 10, 0, 0)
+        INSERT INTO jd_a VALUES (1, 1)
+        INSERT INTO jd_b VALUES (1, 10, 1)
+        INSERT INTO jd_b VALUES (1, 10, 9)
+        INSERT INTO jd_b VALUES (1, 10, 7)
+        INSERT INTO jd_b VALUES (1, 20, 15)
+
+        // Four targets and four source combinations stay at the scan threshold.
+        VAR lookups := SqlOptimizationCount("JoinedDmlHashLookups")
+        UPDATE jd_t SET Qty = b.Delta FROM jd_a a JOIN jd_b b ON a.LinkId = b.LinkId ;
+            WHERE jd_t.Grp = a.Grp AND b.Slot = jd_t.Slot AND jd_t.MinQty < b.Delta
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        Xunit.Assert.Equal(lookups, SqlOptimizationCount("JoinedDmlHashLookups"))
+
+        INSERT INTO jd_t VALUES (5, 2, 10, 0, 0)
+        INSERT INTO jd_t VALUES (6, .NULL., 10, 0, 0)
+        INSERT INTO jd_a VALUES (2, 2)
+        INSERT INTO jd_a VALUES (.NULL., 1)
+        INSERT INTO jd_b VALUES (2, 10, 3)
+
+        // The non-first target must skip unmatched rows preserved by RIGHT JOIN.
+        UPDATE t SET Qty = 77 FROM (jd_a a RIGHT JOIN jd_t t ON a.Grp = t.Grp)
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        Xunit.Assert.Equal(lookups, SqlOptimizationCount("JoinedDmlHashLookups"))
+        SELECT Qty FROM jd_t ORDER BY Id INTO CURSOR jd_res
+        VerifyTable(6, "Grouped UPDATE skips unmatched targets", TRUE, {{77}, {77}, {77}, {0}, {77}, {0}})
+
+        // The first two targets share a key. Only the first rejects 1, then 9 precedes 7 in source order.
+        UPDATE jd_t SET Qty = b.Delta FROM jd_a a JOIN jd_b b ON a.LinkId = b.LinkId ;
+            WHERE jd_t.Grp = a.Grp AND b.Slot = jd_t.Slot AND jd_t.MinQty < b.Delta
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        VerifySqlOptimization("JoinedDmlHashLookups", lookups)
+        SELECT Qty FROM jd_t ORDER BY Id INTO CURSOR jd_res
+        VerifyTable(6, "First qualifying joined source per target", TRUE, {{9}, {1}, {15}, {0}, {3}, {0}})
+
+        lookups := SqlOptimizationCount("JoinedDmlHashLookups")
+        UPDATE jd_t SET Qty = b.Delta FROM jd_a a JOIN jd_b b ON a.LinkId = b.LinkId ;
+            WHERE jd_t.Grp = a.Grp AND b.Slot = jd_t.Slot AND jd_t.MinQty < b.Delta + 0
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        SET OPTIMIZE OFF
+        UPDATE jd_t SET Qty = b.Delta FROM jd_a a JOIN jd_b b ON a.LinkId = b.LinkId ;
+            WHERE jd_t.Grp = a.Grp AND b.Slot = jd_t.Slot AND jd_t.MinQty < b.Delta
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        Xunit.Assert.Equal(lookups, SqlOptimizationCount("JoinedDmlHashLookups"))
+
+        SET OPTIMIZE ON
+        SELECT jd_t
+        INDEX ON Id TAG jd_id
+        OrdSetFocus(0)
+        UPDATE jd_t SET Qty = b.Delta FROM jd_a a JOIN jd_b b ON a.LinkId = b.LinkId ;
+            WHERE jd_t.Id = 5 AND jd_t.Grp = a.Grp
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        DELETE jd_t FROM jd_a a, jd_b b WHERE jd_t.Id = 99 AND jd_t.Grp = a.Grp AND a.LinkId = b.LinkId
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+        Xunit.Assert.Equal(lookups, SqlOptimizationCount("JoinedDmlHashLookups"))
+
+        DELETE jd_t FROM jd_a a, jd_b b WHERE a.LinkId = b.LinkId AND ;
+            jd_t.Grp = a.Grp AND b.Slot = jd_t.Slot AND jd_t.MinQty < b.Delta
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        VerifySqlOptimization("JoinedDmlHashLookups", lookups)
+        SELECT Id FROM jd_t ORDER BY Id INTO CURSOR jd_res
+        VerifyTable(2, "DELETE removes each matched target once", TRUE, {{4}, {6}})
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+        SetDeleted(previousDeleted)
+    END TRY
+    RETURN
+
 FUNCTION TestUpdateFrom() AS VOID
     CREATE CURSOR update_from_target (Id I, Value I, Label C(12))
     CREATE CURSOR update_from_source (Id I, Delta I, NewLabel C(12))
@@ -2418,10 +2498,21 @@ STATIC FUNCTION TestJoinedExists() AS VOID
     before := SqlOptimizationCount("JoinedExistsExecutions")
     SELECT Id FROM ex_target WHERE EXISTS ;
         (SELECT UnexpectedExistsProjection(k.Allowed) FROM ex_source s LEFT JOIN ex_keys k ON s.Bucket = k.Bucket) INTO CURSOR ex_result
+    VerifySqlOptimization("JoinedExistsExecutions", before)
     VerifyTable(4, "Outer join skips unused projections", TRUE)
+    before := SqlOptimizationCount("JoinedExistsExecutions")
     SELECT Id FROM ex_target WHERE EXISTS (SELECT UnexpectedExistsProjection(j.Allowed) FROM ex_source s ;
         JOIN ex_keys k ON s.Bucket = k.Bucket JOIN ex_keys j ON k.Bucket = j.Bucket) INTO CURSOR ex_result
+    VerifySqlOptimization("JoinedExistsExecutions", before)
     VerifyTable(4, "Multi-table join skips unused projections", TRUE)
+    before := SqlOptimizationCount("JoinedExistsExecutions")
+    SELECT t.Id FROM ex_target t WHERE EXISTS ;
+        (SELECT 1 FROM (ex_source s FULL JOIN ex_keys k ON s.Bucket = k.Bucket) ;
+         WHERE s.Bucket IS NULL AND k.Bucket = t.Id) INTO CURSOR ex_result
+    VerifySqlOptimization("JoinedExistsExecutions", before)
+    VerifyTable(1, "Grouped FULL JOIN visits unmatched right rows", TRUE, {{3}})
+
+    before := SqlOptimizationCount("JoinedExistsExecutions")
     SELECT Id FROM ex_target WHERE EXISTS (SELECT DISTINCT s.Bucket FROM ex_source s ;
         JOIN ex_keys k ON s.Bucket = k.Bucket) INTO CURSOR ex_result
     VerifyTable(4, "DISTINCT retains normal subquery execution", TRUE)

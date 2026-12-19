@@ -36,18 +36,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR targetInfo := ResolveDmlTarget(deleteContext:TableName, sourceContext, "DELETE", FALSE)
-            PrepareDmlSources(sourceContext, targetInfo, "DELETE", "DEL", deleteContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, ;
-                OUT VAR executionContext, OUT VAR _, OUT VAR aliases, OUT VAR sourceRows)
+            VAR sources := PrepareDmlSources(sourceContext, targetInfo, "DELETE", "DEL", deleteContext:WhereClause, ;
+                derivedScope, sourceWorkAreaScope, OUT VAR aliases)
 
             VAR deletePlan := PrepareDeletePlan(deleteContext:WhereClause, aliases)
             CheckWriteTarget(targetInfo:Target)
             LOCAL deletedCount AS LONG
-            IF executionContext == NULL
+            IF sources == NULL
                 deletedCount := ApplySingleTableDelete(deleteContext:WhereClause, targetInfo:TargetArea, aliases, deletePlan)
             ELSE
-                deletedCount := ApplyMultiSourceDelete(deleteContext:WhereClause, targetInfo, sourceRows, ;
-                    executionContext, aliases, deletePlan)
+                deletedCount := ApplyMultiSourceDelete(deleteContext:WhereClause, targetInfo, sources, aliases, deletePlan)
             ENDIF
 
             SetSqlTally(deletedCount)
@@ -102,8 +100,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN deletedCount
 
     PRIVATE STATIC METHOD ApplyMultiSourceDelete(whereClause AS SqlExpressionContext, ;
-        targetInfo AS SqlDmlTargetInfo, sourceRows AS List<LONG[]>, ;
-        executionContext AS FoxSelectContext, aliases AS Dictionary<STRING,STRING>, ;
+        targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, ;
         plan AS SqlDmlPlan) AS LONG
         VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "DELETE target")
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
@@ -112,13 +109,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN 0
         ENDIF
         VAR targetCandidates := DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan, targetInfo)
-        IF sourceRows:Count == 0 .AND. targetCandidates == NULL
+        IF sources:Count == 0 .AND. targetCandidates == NULL
             PositionDmlTarget(targetRdd, targetRowCount)
             RETURN 0
         ENDIF
 
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR sources := BuildDmlSources(executionContext, sourceRows, targetInfo, whereClause, aliases, plan)
+        sources:Lookup := TryCreateDmlSourceLookup(sources, targetInfo, whereClause, aliases, plan, targetCandidates)
 
         // Defer deletions until matching completes so self-joins and correlated subqueries
         // observe a consistent pre-delete snapshot under SET DELETED ON.

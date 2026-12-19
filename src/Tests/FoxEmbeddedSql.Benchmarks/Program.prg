@@ -146,6 +146,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamSelective", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Selective") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamGrouped", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Grouped") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamIndexed", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Indexed") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MaterializeDml", { warmup, runs => MaterializeDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MaterializeSubqueries", { warmup, runs => MaterializeSubqueriesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCatalog", { warmup, runs => RiCatalogBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeHierarchy", { warmup, runs => RiHierarchyBenchmark(warmup, runs) }})
@@ -226,6 +228,11 @@ FUNCTION AllocationCounter() AS Func<INT64>
 
 FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
     disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
+    RETURN MeasureStatement({ => __SqlSelect(query) }, resultAlias, warmups, iterations, ;
+        disableOptimizations, verifyResult, captureDiagnostics)
+
+STATIC FUNCTION MeasureStatement(execute AS Action, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
+    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
     AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
     LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
     VAR allocations := List<REAL8>{iterations}
@@ -240,7 +247,7 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         TRY
             VAR before := IIF(allocated == NULL, 0L, allocated())
             timer:Restart()
-            __SqlSelect(query)
+            execute()
             timer:Stop()
             IF sample >= 0
                 IF allocated != NULL
@@ -248,16 +255,18 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
                 ENDIF
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
-            IF !Used(resultAlias)
-                THROW Exception{"Expected result cursor " + resultAlias}
+            IF resultAlias != NULL
+                IF !Used(resultAlias)
+                    THROW Exception{"Expected result cursor " + resultAlias}
+                ENDIF
+                DbSelectArea(resultAlias)
             ENDIF
-            DbSelectArea(resultAlias)
             verifyResult()
             IF verifyDiagnostics != NULL
                 verifyDiagnostics()
             ENDIF
         FINALLY
-            IF Used(resultAlias)
+            IF resultAlias != NULL .AND. Used(resultAlias)
                 DbCloseArea(resultAlias)
             ENDIF
         END TRY
@@ -880,6 +889,96 @@ FUNCTION JoinStreamBenchmark(warmups AS INT, iterations AS INT, kind AS STRING) 
     ReportBenchmark("SELECT COUNT(*) AS RowCount FROM bench_js_l l " + joins + " INTO CURSOR bench_js_result", ;
         "bench_js_result", warmups, iterations, { => VerifyResultCount(expected) }, FALSE, ;
         { disabled => CheckOptimizerCounter(IIF(indexed, "IndexJoins", "HashJoins")) })
+    RETURN
+
+FUNCTION MaterializeDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR mat_target (Id I, Qty I)
+    CREATE CURSOR mat_keys (Id I)
+    FOR VAR n := 1 TO 128
+        INSERT INTO mat_keys VALUES (n)
+        IF n <= 64
+            INSERT INTO mat_target VALUES (n, 0)
+        ENDIF
+    NEXT
+    CREATE CURSOR mat_source (Id I, Qty I)
+    // Each target has 16 matches. The first 64 source rows match none.
+    FOR VAR n := 1 TO 2048
+        DbAppend()
+        FieldPut(1, (n + 63) % 128 + 1)
+        FieldPut(2, n)
+    NEXT
+    DbSelectArea("mat_target")
+    ReportMaterializeDml(warmups, iterations, "Single source UPDATE", ;
+        { => __SqlUpdate("UPDATE mat_target SET Qty = s.Qty FROM mat_source s WHERE mat_target.Id = s.Id") })
+    ReportMaterializeDml(warmups, iterations, "Single source DELETE", ;
+        { => __SqlDelete("DELETE mat_target FROM mat_source s WHERE mat_target.Id = s.Id") }, TRUE)
+    ReportMaterializeDml(warmups, iterations, "Target in FROM", ;
+        { => __SqlUpdate("UPDATE t SET Qty = s.Qty FROM mat_keys k JOIN mat_target t ON k.Id = t.Id " + ;
+            "JOIN mat_source s ON t.Id = s.Id") })
+    ReportMaterializeDml(warmups, iterations, "External target with joined sources", ;
+        { => __SqlUpdate("UPDATE mat_target SET Qty = s.Qty FROM mat_source s JOIN mat_keys k ON s.Id = k.Id " + ;
+            "WHERE mat_target.Id = s.Id") })
+    RETURN
+
+STATIC FUNCTION ReportMaterializeDml(warmups AS INT, iterations AS INT, label AS STRING, execute AS Action, ;
+    deleting := FALSE AS LOGIC) AS VOID
+    Console.WriteLine("  " + label)
+    VAR elapsed := MeasureStatement(execute, NULL, warmups, iterations, FALSE, { =>
+        IF _TALLY != 64
+            THROW Exception{"Unexpected DML tally"}
+        ENDIF
+        FOR VAR n := 1 TO 64
+            DbGoTo(n)
+            IF Deleted() != deleting .OR. (!deleting .AND. (INT)FieldGet(2) != n + 64)
+                THROW Exception{"Expected the first matching source row"}
+            ENDIF
+        NEXT
+        IF deleting
+            RECALL ALL
+        ELSE
+            UPDATE mat_target SET Qty = 0
+        ENDIF
+    }, NULL)
+    Console.WriteLine(i"  Median {elapsed:F3} ms")
+    RETURN
+
+FUNCTION MaterializeSubqueriesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR mat_probe (Id I)
+    CREATE CURSOR mat_l (Id I)
+    CREATE CURSOR mat_r (Id I)
+    CREATE CURSOR mat_tail (Id I)
+    FOR VAR n := 1 TO 512
+        INSERT INTO mat_l VALUES (n)
+        INSERT INTO mat_r VALUES (n)
+        IF n < 512
+            INSERT INTO mat_tail VALUES (n)
+        ENDIF
+    NEXT
+    FOREACH VAR probeId IN <INT>{1, 256, 512, 513}
+        INSERT INTO mat_probe VALUES (probeId)
+    NEXT
+
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM mat_probe p WHERE "
+    VAR pair := "SELECT r.Id FROM mat_l l JOIN mat_r r ON l.Id = r.Id"
+    VAR target := ") INTO CURSOR mat_result"
+    Console.WriteLine("  Joined scalar")
+    ReportBenchmark(query + "p.Id = (" + pair + " WHERE l.Id = 512" + target, ;
+        "mat_result", warmups, iterations, { => VerifyResultCount(1) }, FALSE)
+    Console.WriteLine("  Joined IN")
+    ReportBenchmark(query + "p.Id IN (" + pair + target, ;
+        "mat_result", warmups, iterations, { => VerifyResultCount(3) }, FALSE)
+
+    // The final left row has no matching tail.
+    VAR probe := query + "EXISTS (" + pair + " LEFT JOIN mat_tail x ON r.Id = x.Id WHERE x.Id "
+    FOREACH VAR condition IN <STRING>{"= 1", "IS NULL", "= 512"}
+        Console.WriteLine("  Joined EXISTS WHERE x.Id " + condition)
+        VAR expected := IIF(condition == "= 512", 0, 4)
+        ReportBenchmark(probe + condition + target, "mat_result", warmups, iterations, ;
+            { => VerifyResultCount(expected) }, FALSE)
+    NEXT
     RETURN
 
 FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VOID

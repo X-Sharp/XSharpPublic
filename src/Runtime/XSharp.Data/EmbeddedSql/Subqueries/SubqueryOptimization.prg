@@ -110,21 +110,74 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
     END METHOD
 
-    PRIVATE STATIC METHOD CanSkipExistsProjection(query AS FoxSelectContext) AS LOGIC
-        RETURN query:DerivedTables:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
-               query:OrderByClause:Count == 0 .AND. query:UnionBranches:Count == 0 .AND. !query:IsDistinct .AND. ;
-               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
-               !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
-
-    PRIVATE STATIC METHOD CanStopJoinedExists(query AS FoxSelectContext, aliases AS SqlAliasScope) AS LOGIC
-        IF query:TableList:Count != 2 .OR. query:Joins:Count != 1 .OR. query:HasNestedJoinGroups .OR. !CanOptimizeSubqueries()
+    PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
+        IF query:DerivedTables:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
+           query:OrderByClause:Count != 0 .OR. query:UnionBranches:Count != 0 .OR. ;
+           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
             RETURN FALSE
         ENDIF
-        VAR join := query:Joins[0]
-        RETURN (join:Kind == FoxSelectJoinKind.Inner .OR. join:Kind == FoxSelectJoinKind.Cross) .AND. ;
-            IsSafeEarlyExitPredicate(join:OnClause, aliases) .AND. IsSafeEarlyExitPredicate(query:WhereClause, aliases) .AND. ;
-            SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[0])) .AND. ;
-            SqlWorkarea.IsWorkareaUnfilteredUnordered(SqlWorkarea.TryGetRdd(query:TableList[1]))
+        IF kind == SqlInMemorySubqueryKind.Exists
+            RETURN !query:IsDistinct .AND. !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+        ENDIF
+        RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
+            UnwrapParens(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
+
+    PRIVATE STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+        plan AS SqlSelectOutputPlan) AS LOGIC
+        IF plan:HasDynamicProjections
+            RETURN FALSE
+        ENDIF
+        // Bypass the output DBF only for fields that need no conversion on write.
+        VAR field := EarlyExitField(query:SelectList[0], aliases, TRUE)
+        VAR column := plan:FieldList[1]
+        IF field == NULL .OR. field:FieldType != column:FieldType .OR. ;
+           field:Length != column:Width .OR. field:Decimals != column:Decimals
+            RETURN FALSE
+        ENDIF
+        SWITCH field:FieldType
+        CASE DbFieldType.Integer
+        CASE DbFieldType.Logic
+        CASE DbFieldType.Date
+        CASE DbFieldType.Currency
+        CASE DbFieldType.Double
+            RETURN HasStableJoinSources(query)
+        CASE DbFieldType.DateTime
+            // DBFVFP stores whole seconds and converts blank timestamps to NULL in nullable fields.
+            RETURN !plan:Projections[0]:IsNullable .AND. HasStableJoinSources(query, TRUE)
+        END SWITCH
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD HasStableJoinSources(query AS FoxSelectContext, vfpOnly := FALSE AS LOGIC) AS LOGIC
+        FOREACH VAR tableName IN query:TableList
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF !IsStableJoinSource(rdd) .OR. ;
+               (vfpOnly .AND. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD PrepareExistsSelect(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+        subquery REF SqlSubqueryCursorExecution) AS FoxSelectContext
+        ValidateExistsProjection(query, aliases)
+        // A full scan may still be necessary, but its projection is never used.
+        IF !CanStopJoinedExists(query, aliases)
+            subquery := NULL
+        ENDIF
+        VAR branch := CopySelectBranch(query, query:TargetCursor)
+        branch:SelectList := List<SqlExpressionContext>{}
+        branch:SelectList:Add(SqlLiteralExpressionContext{} { Token := XSqlLexer{"1"}:NextToken() })
+        branch:FieldSelectionList := NULL
+        RETURN branch
+
+    PRIVATE STATIC METHOD CanStopJoinedExists(query AS FoxSelectContext, aliases AS SqlAliasScope) AS LOGIC
+        IF query:TableList:Count < 2 .OR. !CanOptimizeSubqueries() .OR. !HasStableJoinSources(query) .OR. ;
+           !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
+            RETURN FALSE
+        ENDIF
+        // Simple two-table joins also support lexical references in ON.
+        RETURN HasSafeJoinPredicates(query, aliases, ;
+            query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
 
     // Even a pure function or arithmetic expression can raise an error on a later row.
     PRIVATE STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
@@ -150,9 +203,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN EarlyExitField(expression, aliases)?:FieldTypeStr
 
-    PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS RddFieldInfo
+    PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        localOnly := FALSE AS LOGIC) AS RddFieldInfo
         IF !(UnwrapParens(expression) IS SqlNameExpressionContext VAR name) .OR. ;
-           !aliases:TryResolveField(name, OUT VAR tableName, OUT VAR _, FALSE)
+           !aliases:TryResolveField(name, OUT VAR tableName, OUT VAR depth, FALSE) .OR. (localOnly .AND. depth != 0)
             RETURN NULL
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)

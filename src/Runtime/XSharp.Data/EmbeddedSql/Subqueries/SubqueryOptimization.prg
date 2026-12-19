@@ -205,11 +205,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         localOnly := FALSE AS LOGIC) AS RddFieldInfo
+        RETURN ResolveSelectField(expression, aliases, OUT VAR _, localOnly)
+
+    PRIVATE STATIC METHOD ResolveSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        rdd OUT IRdd, localOnly AS LOGIC) AS RddFieldInfo
+        rdd := NULL
         IF !(UnwrapParens(expression) IS SqlNameExpressionContext VAR name) .OR. ;
            !aliases:TryResolveField(name, OUT VAR tableName, OUT VAR depth, FALSE) .OR. (localOnly .AND. depth != 0)
             RETURN NULL
         ENDIF
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        rdd := SqlWorkarea.TryGetRdd(tableName)
         VAR pos := IIF(rdd != NULL, rdd:FieldIndex(name:Name), 0)
         VAR field := IIF(pos > 0, rdd:GetField(pos), NULL)
         // A later memo read can fail even in a simple field projection or IS NULL test.

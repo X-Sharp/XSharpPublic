@@ -32,6 +32,53 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
+FUNCTION DirectFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR exact_rows (id I, rev I, grp I, qty N(8,2), label C(16), score I)
+    FOREACH VAR rows IN <INT>{16, 10000}
+        FOR VAR n := (INT)RecCount() + 1 TO rows
+            DbAppend()
+            FieldPut(1, n)
+            FieldPut(2, 10001 - n)
+            FieldPut(3, (n - 1) % 10)
+            FieldPut(4, n + 0.25)
+            FieldPut(5, "row " + n:ToString())
+            FieldPut(6, n % 100)
+        NEXT
+        FOREACH VAR columns IN <STRING>{"id", "id, rev, grp, qty, label, score, rev AS rev2, label AS label2", "id + 0 AS calc"}
+            Console.WriteLine(i"  {rows} rows, {columns}")
+            VAR wide := columns:Contains(",")
+            ReportBenchmark(i"SELECT {columns} FROM exact_rows INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+                VerifyStreamingProjection(rows)
+                IF wide .AND. (FCount() != 8 .OR. (INT)FieldGet(7) != 10001 - rows .OR. ;
+                    RTrim((STRING)FieldGet(8)) != "row " + rows:ToString())
+                    THROW Exception{"Unexpected repeated projection values"}
+                ENDIF
+            }, FALSE)
+        NEXT
+        DbSelectArea("exact_rows")
+    NEXT
+
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    ReportBitmapRows(warmups, iterations, "id <= 9000 AND rev > 5000 AND rev <= 7500", 2501, 1, 2500)
+    ReportBitmapRows(warmups, iterations, "id <= 9000 ORDER BY rev", 9000, -1, 9000)
+    ReportExactAggregate(warmups, iterations, "SUM(id), MAX(id)", <INT>{50005000, 10000})
+    VAR query := "SELECT grp, SUM(id), AVG(id), MIN(id), MAX(id) FROM exact_rows GROUP BY grp ORDER BY grp"
+    Console.WriteLine("  " + query)
+    ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+        VerifyTopRows(10)
+        FOR VAR g := 0 TO 9
+            DbGoTo(g + 1)
+            IF (INT)FieldGet(1) != g .OR. (INT)FieldGet(2) != (4996 + g) * 1000 .OR. ;
+                (INT)FieldGet(3) != 4996 + g .OR. (INT)FieldGet(4) != 1 + g .OR. (INT)FieldGet(5) != 9991 + g
+                THROW Exception{"Unexpected grouped aggregate values"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    RETURN
+
 FUNCTION StreamingUnionAllBenchmark(warmups AS INT, iterations AS INT) AS VOID
     // Both branches contain the same rows for IDs 5001 through 10000.
     CREATE CURSOR union_src (Id I, ShiftedId I, C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I)

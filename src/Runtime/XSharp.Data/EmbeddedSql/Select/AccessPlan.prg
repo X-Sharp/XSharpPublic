@@ -653,8 +653,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN !ContainsVolatileSelectOutput(selectCtx)
 
-    PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd) AS LOGIC
-        RETURN rdd IS Workarea VAR area .AND. area:Exclusive .AND. !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
+    INTERNAL STATIC METHOD BindSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
+        VAR field := ResolveSelectField(expression, aliases, OUT VAR rdd, TRUE)
+        IF field == NULL .OR. (logicalOnly .AND. field:FieldType != DbFieldType.Logic)
+            RETURN NULL
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DirectFieldBindings)
+        RETURN SqlExpressionPlan.ForField(rdd, (DWORD)field:Ordinal)
+
+    PRIVATE STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
+        whereFacts AS SqlExpressionFacts) AS LOGIC
+        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. tableNames:Count > 2 .OR. ;
+           !HasStableJoinExpressions(query, whereFacts) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN tableNames
+            // The macro compiler interprets a physical M->field as a memory variable.
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF !IsStableDbfSource(rdd, FALSE) .OR. String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
+        RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
+            !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
             rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .AND. ;
             !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))
 

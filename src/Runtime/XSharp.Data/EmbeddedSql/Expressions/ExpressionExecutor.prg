@@ -208,6 +208,7 @@ INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL CheckTarget AS IRdd
     INTERNAL UseSqlComparison := TRUE AS LOGIC
     INTERNAL TableAliases AS IDictionary<STRING,STRING>
+    INTERNAL DirectFieldScope AS SqlAliasScope
     INTERNAL GroupExpressionSourceResolver AS Func<SqlExpressionContext,STRING>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL GroupScope AS SqlGroupEvaluationScope
@@ -499,7 +500,12 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF
-        IF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
+        IF context:DirectFieldScope != NULL
+            VAR fieldPlan := SqlEngine.BindSelectField(expression, context:DirectFieldScope)
+            IF fieldPlan != NULL
+                RETURN fieldPlan
+            ENDIF
+        ELSEIF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
             IF expression IS SqlNameExpressionContext VAR nameExpr
                 IF TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
                     VAR fieldNode := SqlExpressionPlan.ForField(fieldRdd, fieldPos)

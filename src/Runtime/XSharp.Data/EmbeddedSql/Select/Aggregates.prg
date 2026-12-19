@@ -64,7 +64,9 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL Aggregates AS List<SqlAggregateExpressionContext>
     INTERNAL AggregateIndexMap AS Dictionary<SqlAggregateExpressionContext, INT>
     INTERNAL AggregateEvaluators AS SqlExpressionPlan[]
-    INTERNAL AggregateIsStar AS LOGIC[]
+    // Each input is zero for COUNT(*), its own slot, or an earlier slot for the same field.
+    INTERNAL AggregateInputs AS INT[]
+    INTERNAL InputValues AS USUAL[]
     INTERNAL CurrencyAggregates AS LOGIC[]
     INTERNAL GroupExpressions AS List<SqlExpressionContext>
     INTERNAL ResolvedGroupExpressions AS STRING[]
@@ -83,16 +85,33 @@ INTERNAL CLASS SqlSelectAggregationContext
         SELF:Aggregates := aggregates
         SELF:AggregateIndexMap := Dictionary<SqlAggregateExpressionContext, INT>{}
         SELF:AggregateEvaluators := SqlExpressionPlan[]{aggregates:Count}
-        SELF:AggregateIsStar := LOGIC[]{aggregates:Count}
+        SELF:AggregateInputs := INT[]{aggregates:Count}
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             SELF:AggregateIndexMap[aggregates[i]] := i + 1
-            SELF:AggregateIsStar[i + 1] := aggregates[i]:IsStar
+            SELF:AggregateInputs[i + 1] := IIF(aggregates[i]:IsStar, 0, i + 1)
         NEXT
         SELF:GroupExpressions := List<SqlExpressionContext>{}
         SELF:ResolvedGroupExpressions := STRING[]{0}
         SELF:GroupCodeBlocks := List<SqlExpressionPlan>{}
         SELF:GroupsByKey := Dictionary<USUAL[],SqlAggregateGroup>{SqlEqualityKeyComparer{}}
         SELF:Groups := List<SqlAggregateGroup>{}
+        RETURN
+
+    INTERNAL METHOD ShareFieldInputs() AS VOID
+        VAR fields := SELF:AggregateEvaluators
+        FOR VAR i := 2 TO fields:Length
+            IF fields[i] == NULL
+                LOOP
+            ENDIF
+            FOR VAR j := 1 TO i - 1
+                IF fields[j] != NULL .AND. fields[i]:FieldPosition == fields[j]:FieldPosition .AND. ;
+                   Object.ReferenceEquals(fields[i]:FieldRdd, fields[j]:FieldRdd)
+                    SELF:InputValues ??= USUAL[]{fields:Length}
+                    SELF:AggregateInputs[i] := j
+                    EXIT
+                ENDIF
+            NEXT
+        NEXT
         RETURN
 END CLASS
 
@@ -236,14 +255,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD UpdateGroup(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext) AS VOID
         group:InputCount++
         VAR evaluators := context:AggregateEvaluators
-        VAR isStars := context:AggregateIsStar
+        VAR inputs := context:AggregateInputs
+        VAR values := context:InputValues
         VAR states := group:States
         FOR LOCAL i := 1 AS INT TO states:Length
+            VAR input := inputs[i]
             LOCAL value := NIL AS USUAL
-            IF !isStars[i]
+            IF input == i
                 value := evaluators[i]:Value()
+                IF values != NULL
+                    values[i] := value
+                ENDIF
+            ELSEIF input > 0
+                value := values[input]
             ENDIF
-            UpdateAggregate(states[i], value, isStars[i])
+            UpdateAggregate(states[i], value, input == 0)
         NEXT
         RETURN
 
@@ -294,6 +320,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             context:ResolvedGroupExpressions[i + 1] := context:GroupExpressions[i]:ToResolvedString(evaluationContext:TableAliases)
         NEXT
 
+        VAR shareInputs := evaluationContext:DirectFieldScope != NULL .AND. aggregates:Count > 1
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             VAR aggregate := aggregates[i]
             VAR functionType := aggregate:FunctionToken:Type
@@ -305,12 +332,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
                 evaluationContext:TableAliases, selectCtx:DerivedTables)
             IF !aggregate:IsStar
-                context:AggregateEvaluators[i + 1] := SqlExpressionExecutor.CompileValue( ;
-                    aggregate:Argument, evaluationContext)
+                VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
+                context:AggregateEvaluators[i + 1] := evaluator
+                shareInputs := shareInputs .AND. evaluator:Kind == SqlExpressionPlanKind.FieldRef .AND. evaluator:FieldRdd:Exclusive
             ELSEIF functionType != XTokenType.COUNT .AND. functionType != XTokenType.CNT
                 THROW Error{"Only COUNT(*) is supported with '*'"}
             ENDIF
         NEXT
+        IF shareInputs
+            context:ShareFieldInputs()
+        ENDIF
 
         IF context:GroupExpressions:Count == 0
             VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
@@ -399,11 +430,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxPlans)
             RETURN TRUE
         ENDIF
-        // Keep the validated field for the scan, without probing the same endpoint again.
-        VAR fieldPlan := SqlExpressionPlan.ForField(rdd, (DWORD)context:MinMaxField:Ordinal)
-        FOR VAR i := 1 TO context:AggregateEvaluators:Length
-            context:AggregateEvaluators[i] := fieldPlan
-        NEXT
+        // Scalar subqueries have their own expression context. Retain the direct read on retry.
+        IF context:ProbeAliases != NULL
+            context:AggregateEvaluators[1] := SqlExpressionPlan.ForField(rdd, (DWORD)context:MinMaxField:Ordinal)
+        ENDIF
         context:MinMaxField := NULL
         context:ProbeAliases := NULL
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxFallbacks)

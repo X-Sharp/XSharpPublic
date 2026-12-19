@@ -13,6 +13,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL Fault AS STRING
         INTERNAL NextFault := "" AS STRING
         INTERNAL Hits AS INT
+        INTERNAL QtyReads AS INT
         INTERNAL SeekKeys AS List<INT>
         INTERNAL OnSkip AS Action
         INTERNAL FailWhen AS Func<LOGIC>
@@ -67,6 +68,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN SUPER:GoTop()
 
         PUBLIC OVERRIDE METHOD GetValue(position AS LONG) AS OBJECT
+            IF position == 2
+                SELF:QtyReads++
+            ENDIF
             IF SELF:RecNo == 2 .AND. (SELF:FailOnce("field") .OR. (position == 1 .AND. SELF:FailOnce("id")))
                 THROW IOException{"Field read failed"}
             ENDIF
@@ -594,6 +598,97 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.False(Used("failedresult"))
                 Check.Equal(1, (INT)RecNo())
             }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD WithAggregateInputs(disabled AS LOGIC, work AS Action) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR savedOptimize := RuntimeState.Optimize
+                TRY
+                    SET OPTIMIZE ON
+                    work()
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD AggregateInputReads(disabled AS LOGIC, shared AS LOGIC) AS VOID
+            WithAggregateInputs(disabled, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), shared)
+                INSERT INTO faultrows VALUES (1, 10)
+                INSERT INTO faultrows VALUES (1, 12)
+                INSERT INTO faultrows VALUES (4, 5)
+                driver:QtyReads := 0
+                SELECT f.id, SUM(f.qty), COUNT(*), MAX(f.id), AVG(qty), COUNT(DISTINCT qty), SUM(DISTINCT qty) ;
+                    FROM faultrows f GROUP BY f.id HAVING SUM(qty) >= 20 OR COUNT(qty) = 0 ;
+                    ORDER BY SUM(qty) DESC INTO CURSOR totals
+                // Seven uses of qty per row, including HAVING and ORDER BY.
+                Check.Equal(IIF(disabled .OR. shared, 42, 6), driver:QtyReads)
+                VerifyTable(3, "Repeated inputs retain independent aggregate states", TRUE, ;
+                    {{1,32,3,1,10,2,22}, {2,20,1,2,20,1,20}, {3,NULL,1,3,NULL,0,NULL}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD AggregateInputFailure(disabled AS LOGIC) AS VOID
+            WithAggregateInputs(disabled, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                driver:Fault := "field"
+                _TALLY := 77
+                LOCAL execute := { =>
+                    SELECT SUM(qty), MAX(qty), COUNT(qty) FROM faultrows INTO CURSOR totals
+                } AS Action
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("totals"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(3, (INT)RecNo())
+                driver:QtyReads := 0
+                execute()
+                Check.Equal(IIF(disabled, 9, 3), driver:QtyReads)
+                VerifyTable(1, "Fresh input after a failed aggregate", TRUE, {{30,20,2}})
+                driver:QtyReads := 0
+                SELECT SUM(qty), MAX(id + 1), COUNT(qty) FROM faultrows INTO CURSOR totals
+                Check.Equal(6, driver:QtyReads)
+                VerifyTable(1, "Mixed aggregate arguments", TRUE, {{30,4,2}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD VolatileAggregateInputs(disabled AS LOGIC) AS VOID
+            WithAggregateInputs(disabled, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DifferentialTests.Calls := List<INT>{}
+                TRY
+                    SELECT SUM(qty), SUM(SqlParityProbe(id)), MAX(qty), SUM(SqlParityProbe(id + 10)) ;
+                        FROM faultrows INTO CURSOR totals
+                    Check.Equal("1,11,2,12,3,13", String.Join(",", DifferentialTests.Calls))
+                    Check.Equal(6, driver:QtyReads)
+                    VerifyTable(1, "Read qty again after a volatile expression", TRUE, {{30,6,20,36}})
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CurrencyInputOverflow(disabled AS LOGIC) AS VOID
+            WithAggregateInputs(disabled, { =>
+                CREATE CURSOR amounts (amt Y)
+                FOR VAR i := 1 TO 2
+                    DbAppend()
+                    FieldPut(1, (CURRENCY)600000000000000m)
+                NEXT
+                // The DISTINCT sum fits, the ordinary sum must still overflow.
+                VAR failure := Check.ThrowsAny<Exception>({ =>
+                    SELECT SUM(DISTINCT amt), SUM(amt) FROM amounts INTO CURSOR totals
+                })
+                Check.Contains("Currency value is out of range.", failure:ToString())
+                Check.False(Used("totals"))
+            })
             RETURN
 
         [Theory, InlineData("top", FALSE), InlineData("seek", FALSE), InlineData("bottom", FALSE)];

@@ -238,6 +238,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC CorrelatedExistsPlans AS INT
     INTERNAL STATIC CorrelatedScalarPlans AS INT
+    INTERNAL STATIC DirectFieldBindings AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT
@@ -599,7 +600,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
-            VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope)
+            VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+            IF outerScope == NULL .AND. outerJoinState == NULL .AND. subquery == NULL .AND. ;
+               CanBindSelectFields(selectCtx, tableNames, whereFacts)
+                expressionEvaluationContext:DirectFieldScope := aliasScope
+            ENDIF
+            VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope, whereFacts)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState, aliasScope)
             VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
@@ -805,7 +811,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
         expressionContext AS SqlExpressionEvaluationContext, ;
-        childCorrelationScope AS SqlCorrelationScope) AS SqlSelectWherePlan
+        childCorrelationScope AS SqlCorrelationScope, whereFacts AS SqlExpressionFacts) AS SqlSelectWherePlan
         VAR plan := SqlSelectWherePlan{}
         IF selectCtx:WhereClause == NULL
             RETURN plan
@@ -822,7 +828,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:SafeForOuterBitmapPruning := IsSafeForOuterBitmapPruning(selectCtx:WhereClause, ;
             childCorrelationScope, expressionContext:SubqueryResults)
 
-        VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
         plan:Facts := whereFacts
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;
            whereFacts:ContainsSubquery .OR. ;
@@ -830,7 +835,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            expressionContext:NullExtendedTables != NULL
             plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
                 selectCtx:WhereClause, expressionContext)
-        ELSE
+        ELSEIF expressionContext:DirectFieldScope != NULL
+            plan:ThreeValueWhere := BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
+        ENDIF
+        IF plan:ThreeValueWhere == NULL
             plan:WhereClause := selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases)
             plan:WhereCodeBlock := MCompile(plan:WhereClause)
         ENDIF
@@ -878,7 +886,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             END TRY
         })
         IF !success
-            rows:PrepareFallback()
+            state:OutputPlan:OrderedRows:Clear()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF

@@ -89,17 +89,6 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         VAR pos := SELF:_positions[index]
         RETURN IIF(pos == SELF:_keyPosition, SELF:Key(), SqlValue.FromField(SELF:_rdd:GetValue(pos)))
 
-    // The bitmap retry can still read the same validated fields directly.
-    INTERNAL METHOD PrepareFallback() AS VOID
-        SELF:_output:OrderedRows:Clear()
-        FOR VAR i := 1 TO SELF:_positions:Length
-            SELF:_output:Projections[i - 1]:Evaluator := SqlExpressionPlan.ForField(SELF:_rdd, (DWORD)SELF:_positions[i])
-        NEXT
-        IF SELF:_output:OrderProjectionIndices[1] == 0
-            SELF:_output:OrderCodeBlocks[0] := SqlExpressionPlan.ForField(SELF:_rdd, (DWORD)SELF:_keyPosition)
-        ENDIF
-        RETURN
-
     // The final sort must break ties in the original scan order, even when walking backwards.
     INTERNAL PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
 

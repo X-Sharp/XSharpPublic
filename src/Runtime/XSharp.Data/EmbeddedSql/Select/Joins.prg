@@ -49,34 +49,67 @@ INTERNAL CLASS SqlSelectJoinPlan
         RETURN
 END CLASS
 
-// Stores incoming record numbers by equality key and probes them for each positioned
-// left row. Values stored in the buckets are physical record numbers so the
-// normal join executor can preserve the RDD's row identity and ordering.
+// Buckets preserve incoming order. Flat joins store physical record numbers
+// and grouped joins store zero-based positions in the right subtree.
 INTERNAL CLASS SqlJoinHashLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
-    PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
-    PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
+    PRIVATE INITONLY _buckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _key AS USUAL[]
 
     STATIC CONSTRUCTOR
         EmptyMatches := List<LONG>{}
         RETURN
 
-    INTERNAL CONSTRUCTOR(outerKeyPlans AS IList<SqlExpressionPlan>, ;
-        buckets AS Dictionary<USUAL[],List<LONG>>)
+    INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>)
         SELF:_outerKeyPlans := outerKeyPlans
-        SELF:_buckets := buckets
+        SELF:_buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
+        SELF:_key := USUAL[]{outerKeyPlans:Count}
+        RETURN
+
+    PRIVATE METHOD ReadKey(plans AS List<SqlExpressionPlan>) AS LOGIC
+        FOR LOCAL i := 1 AS INT TO plans:Count
+            VAR value := plans[i - 1]:Value()
+            IF value:IsNull
+                RETURN FALSE
+            ENDIF
+            SELF:_key[i] := value
+        NEXT
+        RETURN TRUE
+
+    PRIVATE METHOD GetBucket(create AS LOGIC) AS List<LONG>
+        IF !SELF:_buckets:TryGetValue(SELF:_key, OUT VAR bucket) .AND. create
+            // Only a new bucket takes ownership of the key.
+            bucket := List<LONG>{}
+            SELF:_buckets:Add(SELF:_key, bucket)
+            SELF:_key := USUAL[]{SELF:_key:Length}
+        ENDIF
+        RETURN bucket
+
+    INTERNAL METHOD AddLeftKey() AS VOID
+        IF SELF:ReadKey(SELF:_outerKeyPlans)
+            SELF:GetBucket(TRUE)
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD AddRecord(rdd AS IRdd, recordNumber AS LONG, positions AS INT[], leftBuilt AS LOGIC) AS VOID
+        FOR LOCAL i := 1 AS INT TO positions:Length
+            SELF:_key[i] := SqlValue.FromField(rdd:GetValue(positions[i]))
+            IF SELF:_key[i]:IsNull
+                RETURN
+            ENDIF
+        NEXT
+        SELF:GetBucket(!leftBuilt)?:Add(recordNumber)
+        RETURN
+
+    INTERNAL METHOD AddGroupedRow(plans AS List<SqlExpressionPlan>, rowIndex AS INT) AS VOID
+        IF SELF:ReadKey(plans)
+            SELF:GetBucket(TRUE):Add(rowIndex)
+        ENDIF
         RETURN
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        VAR probeKey := USUAL[]{SELF:_outerKeyPlans:Count}
-        FOR LOCAL i := 1 AS INT TO SELF:_outerKeyPlans:Count
-            VAR value := SELF:_outerKeyPlans[i - 1]:Value()
-            probeKey[i] := value
-            IF value:IsNull
-                RETURN EmptyMatches
-            ENDIF
-        NEXT
-        IF SELF:_buckets:TryGetValue(probeKey, OUT VAR matches)
+        IF SELF:ReadKey(SELF:_outerKeyPlans) .AND. SELF:_buckets:TryGetValue(SELF:_key, OUT VAR matches)
             RETURN matches
         ENDIF
         RETURN EmptyMatches
@@ -513,7 +546,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             innerFieldPositions[pairIndex] := innerFieldPos
         NEXT
 
-        VAR buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
+        VAR lookup := SqlJoinHashLookup{outerKeyPlans}
         LOCAL leftBuilt := FALSE AS LOGIC
         IF buildLeft
             VAR outerRdd := SqlWorkarea.TryGetRdd(outerTables[0])
@@ -526,12 +559,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF outerRecords != NULL
                     FOREACH VAR recNo IN outerRecords
                         SqlWorkarea.GoToChecked(outerRdd, (DWORD)recNo)
-                        AddLeftJoinKey(outerKeyPlans, buckets)
+                        lookup:AddLeftKey()
                     NEXT
                 ELSE
                     SqlWorkarea.GoTopChecked(outerRdd)
                     DO WHILE !outerRdd:EoF
-                        AddLeftJoinKey(outerKeyPlans, buckets)
+                        lookup:AddLeftKey()
                         SqlWorkarea.SkipChecked(outerRdd, 1)
                     ENDDO
                 ENDIF
@@ -540,71 +573,34 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF SqlIndexHelper.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
-                buckets:Clear()
+                lookup := SqlJoinHashLookup{outerKeyPlans}
             FINALLY
                 RestoreSourcePosition(outerRdd, savedRecNo, wasBof, wasEof, areaScope)
             END TRY
         ENDIF
-        LOCAL probeKey := IIF(leftBuilt, USUAL[]{keyPairs:Count}, NULL) AS USUAL[]
         TRY
             IF innerRecords != NULL
                 FOREACH VAR recordNumber IN innerRecords
-                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE, probeKey)
+                    SqlWorkarea.GoToChecked(innerRdd, (DWORD)recordNumber)
+                    lookup:AddRecord(innerRdd, recordNumber, innerFieldPositions, leftBuilt)
                 NEXT
             ELSE
                 SqlWorkarea.GoTopChecked(innerRdd)
                 DO WHILE !innerRdd:EoF
-                    VAR recordNumber := (LONG)innerRdd:RecNo
-                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE, probeKey)
+                    lookup:AddRecord(innerRdd, (LONG)innerRdd:RecNo, innerFieldPositions, leftBuilt)
                     SqlWorkarea.SkipChecked(innerRdd, 1)
                 ENDDO
             ENDIF
             IF leftBuilt
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
             ENDIF
-            RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
+            RETURN lookup
         CATCH failure AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(failure)
                 THROW
             ENDIF
             RETURN NULL
         END TRY
-
-    PRIVATE STATIC METHOD AddLeftJoinKey(plans AS IList<SqlExpressionPlan>, ;
-        buckets AS Dictionary<USUAL[],List<LONG>>) AS VOID
-        VAR key := USUAL[]{plans:Count}
-        FOR LOCAL i := 1 AS INT TO plans:Count
-            key[i] := plans[i - 1]:Value()
-            IF key[i]:IsNull
-                RETURN
-            ENDIF
-        NEXT
-        IF !buckets:ContainsKey(key)
-            buckets:Add(key, List<LONG>{})
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD AddJoinHashRecord(innerRdd AS IRdd, recordNumber AS LONG, ;
-        innerFieldPositions AS INT[], buckets AS Dictionary<USUAL[],List<LONG>>, ;
-        sourceRecordIsCurrent AS LOGIC, probeKey := NULL AS USUAL[]) AS VOID
-        IF !sourceRecordIsCurrent
-            SqlWorkarea.GoToChecked(innerRdd, (DWORD)recordNumber)
-        ENDIF
-        VAR key := IIF(probeKey != NULL, probeKey, USUAL[]{innerFieldPositions:Length})
-        FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length
-            key[i] := SqlValue.FromField(innerRdd:GetValue(innerFieldPositions[i]))
-            IF key[i]:IsNull
-                RETURN
-            ENDIF
-        NEXT
-        IF buckets:TryGetValue(key, OUT VAR bucket)
-            bucket:Add(recordNumber)
-        ELSEIF probeKey == NULL
-            VAR newBucket := List<LONG>{}
-            newBucket:Add(recordNumber)
-            buckets[key] := newBucket
-        ENDIF
-        RETURN
 
     PRIVATE STATIC METHOD IsIndexJoinSeekFieldPair(outerFieldType AS STRING, innerFieldType AS STRING) AS LOGIC
         IF String.IsNullOrEmpty(outerFieldType) .OR. String.IsNullOrEmpty(innerFieldType)

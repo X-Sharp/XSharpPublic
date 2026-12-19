@@ -213,8 +213,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        [Theory, InlineData("goto"), InlineData("field")];
-        PUBLIC METHOD StreamingLeftJoinFailure(operation AS STRING) AS VOID
+        [Theory, InlineData("goto", FALSE), InlineData("field", FALSE), InlineData("goto", TRUE), InlineData("field", TRUE)];
+        PUBLIC METHOD StreamingOuterJoinFailure(operation AS STRING, unmatchedRight AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 DbGoTo(3)
@@ -222,9 +222,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO feed VALUES (1)
                 VAR areas := RuntimeState.Workareas
                 VAR caller := areas:CurrentWorkarea
-                VAR plans := SqlOptimizationCount("StreamingLeftJoins")
+                VAR plans := SqlOptimizationCount("StreamingOuterJoins")
                 LOCAL execute := { =>
-                    SELECT f.id, j.id AS matched FROM faultrows f LEFT JOIN feed j ON f.id = j.id INTO CURSOR joined
+                    IF unmatchedRight
+                        SELECT f.id, j.id AS matched FROM feed j RIGHT JOIN faultrows f ON j.id = f.id INTO CURSOR joined
+                    ELSE
+                        SELECT f.id, j.id AS matched FROM faultrows f LEFT JOIN feed j ON f.id = j.id INTO CURSOR joined
+                    ENDIF
                 } AS Action
                 // Skip can also call GoTo during the initial record-number scan.
                 driver:FailWhen := { => Used("joined") .AND. areas:GetRDD(areas:FindAlias("joined")):RecCount == 1 }
@@ -235,7 +239,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 ELSE
                     Check.ThrowsAny<RddError>(execute)
                 ENDIF
-                Check.Equal(plans + 1, SqlOptimizationCount("StreamingLeftJoins"))
+                Check.Equal(plans + 1, SqlOptimizationCount("StreamingOuterJoins"))
                 Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("joined"))
                 Check.Same(caller, areas:CurrentWorkarea)
@@ -248,7 +252,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // An existing target must survive a failed ON evaluation.
                 driver:Fault := "field"
                 Check.ThrowsAny<IOException>(execute)
-                Check.Equal(plans + 2, SqlOptimizationCount("StreamingLeftJoins"))
+                Check.Equal(plans + 2, SqlOptimizationCount("StreamingOuterJoins"))
                 Check.Same(original, areas:CurrentWorkarea)
                 VerifyTable(3, "Preserve the successful retry", TRUE, {{1,1}, {2,NULL}, {3,NULL}})
             }, FALSE)

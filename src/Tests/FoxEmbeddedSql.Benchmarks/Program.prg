@@ -130,8 +130,16 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarHighCard", { warmup, runs => CorrelatedScalarHighCardBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
-    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutHash", { warmup, runs => LeftJoinFanOutBenchmark(warmup, runs, FALSE) }})
-    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutIndex", { warmup, runs => LeftJoinFanOutBenchmark(warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "LEFT", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "LEFT", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocRightHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "RIGHT", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocRightIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "RIGHT", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocFullHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "FULL", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocFullIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "FULL", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashUnique", { warmup, runs => HashKeyBenchmark(warmup, runs, 2048) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashDuplicate", { warmup, runs => HashKeyBenchmark(warmup, runs, 64) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashComposite", { warmup, runs => HashKeyBenchmark(warmup, runs, 64, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocGroupedScan", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCatalog", { warmup, runs => RiCatalogBenchmark(warmup, runs) }})
@@ -754,7 +762,25 @@ FUNCTION LeftJoinIndexLookupBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { disabled => CheckOptimizerCounter("IndexJoins") })
     RETURN
 
-FUNCTION LeftJoinFanOutBenchmark(warmups AS INT, iterations AS INT, indexed AS LOGIC) AS VOID
+FUNCTION HashKeyBenchmark(warmups AS INT, iterations AS INT, keyCount AS INT, composite := FALSE AS LOGIC) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_hj_l (Id I, Bucket I)
+    CREATE CURSOR bench_hj_r (Id I, Bucket I)
+    // Each right row has one matching probe. Vary only the number and width of stored keys.
+    FOR LOCAL i := 0 AS INT TO 4095
+        LOCAL bucket := (i - i % keyCount) / keyCount AS INT
+        INSERT INTO bench_hj_l VALUES (IIF(composite, i % keyCount, i), bucket)
+        IF i < 2048
+            INSERT INTO bench_hj_r VALUES (i % keyCount, bucket % 4)
+        ENDIF
+    NEXT
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_hj_l l JOIN bench_hj_r r ON l.Id = r.Id" + ;
+        IIF(composite, " AND l.Bucket = r.Bucket", "") + " INTO CURSOR bench_hj_result"
+    ReportBenchmark(query, "bench_hj_result", warmups, iterations, { => VerifyResultCount(2048) }, ;
+        FALSE, { disabled => CheckOptimizerCounter("HashJoins") })
+    RETURN
+
+FUNCTION JoinFanOutBenchmark(warmups AS INT, iterations AS INT, kind AS STRING, indexed AS LOGIC) AS VOID
     SET OPTIMIZE ON
     CREATE CURSOR bench_lj_left (Id I)
     CREATE CURSOR bench_lj_right (LeftId I)
@@ -764,23 +790,29 @@ FUNCTION LeftJoinFanOutBenchmark(warmups AS INT, iterations AS INT, indexed AS L
     FOR LOCAL i := 0 AS INT TO 4999
         INSERT INTO bench_lj_right VALUES (i % 100)
     NEXT
+    VAR leftOnly := IIF(kind == "RIGHT", 0, 200)
+    VAR rightOnly := IIF(kind == "LEFT", 0, 100)
+    FOR LOCAL i := 1 AS INT TO rightOnly
+        INSERT INTO bench_lj_right VALUES (199 + i)
+    NEXT
     IF indexed
         SELECT bench_lj_right
         INDEX ON LeftId TAG lj_lid
         OrdSetFocus(0)
     ENDIF
 
-    VAR query := "SELECT COUNT(*) AS RowCount, COUNT(r.LeftId) AS MatchCount FROM bench_lj_left l " + ;
-        "LEFT JOIN bench_lj_right r ON l.Id = r.LeftId INTO CURSOR bench_lj_result"
+    VAR query := "SELECT COUNT(*) AS RowCount, COUNT(r.LeftId) AS RightRows" + ;
+        IIF(rightOnly > 0, ", COUNT(l.Id) AS LeftRows", "") + " FROM bench_lj_left l " + ;
+        kind + " JOIN bench_lj_right r ON l.Id = r.LeftId INTO CURSOR bench_lj_result"
     ReportBenchmark(query, "bench_lj_result", warmups, iterations, { =>
-        VerifyResultCount(10200)
-        IF (INT)FieldGet(2) != 10000
-            THROW Exception{"Expected 10000 matching pairs"}
+        VerifyResultCount(10000 + leftOnly + rightOnly)
+        IF (INT)FieldGet(2) != 10000 + rightOnly .OR. (rightOnly > 0 .AND. (INT)FieldGet(3) != 10000 + leftOnly)
+            THROW Exception{"Unexpected unmatched rows in " + kind + " JOIN"}
         ENDIF
     }, FALSE, { disabled => CheckOptimizerCounter(IIF(indexed, "IndexJoins", "HashJoins")) })
     RETURN
 
-FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT, scan := FALSE AS LOGIC) AS VOID
     SET OPTIMIZE ON
     CREATE CURSOR bench_gj_l (Id I)
     CREATE CURSOR bench_gj_m (Id I)
@@ -793,10 +825,11 @@ FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
         INSERT INTO bench_gj_r VALUES (i)
     NEXT
 
-    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_gj_l l " + ;
-        "LEFT JOIN (bench_gj_m m RIGHT JOIN bench_gj_r r ON m.Id = r.Id) ON l.Id = r.Id " + ;
-        "INTO CURSOR bench_gj_result", ;
-        "bench_gj_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE, ;
+    // The non-equality join accepts 45 out of 40,000 candidate pairs.
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_gj_l l " + IIF(scan, "JOIN", "LEFT JOIN") + ;
+        " (bench_gj_m m RIGHT JOIN bench_gj_r r ON m.Id = r.Id) ON " + ;
+        IIF(scan, "l.Id > r.Id + 190", "l.Id = r.Id") + " INTO CURSOR bench_gj_result"
+    ReportBenchmark(query, "bench_gj_result", warmups, iterations, { => VerifyResultCount(IIF(scan, 45, 200)) }, !scan, ;
         { disabled => CheckOptimizerCounter("HashJoins") })
     RETURN
 

@@ -47,10 +47,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CanStreamLeftJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
+    PRIVATE STATIC METHOD CanStreamOuterJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
         // Finish ON checks before replacing an existing target or allowing early exit.
-        IF rdds:Length != 2 .OR. query:Joins[0]:Kind != FoxSelectJoinKind.Left .OR. ;
-           !SqlOptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
+        IF rdds:Length != 2 .OR. !SqlOptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
            SqlWorkarea.TryGetRdd(SelectResultAlias(query)) != NULL .OR. ;
            !HasStableJoinExpressions(query) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN FALSE
@@ -149,7 +148,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
         VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState?:NullExtendedTables, outerScope)
-        VAR streamLeft := allowStreaming .AND. CanStreamLeftJoin(selectCtx, tableRdds, joinBundle:ChildScope)
+        VAR streamOuter := allowStreaming .AND. hasOuter .AND. CanStreamOuterJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope)
         LOCAL sourceRecords := List<LONG>[]{tableCount} AS List<LONG>[]
         VAR firstBitmap := TryGetJoinSourceBitmap(whereBitmaps, tableNames[1], TRUE)
@@ -159,7 +158,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR joinCodeBlocks := joinBundle:Plans
         LOCAL recordedPrefilteredJoin := FALSE AS LOGIC
 
-        IF !streamLeft
+        IF !streamOuter
             FOREACH VAR firstRecord IN sourceRecords[1]
                 VAR row := LONG[]{tableCount}
                 row[1] := firstRecord
@@ -172,8 +171,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL rightSourceIndex := joinIndex + 1 AS INT
             VAR rightTableName := tableNames[joinIndex + 2]
             VAR isCrossJoin := joinContext:Kind == FoxSelectJoinKind.Cross
-            VAR needsRightRecordsList := physicalRecordOrder .OR. isCrossJoin .OR. ;
-                joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
+            VAR preserveLeft := joinContext:Kind == FoxSelectJoinKind.Left .OR. joinContext:Kind == FoxSelectJoinKind.Full
+            VAR preserveRight := joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
             VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargets(selectCtx, joinIndex, runtimeState)
             VAR rightBitmap := TryGetJoinSourceBitmap(whereBitmaps, rightTableName, !hasOuter)
             IF rightBitmap != NULL
@@ -181,7 +180,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             LOCAL rightRecords := NULL AS List<LONG>
-            IF needsRightRecordsList
+            IF physicalRecordOrder .OR. isCrossJoin .OR. preserveRight
                 rightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, physicalRecordOrder)
                 sourceRecords[rightSourceIndex + 1] := rightRecords
             ENDIF
@@ -205,15 +204,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             LOCAL findMatches := { => indexLookup?:FindMatches() ?? hashLookup?:FindMatches() ?? rightRecords } AS Func<List<LONG>>
             VAR predicatePlan := joinCodeBlocks[joinIndex]
-            IF streamLeft
-                runtimeState:OuterJoinRows := SqlSelectLeftJoinRows{tableRdds, sourceRecords[1], rightTableName, ;
-                    findMatches, predicatePlan:Plan, runtimeState}
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingLeftJoins)
+            IF streamOuter
+                runtimeState:OuterJoinRows := SqlSelectStreamingOuterRows{tableNames, tableRdds, sourceRecords, ;
+                    joinContext:Kind, findMatches, predicatePlan:Plan, runtimeState}
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingOuterJoins)
                 RETURN NULL
             ENDIF
 
             VAR joinedRows := List<LONG[]>{}
-            VAR matchedRightRecords := HashSet<LONG>{}
+            VAR matchedRightRecords := IIF(preserveRight, HashSet<LONG>{}, NULL)
             FOREACH VAR leftRow IN rows
                 LOCAL foundMatch := FALSE AS LOGIC
                 PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
@@ -223,35 +222,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     runtimeState?:SetNullExtended(rightTableName, FALSE)
                     SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
 
-                    LOCAL matches := isCrossJoin AS LOGIC
-                    IF !matches
-                        matches := MatchesOuterJoin(predicatePlan, joinBundle, outOfScopeTargets, runtimeState)
-                    ENDIF
-
-                    IF matches
-                        VAR joinedRow := LONG[]{tableCount}
-                        FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
-                            joinedRow[sourceIndex] := leftRow[sourceIndex]
-                        NEXT
+                    IF isCrossJoin .OR. MatchesOuterJoin(predicatePlan, joinBundle, outOfScopeTargets, runtimeState)
+                        VAR joinedRow := CloneJoinRow(leftRow)
                         joinedRow[joinIndex + 2] := rightRecord
                         foundMatch := TRUE
-                        matchedRightRecords:Add(rightRecord)
+                        matchedRightRecords?:Add(rightRecord)
                         joinedRows:Add(joinedRow)
                     ENDIF
                 NEXT
 
-                IF !foundMatch .AND. ;
-                   (joinContext:Kind == FoxSelectJoinKind.Left .OR. joinContext:Kind == FoxSelectJoinKind.Full)
-                    VAR unmatchedLeftRow := LONG[]{tableCount}
-                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
-                        unmatchedLeftRow[sourceIndex] := leftRow[sourceIndex]
-                    NEXT
-                    unmatchedLeftRow[joinIndex + 2] := 0
-                    joinedRows:Add(unmatchedLeftRow)
+                IF !foundMatch .AND. preserveLeft
+                    joinedRows:Add(leftRow)
                 ENDIF
             NEXT
 
-            IF joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
+            IF preserveRight
                 AppendUnmatchedRightJoinRows(tableCount, joinIndex, rightRecords, ;
                     matchedRightRecords, joinedRows)
             ENDIF
@@ -332,9 +317,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
             VAR unmatchedRightRow := LONG[]{tableCount}
-            FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
-                unmatchedRightRow[sourceIndex] := 0
-            NEXT
             unmatchedRightRow[joinIndex + 2] := rightRecord
             joinedRows:Add(unmatchedRightRow)
         NEXT
@@ -456,7 +438,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PrepareSubqueryExpression(predicate:RefreshExpression, bundle:ChildScope, ;
                 SqlSubqueryPreparationMode.RefreshCorrelated, bundle:SubqueryResults)
         ENDIF
-        RETURN predicate:Plan:Evaluate() == SqlTriState.True
+        RETURN MatchesPredicate(predicate:Plan)
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
@@ -526,18 +508,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD TryBuildGroupedJoinHashTable(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
+    PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
         tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
-        rightRows AS List<LONG[]>, runtimeState AS SqlOuterJoinRuntimeState, ;
-        leftKeyPlans OUT List<SqlExpressionPlan>, rightBuckets OUT Dictionary<USUAL[],List<INT>>) AS LOGIC
-        leftKeyPlans := NULL
-        rightBuckets := NULL
+        rightRows AS List<LONG[]>, runtimeState AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
         VAR leftSet := HashSet<STRING>{leftTables, StringComparer.OrdinalIgnoreCase}
         VAR rightSet := HashSet<STRING>{rightTables, StringComparer.OrdinalIgnoreCase}
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
         CollectGroupedJoinEquiKeys(node:OnClause, selectCtx:TableAliases, leftSet, rightSet, keyPairs)
         IF keyPairs:Count == 0
-            RETURN FALSE
+            RETURN NULL
         ENDIF
 
         VAR evalContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, NULL, NULL, runtimeState?:NullExtendedTables}
@@ -547,7 +526,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR leftTable := ResolveSourceTable(pair:OuterField:Table, selectCtx:TableAliases)
             VAR rightTable := ResolveSourceTable(pair:InnerField:Table, selectCtx:TableAliases)
             IF !SqlEqualityKeyFieldsCompatible(leftTable, pair:OuterField:Name, rightTable, pair:InnerField:Name)
-                RETURN FALSE
+                RETURN NULL
             ENDIF
             LOCAL lp AS SqlExpressionPlan
             LOCAL rp AS SqlExpressionPlan
@@ -558,46 +537,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF SqlIndexHelper.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
-                RETURN FALSE
+                RETURN NULL
             END TRY
             IF lp == NULL .OR. rp == NULL
-                RETURN FALSE
+                RETURN NULL
             ENDIF
             compiledLeft:Add(lp)
             compiledRight:Add(rp)
         NEXT
 
-        VAR buckets := Dictionary<USUAL[],List<INT>>{SqlEqualityKeyComparer{}}
-        LOCAL keyCount := compiledRight:Count AS INT
-        VAR keyBuffer := USUAL[]{keyCount}
+        VAR lookup := SqlJoinHashLookup{compiledLeft}
         FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
             PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
-            LOCAL hasNull := FALSE AS LOGIC
-            FOR LOCAL k := 1 AS INT TO keyCount
-                VAR keyVal := compiledRight[k - 1]:Value()
-                IF keyVal:IsNull
-                    hasNull := TRUE
-                    EXIT
-                ENDIF
-                keyBuffer[k] := keyVal
-            NEXT
-            IF !hasNull
-                IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
-                    VAR storedKey := USUAL[]{keyCount}
-                    FOR LOCAL k := 1 AS INT TO keyCount
-                        storedKey[k] := keyBuffer[k]
-                    NEXT
-                    bucket := List<INT>{}
-                    buckets[storedKey] := bucket
-                ENDIF
-                bucket:Add(rightIndex)
-            ENDIF
+            lookup:AddGroupedRow(compiledRight, rightIndex)
         NEXT
-
-        leftKeyPlans := compiledLeft
-        rightBuckets := buckets
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        RETURN TRUE
+        RETURN lookup
 
     PRIVATE STATIC METHOD BuildGroupedJoinNodeRows(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
         tableRdds AS IRdd[], sourceRecords AS List<LONG>[], joinBundle AS SqlJoinPredicateBundle, physicalRecordOrder AS LOGIC, ;
@@ -617,10 +572,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN rows
         ENDIF
 
+        // Rows are immutable and already contain zero for all sources outside their subtree.
+        VAR preserveLeft := node:JoinKind == FoxSelectJoinKind.Left .OR. node:JoinKind == FoxSelectJoinKind.Full
+        VAR preserveRight := node:JoinKind == FoxSelectJoinKind.Right .OR. node:JoinKind == FoxSelectJoinKind.Full
         VAR leftRows := BuildGroupedJoinNodeRows(node:LeftNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
-        IF leftRows:Count == 0 .AND. (node:JoinKind == FoxSelectJoinKind.Inner .OR. ;
-                                      node:JoinKind == FoxSelectJoinKind.Left .OR. ;
-                                      node:JoinKind == FoxSelectJoinKind.Cross)
+        IF leftRows:Count == 0 .AND. !preserveRight
             RETURN rows
         ENDIF
 
@@ -642,7 +598,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightTableName := (STRING)selectCtx:TableList[rightLeafIndex]
             VAR rightRdd := tableRdds[rightLeafIndex + 1]
             LOCAL rightEstCount := (LONG)rightRdd:RecCount AS LONG
-            IF leftRows:Count > 0 .AND. rightEstCount > 0 .AND. leftRows:Count <= rightEstCount
+            IF leftRows:Count <= rightEstCount
                 VAR indexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, FALSE, selectCtx:TableAliases, ;
                     leftTables, rightTableName, NULL, NULL, runtimeState?:NullExtendedTables)
                 IF indexLookup != NULL
@@ -654,19 +610,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         FOREACH VAR rightRecNo IN indexLookup:FindMatches()
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
                             SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
-                            LOCAL matches := FALSE AS LOGIC
-                            matches := MatchesOuterJoin(predicatePlan, joinBundle)
-                            IF matches
+                            IF MatchesOuterJoin(predicatePlan, joinBundle)
                                 VAR joinedRow := CloneJoinRow(leftRow)
                                 joinedRow[rightLeafIndex + 1] := rightRecNo
                                 foundMatch := TRUE
                                 rows:Add(joinedRow)
                             ENDIF
                         NEXT
-                        IF !foundMatch .AND. node:JoinKind == FoxSelectJoinKind.Left
-                            VAR unmatchedLeft := CloneJoinRow(leftRow)
-                            FillNullJoinSources(node:RightNode, unmatchedLeft)
-                            rows:Add(unmatchedLeft)
+                        IF !foundMatch .AND. preserveLeft
+                            rows:Add(leftRow)
                         ENDIF
                     NEXT
                     RETURN rows
@@ -676,94 +628,49 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR rightRows := BuildGroupedJoinNodeRows(node:RightNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
         IF rightRows:Count == 0
-            IF node:JoinKind == FoxSelectJoinKind.Left .OR. node:JoinKind == FoxSelectJoinKind.Full
-                FOREACH VAR leftRow IN leftRows
-                    VAR unmatchedLeft := CloneJoinRow(leftRow)
-                    FillNullJoinSources(node:RightNode, unmatchedLeft)
-                    rows:Add(unmatchedLeft)
-                NEXT
-            ENDIF
-            RETURN rows
-        ENDIF
-        IF leftRows:Count == 0
-            IF node:JoinKind == FoxSelectJoinKind.Right .OR. node:JoinKind == FoxSelectJoinKind.Full
-                FOREACH VAR rightRow IN rightRows
-                    VAR unmatchedRight := CloneJoinRow(rightRow)
-                    FillNullJoinSources(node:LeftNode, unmatchedRight)
-                    rows:Add(unmatchedRight)
-                NEXT
-            ENDIF
-            RETURN rows
+            RETURN IIF(preserveLeft, leftRows, rows)
+        ELSEIF leftRows:Count == 0
+            RETURN rightRows
         ENDIF
 
-        LOCAL leftKeyPlans := NULL AS List<SqlExpressionPlan>
-        LOCAL rightBuckets := NULL AS Dictionary<USUAL[],List<INT>>
-        LOCAL useHash := canOptimize .AND. TryBuildGroupedJoinHashTable(node, selectCtx, tableRdds, leftTables, rightTables, ;
-            rightLeaves, rightRows, runtimeState, OUT leftKeyPlans, OUT rightBuckets) AS LOGIC
-        LOCAL probeBuffer := IIF(useHash, USUAL[]{leftKeyPlans:Count}, NULL) AS USUAL[]
-
-        VAR matchedRightRows := LOGIC[]{rightRows:Count}
+        VAR lookup := IIF(canOptimize, TryCreateGroupedJoinHashLookup(node, selectCtx, tableRdds, ;
+            leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
+        VAR matchedRightRows := IIF(preserveRight, LOGIC[]{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]
-        FOR LOCAL leftIndex := 0 AS INT TO leftRows:Count - 1
-            VAR leftRow := leftRows[leftIndex]
+        FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
-
-            IF useHash
+            LOCAL candidates := NULL AS List<LONG>
+            IF lookup != NULL
                 PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
-                LOCAL hasNullKey := FALSE AS LOGIC
-                FOR LOCAL k := 1 AS INT TO leftKeyPlans:Count
-                    VAR keyVal := leftKeyPlans[k - 1]:Value()
-                    IF keyVal:IsNull
-                        hasNullKey := TRUE
-                        EXIT
-                    ENDIF
-                    probeBuffer[k] := keyVal
-                NEXT
-                IF !hasNullKey .AND. rightBuckets:TryGetValue(probeBuffer, OUT VAR candidates)
-                    FOREACH VAR rightIndex IN candidates
-                        PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
-                        LOCAL matches := FALSE AS LOGIC
-                        matches := MatchesOuterJoin(predicate, joinBundle)
-                        IF matches
-                            foundMatch := TRUE
-                            matchedRightRows[rightIndex + 1] := TRUE
-                            rows:Add(CombineJoinRows(leftRow, rightRows[rightIndex]))
-                        ENDIF
-                    NEXT
-                ENDIF
-            ELSE
-                FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
-                    VAR joinedRow := CombineJoinRows(leftRow, rightRows[rightIndex])
-                    PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
-                    PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
-                    LOCAL matches := node:JoinKind == FoxSelectJoinKind.Cross AS LOGIC
-                    IF !matches
-                        matches := MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
-                    ENDIF
-                    IF matches
-                        foundMatch := TRUE
-                        matchedRightRows[rightIndex + 1] := TRUE
-                        rows:Add(joinedRow)
-                    ENDIF
-                NEXT
+                candidates := lookup:FindMatches()
             ENDIF
+            VAR count := IIF(candidates != NULL, candidates:Count, rightRows:Count)
+            FOR LOCAL i := 0 AS INT TO count - 1
+                VAR rightIndex := IIF(candidates != NULL, candidates[i], i)
+                IF candidates == NULL
+                    PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
+                ENDIF
+                VAR rightRow := rightRows[rightIndex]
+                PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRow, runtimeState)
+                IF node:JoinKind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
+                    foundMatch := TRUE
+                    IF preserveRight
+                        matchedRightRows[rightIndex + 1] := TRUE
+                    ENDIF
+                    rows:Add(CombineJoinRows(leftRow, rightRow))
+                ENDIF
+            NEXT
 
-            IF !foundMatch .AND. (node:JoinKind == FoxSelectJoinKind.Left .OR. ;
-                                   node:JoinKind == FoxSelectJoinKind.Full)
-                LOCAL unmatchedLeft := CloneJoinRow(leftRow) AS LONG[]
-                FillNullJoinSources(node:RightNode, unmatchedLeft)
-                rows:Add(unmatchedLeft)
+            IF !foundMatch .AND. preserveLeft
+                rows:Add(leftRow)
             ENDIF
         NEXT
 
-        IF node:JoinKind == FoxSelectJoinKind.Right .OR. node:JoinKind == FoxSelectJoinKind.Full
+        IF preserveRight
             FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
-                IF matchedRightRows[rightIndex + 1]
-                    LOOP
+                IF !matchedRightRows[rightIndex + 1]
+                    rows:Add(rightRows[rightIndex])
                 ENDIF
-                LOCAL unmatchedRight := CloneJoinRow(rightRows[rightIndex]) AS LONG[]
-                FillNullJoinSources(node:LeftNode, unmatchedRight)
-                rows:Add(unmatchedRight)
             NEXT
         ENDIF
         RETURN rows
@@ -786,15 +693,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             result[sourceIndex] := sourceRow[sourceIndex]
         NEXT
         RETURN result
-
-    PRIVATE STATIC METHOD FillNullJoinSources(node AS FoxSelectFromNode, row AS LONG[]) AS VOID
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            row[node:LeafIndex + 1] := 0
-            RETURN
-        ENDIF
-        FillNullJoinSources(node:LeftNode, row)
-        FillNullJoinSources(node:RightNode, row)
-        RETURN
 
     PRIVATE STATIC METHOD CaptureWorkAreaRecordNumbers(selectCtx AS FoxSelectContext) AS Dictionary<STRING,LONG>
         VAR result := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase}

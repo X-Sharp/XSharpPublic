@@ -611,25 +611,36 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
-INTERNAL SEALED CLASS SqlSelectLeftJoinRows IMPLEMENTS ISqlSelectRowSource
+INTERNAL SEALED CLASS SqlSelectStreamingOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _left AS IRdd
     PRIVATE _right AS IRdd
     PRIVATE _leftRecords AS List<LONG>
+    PRIVATE _rightRecords AS List<LONG>
+    PRIVATE _leftTable AS STRING
     PRIVATE _rightTable AS STRING
+    PRIVATE _preserveLeft AS LOGIC
+    PRIVATE _matchedRight AS HashSet<LONG>
     PRIVATE _findMatches AS Func<List<LONG>>
     PRIVATE _predicate AS SqlExpressionPlan
     PRIVATE _state AS SqlOuterJoinRuntimeState
     PRIVATE _candidates AS List<LONG>
     PRIVATE _leftIndex AS INT
+    PRIVATE _rightIndex AS INT
     PRIVATE _candidateIndex AS INT
     PRIVATE _matched AS LOGIC
 
-    INTERNAL CONSTRUCTOR(rdds AS IRdd[], leftRecords AS List<LONG>, rightTable AS STRING, ;
+    INTERNAL CONSTRUCTOR(tables AS STRING[], rdds AS IRdd[], records AS List<LONG>[], kind AS FoxSelectJoinKind, ;
         findMatches AS Func<List<LONG>>, predicate AS SqlExpressionPlan, state AS SqlOuterJoinRuntimeState)
         SELF:_left := rdds[1]
         SELF:_right := rdds[2]
-        SELF:_leftRecords := leftRecords
-        SELF:_rightTable := rightTable
+        SELF:_leftTable := tables[1]
+        SELF:_rightTable := tables[2]
+        SELF:_leftRecords := records[1]
+        SELF:_preserveLeft := kind != FoxSelectJoinKind.Right
+        IF kind != FoxSelectJoinKind.Left
+            SELF:_rightRecords := records[2]
+            SELF:_matchedRight := HashSet<LONG>{}
+        ENDIF
         SELF:_findMatches := findMatches
         SELF:_predicate := predicate
         SELF:_state := state
@@ -639,7 +650,7 @@ INTERNAL SEALED CLASS SqlSelectLeftJoinRows IMPLEMENTS ISqlSelectRowSource
         DO WHILE TRUE
             IF SELF:_candidates == NULL
                 IF SELF:_leftIndex >= SELF:_leftRecords:Count
-                    RETURN FALSE
+                    RETURN SELF:NextUnmatchedRight()
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
                 SqlWorkarea.GoToChecked(SELF:_left, (DWORD)SELF:_leftRecords[SELF:_leftIndex++])
@@ -648,19 +659,34 @@ INTERNAL SEALED CLASS SqlSelectLeftJoinRows IMPLEMENTS ISqlSelectRowSource
                 SELF:_matched := FALSE
             ENDIF
             DO WHILE SELF:_candidateIndex < SELF:_candidates:Count
-                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_candidates[SELF:_candidateIndex++])
+                VAR rightRecord := SELF:_candidates[SELF:_candidateIndex++]
+                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)rightRecord)
                 IF SELF:_predicate:Evaluate() == SqlTriState.True
                     // A later WHERE rejection must not produce an unmatched row.
                     SELF:_matched := TRUE
+                    SELF:_matchedRight?:Add(rightRecord)
                     RETURN TRUE
                 ENDIF
             ENDDO
             SELF:_candidates := NULL
-            IF !SELF:_matched
+            IF !SELF:_matched .AND. SELF:_preserveLeft
                 SELF:_state:SetNullExtended(SELF:_rightTable, TRUE)
                 RETURN TRUE
             ENDIF
         ENDDO
+
+    // RIGHT and FULL append right-only rows in the original source order.
+    PRIVATE METHOD NextUnmatchedRight() AS LOGIC
+        DO WHILE SELF:_rightRecords != NULL .AND. SELF:_rightIndex < SELF:_rightRecords:Count
+            VAR rightRecord := SELF:_rightRecords[SELF:_rightIndex++]
+            IF !SELF:_matchedRight:Contains(rightRecord)
+                SELF:_state:SetNullExtended(SELF:_leftTable, TRUE)
+                SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
+                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)rightRecord)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        RETURN FALSE
 END CLASS
 
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource

@@ -3156,12 +3156,12 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
 
         VAR indexBefore := SqlOptimizationCount("IndexJoins")
         VAR preBefore := SqlOptimizationCount("WherePrefilteredJoins")
-        VAR streamed := SqlOptimizationCount("StreamingLeftJoins")
+        VAR streamed := SqlOptimizationCount("StreamingOuterJoins")
         SELECT l.Id, r.Val FROM oj_left l LEFT JOIN oj_right r ON l.Id = r.LeftId ;
             WHERE l.Region = "EU  " ORDER BY l.Id INTO CURSOR oj_res
         VerifySqlOptimization("IndexJoins", indexBefore)
         VerifySqlOptimization("WherePrefilteredJoins", preBefore)
-        VerifySqlOptimization("StreamingLeftJoins", streamed)
+        VerifySqlOptimization("StreamingOuterJoins", streamed)
         VerifyTable(3, "Zero-copy LEFT JOIN with indexed right table must activate IndexJoin", TRUE, ;
             { {1, 10}, {2, 20}, {3, 30} })
 
@@ -3174,7 +3174,7 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifyTable(4, "Indexed LEFT JOIN must still preserve unmatched rows with NULL", TRUE, ;
             { {1, 10}, {2, 20}, {3, 30}, {999, NULL} })
 
-        streamed := SqlOptimizationCount("StreamingLeftJoins")
+        streamed := SqlOptimizationCount("StreamingOuterJoins")
         // 2. Grouped join tree activates HashJoin (subtree-to-subtree) and IndexJoin (indexed leaf right).
         CREATE CURSOR gj_l (Id I)
         CREATE CURSOR gj_m (Id I)
@@ -3194,6 +3194,14 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifyTable(3, "Grouped LEFT/RIGHT join must use HashJoin at both join nodes", TRUE, ;
             { {1, NULL, NULL}, {2, 2, 2}, {3, NULL, 3} })
 
+        // Only one pair passes the non-equality scan over the hashed subtree.
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT l.Id, m.Id, r.Id FROM gj_l l ;
+            FULL JOIN (gj_m m RIGHT JOIN gj_r r ON m.Id = r.Id) ON l.Id < m.Id INTO CURSOR oj_res
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 1), SqlOptimizationCount("HashJoins") - hashBefore)
+        VerifyTable(4, "Grouped scan preserves both unmatched sides and nested NULLs", TRUE, ;
+            {{1, 2, 2}, {2, NULL, NULL}, {3, NULL, NULL}, {NULL, NULL, 3}})
+
         // Grouped tree with indexed leaf right operand activates IndexJoin.
         indexBefore := SqlOptimizationCount("IndexJoins")
         SELECT l.Id, r.Val FROM (gj_l l LEFT JOIN gj_m m ON l.Id = m.Id) ;
@@ -3211,7 +3219,7 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         VerifyTable(6, "Comma + RIGHT JOIN must activate HashJoin on the RIGHT JOIN group", TRUE, ;
             { {1, 2, 2}, {1, NULL, 3}, {2, 2, 2}, {2, NULL, 3}, {3, 2, 2}, {3, NULL, 3} })
 
-        // 3. Preserve eager LEFT JOIN evaluation for early exits, expressions and work area state.
+        // 3. Preserve eager outer join evaluation for early exits, expressions and work area state.
         SELECT TOP 1 l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
         VerifyTable(1, "Unordered TOP", TRUE, {{1}})
         SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id + 1 = m.Id INTO CURSOR oj_res
@@ -3222,13 +3230,17 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         DbSetFilter("Id > 2")
         SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
         VerifyTable(3, "Filtered right source", TRUE, {{NULL}, {NULL}, {NULL}})
+        SELECT m.Id, l.Id FROM gj_m m FULL JOIN gj_l l ON m.Id = l.Id INTO CURSOR oj_res
+        VerifyTable(3, "Filtered left source", TRUE, {{NULL, 1}, {NULL, 2}, {NULL, 3}})
         SELECT gj_m
         DbClearFilter()
         SELECT gj_l
         INDEX ON Id TAG byid DESCENDING
         SELECT l.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
         VerifyTable(3, "Left source order", TRUE, {{3}, {2}, {1}})
-        Xunit.Assert.Equal(streamed, SqlOptimizationCount("StreamingLeftJoins"))
+        SELECT l.Id, r.Id FROM gj_l l RIGHT JOIN gj_r r ON l.Id = r.Id INTO CURSOR oj_res
+        VerifyTable(2, "RIGHT JOIN retains left match order", TRUE, {{3, 3}, {2, 2}})
+        Xunit.Assert.Equal(streamed, SqlOptimizationCount("StreamingOuterJoins"))
     FINALLY
         FOREACH VAR aliasName IN <STRING>{"oj_left", "oj_right", "oj_res", "gj_l", "gj_m", "gj_r"}
             IF Used(aliasName)
@@ -3312,34 +3324,40 @@ FUNCTION TestTinyJoinCrossover() AS VOID
     RETURN
 
 FUNCTION TestSmallerLeftHashJoin() AS VOID
-    CREATE CURSOR small_hash_l (Id I, K I NULL, Part I)
-    CREATE CURSOR small_hash_r (Id I, K I NULL, Part I)
+    CREATE CURSOR small_hash_l (Id I, K I NULL, Part I NULL)
+    CREATE CURSOR small_hash_r (Id I, K I NULL, Part I NULL)
+    // Interleave distinct and partially NULL keys before revisiting the first bucket.
     INSERT INTO small_hash_l VALUES (10, 2, 8)
-    INSERT INTO small_hash_l VALUES (20, 2, 8)
+    INSERT INTO small_hash_l VALUES (15, 2, 9)
+    INSERT INTO small_hash_l VALUES (16, 2, NULL)
     INSERT INTO small_hash_l VALUES (30, NULL, 8)
+    INSERT INTO small_hash_l VALUES (20, 2, 8)
     INSERT INTO small_hash_r VALUES (1, 2, 8)
-    INSERT INTO small_hash_r VALUES (2, 2, 8)
     INSERT INTO small_hash_r VALUES (3, 2, 9)
     INSERT INTO small_hash_r VALUES (4, NULL, 8)
+    INSERT INTO small_hash_r VALUES (0, 2, NULL)
+    INSERT INTO small_hash_r VALUES (2, 2, 8)
     FOR VAR i := 5 TO 30
         INSERT INTO small_hash_r VALUES (i, i, 8)
     NEXT
     LOCAL before := SqlOptimizationCount("LeftBuildHashJoins") AS INT
     SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
         ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
-    Xunit.Assert.Equal(4, (INT)_TALLY)
+    Xunit.Assert.Equal(5, (INT)_TALLY)
     VerifySqlOptimization("LeftBuildHashJoins", before)
-    VerifyTable(4, "Duplicate composite keys preserve left-major order", TRUE, {{10,1},{10,2},{20,1},{20,2}})
+    VerifyTable(5, "Duplicate composite keys preserve left-major order", TRUE, {{10,1},{10,2},{15,3},{20,1},{20,2}})
     before := SqlOptimizationCount("LeftBuildHashJoins")
     SELECT TOP 2 l.Id AS Lid, r.Id AS Rid FROM small_hash_l l, small_hash_r r ;
         WHERE l.K = r.K AND l.Part = r.Part AND l.Id + r.Id > 11 INTO CURSOR SmallHashResult
     VerifySqlOptimization("LeftBuildHashJoins", before)
-    VerifyTable(2, "Comma join preserves residual predicate and TOP order", TRUE, {{10,2},{20,1}})
+    VerifyTable(2, "Comma join preserves residual predicate and TOP order", TRUE, {{10,2},{15,3}})
     before := SqlOptimizationCount("LeftBuildHashJoins")
+    VAR hashes := SqlOptimizationCount("HashJoins")
     SELECT r.Id AS Rid, l.Id AS Lid FROM small_hash_r r JOIN small_hash_l l ;
-        ON r.K = l.K AND r.Part = l.Part INTO CURSOR SmallHashResult
+        ON r.K = l.K AND r.Part = l.Part AND r.Id + l.Id > 11 INTO CURSOR SmallHashResult
+    VerifySqlOptimization("HashJoins", hashes)
     Xunit.Assert.Equal(before, SqlOptimizationCount("LeftBuildHashJoins"))
-    VerifyTable(4, "Smaller right input preserves right-build planning", TRUE, {{1,10},{1,20},{2,10},{2,20}})
+    VerifyTable(4, "Right build rechecks residuals for repeated keys", TRUE, {{1,20},{3,15},{2,10},{2,20}})
     before := SqlOptimizationCount("LeftBuildHashJoins")
     SELECT l.Id FROM small_hash_l l JOIN small_hash_r r ON l.K = r.Part ;
         INTO CURSOR SmallHashResult
@@ -3351,7 +3369,7 @@ FUNCTION TestSmallerLeftHashJoin() AS VOID
     SET DELETED ON
     SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
         ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
-    VerifyTable(2, "Left build honors SET DELETED ON", TRUE, {{10,2},{20,2}})
+    VerifyTable(3, "Left build honors SET DELETED ON", TRUE, {{10,2},{15,3},{20,2}})
     SET DELETED OFF
     DbSelectArea("small_hash_r")
     INDEX ON K TAG SmallHashK
@@ -3359,7 +3377,7 @@ FUNCTION TestSmallerLeftHashJoin() AS VOID
     SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
         ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
     Xunit.Assert.Equal(before, SqlOptimizationCount("LeftBuildHashJoins"))
-    VerifyTable(4, "Join includes deleted records under SET DELETED OFF", TRUE, {{10,1},{10,2},{20,1},{20,2}})
+    VerifyTable(5, "Join includes deleted records under SET DELETED OFF", TRUE, {{10,1},{10,2},{15,3},{20,1},{20,2}})
     DbSelectArea("small_hash_r")
     Xunit.Assert.True(DbCreateOrder("HashId",, "Id"))
     OrdSetFocus(0)

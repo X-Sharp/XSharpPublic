@@ -79,44 +79,55 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN plan
 
-    INTERNAL STATIC METHOD TryBuildIndependentOrBitmaps(expression AS SqlExpressionContext, ;
-        aliases AS IDictionary<STRING, STRING>, leftTable AS STRING, rightTable AS STRING, ;
-        leftCount AS LONG, rightCount AS LONG, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
+    INTERNAL STATIC METHOD TryBuildIndependentOrBitmaps(disjunction AS SqlLogicExpressionContext, ;
+        aliases AS SqlAliasScope, leftTable AS STRING, rightTable AS STRING, leftCount AS LONG, rightCount AS LONG, ;
+        requireExact AS LOGIC, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
         leftBitmap := NULL
         rightBitmap := NULL
-        IF !(UnwrapParentheses(expression) IS SqlLogicExpressionContext VAR disjunction) .OR. ;
-           disjunction:Op:Type != XTokenType.OR
+        // A single-table OR has already been considered by the ordinary bitmap plan.
+        VAR first := GetEffectiveTableDependencies(disjunction:Left, aliases)
+        VAR second := GetEffectiveTableDependencies(disjunction:Right, aliases)
+        IF first:Count == 1 .AND. second:Count == 1
+            IF String.Equals(first[0], second[0], StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+        ELSE
+            requireExact := TRUE
+        ENDIF
+        IF requireExact .AND. !RuntimeState.Optimize
             RETURN FALSE
         ENDIF
-
-        VAR firstArm := disjunction:Left
-        VAR secondArm := disjunction:Right
-        VAR firstDependencies := GetEffectiveTableDependencies(firstArm, aliases)
-        VAR secondDependencies := GetEffectiveTableDependencies(secondArm, aliases)
-        IF firstDependencies:Count != 1 .OR. secondDependencies:Count != 1
-            RETURN FALSE
-        ENDIF
-        IF String.Equals(firstDependencies[0], rightTable, StringComparison.OrdinalIgnoreCase)
-            firstArm := disjunction:Right
-            secondArm := disjunction:Left
-            VAR savedDependencies := firstDependencies
-            firstDependencies := secondDependencies
-            secondDependencies := savedDependencies
-        ENDIF
-        IF !String.Equals(firstDependencies[0], leftTable, StringComparison.OrdinalIgnoreCase) .OR. ;
-           !String.Equals(secondDependencies[0], rightTable, StringComparison.OrdinalIgnoreCase)
-            RETURN FALSE
-        ENDIF
-
-        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE, leftTable, OUT VAR _, OUT VAR _)
-        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE, rightTable, OUT VAR _, OUT VAR _)
-        IF leftBitmap == NULL .OR. rightBitmap == NULL
-            RETURN FALSE
-        ENDIF
-        VAR leftMatches := leftBitmap:CountMatches()
-        VAR rightMatches := rightBitmap:CountMatches()
-        VAR candidatePairs := (DECIMAL)leftMatches * rightCount + (DECIMAL)(leftCount - leftMatches) * rightMatches
-        RETURN candidatePairs * 2 <= (DECIMAL)leftCount * rightCount
+        VAR arms := List<SqlExpressionContext>{}
+        FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
+        FOREACH VAR arm IN arms
+            VAR dependencies := GetEffectiveTableDependencies(arm, aliases)
+            IF dependencies:Count != 1
+                RETURN FALSE
+            ENDIF
+            VAR table := dependencies[0]
+            VAR left := String.Equals(table, leftTable, StringComparison.OrdinalIgnoreCase)
+            IF !left .AND. !String.Equals(table, rightTable, StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+            // IS NULL can be exact from metadata alone, even for a memo whose value could fail to load.
+            IF requireExact .AND. (arm IS SqlIsNullExpressionContext .OR. arm IS SqlLogicExpressionContext) .AND. ;
+               !SqlEngine.IsSafeEarlyExitPredicate(arm, aliases)
+                RETURN FALSE
+            ENDIF
+            VAR bitmap := TryEvaluateExpression(arm, IIF(left, leftCount, rightCount), aliases, TRUE, table, OUT VAR exact, OUT VAR _)
+            IF bitmap == NULL .OR. (requireExact .AND. !exact)
+                RETURN FALSE
+            ENDIF
+            VAR combined := IIF(left, leftBitmap, rightBitmap)
+            IF combined != NULL
+                combined:Or(bitmap)
+            ELSEIF left
+                leftBitmap := bitmap
+            ELSE
+                rightBitmap := bitmap
+            ENDIF
+        NEXT
+        RETURN leftBitmap != NULL .AND. rightBitmap != NULL
 
     PRIVATE STATIC METHOD AddDisjunctionCandidates(disjunction AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;

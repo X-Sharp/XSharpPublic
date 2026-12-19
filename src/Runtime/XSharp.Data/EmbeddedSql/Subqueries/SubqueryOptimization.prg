@@ -180,7 +180,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
 
     // Even a pure function or arithmetic expression can raise an error on a later row.
-    PRIVATE STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
+    INTERNAL STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
         expression := UnwrapParens(expression)
         IF expression == NULL
             RETURN TRUE

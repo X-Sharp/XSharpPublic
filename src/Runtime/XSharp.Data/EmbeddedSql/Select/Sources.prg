@@ -359,56 +359,61 @@ INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE INITONLY _right AS IRdd
     PRIVATE INITONLY _leftCandidates AS RecordBitmap
     PRIVATE INITONLY _rightCandidates AS List<LONG>
-    PRIVATE _started AS LOGIC
+    PRIVATE INITONLY _leftRows AS List<LONG>
+    PRIVATE INITONLY _rightRows AS List<LONG>
+    PRIVATE _currentRight AS List<LONG>
     PRIVATE _finished AS LOGIC
-    PRIVATE _scanRight AS LOGIC
+    PRIVATE _leftPosition AS INT
     PRIVATE _rightPosition AS INT
 
-    INTERNAL CONSTRUCTOR(leftRdd AS IRdd, rightRdd AS IRdd, leftCandidates AS RecordBitmap, rightCandidates AS List<LONG>)
+    INTERNAL CONSTRUCTOR(leftRdd AS IRdd, rightRdd AS IRdd, leftCandidates AS RecordBitmap, rightCandidates AS List<LONG>, ;
+        leftRows AS List<LONG>, rightRows AS List<LONG>)
         SELF:_left := leftRdd
         SELF:_right := rightRdd
         SELF:_leftCandidates := leftCandidates
         SELF:_rightCandidates := rightCandidates
+        SELF:_leftRows := leftRows
+        SELF:_rightRows := rightRows
         RETURN
+
+    PRIVATE STATIC METHOD Advance(rdd AS IRdd, rows AS List<LONG>, position REF INT) AS LOGIC
+        IF rows != NULL
+            IF position >= rows:Count
+                RETURN FALSE
+            ENDIF
+            SqlWorkarea.GoToChecked(rdd, (DWORD)rows[position])
+            position++
+            RETURN TRUE
+        ENDIF
+        IF position == 0
+            SqlWorkarea.GoTopChecked(rdd)
+            position := 1
+        ELSE
+            SqlWorkarea.SkipChecked(rdd, 1)
+        ENDIF
+        RETURN !rdd:EoF
 
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_finished
             RETURN FALSE
         ENDIF
-        IF !SELF:_started
-            SELF:_started := TRUE
-            SqlWorkarea.GoTopChecked(SELF:_left)
+        IF SELF:_leftPosition == 0 .AND. SELF:_rightRows == NULL
             SqlWorkarea.GoTopChecked(SELF:_right)
             IF SELF:_right:EoF
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF
-        ELSE
-            IF SELF:_scanRight
-                SqlWorkarea.SkipChecked(SELF:_right, 1)
-                IF !SELF:_right:EoF
-                    RETURN TRUE
-                ENDIF
-            ELSEIF SELF:_rightPosition < SELF:_rightCandidates:Count
-                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_rightCandidates[SELF:_rightPosition])
-                SELF:_rightPosition++
-                RETURN TRUE
-            ENDIF
-            SqlWorkarea.SkipChecked(SELF:_left, 1)
+        ELSEIF SELF:_leftPosition > 0 .AND. Advance(SELF:_right, SELF:_currentRight, REF SELF:_rightPosition)
+            RETURN TRUE
         ENDIF
 
-        DO WHILE !SELF:_left:EoF
-            SELF:_scanRight := SELF:_leftCandidates:GetMatchState((LONG)SELF:_left:RecNo) == RecordBitmap.RecordMatchState.Match
-            IF SELF:_scanRight
-                SqlWorkarea.GoTopChecked(SELF:_right)
+        DO WHILE Advance(SELF:_left, SELF:_leftRows, REF SELF:_leftPosition)
+            VAR matched := SELF:_leftCandidates:GetMatchState((LONG)SELF:_left:RecNo) == RecordBitmap.RecordMatchState.Match
+            SELF:_currentRight := IIF(matched, SELF:_rightRows, SELF:_rightCandidates)
+            SELF:_rightPosition := 0
+            IF Advance(SELF:_right, SELF:_currentRight, REF SELF:_rightPosition)
                 RETURN TRUE
             ENDIF
-            IF SELF:_rightCandidates:Count > 0
-                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_rightCandidates[0])
-                SELF:_rightPosition := 1
-                RETURN TRUE
-            ENDIF
-            SqlWorkarea.SkipChecked(SELF:_left, 1)
         ENDDO
         SqlWorkarea.GoTopChecked(SELF:_left)
         SqlWorkarea.GoTopChecked(SELF:_right)

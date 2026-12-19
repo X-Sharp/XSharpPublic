@@ -1231,6 +1231,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(FALSE, "goto"), InlineData(FALSE, "last"), InlineData(TRUE, "skip")];
+        PUBLIC METHOD IndependentOrNavigation(disabled AS LOGIC, fault AS STRING) AS VOID
+            WithOptimization(disabled, { =>
+                VAR driver := PrepareRangeRows()
+                CREATE CURSOR feed (id I)
+                FOR VAR n := 1 TO 6
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(6)
+                VAR sql := "SELECT j.id AS jid, f.id AS fid FROM feed j, faultrows f WHERE j.id <= 5 " + ;
+                    "AND (j.id = 2 OR f.id = 2 OR f.id = 7) AND f.id <= 5"
+                VAR plans := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+                // Arm only after materialization. Row 2 is the sparse right match, row 3 needs the full restricted list.
+                driver:FailWhen := { => Used("joined") }
+                driver:Fault := fault
+                _TALLY := 77
+                Check.ThrowsAny<RddError>({ => __SqlSelect(sql + " INTO CURSOR joined") })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Equal("FEED", Alias())
+                Check.Equal(6, (INT)RecNo())
+                Check.Equal(512, (INT)driver:RecNo)
+                __SqlSelect(sql + " INTO CURSOR joined")
+                VerifyTable(9, "Retry preserves pair order and emits the overlap once", TRUE, ;
+                    {{1,2}, {2,1}, {2,2}, {2,3}, {2,4}, {2,5}, {3,2}, {4,2}, {5,2}})
+                Check.Equal(IIF(disabled, 0, 2), QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") - plans)
+
+                // Five candidates per side exceed the small nested-loop limit.
+                VAR indexes := SqlOptimizationCount("IndexJoins")
+                plans := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+                __SqlSelect(sql + " AND j.id = f.id INTO CURSOR joined")
+                VerifyTable(1, "The equality join retains the full OR predicate", TRUE, {{2,2}})
+                VerifySqlOptimization("IndexJoins", indexes)
+                Check.Equal(plans, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD LazyStreamingJoinKeys() AS VOID
             RunInEmbeddedSqlScope({ =>

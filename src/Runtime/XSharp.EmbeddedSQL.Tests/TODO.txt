@@ -7,7 +7,6 @@
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
-[P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.

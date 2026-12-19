@@ -599,9 +599,20 @@ FUNCTION TestOptimizerBitmap() AS VOID
     RETURN
 
 
+STATIC FUNCTION VerifyIndependentOr(predicate AS STRING, expected AS ARRAY, eligible := TRUE AS LOGIC) AS VOID
+    VAR before := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+    __SqlSelect("SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE " + predicate + " INTO CURSOR or_pairs")
+    VAR plans := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") - before
+    Xunit.Assert.True(plans == IIF(eligible .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 1, 0), predicate)
+    Xunit.Assert.Equal((INT)expected:Count, (INT)_TALLY)
+    VerifyTable((DWORD)expected:Count, predicate, TRUE, expected)
+    RETURN
+
 FUNCTION TestIndexedCrossTableOr() AS VOID
     VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    VAR savedOptimize := RuntimeState.Optimize
     TRY
+        SET OPTIMIZE ON
         CREATE CURSOR or_left (Lid I, Grp I NULL)
         INSERT INTO or_left VALUES (1, 10)
         INSERT INTO or_left VALUES (2, 20)
@@ -664,13 +675,18 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
         VerifyTable(0, "Both arms have empty candidate bitmaps", TRUE)
         Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") > independentBefore)
 
-        CREATE CURSOR or_empty (Rid I, Flag I)
+        CREATE CURSOR or_empty (Rid I, Flag I, Notes M NOT NULL)
         Xunit.Assert.True(DbCreateOrder("EmptyFlag",, "Flag"))
         OrdSetFocus(0)
         SELECT l.Lid, r.Rid FROM or_left l, or_empty r WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
         VerifyTable(0, "An empty source produces no candidate pairs", TRUE)
 
         independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        INSERT INTO or_empty VALUES (1, 1, "memo")
+        SELECT l.Lid, r.Rid FROM or_left l, or_empty r ;
+            WHERE l.Grp = 99 OR r.Flag = 99 OR r.Notes IS NULL INTO CURSOR or_pairs
+        VerifyTable(0, "A non-nullable memo still requires a field read", TRUE)
+        Xunit.Assert.Equal(independentBefore, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
         SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 10 OR r.Flag = 1 INTO CURSOR or_pairs
         VerifyTable(12, "Dense arms use the normal scan", TRUE)
         SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Lid = 2 OR r.Flag = 2 INTO CURSOR or_pairs
@@ -711,6 +727,7 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
             VerifyTable(3, "SET DELETED ON excludes deleted rows from both scan paths", TRUE, ;
                 {{2, 11}, {2, 13}, {2, 14}})
             Xunit.Assert.Equal(IIF(enabled, 2, 0), QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") - independentBefore)
+            VerifyIndependentOr("r.Flag = 2 OR l.Grp = 20 OR r.Flag = 2", {{2, 11}, {2, 13}, {2, 14}})
             DbSelectArea("or_right")
             DbGoTo(2)
             Xunit.Assert.True(RLock())
@@ -729,7 +746,46 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
         VerifyTable(4, "Self-join candidate record domains remain separate", TRUE, ;
             {{1, 2}, {2, 1}, {2, 3}, {3, 2}})
         Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans") > before)
+
+        INSERT INTO or_right VALUES (15, 3)
+        INSERT INTO or_right VALUES (16, 4)
+        // Exactly half the pairs survive. Overlaps and repeated arms must keep physical pair order.
+        VerifyIndependentOr("r.Flag = 2 OR (l.Grp = 20 OR r.Flag IS NULL) OR l.Grp = 20", ;
+            {{1,12}, {1,14}, {2,11}, {2,12}, {2,13}, {2,14}, {2,15}, {2,16}, {3,12}, {3,14}, {4,12}, {4,14}})
+        // The base restrictions leave 3 x 4 pairs. Tightening the right side to 3 makes the OR dense.
+        VAR arms := "(l.Grp = 20 OR r.Flag = 2 OR l.Grp IS NULL)"
+        VerifyIndependentOr("l.Grp >= 10 AND " + arms + " AND r.Flag <= 3", ;
+            {{1,12}, {2,11}, {2,12}, {2,13}, {2,15}, {3,12}})
+        VerifyIndependentOr("l.Grp >= 10 AND " + arms + " AND r.Flag <= 2", ;
+            {{1,12}, {2,11}, {2,12}, {2,13}, {3,12}}, FALSE)
+        VerifyIndependentOr("(l.Grp = 20 OR r.Flag = 4) AND r.Flag <= 3 AND r.Rid < 13", {{2,11}, {2,12}})
+        VerifyIndependentOr("l.Grp = 10 AND (r.Flag = 2 OR l.Grp = 20)", {{1,12}, {3,12}})
+        LOCAL secondRow := {{2,11}, {2,12}, {2,13}, {2,14}, {2,15}, {2,16}} AS ARRAY
+        VerifyIndependentOr("(l.Grp = 20 AND l.Grp >= 20) OR r.Flag = 99 OR l.Grp = 99", secondRow)
+        VerifyIndependentOr("((l.Grp = 20 AND l.Lid = 2) OR l.Grp = 99) OR r.Flag = 99", secondRow)
+
+        VAR seeks := QueryOptimizerDiagnostic("IndexEqualitySeeks")
+        VerifyIndependentOr("l.Grp = 20 OR l.Grp = 99", secondRow, FALSE)
+        Xunit.Assert.Equal(IIF(enabled, 2, 0), QueryOptimizerDiagnostic("IndexEqualitySeeks") - seeks)
+        VerifyIndependentOr("l.Grp = 99 OR r.Flag = 99 OR l.Lid = 99", {}, FALSE)
+        VerifyIndependentOr("(l.Grp = 20 AND l.Lid = 1) OR r.Flag = 99 OR l.Grp = 99", {}, FALSE)
+        VerifyIndependentOr("(l.Grp = 20 AND r.Flag = 2) OR r.Flag = 99 OR l.Grp = 99", {{2,12}}, FALSE)
+        VerifyIndependentOr("(l.Grp = 20 OR r.Flag = 2) AND (l.Grp = 99 OR r.Flag = 99)", {}, FALSE)
+        // Empty candidate sets must not suppress a failing predicate, including UNKNOWN AND CAST.
+        independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        FOREACH VAR predicate IN <STRING>{"CAST(l.Grp AS I NOT NULL) > 0 AND (l.Grp = 99 OR r.Flag = 99)", ;
+                "(l.Grp = 99 AND CAST(l.Grp AS I NOT NULL) > 0) OR r.Flag = 99 OR l.Grp = 98"}
+            VAR failure := Xunit.Assert.ThrowsAny<Exception>({ =>
+                __SqlSelect("SELECT l.Lid FROM or_left l, or_right r WHERE " + predicate + " INTO CURSOR or_pairs")
+            })
+            Xunit.Assert.Contains("CAST expression does not accept NULL", failure:ToString())
+            Xunit.Assert.False(Used("or_pairs"))
+            Xunit.Assert.Equal(independentBefore, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
+        NEXT
+        SET OPTIMIZE OFF
+        VerifyIndependentOr("l.Grp = 99 OR r.Flag = 99 OR l.Grp = 98", {}, FALSE)
     FINALLY
+        RuntimeState.Optimize := savedOptimize
         IF Used("or_pairs")
             USE IN or_pairs
         ENDIF

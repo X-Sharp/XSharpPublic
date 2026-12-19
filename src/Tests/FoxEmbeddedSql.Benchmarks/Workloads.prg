@@ -1114,16 +1114,19 @@ FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS
             { => VerifyResultCount(22) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "CrossTableOrCandidatePlans", 1) })
 
         Console.WriteLine("  Independent indexed OR arms")
-        LOCAL independentQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
-            "WHERE o.Score = 200 OR c.Id = 300 INTO CURSOR JwBenchResult" AS STRING
-        ReportBenchmark(independentQuery, "JwBenchResult", warmups, iterations, ;
-            { => VerifyResultCount(1199) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "IndependentCrossTableOrPlans", 1) })
-
-        Console.WriteLine("  Dense independent OR arms")
-        LOCAL denseQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
-            "WHERE o.Score <= 200 OR c.Id <= 400 INTO CURSOR JwBenchResult" AS STRING
-        ReportBenchmark(denseQuery, "JwBenchResult", warmups, iterations, ;
-            { => VerifyResultCount(240000) }, TRUE, { disabled => CheckQueryDiagnostic(TRUE, "IndependentCrossTableOrPlans", 1) })
+        LOCAL measure := { predicate, expected, selective =>
+            Console.WriteLine("  " + predicate)
+            ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
+                "WHERE " + predicate + " INTO CURSOR JwBenchResult", "JwBenchResult", warmups, iterations, ;
+                { => VerifyResultCount(expected) }, TRUE, ;
+                { disabled => CheckQueryDiagnostic(disabled .OR. !selective, "IndependentCrossTableOrPlans", 1) })
+        } AS Action<STRING, INT, LOGIC>
+        VAR arms := "(o.Score = 200 OR c.Id = 300 OR o.Score = 350 OR c.Id = 600)"
+        measure("o.Score = 200 OR c.Id = 300", 1199, TRUE)
+        measure(arms, 2396, TRUE)
+        measure(arms + " AND c.Tier = 0", 1116, TRUE)
+        measure("o.Score <= 250 AND " + arms + " AND c.Id <= 400", 649, TRUE)
+        measure("o.Score <= 200 OR c.Id <= 400", 240000, FALSE)
     FINALLY
         IF Used("jw_bench_orders")
             USE IN jw_bench_orders

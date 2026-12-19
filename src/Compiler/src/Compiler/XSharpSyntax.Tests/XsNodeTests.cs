@@ -243,5 +243,127 @@ namespace XSharp.Syntax.Tests
             Assert.Contains("A$Access()", text);
             Assert.Contains("A$Assign(value)", text);
         }
+
+        // ---------------------------------------------------------------- xs-facts: the side objects' facts against the contexts'
+
+        private const string DefineSource = "DEFINE X := 1\r\n";
+
+        /// <summary>The console output of a parse in xs-facts mode (and the parser log, when <paramref name="log"/> is given).</summary>
+        private static string ParseFacts(string source, string? log = null)
+        {
+            var x = new XSharpSpecificCompilationOptions
+            {
+                Dialect = XSharpDialect.VO,
+                NoStdDef = true,
+                RuntimeAssemblies = RuntimeAssemblies.XSharpCore | RuntimeAssemblies.XSharpRT,
+                ParserMode = "xs-facts",
+                LexerMode = "native",
+                ParserLog = log ?? string.Empty,
+            };
+            var output = new System.IO.StringWriter();
+            var options = ((XSharpParseOptions)XSharpParseOptions.Default.WithXSharpSpecificOptions(x)).WithOutput(output);
+            SyntaxFactory.ParseSyntaxTree(source, options, "facts.prg");
+            return output.ToString();
+        }
+
+        /// <summary>A planted tree answer: the opposite of the context's IsDefine.</summary>
+        private static object? WrongIsDefine(string fact, XsNode node)
+            => fact == nameof(IXNodeFacts.IsDefine) ? !((IXNodeFacts)node.Context).IsDefine : null;
+
+        [Fact]
+        public void XsFacts_ReportsAPlantedDifference()
+        {
+            try
+            {
+                XsNode.TestOverride = WrongIsDefine;
+                var output = ParseFacts(DefineSource);
+                Assert.Contains("facts.prg: parser: fact differs: IsDefine at line 1: context ", output);
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+            }
+            Assert.DoesNotContain("fact differs", ParseFacts(DefineSource));
+        }
+
+        [Fact]
+        public void XsFacts_LogsTheDifference()
+        {
+            var log = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "parser-facts-" + System.Guid.NewGuid().ToString("N") + ".log");
+            try
+            {
+                XsNode.TestOverride = WrongIsDefine;
+                ParseFacts(DefineSource, log);
+                var lines = System.IO.File.ReadAllLines(log);
+                Assert.NotEmpty(lines);
+                Assert.All(lines, l => Assert.StartsWith("facts.prg|fact differs: IsDefine at line ", l));
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+                System.IO.File.Delete(log);
+            }
+        }
+
+        [Fact]
+        public void XsFacts_SameOutputAsXs()
+        {
+            Assert.Equal(Transformed(FunctionSource, XSharpDialect.VO, "xs"), Transformed(FunctionSource, XSharpDialect.VO, "xs-facts"));
+            AssertLinkedToXsNodes(Compile(FunctionSource, XSharpDialect.VO, "xs-facts"));
+        }
+
+        [Fact]
+        public void Compare_SameAnswers_Null()
+        {
+            foreach (var ctx in Contexts(Bridge(Source)).Where(c => c.XsNode != null))
+            {
+                Assert.Null(XsFactsCheck.Compare(ctx.XsNode!));
+            }
+        }
+
+        [Fact]
+        public void Compare_ThrowingTreeAnswer_IsADifference()
+        {
+            var method = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            try
+            {
+                XsNode.TestOverride = (fact, node) => fact == nameof(IXNodeFacts.IsMethodDeclaration) ? throw new System.InvalidOperationException() : null;
+                Assert.Equal("IsMethodDeclaration at line 2: context true vs tree throws InvalidOperationException", XsFactsCheck.Compare(method.XsNode!));
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+            }
+        }
+
+        [Fact]
+        public void Compare_NodeAnswers_ByContext()
+        {
+            // a tree answer that is the side object of the context's answer is the same answer
+            var method = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            var facts = (IXNodeFacts)method;
+            var spNode = facts.SequencePointNode;
+            Assert.NotNull(spNode);
+            try
+            {
+                XsNode.TestOverride = (fact, node) => fact == nameof(IXNodeFacts.SequencePointNode) ? spNode.LinkTarget() : null;
+                Assert.Null(XsFactsCheck.Compare(method.XsNode!));
+                XsNode.TestOverride = (fact, node) => fact == nameof(IXNodeFacts.SequencePointNode) ? method.Modifiers.XsNode : null;
+                Assert.StartsWith("SequencePointNode at line 2: context ", XsFactsCheck.Compare(method.XsNode!));
+            }
+            finally
+            {
+                XsNode.TestOverride = null;
+            }
+        }
+
+        [Fact]
+        public void FactTable_CoversEveryParameterlessFact()
+        {
+            var expected = typeof(IXNodeFacts).GetProperties().Concat(typeof(IXParseTree).GetProperties())
+                .Where(p => p.Name != nameof(IXParseTree.CsNode) && p.GetIndexParameters().Length == 0)
+                .Select(p => p.Name).OrderBy(n => n, System.StringComparer.Ordinal);
+            Assert.Equal(expected, XsFactsCheck.FactNames.OrderBy(n => n, System.StringComparer.Ordinal));
+        }
     }
 }

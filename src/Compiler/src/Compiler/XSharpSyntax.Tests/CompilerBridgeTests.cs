@@ -342,6 +342,7 @@ namespace XSharp.Syntax.Tests
         [Theory]
         [InlineData("xs", "Xs")]
         [InlineData("XS-Verify", "XsVerify")]
+        [InlineData(" xs-facts ", "XsFacts")]
         [InlineData("antlr", "Antlr")]
         [InlineData("other", "Antlr")]
         [InlineData("", "Antlr")]
@@ -355,6 +356,8 @@ namespace XSharp.Syntax.Tests
         [InlineData("", null, "xs")]
         [InlineData("", "antlr", "antlr")]
         [InlineData("", "XS-Verify", "xs-verify")]
+        [InlineData("xs-facts", "antlr", "xs-facts")]
+        [InlineData("", "XS-Facts", "xs-facts")]
         [InlineData("antlr", "xs", "antlr")]
         [InlineData("xs", "antlr", "xs")]
         [InlineData("other", "antlr", "antlr")]
@@ -371,6 +374,7 @@ namespace XSharp.Syntax.Tests
         [InlineData(" ANTLR ", "antlr")]
         [InlineData("xs", "xs")]
         [InlineData("xs-verify", "xs")]
+        [InlineData("xs-facts", "xs")]
         [InlineData("foo", "xs")]
         public void ResolveMacro_FromEnvironment(string? environment, string expected)
         {

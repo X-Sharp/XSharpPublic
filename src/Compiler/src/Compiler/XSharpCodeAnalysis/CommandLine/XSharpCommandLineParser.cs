@@ -333,7 +333,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     options.ShowIncludes = positive;
                     break;
                 case "parser":
-                    // hidden: the recognizer of the compiler (compiler bridge): xs (default), antlr, xs-verify;
+                    // hidden: the recognizer of the compiler (compiler bridge): xs (default), antlr, xs-verify, xs-facts;
                     // raw here, resolved in ValidateXSharpSettings
                     options.ParserMode = value ?? string.Empty;
                     break;

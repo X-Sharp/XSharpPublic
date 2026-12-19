@@ -94,7 +94,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         public bool EnforceSelf { get; internal set; } = false;
         public bool ShowIncludes { get; internal set; } = false;
         public string StdDefs { get; internal set; } = string.Empty;
-        /// <summary>Hidden /parser:antlr|xs|xs-verify (compiler bridge); raw while the command line is parsed, then the resolved value (see XSharp.Syntax.Bridge.CompilerBridge.Resolve, default xs). Empty for options created any other way: the ANTLR parser.</summary>
+        /// <summary>Hidden /parser:antlr|xs|xs-verify|xs-facts (compiler bridge); raw while the command line is parsed, then the resolved value (see XSharp.Syntax.Bridge.CompilerBridge.Resolve, default xs). Empty for options created any other way: the ANTLR parser.</summary>
         public string ParserMode { get; internal set; } = string.Empty;
         /// <summary>The file named by <c>XSHARP_PARSER_LOG</c> (read where the command line is parsed, as <c>XSHARP_PARSER</c>); the parser appends a line per file that falls back to ANTLR. Empty: no log.</summary>
         public string ParserLog { get; internal set; } = string.Empty;

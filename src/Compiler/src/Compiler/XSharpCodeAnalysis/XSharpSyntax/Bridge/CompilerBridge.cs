@@ -23,6 +23,8 @@ namespace XSharp.Syntax.Bridge
         Xs,
         /// <summary>As <see cref="Xs"/>, but ANTLR parses every file too, its tree is used, and a difference is reported.</summary>
         XsVerify,
+        /// <summary>As <see cref="Xs"/>; after the tree transformation the facts of every side object are compared with its context's (<see cref="XsFactsCheck"/>).</summary>
+        XsFacts,
     }
 
     /// <summary>
@@ -34,7 +36,7 @@ namespace XSharp.Syntax.Bridge
     internal static class CompilerBridge
     {
         /// <summary>
-        /// The mode as "antlr", "xs" or "xs-verify", resolved once where the compiler parses its command line and stored in the
+        /// The mode as "antlr", "xs", "xs-verify" or "xs-facts", resolved once where the compiler parses its command line and stored in the
         /// parse options: the <c>/parser:</c> value, else <c>XSHARP_PARSER</c>, else "xs". An unknown value counts as not given.
         /// </summary>
         public static string Resolve(string? parserOption, Func<string, string?> environment)
@@ -111,8 +113,11 @@ namespace XSharp.Syntax.Bridge
         private static string Known(string? value)
         {
             var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
-            return normalized == "antlr" || normalized == "xs" || normalized == "xs-verify" ? normalized : string.Empty;
+            return normalized == "antlr" || normalized == "xs" || normalized == "xs-verify" || normalized == "xs-facts" ? normalized : string.Empty;
         }
+
+        /// <summary>True for the modes that compile the bridged tree (<see cref="CompilerParserMode.Xs"/> and <see cref="CompilerParserMode.XsFacts"/>).</summary>
+        public static bool UsesBridgedTree(CompilerParserMode mode) => mode == CompilerParserMode.Xs || mode == CompilerParserMode.XsFacts;
 
         /// <summary>
         /// The mode stored in the options. Empty (options not made by the command line: the macro compiler, the debugger's
@@ -126,6 +131,8 @@ namespace XSharp.Syntax.Bridge
                     return CompilerParserMode.Xs;
                 case "xs-verify":
                     return CompilerParserMode.XsVerify;
+                case "xs-facts":
+                    return CompilerParserMode.XsFacts;
                 default:
                     return CompilerParserMode.Antlr;
             }

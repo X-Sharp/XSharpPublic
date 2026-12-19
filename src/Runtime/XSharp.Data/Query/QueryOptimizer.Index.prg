@@ -18,12 +18,15 @@ BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD IsIndexLiteral(expression AS SqlExpressionContext) AS LOGIC
+        RETURN IndexLiteral(expression, TRUE) != NULL
+
+    PRIVATE STATIC METHOD IndexLiteral(expression AS SqlExpressionContext, allowSign AS LOGIC) AS SqlLiteralExpressionContext
         expression := UnwrapParentheses(expression)
-        IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
+        IF allowSign .AND. expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
            (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
             expression := UnwrapParentheses(prefix:Expr)
         ENDIF
-        RETURN expression IS SqlLiteralExpressionContext
+        RETURN expression ASTYPE SqlLiteralExpressionContext
 
     PRIVATE STATIC METHOD IsExactIntegerTag(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS LOGIC
         RETURN meta:FieldType == "I" .AND. meta:FieldLength == 4 .AND. IsIntegerKey(tag, meta:NullableField)

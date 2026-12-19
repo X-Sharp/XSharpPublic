@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF indexedOrSeed != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
-            ELSEIF wherePlan:IndexRange == NULL
+            ELSEIF wherePlan:IndexRange == NULL .AND. !wherePlan:Probe
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     wherePlan, joinPlan, hasLeftOuterJoin, ;
                     multiTableWhereCandidates, effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact, ;
@@ -176,15 +176,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason} { ;
             ExactBitmap := IIF(predicateBitmapIsExact, predicateBitmap, NULL) }
 
-    PRIVATE STATIC METHOD TryIntegerRange(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
-        rdd AS IRdd, field AS RddFieldInfo) AS SqlRangeBounds
-        IF !IsStableDbfSource(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+    PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
+        rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT LOGIC) AS SqlRangeBounds
+        probe := FALSE
+        IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !IsStableDbfSource(rdd) .OR. ;
+           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
-        RETURN QueryOptimizer.IntegerRange(query:WhereClause, aliases, rdd, field)
+        RETURN QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, field, ;
+            allowProbe .AND. rdd:RecCount >= 1024, OUT probe)
 
-    PRIVATE STATIC METHOD OrderedIntegerRange(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
-        projections AS List<SqlSelectProjection>) AS SqlRangeBounds
+    PRIVATE STATIC METHOD OrderedRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
+        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC, probe OUT LOGIC) AS SqlRangeBounds
+        probe := FALSE
         IF query:OrderByClause:Count != 1 .OR. query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:IsDistinct .OR. query:TopPercent .OR. query:HavingClause != NULL .OR. aliases:Parent != NULL .OR. ;
            !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
@@ -193,7 +197,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR expression := query:OrderByClause[0]:Expression
         VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, FALSE)
         VAR field := EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
-        IF field == NULL .OR. field:FieldType != DbFieldType.Integer
+        IF field == NULL
             RETURN NULL
         ENDIF
         FOREACH VAR projected IN projections
@@ -201,7 +205,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
         NEXT
-        RETURN TryIntegerRange(query, aliases, SqlWorkarea.TryGetRdd(query:TableList[0]), field)
+        allowProbe := allowProbe .AND. query:DerivedTables:Count == 0 .AND. ;
+            UnwrapParens(query:TopExpression) IS SqlLiteralExpressionContext VAR literal .AND. ;
+            literal:Token:Type == XTokenType.NUMERIC_CONST .AND. Int32.TryParse(literal:Token:Text, OUT VAR limit) .AND. ;
+            limit > 0 .AND. limit <= 32
+        RETURN TrySelectRange(query, aliases, predicate, SqlWorkarea.TryGetRdd(query:TableList[0]), field, allowProbe, OUT probe)
 
     // Walking a different tag is worthwhile only when most records qualify.
     PRIVATE STATIC METHOD DenseBitmap(bitmap AS RecordBitmap, rdd AS IRdd) AS LOGIC
@@ -234,7 +242,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR expression := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
         VAR field := EarlyExitField(expression, aliases)
         IF !TryFindFieldOrder(rdd, field, bounds, OUT VAR temporaryOrder, OUT VAR descending) .OR. ;
-           (bounds == NULL .AND. state:AccessPlan:RequiresWhereEvaluation .AND. !IsSafeEarlyExitPredicate(query:WhereClause, aliases))
+           (bounds == NULL .AND. !state:WherePlan:Probe .AND. state:AccessPlan:RequiresWhereEvaluation .AND. ;
+            !IsSafeEarlyExitPredicate(query:WhereClause, aliases))
             RETURN NULL
         ENDIF
         VAR positions := INT[]{output:Projections:Count}
@@ -246,15 +255,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             positions[i] := projected:Ordinal
         NEXT
         RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, temporaryOrder, descending, query:OrderByClause} { ;
-            Bounds := bounds, Bitmap := bitmap }
+            Probe := state:WherePlan:Probe, Bounds := bounds, Bitmap := bitmap }
+
+    PRIVATE STATIC METHOD SupportsIndexOrder(field AS RddFieldInfo) AS LOGIC
+        RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
+            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
 
     PRIVATE STATIC METHOD TryFindFieldOrder(rdd AS IRdd, field AS RddFieldInfo, bounds AS SqlRangeBounds, ;
         temporaryOrder OUT LONG, descending OUT LOGIC) AS LOGIC
         temporaryOrder := 0
         descending := FALSE
-        IF field == NULL .OR. !(field:FieldType == DbFieldType.Date .OR. ;
-            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
-            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+        IF !SupportsIndexOrder(field)
             RETURN FALSE
         ENDIF
         VAR order := IIF(bounds != NULL, bounds:OrderNumber, SqlIndexHelper.FindSimpleFieldOrder(rdd:Alias, field:Name, TRUE))

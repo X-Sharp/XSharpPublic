@@ -82,6 +82,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExactSelection", { warmup, runs => ExactSelectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessPrimitives", { warmup, runs => BitmapAccessPrimitivesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessAdaptive", { warmup, runs => BitmapAccessAdaptiveBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessSparseTop", { warmup, runs => BitmapAccessSparseTopBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapDensity", { warmup, runs => BitmapDensityBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreMultiTag", { warmup, runs => RushmoreMultiTagBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreNegatedResidual", { warmup, runs => RushmoreNegatedResidualBenchmark(warmup, runs) }})

@@ -152,8 +152,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN FALSE
             END TRY
+            IF aggContext?:MinMaxField != NULL
+                aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
+                    aggContext:MinMaxField, TRUE, OUT VAR probe)
+                IF probe
+                    aggContext:ProbeAliases := aliasScope
+                ENDIF
+            ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
-            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. ;
+            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL .AND. ;
                !ContainsPotentiallyVolatileExpression(query:WhereClause)
                 VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact)
                 IF exact .AND. aggContext != NULL
@@ -251,8 +258,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD RunInMemorySubqueryScanCore(plan AS SqlInMemorySubqueryPlan, innerRdd AS IRdd, ;
         kind AS SqlInMemorySubqueryKind, result AS SqlSubqueryResult) AS LOGIC
         LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
-        VAR bitmap := plan:InnerBitmap
-        VAR firstMatch := IIF(bitmap != NULL, bitmap:NextMatch(1), 0)
 
         LOCAL aggGroup := NULL AS SqlAggregateGroup
         IF kind == SqlInMemorySubqueryKind.Scalar .AND. plan:AggregationContext != NULL
@@ -272,7 +277,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        VAR direct := aggGroup != NULL .AND. TryReadDirectAggregate(plan:GroupScope:SelectContext, plan:AggregationContext, aggGroup)
+        VAR direct := FALSE
+        IF aggGroup != NULL
+            VAR context := plan:AggregationContext
+            VAR query := plan:GroupScope:SelectContext
+            VAR aliases := context:ProbeAliases
+            IF aliases == NULL
+                direct := TryReadDirectAggregate(query, context, aggGroup)
+            ELSE
+                direct := TryReadIndexMinMax(context, aggGroup, plan:WherePlan)
+                IF !direct
+                    plan:InnerBitmap := SelectBitmap(query, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, OUT VAR _)
+                ENDIF
+            ENDIF
+        ENDIF
+        VAR bitmap := plan:InnerBitmap
+        VAR firstMatch := IIF(bitmap != NULL, bitmap:NextMatch(1), 0)
         IF !direct .AND. recordCount > 0 .AND. (bitmap == NULL .OR. firstMatch > 0)
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC

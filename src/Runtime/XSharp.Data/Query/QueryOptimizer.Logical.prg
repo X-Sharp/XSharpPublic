@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Parsers
 USING XSharp.Data
+USING XSharp.Data.Sql
 USING XSharp
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -222,50 +223,127 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN TRUE
 
-    // A direct walk needs the entire predicate to describe one contiguous integer range.
-    INTERNAL STATIC METHOD IntegerRange(expression AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        rdd AS IRdd, field AS RddFieldInfo) AS SqlRangeBounds
-        IF field == NULL .OR. field:FieldType != DbFieldType.Integer .OR. field:Length != 4
+    // Only a complete literal range may replace WHERE. Another tag can still supply a bounded probe.
+    INTERNAL STATIC METHOD SelectRange(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, ;
+        probe OUT LOGIC) AS SqlRangeBounds
+        probe := FALSE
+        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := IIF(allowProbe, NULL, field:Name), ;
+            RangeField := field}
+        IF !AddSelectBounds(bounds, expression, predicate, aliases)
             RETURN NULL
         ENDIF
-        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := field:Name}
-        IF !AddIntegerBounds(bounds, expression, aliases)
+        VAR different := bounds:RangeField:Ordinal != field:Ordinal
+        // Keep point lookups on the existing seek path.
+        IF different .AND. bounds:HasLower .AND. bounds:HasUpper .AND. ;
+           (!TryCompareInvariantValues(bounds:LowerValue, bounds:UpperValue, OUT VAR cmp) .OR. cmp >= 0)
+            RETURN NULL
+        ENDIF
+        IF different
+            probe := SqlIndexHelper.FindSimpleFieldOrder(rdd:Alias, bounds:FieldName, TRUE) > 0
             RETURN NULL
         ENDIF
         VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, field:Name, TRUE, 0, FALSE, TRUE)
-        IF tag == NULL .OR. !IsIntegerKey(tag, field:Flags:HasFlag(DBFFieldFlags.Nullable))
+        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
             RETURN NULL
+        ENDIF
+        VAR nullable := field:Flags:HasFlag(DBFFieldFlags.Nullable)
+        IF field:FieldType == DbFieldType.Integer
+            IF !IsIntegerKey(tag, nullable)
+                RETURN NULL
+            ENDIF
+        ELSE
+            VAR keyType := IIF(field:FieldType == DbFieldType.Date, __UsualType.Date, __UsualType.Float)
+            IF tag:KeyType != (INT)keyType .OR. tag:KeySize != IIF(nullable, 9, 8)
+                RETURN NULL
+            ENDIF
+            bounds:Compare := BuildFieldToBoundComparer(field:FieldTypeStr)
         ENDIF
         bounds:OrderNumber := tag:OrderNumber
         RETURN bounds
 
-    PRIVATE STATIC METHOD AddIntegerBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
-        aliases AS IDictionary<STRING,STRING>) AS LOGIC
-        expression := UnwrapParentheses(expression)
-        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
-            RETURN AddIntegerBounds(bounds, pair:Left, aliases) .AND. AddIntegerBounds(bounds, pair:Right, aliases)
-        ENDIF
-        IF expression IS SqlBetweenExpressionContext VAR between .AND. !between:IsNegated
-            RETURN TryExtractSingleTableField(between:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .AND. ;
-                String.Equals(bounds:TableName, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
-                String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase) .AND. ;
-                AddIntegerBound(bounds, XTokenType.GTE, between:LowerExpression) .AND. ;
-                AddIntegerBound(bounds, XTokenType.LTE, between:UpperExpression)
-        ENDIF
-        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
-            TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
-            String.Equals(bounds:TableName, info:TableName, StringComparison.OrdinalIgnoreCase) .AND. ;
-            String.Equals(bounds:FieldName, info:FieldName, StringComparison.OrdinalIgnoreCase) .AND. ;
-            AddIntegerBound(bounds, info:NormalizedOperator, info:InvariantExpression)
-
-    PRIVATE STATIC METHOD AddIntegerBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext) AS LOGIC
-        IF !IsIndexLiteral(expression) .OR. !(TryEvaluateIndexInvariant(expression) IS LONG VAR value)
+    PRIVATE STATIC METHOD MatchesRangeField(bounds AS SqlRangeBounds, tableName AS STRING, fieldName AS STRING) AS LOGIC
+        IF !String.Equals(bounds:TableName, tableName, StringComparison.OrdinalIgnoreCase)
             RETURN FALSE
         ENDIF
-        IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
+        IF bounds:FieldName == NULL
+            bounds:FieldName := fieldName
+            IF !String.Equals(bounds:RangeField:Name, fieldName, StringComparison.OrdinalIgnoreCase)
+                VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+                VAR pos := rdd:FieldIndex(fieldName)
+                IF pos <= 0
+                    RETURN FALSE
+                ENDIF
+                bounds:RangeField := rdd:GetField(pos)
+            ENDIF
+        ENDIF
+        RETURN String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD AddSelectBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
+        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        expression := UnwrapParentheses(expression)
+        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
+                AddSelectBounds(bounds, pair:Left, predicate:Left, aliases) .AND. ;
+                AddSelectBounds(bounds, pair:Right, predicate:Right, aliases)
+        ENDIF
+        IF expression IS SqlBetweenExpressionContext VAR between .AND. !between:IsNegated
+            RETURN predicate:Kind == SqlExpressionPlanKind.BetweenOp .AND. ;
+                TryExtractSingleTableField(between:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .AND. ;
+                MatchesRangeField(bounds, tableName, fieldName) .AND. ;
+                AddSelectBound(bounds, XTokenType.GTE, between:LowerExpression, predicate:Items[0]) .AND. ;
+                AddSelectBound(bounds, XTokenType.LTE, between:UpperExpression, predicate:Items[1])
+        ENDIF
+        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. predicate:Kind == SqlExpressionPlanKind.Compare .AND. ;
+            TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
+            MatchesRangeField(bounds, info:TableName, info:FieldName) .AND. ;
+            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate:Left, predicate:Right))
+
+    PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
+        operand AS SqlExpressionPlan) AS LOGIC
+        VAR equality := op == XTokenType.EQ .OR. op == XTokenType.EEQ
+        IF !equality .AND. !IsRangeOperator(op)
+            RETURN FALSE
+        ENDIF
+        VAR literal := IndexLiteral(expression, bounds:RangeField:FieldType != DbFieldType.Date)
+        IF literal == NULL .OR. ;
+           literal:Token:Type != IIF(bounds:RangeField:FieldType == DbFieldType.Date, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
+            RETURN FALSE
+        ENDIF
+        LOCAL value AS OBJECT
+        SWITCH bounds:RangeField:FieldType
+        CASE DbFieldType.Integer
+            value := TryEvaluateIndexInvariant(expression)
+            IF bounds:RangeField:Length != 4 .OR. !(value IS LONG)
+                RETURN FALSE
+            ENDIF
+        CASE DbFieldType.Date
+            value := (OBJECT)operand:Value()
+            VAR day := ToComparisonDateTime(value)
+            IF day == DateTime.MinValue .OR. day != day:Date
+                RETURN FALSE
+            ENDIF
+        CASE DbFieldType.Number
+            IF RuntimeState.FloatDelta != 0
+                RETURN FALSE
+            ENDIF
+            // Use the compiled SQL literal, without rounding it to the column's decimal count.
+            VAR number := operand:Value()
+            IF !number:IsNumeric
+                RETURN FALSE
+            ENDIF
+            VAR key := (REAL8)number
+            IF key == 0 .OR. Double.IsNaN(key) .OR. Double.IsInfinity(key)
+                RETURN FALSE
+            ENDIF
+            value := key
+        OTHERWISE
+            RETURN FALSE
+        END SWITCH
+        IF equality
             RETURN MergeRangeBound(bounds, XTokenType.GTE, value) .AND. MergeRangeBound(bounds, XTokenType.LTE, value)
         ENDIF
-        RETURN IsRangeOperator(op) .AND. MergeRangeBound(bounds, op, value)
+        RETURN MergeRangeBound(bounds, op, value)
 
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC

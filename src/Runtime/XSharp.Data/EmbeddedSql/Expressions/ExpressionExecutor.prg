@@ -502,11 +502,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         IF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
             IF expression IS SqlNameExpressionContext VAR nameExpr
                 IF TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
-                    VAR fieldNode := SqlExpressionPlan{}
-                    fieldNode:Kind := SqlExpressionPlanKind.FieldRef
+                    VAR fieldNode := SqlExpressionPlan.ForField(fieldRdd, fieldPos)
                     fieldNode:FieldTable := fieldTable
-                    fieldNode:FieldRdd := fieldRdd
-                    fieldNode:FieldPosition := fieldPos
                     fieldNode:NullExtendedTables := context:NullExtendedTables
                     RETURN fieldNode
                 ENDIF
@@ -734,6 +731,9 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     PRIVATE _argBufferSize AS INT
+
+    INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD) AS SqlExpressionPlan
+        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, FieldRdd := rdd, FieldPosition := position}
 
     INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
         SELF:_argBufferSize := size

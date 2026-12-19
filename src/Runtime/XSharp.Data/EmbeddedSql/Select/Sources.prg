@@ -56,6 +56,8 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _temporaryOrder AS LONG
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Bitmap AS RecordBitmap
+    INTERNAL Probe AS LOGIC
+    INTERNAL Abandoned AS LOGIC
     PRIVATE _descending AS LOGIC
     PRIVATE _step AS INT
     PRIVATE _visited AS INT
@@ -86,6 +88,17 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL METHOD ProjectionValue(index AS INT) AS USUAL
         VAR pos := SELF:_positions[index]
         RETURN IIF(pos == SELF:_keyPosition, SELF:Key(), SqlValue.FromField(SELF:_rdd:GetValue(pos)))
+
+    // The bitmap retry can still read the same validated fields directly.
+    INTERNAL METHOD PrepareFallback() AS VOID
+        SELF:_output:OrderedRows:Clear()
+        FOR VAR i := 1 TO SELF:_positions:Length
+            SELF:_output:Projections[i - 1]:Evaluator := SqlExpressionPlan.ForField(SELF:_rdd, (DWORD)SELF:_positions[i])
+        NEXT
+        IF SELF:_output:OrderProjectionIndices[1] == 0
+            SELF:_output:OrderCodeBlocks[0] := SqlExpressionPlan.ForField(SELF:_rdd, (DWORD)SELF:_keyPosition)
+        ENDIF
+        RETURN
 
     // The final sort must break ties in the original scan order, even when walking backwards.
     INTERNAL PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
@@ -136,6 +149,12 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
+        // Once TOP is satisfied, read the entire cutoff group even across the probe limit.
+        IF SELF:Probe .AND. SELF:_output:OrderedRows:Count < SELF:_output:MaxRecords .AND. ;
+           (SELF:_visited >= 64 .OR. (SELF:_visited >= 16 .AND. SELF:_output:OrderedRows:Count == 0))
+            SELF:Abandoned := TRUE
+            RETURN FALSE
+        ENDIF
         IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
             SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
         ENDIF
@@ -161,7 +180,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
                 IF key:IsNull
                     LOOP
                 ENDIF
-                RETURN SELF:Bounds:ContainsInteger((LONG)key)
+                RETURN SELF:Bounds:ContainsKey(key)
             ENDIF
             IF SELF:Bitmap == NULL .OR. SELF:Bitmap:GetMatchState((LONG)SELF:_rdd:RecNo) == RecordBitmap.RecordMatchState.Match
                 RETURN TRUE
@@ -169,6 +188,9 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         ENDDO
 
     INTERNAL METHOD Restore() AS VOID
+        IF SELF:Probe
+            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveTopRows, SELF:_visited)
+        ENDIF
         IF SELF:_output:MaxRecords > 0
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexOrderedTopRows, SELF:_visited)
         ELSE

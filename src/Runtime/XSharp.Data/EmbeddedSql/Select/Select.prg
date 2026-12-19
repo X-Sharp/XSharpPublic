@@ -90,6 +90,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
+    INTERNAL Probe AS LOGIC
 END CLASS
 
 // The root is the worst retained row. Keep ties outside the heap because
@@ -278,6 +279,12 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC IndexRangeMinMaxPlans AS INT
     INTERNAL STATIC BitmapIndexOrderPlans AS INT
     INTERNAL STATIC BitmapIndexMinMaxPlans AS INT
+    INTERNAL STATIC AdaptiveTopPlans AS INT
+    INTERNAL STATIC AdaptiveTopFallbacks AS INT
+    INTERNAL STATIC AdaptiveTopRows AS INT
+    INTERNAL STATIC AdaptiveMinMaxPlans AS INT
+    INTERNAL STATIC AdaptiveMinMaxFallbacks AS INT
+    INTERNAL STATIC AdaptiveMinMaxRows AS INT
     INTERNAL STATIC IndexedOrPlans AS INT
     INTERNAL STATIC IndexedOrResidualEvaluations AS INT
     INTERNAL STATIC AccessPlanFallbacks AS INT
@@ -600,8 +607,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             IF wherePlan:HasWhereClause
-                wherePlan:IndexRange := IIF(aggregateMode, aggregationContext:IndexRange, ;
-                    OrderedIntegerRange(selectCtx, aliasScope, projections))
+                VAR allowProbe := originalTarget == NULL .AND. subquery == NULL
+                IF aggregateMode
+                    IF aggregationContext:MinMaxField != NULL
+                        wherePlan:IndexRange := TrySelectRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
+                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:Probe)
+                        aggregationContext:IndexRange := wherePlan:IndexRange
+                    ENDIF
+                ELSE
+                    wherePlan:IndexRange := OrderedRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
+                        projections, allowProbe, OUT wherePlan:Probe)
+                ENDIF
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                 hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
@@ -645,35 +661,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             executionState:HavingNeedsSubqueryRefresh := havingNeedsRefresh
             executionState:HavingCodeBlock := havingCodeBlock
 
-            LOCAL indexedOrder := NULL AS SqlSelectIndexRows
-            IF outputPlan:HasOrderBy .AND. SqlOptimizationsEnabled() .AND. ;
-               !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(aggregateMode .AND. outputPlan:IsDistinct)
-                indexedOrder := TryIndexOrder(executionState, aliasScope)
-                IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
-                    outputPlan:TopRows := SqlTopRows{outputPlan, selectCtx:OrderByClause}
-                ENDIF
+            IF wherePlan:Probe .AND. !IIF(aggregateMode, ;
+                TryReadIndexMinMax(aggregationContext, aggregationContext:Groups[0], wherePlan:ThreeValueWhere), ;
+                TryAdaptiveTop(executionState, aliasScope))
+                wherePlan:Probe := FALSE
+                executionState:AccessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
+                    hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
             ENDIF
-            outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
-                (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
-            IF indexedOrder != NULL
-                accessPlan:RowSource := indexedOrder
-                IF indexedOrder:Bounds != NULL
-                    accessPlan:RequiresWhereEvaluation := FALSE
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
-                ELSEIF indexedOrder:Bitmap != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
-                ENDIF
-                IF outputPlan:BufferRows
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
-                ELSE
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
-                ENDIF
+            IF !wherePlan:Probe .OR. aggregateMode
+                ExecuteSelectPlan(executionState, aliasScope, subquery)
             ENDIF
-            TRY
-                MaterializeSelectRows(executionState, subquery)
-            FINALLY
-                indexedOrder?:Restore()
-            END TRY
             IF subquery != NULL
                 subquery:Result:IsPrepared := TRUE
                 SWITCH subquery:Kind
@@ -843,6 +840,87 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
         RETURN predicate:Evaluate() == SqlTriState.True
 
+    // A failed probe must leave the bitmap planner on the original work area and record.
+    PRIVATE STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>) AS LOGIC
+        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
+        VAR savedRec := (LONG)rdd:RecNo
+        VAR wasBof := rdd:BoF
+        VAR wasEof := rdd:EoF
+        VAR wasFound := rdd:Found
+        TRY
+            RETURN work()
+        FINALLY
+            TRY
+                IF rdd:RecNo != savedRec .OR. rdd:BoF != wasBof .OR. rdd:EoF != wasEof
+                    RestoreRecordPosition(rdd, savedRec, wasBof, wasEof)
+                ENDIF
+                rdd:Found := wasFound
+            FINALLY
+                areaScope:Restore()
+            END TRY
+        END TRY
+
+    // Fixed TOP buffers rows until finalization. A failed trial can therefore discard them safely.
+    PRIVATE STATIC METHOD TryAdaptiveTop(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS LOGIC
+        VAR rows := TryIndexOrder(state, aliases)
+        IF rows == NULL .OR. state:OutputPlan:HasDynamicProjections
+            RETURN FALSE
+        ENDIF
+        state:AccessPlan:RowSource := rows
+        state:OutputPlan:BufferRows := TRUE
+        VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
+        VAR success := RunIndexProbe(rdd, { =>
+            TRY
+                MaterializeSelectRows(state, NULL)
+                RETURN !rows:Abandoned
+            FINALLY
+                rows:Restore()
+            END TRY
+        })
+        IF !success
+            rows:PrepareFallback()
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
+            RETURN FALSE
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopPlans)
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
+        subquery AS SqlSubqueryCursorExecution) AS VOID
+        VAR outputPlan := state:OutputPlan
+        VAR accessPlan := state:AccessPlan
+        LOCAL indexedOrder := NULL AS SqlSelectIndexRows
+        IF outputPlan:HasOrderBy .AND. SqlOptimizationsEnabled() .AND. ;
+           !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
+            indexedOrder := TryIndexOrder(state, aliasScope)
+            IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
+                outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
+            ENDIF
+        ENDIF
+        outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
+            (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
+        IF indexedOrder != NULL
+            accessPlan:RowSource := indexedOrder
+            IF indexedOrder:Bounds != NULL
+                accessPlan:RequiresWhereEvaluation := FALSE
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
+            ELSEIF indexedOrder:Bitmap != NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
+            ENDIF
+            IF outputPlan:BufferRows
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+            ELSE
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
+            ENDIF
+        ENDIF
+        TRY
+            MaterializeSelectRows(state, subquery)
+        FINALLY
+            indexedOrder?:Restore()
+        END TRY
+        RETURN
+
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
@@ -880,7 +958,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
-        LOCAL continueProcessing := TRUE AS LOGIC
+        LOCAL continueProcessing := !(aggregateMode .AND. wherePlan:Probe) AS LOGIC
         LOCAL streamingValues := NULL AS USUAL[]
         LOCAL spare := NULL AS SqlSelectResultRow
         VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
@@ -888,7 +966,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
-        IF aggregateMode .AND. (aggregationContext:DirectCount .OR. aggregationContext:MinMaxField != NULL)
+        IF continueProcessing .AND. aggregateMode .AND. (aggregationContext:DirectCount .OR. aggregationContext:MinMaxField != NULL)
             IF aggregationContext:DirectCount .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
                 aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
             ENDIF

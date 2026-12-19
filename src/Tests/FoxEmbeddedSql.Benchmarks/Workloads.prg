@@ -426,14 +426,14 @@ STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projecti
     }, FALSE)
     RETURN
 
-FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+STATIC FUNCTION PrepareBitmapRows(rows AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
     CREATE CURSOR exact_rows (id I, rev I, grp I, bucket I)
-    FOR VAR n := 1 TO 10000
+    FOR VAR n := 1 TO rows
         DbAppend()
         FieldPut(1, n)
-        FieldPut(2, 10001 - n)
+        FieldPut(2, rows + 1 - n)
         FieldPut(3, (n - 1) % 100)
         FieldPut(4, n % 2)
     NEXT
@@ -441,7 +441,10 @@ FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     INDEX ON rev TAG byrev
     INDEX ON grp TAG bygrp
     OrdSetFocus(0)
+    RETURN
 
+FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1, 10000)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4000}, " WHERE id >= 1001 AND id <= 9000 AND bucket = 0")
@@ -465,13 +468,54 @@ FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{44959500}, " WHERE grp < 90")
     RETURN
 
+FUNCTION BitmapAccessSparseTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(10000)
+    ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1)
+    RETURN
+
+FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR rows IN <INT>{1000, 10000}
+        Console.WriteLine(i"  {rows} rows")
+        PrepareBitmapRows(rows)
+        VAR gap := rows >> 2
+        FOREACH VAR limit IN <INT>{1, 10, 64, 256}
+            ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", rows, -1, 0, limit)
+        NEXT
+        // The same 100 matches occur at opposite ends of the requested order.
+        ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev DESC", 1, 1)
+        ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1)
+        ReportBitmapRows(warmups, iterations, i"id > {gap} ORDER BY rev DESC", gap + 1, 1)
+        ReportBitmapRows(warmups, iterations, "grp = 0 ORDER BY rev DESC", 1, 100)
+        ReportBitmapRows(warmups, iterations, "grp < 90 ORDER BY rev DESC", 1, 1)
+        ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{11, rows}, " WHERE grp < 90")
+        ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{1, rows - gap}, i" WHERE id > {gap}")
+        ReportExactAggregate(warmups, iterations, "(SELECT MIN(rev) FROM exact_rows WHERE grp < 90) AS lo", ;
+            <INT>{11}, " s WHERE s.id = 1")
+        DbCloseArea("exact_rows")
+    NEXT
+
+    CREATE CURSOR exact_rows (id I, dayval D, qty N(8,2))
+    VAR startDate := SToD("20231231")
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, startDate + n)
+        FieldPut(3, n + 0.25)
+    NEXT
+    INDEX ON dayval TAG byday
+    INDEX ON qty TAG byqty
+    OrdSetFocus(0)
+    ReportBitmapRows(warmups, iterations, "dayval >= {^2024-01-21} ORDER BY dayval", 21, 1)
+    ReportBitmapRows(warmups, iterations, "qty <= 9000.25 ORDER BY qty DESC", 9000, -1)
+    RETURN
+
 STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS STRING, ;
-        first AS INT, stride AS INT, fullCount := 0 AS INT) AS VOID
-    VAR columns := IIF(fullCount == 0, "TOP 10 id", "id")
+        first AS INT, stride AS INT, fullCount := 0 AS INT, limit := 10 AS INT) AS VOID
+    VAR columns := IIF(fullCount == 0, i"TOP {limit} id", "id")
     VAR query := i"SELECT {columns} FROM exact_rows WHERE {clause} INTO CURSOR exact_out"
     Console.WriteLine(i"  {columns} WHERE {clause}")
     ReportBenchmark(query, "exact_out", warmups, iterations, { =>
-        VAR count := IIF(fullCount == 0, 10, fullCount)
+        VAR count := IIF(fullCount == 0, limit, fullCount)
         VerifyTopRows(count)
         FOR VAR row := 1 TO count
             DbGoTo(row)

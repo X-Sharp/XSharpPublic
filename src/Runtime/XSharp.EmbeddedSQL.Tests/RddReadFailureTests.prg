@@ -695,6 +695,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("skip"), InlineData("id"), InlineData("bottom"), InlineData("seek")];
+        PUBLIC METHOD AdaptiveReadFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                FOR VAR n := 4 TO 1024
+                    DbAppend()
+                    FieldPut(1, n)
+                    FieldPut(2, n * 10)
+                NEXT
+                INDEX ON id TAG byid
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTo(512)
+                SET OPTIMIZE ON
+                VAR fallbacks := SqlOptimizationCount("AdaptiveTopFallbacks")
+                VAR endpoints := SqlOptimizationCount("AdaptiveMinMaxFallbacks")
+                _TALLY := 77
+                driver:Fault := operation
+                LOCAL execute := { =>
+                    IF operation == "bottom"
+                        SELECT MIN(qty), MAX(qty) FROM faultrows WHERE id > 0 INTO CURSOR failedresult
+                    ELSEIF operation == "seek"
+                        // Miss the first 16 keys and fail in the ordinary bitmap plan.
+                        SELECT TOP 1 id FROM faultrows WHERE id >= 900 ORDER BY qty INTO CURSOR failedresult
+                    ELSE
+                        SELECT TOP 5 id FROM faultrows WHERE id > 0 ORDER BY qty INTO CURSOR failedresult
+                    ENDIF
+                } AS Action
+                IF operation == "id"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(fallbacks + IIF(operation == "seek", 1, 0), SqlOptimizationCount("AdaptiveTopFallbacks"))
+                Check.Equal(endpoints, SqlOptimizationCount("AdaptiveMinMaxFallbacks"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             RunInEmbeddedSqlScope({ =>

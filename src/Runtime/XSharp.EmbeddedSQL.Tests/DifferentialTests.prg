@@ -175,7 +175,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        PRIVATE STATIC METHOD SetRawValue(recno AS INT, offset AS INT, value AS STRING) AS VOID
+        INTERNAL STATIC METHOD SetRawValue(recno AS INT, offset AS INT, value AS STRING) AS VOID
             DbGoTo(recno)
             VAR rdd := RuntimeState.DataSession:CurrentWorkarea
             VAR record := rdd:GetRec()

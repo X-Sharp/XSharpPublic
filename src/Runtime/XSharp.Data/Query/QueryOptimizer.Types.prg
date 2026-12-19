@@ -70,6 +70,8 @@ INTERNAL CLASS SqlRangeBounds
     INTERNAL FieldName AS STRING
     INTERNAL Target AS SqlOptimizableTarget
     INTERNAL OrderNumber AS LONG
+    INTERNAL RangeField AS RddFieldInfo
+    INTERNAL Compare AS Func<USUAL, OBJECT, INT>
     INTERNAL HasLower AS LOGIC
     INTERNAL LowerValue AS OBJECT
     INTERNAL LowerInclusive AS LOGIC
@@ -77,9 +79,14 @@ INTERNAL CLASS SqlRangeBounds
     INTERNAL UpperValue AS OBJECT
     INTERNAL UpperInclusive AS LOGIC
 
-    INTERNAL METHOD ContainsInteger(value AS LONG) AS LOGIC
-        RETURN (!SELF:HasLower .OR. IIF(SELF:LowerInclusive, value >= (LONG)SELF:LowerValue, value > (LONG)SELF:LowerValue)) .AND. ;
-            (!SELF:HasUpper .OR. IIF(SELF:UpperInclusive, value <= (LONG)SELF:UpperValue, value < (LONG)SELF:UpperValue))
+    INTERNAL METHOD ContainsKey(key AS USUAL) AS LOGIC
+        IF SELF:Compare == NULL
+            VAR value := (LONG)key
+            RETURN (!SELF:HasLower .OR. IIF(SELF:LowerInclusive, value >= (LONG)SELF:LowerValue, value > (LONG)SELF:LowerValue)) .AND. ;
+                (!SELF:HasUpper .OR. IIF(SELF:UpperInclusive, value <= (LONG)SELF:UpperValue, value < (LONG)SELF:UpperValue))
+        ENDIF
+        RETURN (!SELF:HasLower .OR. SELF:Compare(key, SELF:LowerValue) >= IIF(SELF:LowerInclusive, 0, 1)) .AND. ;
+            (!SELF:HasUpper .OR. SELF:Compare(key, SELF:UpperValue) <= IIF(SELF:UpperInclusive, 0, -1))
 END CLASS
 
 INTERNAL CLASS SqlOptimizerWorkAreaScope

@@ -76,6 +76,7 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL DirectCount AS LOGIC
     INTERNAL MinMaxField AS RddFieldInfo
     INTERNAL IndexRange AS SqlRangeBounds
+    INTERNAL ProbeAliases AS SqlAliasScope
     INTERNAL ExactBitmap AS RecordBitmap
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
@@ -350,9 +351,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             field := current
         NEXT
         context:MinMaxField := field
-        IF query:WhereClause != NULL
-            context:IndexRange := TryIntegerRange(query, scope, context:SourceRdds[1], field)
-        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
@@ -362,7 +360,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF query:WhereClause != NULL .AND. context:IndexRange == NULL .AND. !DenseBitmap(context:ExactBitmap, rdd)
                 RETURN FALSE
             ENDIF
-            RETURN IsStableDbfSource(rdd) .AND. TryReadIndexMinMax(rdd, context, group)
+            RETURN IsStableDbfSource(rdd) .AND. TryReadIndexMinMax(context, group)
         ENDIF
         IF !context:DirectCount .OR. SetDeleted() .OR. (query:WhereClause != NULL .AND. context:ExactBitmap == NULL) .OR. ;
            !IsStableDbfSource(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
@@ -388,24 +386,46 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         group:States[1]:Count := group:InputCount
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryReadIndexMinMax(rdd AS IRdd, context AS SqlSelectAggregationContext, group AS SqlAggregateGroup) AS LOGIC
-        VAR field := context:MinMaxField
-        IF !TryFindFieldOrder(rdd, field, context:IndexRange, OUT VAR temporaryOrder, OUT VAR descending)
+    PRIVATE STATIC METHOD TryReadIndexMinMax(context AS SqlSelectAggregationContext, group AS SqlAggregateGroup, ;
+        predicate := NULL AS SqlExpressionPlan) AS LOGIC
+        VAR rdd := context:SourceRdds[1]
+        IF !TryFindFieldOrder(rdd, context:MinMaxField, context:IndexRange, OUT VAR temporaryOrder, OUT VAR descending)
             RETURN FALSE
         ENDIF
+        IF predicate == NULL
+            RETURN ReadIndexEndpoints(context, group, temporaryOrder, descending, NULL)
+        ENDIF
+        IF RunIndexProbe(rdd, { => ReadIndexEndpoints(context, group, temporaryOrder, descending, predicate) })
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxPlans)
+            RETURN TRUE
+        ENDIF
+        // Keep the validated field for the scan, without probing the same endpoint again.
+        VAR fieldPlan := SqlExpressionPlan.ForField(rdd, (DWORD)context:MinMaxField:Ordinal)
+        FOR VAR i := 1 TO context:AggregateEvaluators:Length
+            context:AggregateEvaluators[i] := fieldPlan
+        NEXT
+        context:MinMaxField := NULL
+        context:ProbeAliases := NULL
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveMinMaxFallbacks)
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ReadIndexEndpoints(context AS SqlSelectAggregationContext, group AS SqlAggregateGroup, ;
+        temporaryOrder AS LONG, descending AS LOGIC, predicate AS SqlExpressionPlan) AS LOGIC
+        VAR rdd := context:SourceRdds[1]
         VAR states := group:States
         VAR fromTop := (states[1]:FunctionType == XTokenType.MAX) == descending
+        VAR visited := 0
         TRY
             IF temporaryOrder != 0
                 SqlWorkarea.SetOrderChecked(rdd, temporaryOrder)
             ENDIF
-            IF !TryReadIndexEndpoint(rdd, context, fromTop, descending, OUT VAR first)
+            IF !TryReadIndexEndpoint(rdd, context, fromTop, descending, predicate, REF visited, OUT VAR first)
                 RETURN FALSE
             ENDIF
             IF !first:IsNull
                 // Leave both aggregate slots untouched if either boundary needs a scan.
                 IF states:Length == 2
-                    IF !TryReadIndexEndpoint(rdd, context, !fromTop, descending, OUT VAR second)
+                    IF !TryReadIndexEndpoint(rdd, context, !fromTop, descending, predicate, REF visited, OUT VAR second)
                         RETURN FALSE
                     ENDIF
                     UpdateAggregate(states[2], second, FALSE)
@@ -421,36 +441,39 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN TRUE
         FINALLY
+            IF predicate != NULL
+                System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveMinMaxRows, visited)
+            ENDIF
             IF temporaryOrder != 0
                 SqlWorkarea.SetOrderChecked(rdd, 0)
             ENDIF
         END TRY
 
     PRIVATE STATIC METHOD TryReadIndexEndpoint(rdd AS IRdd, context AS SqlSelectAggregationContext, ;
-        fromTop AS LOGIC, descending AS LOGIC, value OUT USUAL) AS LOGIC
+        fromTop AS LOGIC, descending AS LOGIC, predicate AS SqlExpressionPlan, visited REF INT, value OUT USUAL) AS LOGIC
         VAR field := context:MinMaxField
         VAR bitmap := context:ExactBitmap
-        VAR visited := 0
+        VAR start := visited
         value := SqlValue.NullValue
         SqlIndexHelper.PositionIndex(rdd, fromTop, descending, context:IndexRange)
         DO WHILE !rdd:BoF .AND. !rdd:EoF
-            IF bitmap == NULL .OR. bitmap:GetMatchState((LONG)rdd:RecNo) == RecordBitmap.RecordMatchState.Match
+            visited++
+            IF (predicate == NULL .OR. MatchesPredicate(predicate)) .AND. ;
+               (bitmap == NULL .OR. bitmap:GetMatchState((LONG)rdd:RecNo) == RecordBitmap.RecordMatchState.Match)
                 value := SqlValue.FromField(rdd:GetValue(field:Ordinal))
                 IF !value:IsNull
-                    IF context:IndexRange != NULL .AND. !context:IndexRange:ContainsInteger((LONG)value)
+                    IF context:IndexRange != NULL .AND. !context:IndexRange:ContainsKey(value)
                         value := SqlValue.NullValue
+                        RETURN TRUE
                     ENDIF
                     // CDX ties empty and minimum dates and can reorder signed zero.
                     RETURN !SqlSelectIndexRows.IsMinimumDate(value) .AND. ;
                         !(field:FieldType == DbFieldType.Number .AND. (REAL8)value == 0)
                 ENDIF
             ENDIF
-            // A dense bitmap can still have a long gap at either end of a different tag.
-            IF bitmap != NULL
-                visited++
-                IF visited >= 64
-                    RETURN FALSE
-                ENDIF
+            // Even a dense filter can have a long gap at either end of a different tag.
+            IF (predicate != NULL .OR. bitmap != NULL) .AND. visited - start >= 64
+                RETURN FALSE
             ENDIF
             SqlWorkarea.SkipChecked(rdd, IIF(fromTop, 1, -1))
         ENDDO

@@ -1425,6 +1425,74 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(16, "seek"), InlineData(17, "skip"), InlineData(18, "id")];
+        [InlineData(18, "goto"), InlineData(18, "incomplete")];
+        PUBLIC METHOD IndexJoinKeyProbe(runLength AS INT, fault AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                SET DELETED OFF
+                CREATE TABLE faultrows FREE (id I, qty I)
+                VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+                FOR VAR n := 1 TO runLength
+                    INSERT INTO faultrows VALUES (1, n)
+                NEXT
+                INDEX ON id TAG byid
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTo(2)
+                CREATE CURSOR feed (id I, qty I)
+                FOR VAR i := 1 TO 4
+                    INSERT INTO feed VALUES (1, runLength)
+                NEXT
+                DbGoTo(3)
+                LOCAL execute := { =>
+                    SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ;
+                        ON j.id = f.id AND j.qty = f.qty INTO CURSOR joined
+                } AS Action
+                VAR switches := SqlOptimizationCount("IndexJoinKeySwitches")
+                driver:SeekKeys := List<INT>{}
+                driver:Fault := fault
+                IF fault == "goto"
+                    driver:FailWhen := { => IndexOrd() == 0 .AND. driver:SeekKeys:Count > 0 }
+                ELSE
+                    driver:FailWhen := { => IndexOrd() == 1 .AND. driver:SeekKeys:Count == 2 }
+                ENDIF
+                _TALLY := 77
+                IF fault == "incomplete"
+                    execute()
+                    VerifyTable(1, "An incomplete trial keeps the original lookup and reaches the last match", TRUE, {{4}})
+                ELSE
+                    IF fault == "id"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("joined"))
+                    Check.Equal("FEED", Alias())
+                    Check.Equal(3, (INT)RecNo())
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(switches, SqlOptimizationCount("IndexJoinKeySwitches"))
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(2, (INT)RecNo())
+
+                // The seventeenth duplicate exceeds the limit even when its skip lands at EOF.
+                driver:SeekKeys:Clear()
+                driver:PositionReads := 0
+                VAR entries := SqlOptimizationCount("IndexJoinKeyEntries")
+                VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
+                execute()
+                VerifyTable(1, "Retry samples three rows, then caches only the selected execution key", TRUE, {{4}})
+                Check.Equal(3 * (Math.Min(17, runLength) + 1), SqlOptimizationCount("IndexJoinKeyEntries") - entries)
+                Check.Equal(switches + 1, SqlOptimizationCount("IndexJoinKeySwitches"))
+                Check.Equal(0, driver:PositionReads)
+                Check.Equal(7, driver:SeekKeys:Count)
+                Check.Equal(runLength, driver:SeekKeys[6])
+                Check.Equal(3, SqlOptimizationCount("IndexJoinCacheHits") - hits)
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             WithOptimization(FALSE, { =>

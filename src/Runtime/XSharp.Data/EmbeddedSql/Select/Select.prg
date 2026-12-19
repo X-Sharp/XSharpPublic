@@ -245,6 +245,9 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
+    INTERNAL STATIC IndexJoinKeyTrials AS INT
+    INTERNAL STATIC IndexJoinKeySwitches AS INT
+    INTERNAL STATIC IndexJoinKeyEntries AS INT
     INTERNAL STATIC JoinKeyFilters AS INT
     INTERNAL STATIC JoinKeyProbes AS INT
     INTERNAL STATIC JoinKeyCandidates AS INT

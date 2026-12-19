@@ -614,6 +614,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexJoinKeySelection(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexJoinKeySelection() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD PureFunctionVolatilityClassification(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestPureFunctionVolatilityClassification() }, disableOptimizations)
             RETURN

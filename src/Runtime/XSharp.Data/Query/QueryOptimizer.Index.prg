@@ -32,14 +32,23 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
             RETURN FALSE
         ENDIF
-        VAR size := tag:KeySize - IIF(nullable, 1, 0)
+        RETURN MatchesKeyType(tag:KeyType, tag:KeySize, fieldType, length, nullable)
+
+    // Join discovery has already identified a simple field tag. Avoid parsing all open tags again.
+    INTERNAL STATIC METHOD HasExactFieldKey(rdd AS IRdd, order AS LONG, field AS RddFieldInfo) AS LOGIC
+        VAR keyType := Convert.ToInt32(rdd:OrderInfo(DBOI_KEYTYPE, DbOrderInfo{}{Order := order}))
+        VAR keySize := Convert.ToInt32(rdd:OrderInfo(DBOI_KEYSIZE, DbOrderInfo{}{Order := order}))
+        RETURN MatchesKeyType(keyType, keySize, field:FieldTypeStr, field:Length, field:Flags:HasFlag(DBFFieldFlags.Nullable))
+
+    PRIVATE STATIC METHOD MatchesKeyType(keyType AS INT, keySize AS INT, fieldType AS STRING, length AS INT, nullable AS LOGIC) AS LOGIC
+        VAR size := keySize - IIF(nullable, 1, 0)
         SWITCH fieldType
         CASE "I"
-            RETURN length == 4 .AND. size == 4 .AND. tag:KeyType == (INT)__UsualType.Long
+            RETURN length == 4 .AND. size == 4 .AND. keyType == (INT)__UsualType.Long
         CASE "D"
-            RETURN size == 8 .AND. tag:KeyType == (INT)__UsualType.Date
+            RETURN size == 8 .AND. keyType == (INT)__UsualType.Date
         CASE "N"
-            RETURN size == 8 .AND. tag:KeyType == (INT)__UsualType.Float .AND. RuntimeState.FloatDelta == 0
+            RETURN size == 8 .AND. keyType == (INT)__UsualType.Float .AND. RuntimeState.FloatDelta == 0
         END SWITCH
         RETURN FALSE
 

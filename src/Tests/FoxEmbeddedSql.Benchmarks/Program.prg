@@ -109,6 +109,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinClustered", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinInterleaved", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinOverflow", { warmup, runs => IndexJoinBenchmark(warmup, runs, 100) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeySelection", { warmup, runs => JoinKeySelectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinWhereBitmapIndexJoin", { warmup, runs => JoinWhereBitmapIndexJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CommaEquiJoinHash", { warmup, runs => CommaEquiJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CardinalityHashOverIndex", { warmup, runs => CardinalityHashOverIndexBenchmark(warmup, runs) }})

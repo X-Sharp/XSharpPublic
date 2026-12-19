@@ -2773,6 +2773,131 @@ FUNCTION TestMultiTagAndCostBasedIndexJoin() AS VOID
     END TRY
     RETURN
 
+STATIC FUNCTION VerifyIndexJoinKeys(sql AS STRING, expected AS ARRAY, switched AS LOGIC, eligible := TRUE AS LOGIC) AS VOID
+    VAR trials := SqlOptimizationCount("IndexJoinKeyTrials")
+    VAR switches := SqlOptimizationCount("IndexJoinKeySwitches")
+    __SqlSelect(sql + " INTO CURSOR rank_out")
+    VAR active := eligible .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    Xunit.Assert.True(SqlOptimizationCount("IndexJoinKeyTrials") - trials == IIF(active, 1, 0), sql)
+    Xunit.Assert.True(SqlOptimizationCount("IndexJoinKeySwitches") - switches == IIF(active .AND. switched, 1, 0), sql)
+    Xunit.Assert.Equal((INT)expected:Count, (INT)_TALLY)
+    VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
+    RETURN
+
+FUNCTION TestIndexJoinKeySelection() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDelta := RuntimeState.FloatDelta
+    VAR savedDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        RuntimeState.FloatDelta := 0
+        CREATE TABLE rank_l FREE (Seq I, Grp I, Item I NULL, DayKey D, Qty N(8,2))
+        INSERT INTO rank_l VALUES (1, 3, 16, {^2024-01-16}, -16.25)
+        INSERT INTO rank_l VALUES (2, 1, 1, {^2024-01-01}, -1.25)
+        INSERT INTO rank_l VALUES (3, 2, 8, {^2024-01-08}, -8.25)
+        INSERT INTO rank_l VALUES (4, 2, 8, {^2024-01-08}, -8.25)
+        INSERT INTO rank_l VALUES (5, 2, 1, {^2024-01-01}, -1.25)
+        INSERT INTO rank_l VALUES (6, 2, .NULL., SToD(""), 0)
+        INDEX ON Seq TAG byseq
+        OrdSetFocus(0)
+        DbGoTo(3)
+
+        CREATE CURSOR rank_r (Rid I, Grp I, Part I, DayKey D, Qty N(8,2))
+        // Groups have 7, 8 and 9 rows. The corresponding Part runs have 3, 4 and 5.
+        FOR VAR n := 24 DOWNTO 1
+            VAR groupId := IIF(n < 8, 1, IIF(n < 16, 2, 3))
+            DbAppend()
+            FieldPut(1, n)
+            FieldPut(2, groupId)
+            FieldPut(3, IIF(n <= 3 .OR. (n >= 8 .AND. n <= 11) .OR. (n >= 16 .AND. n <= 20), groupId, 0))
+            IF n != 12
+                FieldPut(4, SToD("20231231") + n)
+                FieldPut(5, -n - 0.25)
+            ENDIF
+        NEXT
+        INDEX ON Grp TAG bygrp
+        INDEX ON Part TAG bypart
+        INDEX ON Rid TAG byrid
+        INDEX ON DayKey TAG bydate
+        INDEX ON Qty TAG byqty
+        OrdSetFocus(0)
+        DbGoTo(14)
+
+        VAR prefix := "SELECT l.Seq, r.Rid FROM rank_l l JOIN rank_r r ON "
+        VAR keys := "l.Grp = r.Grp AND l.Item = r.Rid"
+        VAR sql := prefix + keys
+        LOCAL pairs := {{1,16}, {2,1}, {3,8}, {4,8}} AS ARRAY
+        VerifyIndexJoinKeys(sql, pairs, TRUE)
+        Xunit.Assert.Equal(3, (INT)XSharp.RT.Functions.RecNo("rank_l"))
+        Xunit.Assert.Equal(14, (INT)XSharp.RT.Functions.RecNo("rank_r"))
+        VerifyIndexJoinKeys(prefix + "r.Rid = l.Item AND l.Grp = r.Grp", pairs, FALSE)
+        VerifyIndexJoinKeys(sql + " WHERE l.Seq = 6", {}, FALSE)
+        // All sampled Item keys miss. The unsampled second row still matches three records.
+        VerifyIndexJoinKeys(prefix + "l.Grp = r.Grp AND l.Item = r.Part", {{2,3}, {2,2}, {2,1}}, TRUE)
+        VerifyIndexJoinKeys("SELECT l.Seq, r.Rid FROM rank_l l, rank_r r WHERE " + keys + ;
+            " AND l.Seq >= 3 AND r.Rid <= 8", {{3,8}, {4,8}}, TRUE)
+        // The last sample is unsupported, but its empty date and zero must still match.
+        FOREACH VAR fieldName IN <STRING>{"DayKey", "Qty"}
+            VerifyIndexJoinKeys(prefix + "l.Grp = r.Grp AND l." + fieldName + " = r." + fieldName, ;
+                {{1,16}, {2,1}, {3,8}, {4,8}, {6,12}}, TRUE)
+        NEXT
+        VAR parts := prefix + "l.Grp = r.Grp AND l.Grp = r.Part"
+        VerifyIndexJoinKeys(parts + " AND l.Item = r.Rid", pairs, TRUE)
+        // Rid and Qty tie. The fifth tag is outside the budget, and the NULL sample is discarded.
+        VAR entries := SqlOptimizationCount("IndexJoinKeyEntries")
+        VerifyIndexJoinKeys(parts + " AND l.Item = r.Rid AND l.Qty = r.Qty AND l.DayKey = r.DayKey", pairs, FALSE)
+        Xunit.Assert.Equal(IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 17 + 9 + 2 + 2, 0), ;
+            SqlOptimizationCount("IndexJoinKeyEntries") - entries)
+        // Restricting the outer side changes the sample. Only the middle case meets both thresholds.
+        VerifyIndexJoinKeys(parts + " WHERE l.Seq = 2", {{2,3}, {2,2}, {2,1}}, FALSE)
+        VerifyIndexJoinKeys(parts + " WHERE l.Seq = 3", {{3,11}, {3,10}, {3,9}, {3,8}}, TRUE)
+        VerifyIndexJoinKeys(parts + " WHERE l.Seq = 1", {{1,20}, {1,19}, {1,18}, {1,17}, {1,16}}, FALSE)
+
+        VerifyIndexJoinKeys("SELECT TOP 1 l.Seq, r.Rid FROM rank_l l JOIN rank_r r ON " + keys + ;
+            " ORDER BY l.Seq", {{1,16}}, FALSE, FALSE)
+        VerifyIndexJoinKeys("SELECT COUNT(*) FROM rank_l l LEFT JOIN rank_r r ON " + keys, {{6}}, FALSE, FALSE)
+        VerifyIndexJoinKeys(sql + " WHERE SqlVolatileProbe(l.Seq) > 0", pairs, FALSE, FALSE)
+        DbSelectArea("rank_r")
+        OrdSetFocus("bygrp")
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+        DbSelectArea("rank_r")
+        OrdDescend("byrid",, TRUE)
+        OrdSetFocus(0)
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+        DbSelectArea("rank_r")
+        OrdDescend("byrid",, FALSE)
+        OrdSetFocus(0)
+        DbSetFilter("Rid >= 8")
+        VerifyIndexJoinKeys(sql, {{1,16}, {3,8}, {4,8}}, FALSE, FALSE)
+        DbSelectArea("rank_r")
+        DbClearFilter()
+        SET DELETED ON
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+        SET DELETED OFF
+        SET OPTIMIZE OFF
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+        SET OPTIMIZE ON
+        DbSelectArea("rank_l")
+        Xunit.Assert.True(MakeTransactable())
+        BEGIN TRANSACTION
+        TRY
+            VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+        FINALLY
+            ROLLBACK
+        END TRY
+        DbSelectArea("rank_l")
+        VAR path := (STRING)DbInfo(DBI_FULLPATH)
+        DbCloseArea()
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", path, "rank_l", TRUE, FALSE))
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
+        RuntimeState.FloatDelta := savedDelta
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
 FUNCTION SqlVolatileProbe(nVal AS INT) AS INT
     RETURN nVal
 

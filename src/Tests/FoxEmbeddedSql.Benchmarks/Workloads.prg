@@ -1077,6 +1077,29 @@ STATIC FUNCTION CheckIndexJoinCounters(expectedHits AS INT) AS Action
         ENDIF
     }
 
+FUNCTION JoinKeySelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(1600)
+    // Both grp and rev have 16 rows per key. One bucket holds 75% of the table.
+    UPDATE exact_rows SET rev = grp + 1, bucket = IIF(id <= 1200, 0, id)
+    INDEX ON bucket TAG bybucket
+    OrdSetFocus(0)
+    SELECT id, grp, rev, bucket FROM exact_rows WHERE id <= 48 OR id > 1584 INTO CURSOR key_feed READWRITE
+    // Reject 16 of the 64 id matches when the full predicate checks grp.
+    UPDATE key_feed SET grp = grp + 1 WHERE id <= 16
+
+    LOCAL measure := { predicate, expected =>
+        Console.WriteLine("  " + predicate)
+        ReportBenchmark("SELECT COUNT(*) AS matches FROM key_feed a JOIN exact_rows b ON " + predicate + ;
+            " INTO CURSOR key_result", "key_result", warmups, iterations, { => VerifyResultCount(expected) }, ;
+            FALSE, { disabled => CheckOptimizerCounter("IndexJoins") })
+    } AS Action<STRING, INT>
+    measure("a.id = b.id", 64)
+    measure("a.grp = b.grp AND a.id = b.id", 48)
+    measure("a.id = b.id AND a.grp = b.grp", 48)
+    measure("a.bucket = b.bucket AND a.id = b.id", 64)
+    measure("a.grp = b.grp AND a.rev = b.rev", 48 * 16)
+    RETURN
+
 FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR jw_bench_orders (Id I, CustId I, Score I)
     CREATE CURSOR jw_bench_customers (Id I, Tier I)

@@ -42,6 +42,46 @@ INTERNAL CLASS SqlSelectJoinPlan
     INTERNAL OuterCandidates AS List<LONG>
 END CLASS
 
+INTERNAL CLASS SqlJoinIndexProbe
+    PRIVATE CONST DuplicateLimit := 16 AS INT
+    INTERNAL Lookup AS SqlJoinIndexLookup
+    INTERNAL Order AS LONG
+    INTERNAL Field AS RddFieldInfo
+    INTERNAL Keys := OBJECT[]{3} AS OBJECT[]
+    INTERNAL Entries AS INT
+    INTERNAL Capped AS LOGIC
+
+    INTERNAL STATIC METHOD TryNormalize(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
+        value AS USUAL, normalized OUT OBJECT) AS LOGIC
+        normalized := NULL
+        RETURN !value:IsNull .AND. !SqlSelectIndexRows.IsMinimumDate(value) .AND. ;
+            (field:FieldType != DbFieldType.Number .OR. QueryOptimizer.IsExactNumber((REAL8)value)) .AND. ;
+            QueryOptimizer.TryPrepareEqualitySeekForField(rdd, field:Ordinal, (OBJECT)value, order, FALSE, ;
+                OUT normalized) == SqlSeekValueStatus.Valid
+
+    INTERNAL METHOD Measure(samples AS INT) AS LOGIC
+        LOCAL countEntry := { recNo => SELF:Entries++ } AS Action<LONG>
+        TRY
+            FOR LOCAL n := 1 AS INT TO samples
+                VAR before := SELF:Entries
+                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(SELF:Keys[n], DuplicateLimit, ;
+                    countEntry, SELF:Field:Name, SELF:Field:Ordinal)
+                // The inclusive walk can reach EOF on the extra entry and still report success.
+                IF SELF:Entries - before > DuplicateLimit
+                    SELF:Capped := TRUE
+                ELSEIF !complete
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
+            RETURN FALSE
+        END TRY
+        RETURN TRUE
+END CLASS
+
 // Buckets preserve incoming order. Flat joins store physical record numbers
 // and grouped joins store zero-based positions in the right subtree.
 INTERNAL CLASS SqlJoinHashLookup
@@ -115,11 +155,7 @@ INTERNAL CLASS SqlJoinHashLookup
         LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
         TRY
             FOREACH VAR key IN SELF:_buckets:Keys
-                VAR value := key[1]
-                IF SqlSelectIndexRows.IsMinimumDate(value) .OR. ;
-                   (field:FieldType == DbFieldType.Number .AND. !QueryOptimizer.IsExactNumber((REAL8)value)) .OR. ;
-                   QueryOptimizer.TryPrepareEqualitySeekForField(rdd, field:Ordinal, (OBJECT)value, ;
-                       order, FALSE, OUT VAR normalized) != SqlSeekValueStatus.Valid
+                IF !SqlJoinIndexProbe.TryNormalize(rdd, field, order, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyProbes)
@@ -691,12 +727,84 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN SqlIndexHelper.FindSimpleFieldOrder(innerTable, pair:InnerField:Name, TRUE)
 
+    PRIVATE STATIC METHOD JoinProbeField(pair AS SqlEqualityKeyFieldPair, scope AS SqlAliasScope, innerRdd AS IRdd, ;
+        fieldPos AS INT, order AS LONG, probes AS List<SqlJoinIndexProbe>) AS RddFieldInfo
+        IF fieldPos == 0 .OR. (probes != NULL .AND. probes:Exists({ p => p:Order == order }))
+            RETURN NULL
+        ENDIF
+        VAR field := innerRdd:GetField(fieldPos)
+        IF !SupportsIndexOrder(field) .OR. EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
+           IsDescendingOrder(innerRdd, order) .OR. !QueryOptimizer.HasExactFieldKey(innerRdd, order, field)
+            RETURN NULL
+        ENDIF
+        RETURN field
+
+    // Sample the same outer rows for every tag. A NULL or unusable key must not look like a cheap miss.
+    PRIVATE STATIC METHOD SampleJoinKeys(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
+        candidates AS SqlMultiTableWhereCandidates) AS INT
+        VAR samples := 0
+        RunIndexProbe(outerRdd, { =>
+            VAR rows := candidates?:GetOrMaterializeRows(outerRdd:Alias)
+            VAR count := IIF(rows != NULL, rows:Count, (INT)outerRdd:RecCount)
+            FOREACH VAR pos IN <INT>{0, count >> 1, count - 1}
+                IF pos >= count
+                    EXIT
+                ENDIF
+                SqlWorkarea.GoToChecked(outerRdd, (DWORD)IIF(rows != NULL, rows[pos], pos + 1))
+                VAR valid := TRUE
+                FOREACH VAR probe IN probes
+                    VAR value := probe:Lookup:OuterKeyPlan:Value()
+                    IF !SqlJoinIndexProbe.TryNormalize(innerRdd, probe:Field, probe:Order, value, OUT VAR normalized)
+                        valid := FALSE
+                        EXIT
+                    ENDIF
+                    probe:Keys[samples + 1] := normalized
+                NEXT
+                IF valid
+                    samples++
+                ENDIF
+                IF pos == count - 1
+                    EXIT
+                ENDIF
+            NEXT
+            RETURN TRUE
+        })
+        RETURN samples
+
+    PRIVATE STATIC METHOD ChooseJoinIndex(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
+        candidates AS SqlMultiTableWhereCandidates) AS SqlJoinIndexLookup
+        VAR first := probes[0]
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinKeyTrials)
+        VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, candidates)
+        IF samples == 0
+            RETURN first:Lookup
+        ENDIF
+        VAR bestCost := Int32.MaxValue
+        VAR best := first
+        FOREACH VAR probe IN probes
+            VAR complete := RunIndexProbe(innerRdd, { => probe:Measure(samples) }, probe:Order)
+            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexJoinKeyEntries, probe:Entries)
+            IF !complete .OR. first:Entries < 8 * samples
+                RETURN first:Lookup
+            ENDIF
+            // Only a unique, fully measured alternative that halves the original cost can win.
+            IF !probe:Capped .AND. probe:Entries * 2 <= first:Entries .AND. probe:Entries <= bestCost
+                best := IIF(probe:Entries == bestCost, first, probe)
+                bestCost := probe:Entries
+            ENDIF
+        NEXT
+        IF best != first
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinKeySwitches)
+        ENDIF
+        RETURN best:Lookup
+
     PRIVATE STATIC METHOD TryCreateJoinIndexLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope) AS SqlJoinIndexLookup
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
+        query := NULL AS FoxSelectContext, candidates := NULL AS SqlMultiTableWhereCandidates) AS SqlJoinIndexLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -719,6 +827,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
         outerEvalContext:DirectFieldScope := directScope
+        LOCAL probes := NULL AS List<SqlJoinIndexProbe>
         FOREACH VAR pair IN keyPairs
             VAR tagOrder := FindJoinOrder(pair, tableAliases, innerTable)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(innerTable, tagOrder, innerRecCount)
@@ -756,11 +865,32 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN NULL
                 ENDIF
             ENDIF
-            RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, ;
-                                      tagOrder, innerRecCount, outerKeyPlan, innerFieldPos, innerKeyCodeBlock, ;
-                                      innerRecordNumbers, innerCandidateBitmap}
+            VAR lookup := SqlJoinIndexLookup{innerTable, pair:InnerField:Name, tagOrder, innerRecCount, ;
+                outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}
+            IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. directScope == NULL .OR. ;
+               !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
+               !IsSafeEarlyExitPredicate(onClause, directScope) .OR. !IsSafeEarlyExitPredicate(whereClause, directScope))
+                RETURN lookup
+            ENDIF
+            VAR field := JoinProbeField(pair, directScope, innerRdd, innerFieldPos, tagOrder, probes)
+            IF field == NULL
+                IF probes == NULL
+                    RETURN lookup
+                ENDIF
+                LOOP
+            ENDIF
+            probes ??= List<SqlJoinIndexProbe>{}
+            probes:Add(SqlJoinIndexProbe{}{Lookup := lookup, Order := tagOrder, Field := field})
+            IF probes:Count == 4
+                EXIT
+            ENDIF
         NEXT
-        RETURN NULL
+        IF probes == NULL
+            RETURN NULL
+        ELSEIF probes:Count == 1
+            RETURN probes[0]:Lookup
+        ENDIF
+        RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, candidates)
 
     PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
@@ -770,7 +900,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         getHashInnerRecords AS Func<IList<LONG>>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
         nullExtendedTables AS Dictionary<STRING,LOGIC>, directScope AS SqlAliasScope, ;
-        getLeftBuildRecords := NULL AS Func<IList<LONG>>) AS VOID
+        getLeftBuildRecords := NULL AS Func<IList<LONG>>, query := NULL AS FoxSelectContext, ;
+        candidates := NULL AS SqlMultiTableWhereCandidates) AS VOID
         indexLookup := NULL
         hashLookup := NULL
         IF outerEstCount <= 0 .OR. innerEstCount <= 0
@@ -784,7 +915,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         //   avoids excessive B-tree seeks per outer row.
         IF outerEstCount <= innerEstCount
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope)
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope, ;
+                query, candidates)
             IF indexLookup != NULL
                 RETURN
             ENDIF
@@ -953,7 +1085,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, ;
                     { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, getLeftBuildRecords)
+                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, getLeftBuildRecords, ;
+                    selectCtx, multiTableWhereCandidates)
 
                 IF indexLookup != NULL .OR. hashLookup != NULL
                     IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL .AND. ;

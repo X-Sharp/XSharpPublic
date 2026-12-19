@@ -283,10 +283,38 @@ INTERNAL CLASS SqlJoinIndexLookup
         RETURN SELF:_innerRecordCount > 0
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        VAR outerKey := SELF:OuterKeyPlan:Value()
+        VAR matches := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
+        RETURN matches ?? SELF:ReadMatches(outerKey, normalizedKey, key)
+
+    // An empty list is a known miss. NULL means the lookup still needs a seek or scan.
+    INTERNAL METHOD PrepareLookup(outerKey OUT USUAL, normalizedKey OUT OBJECT, key OUT INT64) AS List<LONG>
+        outerKey := SELF:OuterKeyPlan:Value()
+        normalizedKey := NULL
+        key := 0
         IF outerKey:IsNull
             RETURN EmptyMatches
         ENDIF
+        VAR fieldPos := IIF(SELF:_innerFieldPos > 0, SELF:_innerFieldPos, SELF:_innerRdd:FieldIndex(SELF:_innerFieldName))
+        VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(SELF:_innerRdd, fieldPos, ;
+            (OBJECT)outerKey, SELF:_tagOrder, FALSE, OUT normalizedKey)
+        IF seekStatus == SqlSeekValueStatus.Impossible
+            RETURN EmptyMatches
+        ELSEIF seekStatus != SqlSeekValueStatus.Valid
+            normalizedKey := NULL
+        ELSEIF SELF:_cacheEnabled
+            TRY
+                key := CacheKey(normalizedKey)
+                IF SELF:_cache != NULL .AND. SELF:_cache:TryGetValue(key, OUT VAR cached)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinCacheHits)
+                    RETURN cached
+                ENDIF
+            CATCH ex AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(ex)
+                normalizedKey := NULL
+            END TRY
+        ENDIF
+        RETURN NULL
+
+    INTERNAL METHOD ReadMatches(outerKey AS USUAL, normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
         VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
         LOCAL savedOrder := 0 AS LONG
         LOCAL switchedOrder := FALSE AS LOGIC
@@ -296,11 +324,8 @@ INTERNAL CLASS SqlJoinIndexLookup
                 DbSetOrder(SELF:_tagOrder)
                 switchedOrder := TRUE
             ENDIF
-            VAR indexedMatches := SELF:SeekMatches(outerKey)
-            IF indexedMatches != NULL
-                RETURN indexedMatches
-            ENDIF
-            RETURN SELF:ScanMatches(outerKey)
+            VAR matches := IIF(normalizedKey != NULL, SELF:SeekMatches(normalizedKey, key), NULL)
+            RETURN matches ?? SELF:ScanMatches(outerKey)
         FINALLY
             IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
                 DbSetOrder(savedOrder)
@@ -308,24 +333,8 @@ INTERNAL CLASS SqlJoinIndexLookup
             areaScope:Restore()
         END TRY
 
-    PRIVATE METHOD SeekMatches(outerKey AS USUAL) AS List<LONG>
-        VAR fieldPos := IIF(SELF:_innerFieldPos > 0, SELF:_innerFieldPos, SELF:_innerRdd:FieldIndex(SELF:_innerFieldName))
-        VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(SELF:_innerRdd, fieldPos, ;
-            (OBJECT)outerKey, SELF:_tagOrder, FALSE, OUT VAR normalizedKey)
-        IF seekStatus == SqlSeekValueStatus.Impossible
-            RETURN EmptyMatches
-        ELSEIF seekStatus != SqlSeekValueStatus.Valid
-            RETURN NULL
-        ENDIF
+    PRIVATE METHOD SeekMatches(normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
         TRY
-            LOCAL key := 0L AS INT64
-            IF SELF:_cacheEnabled
-                key := CacheKey(normalizedKey)
-                IF SELF:_cache != NULL .AND. SELF:_cache:TryGetValue(key, OUT VAR cached)
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinCacheHits)
-                    RETURN cached
-                ENDIF
-            ENDIF
             VAR matches := List<LONG>{}
             // Traverse up to full physical table count because duplicate index entries precede subset filtering.
             IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;

@@ -3121,16 +3121,18 @@ FUNCTION TestAdaptiveJoinSteps() AS VOID
     END TRY
     RETURN
 
-STATIC FUNCTION VerifyJoinHashSwitch(expected AS ARRAY, switched AS LOGIC) AS VOID
+STATIC FUNCTION VerifyJoinHashSwitch(expected AS ARRAY, switched AS LOGIC, cacheHits := 0 AS INT) AS VOID
     VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
     VAR buffered := SqlOptimizationCount("BufferedJoinRows")
     VAR switches := SqlOptimizationCount("JoinHashSwitches")
+    VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
     VAR indexes := SqlOptimizationCount("IndexJoins")
     VAR hashes := SqlOptimizationCount("HashJoins")
     SELECT f.Seq, r.Nth FROM js_seed s JOIN js_feed f ON s.Id = f.Seed ;
         JOIN js_right r ON f.Id = r.Id AND f.Seq > r.Nth INTO CURSOR js_out
     Xunit.Assert.Equal(IIF(enabled, 256, 0), SqlOptimizationCount("BufferedJoinRows") - buffered)
     Xunit.Assert.Equal(IIF(enabled .AND. switched, 1, 0), SqlOptimizationCount("JoinHashSwitches") - switches)
+    Xunit.Assert.Equal(IIF(enabled, cacheHits, 0), SqlOptimizationCount("IndexJoinCacheHits") - hits)
     Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("IndexJoins") - indexes)
     Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("HashJoins") - hashes)
     Xunit.Assert.Equal((INT)expected:Count, (INT)_TALLY)
@@ -3163,13 +3165,20 @@ FUNCTION TestJoinHashSwitch() AS VOID
             JOIN js_right r ON f.Seed = r.Bucket AND f.Seq = r.Nth INTO CURSOR js_out
         VerifySqlOptimization("JoinHashSwitches", switches)
         VerifyTable(1, "Limit broad composite probes", TRUE, {{256}})
-        // At equality only the first duplicate passes. Both match on and after the switch.
+        // Even after 257 seeks, cached duplicates still pass through the residual predicate.
         INSERT INTO js_feed VALUES (257, 1, 257)
         VerifyJoinHashSwitch({{257,1}}, FALSE)
         INSERT INTO js_feed VALUES (258, 1, 257)
-        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}}, TRUE)
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}}, FALSE, 1)
         INSERT INTO js_feed VALUES (259, 1, 257)
-        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, TRUE)
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, FALSE, 2)
+        // Key 2 has been evicted. Switch before seeking it, then return both duplicates in order.
+        UPDATE js_feed SET Id = 2 WHERE Seq = 258
+        VerifyJoinHashSwitch({{257,1}, {258,2}, {259,1}, {259,257}}, TRUE)
+        // A cached empty result also avoids switching after the last paid lookup.
+        UPDATE js_feed SET Id = 0 WHERE Seq >= 257
+        VerifyJoinHashSwitch({}, FALSE, 2)
+        UPDATE js_feed SET Id = 257 WHERE Seq >= 257
 
         // Drive from the feed. Its progress predicts 259 probes against 257 filtered records.
         DbSelectArea("js_right")
@@ -3203,7 +3212,7 @@ FUNCTION TestJoinHashSwitch() AS VOID
         FOR VAR n := 2 TO 5
             INSERT INTO js_seed VALUES (n)
         NEXT
-        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, FALSE)
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, FALSE, 2)
     FINALLY
         RuntimeState.Optimize := savedOptimize
         SetDeleted(savedDeleted)

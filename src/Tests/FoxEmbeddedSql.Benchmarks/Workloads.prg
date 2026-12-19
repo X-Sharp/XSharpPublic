@@ -1205,9 +1205,20 @@ FUNCTION LaterJoinPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
     // The only usable index matches all 300 candidates, but the second key rejects 299.
     measure(prefix + "a.hot = c.hot AND b.rid = c.rid WHERE c.id <= 300", 624)
     measure("a.id = b.id JOIN later_small c ON b.rid = c.id", 624)
-    // A single driving record yields 1,024 tuples. Only the larger right side needs a late switch.
+    // A single driving record yields 1,024 tuples. Compare 300 cycling keys with 16 repeated keys.
     measure("a.id = b.seed JOIN later_small c ON b.rid = c.id WHERE a.id = 1", 1024)
-    measure("a.id = b.seed JOIN later_c c ON b.k2 = c.id WHERE a.id = 1 AND c.id <= 512", 960)
+    VAR fanout := "a.id = b.seed JOIN later_c c ON "
+    VAR subset := " WHERE a.id = 1 AND c.id <= 512"
+    measure(fanout + "b.k2 = c.id" + subset, 960)
+    measure(fanout + "a.id = c.id" + subset, 1024)
+    measure(fanout + "a.hot = c.id" + subset, 0)
+    measure(fanout + "b.rid = c.id" + subset, 1024)
+    // The full first buffer repeats one key, then 300 cycling keys exceed the cache capacity.
+    UPDATE later_b SET rid = 1 WHERE id <= 256
+    Console.WriteLine("  One hot key followed by 300 cycling keys")
+    measure(fanout + "b.rid = c.id" + subset, 1024)
+    // Each cached hot key returns all 512 candidates. Each right row matches exactly one b.id.
+    measure(fanout + "a.hot = c.hot AND b.id = c.rid" + subset, 512)
     RETURN
 
 FUNCTION AdjacentJoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID

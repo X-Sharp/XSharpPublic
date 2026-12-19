@@ -749,14 +749,21 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN
 
-    PRIVATE METHOD CheckHashSwitch() AS VOID
+    PRIVATE METHOD FindAdaptiveMatches() AS List<LONG>
         // Even a cached seek can repeatedly return a large run for just one part of a composite key.
         IF SELF:_candidates != NULL .AND. SELF:IndexLookup:HasOtherKeys
             SELF:RemainingCandidates -= SELF:_candidates:Count
+            IF SELF:RemainingCandidates <= 0
+                RETURN SELF:TryHashMatches() ?? SELF:IndexLookup:FindMatches()
+            ENDIF
         ENDIF
-        IF SELF:RemainingProbes-- > 0 .AND. SELF:RemainingCandidates > 0
-            RETURN
+        VAR matches := SELF:IndexLookup:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
+        IF matches == NULL .AND. SELF:RemainingProbes-- == 0
+            matches := SELF:TryHashMatches()
         ENDIF
+        RETURN matches ?? SELF:IndexLookup:ReadMatches(outerKey, normalizedKey, key)
+
+    PRIVATE METHOD TryHashMatches() AS List<LONG>
         SELF:HashLookup := SELF:BuildHash()
         SELF:BuildHash := NULL
         IF SELF:HashLookup != NULL
@@ -765,7 +772,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ELSE
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
         ENDIF
-        RETURN
+        RETURN SELF:HashLookup?:FindMatches()
 
     PUBLIC METHOD MoveNext() AS LOGIC
         DO WHILE !SELF:_finishedLeft
@@ -784,11 +791,9 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 IF SELF:_finishedLeft
                     EXIT
                 ENDIF
-                IF SELF:BuildHash != NULL
-                    SELF:CheckHashSwitch()
-                ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
-                SELF:_candidates := SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords
+                SELF:_candidates := IIF(SELF:BuildHash != NULL, SELF:FindAdaptiveMatches(), ;
+                    SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords)
                 // A failed residual can depend on earlier sources. Only cache a missing hash key.
                 IF SELF:_middle != NULL .AND. SELF:_candidates:Count == 0
                     VAR middle := SELF:_middle

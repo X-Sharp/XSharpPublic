@@ -440,7 +440,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, query, TRUE)
             step:IndexLookup := indexLookup
-            // Reconsider once after one probe per right row or four candidate visits per row.
+            // Reconsider once after one uncached lookup per right row or four composite candidate visits per row.
             IF prefix:HasContinuation .AND. estimate <= count .AND. !indexLookup:PreferHash
                 step:RemainingProbes := count
                 step:RemainingCandidates := (INT64)count * 4

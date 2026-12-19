@@ -1361,6 +1361,44 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BufferedJoinCacheBudget(mixed AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                CREATE CURSOR prefix_rows (id I)
+                INSERT INTO prefix_rows VALUES (1)
+                CREATE CURSOR links (seed I, id I NULL)
+                FOR VAR n := 0 TO 1023
+                    DbAppend()
+                    FieldPut(1, 1)
+                    // Zero is a cacheable miss. The mixed stream uses NULL instead, then distinct keys 16..527.
+                    IF mixed .AND. n >= 512
+                        FieldPut(2, 16 + n - 512)
+                    ELSEIF mixed .AND. n % 16 == 0
+                        FieldPut(2, NULL)
+                    ELSE
+                        FieldPut(2, n % 16)
+                    ENDIF
+                NEXT
+                VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
+                VAR switches := SqlOptimizationCount("JoinHashSwitches")
+                VAR filtered := SqlOptimizationCount("WherePrefilteredJoins")
+                driver:SeekKeys := List<INT>{}
+                SELECT COUNT(*) AS matches FROM prefix_rows p JOIN links b ON p.id = b.seed ;
+                    JOIN faultrows f ON b.id = f.id WHERE f.qty <= 5120 INTO CURSOR joined
+                VerifyTable(1, "Only uncached lookups spend the 512 filtered probes", TRUE, {{IIF(mixed, 977, 960)}})
+                VerifySqlOptimization("WherePrefilteredJoins", filtered)
+                // Exclude the Qty range boundary from the Id seeks.
+                driver:SeekKeys:RemoveAll({ key => key == 5120 })
+                Check.Equal(IIF(mixed, 512, 16), driver:SeekKeys:Count)
+                FOR VAR i := 0 TO driver:SeekKeys:Count - 1
+                    Check.Equal(IIF(mixed, i + 1, i), driver:SeekKeys[i])
+                NEXT
+                Check.Equal(IIF(mixed, 465, 1008), SqlOptimizationCount("IndexJoinCacheHits") - hits)
+                Check.Equal(IIF(mixed, 1, 0), SqlOptimizationCount("JoinHashSwitches") - switches)
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("seek"), InlineData("id"), InlineData("key")];
         PUBLIC METHOD BufferedJoinTailFailure(fault AS STRING) AS VOID
             WithOptimization(FALSE, { =>

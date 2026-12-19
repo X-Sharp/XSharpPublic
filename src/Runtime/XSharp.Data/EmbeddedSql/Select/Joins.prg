@@ -217,6 +217,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     INTERNAL OuterKeyPlan AS SqlExpressionPlan
     INTERNAL PreferHash AS LOGIC
+    INTERNAL HasOtherKeys AS LOGIC
     PRIVATE _innerRdd AS IRdd
     PRIVATE _innerFieldName AS STRING
     PRIVATE _tagOrder AS LONG
@@ -766,16 +767,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Sample the same outer rows for every tag. A NULL or unusable key must not look like a cheap miss.
     PRIVATE STATIC METHOD SampleJoinKeys(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
-        getOuterRecords AS Func<IList<LONG>>) AS INT
+        getOuterRecords AS Func<IList<LONG>>, prefix AS SqlSelectOuterRows) AS INT
         VAR samples := 0
         RunIndexProbe(outerRdd, { =>
             VAR rows := getOuterRecords?:Invoke()
-            VAR count := IIF(rows != NULL, rows:Count, (INT)outerRdd:RecCount)
+            VAR count := IIF(prefix != NULL, prefix:BufferedCount, IIF(rows != NULL, rows:Count, (INT)outerRdd:RecCount))
             FOREACH VAR pos IN <INT>{0, count >> 1, count - 1}
                 IF pos >= count
                     EXIT
                 ENDIF
-                SqlWorkarea.GoToChecked(outerRdd, (DWORD)IIF(rows != NULL, rows[pos], pos + 1))
+                IF prefix != NULL
+                    prefix:PositionRow(pos)
+                ELSE
+                    SqlWorkarea.GoToChecked(outerRdd, (DWORD)IIF(rows != NULL, rows[pos], pos + 1))
+                ENDIF
                 VAR valid := TRUE
                 FOREACH VAR probe IN probes
                     VAR value := probe:Lookup:OuterKeyPlan:Value()
@@ -814,10 +819,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN overlap * 2 <= total .AND. total - overlap >= threshold
 
     PRIVATE STATIC METHOD ChooseJoinIndex(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
-        getOuterRecords AS Func<IList<LONG>>, hashThreshold AS INT) AS SqlJoinIndexLookup
+        getOuterRecords AS Func<IList<LONG>>, hashThreshold AS INT, prefix AS SqlSelectOuterRows) AS SqlJoinIndexLookup
         VAR first := probes[0]
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinKeyTrials)
-        VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, getOuterRecords)
+        VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, getOuterRecords, prefix)
         IF samples == 0
             RETURN first:Lookup
         ENDIF
@@ -860,7 +865,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         innerCandidateBitmap AS RecordBitmap, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
         query := NULL AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
-        hashThreshold := 0 AS INT) AS SqlJoinIndexLookup
+        hashThreshold := 0 AS INT, prefix := NULL AS SqlSelectOuterRows) AS SqlJoinIndexLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -920,6 +925,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR lookup := SqlJoinIndexLookup{innerTable, pair:InnerField:Name, tagOrder, innerRecCount, ;
                 outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}
+            lookup:HasOtherKeys := keyPairs:Count > 1
             IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. directScope == NULL .OR. ;
                !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
                !IsSafeEarlyExitPredicate(onClause, directScope) .OR. !IsSafeEarlyExitPredicate(whereClause, directScope))
@@ -947,7 +953,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF hashThreshold > 0 .AND. (probes:Count != keyPairs:Count .OR. ContainsVolatileSelectOutput(query))
             hashThreshold := 0
         ENDIF
-        RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, getOuterRecords, hashThreshold)
+        RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, getOuterRecords, hashThreshold, prefix)
 
     PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
@@ -958,7 +964,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
         nullExtendedTables AS Dictionary<STRING,LOGIC>, directScope AS SqlAliasScope, ;
         query := NULL AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
-        buildLeft := FALSE AS LOGIC) AS VOID
+        buildLeft := FALSE AS LOGIC, prefix := NULL AS SqlSelectOuterRows) AS VOID
         indexLookup := NULL
         hashLookup := NULL
         IF outerEstCount <= 0 .OR. innerEstCount <= 0
@@ -975,13 +981,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
                 tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope, ;
-                query, getOuterRecords, threshold)
+                query, getOuterRecords, threshold, prefix)
             IF indexLookup != NULL
                 IF !indexLookup:PreferHash
                     RETURN
                 ENDIF
-                // A sampled first join can build from its smaller, stable outer source.
-                buildLeft := outerEstCount < innerEstCount
+                // A buffered join prefix may contain only part of the outer input.
+                buildLeft := prefix == NULL .AND. outerEstCount < innerEstCount
             ENDIF
         ENDIF
         VAR hashInner := innerRecords ?? getHashInnerRecords?:Invoke()

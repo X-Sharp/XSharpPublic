@@ -641,6 +641,7 @@ END CLASS
 // Each step owns the position of its right operand. The left input stays
 // positioned until all its matches have been consumed.
 INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE CONST BufferLimit := 256 AS INT
     PRIVATE _left AS ISqlSelectRowSource
     PRIVATE _query AS FoxSelectContext
     PRIVATE _rdds AS IRdd[]
@@ -663,6 +664,9 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _middle AS SqlSelectStreamingJoinRows
 
     INTERNAL PrepareRight AS Action<SqlSelectStreamingJoinRows, LOGIC>
+    INTERNAL BuildHash AS Func<SqlJoinHashLookup>
+    INTERNAL RemainingProbes AS LONG
+    INTERNAL RemainingCandidates AS INT64
     INTERNAL IndexLookup AS SqlJoinIndexLookup
     INTERNAL HashLookup AS SqlJoinHashLookup
     INTERNAL RightRecords AS List<LONG>
@@ -690,6 +694,36 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         SELF:_candidateIndex := -1
         RETURN
 
+    // PrepareRight starts on the first tuple. Replaying the last tuple also restores
+    // the work areas of the suspended stream before it advances again.
+    INTERNAL METHOD BufferLeft(rightCount AS LONG, firstRecords AS List<LONG>, estimate OUT INT) AS SqlSelectOuterRows
+        VAR limit := IIF(rightCount < BufferLimit, (INT)rightCount + 1, BufferLimit)
+        VAR rows := List<LONG[]>{}
+        REPEAT
+            VAR row := LONG[]{SELF:_rightIndex}
+            FOR LOCAL i := 1 AS INT TO SELF:_rightIndex
+                row[i] := (LONG)SELF:_rdds[i]:RecNo
+            NEXT
+            rows:Add(row)
+        UNTIL rows:Count == limit .OR. !SELF:_left:MoveNext()
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.BufferedJoinRows, rows:Count)
+        estimate := rows:Count
+        IF estimate == BufferLimit
+            // Extrapolate at most one more buffer. A single driving row can still
+            // have a long run of candidates left in the preceding step.
+            VAR consumed := firstRecords:BinarySearch(rows[estimate - 1][1]) + 1
+            IF SELF:_left IS SqlSelectStreamingJoinRows VAR previous .AND. previous:_candidateIndex >= estimate .AND. ;
+               previous:_candidateIndex <= (previous:_candidates:Count >> 1)
+                estimate *= 2
+            ELSEIF consumed > 0
+                estimate := (INT)Math.Min((REAL8)estimate * 2, (REAL8)estimate * firstRecords:Count / consumed)
+            ENDIF
+        ENDIF
+        VAR prefix := SqlSelectOuterRows{SELF:_query:TableList, SELF:_state, rows, SELF:_rightIndex, ;
+            IIF(rows:Count == limit, SELF:_left, NULL)}
+        SELF:_left := prefix
+        RETURN prefix
+
     INTERNAL METHOD FilterMiddleRecords(matches AS List<LONG>, repeated AS LOGIC) AS VOID
         VAR middle := (SqlSelectStreamingJoinRows)SELF:_left
         IF matches == NULL
@@ -715,6 +749,24 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN
 
+    PRIVATE METHOD CheckHashSwitch() AS VOID
+        // Even a cached seek can repeatedly return a large run for just one part of a composite key.
+        IF SELF:_candidates != NULL .AND. SELF:IndexLookup:HasOtherKeys
+            SELF:RemainingCandidates -= SELF:_candidates:Count
+        ENDIF
+        IF SELF:RemainingProbes-- > 0 .AND. SELF:RemainingCandidates > 0
+            RETURN
+        ENDIF
+        SELF:HashLookup := SELF:BuildHash()
+        SELF:BuildHash := NULL
+        IF SELF:HashLookup != NULL
+            SELF:IndexLookup := NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashSwitches)
+        ELSE
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
+        ENDIF
+        RETURN
+
     PUBLIC METHOD MoveNext() AS LOGIC
         DO WHILE !SELF:_finishedLeft
             IF SELF:_candidateIndex < 0
@@ -731,6 +783,9 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 ENDIF
                 IF SELF:_finishedLeft
                     EXIT
+                ENDIF
+                IF SELF:BuildHash != NULL
+                    SELF:CheckHashSwitch()
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
                 SELF:_candidates := SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords
@@ -807,6 +862,9 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _index := 0 AS INT
     PRIVATE _records AS List<LONG>
     PRIVATE _count AS INT
+    PRIVATE _continuation AS ISqlSelectRowSource
+    INTERNAL PROPERTY BufferedCount AS INT GET SELF:_rows:Count
+    INTERNAL PROPERTY HasContinuation AS LOGIC GET SELF:_continuation != NULL
 
     INTERNAL CONSTRUCTOR(first AS IRdd, records AS List<LONG>)
         SELF:_tableRdds := <IRdd>{first}
@@ -814,12 +872,17 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         RETURN
 
     INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS List<LONG[]>, ;
-        count := -1 AS INT)
+        count := -1 AS INT, continuation := NULL AS ISqlSelectRowSource)
         SELF:_tables := tables
         SELF:_tableRdds := SqlWorkarea.ResolveRdds(tables)
         SELF:_rows := rows
         SELF:_outerJoinState := outerJoinState
         SELF:_count := count
+        SELF:_continuation := continuation
+        RETURN
+
+    INTERNAL METHOD PositionRow(index AS INT) AS VOID
+        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[index], SELF:_outerJoinState, SELF:_count)
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
@@ -830,11 +893,11 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
             SqlWorkarea.GoToChecked(SELF:_tableRdds[1], (DWORD)SELF:_records[SELF:_index++])
             RETURN TRUE
         ENDIF
-        IF SELF:_index >= SELF:_rows:Count
-            RETURN FALSE
+        IF SELF:_rows == NULL .OR. SELF:_index >= SELF:_rows:Count
+            SELF:_rows := NULL
+            RETURN SELF:_continuation != NULL .AND. SELF:_continuation:MoveNext()
         ENDIF
-        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState, SELF:_count)
-        SELF:_index++
+        SELF:PositionRow(SELF:_index++)
         RETURN TRUE
 END CLASS
 

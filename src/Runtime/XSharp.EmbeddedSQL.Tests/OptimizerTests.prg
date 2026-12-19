@@ -3072,21 +3072,138 @@ FUNCTION TestAdaptiveJoinSteps() AS VOID
             " WHERE l.Seq <= 64", {{1,128,1}, {33,34,4}}, FALSE)
         VerifySqlOptimization("AdaptiveHashJoins", adaptive)
 
-        // An indexed last source materializes the prefix. Never sample later steps as one table.
+        // Five prefix rows are enough to outnumber the four indexed rows.
         DbSelectArea("aj_tail")
         INDEX ON Rid TAG byrid
         INDEX ON Grp TAG bygrp
         OrdSetFocus(0)
+        VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        VAR buffered := SqlOptimizationCount("BufferedJoinRows")
         adaptive := SqlOptimizationCount("AdaptiveHashJoins")
         VerifyIndexJoinKeys(sql, pairs, FALSE)
         VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+        Xunit.Assert.Equal(IIF(enabled, 5, 0), SqlOptimizationCount("BufferedJoinRows") - buffered)
         LOCAL one := {{1,1,2}, {1,1,3}} AS ARRAY
-        VerifyIndexJoinKeys(first + "l.Seq = r.Rid" + tail + " AND l.Grp = t.Grp WHERE l.Seq = 1", one, FALSE, FALSE)
+        VerifyIndexJoinKeys(first + "l.Seq = r.Rid" + tail + " AND l.Grp = t.Grp WHERE l.Seq = 1", one, FALSE)
+
+        // Each candidate key comes from a different prefix alias. Reverse the driving order for the comma join.
+        VAR mixed := "l.Grp = r.Grp AND u.Id = r.Rid"
+        VerifyIndexJoinKeys("SELECT l.Seq, r.Rid FROM aj_left l JOIN aj_last u ON l.Seq >= u.Id " + ;
+            "JOIN aj_right r ON " + mixed + " WHERE l.Seq <= 12", {{1,1}, {4,4}, {9,1}, {12,4}}, TRUE)
+        VerifyIndexJoinKeys("SELECT l.Seq, r.Rid FROM aj_last u, aj_left l, aj_right r WHERE " + mixed + ;
+            " AND l.Seq >= u.Id AND l.Seq <= 12", {{1,1}, {9,1}, {4,4}, {12,4}}, FALSE)
+
+        // Replay 32 x 2 pairs for the composite hash, then five triples before resuming the stream.
+        buffered := SqlOptimizationCount("BufferedJoinRows")
+        adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+        VerifyIndexJoinKeys(prefix + " JOIN aj_last u ON l.Seq >= u.Id JOIN aj_right r ON " + ;
+            "l.Grp = r.Grp AND u.Id = r.Part" + tail + " AND u.Id < t.Nth WHERE l.Seq >= 17 AND l.Seq <= 48", ;
+            {{17,1,2}, {17,1,3}, {25,1,2}, {25,1,3}, {41,1,2}, {41,1,3}}, FALSE)
+        VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+        Xunit.Assert.Equal(IIF(enabled, 64 + 5, 0), SqlOptimizationCount("BufferedJoinRows") - buffered)
+
+        buffered := SqlOptimizationCount("BufferedJoinRows")
         VerifyIndexJoinKeys(first + byId + " LEFT" + tail + " WHERE l.Seq = 1", one, FALSE, FALSE)
         VerifyIndexJoinKeys(first + byId + tail + " WHERE SqlVolatileProbe(l.Seq) = 1", one, FALSE, FALSE)
         DbSelectArea("aj_tail")
+        OrdDescend("byrid",, TRUE)
+        OrdSetFocus(0)
+        VerifyIndexJoinKeys("SELECT COUNT(*) FROM aj_left l JOIN aj_right r ON l.Seq = r.Rid" + tail + ;
+            " WHERE l.Seq = 1", {{2}}, FALSE, FALSE)
+        DbSelectArea("aj_tail")
+        OrdDescend("byrid",, FALSE)
         OrdSetFocus("byrid")
         VerifyIndexJoinKeys(first + byId + tail + " WHERE l.Seq = 1", one, FALSE, FALSE)
+        Xunit.Assert.Equal(buffered, SqlOptimizationCount("BufferedJoinRows"))
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+STATIC FUNCTION VerifyJoinHashSwitch(expected AS ARRAY, switched AS LOGIC) AS VOID
+    VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    VAR buffered := SqlOptimizationCount("BufferedJoinRows")
+    VAR switches := SqlOptimizationCount("JoinHashSwitches")
+    VAR indexes := SqlOptimizationCount("IndexJoins")
+    VAR hashes := SqlOptimizationCount("HashJoins")
+    SELECT f.Seq, r.Nth FROM js_seed s JOIN js_feed f ON s.Id = f.Seed ;
+        JOIN js_right r ON f.Id = r.Id AND f.Seq > r.Nth INTO CURSOR js_out
+    Xunit.Assert.Equal(IIF(enabled, 256, 0), SqlOptimizationCount("BufferedJoinRows") - buffered)
+    Xunit.Assert.Equal(IIF(enabled .AND. switched, 1, 0), SqlOptimizationCount("JoinHashSwitches") - switches)
+    Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("IndexJoins") - indexes)
+    Xunit.Assert.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("HashJoins") - hashes)
+    Xunit.Assert.Equal((INT)expected:Count, (INT)_TALLY)
+    VerifyTable((DWORD)expected:Count, "Switch only between complete prefix rows", TRUE, expected)
+    RETURN
+
+FUNCTION TestJoinHashSwitch() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        CREATE CURSOR js_seed (Id I)
+        INSERT INTO js_seed VALUES (1)
+        CREATE CURSOR js_feed (Seq I, Seed I, Id I)
+        FOR VAR n := 1 TO 256
+            INSERT INTO js_feed VALUES (n, 1, n)
+        NEXT
+        CREATE CURSOR js_right (Nth I, Id I, Bucket I)
+        FOR VAR n := 1 TO 257
+            INSERT INTO js_right VALUES (n, IIF(n == 1, 257, n), 1)
+        NEXT
+        INDEX ON Id TAG byid
+        INDEX ON Bucket TAG bybucket
+        OrdSetFocus(0)
+        VerifyJoinHashSwitch({}, FALSE)
+        // The buffer fits exactly. Four full runs justify hashing before the row count crosses 257.
+        VAR switches := SqlOptimizationCount("JoinHashSwitches")
+        SELECT COUNT(*) AS hits FROM js_seed s JOIN js_feed f ON s.Id = f.Seed ;
+            JOIN js_right r ON f.Seed = r.Bucket AND f.Seq = r.Nth INTO CURSOR js_out
+        VerifySqlOptimization("JoinHashSwitches", switches)
+        VerifyTable(1, "Limit broad composite probes", TRUE, {{256}})
+        // At equality only the first duplicate passes. Both match on and after the switch.
+        INSERT INTO js_feed VALUES (257, 1, 257)
+        VerifyJoinHashSwitch({{257,1}}, FALSE)
+        INSERT INTO js_feed VALUES (258, 1, 257)
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}}, TRUE)
+        INSERT INTO js_feed VALUES (259, 1, 257)
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, TRUE)
+
+        // Drive from the feed. Its progress predicts 259 probes against 257 filtered records.
+        DbSelectArea("js_right")
+        FOR VAR n := 258 TO 1024
+            DbAppend()
+            FieldPut(1, n)
+            FieldPut(2, n)
+            FieldPut(3, 1)
+        NEXT
+        VAR hashes := SqlOptimizationCount("HashJoins")
+        VAR indexes := SqlOptimizationCount("IndexJoins")
+        SELECT COUNT(*) AS hits FROM js_feed f JOIN js_seed s ON s.Id = f.Seed ;
+            JOIN js_right r ON f.Id = r.Id AND f.Seq > r.Nth WHERE r.Id <= 257 INTO CURSOR js_out
+        Xunit.Assert.Equal(IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 2, 0), SqlOptimizationCount("HashJoins") - hashes)
+        Xunit.Assert.Equal(indexes, SqlOptimizationCount("IndexJoins"))
+        VerifyTable(1, "Hash the filtered right source once", TRUE, {{5}})
+
+        // One seed still has 768 candidates left when the buffer fills.
+        DbSelectArea("js_feed")
+        INDEX ON Seq TAG byseq
+        OrdSetFocus(0)
+        hashes := SqlOptimizationCount("HashJoins")
+        switches := SqlOptimizationCount("JoinHashSwitches")
+        SELECT COUNT(*) AS hits FROM js_seed s JOIN js_right r ON s.Id = r.Bucket ;
+            JOIN js_feed f ON r.Id = f.Seq INTO CURSOR js_out
+        VerifySqlOptimization("HashJoins", hashes)
+        Xunit.Assert.Equal(switches, SqlOptimizationCount("JoinHashSwitches"))
+        VerifyTable(1, "Account for the remaining matches of a single driving record", TRUE, {{259}})
+
+        // Only the first of five seeds matches. Cap the estimate to avoid hashing all 1,024 rows.
+        FOR VAR n := 2 TO 5
+            INSERT INTO js_seed VALUES (n)
+        NEXT
+        VerifyJoinHashSwitch({{257,1}, {258,1}, {258,257}, {259,1}, {259,257}}, FALSE)
     FINALLY
         RuntimeState.Optimize := savedOptimize
         SetDeleted(savedDeleted)

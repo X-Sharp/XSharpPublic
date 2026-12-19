@@ -251,6 +251,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC IndexJoinKeyEarlyStops AS INT
     INTERNAL STATIC AdaptiveHashJoins AS INT
     INTERNAL STATIC AdaptiveHashFallbacks AS INT
+    INTERNAL STATIC BufferedJoinRows AS INT
+    INTERNAL STATIC JoinHashSwitches AS INT
     INTERNAL STATIC JoinKeyFilters AS INT
     INTERNAL STATIC JoinKeyProbes AS INT
     INTERNAL STATIC JoinKeyCandidates AS INT

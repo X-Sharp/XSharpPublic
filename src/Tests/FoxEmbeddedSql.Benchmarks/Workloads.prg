@@ -1162,6 +1162,66 @@ FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT, multi := FALSE
     ENDIF
     RETURN
 
+FUNCTION LaterJoinPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR later_c (id I, k1 I, k2 I, hot I, rid I)
+    // Each block of 256 rows covers every pair of keys once.
+    FOR VAR n := 0 TO 1023
+        DbAppend()
+        FieldPut(1, n + 1)
+        FieldPut(2, n % 16)
+        FieldPut(3, (n >> 4) % 16)
+        FieldPut(4, IIF(n < 768, 0, n))
+        FieldPut(5, n % 300 + 1)
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON k1 TAG byk1
+    INDEX ON k2 TAG byk2
+    INDEX ON hot TAG byhot
+    OrdSetFocus(0)
+    SELECT id, k1, hot FROM later_c WHERE id <= 624 INTO CURSOR later_a READWRITE
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    SELECT id, k2, rid, 1 AS seed FROM later_c INTO CURSOR later_b READWRITE
+    SELECT id FROM later_c WHERE id <= 300 INTO CURSOR later_small READWRITE
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+
+    LOCAL measure := { clause, expected =>
+        Console.WriteLine("  " + clause)
+        ReportBenchmark("SELECT COUNT(*) AS matches FROM later_a a JOIN later_b b ON " + clause + ;
+            " INTO CURSOR later_out", "later_out", warmups, iterations, { => VerifyResultCount(expected) }, ;
+            FALSE, { disabled => CheckJoinStrategy(2) })
+    } AS Action<STRING, INT>
+    VAR prefix := "a.id = b.id JOIN later_c c ON "
+    // A fan-out of 16,384 pairs feeds the smaller indexed table.
+    measure("a.k1 = b.k2 JOIN later_c c ON b.id = c.id WHERE a.id <= 256 AND c.id <= 192", 16 * 192)
+    measure(prefix + "a.k1 = c.k1 AND b.id = c.id WHERE a.id <= 112", 112)
+    measure(prefix + "a.hot = c.hot AND b.id = c.id WHERE a.id <= 48", 48)
+    measure(prefix + "a.k1 = c.k1 AND b.k2 = c.k2 WHERE a.id <= 112 AND c.id <= 256", 112)
+    // Compare the same 300 keys from a filtered index and an unfiltered table.
+    measure(prefix + "b.rid = c.id WHERE c.id <= 300", 624)
+    // The only usable index matches all 300 candidates, but the second key rejects 299.
+    measure(prefix + "a.hot = c.hot AND b.rid = c.rid WHERE c.id <= 300", 624)
+    measure("a.id = b.id JOIN later_small c ON b.rid = c.id", 624)
+    // A single driving record yields 1,024 tuples. Only the larger right side needs a late switch.
+    measure("a.id = b.seed JOIN later_small c ON b.rid = c.id WHERE a.id = 1", 1024)
+    measure("a.id = b.seed JOIN later_c c ON b.k2 = c.id WHERE a.id = 1 AND c.id <= 512", 960)
+    RETURN
+
+FUNCTION AdjacentJoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(3200)
+    UPDATE exact_rows SET bucket = grp
+    SELECT id, grp FROM exact_rows WHERE id <= 300 INTO CURSOR adj_b
+    SELECT id FROM adj_b INTO CURSOR adj_a
+    SELECT id FROM adj_b WHERE id <= 16 INTO CURSOR adj_d
+    // The final 16 keys retain 48 of the 9,600 three-table matches.
+    ReportBenchmark("SELECT COUNT(*) AS matches FROM adj_a a JOIN adj_b b ON a.id = b.id " + ;
+        "JOIN exact_rows c ON b.grp = c.bucket JOIN adj_d d ON c.id = d.id INTO CURSOR adj_out", ;
+        "adj_out", warmups, iterations, { => VerifyResultCount(48) }, FALSE, { disabled => CheckJoinStrategy(3) })
+    RETURN
+
 STATIC FUNCTION CheckJoinStrategy(expected AS INT) AS Action
     VAR before := SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins")
     RETURN { =>

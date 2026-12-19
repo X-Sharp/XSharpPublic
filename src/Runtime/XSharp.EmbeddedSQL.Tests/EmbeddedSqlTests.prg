@@ -629,6 +629,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinHashSwitch(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestJoinHashSwitch() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD PureFunctionVolatilityClassification(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestPureFunctionVolatilityClassification() }, disableOptimizations)
             RETURN

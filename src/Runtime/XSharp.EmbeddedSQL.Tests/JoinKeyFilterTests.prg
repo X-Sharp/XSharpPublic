@@ -100,6 +100,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingFilterChain(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateStreamingKeys()
+                CREATE CURSOR tail_rows (Id I)
+                INSERT INTO tail_rows VALUES (2)
+                DbSelectArea("broad_rows")
+                VAR chain := "SELECT p.Id AS LeadId, b.Id, k.Seq FROM prefix_rows p " + ;
+                    "JOIN broad_rows b ON p.Flag = b.Extra JOIN probe_keys k ON b.Twin = k.Id JOIN tail_rows t ON "
+                // Filter b by the keys from k. Neither a rejected residual nor a miss on p can exclude k for the next prefix.
+                Verify(chain + "k.Id = t.Id AND p.Id <= t.Id", {{2, 2, 1}, {2, 2, 3}}, 5, 5)
+                Verify(chain + "p.Id = t.Id", {{2, 100, 2}, {2, 8, 7}, {2, 2, 1}, {2, 2, 3}}, 5, 5)
+                // Move the indexed source one step later.
+                Verify("SELECT COUNT(*) FROM prefix_rows p JOIN tail_rows t ON p.Id >= t.Id " + ;
+                    "JOIN broad_rows b ON p.Flag = b.Extra JOIN probe_keys k ON b.Twin = k.Id", {{8}}, 5, 5)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD StreamingMiddleMisses(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 SET OPTIMIZE ON

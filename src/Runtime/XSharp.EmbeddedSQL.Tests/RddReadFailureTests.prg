@@ -1325,6 +1325,114 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BufferedJoinPositionFailure(replay AS LOGIC) AS VOID
+            WithOptimization(FALSE, { =>
+                SET DELETED OFF
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                CREATE CURSOR tail_rows (id I)
+                FOR VAR n := 1 TO 3
+                    INSERT INTO tail_rows VALUES (n)
+                NEXT
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                CREATE CURSOR prefix_rows (id I)
+                INSERT INTO prefix_rows VALUES (1)
+                LOCAL execute := { =>
+                    SELECT b.id FROM prefix_rows p JOIN faultrows b ON p.id <= b.id ;
+                        JOIN tail_rows t ON b.id = t.id INTO CURSOR joined
+                } AS Action
+                VAR buffered := SqlOptimizationCount("BufferedJoinRows")
+                // Position record two while collecting the prefix or while replaying the complete buffer.
+                driver:FailWhen := { => (SqlOptimizationCount("BufferedJoinRows") - buffered == 3) == replay }
+                driver:Fault := "goto"
+                _TALLY := 77
+                Check.ThrowsAny<RddError>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Equal("PREFIX_ROWS", Alias())
+                Check.Equal(3, (INT)driver:RecNo)
+                buffered := SqlOptimizationCount("BufferedJoinRows")
+                execute()
+                VerifyTable(3, "Retry replays the prefix in source order", TRUE, {{1}, {2}, {3}})
+                Check.Equal(3, SqlOptimizationCount("BufferedJoinRows") - buffered)
+            })
+            RETURN
+
+        [Theory, InlineData("seek"), InlineData("id"), InlineData("key")];
+        PUBLIC METHOD BufferedJoinTailFailure(fault AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                SET DELETED OFF
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                FOR VAR n := 4 TO 257
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(3)
+                CREATE CURSOR links (id I)
+                FOR VAR i := 0 TO 259
+                    DbAppend()
+                    FieldPut(1, 1 + i % 257)
+                NEXT
+                CREATE CURSOR prefix_rows (id I)
+                INSERT INTO prefix_rows VALUES (258)
+                LOCAL execute := { =>
+                    SELECT COUNT(*) AS hits FROM prefix_rows p JOIN links b ON p.id <= b.id ;
+                        JOIN faultrows f ON b.id = f.id INTO CURSOR joined
+                } AS Action
+                VAR switches := SqlOptimizationCount("JoinHashSwitches")
+                VAR fallbacks := SqlOptimizationCount("AdaptiveHashFallbacks")
+                VAR buffered := SqlOptimizationCount("BufferedJoinRows")
+                driver:SeekKeys := List<INT>{}
+                driver:Fault := "top"
+                execute()
+                VerifyTable(1, "An empty prefix never scans or probes the indexed tail", TRUE, {{0}})
+                Check.Equal(0, driver:Hits)
+                Check.Empty(driver:SeekKeys)
+                Check.Equal(buffered, SqlOptimizationCount("BufferedJoinRows"))
+
+                SELECT prefix_rows
+                INSERT INTO prefix_rows VALUES (1)
+                DbGoTo(1)
+                driver:Fault := fault
+                // Fail on the second indexed lookup or reading the second key in the late hash build.
+                driver:FailWhen := { => driver:SeekKeys:Count == IIF(fault == "seek", 2, 257) }
+                _TALLY := 77
+                IF fault == "key"
+                    execute()
+                    VerifyTable(1, "An incomplete hash keeps the index for the remaining rows", TRUE, {{260}})
+                    Check.Equal(260, driver:SeekKeys:Count)
+                ELSE
+                    IF fault == "seek"
+                        Check.ThrowsAny<RddError>(execute)
+                    ELSE
+                        Check.ThrowsAny<IOException>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("joined"))
+                    Check.Equal("PREFIX_ROWS", Alias())
+                    Check.Equal(1, (INT)RecNo())
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(switches, SqlOptimizationCount("JoinHashSwitches"))
+                Check.Equal(fallbacks + IIF(fault == "key", 1, 0), SqlOptimizationCount("AdaptiveHashFallbacks"))
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(3, (INT)RecNo())
+                driver:SeekKeys:Clear()
+                buffered := SqlOptimizationCount("BufferedJoinRows")
+                execute()
+                VerifyTable(1, "Retry switches once without losing or repeating a row", TRUE, {{260}})
+                Check.Equal(256, SqlOptimizationCount("BufferedJoinRows") - buffered)
+                Check.Equal(257, driver:SeekKeys:Count)
+                Check.Equal(switches + 1, SqlOptimizationCount("JoinHashSwitches"))
+            })
+            RETURN
+
         [Theory, InlineData("seek"), InlineData("skip")];
         PUBLIC METHOD StreamingMiddleProbeFailure(fault AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>

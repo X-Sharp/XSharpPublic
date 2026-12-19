@@ -344,8 +344,9 @@ namespace XSharp.Syntax.Bridge
                     }
                 case MemvarDeclarationStatementSyntax mv:
                     {
-                        var ctx = Enter<XP.MemvardeclStmtContext>(parent);
-                        var decl = Enter<XP.MemvardeclContext>(ctx);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.MemvardeclStmtContext>(parent), mv, at);
+                        var decl = Child(Origin(Enter<XP.MemvardeclContext>(ctx), mv, at), mv, at, XsRole.Declaration);
                         decl.T = Match(decl, mv.Keyword);
                         var vars = mv.Variables;
                         for (int i = 0; i < vars.Count; i++)
@@ -358,7 +359,7 @@ namespace XSharp.Syntax.Bridge
                             decl._memvar = m;
                             decl._Vars.Add(m);
                         }
-                        decl.end = Eos(decl, mv.Eos);
+                        decl.end = ChildEos(decl, mv.Eos);
                         ctx.Decl = Exit(decl);
                         return Exit(ctx);
                     }
@@ -386,7 +387,7 @@ namespace XSharp.Syntax.Bridge
                     {
                         int at = _pos;
                         var ctx = Origin(Enter<XP.FieldStmtContext>(parent), fs, at);
-                        var decl = Child(Enter<XP.FielddeclContext>(ctx), fs, at, XsRole.Declaration);
+                        var decl = Child(Origin(Enter<XP.FielddeclContext>(ctx), fs, at), fs, at, XsRole.Declaration);
                         Match(decl, fs.FieldKeyword);
                         var fields = fs.Fields;
                         for (int i = 0; i < fields.Count; i++)
@@ -877,20 +878,23 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>memvar[IToken T]: (Amp=AMP)? Id=varidentifierName (LBRKT ArraySub=arraysub RBRKT)? (Op=assignoperator Expression=expression)?</c>.</summary>
         private XP.MemvarContext Memvar(ParserRuleContext parent, MemvarDeclaratorSyntax d, IToken t)
         {
-            var ctx = Enter<XP.MemvarContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.MemvarContext>(parent), d, at), d, at);
             ctx.T = t;
             ctx.Amp = MatchOpt(ctx, d.AmpToken);
             ctx.Id = VaridentifierName(ctx, default, default, d.Identifier);
             if (Present(d.OpenBracketToken))
             {
+                // the dimensions have no node of their own: keyed by the bracket
+                int subAt = _pos;
                 Match(ctx, d.OpenBracketToken);
-                ctx.ArraySub = Arraysub(ctx, d.Dimensions);
+                ctx.ArraySub = Child(Arraysub(ctx, d.Dimensions), d.OpenBracketToken!, subAt);
                 Match(ctx, d.CloseBracketToken);
             }
             if (Present(d.AssignToken))
             {
                 ctx.Op = AssignOperator(ctx, d.AssignToken);
-                ctx.Expression = Expr(ctx, d.Initializer!);
+                ctx.Expression = ChildExpr(ctx, d.Initializer!);
             }
             return Exit(ctx);
         }

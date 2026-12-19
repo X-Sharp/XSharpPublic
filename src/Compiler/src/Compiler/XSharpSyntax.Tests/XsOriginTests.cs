@@ -22,9 +22,9 @@ namespace XSharp.Syntax.Tests
     /// </summary>
     public class XsOriginTests
     {
-        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO")
+        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO", params string[] options)
         {
-            var fe = FrontEnd.Run(source, "origin.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+            var fe = FrontEnd.Run(source, "origin.prg", LexParity.OptionsFor(dialect, options, noStdDef: false));
             Assert.False(fe.NewError);
             var bridged = CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _);
             Assert.True(bridged != null, reason);
@@ -391,7 +391,107 @@ namespace XSharp.Syntax.Tests
         {
             var ctx = All<XP.FieldStmtContext>(Bridge("FUNCTION F() AS VOID\r\nFIELD a, b IN c\r\n")).Single();
             Assert.Same(ctx.Decl, ctx.XsOrigin!.Own<XP.FielddeclContext>(XsRole.Declaration));
+            var (fields, alias) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FielddeclParts(ctx.Decl);
+            Assert.Equal(ctx.Decl._Fields, fields);
+            Assert.Same(ctx.Decl.Alias, alias);
         }
+
+        [Fact]
+        public void MemvarStatements_Parts()
+        {
+            // the parts read from the node are those of the context
+            var tree = BridgeMemvars("FUNCTION F()\r\nMEMVAR a, b\r\nPARAMETERS c, d\r\nPRIVATE e, f := 1, g[2, 3], h[4][5], &i, &j := 6\r\nPUBLIC k\r\nRETURN NIL\r\n");
+            var stmts = All<XP.MemvardeclStmtContext>(tree).ToList();
+            Assert.Equal(4, stmts.Count);
+            foreach (var stmt in stmts)
+            {
+                Assert.Same(stmt.Decl, stmt.XsOrigin!.Own<XP.MemvardeclContext>(XsRole.Declaration));
+                var (t, vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.MemvardeclParts(stmt.Decl);
+                Assert.Same(stmt.Decl.T, t);
+                Assert.Equal(stmt.Decl._Vars, vars);
+                Assert.Same(stmt.Decl.end, end);
+                foreach (var v in vars)
+                {
+                    AssertMemvar(v);
+                }
+            }
+            var locals = stmts[2].Decl._Vars;
+            Assert.Equal(6, locals.Count);
+            Assert.NotNull(locals[1].Expression);
+            Assert.Equal(2, locals[2].ArraySub._ArrayIndex.Count);
+            Assert.Equal(2, locals[3].ArraySub._ArrayIndex.Count);
+            Assert.NotNull(locals[5].Amp);
+        }
+
+        [Fact]
+        public void FileWideVariables_Parts()
+        {
+            var tree = BridgeMemvars("MEMVAR a, b\r\nFIELD c, d IN e\r\nFIELD f\r\nPUBLIC g, h := 1, i[2]\r\nFUNCTION F() AS VOID\r\nRETURN\r\n");
+            var decls = All<XP.FilewidevarContext>(tree).ToList();
+            Assert.Equal(4, decls.Count);
+            foreach (var decl in decls)
+            {
+                Assert.NotNull(decl.XsOrigin);
+                var (token, names, xvars, alias) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewidevarParts(decl);
+                Assert.Same(decl.Token, token);
+                Assert.Equal(decl._Vars.Concat(decl._Fields), names);
+                Assert.Equal(decl._XVars, xvars);
+                Assert.Same(decl.Alias, alias);
+                foreach (var v in xvars)
+                {
+                    AssertMemvar(v);
+                }
+            }
+            Assert.NotNull(decls[1].Alias);
+            Assert.Equal(3, decls[3]._XVars.Count);
+        }
+
+        [Fact]
+        public void IntrinsicExpressions_Parts()
+        {
+            var tree = Bridge("FUNCTION F(a AS INT, b AS INT) AS VOID\r\n? _AND(a, b), _OR(a, b, 3), _XOR(a, _NOT(b)), _NOT(a)\r\n", "Core");
+            var all = All<XP.IntrinsicExpressionContext>(tree).ToList();
+            Assert.Equal(5, all.Count);
+            foreach (var c in all)
+            {
+                Assert.NotNull(c.XsOrigin);
+                var (op, exprs, comma) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.IntrinsicParts(c);
+                Assert.Same(c.Op, op);
+                Assert.Equal(c._Exprs, exprs);
+                Assert.Same(c._Exprs.Count > 1 ? c.COMMA()[0].Symbol : null, comma);
+            }
+            Assert.Equal(3, all[1]._Exprs.Count);
+        }
+
+        [Fact]
+        public void AccessMember_ThisReference()
+        {
+            // SELF.n, SELF:n, o.n and an expression that starts with SELF: only the first is a this reference
+            var tree = Bridge("CLASS C\r\nEXPORT n AS INT\r\nEXPORT o AS C\r\nMETHOD M() AS VOID\r\n? SELF.n, SELF:n, o.n, SELF:o.n\r\nEND CLASS\r\n", "Core", "allowdot+");
+            var all = All<XP.AccessMemberContext>(tree).ToList();
+            Assert.Equal(5, all.Count);
+            foreach (var c in all)
+            {
+                var (expr, op, name) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.AccessMemberParts(c.XsOrigin!);
+                Assert.Same(c.Expr, expr);
+                Assert.Same(c.Op, op);
+                Assert.Equal(c.HasThisReference, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.HasThisReference(op, expr));
+            }
+            Assert.Equal(new[] { true, false, false, false, false }, all.Select(c => c.HasThisReference));
+        }
+
+        private static void AssertMemvar(XP.MemvarContext v)
+        {
+            Assert.NotNull(v.XsOrigin);
+            var (t, amp, id, arraySub, expression) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.MemvarParts(v);
+            Assert.Same(v.T, t);
+            Assert.Same(v.Amp, amp);
+            Assert.Same(v.Id.Id, id);
+            Assert.Same(v.ArraySub, arraySub);
+            Assert.Same(v.Expression, expression);
+        }
+
+        private static XSharpParserRuleContext BridgeMemvars(string source) => Bridge(source, "VO", "memvar+");
 
         [Fact]
         public void Parameter_AttributesBlocksAndArguments()
@@ -1719,6 +1819,93 @@ namespace XSharp.Syntax.Tests
             var rank = Assert.Single(arrays[1]._Ranks);
             Assert.Same(rank, arrays[1].XsOrigin!.Context<XP.ArrayRankContext>(access.OpenBracketToken));
             Assert.Equal(rank._Commas.Count, rank.XsOrigin!.Red<ElementAccessExpressionSyntax>().Arguments.SeparatorCount);
+        }
+
+        [Fact]
+        public void AliasAndMacro_Parts()
+        {
+            var tree = Bridge("FUNCTION F(n, c, x) AS USUAL\r\nx := _FIELD->A1\r\nx := _FIELD->B1->B2\r\nx := C1->C2\r\nx := (n)->D1\r\n" +
+                "x := E1->&c\r\nx := (n)->&c\r\nx := _FIELD->F1->&(c)\r\nx := _FIELD->&c\r\n" +
+                "x := G1->(RecNo())\r\nx := (n + 1)->H1\r\nx := G1->(x)->I1\r\nx := &c + &(c + \"1\")\r\nRETURN x\r\n");
+            foreach (var aliased in All<XP.AliasedExpressionContext>(tree))
+            {
+                // the aliasedExpression and the form inside it are built from one node
+                Assert.Same(aliased.Expr, aliased.XsOrigin!.Own<XP.AliasExpressionContext>(XsRole.Value));
+            }
+
+            static NameExpressionSyntax Name(ExpressionSyntax node) => Assert.IsType<NameExpressionSyntax>(node);
+            static void SameId(XP.IdentifierContext context, XsOrigin o, ExpressionSyntax node)
+                => Assert.Same(context, o.Context<XP.IdentifierContext>(Name(node).Identifier, XsRole.Identifier));
+            static void SameExpr(XP.ExpressionContext context, XsOrigin o, ExpressionSyntax node)
+                => Assert.Same(context, o.Context<XP.ExpressionContext>(node));
+
+            var fields = All<XP.AliasedFieldContext>(tree).ToArray();
+            Assert.Equal(new[] { "A1", "B2", "C2", "D1", "I1" }, fields.Select(f => f.Field.GetText()));
+            for (int i = 0; i < fields.Length; i++)
+            {
+                var o = fields[i].XsOrigin!;
+                var b = o.Red<BinaryExpressionSyntax>();
+                if (i == 1)
+                {
+                    // FIELD->B1->B2: the right side is B1->B2
+                    var right = Assert.IsType<BinaryExpressionSyntax>(b.Right);
+                    SameId(fields[i].Alias, o, right.Left);
+                    SameId(fields[i].Field, o, right.Right);
+                    continue;
+                }
+                SameId(fields[i].Field, o, b.Right);
+                if (b.Left is ParenthesizedExpressionSyntax area)
+                {
+                    SameId(fields[i].Area, o, area.Expressions[0]!);
+                }
+                else if (i == 0)
+                {
+                    Assert.Null(fields[i].Alias);
+                    Assert.Equal(XP.FIELD, o.Token(Name(b.Left).Identifier)!.Type);
+                }
+                else
+                {
+                    SameId(fields[i].Alias, o, b.Left);
+                }
+            }
+
+            var late = All<XP.AliasedFieldLateContext>(tree).ToArray();
+            Assert.Equal(4, late.Length);
+            for (int i = 0; i < late.Length; i++)
+            {
+                var o = late[i].XsOrigin!;
+                var b = o.Red<BinaryExpressionSyntax>();
+                if (i == 2)
+                {
+                    b = Assert.IsType<BinaryExpressionSyntax>(b.Right);
+                }
+                SameExpr(late[i].Field, o, Assert.IsType<UnaryExpressionSyntax>(b.Right).Operand);
+                if (i == 1)
+                {
+                    SameId(late[i].Area, o, Assert.IsType<ParenthesizedExpressionSyntax>(b.Left).Expressions[0]!);
+                }
+                else
+                {
+                    SameId(late[i].Alias, o, b.Left);
+                }
+            }
+
+            var exprs = All<XP.AliasedExprContext>(tree).ToArray();
+            Assert.Equal(3, exprs.Length);
+            var call = exprs[0].XsOrigin!.Red<BinaryExpressionSyntax>();
+            SameId(exprs[0].Id, exprs[0].XsOrigin!, call.Left);
+            SameExpr(exprs[0].Expr, exprs[0].XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(call.Right).Expressions[0]!);
+            var field = exprs[1].XsOrigin!.Red<BinaryExpressionSyntax>();
+            SameExpr(exprs[1].Alias, exprs[1].XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(field.Left).Expressions[0]!);
+            SameExpr(exprs[1].Expr, exprs[1].XsOrigin!, field.Right);
+            // G1->(x)->I1: the parentheses belong to the right side
+            SameExpr(exprs[2].Expr, exprs[2].XsOrigin!, exprs[2].XsOrigin!.Red<BinaryExpressionSyntax>().Right);
+
+            var name = All<XP.MacroNameContext>(tree).Single();
+            var operand = Name(name.XsOrigin!.Red<UnaryExpressionSyntax>().Operand);
+            Assert.Same(name.Name, name.XsOrigin.Context<XP.IdentifierNameContext>(operand.Identifier, XsRole.Name));
+            var macro = All<XP.MacroContext>(tree).Single();
+            SameExpr(macro.Expr, macro.XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(macro.XsOrigin!.Red<UnaryExpressionSyntax>().Operand).Expressions[0]!);
         }
 
         [Fact]

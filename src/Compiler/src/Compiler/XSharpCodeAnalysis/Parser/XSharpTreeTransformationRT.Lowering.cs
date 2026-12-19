@@ -11,6 +11,7 @@ using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 using XS = XSharp.Syntax;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
+using XsRole = XSharp.Syntax.Bridge.XsRole;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
@@ -285,6 +286,185 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 VisitParameter(o.Context<XP.ParameterContext>(p));
             }
             base.LowerParameterList(context, o);
+        }
+
+        #endregion
+
+        #region Alias and macro
+
+        /// <summary>The alias form inside an aliased expression.</summary>
+        private static XP.AliasExpressionContext AliasExpressionPart(XP.AliasedExpressionContext context)
+            => context.XsOrigin != null ? context.XsOrigin.Own<XP.AliasExpressionContext>(XsRole.Value) : context.Expr;
+
+        /// <summary>
+        /// The parts of ALIAS->NAME (Alias), (AREA)->NAME (Area), FIELD->NAME (neither) and FIELD->ALIAS->NAME, whose right side in
+        /// the new tree is ALIAS->NAME.
+        /// </summary>
+        private static (XP.IdentifierContext Alias, XP.IdentifierContext Area, XP.IdentifierContext Field) AliasedFieldParts(XP.AliasedFieldContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Alias, context.Area, context.Field);
+            }
+            var b = o.Red<XS.BinaryExpressionSyntax>();
+            if (b.Right is XS.BinaryExpressionSyntax inner)
+            {
+                return (AliasIdentifier(o, inner.Left), null, AliasIdentifier(o, inner.Right));
+            }
+            var field = AliasIdentifier(o, b.Right);
+            if (b.Left is XS.ParenthesizedExpressionSyntax p)
+            {
+                return (null, AliasIdentifier(o, p.Expressions[0]), field);
+            }
+            bool isField = o.Token(((XS.NameExpressionSyntax)b.Left).Identifier).Type == XP.FIELD;
+            return (isField ? null : AliasIdentifier(o, b.Left), null, field);
+        }
+
+        /// <summary>The parts of the same forms with ->&amp;expression; FIELD->&amp;expression has FIELD as its Alias.</summary>
+        private static (XP.IdentifierContext Alias, XP.IdentifierContext Area, XP.ExpressionContext Field) AliasedFieldLateParts(XP.AliasedFieldLateContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Alias, context.Area, context.Field);
+            }
+            var b = o.Red<XS.BinaryExpressionSyntax>();
+            if (b.Right is XS.BinaryExpressionSyntax inner)
+            {
+                return (AliasIdentifier(o, inner.Left), null, LateField(o, inner.Right));
+            }
+            return b.Left is XS.ParenthesizedExpressionSyntax p
+                ? (null, AliasIdentifier(o, p.Expressions[0]), LateField(o, b.Right))
+                : (AliasIdentifier(o, b.Left), null, LateField(o, b.Right));
+        }
+
+        /// <summary>
+        /// The parts of ALIAS->expression (Id) and (expression)->expression (Alias). Parentheses around the right side belong to the
+        /// alias expression.
+        /// </summary>
+        private static (XP.IdentifierContext Id, XP.ExpressionContext Alias, XP.ExpressionContext Expr) AliasedExprParts(XP.AliasedExprContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Id, context.Alias, context.Expr);
+            }
+            var b = o.Red<XS.BinaryExpressionSyntax>();
+            var right = o.Context<XP.ExpressionContext>(b.Right is XS.ParenthesizedExpressionSyntax { Expressions.Count: 1 } r ? r.Expressions[0] : b.Right);
+            return b.Left is XS.ParenthesizedExpressionSyntax p
+                ? (null, o.Context<XP.ExpressionContext>(p.Expressions[0]), right)
+                : (AliasIdentifier(o, b.Left), null, right);
+        }
+
+        private static XP.IdentifierContext AliasIdentifier(XsOrigin o, Microsoft.CodeAnalysis.SyntaxNode name)
+            => o.Context<XP.IdentifierContext>(((XS.NameExpressionSyntax)name).Identifier, XsRole.Identifier);
+
+        private static XP.ExpressionContext LateField(XsOrigin o, Microsoft.CodeAnalysis.SyntaxNode macro)
+            => o.Context<XP.ExpressionContext>(((XS.UnaryExpressionSyntax)macro).Operand);
+
+        /// <summary>The expression of &amp;(expression).</summary>
+        private static XP.ExpressionContext MacroPart(XP.MacroContext context)
+        {
+            var o = context.XsOrigin;
+            return o == null ? context.Expr
+                : o.Context<XP.ExpressionContext>(((XS.ParenthesizedExpressionSyntax)o.Red<XS.UnaryExpressionSyntax>().Operand).Expressions[0]);
+        }
+
+        /// <summary>The name of &amp;name.</summary>
+        private static XP.IdentifierNameContext MacroNamePart(XP.MacroNameContext context)
+        {
+            var o = context.XsOrigin;
+            return o == null ? context.Name
+                : o.Context<XP.IdentifierNameContext>(((XS.NameExpressionSyntax)o.Red<XS.UnaryExpressionSyntax>().Operand).Identifier, XsRole.Name);
+        }
+
+        #endregion
+
+        #region Memory variables and fields
+
+        /// <summary>The parts of a memory variable; T is the keyword of the declaration it belongs to.</summary>
+        internal static (IToken T, IToken Amp, XP.IdentifierNameContext Id, XP.ArraysubContext ArraySub, XP.ExpressionContext Expression) MemvarParts(XP.MemvarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context.Amp, context.Id.Id, context.ArraySub, context.Expression);
+            }
+            var d = o.Red<XS.MemvarDeclaratorSyntax>();
+            return (((XSharpParserRuleContext)context.Parent).XsOrigin.FirstToken,
+                o.Token(d.AmpToken),
+                o.Context<XP.IdentifierNameContext>(d.Identifier, XsRole.Name),
+                o.Token(d.OpenBracketToken) != null ? o.Context<XP.ArraysubContext>(d.OpenBracketToken) : null,
+                o.ContextOpt<XP.ExpressionContext>(d.Initializer));
+        }
+
+        /// <summary>The keyword, the variables and the end of a MEMVAR, PARAMETERS, PRIVATE or PUBLIC statement.</summary>
+        internal static (IToken T, IList<XP.MemvarContext> Vars, XP.EosContext End) MemvardeclParts(XP.MemvardeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context._Vars, context.end);
+            }
+            var s = o.Red<XS.MemvarDeclarationStatementSyntax>();
+            return (o.Token(s.Keyword), Memvars(o, s.Variables), o.Context<XP.EosContext>(s.Eos));
+        }
+
+        /// <summary>
+        /// The parts of a file wide declaration: the keyword, the names of MEMVAR or FIELD, the variables of PUBLIC and the alias
+        /// of FIELD (null without one). The FoxPro form of PUBLIC is not part of it.
+        /// </summary>
+        internal static (IToken Token, IList<XP.IdentifierNameContext> Names, IList<XP.MemvarContext> XVars, XP.IdentifierNameContext Alias) FilewidevarParts(XP.FilewidevarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                // after a syntax error ANTLR can leave the keyword empty
+                return (context.Token, context.Token?.Type == XP.FIELD ? context._Fields : context._Vars, context._XVars, context.Alias);
+            }
+            var f = o.Red<XS.FileWideVariableDeclarationSyntax>();
+            var token = o.Token(f.Keyword);
+            var names = new List<XP.IdentifierNameContext>();
+            if (token.Type == XP.PUBLIC)
+            {
+                return (token, names, Memvars(o, f.Variables), null);
+            }
+            foreach (var v in f.Variables)
+            {
+                names.Add(o.Context<XP.IdentifierNameContext>(v.Identifier, XsRole.Name));
+            }
+            return (token, names, new List<XP.MemvarContext>(), o.Token(f.InKeyword) != null ? o.Context<XP.IdentifierNameContext>(f.Alias, XsRole.Name) : null);
+        }
+
+        /// <summary>The fields and the alias (null without one) of a FIELD statement.</summary>
+        internal static (IList<XP.IdentifierNameContext> Fields, XP.IdentifierNameContext Alias) FielddeclParts(XP.FielddeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context._Fields, context.Alias);
+            }
+            var s = o.Red<XS.FieldStatementSyntax>();
+            var fields = new List<XP.IdentifierNameContext>();
+            foreach (var field in s.Fields)
+            {
+                fields.Add(o.Context<XP.IdentifierNameContext>(field.Identifier, XsRole.Name));
+            }
+            return (fields, s.Alias != null ? o.Context<XP.IdentifierNameContext>(s.Alias.Identifier, XsRole.Name) : null);
+        }
+
+        private static XP.MemvardeclContext MemvardeclPart(XP.MemvardeclStmtContext context)
+            => context.XsOrigin != null ? context.XsOrigin.Own<XP.MemvardeclContext>(XsRole.Declaration) : context.Decl;
+
+        private static List<XP.MemvarContext> Memvars(XsOrigin o, Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.MemvarDeclaratorSyntax> variables)
+        {
+            var vars = new List<XP.MemvarContext>();
+            foreach (var v in variables)
+            {
+                vars.Add(o.Context<XP.MemvarContext>(v));
+            }
+            return vars;
         }
 
         #endregion

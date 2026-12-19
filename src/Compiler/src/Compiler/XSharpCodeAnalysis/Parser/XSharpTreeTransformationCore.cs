@@ -8945,7 +8945,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             base.EnterAccessMember(context);
             var cb = GetCodeBlock(context);
-            if (CurrentMember != null && cb != null && context.HasThisReference)
+            var (expr, op, _) = context.XsOrigin != null ? AccessMemberParts(context.XsOrigin) : (context.Expr, context.Op, context.Name);
+            if (CurrentMember != null && cb != null && HasThisReference(op, expr))
             {
                 // there is a self or this prefix in the codeblock
                 // we need to create a special variable for this
@@ -9012,7 +9013,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     var left = exprContext.Get<ExpressionSyntax>();
                     var cb = GetCodeBlock(context);
-                    if (CurrentMember != null && cb != null && context.HasThisReference && CurrentMember.Data.HasThisInCodeBlock)
+                    if (CurrentMember != null && cb != null && HasThisReference(op, exprContext) && CurrentMember.Data.HasThisInCodeBlock)
                     {
                         left = GenerateSimpleName(XSharpSpecialNames.This);
                     }
@@ -9901,37 +9902,38 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitIntrinsicExpression([NotNull] XP.IntrinsicExpressionContext context)
         {
-            var kind = context.Op.ExpressionKindBinaryOp();
-            var syntax = context.Op.SyntaxOp();
+            var (op, exprs, firstComma) = IntrinsicParts(context);
+            var kind = op.ExpressionKindBinaryOp();
+            var syntax = op.SyntaxOp();
             if (kind == SyntaxKind.BitwiseNotExpression)
             {
-                if (context._Exprs.Count > 1)
+                if (exprs.Count > 1)
                 {
-                    ParseErrors.Add(new ParseErrorData(context.COMMA()[0], ErrorCode.ERR_CloseParenExpected));
+                    ParseErrors.Add(new ParseErrorData(firstComma, ErrorCode.ERR_CloseParenExpected));
                 }
                 context.Put(_syntaxFactory.PrefixUnaryExpression(
                     kind,
                     syntax,
-                    context._Exprs[0].Get<ExpressionSyntax>()));
+                    exprs[0].Get<ExpressionSyntax>()));
             }
             else
             {
-                var e = context._Exprs[0].Get<ExpressionSyntax>();
-                if (context._Exprs.Count > 1)
+                var e = exprs[0].Get<ExpressionSyntax>();
+                if (exprs.Count > 1)
                 {
-                    for (int i = 1; i < context._Exprs.Count; i++)
+                    for (int i = 1; i < exprs.Count; i++)
                     {
                         e = _syntaxFactory.BinaryExpression(kind,
                                                             e,
                                                             syntax,
-                                                            context._Exprs[i].Get<ExpressionSyntax>());
+                                                            exprs[i].Get<ExpressionSyntax>());
                     }
                     context.Put(e);
                 }
                 else
                 {
                     context.Put(e);
-                    ParseErrors.Add(new ParseErrorData(context.Op, ErrorCode.ERR_MissingArgument));
+                    ParseErrors.Add(new ParseErrorData(op, ErrorCode.ERR_MissingArgument));
                 }
             }
         }

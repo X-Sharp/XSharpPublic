@@ -66,5 +66,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="IdeFixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="CorpusFallbacks.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

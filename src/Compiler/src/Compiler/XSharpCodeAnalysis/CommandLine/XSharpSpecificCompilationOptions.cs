@@ -96,6 +96,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         public string StdDefs { get; internal set; } = string.Empty;
         /// <summary>Hidden /parser:antlr|xs|xs-verify (compiler bridge); raw while the command line is parsed, then the resolved value (see XSharp.Syntax.Bridge.CompilerBridge.Resolve, default xs). Empty for options created any other way: the ANTLR parser.</summary>
         public string ParserMode { get; internal set; } = string.Empty;
+        /// <summary>The file named by <c>XSHARP_PARSER_LOG</c> (read where the command line is parsed, as <c>XSHARP_PARSER</c>); the parser appends a line per file that falls back to ANTLR. Empty: no log.</summary>
+        public string ParserLog { get; internal set; } = string.Empty;
         /// <summary>Hidden /lexer:antlr|native|native-verify (native lexer as compiler engine); raw while the command line is parsed, then the resolved value (see XSharp.Syntax.Bridge.CompilerLexer.Resolve). Empty for options created any other way: the old engine.</summary>
         public string LexerMode { get; internal set; } = string.Empty;
         public bool SuppressInit1 { get; internal set; } = false;

@@ -284,9 +284,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     parseErrors.AddRange(newParserErrors);
                 }
-                else if (bridged == null && (_options.Verbose || parserMode == CompilerParserMode.XsVerify))
+                else if (bridged == null)
                 {
-                    (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
+                    if (_options.Verbose || parserMode == CompilerParserMode.XsVerify)
+                    {
+                        (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
+                    }
+                    if (newParserErrors == null)
+                    {
+                        // a file with syntax errors is reported, not a fallback
+                        CompilerBridge.LogFallback(_options.ParserLog, _fileName, fallbackReason);
+                    }
                 }
             }
             if (parserMode == CompilerParserMode.Xs && newParserErrors != null)
@@ -344,6 +352,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (difference != null)
                     {
                         (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: the bridged tree differs from ANTLR's: {1}", _fileName, difference);
+                        CompilerBridge.LogFallback(_options.ParserLog, _fileName, "differs: " + difference);
                     }
                 }
             }// _options.ParseLevel != Lex

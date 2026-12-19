@@ -54,6 +54,60 @@ namespace XSharp.Syntax.Bridge
         public static string ResolveMacro(Func<string, string?> environment)
             => Known(environment("XSHARP_MACRO_PARSER")) == "antlr" ? "antlr" : "xs";
 
+        /// <summary>
+        /// Appends <c>file|text</c> to the fallback log (<paramref name="logPath"/>, XSHARP_PARSER_LOG; nothing when empty): one line per
+        /// file that falls back to ANTLR (the reason) or whose bridged tree differs (<c>differs: ...</c>). Opened, appended and closed per
+        /// line with sharing, retried on IOException, so compilations running in parallel can write the same file.
+        /// </summary>
+        public static void LogFallback(string? logPath, string? file, string? text)
+        {
+            if (string.IsNullOrEmpty(logPath))
+            {
+                return;
+            }
+            var line = (file ?? string.Empty) + "|" + (text ?? string.Empty).Replace("\r", " ").Replace("\n", " ") + "\r\n";
+            var bytes = new System.Text.UTF8Encoding(false).GetBytes(line);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    // two handles opened for appending at the same time can seek to the same end and overwrite each other's line
+                    // (also across processes): a machine-wide mutex per log file serializes the writes
+                    using var mutex = new System.Threading.Mutex(false, "XSharpParserLog_" + StableHash(logPath).ToString("x"));
+                    mutex.WaitOne();
+                    try
+                    {
+                        using var stream = new System.IO.FileStream(logPath, System.IO.FileMode.Append, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);
+                        stream.Write(bytes, 0, bytes.Length);
+                    }
+                    finally
+                    {
+                        mutex.ReleaseMutex();
+                    }
+                    return;
+                }
+                catch (Exception e) when ((e is System.IO.IOException || e is UnauthorizedAccessException) && attempt < 50)
+                {
+                    System.Threading.Thread.Sleep(20);
+                }
+                catch (Exception)
+                {
+                    return;
+                }
+            }
+        }
+
+        /// <summary>FNV-1a of the lower-case path: the same in every process (string.GetHashCode is not).</summary>
+        private static uint StableHash(string path)
+        {
+            uint hash = 2166136261;
+            foreach (var c in path.ToLowerInvariant())
+            {
+                hash = (hash ^ c) * 16777619;
+            }
+            return hash;
+        }
+
         private static string Known(string? value)
         {
             var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();

@@ -126,6 +126,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         public string StdDefs { get; private set; } = string.Empty;
         /// <summary>The resolved /parser: value (compiler bridge), see XSharp.Syntax.Bridge.CompilerBridge.ModeFor.</summary>
         public string ParserMode { get; private set; } = string.Empty;
+        /// <summary>The file the parser logs its ANTLR fallbacks to (XSHARP_PARSER_LOG), empty for none.</summary>
+        public string ParserLog { get; private set; } = string.Empty;
         /// <summary>The resolved /lexer: value (compiler engine for the tokens), see XSharp.Syntax.Bridge.CompilerLexer.ModeFor.</summary>
         public string LexerMode { get; private set; } = string.Empty;
         public bool Verbose { get; private set; }
@@ -228,6 +230,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                 ShowIncludes = opt.ShowIncludes;
                 StdDefs = opt.StdDefs;
                 ParserMode = opt.ParserMode;
+                ParserLog = opt.ParserLog;
                 LexerMode = opt.LexerMode;
                 SuppressInit1 = opt.SuppressInit1;
                 TargetDLL = opt.TargetDLL;
@@ -325,6 +328,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             ShowIncludes = opt.ShowIncludes;
             StdDefs = opt.StdDefs;
             ParserMode = opt.ParserMode;
+            ParserLog = opt.ParserLog;
             LexerMode = opt.LexerMode;
             SuppressInit1 = opt.SuppressInit1;
             TargetDLL = opt.TargetDLL;

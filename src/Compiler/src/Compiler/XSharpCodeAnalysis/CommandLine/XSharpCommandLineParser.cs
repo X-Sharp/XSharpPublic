@@ -540,6 +540,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             options.LexerMode = global::XSharp.Syntax.Bridge.CompilerLexer.Resolve(options.LexerMode, options.ParserMode, Environment.GetEnvironmentVariable);
             options.ParserMode = global::XSharp.Syntax.Bridge.CompilerBridge.Resolve(options.ParserMode, Environment.GetEnvironmentVariable);
+            options.ParserLog = (Environment.GetEnvironmentVariable("XSHARP_PARSER_LOG") ?? string.Empty).Trim();
             bool withRT = false;
             var newDialect = options.Dialect;
             if (options.NoStdDef && !string.IsNullOrEmpty(options.StdDefs))

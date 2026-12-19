@@ -650,7 +650,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR wasBof := outerRdd:BoF
             VAR wasEof := outerRdd:EoF
             TRY
-                VAR outerRecords := getOuterRecords()
+                VAR outerRecords := getOuterRecords?:Invoke()
                 IF outerRecords != NULL
                     FOREACH VAR recNo IN outerRecords
                         SqlWorkarea.GoToChecked(outerRdd, (DWORD)recNo)
@@ -766,10 +766,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Sample the same outer rows for every tag. A NULL or unusable key must not look like a cheap miss.
     PRIVATE STATIC METHOD SampleJoinKeys(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
-        candidates AS SqlMultiTableWhereCandidates) AS INT
+        getOuterRecords AS Func<IList<LONG>>) AS INT
         VAR samples := 0
         RunIndexProbe(outerRdd, { =>
-            VAR rows := candidates?:GetOrMaterializeRows(outerRdd:Alias)
+            VAR rows := getOuterRecords?:Invoke()
             VAR count := IIF(rows != NULL, rows:Count, (INT)outerRdd:RecCount)
             FOREACH VAR pos IN <INT>{0, count >> 1, count - 1}
                 IF pos >= count
@@ -814,10 +814,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN overlap * 2 <= total .AND. total - overlap >= threshold
 
     PRIVATE STATIC METHOD ChooseJoinIndex(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
-        candidates AS SqlMultiTableWhereCandidates, hashThreshold AS INT) AS SqlJoinIndexLookup
+        getOuterRecords AS Func<IList<LONG>>, hashThreshold AS INT) AS SqlJoinIndexLookup
         VAR first := probes[0]
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinKeyTrials)
-        VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, candidates)
+        VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, getOuterRecords)
         IF samples == 0
             RETURN first:Lookup
         ENDIF
@@ -859,7 +859,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
-        query := NULL AS FoxSelectContext, candidates := NULL AS SqlMultiTableWhereCandidates, ;
+        query := NULL AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
         hashThreshold := 0 AS INT) AS SqlJoinIndexLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
@@ -884,6 +884,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
         outerEvalContext:DirectFieldScope := directScope
         LOCAL probes := NULL AS List<SqlJoinIndexProbe>
+        LOCAL innerRecordNumbers := NULL AS HashSet<LONG>
         FOREACH VAR pair IN keyPairs
             VAR tagOrder := FindJoinOrder(pair, tableAliases, innerTable)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(innerTable, tagOrder, innerRecCount)
@@ -911,12 +912,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
 
-            LOCAL innerRecordNumbers := NULL AS HashSet<LONG>
-            IF innerRecords != NULL
-                innerRecordNumbers := HashSet<LONG>{}
-                FOREACH VAR recordNumber IN innerRecords
-                    innerRecordNumbers:Add(recordNumber)
-                NEXT
+            IF innerRecords != NULL .AND. innerRecordNumbers == NULL
+                innerRecordNumbers := HashSet<LONG>{innerRecords}
                 IF innerRecordNumbers:Count == 0
                     RETURN NULL
                 ENDIF
@@ -950,7 +947,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF hashThreshold > 0 .AND. (probes:Count != keyPairs:Count .OR. ContainsVolatileSelectOutput(query))
             hashThreshold := 0
         ENDIF
-        RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, candidates, hashThreshold)
+        RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, getOuterRecords, hashThreshold)
 
     PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
@@ -960,8 +957,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         getHashInnerRecords AS Func<IList<LONG>>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
         nullExtendedTables AS Dictionary<STRING,LOGIC>, directScope AS SqlAliasScope, ;
-        getLeftBuildRecords := NULL AS Func<IList<LONG>>, query := NULL AS FoxSelectContext, ;
-        candidates := NULL AS SqlMultiTableWhereCandidates) AS VOID
+        query := NULL AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
+        buildLeft := FALSE AS LOGIC) AS VOID
         indexLookup := NULL
         hashLookup := NULL
         IF outerEstCount <= 0 .OR. innerEstCount <= 0
@@ -978,15 +975,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
                 tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope, ;
-                query, candidates, threshold)
-            IF indexLookup != NULL .AND. !indexLookup:PreferHash
-                RETURN
+                query, getOuterRecords, threshold)
+            IF indexLookup != NULL
+                IF !indexLookup:PreferHash
+                    RETURN
+                ENDIF
+                // A sampled first join can build from its smaller, stable outer source.
+                buildLeft := outerEstCount < innerEstCount
             ENDIF
         ENDIF
         VAR hashInner := innerRecords ?? getHashInnerRecords?:Invoke()
         hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-            tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, directScope, ;
-            outerEstCount < innerEstCount .AND. getLeftBuildRecords != NULL, getLeftBuildRecords)
+            tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, directScope, buildLeft, getOuterRecords)
         IF indexLookup != NULL
             IF hashLookup == NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
@@ -1142,20 +1142,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;
                     candidateInnerBitmap, NULL) AS RecordBitmap
 
-                LOCAL getLeftBuildRecords := NULL AS Func<IList<LONG>>
                 VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
                     !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression)
-                IF stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
-                   SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
-                    getLeftBuildRecords := { => IIF(multiTableWhereCandidates != NULL, ;
-                        multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) }
+                VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+                    SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+                VAR filteredOuter := multiTableWhereCandidates != NULL .AND. multiTableWhereCandidates:HasSelectiveBitmap(outerTable)
+                LOCAL getOuterRecords := NULL AS Func<IList<LONG>>
+                IF outerEst <= innerEst .AND. filteredOuter
+                    getOuterRecords := { => multiTableWhereCandidates:GetOrMaterializeRows(outerTable) }
                 ENDIF
                 TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
-                    NULL, innerBitmap, ;
-                    { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, getLeftBuildRecords, ;
-                    selectCtx, multiTableWhereCandidates)
+                    NULL, innerBitmap, { => multiTableWhereCandidates?:GetOrMaterializeRows(innerTable) }, ;
+                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, ;
+                    selectCtx, getOuterRecords, buildLeft)
 
                 IF indexLookup != NULL .OR. hashLookup != NULL
                     IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL .AND. ;
@@ -1171,8 +1171,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         plan:Cursor := SqlHashJoinCursor{outerTable, hashLookup, plan:OuterCandidates}
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
                     ENDIF
-                    IF innerBitmap != NULL .OR. (multiTableWhereCandidates != NULL .AND. ;
-                       multiTableWhereCandidates:HasSelectiveBitmap(outerTable))
+                    IF innerBitmap != NULL .OR. filteredOuter
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                     ENDIF
                 ENDIF

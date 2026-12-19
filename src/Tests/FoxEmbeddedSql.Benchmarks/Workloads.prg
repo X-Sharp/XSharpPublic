@@ -1100,7 +1100,7 @@ FUNCTION JoinKeySelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("a.grp = b.grp AND a.rev = b.rev", 48 * 16)
     RETURN
 
-FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT, multi := FALSE AS LOGIC) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
     CREATE CURSOR join_grid (id I, k1 I, k2 I, linked I, hot I)
@@ -1121,27 +1121,52 @@ FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     INDEX ON id TAG byid
     OrdSetFocus(0)
 
+    VAR tail := ""
+    IF multi
+        // Keep 75% of the middle table under one key. The third table matches each result once.
+        UPDATE join_grid SET hot = id WHERE id > 3072
+        DbSelectArea("join_grid")
+        INDEX ON hot TAG byhot
+        OrdSetFocus(0)
+        SELECT id FROM grid_feed INTO CURSOR grid_tail READWRITE
+        tail := " JOIN grid_tail c ON b.id = c.id"
+    ENDIF
     LOCAL measure := { predicate, expected =>
         Console.WriteLine("  " + predicate)
         ReportBenchmark("SELECT COUNT(*) AS matches FROM grid_feed a JOIN join_grid b ON " + predicate + ;
             " INTO CURSOR grid_out", "grid_out", warmups, iterations, { => VerifyResultCount(expected) }, ;
-            FALSE, { disabled => CheckJoinStrategy() })
+            FALSE, { disabled => CheckJoinStrategy(IIF(multi, 2, 1)) })
     } AS Action<STRING, INT>
-    VAR keys := "a.k1 = b.k1 AND a.k2 = b.k2"
+    VAR keys := "a.k1 = b.k1 AND a.k2 = b.k2" + tail
     VAR subset := " WHERE a.id <= 352 AND b.id <= 1024"
+    IF multi
+        measure("a.k1 = b.k1 AND a.id = b.id" + tail, 1120)
+        measure("a.hot = b.hot AND a.id = b.id" + tail + " WHERE a.id <= 16", 16)
+    ENDIF
     measure(keys, 1120)
-    measure("a.k2 = b.k2 AND a.k1 = b.k1", 1120)
+    IF !multi
+        measure("a.k2 = b.k2 AND a.k1 = b.k1", 1120)
+    ENDIF
     measure(keys + subset + " AND b.id > 128", 224)
-    measure("a.k1 = b.k1 AND a.k1 = b.linked" + subset, 352 * 16)
-    measure("a.hot = b.k1 AND a.hot = b.k2" + subset, 352)
-    measure(keys + " WHERE a.id <= 16", 16)
+    measure("a.k1 = b.k1 AND a.k1 = b.linked" + tail + subset, 352 * 16)
+    IF multi
+        measure("a.id = b.id" + tail, 1120)
+        Console.WriteLine("  Indexed third table")
+        DbSelectArea("grid_tail")
+        INDEX ON id TAG byid
+        OrdSetFocus(0)
+        measure(keys, 1120)
+    ELSE
+        measure("a.hot = b.k1 AND a.hot = b.k2" + subset, 352)
+        measure(keys + " WHERE a.id <= 16", 16)
+    ENDIF
     RETURN
 
-STATIC FUNCTION CheckJoinStrategy() AS Action
+STATIC FUNCTION CheckJoinStrategy(expected AS INT) AS Action
     VAR before := SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins")
     RETURN { =>
-        IF SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins") != before + 1
-            THROW Exception{"Expected one indexed or hash join"}
+        IF SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins") != before + expected
+            THROW Exception{i"Expected {expected} indexed or hash joins"}
         ENDIF
     }
 

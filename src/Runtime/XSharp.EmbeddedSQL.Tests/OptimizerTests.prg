@@ -2923,6 +2923,22 @@ STATIC FUNCTION FillAdaptiveJoinRows(rows AS INT, isOuter AS LOGIC) AS VOID
     NEXT
     RETURN
 
+STATIC FUNCTION PrepareAdaptiveJoinRows(outerRows AS INT, innerRows AS INT) AS VOID
+    CREATE CURSOR aj_left (Seq I, Grp I NULL, Part I, DayKey D, Qty N(8,2))
+    FillAdaptiveJoinRows(outerRows, TRUE)
+    INDEX ON Seq TAG byseq
+    OrdSetFocus(0)
+    CREATE CURSOR aj_right (Rid I, Grp I, Part I, DayKey D, Qty N(8,2), HalfKey I)
+    FillAdaptiveJoinRows(innerRows, FALSE)
+    INDEX ON Rid TAG byrid
+    INDEX ON Grp TAG bygrp
+    INDEX ON Part TAG bypart
+    INDEX ON DayKey TAG bydate
+    INDEX ON Qty TAG byqty
+    INDEX ON HalfKey TAG byhalf
+    OrdSetFocus(0)
+    RETURN
+
 STATIC FUNCTION VerifyAdaptiveJoin(clause AS STRING, expected AS INT, useHash AS LOGIC) AS VOID
     VAR adaptive := SqlOptimizationCount("AdaptiveHashJoins")
     VAR indexed := SqlOptimizationCount("IndexJoins")
@@ -2941,19 +2957,7 @@ FUNCTION TestAdaptiveJoin(large AS LOGIC) AS VOID
         SET OPTIMIZE ON
         SET DELETED OFF
         RuntimeState.FloatDelta := 0
-        CREATE CURSOR aj_left (Seq I, Grp I NULL, Part I, DayKey D, Qty N(8,2))
-        FillAdaptiveJoinRows(IIF(large, 4800, 64), TRUE)
-        INDEX ON Seq TAG byseq
-        OrdSetFocus(0)
-        CREATE CURSOR aj_right (Rid I, Grp I, Part I, DayKey D, Qty N(8,2), HalfKey I)
-        FillAdaptiveJoinRows(IIF(large, 16385, 225), FALSE)
-        INDEX ON Rid TAG byrid
-        INDEX ON Grp TAG bygrp
-        INDEX ON Part TAG bypart
-        INDEX ON DayKey TAG bydate
-        INDEX ON Qty TAG byqty
-        INDEX ON HalfKey TAG byhalf
-        OrdSetFocus(0)
+        PrepareAdaptiveJoinRows(IIF(large, 4800, 64), IIF(large, 16385, 225))
 
         VAR prefix := "JOIN aj_right r ON l.Grp = r.Grp AND "
         VAR keys := prefix + "l.Part = r.Part"
@@ -3020,6 +3024,71 @@ FUNCTION TestAdaptiveJoin(large AS LOGIC) AS VOID
     FINALLY
         RuntimeState.Optimize := savedOptimize
         RuntimeState.FloatDelta := savedDelta
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+FUNCTION TestAdaptiveJoinSteps() AS VOID
+    VAR savedOptimize := RuntimeState.Optimize
+    VAR savedDeleted := SetDeleted()
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        PrepareAdaptiveJoinRows(65, 128)
+        CREATE CURSOR aj_tail (Rid I, Nth I, Grp I)
+        INSERT INTO aj_tail VALUES (128, 1, 1)
+        INSERT INTO aj_tail VALUES (1, 2, 1)
+        INSERT INTO aj_tail VALUES (1, 3, 1)
+        INSERT INTO aj_tail VALUES (34, 4, 2)
+
+        VAR prefix := "SELECT l.Seq, r.Rid, t.Nth FROM aj_left l"
+        VAR first := prefix + " JOIN aj_right r ON "
+        VAR keys := "l.Grp = r.Grp AND l.Part = r.Part"
+        VAR byId := "l.Grp = r.Grp AND l.Seq = r.Rid"
+        VAR tail := " JOIN aj_tail t ON r.Rid = t.Rid"
+        VAR sql := first + keys + tail + " WHERE l.Seq <= 64"
+        LOCAL pairs := {{1,1,2}, {1,1,3}, {1,128,1}, {33,34,4}, {34,34,4}} AS ARRAY
+        LOCAL ids := {{1,1,2}, {1,1,3}, {34,34,4}} AS ARRAY
+        // Row 65 repeats the first driving key. Only the filtered samples justify hashing.
+        VerifyAdaptiveJoin("JOIN aj_right r ON " + keys + " WHERE l.Seq <= 64 AND r.Rid <= 64", 64, TRUE)
+        VAR adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+        VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+        VerifyIndexJoinKeys(sql, pairs, FALSE)
+        VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+        VerifySqlOptimization("StreamingMultiTableJoins", streams)
+        adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+        VerifyIndexJoinKeys("SELECT COUNT(*) FROM aj_left l JOIN aj_right r ON " + keys + tail, {{8}}, FALSE)
+        VerifyIndexJoinKeys(sql + " AND r.Rid >= 2 AND r.Rid <= 65", {{33,34,4}, {34,34,4}}, FALSE)
+        VerifyIndexJoinKeys(first + byId + tail, ids, TRUE)
+        VerifyIndexJoinKeys(first + "l.Seq = r.Rid AND l.Grp = r.Grp" + tail, ids, FALSE)
+        VerifyIndexJoinKeys(prefix + ", aj_right r, aj_tail t WHERE " + byId + ;
+            " AND r.Rid = t.Rid AND l.Seq <= 64 AND r.Rid <= 64", ids, TRUE)
+        Xunit.Assert.Equal(adaptive, SqlOptimizationCount("AdaptiveHashJoins"))
+
+        CREATE CURSOR aj_last (Id I)
+        INSERT INTO aj_last VALUES (1)
+        INSERT INTO aj_last VALUES (4)
+        VerifyIndexJoinKeys(first + keys + " AND l.Seq < r.Rid" + tail + " JOIN aj_last u ON t.Nth = u.Id" + ;
+            " WHERE l.Seq <= 64", {{1,128,1}, {33,34,4}}, FALSE)
+        VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+
+        // An indexed last source materializes the prefix. Never sample later steps as one table.
+        DbSelectArea("aj_tail")
+        INDEX ON Rid TAG byrid
+        INDEX ON Grp TAG bygrp
+        OrdSetFocus(0)
+        adaptive := SqlOptimizationCount("AdaptiveHashJoins")
+        VerifyIndexJoinKeys(sql, pairs, FALSE)
+        VerifySqlOptimization("AdaptiveHashJoins", adaptive)
+        LOCAL one := {{1,1,2}, {1,1,3}} AS ARRAY
+        VerifyIndexJoinKeys(first + "l.Seq = r.Rid" + tail + " AND l.Grp = t.Grp WHERE l.Seq = 1", one, FALSE, FALSE)
+        VerifyIndexJoinKeys(first + byId + " LEFT" + tail + " WHERE l.Seq = 1", one, FALSE, FALSE)
+        VerifyIndexJoinKeys(first + byId + tail + " WHERE SqlVolatileProbe(l.Seq) = 1", one, FALSE, FALSE)
+        DbSelectArea("aj_tail")
+        OrdSetFocus("byrid")
+        VerifyIndexJoinKeys(first + byId + tail + " WHERE l.Seq = 1", one, FALSE, FALSE)
+    FINALLY
+        RuntimeState.Optimize := savedOptimize
         SetDeleted(savedDeleted)
     END TRY
     RETURN

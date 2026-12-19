@@ -98,8 +98,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             IF position == 2
                 SELF:QtyReads++
             ENDIF
-            IF SELF:RecNo == 2 .AND. (SELF:FailOnce("field") .OR. (position == 1 .AND. SELF:FailOnce("id")))
-                THROW IOException{"Field read failed"}
+            IF SELF:RecNo == 2
+                IF SELF:FailOnce("field") .OR. (position == 1 .AND. SELF:FailOnce("id"))
+                    THROW IOException{"Field read failed"}
+                ELSEIF SELF:FailOnce("key")
+                    THROW InvalidOperationException{"Incomplete hash key"}
+                ENDIF
             ENDIF
             RETURN SUPER:GetValue(position)
     END CLASS
@@ -1272,28 +1276,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD LazyStreamingJoinKeys() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LazyStreamingJoinKeys(indexed AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 DbGoTo(3)
                 SET OPTIMIZE ON
                 SET DELETED OFF
-                CREATE CURSOR prefix_rows (id I)
-                INSERT INTO prefix_rows VALUES (1)
+                CREATE CURSOR prefix_rows (id I, qty I)
+                INSERT INTO prefix_rows VALUES (1, 20)
                 CREATE CURSOR links (id I, qty I)
-                INSERT INTO links VALUES (2, 20)
+                IF indexed
+                    FOR VAR n := 1 TO 8
+                        INSERT INTO links VALUES (1, n)
+                    NEXT
+                    INDEX ON id TAG byid
+                    INDEX ON qty TAG byqty
+                    OrdSetFocus(0)
+                ELSE
+                    INSERT INTO links VALUES (2, 20)
+                ENDIF
                 VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                VAR switches := SqlOptimizationCount("IndexJoinKeySwitches")
                 driver:QtyReads := 0
                 driver:Fault := "field"
-                LOCAL execute := { =>
-                    SELECT p.id FROM prefix_rows p JOIN links b ON p.id = b.id ;
-                        JOIN faultrows f ON b.qty = f.qty INTO CURSOR joined
-                } AS Action
+                VAR sql := "SELECT p.id FROM prefix_rows p JOIN links b ON p.id = b.id" + ;
+                    IIF(indexed, " AND p.qty = b.qty", "") + " JOIN faultrows f ON b.qty = f.qty INTO CURSOR joined"
+                LOCAL execute := { => __SqlSelect(sql) } AS Action
                 execute()
                 VerifyTable(0, "An empty prefix never reads the final hash keys", TRUE)
                 Check.Equal(0, driver:QtyReads)
                 Check.Equal(streams + 1, SqlOptimizationCount("StreamingMultiTableJoins"))
+                Check.Equal(switches + IIF(indexed, 1, 0), SqlOptimizationCount("IndexJoinKeySwitches"))
 
                 SELECT links
                 INSERT INTO links VALUES (1, 20)
@@ -1493,13 +1507,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Theory, InlineData("incomplete"), InlineData("id"), InlineData("skip"), InlineData("goto")];
-        PUBLIC METHOD AdaptiveJoinReadFailure(fault AS STRING) AS VOID
+        [Theory, InlineData("incomplete", FALSE), InlineData("id", FALSE), InlineData("skip", FALSE), InlineData("goto", FALSE)];
+        [InlineData("incomplete", TRUE), InlineData("id", TRUE), InlineData("seek", TRUE), InlineData("goto", TRUE)];
+        PUBLIC METHOD AdaptiveJoinReadFailure(fault AS STRING, multi AS LOGIC) AS VOID
             WithOptimization(FALSE, { =>
                 SET DELETED OFF
                 CREATE TABLE faultrows FREE (id I, qty I)
                 VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
                 CREATE CURSOR feed (id I, qty I)
+                IF multi
+                    CREATE CURSOR tail_rows (id I)
+                    FOR VAR i := 1 TO 8
+                        INSERT INTO tail_rows VALUES (i)
+                    NEXT
+                    DbGoTo(4)
+                ENDIF
                 // Skip fails while building the outer keys. The other failures target the inner table.
                 VAR lhs := IIF(fault == "skip", "faultrows", "feed")
                 VAR rhs := IIF(fault == "skip", "feed", "faultrows")
@@ -1522,15 +1544,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 populate(8)
                 DbGoTo(17)
                 VAR sql := "SELECT COUNT(*) AS matches FROM " + lhs + " j JOIN " + rhs + ;
-                    " f ON j.id = f.id AND j.qty = f.qty" + IIF(fault == "goto", " WHERE f.id <= 12", "") + ;
+                    " f ON j.id = f.id AND j.qty = f.qty" + IIF(multi, " JOIN tail_rows t ON j.id = t.id", "") + ;
+                    IIF(fault == "goto", " WHERE f.id <= 12", "") + ;
                     " INTO CURSOR joined"
                 LOCAL execute := { => __SqlSelect(sql) } AS Action
                 VAR entries := SqlOptimizationCount("IndexJoinKeyEntries")
                 VAR joins := SqlOptimizationCount("AdaptiveHashJoins")
                 VAR fallbacks := SqlOptimizationCount("AdaptiveHashFallbacks")
                 VAR indexes := SqlOptimizationCount("IndexJoins")
-                driver:FailWhen := { => IndexOrd() == 0 .AND. SqlOptimizationCount("IndexJoinKeyEntries") > entries }
-                driver:Fault := fault
+                IF fault == "seek"
+                    driver:FailWhen := { => IndexOrd() == 1 }
+                ELSE
+                    driver:FailWhen := { => IndexOrd() == 0 .AND. SqlOptimizationCount("IndexJoinKeyEntries") > entries }
+                ENDIF
+                // Multi-table plans collect record numbers before building the hash. Fail inside the key read.
+                driver:Fault := IIF(multi .AND. fault == "incomplete", "key", fault)
                 _TALLY := 77
                 IF fault == "incomplete"
                     execute()
@@ -1550,6 +1578,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR fallback := IIF(fault == "incomplete", 1, 0)
                 Check.Equal(fallbacks + fallback, SqlOptimizationCount("AdaptiveHashFallbacks"))
                 Check.Equal(indexes + fallback, SqlOptimizationCount("IndexJoins"))
+                IF multi
+                    Check.Equal(4, (INT)XSharp.RT.Functions.RecNo("tail_rows"))
+                ENDIF
                 DbSelectArea(rhs)
                 Check.Equal(0, (INT)IndexOrd())
                 Check.Equal(31, (INT)RecNo())

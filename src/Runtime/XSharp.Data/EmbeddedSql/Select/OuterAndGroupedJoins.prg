@@ -300,9 +300,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightRdd := tableRdds[joinIndex + 2]
             LOCAL rightEstCount := IIF(rightRecords != NULL, rightRecords:Count, ;
                 IIF(rightBitmap != NULL, rightBitmap:CountMatches(), (LONG)rightRdd:RecCount)) AS LONG
+            // Only the first join has one physical source for all sampled outer keys.
+            LOCAL getOuterRecords := NULL AS Func<IList<LONG>>
+            IF adaptive .AND. joinIndex == 0 .AND. runtimeState?:DirectFieldScope != NULL
+                getOuterRecords := { => sourceRecords[1] }
+            ENDIF
             TryCreateStepJoinLookup(selectCtx, tableNames, joinIndex, physicalRecordOrder, ;
                 outOfScopeTargets != NULL, IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
-                rightRecords, rightBitmap, ;
+                rightRecords, rightBitmap, getOuterRecords, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState, joinBundle:ChildScope, OUT VAR indexLookup, OUT VAR hashLookup)
             IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
@@ -404,8 +409,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, tableNames AS STRING[], ;
         joinIndex AS INT, physicalRecordOrder AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
-        getHashInnerRecords AS Func<IList<LONG>>, state AS SqlOuterJoinRuntimeState, ;
-        childScope AS SqlCorrelationScope, ;
+        getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
+        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
         hashLookup := NULL
@@ -441,7 +446,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TrySelectJoinLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
             selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
             rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, ;
-            state?:NullExtendedTables, state?:DirectFieldScope)
+            state?:NullExtendedTables, state?:DirectFieldScope, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, selectCtx)
         ELSEIF hashLookup != NULL

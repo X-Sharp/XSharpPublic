@@ -24,6 +24,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Verify("SELECT COUNT(*) FROM broad_rows WHERE " + predicate, {{count}}, broad, plan)
             RETURN
 
+        PRIVATE STATIC METHOD VerifyScans(predicate AS STRING, count AS INT, work AS INT, broad := 0 AS INT, ;
+                plan := "PartialBitmapPlans" AS STRING) AS VOID
+            VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+            VerifyCount(predicate, count, broad, plan)
+            Check.True(QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned == ;
+                IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), work, 0), predicate)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD SelectiveTermsFirst(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
@@ -106,6 +114,64 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyCount("Qty <= 700 AND Id < 1", 0, 0, "ExactBitmapPlans")
                     VerifyCount("Id < 1 AND Qty <= 700", 0, 0, "ExactBitmapPlans")
                 NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ScheduleMultipleRanges(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byid",, descending)
+                    OrdDescend("byrev",, !descending)
+                    OrdDescend("byqty",, descending)
+                    OrdSetFocus(0)
+                    DbGoTo(0)
+                    // Rev excludes 100 low Ids. Only 65 survivors justify scanning both Qty tails.
+                    FOR VAR limit := 63 TO 65
+                        VAR last := limit + 100
+                        VAR work := 100 + last + IIF(limit > 64, 344, 0)
+                        VAR broad := IIF(limit > 64, 2, 1)
+                        VAR plan := IIF(limit > 64, "ExactBitmapPlans", "PartialBitmapPlans")
+                        VerifyScans(i"Qty BETWEEN 120.25 AND 800.75 AND Rev <= 924 AND Id <= {last}", ;
+                            limit - 20, work, broad, plan)
+                        VerifyScans(i"Id <= {last} AND Qty < 801 AND (Rev <= 924 AND Qty > 120.25)", ;
+                            limit - 20, work, broad, plan)
+                    NEXT
+                    VerifyScans("Qty <= 400.25 AND Id <= 300 AND Rev >= 961", 64, 64)
+                    // Equal scan costs prefer fewer matches, then the lower field ordinal.
+                    VerifyScans("Id <= 924 AND Rev <= 100 AND Twin <= 100", 0, 200, 0, "ExactBitmapPlans")
+                    VerifyScans("Twin > 924 AND Rev <= 100 AND Id <= 100", 0, 200, 0, "ExactBitmapPlans")
+                    VerifyScans("Qty <= 300.5 AND Rev >= 700 AND Id < 1", 0, 0, 0, "ExactBitmapPlans")
+                    // A cheap complement is collected immediately, even when two other ranges are pending.
+                    VerifyScans("Qty <= 400 AND Rev > 800 AND Id > 64 AND Twin <= 65", 1, 129, 1)
+                    VerifyScans("DayKey <= {^2025-01-31} AND Qty <= 400 AND Rev <= 924 AND Id <= 164 AND Extra > 0", ;
+                        32, 264, 1)
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SkewedRangeConsumers(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                // Twin <= 2 now includes every even Id up to 800, plus Id 1.
+                FOR VAR n := 225 TO 1023 STEP 2
+                    DbGoTo(n)
+                    FieldPut(3, 2)
+                NEXT
+                DbGoTo(512)
+                VAR terms := "Twin <= 2 AND Qty < 400.25 AND DayKey <= {^2025-01-31} AND Rev <= 924"
+                VerifyScans(terms + " AND Id <= 164", 32, 264, 1)
+                VerifyScans("Id <= 164 AND " + terms, 32, 264, 1)
+                Verify("SELECT COUNT(*), SUM(Id) FROM broad_rows WHERE " + terms + " AND Id <= 164", ;
+                    {{32, 4256}}, 1, "PartialBitmapPlans")
+                Verify("SELECT Id FROM broad_rows WHERE " + terms + " AND Id <= 104", {{104}, {102}}, 1, "PartialBitmapPlans")
+                Verify("SELECT Id FROM broad_rows WHERE " + terms + " AND Id <= 104 ORDER BY Id", {{102}, {104}}, 1)
+                Verify("SELECT (SELECT COUNT(*) FROM broad_rows WHERE " + terms + " AND Id <= 164) AS Hits " + ;
+                    "FROM broad_rows b WHERE b.Id = 7", {{32}}, 1)
+                VAR merged := SqlOptimizationCount("MergedRangePlans")
+                VerifyCount("Qty BETWEEN 20.25 AND 800.75 AND (Id BETWEEN 18 AND 32 OR Id BETWEEN 25 AND 63) " + ;
+                    "AND Rev BETWEEN 224 AND 990 AND Twin <= 2", 14, 0, "PartialBitmapPlans")
+                VerifySqlOptimization("MergedRangePlans", merged)
             }, 1024)
             RETURN
 

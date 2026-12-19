@@ -545,7 +545,7 @@ FUNCTION RangeAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty BETWEEN 501.25 AND 9500.25")
     RETURN
 
-FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+STATIC FUNCTION MeasureEqualityRanges(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(6400)
     // Each group starts with 64 rows. Move one row from group 1 to group 0.
     DbGoTo(2)
@@ -557,6 +557,16 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{60}, " WHERE grp = 2 AND rev >= 401")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{61}, " WHERE grp = 0 AND rev >= 401")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{60}, " WHERE rev >= 401 AND grp = 2")
+    RETURN
+
+FUNCTION EqualityRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    MeasureEqualityRanges(warmups, iterations)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE id = 42")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE rev >= 401 AND id = 42")
+    RETURN
+
+FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    MeasureEqualityRanges(warmups, iterations)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE rev >= 401 AND id BETWEEN 101 AND 120")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE id <= 40 AND grp < 30")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, " WHERE grp < 30 AND id <= 40")
@@ -587,6 +597,29 @@ STATIC FUNCTION PrepareJoinedRows() AS VOID
     INDEX ON rev TAG byrev
     INDEX ON grp TAG bygrp
     OrdSetFocus(0)
+    RETURN
+
+FUNCTION MultiRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareJoinedRows()
+    DbSelectArea("exact_rows")
+    INDEX ON bucket TAG bybucket
+    OrdSetFocus(0)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE id <= 2500 AND grp > 9 AND rev >= 3171")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE rev >= 3171 AND grp > 9 AND id <= 2500")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{10}, ;
+        " WHERE id BETWEEN 6 AND 2500 AND grp BETWEEN 10 AND 39 AND bucket > 0 AND rev >= 3171")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1260}, ;
+        " WHERE id > 200 AND rev > 200 AND grp < 90 AND bucket > 0")
+    // The first two ranges intersect in just 25 records.
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE id <= 200 AND rev <= 3025 AND grp > 79")
+    FOREACH VAR source IN <STRING>{"a", "b"}
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, ;
+            " a INNER JOIN paired_rows b ON a.id = b.id WHERE " + ;
+            i"{source}.id BETWEEN 6 AND 2500 AND {source}.grp BETWEEN 10 AND 39 AND {source}.rev >= 3171")
+    NEXT
+    UPDATE exact_rows SET grp = 0 WHERE id <= 2800
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, ;
+        " WHERE id BETWEEN 1501 AND 3050 AND rev <= 2300 AND grp > 98")
     RETURN
 
 FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID

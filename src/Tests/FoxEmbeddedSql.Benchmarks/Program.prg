@@ -84,6 +84,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectAggregates", { warmup, runs => DirectAggregatesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RangeAccess", { warmup, runs => RangeAccessBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundPredicates", { warmup, runs => CompoundPredicatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"EqualityRange", { warmup, runs => EqualityRangeBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiRange", { warmup, runs => MultiRangeBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedPredicates", { warmup, runs => JoinedPredicatesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyFiltering", { warmup, runs => JoinKeyFilteringBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})

@@ -844,15 +844,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         PRIVATE STATIC METHOD PrepareRangeRows() AS ReadFaultRdd
-            CREATE TABLE faultrows FREE (id I, qty I)
+            CREATE TABLE faultrows FREE (id I, qty I, bucket I)
             VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
             FOR VAR n := 1 TO 1024
                 DbAppend()
                 FieldPut(1, n)
                 FieldPut(2, n * 10)
+                FieldPut(3, (n - 1) % 32)
             NEXT
             INDEX ON id TAG byid
             INDEX ON qty TAG byqty
+            INDEX ON bucket TAG mod32
             OrdSetFocus(0)
             DbGoTo(512)
             driver:PositionReads := 0
@@ -933,21 +935,52 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
-        PUBLIC METHOD DeferredRangePositions() AS VOID
+        PUBLIC METHOD SelectiveLookupSkipsRangePositions() AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
-                SELECT COUNT(*) FROM faultrows WHERE qty <= 640 AND id <= 300 INTO CURSOR hits
-                VerifyTable(1, "A sparse first range skips the second probe", TRUE, {{64}})
-                Check.Equal(1, driver:PositionReads)
+                driver:Fault := "position"
+                SELECT COUNT(*) FROM faultrows WHERE id = 42 AND qty >= 401 INTO CURSOR hits
+                VerifyTable(1, "A point lookup leaves one record to check", TRUE, {{1}})
                 SELECT faultrows
-                driver:FailWhen := { => driver:PositionReads == 2 }
+                SELECT COUNT(*) FROM faultrows WHERE qty >= 401 AND bucket <= 15 AND id = 42 INTO CURSOR hits
+                VerifyTable(1, "A final lookup precedes both ranges", TRUE, {{1}})
+                SELECT faultrows
+                SELECT COUNT(*) FROM faultrows WHERE qty >= 401 AND id = 1025 INTO CURSOR hits
+                VerifyTable(1, "An empty lookup needs no range", TRUE, {{0}})
+                Check.Equal(0, driver:PositionReads)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(2), InlineData(3)];
+        PUBLIC METHOD DeferredRangePositions(probes AS INT) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                IF probes == 2
+                    SELECT COUNT(*) FROM faultrows WHERE qty <= 640 AND id <= 300 INTO CURSOR hits
+                    VerifyTable(1, "A sparse first range skips the second probe", TRUE, {{64}})
+                    Check.Equal(1, driver:PositionReads)
+                ELSE
+                    VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+                    SELECT COUNT(*) FROM faultrows WHERE qty <= 8000 AND id > 200 AND bucket <= 1 INTO CURSOR hits
+                    VerifyTable(1, "Only the third range needs traversal", TRUE, {{36}})
+                    Check.Equal(3, driver:PositionReads)
+                    Check.Equal(64, QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
+                ENDIF
+                SELECT faultrows
+                driver:FailWhen := { => driver:PositionReads == probes }
                 FOREACH VAR fault IN <STRING>{"", "missing", "invalid"}
                     driver:PositionReads := 0
                     driver:Fault := fault
                     VAR before := driver:Hits
-                    SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR hits
-                    VerifyTable(1, "Resume the first range without repeating its position probe", TRUE, {{100}})
-                    Check.Equal(2, driver:PositionReads)
+                    IF probes == 2
+                        SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR hits
+                        VerifyTable(1, "Resume the first range without repeating its position probe", TRUE, {{100}})
+                    ELSE
+                        // Every pair leaves more than 64 rows, so both saved spans must be consumed.
+                        SELECT COUNT(*) FROM faultrows WHERE id <= 320 AND qty >= 1930 AND bucket <= 15 INTO CURSOR hits
+                        VerifyTable(1, "Resume both deferred ranges after the third probe", TRUE, {{64}})
+                    ENDIF
+                    Check.Equal(probes, driver:PositionReads)
                     Check.Equal(IIF(fault == "", 0, 1), driver:Hits - before)
                     SELECT faultrows
                     Check.Equal(0, (INT)IndexOrd())
@@ -956,16 +989,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("position"), InlineData("storage"), InlineData("skip")];
-        PUBLIC METHOD DeferredRangeReadFailure(fault AS STRING) AS VOID
+        [Theory, InlineData("position", 2), InlineData("storage", 2), InlineData("skip", 2)];
+        [InlineData("position", 3), InlineData("storage", 3), InlineData("skip", 3)];
+        PUBLIC METHOD DeferredRangeReadFailure(fault AS STRING, probes AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 driver:Fault := fault
-                // Fail on the second rank, or during collection of the resumed first range.
-                driver:FailWhen := { => driver:PositionReads == 2 .AND. (fault != "skip" .OR. IndexOrd() == 1) }
+                // Fail on the final rank, or during collection of the resumed first range.
+                driver:FailWhen := { => driver:PositionReads == probes .AND. (fault != "skip" .OR. IndexOrd() == 1) }
                 _TALLY := 77
                 LOCAL execute := { =>
-                    SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR failedresult
+                    IF probes == 2
+                        SELECT COUNT(*) FROM faultrows WHERE id <= 300 AND qty >= 2010 INTO CURSOR failedresult
+                    ELSE
+                        SELECT COUNT(*) FROM faultrows WHERE id <= 320 AND qty >= 1930 AND bucket <= 15 INTO CURSOR failedresult
+                    ENDIF
                 } AS Action
                 IF fault == "position"
                     Check.ThrowsAny<IOException>(execute)
@@ -981,19 +1019,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Fact];
-        PUBLIC METHOD DeferredJoinReadFailure() AS VOID
+        [Theory, InlineData(2), InlineData(3)];
+        PUBLIC METHOD DeferredJoinReadFailure(probes AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 CREATE CURSOR join_keys (id I)
                 INSERT INTO join_keys VALUES (1)
                 SELECT faultrows
                 driver:Fault := "id"
-                driver:FailWhen := { => driver:PositionReads == 2 .AND. IndexOrd() == 0 }
+                driver:FailWhen := { => driver:PositionReads == probes .AND. IndexOrd() == 0 }
                 _TALLY := 77
                 Check.ThrowsAny<IOException>({ =>
-                    SELECT COUNT(*) FROM faultrows r INNER JOIN join_keys j ON r.id = j.id ;
-                        WHERE r.id > 200 AND r.qty <= 640 INTO CURSOR failedresult
+                    IF probes == 2
+                        SELECT COUNT(*) FROM faultrows r INNER JOIN join_keys j ON r.id = j.id ;
+                            WHERE r.id > 200 AND r.qty <= 640 INTO CURSOR failedresult
+                    ELSE
+                        // Record 2 passes the first deferred predicate, then fails during the second read.
+                        SELECT COUNT(*) FROM faultrows r INNER JOIN join_keys j ON r.id = j.id ;
+                            WHERE r.qty <= 8000 AND r.id > 200 AND r.bucket <= 1 INTO CURSOR failedresult
+                    ENDIF
                 })
                 Check.Equal(1, driver:Hits)
                 Check.Equal(77, (INT)_TALLY)

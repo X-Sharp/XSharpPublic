@@ -91,8 +91,36 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 CreateKeys(1024)
                 VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
                 BroadRangeTests.VerifyRows(InnerQuery + "r.Qty BETWEEN 10 AND 800 AND j.Rev <= 40 AND " + ;
-                    "r.Id <= 40 AND j.Id BETWEEN 10 AND 600", {{31}})
+                    "r.Rev >= 700 AND j.Id BETWEEN 10 AND 600 AND r.Id <= 40", {{31}})
                 Check.Equal(80, QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
+
+                // Only Id 21..40 survive on the right. Probe the left CDX once for each surviving key.
+                VAR probes := SqlOptimizationCount("JoinKeyProbes")
+                VAR candidates := SqlOptimizationCount("JoinKeyCandidates")
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM join_keys j, broad_rows r WHERE r.Rev >= 700 " + ;
+                    "AND r.Qty BETWEEN 20.25 AND 800.75 AND j.Id = r.Id AND r.Id <= 40", {{20}})
+                Check.Equal(20, SqlOptimizationCount("JoinKeyProbes") - probes)
+                Check.Equal(20, SqlOptimizationCount("JoinKeyCandidates") - candidates)
+                Check.Equal(120, QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ScheduleBeforeJoinChoice(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateKeys()
+                VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+                VAR seeks := SqlOptimizationCount("IndexJoins")
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                // Id 11..64 survive, so costing compares 54 rows against 60.
+                VAR terms := "r.DayKey BETWEEN {^2024-01-03} AND {^2024-10-26} AND r.Qty BETWEEN 10.25 AND 800.75 " + ;
+                    "AND r.Rev >= 700 AND r.Id <= 64"
+                BroadRangeTests.VerifyRows(InnerQuery + terms, {{55}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM join_keys j, broad_rows r WHERE j.Id = r.Id AND " + ;
+                    terms, {{55}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("IndexJoins") - seeks)
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("HashJoins") - hashes)
+                Check.Equal(IIF(disabled, 0, 128), QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
             }, 1024)
             RETURN
 

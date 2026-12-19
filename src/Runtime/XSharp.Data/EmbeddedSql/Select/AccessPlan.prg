@@ -877,6 +877,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MergedRangePlans)
         RETURN bitmap
 
+    PRIVATE STATIC METHOD SortDeferredRanges(ranges AS List<SqlSelectIndexTerm>, records AS LONG) AS VOID
+        // A broad range scans its excluded tails. For equal work prefer the smaller result.
+        ranges:Sort({ left, right =>
+            VAR a := left:LastPosition - left:FirstPosition + 1
+            VAR b := right:LastPosition - right:FirstPosition + 1
+            VAR cost := Math.Min(a, records - a):CompareTo(Math.Min(b, records - b))
+            IF cost != 0
+                RETURN cost
+            ENDIF
+            RETURN IIF(a != b, a:CompareTo(b), left:Bounds:RangeField:Ordinal:CompareTo(right:Bounds:RangeField:Ordinal))
+        })
+        RETURN
+
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, aliases AS IDictionary<STRING,STRING>, ;
         terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
         joinSource := FALSE AS LOGIC) AS RecordBitmap
@@ -884,16 +897,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         coverage := NULL
         LOCAL result := NULL AS RecordBitmap
         LOCAL pending := NULL AS SqlSelectIndexTerm
+        LOCAL deferred := NULL AS List<SqlSelectIndexTerm>
+        VAR nextDeferred := 0
         VAR checkSize := FALSE
         // Try point lookups before bounded and then open-ended ranges.
         FOR VAR priority := 0 TO 2
             VAR i := 0
             DO WHILE i < terms:Count .OR. (pending != NULL .AND. priority == 2)
-                // Resume after the next intersection, or when no other tag was usable.
+                // Resume a single range after the next intersection. A batch waits for all probes.
                 VAR term := pending
-                IF pending != NULL .AND. (checkSize .OR. i == terms:Count)
-                    pending := NULL
-                ELSE
+                VAR resume := pending != NULL .AND. (i == terms:Count .OR. (checkSize .AND. deferred == NULL))
+                IF !resume
                     term := terms[i]
                     i++
                     IF term:Probed .OR. term:Priority != priority
@@ -920,8 +934,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         EXIT
                     ENDIF
                     checkSize := FALSE
-                    VAR resume := term:FirstPosition > 0
-                    IF !resume
+                    IF resume
+                        IF deferred != NULL
+                            IF nextDeferred == 0
+                                SortDeferredRanges(deferred, records)
+                            ENDIF
+                            term := deferred[nextDeferred]
+                            nextDeferred++
+                        ENDIF
+                        IF deferred == NULL .OR. nextDeferred == deferred:Count
+                            pending := NULL
+                        ENDIF
+                    ELSE
                         IF term:Intervals == NULL
                             rangeCount--
                         ENDIF
@@ -929,11 +953,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             LOOP
                         ENDIF
                     ENDIF
-                    VAR defer := pending == NULL .AND. rangeCount > 0 .AND. term:Intervals == NULL
+                    VAR defer := term:Intervals == NULL .AND. (rangeCount > 0 .OR. deferred != NULL)
                     bitmap := TermRangeBitmap(rdd, term, records, defer .OR. resume)
                     IF bitmap == NULL
                         IF !resume .AND. term:FirstPosition > 0 .AND. rdd:RecCount == records
-                            pending := term
+                            IF pending == NULL
+                                pending := term
+                            ELSE
+                                deferred ??= List<SqlSelectIndexTerm>{} { pending }
+                                deferred:Add(term)
+                            ENDIF
                             LOOP
                         ENDIF
                         RETURN NULL

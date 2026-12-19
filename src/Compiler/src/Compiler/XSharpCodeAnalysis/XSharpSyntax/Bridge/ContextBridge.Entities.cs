@@ -1013,7 +1013,7 @@ namespace XSharp.Syntax.Bridge
         private XP.ClassmemberContext ClassMember(ParserRuleContext parent, MemberDeclarationSyntax member)
         {
             int at = _pos;
-            var ctx = Child(ClassMemberAlternative(parent, member), member, at, XsRole.Member);
+            var ctx = ClassMemberAlternative(parent, member);
             if (ctx is XP.ClsmethodContext || ctx is XP.ClsctorContext || ctx is XP.ClsdtorContext || ctx is XP.NestedClassContext
                 || ctx is XP.NestedStructureContext || ctx is XP.NestedInterfaceContext || ctx is XP.NestedEnumContext
                 || ctx is XP.NestedDelegateContext || ctx is XP.ClsvarsContext || ctx is XP.ClsoperatorContext || ctx is XP.NestedEventContext
@@ -1021,7 +1021,8 @@ namespace XSharp.Syntax.Bridge
             {
                 Origin(ctx, member, at);
             }
-            return ctx;
+            // registered after its origin: the registration gives the context's side object its role
+            return Child(ctx, member, at, XsRole.Member);
         }
 
         private XP.ClassmemberContext ClassMemberAlternative(ParserRuleContext parent, MemberDeclarationSyntax member)

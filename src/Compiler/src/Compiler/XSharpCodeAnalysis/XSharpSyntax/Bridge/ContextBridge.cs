@@ -56,14 +56,15 @@ namespace XSharp.Syntax.Bridge
         /// <summary>Links a context of a lowered family to its node, which starts at stream ordinal <paramref name="at"/>.</summary>
         private T Origin<T>(T ctx, GreenNode node, int at) where T : XSharpParserRuleContext
         {
-            ctx.XsOrigin = new XsOrigin(node, at, _table);
-            return ctx;
+            return Origin(ctx, new XsOrigin(node, at, _table));
         }
 
         /// <summary>Links a second context to the node of a context of a lowered family (both contexts are built from one node).</summary>
         private static T Origin<T>(T ctx, XsOrigin origin) where T : XSharpParserRuleContext
         {
             ctx.XsOrigin = origin;
+            // its own side object, also when another context has the same origin; the role is set when the context is registered
+            ctx.XsNode = new XsNode(origin, XsRole.Node, ctx);
             return ctx;
         }
 

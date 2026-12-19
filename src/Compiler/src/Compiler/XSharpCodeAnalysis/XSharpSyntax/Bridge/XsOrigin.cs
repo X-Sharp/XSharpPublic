@@ -20,6 +20,12 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// still lowered from the context.
         /// </summary>
         internal global::XSharp.Syntax.Bridge.XsOrigin? XsOrigin;
+
+        /// <summary>
+        /// The side object of this context (<see cref="global::XSharp.Syntax.Bridge.XsNode"/>), created with its
+        /// <see cref="XsOrigin"/>; null when the bridge gave the context no origin.
+        /// </summary>
+        internal global::XSharp.Syntax.Bridge.XsNode? XsNode { get; set; }
     }
 }
 
@@ -57,6 +63,10 @@ namespace XSharp.Syntax.Bridge
                 throw new InvalidOperationException("two contexts for one node occurrence: " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
             }
             _contexts.Add(key, context);
+            if (context.XsNode != null)
+            {
+                context.XsNode.Role = role;
+            }
         }
 
         internal XSharpParserRuleContext Context(GreenNode node, int ordinal, XsRole role)

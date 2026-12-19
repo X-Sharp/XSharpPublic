@@ -8,7 +8,7 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS BroadRangeTests
-        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1025 AS INT) AS VOID
+        INTERNAL STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1025 AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize
                 VAR savedDelta := RuntimeState.FloatDelta
@@ -17,7 +17,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.FloatDelta := 0
                     SET OPTIMIZE ON
                     SET DELETED OFF
-                    CREATE CURSOR broad_rows (Id I, Rev I, Twin I, MaybeId I NULL, Qty N(8,2), DayVal D NULL, DayKey D)
+                    CREATE CURSOR broad_rows (Id I, Rev I, Twin I, MaybeId I NULL, Qty N(8,2), DayVal D NULL, DayKey D, Extra I)
                     VAR startDate := SToD("20231231")
                     // The lowest keys have the highest physical record numbers.
                     FOR VAR n := 1 TO size
@@ -34,6 +34,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                             FieldPut(6, NULL)
                         ENDIF
                         FieldPut(7, startDate + key)
+                        FieldPut(8, key % 2)
                     NEXT
                     INDEX ON Id TAG byid
                     INDEX ON Rev TAG byrev
@@ -53,16 +54,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, plan := "" AS STRING) AS VOID
-            VAR broad := SqlOptimizationCount("BroadRangePlans")
-            VAR direct := SqlOptimizationCount("RangeCountPlans")
-            VAR exact := SqlOptimizationCount("ExactBitmapPlans")
+        INTERNAL STATIC METHOD VerifyRows(sql AS STRING, expected AS ARRAY) AS VOID
             VAR position := i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}"
             __SqlSelect(sql + " INTO CURSOR broad_out")
             Check.Equal((INT)expected:Count, (INT)_TALLY)
             VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
             DbSelectArea("broad_rows")
             Check.Equal(position, i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}")
+            RETURN
+
+        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, plan := "" AS STRING) AS VOID
+            VAR broad := SqlOptimizationCount("BroadRangePlans")
+            VAR direct := SqlOptimizationCount("RangeCountPlans")
+            VAR exact := SqlOptimizationCount("ExactBitmapPlans")
+            VerifyRows(sql, expected)
             VAR active := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             Check.True(SqlOptimizationCount("BroadRangePlans") - broad == IIF(active .AND. plan == "BroadRangePlans", 1, 0), sql)
             Check.True(SqlOptimizationCount("RangeCountPlans") - direct == IIF(active .AND. plan == "RangeCountPlans", 1, 0), sql)
@@ -229,7 +234,6 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyCount("Id BETWEEN 42 AND 42", 1, FALSE)
                 VerifyCount("Id > 42 AND Id <= 42", 0, FALSE)
                 VerifyCount("MaybeId > 0", 1024, FALSE)
-                VerifyCount("Id > 0 AND Rev > 1", 1024, FALSE)
                 VerifyCount("Id > 50 OR Id < 2", 976, FALSE)
                 VerifyCount("Id > 0 AND SqlVolatileProbe(Id) > 2", 1023, FALSE)
                 DbSetFilter("Id <= 5")

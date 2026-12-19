@@ -918,6 +918,33 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CompoundReadFailure(unionRange AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                _TALLY := 77
+                IF unionRange
+                    // Fail in the last interval after the first two have been merged and read.
+                    driver:Fault := "position"
+                    driver:FailWhen := { => driver:RecNo > 900 }
+                    Check.ThrowsAny<IOException>({ =>
+                        SELECT COUNT(*) FROM faultrows WHERE id BETWEEN 10 AND 100 OR id < 20 OR id >= 901 INTO CURSOR failedresult
+                    })
+                ELSE
+                    driver:Fault := "id"
+                    Check.ThrowsAny<IOException>({ =>
+                        SELECT COUNT(*) FROM faultrows WHERE id > 0 AND id = 2 INTO CURSOR failedresult
+                    })
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("failedresult"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
             RunInEmbeddedSqlScope({ =>

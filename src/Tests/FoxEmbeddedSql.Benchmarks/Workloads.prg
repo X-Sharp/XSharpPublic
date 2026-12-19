@@ -514,6 +514,29 @@ FUNCTION RangeAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty BETWEEN 501.25 AND 9500.25")
     RETURN
 
+FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(6400)
+    // Each group starts with 64 rows. Move one row from group 1 to group 0.
+    DbGoTo(2)
+    FieldPut(3, 0)
+    DbGoTop()
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{0}, " WHERE grp = 100 AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE id = 42 AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{59}, " WHERE grp = 1 AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{60}, " WHERE grp = 2 AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{61}, " WHERE grp = 0 AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{60}, " WHERE rev >= 401 AND grp = 2")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE rev >= 401 AND id BETWEEN 101 AND 120")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{5600}, " WHERE id > 400 AND rev > 400")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{0}, " WHERE id <= 1600 AND rev <= 1600")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3000}, " WHERE id <= 6000 AND bucket = 1")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6400}, " WHERE id <= 4000 OR id >= 2401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3200}, " WHERE id <= 1600 OR id >= 4801")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4800}, " WHERE id BETWEEN 801 AND 4000 OR id BETWEEN 2401 AND 5600")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{64}, " WHERE grp = 2")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6000}, " WHERE rev >= 401")
+    RETURN
+
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)
@@ -607,6 +630,8 @@ STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS ST
     RETURN
 
 FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
     CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
     FOR LOCAL rowIndex := 1 AS INT TO 2000
         INSERT INTO rm_bench_tbl VALUES (rowIndex, rowIndex % 100, rowIndex, "T" + AllTrim(Str(rowIndex % 10)))
@@ -615,14 +640,15 @@ FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
     IF !DbCreateOrder("CatTag",, "Category") .OR. !DbCreateOrder("ScoreTag",, "Score")
         THROW Exception{"Failed to create Rushmore benchmark orders"}
     ENDIF
-    // No active order: exercises multi-tag Rushmore discovery, index-only
-    // bitmap construction, and direct RecordBitmap.NextMatch + DbGoto skips.
     OrdSetFocus(0)
 
+    // Check Score directly on the 20 Category matches, then exercise both indexes on a larger set.
     LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category = 42 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult" AS STRING
-
     ReportBenchmark(query, "RmMultiTagBenchResult", warmups, iterations, ;
-        { => VerifyResultCount(5) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 2) })
+        { => VerifyResultCount(5) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category >= 75 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult"
+    ReportBenchmark(query, "RmMultiTagBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(125) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 2) })
     RETURN
 
 FUNCTION RushmoreNegatedResidualBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -717,6 +743,8 @@ FUNCTION RushmoreTypedOrBenchmark(warmups AS INT, iterations AS INT) AS VOID
     RETURN
 
 FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
     CREATE CURSOR rm_between_bench (Id I, Score I, DayVal D)
     TRY
         FOR LOCAL rowIndex := 1 AS INT TO 20000
@@ -733,13 +761,13 @@ FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOI
         LOCAL betweenQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
             "WHERE Score BETWEEN 10000 AND 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
         ReportBenchmark(betweenQuery, "RmBetweenBenchResult", warmups, iterations, ;
-            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckOptimizerCounter("RangeCountPlans") })
 
         Console.WriteLine("  Score >= 10000 AND Score <= 10050")
         LOCAL collapsedQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
             "WHERE Score >= 10000 AND Score <= 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
         ReportBenchmark(collapsedQuery, "RmBetweenBenchResult", warmups, iterations, ;
-            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckOptimizerCounter("RangeCountPlans") })
 
         Console.WriteLine("  DayVal BETWEEN January 22 noon AND January 23 noon")
         LOCAL dateQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;

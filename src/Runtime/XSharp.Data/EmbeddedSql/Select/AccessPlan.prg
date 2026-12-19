@@ -802,6 +802,97 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN bitmap
 
+    PRIVATE STATIC METHOD SmallCandidateSet(bitmap AS RecordBitmap) AS LOGIC
+        VAR rec := bitmap:NextMatch(1)
+        FOR VAR i := 1 TO 64
+            IF rec == 0 .OR. rec == bitmap:Length
+                RETURN TRUE
+            ENDIF
+            rec := bitmap:NextMatch(rec + 1)
+        NEXT
+        RETURN rec == 0
+
+    PRIVATE STATIC METHOD TermRangeBitmap(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
+        aggregation AS SqlSelectAggregationContext) AS RecordBitmap
+        VAR ranges := term:Intervals
+        IF ranges == NULL
+            RETURN RangeBitmap(rdd, term:Bounds, records, NULL)
+        ENDIF
+        // All arms use the same tag. Only a single interval covering the entire WHERE can supply COUNT.
+        VAR bitmap := RangeBitmap(rdd, term:Bounds, records, IIF(ranges:Count == 1, aggregation, NULL))
+        IF bitmap == NULL .AND. (aggregation == NULL .OR. aggregation:RangeCount < 0)
+            RETURN NULL
+        ENDIF
+        FOR VAR i := 1 TO ranges:Count - 1
+            VAR bounds := ranges[i]
+            bounds:OrderNumber := term:Bounds:OrderNumber
+            bounds:Compare := term:Bounds:Compare
+            VAR part := RangeBitmap(rdd, bounds, records, NULL)
+            IF part == NULL
+                RETURN NULL
+            ENDIF
+            bitmap:Or(part)
+        NEXT
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MergedRangePlans)
+        RETURN bitmap
+
+    PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, aliases AS IDictionary<STRING,STRING>, ;
+        terms AS List<SqlSelectIndexTerm>, aggregation AS SqlSelectAggregationContext, ;
+        complete OUT LOGIC, coverage OUT SqlTermCoverage[]) AS RecordBitmap
+        complete := TRUE
+        coverage := NULL
+        LOCAL result := NULL AS RecordBitmap
+        // Try point lookups before bounded and then open-ended ranges.
+        FOR VAR priority := 0 TO 2
+            VAR checkSize := result != NULL
+            FOREACH VAR term IN terms
+                IF term:Covered .OR. term:Priority != priority
+                    LOOP
+                ENDIF
+                LOCAL bitmap AS RecordBitmap
+                IF term:Lookup != NULL
+                    bitmap := QueryOptimizer.TryEvaluateExpression(term:Lookup, records, aliases, TRUE, rdd:Alias, ;
+                        OUT VAR exact, OUT VAR _)
+                    IF bitmap == NULL .OR. !exact
+                        LOOP
+                    ENDIF
+                ELSE
+                    IF checkSize .AND. SmallCandidateSet(result)
+                        EXIT
+                    ENDIF
+                    checkSize := FALSE
+                    IF !QueryOptimizer.BindSelectRange(term:Bounds)
+                        LOOP
+                    ENDIF
+                    bitmap := TermRangeBitmap(rdd, term, records, IIF(terms:Count == 1, aggregation, NULL))
+                    IF bitmap == NULL
+                        RETURN NULL
+                    ENDIF
+                ENDIF
+                term:Covered := TRUE
+                IF result == NULL
+                    result := bitmap
+                ELSE
+                    result:And(bitmap)
+                ENDIF
+                IF result:NextMatch(1) == 0
+                    RETURN IIF(rdd:RecCount == records, result, NULL)
+                ENDIF
+            NEXT
+        NEXT
+        IF result == NULL .OR. rdd:RecCount != records
+            RETURN NULL
+        ENDIF
+        coverage := SqlTermCoverage[]{terms:Count}
+        FOR VAR i := 0 TO terms:Count - 1
+            IF terms[i]:Covered
+                coverage[i + 1] := SqlTermCoverage.Exact
+            ELSE
+                complete := FALSE
+            ENDIF
+        NEXT
+        RETURN result
+
     PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         tableName AS STRING, rdd AS IRdd, predicate REF SqlExpressionPlan, exact OUT LOGIC, ;
         aggregation := NULL AS SqlSelectAggregationContext, probeRange := NULL AS SqlRangeBounds) AS RecordBitmap
@@ -819,9 +910,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR bounds := probeRange ?? QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _)
             IF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
                 bitmap := RangeBitmap(rdd, bounds, records, aggregation)
-                IF aggregation != NULL .AND. aggregation:RangeCount >= 0
-                    RETURN NULL
+            ELSEIF (predicate:Kind == SqlExpressionPlanKind.AndOp .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
+                   SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
+                VAR probes := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd)
+                IF probes != NULL
+                    bitmap := CompoundBitmap(rdd, records, aliases, probes, aggregation, OUT complete, OUT terms)
                 ENDIF
+            ENDIF
+            IF aggregation != NULL .AND. aggregation:RangeCount >= 0
+                RETURN NULL
             ENDIF
         ENDIF
         IF bitmap == NULL

@@ -241,26 +241,34 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         VAR different := field != NULL .AND. bounds:RangeField:Ordinal != field:Ordinal
         // Keep point lookups on the existing seek path.
-        IF (different .OR. field == NULL) .AND. bounds:HasLower .AND. bounds:HasUpper .AND. ;
-           (!TryCompareInvariantValues(bounds:LowerValue, bounds:UpperValue, OUT VAR cmp) .OR. cmp >= 0)
+        IF (different .OR. field == NULL) .AND. !HasRangeSpan(bounds)
             RETURN NULL
         ENDIF
-        VAR nullable := bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
-        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, bounds:FieldName, TRUE, 0, FALSE, TRUE)
-        VAR fieldType := bounds:RangeField:FieldTypeStr
-        IF !HasExactKey(tag, fieldType, bounds:RangeField:Length, nullable)
+        IF !BindSelectRange(bounds)
             RETURN NULL
         ENDIF
-        IF fieldType != "I"
-            bounds:Compare := BuildFieldToBoundComparer(fieldType)
-        ENDIF
-        bounds:OrderNumber := tag:OrderNumber
         IF different
             // The ordering tag drives the trial. Keep the filter tag for a bitmap retry.
             probe := bounds
             RETURN NULL
         ENDIF
         RETURN bounds
+
+    PRIVATE STATIC METHOD HasRangeSpan(bounds AS SqlRangeBounds) AS LOGIC
+        RETURN !bounds:HasLower .OR. !bounds:HasUpper .OR. ;
+            (TryCompareInvariantValues(bounds:LowerValue, bounds:UpperValue, OUT VAR cmp) .AND. cmp < 0)
+
+    INTERNAL STATIC METHOD BindSelectRange(bounds AS SqlRangeBounds) AS LOGIC
+        VAR field := bounds:RangeField
+        VAR tag := SqlIndexHelper.FindMatchingOrder(bounds:TableName, bounds:FieldName, TRUE, 0, FALSE, TRUE)
+        IF !HasExactKey(tag, field:FieldTypeStr, field:Length, field:Flags:HasFlag(DBFFieldFlags.Nullable))
+            RETURN FALSE
+        ENDIF
+        IF field:FieldType != DbFieldType.Integer
+            bounds:Compare := BuildFieldToBoundComparer(field:FieldTypeStr)
+        ENDIF
+        bounds:OrderNumber := tag:OrderNumber
+        RETURN TRUE
 
     PRIVATE STATIC METHOD MatchesRangeField(bounds AS SqlRangeBounds, tableName AS STRING, fieldName AS STRING) AS LOGIC
         IF !String.Equals(bounds:TableName, tableName, StringComparison.OrdinalIgnoreCase)
@@ -307,27 +315,30 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
         operand AS SqlExpressionPlan) AS LOGIC
         VAR equality := op == XTokenType.EQ .OR. op == XTokenType.EEQ
-        IF !equality .AND. !IsRangeOperator(op)
+        IF (!equality .AND. !IsRangeOperator(op)) .OR. !SelectBoundValue(bounds:RangeField, expression, operand, OUT VAR value)
             RETURN FALSE
         ENDIF
-        VAR literal := IndexLiteral(expression, bounds:RangeField:FieldType != DbFieldType.Date)
+        IF equality
+            RETURN MergeRangeBound(bounds, XTokenType.GTE, value) .AND. MergeRangeBound(bounds, XTokenType.LTE, value)
+        ENDIF
+        RETURN MergeRangeBound(bounds, op, value)
+
+    PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
+        operand AS SqlExpressionPlan, value OUT OBJECT) AS LOGIC
+        value := NULL
+        VAR literal := IndexLiteral(expression, field:FieldType != DbFieldType.Date)
         IF literal == NULL .OR. ;
-           literal:Token:Type != IIF(bounds:RangeField:FieldType == DbFieldType.Date, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
+           literal:Token:Type != IIF(field:FieldType == DbFieldType.Date, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
             RETURN FALSE
         ENDIF
-        LOCAL value AS OBJECT
-        SWITCH bounds:RangeField:FieldType
+        SWITCH field:FieldType
         CASE DbFieldType.Integer
             value := TryEvaluateIndexInvariant(expression)
-            IF bounds:RangeField:Length != 4 .OR. !(value IS LONG)
-                RETURN FALSE
-            ENDIF
+            RETURN field:Length == 4 .AND. value IS LONG
         CASE DbFieldType.Date
             value := (OBJECT)operand:Value()
             VAR day := ToComparisonDateTime(value)
-            IF day == DateTime.MinValue .OR. day != day:Date
-                RETURN FALSE
-            ENDIF
+            RETURN day != DateTime.MinValue .AND. day == day:Date
         CASE DbFieldType.Number
             IF RuntimeState.FloatDelta != 0
                 RETURN FALSE
@@ -338,17 +349,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN FALSE
             ENDIF
             VAR key := (REAL8)number
-            IF !IsExactNumber(key)
-                RETURN FALSE
-            ENDIF
             value := key
-        OTHERWISE
-            RETURN FALSE
+            RETURN IsExactNumber(key)
         END SWITCH
-        IF equality
-            RETURN MergeRangeBound(bounds, XTokenType.GTE, value) .AND. MergeRangeBound(bounds, XTokenType.LTE, value)
-        ENDIF
-        RETURN MergeRangeBound(bounds, op, value)
+        RETURN FALSE
 
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC

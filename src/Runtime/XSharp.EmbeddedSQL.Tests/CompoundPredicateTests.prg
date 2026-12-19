@@ -1,0 +1,111 @@
+﻿USING XSharp.TestSupport
+USING XSharp.VFP
+USING Xunit
+USING Check := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS CompoundPredicateTests
+        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, broad AS INT, plan := "" AS STRING) AS VOID
+            VAR ranges := SqlOptimizationCount("BroadRangePlans")
+            VAR direct := SqlOptimizationCount("RangeCountPlans")
+            VAR before := IIF(plan:Length > 0, SqlOptimizationCount(plan), 0)
+            BroadRangeTests.VerifyRows(sql, expected)
+            VAR active := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+            Check.Equal(direct, SqlOptimizationCount("RangeCountPlans"))
+            Check.True(SqlOptimizationCount("BroadRangePlans") - ranges == IIF(active, broad, 0), sql)
+            IF plan:Length > 0
+                Check.True(SqlOptimizationCount(plan) - before == IIF(active, 1, 0), sql)
+            ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyCount(predicate AS STRING, count AS INT, broad := 0 AS INT, plan := "" AS STRING) AS VOID
+            Verify("SELECT COUNT(*) FROM broad_rows WHERE " + predicate, {{count}}, broad, plan)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SelectiveTermsFirst(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                // Twin = 0 selects Id 1..64. Adding key 65 crosses the candidate limit.
+                FOR VAR n := 961 TO 1024
+                    DbGoTo(n)
+                    FieldPut(3, 0)
+                NEXT
+                DbGoTo(512)
+                VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+                VAR lists := QueryOptimizerDiagnostic("InListSeeks")
+                VerifyCount("Id > 10 AND Twin = 0", 54, 0, "PartialBitmapPlans")
+                VerifyCount("0 == Twin AND (Id > 10 AND Rev < 1000)", 39, 0, "PartialBitmapPlans")
+                VerifyCount("Id > 10 AND Twin IN (0, .NULL., 0)", 54, 0, "PartialBitmapPlans")
+                Verify("SELECT Id FROM broad_rows WHERE Rev > 1 AND Id IN (7, 9, 7) AND Extra = 1", ;
+                    {{9}, {7}}, 0, "PartialBitmapPlans")
+                Check.Equal(IIF(disabled, 0, 2), QueryOptimizerDiagnostic("InListSeeks") - lists)
+                // Neither a missing key nor disjoint exact lookups need the remaining range.
+                VerifyCount("Id > 10 AND Twin = -1", 0)
+                VerifyCount("Id > 10 AND Twin = 0 AND Rev = 1", 0)
+                Check.Equal(scanned, QueryOptimizerDiagnostic("IndexRangeEntriesScanned"))
+
+                VerifyCount("Rev > 1017 AND Id >= 5 AND Id < 9", 3, 0, "PartialBitmapPlans")
+                VerifyCount("Id > 10 AND Twin IN (0, 65, 65, .NULL.)", 55, 1, "BitmapCountPlans")
+                DbGoTo(960)
+                FieldPut(3, 0)
+                DbGoTo(512)
+                VerifyCount("Twin = 0 AND Id > 10", 55, 1, "ExactBitmapPlans")
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD IntersectRanges(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byid",, isDesc)
+                    OrdDescend("byqty",, !isDesc)
+                    OrdSetFocus(0)
+                    DbGoTop()
+                    DbSkip(-1)
+                    VerifyCount("Id > 0 AND Rev > 1", 1023, 2, "BitmapCountPlans")
+                    VerifyCount("Id > 32 AND (Rev BETWEEN 65 AND 1000 AND (Id <= 1000 AND 12 < Id))", ;
+                        928, 2, "BitmapCountPlans")
+                    VerifyCount("DayKey >= {^2024-02-29} AND Qty < 961.25", 902, 2, "ExactBitmapPlans")
+                    VerifyCount("Id > 10 AND (Extra = 0 AND Rev > 32)", 491, 2, "PartialBitmapPlans")
+                    VerifyCount("Extra = 0 AND Id > 10", 507, 1, "PartialBitmapPlans")
+                    DbGoTo(0)
+                    Verify("SELECT TOP 3 Id FROM broad_rows WHERE Id > 32 AND Rev > 32 ORDER BY Id DESC", ;
+                        {{992}, {991}, {990}}, 2, "BitmapIndexOrderPlans")
+                    Verify("SELECT MIN(Id), MAX(Id) FROM broad_rows WHERE Id > 65 AND Rev > 65", ;
+                        {{66, 959}}, 2, "BitmapIndexMinMaxPlans")
+                    Verify("SELECT (SELECT COUNT(*) FROM broad_rows WHERE Id > 65 AND Rev > 65) AS Hits " + ;
+                        "FROM broad_rows b WHERE b.Id = 7", {{894}}, 2, "BitmapCountPlans")
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD RangeGuards(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                PRIVATE lowId := 4
+                VerifyCount("Id > m.lowId AND Rev > ABS(924)", 96)
+                VerifyCount("Qty > 0 AND MaybeId > 1", 1022)
+                VerifyCount("Id > 32 AND Rev > 32 AND SqlVolatileProbe(Id) > 990", 2)
+                VAR predicate := "Id > 32 AND Rev > 32"
+                DbSetFilter("Id < 40")
+                VerifyCount(predicate, 7)
+                DbClearFilter()
+                OrdSetFocus("byid")
+                DbGoTo(512)
+                VerifyCount(predicate, 960)
+                OrdSetFocus(0)
+                DbGoTo(512)
+                DbDelete()
+                DbGoTo(513)
+                SET DELETED ON
+                VerifyCount(predicate, 959)
+                SET DELETED OFF
+                SET OPTIMIZE OFF
+                VerifyCount(predicate, 960)
+            }, 1024)
+            BroadRangeTests.WithRows(disabled, { => VerifyCount("Id > 32 AND Rev > 32", 959) }, 1023)
+            RETURN
+    END CLASS
+END NAMESPACE

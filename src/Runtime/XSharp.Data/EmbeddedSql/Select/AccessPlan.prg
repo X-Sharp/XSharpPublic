@@ -124,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF indexedOrSeed != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
-            ELSEIF wherePlan:IndexRange == NULL
+            ELSEIF wherePlan:IndexRange == NULL .AND. !hasOuterJoinRows
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     wherePlan, joinPlan, hasLeftOuterJoin, ;
                     multiTableWhereCandidates, effectiveAliases, aggregation, OUT predicateBitmap, OUT predicateBitmapIsExact, ;
@@ -569,36 +569,57 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN candidateRecNos
 
     PRIVATE STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
-        RETURN query:Joins:Count == 1 .AND. ;
-            (query:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. query:Joins[0]:IsCommaSource) .AND. ;
-            RuntimeState.Optimize .AND. !SetDeleted() .AND. ;
-            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+        IF !RuntimeState.Optimize .OR. SetDeleted() .OR. query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR joinContext IN query:Joins
+            IF joinContext:Kind != FoxSelectJoinKind.Inner .AND. !joinContext:IsCommaSource
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD StableJoinSources(query AS FoxSelectContext) AS LOGIC
+        IF DbTransactionManager.CurrentLevel > 0
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN query:TableList
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF !IsStableDbfSource(rdd) .OR. IsMemoryVariableAlias(rdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
 
     PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
-        aliasScope := NULL AS IDictionary<STRING,STRING>) AS SqlMultiTableWhereCandidates
+        aliasScope AS SqlAliasScope) AS SqlMultiTableWhereCandidates
         IF !SqlOptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
-           !wherePlan:HasWhereClause .OR. wherePlan:NeedsPerRowSubqueryRefresh .OR. hasOuterJoin .OR. ;
+           wherePlan:NeedsPerRowSubqueryRefresh .OR. hasOuterJoin .OR. ;
            (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
             RETURN NULL
         ENDIF
 
-        VAR result := SqlMultiTableWhereCandidates{}
-        IF !wherePlan:SafeForOuterBitmapPruning
-            result:HasVolatilePredicate := TRUE
-            RETURN result
+        IF wherePlan:HasWhereClause .AND. !wherePlan:SafeForOuterBitmapPruning
+            RETURN SqlMultiTableWhereCandidates{}{HasVolatilePredicate := TRUE}
         ENDIF
-
-        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
-            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
-        VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
+        VAR hasOn := tableNames:Count == 2 .AND. QueryOptimizer.HasJoinRestriction(selectCtx)
+        IF !wherePlan:HasWhereClause .AND. !hasOn
+            RETURN NULL
+        ENDIF
         VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan:Facts)
         VAR adaptive := stable .AND. tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. ;
-            aliasScope IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. ;
-            wherePlan:ThreeValueWhere?:Kind == SqlExpressionPlanKind.AndOp
-        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, stable, IIF(adaptive, wherePlan:ThreeValueWhere, NULL))
+            aliasScope:Parent == NULL
+        VAR includeOn := hasOn .AND. adaptive .AND. StableJoinSources(selectCtx) .AND. ;
+            HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
+        IF !wherePlan:HasWhereClause .AND. !includeOn
+            RETURN NULL
+        ENDIF
+        VAR result := SqlMultiTableWhereCandidates{}
+        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery(selectCtx:WhereClause, aliasScope, ;
+            SqlWorkarea.CollectTableRecordCounts(tableNames), TRUE, stable, ;
+            IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
         FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
             VAR candidateTable := tableNames[(INT)tableIdx - 1]
             IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
@@ -1108,7 +1129,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         candidateRows := NULL
         hasVolatilePredicate := FALSE
 
-        IF !optimizationsEnabled .OR. !wherePlan:HasWhereClause .OR. wherePlan:NeedsPerRowSubqueryRefresh
+        IF !optimizationsEnabled .OR. (!wherePlan:HasWhereClause .AND. multiTableWhereCandidates == NULL) .OR. ;
+           wherePlan:NeedsPerRowSubqueryRefresh
             RETURN SqlSelectCandidateStrategy.Unfiltered
         ENDIF
 

@@ -305,16 +305,17 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 AddSelectBounds(bounds, pair:Right, predicate:Right, aliases)
         ENDIF
         IF expression IS SqlBetweenExpressionContext VAR between .AND. !between:IsNegated
-            RETURN predicate:Kind == SqlExpressionPlanKind.BetweenOp .AND. ;
+            RETURN (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.BetweenOp) .AND. ;
                 TryExtractSingleTableField(between:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .AND. ;
                 MatchesRangeField(bounds, tableName, fieldName) .AND. ;
-                AddSelectBound(bounds, XTokenType.GTE, between:LowerExpression, predicate:Items[0]) .AND. ;
-                AddSelectBound(bounds, XTokenType.LTE, between:UpperExpression, predicate:Items[1])
+                AddSelectBound(bounds, XTokenType.GTE, between:LowerExpression, IIF(predicate != NULL, predicate:Items[0], NULL)) .AND. ;
+                AddSelectBound(bounds, XTokenType.LTE, between:UpperExpression, IIF(predicate != NULL, predicate:Items[1], NULL))
         ENDIF
-        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. predicate:Kind == SqlExpressionPlanKind.Compare .AND. ;
+        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
+            (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.Compare) .AND. ;
             TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
             MatchesRangeField(bounds, info:TableName, info:FieldName) .AND. ;
-            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate:Left, predicate:Right))
+            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate?:Left, predicate?:Right))
 
     PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
         operand AS SqlExpressionPlan) AS LOGIC
@@ -334,6 +335,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF literal == NULL .OR. ;
            literal:Token:Type != IIF(field:FieldType == DbFieldType.Date, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
             RETURN FALSE
+        ENDIF
+        // An early join probe only needs the SQL value of the literal, never a row expression.
+        IF operand == NULL .AND. (field:FieldType == DbFieldType.Date .OR. field:FieldType == DbFieldType.Number)
+            operand := SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{NULL})
         ENDIF
         SWITCH field:FieldType
         CASE DbFieldType.Integer

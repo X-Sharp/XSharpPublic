@@ -24,6 +24,81 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             DbSelectArea("broad_rows")
             RETURN
 
+        PRIVATE STATIC METHOD VerifyPrefilter(sql AS STRING, expected AS ARRAY, entries := -1 AS INT) AS VOID
+            VAR plans := SqlOptimizationCount("WherePrefilteredJoins")
+            VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+            BroadRangeTests.VerifyRows(sql, expected)
+            VerifySqlOptimization("WherePrefilteredJoins", plans)
+            IF entries >= 0
+                Check.True(QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned == ;
+                    IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), entries, 0), sql)
+            ENDIF
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OnClauseCandidates(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateKeys()
+                VAR sql := "SELECT COUNT(*) FROM broad_rows r JOIN join_keys j ON r.Id = j.Id AND "
+                VerifyPrefilter(sql + "8 > r.Id", {{1}})
+                VerifyPrefilter(sql + "j.Id == 64", {{2}})
+                VerifyPrefilter(sql + "(j.Rev = 1 AND r.Id < 65)", {{1}})
+
+                // Applying ON and WHERE together cuts the left input from 64 to 54 before costing.
+                VAR seeks := SqlOptimizationCount("IndexJoins")
+                VerifyPrefilter(sql + "r.Qty > 10.25 AND r.Rev >= 700 WHERE r.Id <= 64 AND r.Qty < 400.25", {{55}}, 64)
+                VerifySqlOptimization("IndexJoins", seeks)
+                VerifyPrefilter(sql + "r.Id > 10 WHERE r.Id IN (7, 8, 64)", {{2}}, 0)
+                VAR broad := SqlOptimizationCount("BroadRangePlans")
+                VerifyPrefilter(sql + "r.Id > 2 AND r.Rev > 32", {{60}}, 34)
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("BroadRangePlans") - broad)
+
+                seeks := SqlOptimizationCount("IndexJoins")
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                BroadRangeTests.VerifyRows(sql + "r.Id < 1", {{0}})
+                BroadRangeTests.VerifyRows(sql + "j.Rev = 61", {{0}})
+                Check.Equal(seeks, SqlOptimizationCount("IndexJoins"))
+                Check.Equal(hashes, SqlOptimizationCount("HashJoins"))
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FlatJoinCandidates(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateKeys(3)
+                CREATE CURSOR join_extra (Id I, Part I)
+                INSERT INTO join_extra VALUES (7, 1)
+                INSERT INTO join_extra VALUES (8, 2)
+                INSERT INTO join_extra VALUES (64, 3)
+                INSERT INTO join_extra VALUES (64, 4)
+                INDEX ON Part TAG bypart
+                OrdSetFocus(0)
+                CREATE CURSOR join_last (Part I)
+                INSERT INTO join_last VALUES (1)
+                INSERT INTO join_last VALUES (3)
+                INSERT INTO join_last VALUES (3)
+                INSERT INTO join_last VALUES (4)
+                DbSelectArea("broad_rows")
+                VAR sql := "SELECT COUNT(*) FROM join_keys j JOIN broad_rows r ON j.Id = r.Id "
+                VAR extra := "JOIN join_extra x ON x.Id = r.Id "
+                VerifyPrefilter(sql + "AND r.Id >= 8 " + extra + "AND x.Part <= 3", {{2}})
+                VerifyPrefilter(sql + extra + "WHERE r.Qty BETWEEN 10 AND 800 AND j.Rev = 1 AND r.Rev >= 700 " + ;
+                    "AND x.Part IN (2, 3, 4) AND r.Id <= 64", {{2}}, 64)
+                VerifyPrefilter(sql + "AND r.Qty > 10.25 " + extra + "AND r.Rev >= 700 " + ;
+                    "WHERE r.Id <= 64 AND r.Qty < 400.25", {{2}}, 64)
+                VerifyPrefilter(sql + extra + "WHERE r.DayKey BETWEEN {^2024-01-11} AND {^2024-12-31} " + ;
+                    "AND r.Rev >= 700 AND r.Id <= 64", {{2}}, 64)
+                VerifyPrefilter(sql + extra + "AND r.DayKey > {^2024-01-08} WHERE r.Qty IN (7.00, 64.00)", {{2}}, 0)
+                // Both rows for Id 64 survive, and Part 3 contributes two pairs.
+                VerifyPrefilter("SELECT r.Id, x.Part FROM join_keys j, broad_rows r, join_extra x, join_last t " + ;
+                    "WHERE r.Qty BETWEEN 10 AND 800 AND j.Id = r.Id AND r.Rev >= 700 AND x.Id = j.Id " + ;
+                    "AND x.Part = t.Part AND r.Id <= 64 ORDER BY x.Part", {{64, 3}, {64, 3}, {64, 4}}, 64)
+                VAR broad := SqlOptimizationCount("BroadRangePlans")
+                VerifyPrefilter(sql + extra + "WHERE r.Id > 2 AND r.Rev > 32", {{4}}, 34)
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("BroadRangePlans") - broad)
+            }, 1024)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD FilterBeforeJoinChoice(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
@@ -139,6 +214,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD JoinGuards(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateKeys(3)
+                VAR plans := SqlOptimizationCount("WherePrefilteredJoins")
+                VAR onSql := "SELECT COUNT(*) FROM broad_rows r JOIN join_keys j ON r.Id = j.Id AND "
+                BroadRangeTests.VerifyRows(onSql + "(r.Id = 7 OR j.Rev = 1)", {{2}})
+                BroadRangeTests.VerifyRows(onSql + "r.Id > 7 AND SqlVolatileProbe(j.Rev) > 2", {{1}})
+                BroadRangeTests.VerifyRows(onSql + "r.Id > 7 WHERE SqlVolatileProbe(j.Rev) > 2", {{1}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*), COUNT(r.Id) FROM join_keys j LEFT JOIN broad_rows r " + ;
+                    "ON r.Id = j.Id AND j.Rev = 1", {{3, 1}})
+                Check.Equal(plans, SqlOptimizationCount("WherePrefilteredJoins"))
                 VAR predicate := "r.Id > 2 AND r.Rev > 950"
                 VAR sql := InnerQuery + predicate
                 VAR broad := SqlOptimizationCount("BroadRangePlans")

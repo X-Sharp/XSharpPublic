@@ -73,6 +73,65 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingMiddleIndex(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateStreamingKeys()
+                VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                VAR skips := SqlOptimizationCount("JoinKeySkips")
+                // Both prefixes visit the even IDs. The first middle row (1024) misses.
+                Verify("SELECT p.Id AS LeadId, b.Id, k.Seq FROM prefix_rows p INNER JOIN broad_rows b ON p.Flag = b.Extra " + ;
+                    "INNER JOIN probe_keys k ON b.Twin = k.Id AND p.Id <> k.Seq", ;
+                    {{4, 100, 2}, {4, 8, 7}, {4, 2, 1}, {4, 2, 3}, {2, 8, 7}, {2, 2, 1}, {2, 2, 3}}, 5, 5)
+                VerifySqlOptimization("StreamingMultiTableJoins", streams)
+                VAR skipped := SqlOptimizationCount("JoinKeySkips") - skips
+                Check.True(IIF(disabled, skipped == 0, skipped >= 500))
+                SET OPTIMIZE OFF
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM prefix_rows p INNER JOIN broad_rows b ON p.Flag = b.Extra " + ;
+                    "INNER JOIN probe_keys k ON b.Twin = k.Id", {{8}})
+                Check.Equal(skipped, SqlOptimizationCount("JoinKeySkips") - skips)
+            }, 1024)
+            RETURN
+
+        PRIVATE STATIC METHOD CreateStreamingKeys() AS VOID
+            CREATE CURSOR prefix_rows (Id I, Flag I)
+            INSERT INTO prefix_rows VALUES (4, 0)
+            INSERT INTO prefix_rows VALUES (2, 0)
+            CreateKeys()
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingMiddleMisses(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET OPTIMIZE ON
+                SET DELETED OFF
+                CREATE CURSOR broad_rows (Id I, Twin I NULL, Extra I)
+                INSERT INTO broad_rows VALUES (1, 99, 0)
+                INSERT INTO broad_rows VALUES (2, 2, 0)
+                INSERT INTO broad_rows VALUES (3, .NULL., 0)
+                INSERT INTO broad_rows VALUES (4, 7, 0)
+                INSERT INTO broad_rows VALUES (5, 2, 0)
+                CreateStreamingKeys()
+                VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                VAR skips := SqlOptimizationCount("JoinKeySkips")
+                VAR sources := " FROM prefix_rows p, broad_rows b, probe_keys k WHERE p.Flag = b.Extra AND "
+                // A failed residual on middle row 4 must not hide the match for the next prefix.
+                BroadRangeTests.VerifyRows("SELECT p.Id AS LeadId, b.Id, k.Seq" + sources + "b.Twin = k.Id AND p.Id <> k.Seq", ;
+                    {{4, 2, 1}, {4, 2, 3}, {4, 5, 1}, {4, 5, 3}, ;
+                     {2, 2, 1}, {2, 2, 3}, {2, 4, 4}, {2, 5, 1}, {2, 5, 3}})
+                VerifySqlOptimization("StreamingMultiTableJoins", streams)
+                VerifySqlOptimization("JoinKeySkips", skips)
+                skips := SqlOptimizationCount("JoinKeySkips")
+                // The first prefix misses every final key. The second matches twice per middle row.
+                BroadRangeTests.VerifyRows("SELECT COUNT(*)" + sources + "p.Id = k.Id", {{10}})
+                BroadRangeTests.VerifyRows("SELECT TOP 1 b.Id, p.Id AS LeadId, k.Seq" + sources + ;
+                    "b.Twin = k.Id ORDER BY b.Id, p.Id, k.Seq", {{2, 2, 1}})
+                SET DELETED ON
+                BroadRangeTests.VerifyRows("SELECT COUNT(*)" + sources + "b.Twin = k.Id", {{10}})
+                Check.Equal(skips, SqlOptimizationCount("JoinKeySkips"))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TypedKeys(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateKeys()

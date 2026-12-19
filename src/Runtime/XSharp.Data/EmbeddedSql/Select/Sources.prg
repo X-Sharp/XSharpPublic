@@ -653,6 +653,9 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _unmatchedIndex AS INT
     PRIVATE _matched AS LOGIC
     PRIVATE _finishedLeft AS LOGIC
+    PRIVATE _keyFilter AS RecordBitmap
+    PRIVATE _skipState AS RecordBitmap.RecordMatchState
+    PRIVATE _middle AS SqlSelectStreamingJoinRows
 
     INTERNAL PrepareRight AS Action<SqlSelectStreamingJoinRows, LOGIC>
     INTERNAL IndexLookup AS SqlJoinIndexLookup
@@ -682,6 +685,23 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         SELF:_candidateIndex := -1
         RETURN
 
+    INTERNAL METHOD FilterMiddleRecords(matches AS List<LONG>, repeated AS LOGIC) AS VOID
+        VAR middle := (SqlSelectStreamingJoinRows)SELF:_left
+        IF matches == NULL
+            IF repeated
+                SELF:_middle := middle
+                middle:_skipState := RecordBitmap.RecordMatchState.Match
+            ENDIF
+            RETURN
+        ENDIF
+        // The probe returns sorted record numbers. Records past the last match are excluded too.
+        middle:_keyFilter := RecordBitmap{}{Length := IIF(matches:Count == 0, 0, matches[matches:Count - 1])}
+        middle:_skipState := RecordBitmap.RecordMatchState.NoMatch
+        FOREACH VAR rec IN matches
+            middle:_keyFilter:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
+        NEXT
+        RETURN
+
     PRIVATE METHOD PositionRight(record AS LONG) AS VOID
         IF SELF:RightRows == NULL
             SqlWorkarea.GoToChecked(SELF:_right, (DWORD)record)
@@ -709,6 +729,12 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
                 SELF:_candidates := SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords
+                // A failed residual can depend on earlier sources. Only cache a missing hash key.
+                IF SELF:_middle != NULL .AND. SELF:_candidates:Count == 0
+                    VAR middle := SELF:_middle
+                    middle:_keyFilter ??= RecordBitmap{}{Length := (LONG)middle:_right:RecCount}
+                    middle:_keyFilter:SetMatchState((LONG)middle:_right:RecNo, RecordBitmap.RecordMatchState.Match)
+                ENDIF
                 SELF:_candidateIndex := 0
                 SELF:_matched := FALSE
             ENDIF
@@ -716,6 +742,10 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
             DO WHILE SELF:_candidateIndex < count
                 VAR i := SELF:_candidateIndex++
                 VAR record := IIF(SELF:_candidates != NULL, SELF:_candidates[i], i)
+                IF SELF:_keyFilter != NULL .AND. SELF:_keyFilter:GetMatchState(record) == SELF:_skipState
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeySkips)
+                    LOOP
+                ENDIF
                 SELF:PositionRight(record)
                 IF SELF:_predicate == NULL .OR. SELF:_predicate:Evaluate() == SqlTriState.True
                     // A later WHERE rejection must not produce an unmatched row.

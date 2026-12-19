@@ -656,6 +656,24 @@ FUNCTION JoinKeyFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2656}, smallJoin + "a.grp = b.id")
     RETURN
 
+FUNCTION JoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareJoinedRows()
+    SELECT id FROM exact_rows INTO CURSOR third_rows READWRITE
+    VAR pairJoin := " a INNER JOIN paired_rows b ON a.id = b.id"
+    VAR tripleJoin := pairJoin + " INNER JOIN third_rows c ON b.id = c.id"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, pairJoin + " AND a.grp = 7")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, pairJoin + " AND b.grp = 7")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, tripleJoin + " AND b.grp = 7")
+    // The same 20 matches with the selective term in WHERE and in the last ON.
+    VAR ranges := " WHERE b.id <= 2500 AND b.grp > 9"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, tripleJoin + ranges + " AND b.rev >= 3171")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, tripleJoin + " AND b.rev >= 3171" + ranges)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2800}, tripleJoin + " AND b.id > 200 AND b.rev > 200")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1600}, pairJoin + " AND a.bucket = 1")
+    ReportExactAggregate(warmups, iterations, "COUNT(*), COUNT(b.id)", <INT>{3200, 32}, ;
+        " a LEFT JOIN paired_rows b ON a.id = b.id AND a.grp = 7")
+    RETURN
+
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)

@@ -219,7 +219,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR firstStream := IIF(allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope), ;
             FirstStreamingStep(selectCtx, hasOuter), tableCount)
         LOCAL input := NULL AS ISqlSelectRowSource
-        VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope)
+        VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. SqlOptimizationsEnabled() .AND. ;
+            CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
+            (firstStream < tableCount .OR. (HasStableJoinExpressions(selectCtx) .AND. ;
+                HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
+        VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, adaptive)
         LOCAL sourceRecords := List<LONG>[]{tableCount} AS List<LONG>[]
         VAR firstBitmap := TryGetJoinSourceBitmap(whereBitmaps, tableNames[1], TRUE)
         LOCAL hasPrefilteredSource := firstBitmap != NULL AS LOGIC
@@ -260,6 +264,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF hasLeft
                         current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, !hasOuter, ;
                             selectCtx:TableList:GetRange(0, rightSourceIndex), rightTableName, current:RightRecords, runtimeState)
+                        // Only the middle record determines this lookup. Wait for the first prefix
+                        // before reading the final keys or changing which middle rows are visited.
+                        IF adaptive .AND. tableCount == 3 .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair .AND. ;
+                           String.Equals(ResolveOuterTableFor(pair, selectCtx:TableAliases), tableNames[2], StringComparison.OrdinalIgnoreCase)
+                            VAR middle := tableRdds[2]
+                            VAR estimate := TryGetJoinSourceBitmap(whereBitmaps, tableNames[2], TRUE)?:CountMatches() ?? (LONG)middle:RecCount
+                            VAR matches := TryFilterJoinKeys(joinBundle:ChildScope:AliasScope, current:HashLookup, ;
+                                middle, tableRdds[3], estimate)
+                            current:FilterMiddleRecords(matches, sourceRecords[1]:Count > 1)
+                        ENDIF
                         IF !recordedPrefilteredJoin .AND. prefiltered .AND. current:HashLookup != NULL
                             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                             recordedPrefilteredJoin := TRUE
@@ -578,11 +592,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN FALSE
 
     PRIVATE STATIC METHOD CollectJoinWhereBitmaps(selectCtx AS FoxSelectContext, ;
-        physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope) AS Dictionary<STRING, RecordBitmap>
+        physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
         LOCAL hasRightOrFull := HasRightOrFullJoin(selectCtx) AS LOGIC
         IF !SqlOptimizationsEnabled() .OR. (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
-           selectCtx:WhereClause == NULL .OR. selectCtx:HasNestedJoinGroups .OR. ;
+           (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
+           selectCtx:HasNestedJoinGroups .OR. ;
            (hasOuter .AND. hasRightOrFull) .OR. ;
            HasCorrelatedInSubquery(selectCtx:WhereClause, childScope) .OR. ;
            ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
@@ -597,7 +612,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR plan := QueryOptimizer.OptimizeMultiTableQuery( ;
             selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, ;
-            !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx))
+            !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx), NULL, IIF(adaptive, selectCtx, NULL))
         IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
             RETURN plan:CandidateBitmaps
         ENDIF

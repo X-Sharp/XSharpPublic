@@ -849,15 +849,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    // DirectFieldScope limits this trial to stable top-level SELECTs. Bound both
-    // the number of seeks and the number of records visited before bitmap filtering.
-    PRIVATE STATIC METHOD TryFilterJoinKeys(query AS FoxSelectContext, scope AS SqlAliasScope, ;
+    // Bound both the number of seeks and the records visited before bitmap filtering.
+    PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
-        candidates AS SqlMultiTableWhereCandidates) AS List<LONG>
+        candidates := NULL AS SqlMultiTableWhereCandidates) AS List<LONG>
         VAR pair := lookup:SingleKey
         IF pair == NULL .OR. !SupportsCdxProbes(outerRdd, outerEst) .OR. ;
            lookup:KeyCount > Math.Min(64, outerEst >> 5) .OR. ;
-           !CanFilterJoinSources(query) .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
+           DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
             RETURN NULL
@@ -879,7 +878,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
             RETURN NULL
         ENDIF
-        IF candidates != NULL .AND. candidates:TryGetBitmap((STRING)query:TableList[0], OUT VAR bitmap)
+        IF candidates != NULL .AND. candidates:TryGetBitmap(outerRdd:Alias, OUT VAR bitmap)
             rows:RemoveAll({ recNo => bitmap:GetMatchState(recNo) != RecordBitmap.RecordMatchState.Match })
         ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFilters)
@@ -953,8 +952,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     OUT VAR indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
 
                 IF indexLookup != NULL .OR. hashLookup != NULL
-                    IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL
-                        plan:OuterCandidates := TryFilterJoinKeys(selectCtx, evaluationContext:DirectFieldScope, ;
+                    IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL .AND. ;
+                       CanFilterJoinSources(selectCtx)
+                        plan:OuterCandidates := TryFilterJoinKeys(evaluationContext:DirectFieldScope, ;
                             hashLookup, outerRdd, innerRdd, outerEst, multiTableWhereCandidates)
                     ENDIF
                     plan:OuterCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)

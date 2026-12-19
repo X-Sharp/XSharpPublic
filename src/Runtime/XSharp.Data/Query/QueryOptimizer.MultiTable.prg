@@ -31,22 +31,32 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
-        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC, predicate := NULL AS SqlExpressionPlan) AS QueryOptimizationPlan
+        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC, predicate := NULL AS SqlExpressionPlan, ;
+        joinQuery := NULL AS FoxSelectContext) AS QueryOptimizationPlan
 
         VAR plan := QueryOptimizationPlan{}
-        IF query != NULL
+        IF query != NULL .OR. joinQuery != NULL
             VAR groupedConjuncts := Dictionary<STRING, List<SqlExpressionContext>>{StringComparer.OrdinalIgnoreCase}
             LOCAL disjunctions := NULL AS List<SqlExpressionContext>
             IF allowCrossTableOr
                 disjunctions := List<SqlExpressionContext>{}
             ENDIF
-            CollectTableConjuncts(query, tableAliases, groupedConjuncts, disjunctions)
+            IF query != NULL
+                CollectTableConjuncts(query, tableAliases, groupedConjuncts, disjunctions)
+            ENDIF
+            IF joinQuery != NULL
+                FOREACH VAR joinContext IN joinQuery:Joins
+                    IF joinContext:OnClause != NULL
+                        CollectTableConjuncts(joinContext:OnClause, tableAliases, groupedConjuncts, NULL, TRUE)
+                    ENDIF
+                NEXT
+            ENDIF
             FOREACH VAR entry IN groupedConjuncts
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
                 LOCAL candidateBitmap := NULL AS RecordBitmap
-                IF predicate != NULL .AND. entry:Value:Count > 1
+                IF (predicate != NULL .OR. joinQuery != NULL) .AND. entry:Value:Count > 1
                     candidateBitmap := SqlEngine.JoinRangeBitmap(query, predicate, tableAliases, entry:Key, recordCount, entry:Value)
                 ENDIF
                 candidateBitmap ??= TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
@@ -166,20 +176,21 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD CollectTableConjuncts(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, ;
         groupedConjuncts AS Dictionary<STRING, List<SqlExpressionContext>>, ;
-        disjunctions := NULL AS List<SqlExpressionContext>) AS VOID
+        disjunctions := NULL AS List<SqlExpressionContext>, fromJoin := FALSE AS LOGIC) AS VOID
 
         // Parentheses do not change which table domains a safe candidate can constrain.
-        IF expression IS SqlParenExpressionContext VAR parenExpr
-            CollectTableConjuncts(parenExpr:Expr, tableAliases, groupedConjuncts, disjunctions)
-            RETURN
-        ENDIF
+        expression := UnwrapParentheses(expression)
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
             // Always split AND trees so interleaved single-table conjuncts on the same
             // table (e.g. a.X >= 10 AND b.Y = 1 AND a.X <= 20) can be grouped and
             // collapsed into a single bounded range scan.
-            CollectTableConjuncts(logicExpr:Left, tableAliases, groupedConjuncts, disjunctions)
-            CollectTableConjuncts(logicExpr:Right, tableAliases, groupedConjuncts, disjunctions)
+            CollectTableConjuncts(logicExpr:Left, tableAliases, groupedConjuncts, disjunctions, fromJoin)
+            CollectTableConjuncts(logicExpr:Right, tableAliases, groupedConjuncts, disjunctions, fromJoin)
+            RETURN
+        ENDIF
+
+        IF fromJoin .AND. !IsJoinRestriction(expression)
             RETURN
         ENDIF
 
@@ -205,6 +216,23 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         list:Add(expression)
         RETURN
+
+    INTERNAL STATIC METHOD HasJoinRestriction(query AS FoxSelectContext) AS LOGIC
+        FOREACH VAR joinContext IN query:Joins
+            IF joinContext:OnClause != NULL .AND. IsJoinRestriction(UnwrapParentheses(joinContext:OnClause))
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD IsJoinRestriction(expression AS SqlExpressionContext) AS LOGIC
+        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            RETURN IsJoinRestriction(UnwrapParentheses(pair:Left)) .OR. IsJoinRestriction(UnwrapParentheses(pair:Right))
+        ENDIF
+        RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
+            (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ .OR. IsRangeOperator(cmp:Op:Type)) .AND. ;
+            ((UnwrapParentheses(cmp:Left) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Right)) .OR. ;
+             (UnwrapParentheses(cmp:Right) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Left)))
 
     PRIVATE STATIC METHOD GetEffectiveTableDependencies(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>) AS IList<STRING>

@@ -88,6 +88,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiRange", { warmup, runs => MultiRangeBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedPredicates", { warmup, runs => JoinedPredicatesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyFiltering", { warmup, runs => JoinKeyFilteringBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinFiltering", { warmup, runs => JoinFilteringBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessPrimitives", { warmup, runs => BitmapAccessPrimitivesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessAdaptive", { warmup, runs => BitmapAccessAdaptiveBenchmark(warmup, runs) }})
@@ -159,6 +160,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamInner", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Inner") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamOuter", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Outer") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamSelective", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Selective") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamFiltered", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Filtered") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamGrouped", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Grouped") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamIndexed", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Indexed") }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MaterializeDml", { warmup, runs => MaterializeDmlBenchmark(warmup, runs) }})
@@ -997,17 +999,19 @@ FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT, scan := FAL
 
 FUNCTION JoinStreamBenchmark(warmups AS INT, iterations AS INT, kind AS STRING) AS VOID
     SET OPTIMIZE ON
+    SET DELETED OFF
     CREATE CURSOR bench_js_l (Id I)
     CREATE CURSOR bench_js_m (Id I, Bucket I)
     CREATE CURSOR bench_js_r (Id I)
     VAR indexed := kind == "Indexed"
+    VAR rightRows := IIF(indexed, 4000, IIF(kind == "Filtered", 16, 400))
     // Joining by bucket produces 10,000 pairs. Joining by Id leaves 400 probes for the last index.
     FOR LOCAL i := 0 AS INT TO 4999
         IF i < 400
             INSERT INTO bench_js_l VALUES (i % 200)
         ENDIF
         INSERT INTO bench_js_m VALUES (i, i % 100)
-        IF i < 400 .OR. (indexed .AND. i < 4000)
+        IF i < rightRows
             INSERT INTO bench_js_r VALUES (i % 200)
         ENDIF
     NEXT
@@ -1019,8 +1023,14 @@ FUNCTION JoinStreamBenchmark(warmups AS INT, iterations AS INT, kind AS STRING) 
         joins := "LEFT JOIN bench_js_m m ON l.Id = m.Bucket FULL JOIN bench_js_r r ON m.Bucket = r.Id"
         expected := 20000 + 200 + 200
     CASE "Selective"
+    CASE "Filtered"
+        IF kind == "Filtered"
+            SELECT bench_js_m
+            INDEX ON Id TAG js_mid
+            OrdSetFocus(0)
+        ENDIF
         joins := "JOIN bench_js_m m ON l.Id = m.Bucket JOIN bench_js_r r ON m.Id = r.Id"
-        expected := 800
+        expected := 2 * rightRows
     CASE "Grouped"
         joins := "LEFT JOIN (bench_js_m m JOIN bench_js_r r ON m.Bucket = r.Id) ON l.Id = m.Bucket"
         expected := 20000 + 200

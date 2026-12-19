@@ -1143,6 +1143,78 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD LazyStreamingJoinKeys() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                SET OPTIMIZE ON
+                SET DELETED OFF
+                CREATE CURSOR prefix_rows (id I)
+                INSERT INTO prefix_rows VALUES (1)
+                CREATE CURSOR links (id I, qty I)
+                INSERT INTO links VALUES (2, 20)
+                VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                driver:QtyReads := 0
+                driver:Fault := "field"
+                LOCAL execute := { =>
+                    SELECT p.id FROM prefix_rows p JOIN links b ON p.id = b.id ;
+                        JOIN faultrows f ON b.qty = f.qty INTO CURSOR joined
+                } AS Action
+                execute()
+                VerifyTable(0, "An empty prefix never reads the final hash keys", TRUE)
+                Check.Equal(0, driver:QtyReads)
+                Check.Equal(streams + 1, SqlOptimizationCount("StreamingMultiTableJoins"))
+
+                SELECT links
+                INSERT INTO links VALUES (1, 20)
+                DbGoTo(1)
+                _TALLY := 77
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Equal("LINKS", Alias())
+                Check.Equal(1, (INT)RecNo())
+                Check.Equal(3, (INT)driver:RecNo)
+                execute()
+                VerifyTable(1, "Retry after a failed final key read", TRUE, {{1}})
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("seek"), InlineData("skip")];
+        PUBLIC METHOD StreamingMiddleProbeFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                CREATE CURSOR prefix_rows (id I)
+                INSERT INTO prefix_rows VALUES (1)
+                CREATE CURSOR probe_keys (id I)
+                INSERT INTO probe_keys VALUES (2)
+                INSERT INTO probe_keys VALUES (1)
+                SELECT faultrows
+                VAR filters := SqlOptimizationCount("JoinKeyFilters")
+                driver:SeekKeys := List<INT>{}
+                driver:Fault := fault
+                driver:FailWhen := { => driver:SeekKeys:Count == 2 }
+                LOCAL execute := { =>
+                    SELECT b.id FROM prefix_rows p JOIN faultrows b ON p.id <= b.id ;
+                        JOIN probe_keys k ON b.id = k.id INTO CURSOR joined
+                } AS Action
+                _TALLY := 77
+                Check.ThrowsAny<RddError>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(filters, SqlOptimizationCount("JoinKeyFilters"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                execute()
+                VerifyTable(2, "Retry includes the already positioned first match exactly once", TRUE, {{1}, {2}})
+                Check.Equal(filters + 1, SqlOptimizationCount("JoinKeyFilters"))
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD PrepareJoinKeys(runKey AS INT, hits AS INT) AS ReadFaultRdd
             VAR driver := PrepareRangeRows()
             // The first key contributes one match. The existing runKey contributes another.

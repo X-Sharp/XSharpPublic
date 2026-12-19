@@ -155,7 +155,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF aggContext?:MinMaxField != NULL
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:MinMaxField, TRUE, OUT VAR probe)
-                IF probe
+                IF probe != NULL
                     aggContext:ProbeAliases := aliasScope
                 ENDIF
             ENDIF

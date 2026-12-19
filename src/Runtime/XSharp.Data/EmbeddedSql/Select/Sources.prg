@@ -56,7 +56,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _temporaryOrder AS LONG
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Bitmap AS RecordBitmap
-    INTERNAL Probe AS LOGIC
+    INTERNAL Probe AS SqlRangeBounds
     INTERNAL Abandoned AS LOGIC
     PRIVATE _descending AS LOGIC
     PRIVATE _step AS INT
@@ -138,16 +138,19 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
-        // Once TOP is satisfied, read the entire cutoff group even across the probe limit.
-        IF SELF:Probe .AND. SELF:_output:OrderedRows:Count < SELF:_output:MaxRecords .AND. ;
-           (SELF:_visited >= 64 .OR. (SELF:_visited >= 16 .AND. SELF:_output:OrderedRows:Count == 0))
-            SELF:Abandoned := TRUE
-            RETURN FALSE
-        ENDIF
         IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
             SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
         ENDIF
         DO WHILE TRUE
+            // After 64 visits require one match per pair. Always finish the cutoff group.
+            IF SELF:Probe != NULL
+                VAR buffered := SELF:_output:OrderedRows:Count
+                IF buffered < SELF:_output:MaxRecords .AND. ((SELF:_visited >= 16 .AND. buffered == 0) .OR. ;
+                   (SELF:_visited >= 64 .AND. buffered < (SELF:_visited >> 1)))
+                    SELF:Abandoned := TRUE
+                    RETURN FALSE
+                ENDIF
+            ENDIF
             IF SELF:_visited == 0
                 SqlIndexHelper.PositionIndex(SELF:_rdd, SELF:_step > 0, SELF:_descending, SELF:Bounds)
             ELSE
@@ -164,6 +167,13 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
                !SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
                 RETURN FALSE
             ENDIF
+            IF SELF:Probe != NULL
+                VAR value := SqlValue.FromField(SELF:_rdd:GetValue(SELF:Probe:RangeField:Ordinal))
+                IF value:IsNull .OR. !SELF:Probe:ContainsKey(value)
+                    LOOP
+                ENDIF
+                RETURN TRUE
+            ENDIF
             IF SELF:Bounds != NULL
                 VAR key := SELF:Key()
                 IF key:IsNull
@@ -177,7 +187,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         ENDDO
 
     INTERNAL METHOD Restore() AS VOID
-        IF SELF:Probe
+        IF SELF:Probe != NULL
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveTopRows, SELF:_visited)
         ENDIF
         IF SELF:_output:MaxRecords > 0

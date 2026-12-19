@@ -88,7 +88,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT VAR bounds)
                 LOOP
             ENDIF
-            VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR rangeExact)
+            VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR keyType)
             IF boundedBitmap == NULL
                 LOOP
             ENDIF
@@ -103,8 +103,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 combinedBitmap:And(boundedBitmap)
             ENDIF
             // Even a redundant bound must be safe to omit from the residual check.
+            VAR rangeExact := keyType != NULL
             FOREACH VAR idx IN indices
-                rangeExact := rangeExact .AND. rangeValues[idx] IS LONG .AND. IsIndexLiteral(rangeInfos[idx]:InvariantExpression)
+                rangeExact := rangeExact .AND. IsExactLiteral(keyType, rangeInfos[idx]:InvariantExpression, rangeValues[idx])
             NEXT
             FOREACH VAR idx IN indices
                 coverage[idx + 1] := IIF(rangeExact, SqlTermCoverage.Exact, SqlTermCoverage.Candidate)
@@ -226,40 +227,39 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     // Only a complete literal range may replace WHERE. Another tag can still supply a bounded probe.
     INTERNAL STATIC METHOD SelectRange(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, ;
-        probe OUT LOGIC) AS SqlRangeBounds
-        probe := FALSE
-        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := IIF(allowProbe, NULL, field:Name), ;
+        probe OUT SqlRangeBounds) AS SqlRangeBounds
+        probe := NULL
+        IF field == NULL .AND. predicate:Kind != SqlExpressionPlanKind.BetweenOp .AND. ;
+           predicate:Kind != SqlExpressionPlanKind.AndOp .AND. ;
+           !(predicate:Kind == SqlExpressionPlanKind.Compare .AND. IsRangeOperator(predicate:Op))
+            RETURN NULL
+        ENDIF
+        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := IIF(allowProbe, NULL, field?:Name), ;
             RangeField := field}
         IF !AddSelectBounds(bounds, expression, predicate, aliases)
             RETURN NULL
         ENDIF
-        VAR different := bounds:RangeField:Ordinal != field:Ordinal
+        VAR different := field != NULL .AND. bounds:RangeField:Ordinal != field:Ordinal
         // Keep point lookups on the existing seek path.
-        IF different .AND. bounds:HasLower .AND. bounds:HasUpper .AND. ;
+        IF (different .OR. field == NULL) .AND. bounds:HasLower .AND. bounds:HasUpper .AND. ;
            (!TryCompareInvariantValues(bounds:LowerValue, bounds:UpperValue, OUT VAR cmp) .OR. cmp >= 0)
             RETURN NULL
         ENDIF
-        IF different
-            probe := SqlIndexHelper.FindSimpleFieldOrder(rdd:Alias, bounds:FieldName, TRUE) > 0
+        VAR nullable := bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
+        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, bounds:FieldName, TRUE, 0, FALSE, TRUE)
+        VAR fieldType := bounds:RangeField:FieldTypeStr
+        IF !HasExactKey(tag, fieldType, bounds:RangeField:Length, nullable)
             RETURN NULL
         ENDIF
-        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, field:Name, TRUE, 0, FALSE, TRUE)
-        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
-            RETURN NULL
-        ENDIF
-        VAR nullable := field:Flags:HasFlag(DBFFieldFlags.Nullable)
-        IF field:FieldType == DbFieldType.Integer
-            IF !IsIntegerKey(tag, nullable)
-                RETURN NULL
-            ENDIF
-        ELSE
-            VAR keyType := IIF(field:FieldType == DbFieldType.Date, __UsualType.Date, __UsualType.Float)
-            IF tag:KeyType != (INT)keyType .OR. tag:KeySize != IIF(nullable, 9, 8)
-                RETURN NULL
-            ENDIF
-            bounds:Compare := BuildFieldToBoundComparer(field:FieldTypeStr)
+        IF fieldType != "I"
+            bounds:Compare := BuildFieldToBoundComparer(fieldType)
         ENDIF
         bounds:OrderNumber := tag:OrderNumber
+        IF different
+            // The ordering tag drives the trial. Keep the filter tag for a bitmap retry.
+            probe := bounds
+            RETURN NULL
+        ENDIF
         RETURN bounds
 
     PRIVATE STATIC METHOD MatchesRangeField(bounds AS SqlRangeBounds, tableName AS STRING, fieldName AS STRING) AS LOGIC
@@ -268,13 +268,19 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         IF bounds:FieldName == NULL
             bounds:FieldName := fieldName
-            IF !String.Equals(bounds:RangeField:Name, fieldName, StringComparison.OrdinalIgnoreCase)
+            IF !String.Equals(bounds:RangeField?:Name, fieldName, StringComparison.OrdinalIgnoreCase)
                 VAR rdd := SqlWorkarea.TryGetRdd(tableName)
                 VAR pos := rdd:FieldIndex(fieldName)
                 IF pos <= 0
                     RETURN FALSE
                 ENDIF
-                bounds:RangeField := rdd:GetField(pos)
+                VAR field := rdd:GetField(pos)
+                // Without an ordering field, only a nonnullable Integer range can be inverted.
+                IF bounds:RangeField == NULL .AND. (field:FieldType != DbFieldType.Integer .OR. ;
+                   field:Flags:HasFlag(DBFFieldFlags.Nullable))
+                    RETURN FALSE
+                ENDIF
+                bounds:RangeField := field
             ENDIF
         ENDIF
         RETURN String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase)

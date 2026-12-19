@@ -96,8 +96,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Theory, InlineData(TRUE), InlineData(FALSE)];
-        PUBLIC METHOD DateAndNumericRanges(disabled AS LOGIC) AS VOID
+        INTERNAL STATIC METHOD WithTypedRows(disabled AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize
                 VAR savedDelta := RuntimeState.FloatDelta
@@ -119,52 +118,61 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DifferentialTests.SetRawValue(2, 5, "   -0.00")
                     INDEX ON Qty TAG byqty
                     INDEX ON DayVal TAG byday
-                    FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
-                        OrdDescend("byqty",, isDesc)
-                        OrdDescend("byday",, isDesc)
-                        OrdSetFocus(0)
-                        DbGoTo(3)
-                        Verify("SELECT TOP 1 Id FROM range_rows WHERE -2.50 < Qty AND Qty < +1.251 ORDER BY Qty DESC", ;
-                            {{5}, {6}}, "IndexRangeOrderPlans")
-                        Verify("SELECT Id FROM range_rows WHERE Qty BETWEEN -2.50 AND 1.259 ORDER BY Qty", ;
-                            {{4}, {1}, {2}, {5}, {6}}, "IndexRangeOrderPlans")
-                        Verify("SELECT MIN(Qty), MAX(Qty) FROM range_rows WHERE Qty >= -2.50 AND Qty < 1.251", ;
-                            {{-2.50, 1.25}}, "IndexRangeMinMaxPlans")
-                        Verify("SELECT TOP 1 Id FROM range_rows WHERE DayVal = {^2024-02-29} ORDER BY DayVal DESC", ;
-                            {{5}, {6}}, "IndexRangeOrderPlans")
-                        Verify("SELECT Id FROM range_rows WHERE DayVal < {^2024-02-29} ORDER BY DayVal", ;
-                            {{2}, {1}, {4}}, "IndexRangeOrderPlans")
-                        Verify("SELECT MIN(DayVal), MAX(DayVal) FROM range_rows WHERE DayVal BETWEEN {^2024-02-28} AND {^2024-02-29}", ;
-                            {{{^2024-02-28}, {^2024-02-29}}}, "IndexRangeMinMaxPlans")
-                    NEXT
-
-                    Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty BETWEEN 1.251 AND 1.259", ;
-                        {{NULL}}, "IndexRangeMinMaxPlans")
-                    Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty > -2.50", {{0}}, "IndexRangeMinMaxPlans", FALSE)
-                    Verify("SELECT MIN(DayVal) FROM range_rows WHERE DayVal < {^2024-02-28}", ;
-                        {{STOD("")}}, "IndexRangeMinMaxPlans", FALSE)
-                    Verify("SELECT Id FROM range_rows WHERE DayVal > {//} ORDER BY DayVal", ;
-                        {{4}, {5}, {6}, {7}}, "IndexRangeOrderPlans", FALSE)
-                    Verify("SELECT Id FROM range_rows WHERE DayVal >= {^2024-02-29 12:00:00} ORDER BY DayVal", ;
-                        {{7}}, "IndexRangeOrderPlans", FALSE)
-                    Verify("SELECT Id FROM range_rows WHERE Qty <= -0.00 ORDER BY Qty", ;
-                        {{4}, {1}, {2}}, "IndexRangeOrderPlans", FALSE)
-                    DbGoTo(5)
-                    DbDelete()
+                    OrdSetFocus(0)
                     DbGoTo(3)
-                    SET DELETED ON
-                    Verify("SELECT TOP 1 Id FROM range_rows WHERE DayVal >= {^2024-02-29} ORDER BY DayVal", ;
-                        {{6}}, "IndexRangeOrderPlans")
-                    Verify("SELECT MAX(Qty) FROM range_rows WHERE Qty <= 1.25", {{1.25}}, "IndexRangeMinMaxPlans")
-                    RuntimeState.FloatDelta := 0.01
-                    Verify("SELECT Id FROM range_rows WHERE Qty = 1.255 ORDER BY Qty", {{6}, {7}}, "IndexRangeOrderPlans", FALSE)
-                    Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty = 1.255", {{1.25}}, "IndexRangeMinMaxPlans", FALSE)
+                    work()
                 FINALLY
                     SetDeleted(savedDeleted)
                     RuntimeState.FloatDelta := savedDelta
                     RuntimeState.Optimize := savedOptimize
                 END TRY
             }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DateAndNumericRanges(disabled AS LOGIC) AS VOID
+            WithTypedRows(disabled, { =>
+                FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byqty",, isDesc)
+                    OrdDescend("byday",, isDesc)
+                    OrdSetFocus(0)
+                    DbGoTo(3)
+                    Verify("SELECT TOP 1 Id FROM range_rows WHERE -2.50 < Qty AND Qty < +1.251 ORDER BY Qty DESC", ;
+                        {{5}, {6}}, "IndexRangeOrderPlans")
+                    Verify("SELECT Id FROM range_rows WHERE Qty BETWEEN -2.50 AND 1.259 ORDER BY Qty", ;
+                        {{4}, {1}, {2}, {5}, {6}}, "IndexRangeOrderPlans")
+                    Verify("SELECT MIN(Qty), MAX(Qty) FROM range_rows WHERE Qty >= -2.50 AND Qty < 1.251", ;
+                        {{-2.50, 1.25}}, "IndexRangeMinMaxPlans")
+                    Verify("SELECT TOP 1 Id FROM range_rows WHERE DayVal = {^2024-02-29} ORDER BY DayVal DESC", ;
+                        {{5}, {6}}, "IndexRangeOrderPlans")
+                    Verify("SELECT Id FROM range_rows WHERE DayVal < {^2024-02-29} ORDER BY DayVal", ;
+                        {{2}, {1}, {4}}, "IndexRangeOrderPlans")
+                    Verify("SELECT MIN(DayVal), MAX(DayVal) FROM range_rows WHERE DayVal BETWEEN {^2024-02-28} AND {^2024-02-29}", ;
+                        {{{^2024-02-28}, {^2024-02-29}}}, "IndexRangeMinMaxPlans")
+                NEXT
+
+                Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty BETWEEN 1.251 AND 1.259", ;
+                    {{NULL}}, "IndexRangeMinMaxPlans")
+                Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty > -2.50", {{0}}, "IndexRangeMinMaxPlans", FALSE)
+                Verify("SELECT MIN(DayVal) FROM range_rows WHERE DayVal < {^2024-02-28}", ;
+                    {{STOD("")}}, "IndexRangeMinMaxPlans", FALSE)
+                Verify("SELECT Id FROM range_rows WHERE DayVal > {//} ORDER BY DayVal", ;
+                    {{4}, {5}, {6}, {7}}, "IndexRangeOrderPlans", FALSE)
+                Verify("SELECT Id FROM range_rows WHERE DayVal >= {^2024-02-29 12:00:00} ORDER BY DayVal", ;
+                    {{7}}, "IndexRangeOrderPlans", FALSE)
+                Verify("SELECT Id FROM range_rows WHERE Qty <= -0.00 ORDER BY Qty", ;
+                    {{4}, {1}, {2}}, "IndexRangeOrderPlans", FALSE)
+                DbGoTo(5)
+                DbDelete()
+                DbGoTo(3)
+                SET DELETED ON
+                Verify("SELECT TOP 1 Id FROM range_rows WHERE DayVal >= {^2024-02-29} ORDER BY DayVal", ;
+                    {{6}}, "IndexRangeOrderPlans")
+                Verify("SELECT MAX(Qty) FROM range_rows WHERE Qty <= 1.25", {{1.25}}, "IndexRangeMinMaxPlans")
+                RuntimeState.FloatDelta := 0.01
+                Verify("SELECT Id FROM range_rows WHERE Qty = 1.255 ORDER BY Qty", {{6}, {7}}, "IndexRangeOrderPlans", FALSE)
+                Verify("SELECT MIN(Qty) FROM range_rows WHERE Qty = 1.255", {{1.25}}, "IndexRangeMinMaxPlans", FALSE)
+            })
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

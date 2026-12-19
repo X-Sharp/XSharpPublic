@@ -452,6 +452,9 @@ FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportBenchmark("SELECT id FROM exact_rows WHERE id <= 18000 INTO CURSOR exact_out", ;
         "exact_out", warmups, iterations, { => VerifyStreamingProjection(18000) }, FALSE)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000})
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000}, " WHERE id > 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{19936}, " WHERE id BETWEEN 33 AND 19968")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{19935}, " WHERE id > 65")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " WHERE id <= 200")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{18000}, " WHERE id <= 18000")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE id <= 18000 AND bucket = 1")
@@ -493,6 +496,7 @@ STATIC FUNCTION PrepareBitmapRows(rows AS INT) AS VOID
 FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1)
+    ReportBitmapRows(warmups, iterations, "id <= 9950 ORDER BY rev", 9950, -1)
     ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", 10000, -1, 10000)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4000}, " WHERE id >= 1001 AND id <= 9000 AND bucket = 0")
     ReportBitmapRows(warmups, iterations, "id >= 1001 ORDER BY id", 1001, 1)
@@ -518,6 +522,7 @@ FUNCTION BitmapAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
 FUNCTION BitmapAccessSparseTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
     ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1)
+    ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1, 0, 64)
     RETURN
 
 FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -525,13 +530,14 @@ FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOI
         Console.WriteLine(i"  {rows} rows")
         PrepareBitmapRows(rows)
         VAR gap := rows >> 2
-        FOREACH VAR limit IN <INT>{1, 10, 64, 256}
+        FOREACH VAR limit IN <INT>{1, 10, 32, 33, 64, 256}
             ReportBitmapRows(warmups, iterations, "id > 0 ORDER BY rev", rows, -1, 0, limit)
         NEXT
         // The same 100 matches occur at opposite ends of the requested order.
         ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev DESC", 1, 1)
         ReportBitmapRows(warmups, iterations, "id <= 100 ORDER BY rev", 100, -1)
         ReportBitmapRows(warmups, iterations, i"id > {gap} ORDER BY rev DESC", gap + 1, 1)
+        ReportBitmapRows(warmups, iterations, i"id > {gap} ORDER BY rev", rows, -1, 0, 256)
         ReportBitmapRows(warmups, iterations, "grp = 0 ORDER BY rev DESC", 1, 100)
         ReportBitmapRows(warmups, iterations, "grp < 90 ORDER BY rev DESC", 1, 1)
         ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{11, rows}, " WHERE grp < 90")
@@ -554,6 +560,8 @@ FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOI
     OrdSetFocus(0)
     ReportBitmapRows(warmups, iterations, "dayval >= {^2024-01-21} ORDER BY dayval", 21, 1)
     ReportBitmapRows(warmups, iterations, "qty <= 9000.25 ORDER BY qty DESC", 9000, -1)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9000}, " WHERE qty <= 9000.25")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{182}, " WHERE dayval <= {^2024-06-30}")
     RETURN
 
 STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS STRING, ;

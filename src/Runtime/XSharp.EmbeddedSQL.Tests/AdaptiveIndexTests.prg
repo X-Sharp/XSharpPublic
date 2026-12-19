@@ -8,7 +8,7 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS AdaptiveIndexTests
-        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1024 AS INT) AS VOID
+        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1024 AS INT, alternating := FALSE AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize
                 VAR savedDeleted := SetDeleted()
@@ -20,7 +20,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         DbAppend()
                         FieldPut(1, n)
                         FieldPut(2, IIF(n == 65 .OR. n == 66, 64, n))
-                        FieldPut(3, IIF(n == 1 .OR. n > 64, 2, IIF(n == 64, 1, 0)))
+                        FieldPut(3, IIF(alternating, n % 2, IIF(n == 1 .OR. n > 64, 2, IIF(n == 64, 1, 0))))
                     NEXT
                     INDEX ON Id TAG byid
                     INDEX ON Score TAG byscore
@@ -75,8 +75,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT TOP 2 Id FROM probe_rows WHERE Bucket >= 2 ORDER BY Score", ;
                     {{1}, {65}, {66}}, "Top", 64, TRUE)
                 Verify("SELECT TOP 32 Id FROM probe_rows WHERE Id <= 2 ORDER BY Score", {{1}, {2}}, "Top", 64, TRUE)
-                Verify("SELECT TOP 33 Id FROM probe_rows WHERE Id <= 2 ORDER BY Score", {{1}, {2}}, "Top")
+                Verify("SELECT TOP 33 Id FROM probe_rows WHERE Id <= 31 ORDER BY Score", Ids(31), "Top", 64, TRUE)
+                Verify("SELECT TOP 33 Id FROM probe_rows WHERE Id <= 32 ORDER BY Score", Ids(32), "Top", 66, TRUE)
+                Verify("SELECT TOP 64 Id FROM probe_rows WHERE Id > 0 ORDER BY Score", Ids(66), "Top", 67)
+                Verify("SELECT TOP 128 Id FROM probe_rows WHERE Id > 0 ORDER BY Score", Ids(128), "Top", 129)
+                Verify("SELECT TOP 129 Id FROM probe_rows WHERE Id > 0 ORDER BY Score", Ids(129), "Top")
             })
+            RETURN
+
+        PRIVATE STATIC METHOD Ids(count AS INT, first := 1 AS INT, stride := 1 AS INT) AS ARRAY
+            VAR expected := __Array{(DWORD)count}
+            FOR VAR i := 0 TO count - 1
+                expected:Add({first + i * stride})
+            NEXT
+            RETURN expected
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD LargerTopBudgets(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                // Every odd visit misses. Visit 512 completes TOP before the next key ends the tie group.
+                Verify("SELECT TOP 256 Id FROM probe_rows WHERE Bucket > 0 ORDER BY Score DESC", ;
+                    Ids(256, 2055, -2), "Top", 513)
+                Verify("SELECT TOP 257 Id FROM probe_rows WHERE Id > 0 ORDER BY Score", Ids(257), "Top")
+                Verify("SELECT TOP 64 Id FROM probe_rows WHERE Id >= 17 ORDER BY Score", Ids(64, 17), "Top", 16, TRUE)
+                Verify("SELECT TOP 256 Id FROM probe_rows WHERE Id <= 100 ORDER BY Score", Ids(100), "Top", 202, TRUE)
+            }, 2056, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

@@ -28,12 +28,46 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN expression ASTYPE SqlLiteralExpressionContext
 
-    PRIVATE STATIC METHOD IsExactIntegerTag(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS LOGIC
-        RETURN meta:FieldType == "I" .AND. meta:FieldLength == 4 .AND. IsIntegerKey(tag, meta:NullableField)
+    PRIVATE STATIC METHOD HasExactKey(tag AS SqlIndexTagMatch, fieldType AS STRING, length AS INT, nullable AS LOGIC) AS LOGIC
+        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
+            RETURN FALSE
+        ENDIF
+        VAR size := tag:KeySize - IIF(nullable, 1, 0)
+        SWITCH fieldType
+        CASE "I"
+            RETURN length == 4 .AND. size == 4 .AND. tag:KeyType == (INT)__UsualType.Long
+        CASE "D"
+            RETURN size == 8 .AND. tag:KeyType == (INT)__UsualType.Date
+        CASE "N"
+            RETURN size == 8 .AND. tag:KeyType == (INT)__UsualType.Float .AND. RuntimeState.FloatDelta == 0
+        END SWITCH
+        RETURN FALSE
 
-    PRIVATE STATIC METHOD IsIntegerKey(tag AS SqlIndexTagMatch, nullable AS LOGIC) AS LOGIC
-        RETURN tag:MatchKind == SqlIndexMatchKind.SimpleField .AND. tag:KeyType == (INT)__UsualType.Long .AND. ;
-            tag:KeySize == IIF(nullable, 5, 4)
+    PRIVATE STATIC METHOD ExactKeyType(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS STRING
+        RETURN IIF(HasExactKey(tag, meta:FieldType, meta:FieldLength, meta:NullableField), meta:FieldType, NULL)
+
+    PRIVATE STATIC METHOD IsExactLiteral(fieldType AS STRING, expression AS SqlExpressionContext, value AS OBJECT) AS LOGIC
+        IF fieldType == NULL
+            RETURN FALSE
+        ENDIF
+        VAR literal := IndexLiteral(expression, fieldType != "D")
+        IF literal == NULL
+            RETURN FALSE
+        ENDIF
+        IF fieldType == "D"
+            VAR day := ToComparisonDateTime(value)
+            RETURN literal:Token:Type == XTokenType.DATE_CONST .AND. day != DateTime.MinValue .AND. day == day:Date
+        ENDIF
+        IF literal:Token:Type != XTokenType.NUMERIC_CONST
+            RETURN FALSE
+        ENDIF
+        IF fieldType == "I"
+            RETURN value IS LONG
+        ENDIF
+        // The fast literal reader uses Double for integers outside Int32. From 2^53
+        // onward adjacent integers can map to the same key.
+        RETURN (value IS LONG VAR n .AND. n != 0) .OR. ;
+            (value IS REAL8 VAR number .AND. number != 0 .AND. Math.Abs(number) < 9007199254740992.0)
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap
@@ -135,14 +169,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD BuildTagKeyReader(tagMatch AS SqlIndexTagMatch, meta AS SqlIndexFieldMetadata) AS Func<USUAL>
-        IF tagMatch:MatchKind == SqlIndexMatchKind.SimpleField .AND. meta != NULL .AND. meta:FieldPosition > 0
-            LOCAL pos := meta:FieldPosition AS INT
-            VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
-            IF oRdd != NULL
-                RETURN { => USUAL{oRdd:GetValue(pos)} }
-            ENDIF
-            RETURN { => (USUAL)FieldGet(pos) }
+    PRIVATE STATIC METHOD BuildTagKeyReader(tagMatch AS SqlIndexTagMatch) AS Func<USUAL>
+        IF tagMatch:MatchKind == SqlIndexMatchKind.SimpleField
+            RETURN NULL
         ENDIF
         LOCAL cb := tagMatch:KeyCodeBlock AS ICodeblock
         IF cb != NULL
@@ -292,7 +321,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        isExact := IsExactIntegerTag(meta, tagMatch) .AND. IsIndexLiteral(comparison:InvariantExpression)
+        VAR keyType := ExactKeyType(meta, tagMatch)
+        isExact := IsExactLiteral(keyType, comparison:InvariantExpression, invariantValue)
         LOCAL result := RecordBitmap{} AS RecordBitmap
         result:Length := recordCount
 
@@ -304,7 +334,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RecordTagMatchDiagnostic(tagMatch)
 
         LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-        LOCAL keyReader := BuildTagKeyReader(tagMatch, meta) AS Func<USUAL>
+        VAR keyReader := BuildTagKeyReader(tagMatch)
 
         IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
             IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
@@ -343,12 +373,25 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN result
         ENDIF
 
+        RETURN CollectRangeBitmap(result, descending, IIF(hasLower, normalizedKey, NULL), effectiveInclusive, ;
+            IIF(hasUpper, normalizedKey, NULL), effectiveInclusive, meta:FieldType, meta:FieldPosition, ;
+            keyType != NULL .AND. !meta:NullableField, keyReader)
+
+    INTERNAL STATIC METHOD CollectRangeBitmap(result AS RecordBitmap, descending AS LOGIC, ;
+        lowerKey AS OBJECT, lowerInc AS LOGIC, upperKey AS OBJECT, upperInc AS LOGIC, ;
+        fieldType AS STRING, fieldPos AS INT, nonNullableKey AS LOGIC, keyReader := NULL AS Func<USUAL>) AS RecordBitmap
+        LOCAL compare := NULL AS Func<USUAL, OBJECT, INT>
+        IF lowerKey != NULL .AND. upperKey != NULL
+            compare := BuildFieldToBoundComparer(fieldType)
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+        ELSEIF nonNullableKey
+            // A one-sided seek already establishes the boundary. No per-row NULL check remains.
+            fieldPos := 0
+        ENDIF
         IF !SqlIndexHelper.TryCollectRangeRecNos( ;
-            hasLower, IIF(hasLower, normalizedKey, NULL), IIF(hasLower, effectiveInclusive, FALSE), ;
-            hasUpper, IIF(hasUpper, normalizedKey, NULL), IIF(hasUpper, effectiveInclusive, FALSE), ;
-            descending, meta:FieldPosition, recordCount, NULL, ;
-            { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-            OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
+            lowerKey != NULL, lowerKey, lowerInc, upperKey != NULL, upperKey, upperInc, ;
+            descending, fieldPos, result:Length, compare, ;
+            { recNo => result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match) }, OUT VAR scanned, keyReader)
             RETURN NULL
         ENDIF
         System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
@@ -385,13 +428,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         bounds:HasUpper := TRUE
         bounds:UpperValue := upperValue
         bounds:UpperInclusive := TRUE
-        VAR bitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR exact)
-        isExact := exact .AND. IsIndexLiteral(betweenExpr:LowerExpression) .AND. IsIndexLiteral(betweenExpr:UpperExpression)
+        VAR bitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR keyType)
+        isExact := IsExactLiteral(keyType, betweenExpr:LowerExpression, lowerValue) .AND. ;
+            IsExactLiteral(keyType, betweenExpr:UpperExpression, upperValue)
         RETURN bitmap
 
     PRIVATE STATIC METHOD EvaluateRangeBoundsWithIndex(bounds AS SqlRangeBounds, recordCount AS LONG, ;
-        isExact OUT LOGIC) AS RecordBitmap
-        isExact := FALSE
+        keyType OUT STRING) AS RecordBitmap
+        keyType := NULL
         IF bounds == NULL .OR. bounds:Target == NULL .OR. (!bounds:HasLower .AND. !bounds:HasUpper)
             RETURN NULL
         ENDIF
@@ -441,11 +485,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
-            isExact := IsExactIntegerTag(meta, tagMatch)
+            keyType := ExactKeyType(meta, tagMatch)
             LOCAL result := RecordBitmap{} AS RecordBitmap
             result:Length := recordCount
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-            LOCAL keyReader := BuildTagKeyReader(tagMatch, meta) AS Func<USUAL>
+            VAR keyReader := BuildTagKeyReader(tagMatch)
 
             IF bounds:HasLower .AND. bounds:HasUpper
                 IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT VAR boundCmp)
@@ -484,11 +528,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
             RecordTagMatchDiagnostic(tagMatch)
-            IF bounds:HasLower .AND. bounds:HasUpper
-                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
-            ENDIF
-
             IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
+                IF bounds:HasLower .AND. bounds:HasUpper
+                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                ENDIF
                 IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos( ;
                     bounds:HasLower, (STRING)lowerKey, lowerInc, ;
                     bounds:HasUpper, (STRING)upperKey, upperInc, ;
@@ -501,18 +544,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN result
             ENDIF
 
-            LOCAL fieldType := meta:FieldType AS STRING
-            LOCAL compareFunc := BuildFieldToBoundComparer(fieldType) AS Func<USUAL, OBJECT, INT>
-            IF !SqlIndexHelper.TryCollectRangeRecNos( ;
-                bounds:HasLower, lowerKey, lowerInc, ;
-                bounds:HasUpper, upperKey, upperInc, ;
-                descending, meta:FieldPosition, recordCount, compareFunc, ;
-                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
-                RETURN NULL
-            ENDIF
-            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
-            RETURN result
+            RETURN CollectRangeBitmap(result, descending, lowerKey, lowerInc, upperKey, upperInc, ;
+                meta:FieldType, meta:FieldPosition, keyType != NULL .AND. !meta:NullableField, keyReader)
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
                 THROW
@@ -535,22 +568,18 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         VAR literalsOnly := TRUE
-        VAR rawValues := List<OBJECT>{inExpr:Items:Count}
-        FOREACH VAR item IN inExpr:Items
-            LOCAL unwrapped := UnwrapParentheses(item) AS SqlExpressionContext
-            IF unwrapped IS SqlLiteralExpressionContext VAR literal .AND. ;
-               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NULL
-                // Positive IN ignores NULL list entries (x = NULL is UNKNOWN, never TRUE).
-                LOOP
-            ENDIF
-            literalsOnly := literalsOnly .AND. IsIndexLiteral(unwrapped)
+        VAR rawValues := OBJECT[]{inExpr:Items:Count}
+        FOR VAR i := 1 TO rawValues:Length
+            VAR unwrapped := UnwrapParentheses(inExpr:Items[i - 1])
             IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
                 RETURN NULL
             ENDIF
             IF isNullVal
+                // In a positive IN, a literal NULL can never contribute a match.
+                literalsOnly := literalsOnly .AND. unwrapped IS SqlLiteralExpressionContext
                 LOOP
             ENDIF
-            rawValues:Add(evaluated)
+            rawValues[i] := evaluated
         NEXT
 
         IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
@@ -571,9 +600,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
-            VAR uniqueSeekKeys := List<OBJECT>{rawValues:Count}
+            VAR keyType := ExactKeyType(meta, tagMatch)
+            VAR uniqueSeekKeys := List<OBJECT>{rawValues:Length}
             VAR seenCanonical := HashSet<OBJECT>{}
-            FOREACH VAR rawVal IN rawValues
+            FOR VAR i := 1 TO rawValues:Length
+                VAR rawVal := rawValues[i]
+                IF rawVal == NULL
+                    LOOP
+                ENDIF
+                literalsOnly := literalsOnly .AND. IsExactLiteral(keyType, inExpr:Items[i - 1], rawVal)
                 LOCAL unusedInclusive := FALSE AS LOGIC
                 VAR status := TryPrepareSeekValue(meta, rawVal, XTokenType.EQ, tagMatch:OrderNumber, ;
                     FALSE, OUT VAR normalizedKey, REF unusedInclusive)
@@ -595,7 +630,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             LOCAL result := RecordBitmap{} AS RecordBitmap
             result:Length := recordCount
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-            LOCAL keyReader := BuildTagKeyReader(tagMatch, meta) AS Func<USUAL>
+            VAR keyReader := BuildTagKeyReader(tagMatch)
             LOCAL eqField := IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, target:FieldName, "") AS STRING
 
             FOREACH VAR seekKey IN uniqueSeekKeys
@@ -617,7 +652,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             NEXT
 
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
-            isExact := literalsOnly .AND. IsExactIntegerTag(meta, tagMatch)
+            isExact := literalsOnly .AND. keyType != NULL
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
@@ -690,7 +725,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RecordTagMatchDiagnostic(tagMatch)
 
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-            LOCAL keyReader := BuildTagKeyReader(tagMatch, meta) AS Func<USUAL>
 
             IF tagMatch:MatchKind != SqlIndexMatchKind.CompositePrefix .AND. prefix:Length == meta:FieldLength
                 LOCAL eqField := IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, target:FieldName, "") AS STRING
@@ -706,7 +740,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !SqlIndexHelper.TryCollectPrefixRangeRecNos(prefix, keyLen, ;
                 descending, meta:FieldPosition, recordCount, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
+                OUT VAR scanned, BuildTagKeyReader(tagMatch))
                 RETURN NULL
             ENDIF
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)

@@ -90,6 +90,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
+    INTERNAL ProbeRange AS SqlRangeBounds
     INTERNAL Probe AS LOGIC
 END CLASS
 
@@ -271,6 +272,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC MultiTableCandidatePlans AS INT
     INTERNAL STATIC WherePrefilteredJoins AS INT
     INTERNAL STATIC ExactBitmapPlans AS INT
+    INTERNAL STATIC BroadRangePlans AS INT
     INTERNAL STATIC PartialBitmapPlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
     INTERNAL STATIC RecordCountPlans AS INT
@@ -617,13 +619,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregateMode
                     IF aggregationContext:MinMaxField != NULL
                         wherePlan:IndexRange := TrySelectRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:Probe)
+                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:ProbeRange)
                         aggregationContext:IndexRange := wherePlan:IndexRange
                     ENDIF
                 ELSE
                     wherePlan:IndexRange := OrderedRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                        projections, allowProbe, OUT wherePlan:Probe)
+                        projections, allowProbe, OUT wherePlan:ProbeRange)
                 ENDIF
+                wherePlan:Probe := wherePlan:ProbeRange != NULL
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                 hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)

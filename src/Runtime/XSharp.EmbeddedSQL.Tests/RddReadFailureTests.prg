@@ -790,8 +790,39 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("skip"), InlineData("id"), InlineData("bottom"), InlineData("seek")];
-        PUBLIC METHOD AdaptiveReadFailure(operation AS STRING) AS VOID
+        [Fact];
+        PUBLIC METHOD RangeFieldReads() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                INDEX ON qty TAG byqty
+                OrdSetFocus(0)
+                DbGoTop()
+                SET OPTIMIZE ON
+                SET DELETED OFF
+                driver:QtyReads := 0
+                SELECT COUNT(*) FROM faultrows WHERE qty <= 20 INTO CURSOR hits
+                VerifyTable(1, "Nullable keys need a NULL check", TRUE, {{2}})
+                Check.True(driver:QtyReads > 0)
+                SELECT faultrows
+                // CDX itself can read the key it seeks to. Fail on the interior record only.
+                driver:Fault := "id"
+                SELECT COUNT(*) FROM faultrows WHERE id >= 1 INTO CURSOR hits
+                VerifyTable(1, "Lower bound uses the index alone", TRUE, {{3}})
+                SELECT COUNT(*) FROM faultrows WHERE id <= 3 AND id < 4 INTO CURSOR hits
+                VerifyTable(1, "Merged upper bounds use the index alone", TRUE, {{3}})
+                Check.Equal(0, driver:Hits)
+                Check.ThrowsAny<IOException>({ =>
+                    SELECT COUNT(*) FROM faultrows WHERE id BETWEEN 1 AND 3 INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("failedresult"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("bottom", FALSE), InlineData("seek", FALSE)];
+        [InlineData("top", TRUE), InlineData("bottom", TRUE), InlineData("skip", TRUE), InlineData("id", TRUE)];
+        PUBLIC METHOD AdaptiveReadFailure(operation AS STRING, broad AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 FOR VAR n := 4 TO 1024
@@ -804,12 +835,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 OrdSetFocus(0)
                 DbGoTo(512)
                 SET OPTIMIZE ON
+                SET DELETED OFF
                 VAR fallbacks := SqlOptimizationCount("AdaptiveTopFallbacks")
                 VAR endpoints := SqlOptimizationCount("AdaptiveMinMaxFallbacks")
+                VAR ranges := SqlOptimizationCount("BroadRangePlans")
                 _TALLY := 77
                 driver:Fault := operation
                 LOCAL execute := { =>
-                    IF operation == "bottom"
+                    IF broad
+                        SELECT COUNT(*) FROM faultrows WHERE id BETWEEN 4 AND 1022 INTO CURSOR failedresult
+                    ELSEIF operation == "bottom"
                         SELECT MIN(qty), MAX(qty) FROM faultrows WHERE id > 0 INTO CURSOR failedresult
                     ELSEIF operation == "seek"
                         // Miss the first 16 keys and fail in the ordinary bitmap plan.
@@ -826,6 +861,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(1, driver:Hits)
                 Check.Equal(fallbacks + IIF(operation == "seek", 1, 0), SqlOptimizationCount("AdaptiveTopFallbacks"))
                 Check.Equal(endpoints, SqlOptimizationCount("AdaptiveMinMaxFallbacks"))
+                Check.Equal(ranges, SqlOptimizationCount("BroadRangePlans"))
                 Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("failedresult"))
                 Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)

@@ -541,6 +541,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD TryCollectEqualitySeekRecNos(seekValue AS OBJECT, maxTraversal AS LONG, ;
         onMatch AS Action<LONG>, fieldName := "" AS STRING) AS LOGIC
+        RETURN TryCollectEqualitySeekRecNos(seekValue, maxTraversal, onMatch, fieldName, 0)
+
+    INTERNAL STATIC METHOD TryCollectEqualitySeekRecNos(seekValue AS OBJECT, maxTraversal AS LONG, ;
+        onMatch AS Action<LONG>, fieldName AS STRING, fieldPos AS INT) AS LOGIC
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
         IF oRdd == NULL .OR. !SqlWorkarea.Seek(oRdd, seekValue, FALSE, FALSE)
             RETURN FALSE
@@ -552,7 +556,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
         // Fast 1-seek path for non-character keys: every matching entry in the
         // duplicate run has the exact same typed field value as the first match.
         IF !(seekValue IS STRING) .AND. !String.IsNullOrEmpty(fieldName)
-            VAR fieldPos := oRdd:FieldIndex(fieldName)
+            IF fieldPos == 0
+                fieldPos := oRdd:FieldIndex(fieldName)
+            ENDIF
             IF fieldPos > 0
                 VAR firstVal := USUAL{oRdd:GetValue(fieldPos)}
                 LOCAL traversed := 0 AS LONG

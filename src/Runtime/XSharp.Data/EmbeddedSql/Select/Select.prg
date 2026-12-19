@@ -543,9 +543,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
-        LOCAL hasFlatHashJoin := HasPotentialFlatHashJoin(selectCtx, outerScope) AS LOGIC
-        IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. hasFlatHashJoin) .AND. ;
-           (outerJoinState == NULL .OR. outerJoinState:OuterJoinRows == NULL)
+        IF outerJoinState?:OuterJoinRows == NULL .AND. ;
+           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. HasPotentialFlatHashJoin(selectCtx, outerScope))
             LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
@@ -573,7 +572,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL executionFailure := NULL AS Exception
 
         TRY
-            VAR aliasScope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
+            VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
             IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
                 selectCtx := PrepareExistsSelect(selectCtx, aliasScope, REF subquery)
             ENDIF
@@ -611,15 +610,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
             VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
-            IF outerScope == NULL .AND. outerJoinState == NULL .AND. subquery == NULL .AND. ;
-               CanBindSelectFields(selectCtx, tableNames, whereFacts)
+            IF outerJoinState != NULL
+                expressionEvaluationContext:DirectFieldScope := outerJoinState:DirectFieldScope
+            ELSEIF outerScope == NULL .AND. subquery == NULL .AND. CanBindSelectFields(selectCtx, tableNames, aliasScope, whereFacts)
                 expressionEvaluationContext:DirectFieldScope := aliasScope
             ENDIF
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope, whereFacts)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState, aliasScope)
-            VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
-                wherePlan, multiTableWhereCandidates, childCorrelationScope)
+            // The prepared join source already owns and evaluates its ON predicates.
+            VAR joinPlan := IIF(outerJoinState?:DirectFieldScope != NULL, SqlSelectJoinPlan{}, ;
+                PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
+                    wherePlan, multiTableWhereCandidates, childCorrelationScope))
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             IF wherePlan:HasWhereClause

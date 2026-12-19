@@ -683,17 +683,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD BindSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
-        VAR field := ResolveSelectField(expression, aliases, OUT VAR rdd, TRUE)
+        VAR pos := BindSelectFieldPosition(expression, aliases, OUT VAR rdd, logicalOnly)
+        RETURN IIF(pos > 0, SqlExpressionPlan.ForField(rdd, (DWORD)pos), NULL)
+
+    PRIVATE STATIC METHOD BindSelectFieldPosition(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        rdd OUT IRdd, logicalOnly := FALSE AS LOGIC) AS INT
+        VAR field := ResolveSelectField(expression, aliases, OUT rdd, TRUE)
         IF field == NULL .OR. (logicalOnly .AND. field:FieldType != DbFieldType.Logic)
-            RETURN NULL
+            RETURN 0
         ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DirectFieldBindings)
-        RETURN SqlExpressionPlan.ForField(rdd, (DWORD)field:Ordinal)
+        RETURN (INT)field:Ordinal
 
     PRIVATE STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        whereFacts AS SqlExpressionFacts) AS LOGIC
-        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. tableNames:Count > 2 .OR. ;
+        aliases AS SqlAliasScope, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
+        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ;
            !HasStableJoinExpressions(query, whereFacts) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+            RETURN FALSE
+        ENDIF
+        // A comma group can read the original position of an out-of-scope source.
+        IF tableNames:Count > 2 .AND. (query:FromRoot == NULL .OR. ;
+           !JoinOperandsInScope(query:FromRoot, query, aliases, OUT VAR _, OUT VAR _))
             RETURN FALSE
         ENDIF
         FOREACH VAR tableName IN tableNames

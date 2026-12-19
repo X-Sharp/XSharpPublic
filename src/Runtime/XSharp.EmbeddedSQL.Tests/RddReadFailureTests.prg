@@ -16,6 +16,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL QtyReads AS INT
         INTERNAL PositionReads AS INT
         INTERNAL SeekKeys AS List<INT>
+        INTERNAL FieldLookupsAfterSeek AS INT
         INTERNAL OnSkip AS Action
         INTERNAL FailWhen AS Func<LOGIC>
 
@@ -86,6 +87,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 RETURN FALSE
             ENDIF
             RETURN SUPER:GoTop()
+
+        PUBLIC OVERRIDE METHOD FieldIndex(fieldName AS STRING) AS INT
+            IF SELF:SeekKeys != NULL .AND. SELF:SeekKeys:Count > 0
+                SELF:FieldLookupsAfterSeek++
+            ENDIF
+            RETURN SUPER:FieldIndex(fieldName)
 
         PUBLIC OVERRIDE METHOD GetValue(position AS LONG) AS OBJECT
             IF position == 2
@@ -623,7 +630,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        PRIVATE STATIC METHOD WithAggregateInputs(disabled AS LOGIC, work AS Action) AS VOID
+        PRIVATE STATIC METHOD WithOptimization(disabled AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize
                 TRY
@@ -637,7 +644,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE)];
         PUBLIC METHOD AggregateInputReads(disabled AS LOGIC, shared AS LOGIC) AS VOID
-            WithAggregateInputs(disabled, { =>
+            WithOptimization(disabled, { =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), shared)
                 INSERT INTO faultrows VALUES (1, 10)
                 INSERT INTO faultrows VALUES (1, 12)
@@ -653,9 +660,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD JoinedAggregateInputReads(disabled AS LOGIC, shared AS LOGIC) AS VOID
+            WithOptimization(disabled, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), shared)
+                CREATE CURSOR feed (id I, qty I)
+                INSERT INTO feed VALUES (1, 1)
+                INSERT INTO feed VALUES (2, 2)
+                INSERT INTO feed VALUES (2, 3)
+                INSERT INTO feed VALUES (3, 4)
+                CREATE CURSOR extra (id I)
+                FOR VAR n := 1 TO 3
+                    INSERT INTO extra VALUES (n)
+                NEXT
+                driver:QtyReads := 0
+                SELECT SUM(f.qty), COUNT(f.qty), MAX(f.qty), SUM(j.qty), COUNT(*) ;
+                    FROM feed j JOIN faultrows f ON j.id = f.id JOIN extra x ON f.id = x.id INTO CURSOR totals
+                // Each joined row needs its own value, including the duplicate and the NULL.
+                Check.Equal(IIF(disabled .OR. shared, 12, 4), driver:QtyReads)
+                VerifyTable(1, "Share only the same exclusive aggregate input", TRUE, {{50, 3, 20, 10, 4}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD AggregateInputFailure(disabled AS LOGIC) AS VOID
-            WithAggregateInputs(disabled, { =>
+            WithOptimization(disabled, { =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 DbGoTo(3)
                 driver:Fault := "field"
@@ -682,7 +711,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD VolatileAggregateInputs(disabled AS LOGIC) AS VOID
-            WithAggregateInputs(disabled, { =>
+            WithOptimization(disabled, { =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 DifferentialTests.Calls := List<INT>{}
                 TRY
@@ -699,7 +728,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD CurrencyInputOverflow(disabled AS LOGIC) AS VOID
-            WithAggregateInputs(disabled, { =>
+            WithOptimization(disabled, { =>
                 CREATE CURSOR amounts (amt Y)
                 FOR VAR i := 1 TO 2
                     DbAppend()
@@ -1298,22 +1327,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Fact];
         PUBLIC METHOD IndexJoinIncompleteProbe() AS VOID
-            RunInEmbeddedSqlScope({ =>
+            WithOptimization(FALSE, { =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
                 INSERT INTO faultrows VALUES (1, 40)
                 INSERT INTO faultrows VALUES (1, 50)
                 INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(3)
                 CREATE CURSOR feed (id I)
                 FOR VAR n := 1 TO 4
                     INSERT INTO feed VALUES (1)
                 NEXT
-                // Interrupt the first duplicate run. Only the second seek can supply the cache.
+                DbGoTo(2)
+                LOCAL execute := { =>
+                    SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
+                } AS Action
+                // Interrupt the duplicate run, then fail while reading a key in the fallback scan.
                 driver:SeekKeys := List<INT>{}
                 driver:Fault := "incomplete"
-                SELECT COUNT(*) AS matches FROM feed j JOIN faultrows f ON j.id=f.id INTO CURSOR joined
-                Check.Equal(12, (INT)FieldGet(1))
+                driver:NextFault := "id"
+                _TALLY := 77
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(2, driver:Hits)
+                Check.Equal(1, driver:SeekKeys:Count)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Equal("FEED", Alias())
+                Check.Equal(2, (INT)RecNo())
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(3, (INT)RecNo())
+
+                // On retry only the second, complete seek can supply the cache.
+                SELECT feed
+                driver:SeekKeys:Clear()
+                driver:FieldLookupsAfterSeek := 0
+                driver:Fault := "incomplete"
+                execute()
                 Check.Equal(2, driver:SeekKeys:Count)
-            }, FALSE)
+                Check.Equal(0, driver:FieldLookupsAfterSeek)
+                VerifyTable(1, "Retry after a failed fallback scan", TRUE, {{12}})
+            })
             RETURN
 
         [Fact];

@@ -124,7 +124,7 @@ INTERNAL CLASS SqlJoinHashLookup
                 ENDIF
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyProbes)
                 // The duplicate walk may reach EOF just after exceeding its traversal limit.
-                IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalized, limit - rows:Count, collect, field:Name) .OR. ;
+                IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalized, limit - rows:Count, collect, field:Name, field:Ordinal) .OR. ;
                    rows:Count > limit
                     RETURN FALSE
                 ENDIF
@@ -160,6 +160,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE _innerFieldName AS STRING
     PRIVATE _tagOrder AS LONG
     PRIVATE _innerRecordCount AS LONG
+    PRIVATE _innerFieldPos AS INT
     PRIVATE _innerKeyCodeBlock AS CODEBLOCK
     PRIVATE _innerRecordNumbers AS HashSet<LONG>
     PRIVATE _innerCandidateBitmap AS RecordBitmap
@@ -176,13 +177,14 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, ;
         tagOrder AS LONG, innerRecordCount AS LONG, ;
-        outerKeyPlan AS SqlExpressionPlan, innerKeyCodeBlock AS CODEBLOCK, ;
+        outerKeyPlan AS SqlExpressionPlan, innerFieldPos AS INT, innerKeyCodeBlock AS CODEBLOCK, ;
         innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(innerTable, "index join inner table")
         SELF:_innerFieldName := innerFieldName
         SELF:_tagOrder := tagOrder
         SELF:_innerRecordCount := innerRecordCount
         SELF:OuterKeyPlan := outerKeyPlan
+        SELF:_innerFieldPos := innerFieldPos
         SELF:_innerKeyCodeBlock := innerKeyCodeBlock
         SELF:_innerRecordNumbers := innerRecordNumbers
         SELF:_innerCandidateBitmap := innerCandidateBitmap
@@ -245,7 +247,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         END TRY
 
     PRIVATE METHOD SeekMatches(outerKey AS USUAL) AS List<LONG>
-        VAR fieldPos := SELF:_innerRdd:FieldIndex(SELF:_innerFieldName)
+        VAR fieldPos := IIF(SELF:_innerFieldPos > 0, SELF:_innerFieldPos, SELF:_innerRdd:FieldIndex(SELF:_innerFieldName))
         VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(SELF:_innerRdd, fieldPos, ;
             (OBJECT)outerKey, SELF:_tagOrder, FALSE, OUT VAR normalizedKey)
         IF seekStatus == SqlSeekValueStatus.Impossible
@@ -265,7 +267,7 @@ INTERNAL CLASS SqlJoinIndexLookup
             VAR matches := List<LONG>{}
             // Traverse up to full physical table count because duplicate index entries precede subset filtering.
             IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;
-                { recordNumber => SELF:AddIfAllowed(recordNumber, matches) }, SELF:_innerFieldName)
+                { recordNumber => SELF:AddIfAllowed(recordNumber, matches) }, SELF:_innerFieldName, SELF:_innerFieldPos)
                 RETURN NULL
             ENDIF
             VAR result := IIF(matches:Count == 0, EmptyMatches, matches)
@@ -332,7 +334,8 @@ INTERNAL CLASS SqlJoinIndexLookup
         DO WHILE !SELF:_innerRdd:EoF
             VAR recordNumber := (LONG)SELF:_innerRdd:RecNo
             IF SELF:IsAllowedInnerRecord(recordNumber)
-                VAR innerKey := (USUAL)SELF:_innerKeyCodeBlock:Eval()
+                VAR innerKey := IIF(SELF:_innerFieldPos > 0, SqlValue.FromField(SELF:_innerRdd:GetValue(SELF:_innerFieldPos)), ;
+                    (USUAL)SELF:_innerKeyCodeBlock:Eval())
                 IF !innerKey:IsNull .AND. innerKey = outerKey
                     matches:Add(recordNumber)
                 ENDIF
@@ -525,7 +528,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
         buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>) AS SqlJoinHashLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
@@ -547,6 +550,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
+        outerEvalContext:DirectFieldScope := directScope
         VAR outerKeyPlans := List<SqlExpressionPlan>{keyPairs:Count}
         VAR innerFieldPositions := INT[]{keyPairs:Count}
         LOCAL pairIndex := 0 AS INT
@@ -692,7 +696,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlJoinIndexLookup
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope) AS SqlJoinIndexLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -714,6 +718,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
+        outerEvalContext:DirectFieldScope := directScope
         FOREACH VAR pair IN keyPairs
             VAR tagOrder := FindJoinOrder(pair, tableAliases, innerTable)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(innerTable, tagOrder, innerRecCount)
@@ -721,17 +726,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             LOCAL outerKeyPlan AS SqlExpressionPlan
-            LOCAL innerKeyCodeBlock AS CODEBLOCK
+            LOCAL innerFieldPos := 0 AS INT
+            LOCAL innerKeyCodeBlock := NULL AS CODEBLOCK
             TRY
                 outerKeyPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
-                innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(tableAliases))
+                IF directScope != NULL
+                    innerFieldPos := BindSelectFieldPosition(pair:InnerField, directScope, OUT VAR _)
+                ENDIF
+                IF innerFieldPos == 0
+                    innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(tableAliases))
+                ENDIF
             CATCH failure AS Exception
                 IF SqlIndexHelper.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
                 LOOP
             END TRY
-            IF outerKeyPlan == NULL .OR. innerKeyCodeBlock == NULL
+            IF outerKeyPlan == NULL .OR. (innerFieldPos == 0 .AND. innerKeyCodeBlock == NULL)
                 LOOP
             ENDIF
 
@@ -746,7 +757,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
             RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, ;
-                                      tagOrder, innerRecCount, outerKeyPlan, innerKeyCodeBlock, ;
+                                      tagOrder, innerRecCount, outerKeyPlan, innerFieldPos, innerKeyCodeBlock, ;
                                       innerRecordNumbers, innerCandidateBitmap}
         NEXT
         RETURN NULL
@@ -758,7 +769,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
         getHashInnerRecords AS Func<IList<LONG>>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        nullExtendedTables AS Dictionary<STRING,LOGIC>, directScope AS SqlAliasScope, ;
         getLeftBuildRecords := NULL AS Func<IList<LONG>>) AS VOID
         indexLookup := NULL
         hashLookup := NULL
@@ -773,25 +784,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         //   avoids excessive B-tree seeks per outer row.
         IF outerEstCount <= innerEstCount
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope)
             IF indexLookup != NULL
                 RETURN
             ENDIF
-            LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
-                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
-            hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, ;
-                outerEstCount < innerEstCount .AND. getLeftBuildRecords != NULL, getLeftBuildRecords)
-        ELSE
-            LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
-                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
-            hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables)
-            IF hashLookup != NULL
-                RETURN
-            ENDIF
+        ENDIF
+        VAR hashInner := innerRecords ?? getHashInnerRecords?:Invoke()
+        hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
+            tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, directScope, ;
+            outerEstCount < innerEstCount .AND. getLeftBuildRecords != NULL, getLeftBuildRecords)
+        IF hashLookup == NULL .AND. outerEstCount > innerEstCount
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope)
         ENDIF
         RETURN
 
@@ -949,7 +953,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, ;
                     { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
+                    OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, getLeftBuildRecords)
 
                 IF indexLookup != NULL .OR. hashLookup != NULL
                     IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL .AND. ;

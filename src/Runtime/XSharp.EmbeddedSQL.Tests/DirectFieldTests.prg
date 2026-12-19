@@ -93,6 +93,107 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD AddJoinRows() AS VOID
+            // Three by six pairs exceed the small nested-loop limit.
+            INSERT INTO bind_rows VALUES (3, "gamma", 0)
+            CREATE CURSOR bind_detail (Id I, Seq I, Qty N(8,2) NULL)
+            INSERT INTO bind_detail VALUES (1, 11, 3.25)
+            INSERT INTO bind_detail VALUES (2, 22, .NULL.)
+            INSERT INTO bind_detail VALUES (1, 12, 4)
+            INSERT INTO bind_detail VALUES (3, 33, 0)
+            INSERT INTO bind_detail VALUES (4, 44, 5)
+            INSERT INTO bind_detail VALUES (5, 55, 6)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinLookupKeys(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                AddJoinRows()
+                VAR leftBuild := SqlOptimizationCount("LeftBuildHashJoins")
+                Verify("SELECT p.Id, d.Seq FROM bind_rows p JOIN bind_detail d ON p.Id = d.Id AND p.Qty = d.Qty", ;
+                    {{1,11}, {3,33}}, 8)
+                VerifySqlOptimization("LeftBuildHashJoins", leftBuild)
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                Verify("SELECT d.Seq, p.Label FROM bind_detail d, bind_rows p WHERE p.Id = d.Id AND d.Qty = p.Qty", ;
+                    {{11,"beta"}, {33,"gamma"}}, 8)
+                VerifySqlOptimization("HashJoins", hashes)
+                Verify("SELECT a.Seq, b.Seq FROM bind_detail a JOIN bind_detail b ON a.Id = b.Id AND a.Seq < b.Seq", ;
+                    {{11,12}}, 7)
+                // Zero needs a scan, NULL must not match, and 3.25 can use a seek.
+                DbSelectArea("bind_detail")
+                INDEX ON Qty TAG byqty
+                OrdSetFocus(0)
+                VAR indexes := SqlOptimizationCount("IndexJoins")
+                Verify("SELECT p.Id, d.Seq FROM bind_rows p JOIN bind_detail d ON p.Qty = d.Qty ORDER BY 1", ;
+                    {{1,11}, {3,33}}, 6)
+                VerifySqlOptimization("IndexJoins", indexes)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TypedJoinKeys(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                CREATE CURSOR bind_flags (DayVal D, Label C(6), Active L NULL)
+                INSERT INTO bind_flags VALUES ({^2024-01-02}, "beta", .T.)
+                INSERT INTO bind_flags VALUES ({^2024-01-01}, "alpha", .F.)
+                INSERT INTO bind_flags VALUES ({^2024-01-02}, "beta", .NULL.)
+                CREATE CURSOR bind_days (DayVal D)
+                INSERT INTO bind_days VALUES ({^2024-01-01})
+                INSERT INTO bind_days VALUES ({^2024-01-02})
+                VAR sql := "SELECT p.Id, f.Active FROM bind_rows p JOIN bind_flags f ON p.Label = f.Label " + ;
+                    "JOIN bind_days d ON f.DayVal = d.DayVal WHERE f.Active = .T."
+                Verify(sql, {{1,TRUE}}, 9)
+                DbSelectArea("bind_flags")
+                INDEX ON DayVal TAG byday
+                Verify(sql, {{1,TRUE}}, 9)
+                DbSelectArea("bind_flags")
+                Check.Equal(1, (INT)IndexOrd())
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FlatJoinFields(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                AddJoinRows()
+                CREATE CURSOR bind_meta (Seq I, SortKey I, Qty N(8,2) NULL)
+                INSERT INTO bind_meta VALUES (11, 4, 10)
+                INSERT INTO bind_meta VALUES (12, 2, .NULL.)
+                INSERT INTO bind_meta VALUES (22, 1, 7)
+                INSERT INTO bind_meta VALUES (33, 3, 1)
+                VAR joins := " FROM bind_rows p JOIN bind_detail d ON p.Id = d.Id JOIN bind_meta t ON d.Seq = t.Seq"
+                VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                Verify("SELECT p.Label, d.Qty, t.Qty" + joins + " ORDER BY t.SortKey", ;
+                    {{"alpha",NULL,7}, {"beta",4,NULL}, {"gamma",0,1}, {"beta",3.25,10}}, 10)
+                VerifySqlOptimization("StreamingMultiTableJoins", streams)
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("HashJoins") - hashes)
+
+                // Replacing bind_out buffers the join. All three Qty fields have ordinal 3.
+                CREATE CURSOR bind_out (Id I)
+                streams := SqlOptimizationCount("StreamingMultiTableJoins")
+                VAR states := SqlOptimizationCount("SharedAggregateStates")
+                Verify("SELECT p.Id, SUM(p.Qty), SUM(d.Qty), SUM(t.Qty), SUM(p.Qty), SUM(d.Qty)" + joins + ;
+                    " GROUP BY p.Id ORDER BY 1", {{1,6.50,7.25,10,6.50,7.25}, {2,NULL,NULL,7,NULL,NULL}, {3,0,0,1,0,0}}, 12)
+                Check.Equal(streams, SqlOptimizationCount("StreamingMultiTableJoins"))
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("SharedAggregateStates") - states)
+                Verify("SELECT p.Id, d.Seq, t.SortKey FROM bind_rows p CROSS JOIN bind_detail d CROSS JOIN bind_meta t " + ;
+                    "WHERE p.Id = 3 AND d.Seq = 22 AND t.SortKey = 2", {{3,22,2}}, 6)
+
+                DbSelectArea("bind_meta")
+                INDEX ON Seq TAG byseq
+                OrdSetFocus(0)
+                CREATE CURSOR bind_tail (SortKey I, Val I)
+                INSERT INTO bind_tail VALUES (2, 20)
+                INSERT INTO bind_tail VALUES (4, 40)
+                VAR indexes := SqlOptimizationCount("IndexJoins")
+                Verify("SELECT p.Label, d.Seq, t.SortKey, e.Val FROM bind_rows p, bind_detail d, bind_meta t, bind_tail e " + ;
+                    "WHERE p.Id = d.Id AND d.Seq = t.Seq AND t.SortKey = e.SortKey ORDER BY 2", ;
+                    {{"beta",11,4,40}, {"beta",12,2,20}}, 14)
+                VerifySqlOptimization("IndexJoins", indexes)
+                VerifySqlOptimization("StreamingMultiTableJoins", streams)
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD Fallbacks(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
@@ -100,6 +201,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO bind_child VALUES (1)
                 Verify("SELECT p.Id, c.Id FROM bind_rows p LEFT JOIN bind_child c ON p.Id = c.Id ORDER BY 1", ;
                     {{1,1}, {2,NULL}}, 0)
+                CREATE CURSOR bind_more (Id I)
+                INSERT INTO bind_more VALUES (1)
+                VAR sql := "SELECT p.Id, t.Id FROM bind_rows p JOIN bind_child c ON p.Id = c.Id JOIN bind_more t ON c.Id = t.Id"
+                DbSelectArea("bind_rows")
+                DbGoTo(2)
+                // The ON expression refers to a work area outside this comma group.
+                Verify("SELECT c.Id, t.Id FROM bind_rows p, bind_child c JOIN bind_more t ON p.Id = t.Id " + ;
+                    "WHERE p.Id = 1", {{1,1}}, 0)
+                Verify(sql + " WHERE SqlVolatileProbe(p.Id) = 1", {{1,1}}, 0)
+                Verify("SELECT p.Id, t.Id FROM bind_rows p JOIN (bind_child c JOIN bind_more t ON c.Id = t.Id) ON p.Id = c.Id", ;
+                    {{1,1}}, 0)
+                Verify("SELECT p.Id, t.Id FROM bind_rows p LEFT JOIN bind_child c ON p.Id = c.Id " + ;
+                    "LEFT JOIN bind_more t ON c.Id = t.Id ORDER BY 1", {{1,1}, {2,NULL}}, 0)
                 Verify("SELECT Id FROM bind_rows WHERE Id IN (SELECT Id FROM bind_child)", {{1}}, 0)
                 Verify("SELECT Id FROM bind_rows WHERE SqlVolatileProbe(Id) = 2", {{2}}, 0)
                 DbSelectArea("bind_child")
@@ -107,14 +221,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("bind_rows")
                 Check.True(DbSetRelation("bind_child", {|| 1}, "1"))
                 Verify("SELECT Id FROM bind_rows", {{2}, {1}}, 0)
+                Verify(sql, {{1,1}}, 0)
                 DbSelectArea("bind_rows")
                 DbClearRelation()
                 DbSetFilter("Id = 1")
                 Verify("SELECT Id FROM bind_rows", {{1}}, 0)
+                Verify(sql, {{1,1}}, 0)
                 DbSelectArea("bind_rows")
                 DbClearFilter()
                 SET OPTIMIZE OFF
                 Verify("SELECT Id FROM bind_rows ORDER BY Label", {{2}, {1}}, 0)
+                Verify(sql, {{1,1}}, 0)
             })
             RETURN
 
@@ -127,13 +244,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbCloseArea()
                 Check.True(DbUseArea(TRUE, "DBFVFP", path, "bind_disk", TRUE, FALSE))
                 Verify("SELECT Id FROM bind_disk", {{1}}, 1)
+                CREATE CURSOR bind_ids (Id I)
+                INSERT INTO bind_ids VALUES (1)
+                INSERT INTO bind_ids VALUES (2)
+                VAR sql := "SELECT p.Label FROM bind_rows p JOIN bind_ids i ON p.Id = i.Id JOIN bind_disk d ON i.Id = d.Id"
+                Verify(sql, {{"beta"}}, 7)
                 DbSelectArea("bind_disk")
                 Check.True(MakeTransactable())
                 BEGIN TRANSACTION
                 UPDATE bind_disk SET Id = 2
                 Verify("SELECT Id FROM bind_disk", {{2}}, 0)
+                Verify(sql, {{"alpha"}}, 0)
                 ROLLBACK
                 Verify("SELECT Id FROM bind_disk", {{1}}, 1)
+                Verify(sql, {{"beta"}}, 7)
             })
             RETURN
     END CLASS

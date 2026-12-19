@@ -79,6 +79,58 @@ FUNCTION DirectFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     }, FALSE)
     RETURN
 
+FUNCTION DirectJoinFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(1200)
+    SELECT id, rev, grp, bucket FROM exact_rows WHERE id <= 2 INTO CURSOR pair_keys READWRITE
+    SELECT id, rev, grp FROM pair_keys INTO CURSOR last_keys READWRITE
+    VAR target := " INTO CURSOR exact_out"
+    VAR pair := " FROM exact_rows a JOIN pair_keys b ON a.bucket = b.grp"
+    Console.WriteLine("  Hash join")
+    ReportBenchmark("SELECT COUNT(*)" + pair + target, "exact_out", warmups, iterations, ;
+        { => VerifyResultCount(1200) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    SELECT id FROM exact_rows INTO CURSOR lookup_keys
+    Console.WriteLine("  Index join")
+    ReportBenchmark("SELECT COUNT(*) FROM lookup_keys b JOIN exact_rows a ON b.id = a.rev" + target, ;
+        "exact_out", warmups, iterations, { => VerifyResultCount(1200) }, FALSE, { disabled => CheckOptimizerCounter("IndexJoins") })
+
+    // Two rows per lookup keep the unoptimized three-way product small.
+    VAR joins := pair + " JOIN last_keys c ON b.bucket = c.grp"
+    Console.WriteLine("  Three-way residual")
+    ReportBenchmark("SELECT COUNT(*)" + joins + " WHERE a.id < a.rev AND b.id > c.id" + target, ;
+        "exact_out", warmups, iterations, { => VerifyResultCount(300) }, TRUE)
+    Console.WriteLine("  Three-way projection")
+    ReportBenchmark("SELECT a.id, a.rev, a.grp, a.bucket, b.id, b.rev, c.id, c.rev" + joins + target, ;
+        "exact_out", warmups, iterations, { =>
+            VerifyStreamingProjection(1200)
+            FOR VAR n := 1 TO 1200
+                DbGoTo(n)
+                VAR g := n % 2
+                VerifyJoinFields(<INT>{n, 1201 - n, (n - 1) % 100, g, g + 1, 1200 - g, 2 - g, 1199 + g})
+            NEXT
+        }, TRUE)
+    Console.WriteLine("  Repeated group inputs")
+    ReportBenchmark("SELECT a.bucket, SUM(a.id), MAX(a.id), SUM(a.id), SUM(b.id), SUM(c.id)" + joins + ;
+        " GROUP BY a.bucket ORDER BY 1" + target, "exact_out", warmups, iterations, { =>
+            VerifyTopRows(2)
+            FOR VAR g := 0 TO 1
+                DbGoTo(g + 1)
+                VAR total := 600 * (601 - g)
+                VerifyJoinFields(<INT>{g, total, 1200 - g, total, 600 * (g + 1), 600 * (2 - g)})
+            NEXT
+        }, TRUE)
+    RETURN
+
+STATIC FUNCTION VerifyJoinFields(expected AS INT[]) AS VOID
+    IF FCount() != expected:Length
+        THROW Exception{"Unexpected joined field count"}
+    ENDIF
+    FOR VAR i := 1 TO expected:Length
+        IF (INT)FieldGet(i) != expected[i]
+            THROW Exception{i"Unexpected joined value in column {i}"}
+        ENDIF
+    NEXT
+    RETURN
+
 FUNCTION StreamingUnionAllBenchmark(warmups AS INT, iterations AS INT) AS VOID
     // Both branches contain the same rows for IDs 5001 through 10000.
     CREATE CURSOR union_src (Id I, ShiftedId I, C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I)

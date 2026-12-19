@@ -40,6 +40,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 stream := subquery != NULL
             ENDIF
             VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
+            IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
+               !source:HasNestedJoinGroups
+                VAR directScope := SqlAliasScope{source:TableAliases}
+                IF CanBindSelectFields(source, sourceSet:TableNames, directScope)
+                    runtimeState:DirectFieldScope := directScope
+                ENDIF
+            ENDIF
             VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream)
             IF rows != NULL
                 runtimeState:OuterJoinRows := SqlSelectOuterRows{sourceSet:TableNames, runtimeState, rows}
@@ -215,7 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             tableRdds[i + 1] := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState?:NullExtendedTables, outerScope)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope)
         VAR firstStream := IIF(allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope), ;
             FirstStreamingStep(selectCtx, hasOuter), tableCount)
         LOCAL input := NULL AS ISqlSelectRowSource
@@ -297,7 +304,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outOfScopeTargets != NULL, IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
                 rightRecords, rightBitmap, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
-                runtimeState?:NullExtendedTables, joinBundle:ChildScope, OUT VAR indexLookup, OUT VAR hashLookup)
+                runtimeState, joinBundle:ChildScope, OUT VAR indexLookup, OUT VAR hashLookup)
             IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                 recordedPrefilteredJoin := TRUE
@@ -388,7 +395,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR lookup := TryCreateJoinHashLookup(onClause, query:WhereClause, allowWhereKeys, ;
-            query:TableAliases, leftTables, rightTable, records, state:NullExtendedTables)
+            query:TableAliases, leftTables, rightTable, records, state:NullExtendedTables, state:DirectFieldScope)
         IF lookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
@@ -397,7 +404,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, tableNames AS STRING[], ;
         joinIndex AS INT, physicalRecordOrder AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
-        getHashInnerRecords AS Func<IList<LONG>>, nullExtendedTables AS Dictionary<STRING,LOGIC>, ;
+        getHashInnerRecords AS Func<IList<LONG>>, state AS SqlOuterJoinRuntimeState, ;
         childScope AS SqlCorrelationScope, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
@@ -424,7 +431,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL hashInner := IIF(rightRecords != NULL, rightRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
             hashLookup := TryCreateJoinHashLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
-                selectCtx:TableAliases, outerTables, rightTableName, hashInner, nullExtendedTables)
+                selectCtx:TableAliases, outerTables, rightTableName, hashInner, state?:NullExtendedTables)
             IF hashLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
             ENDIF
@@ -433,7 +440,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         TrySelectJoinLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
             selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
-            rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, nullExtendedTables)
+            rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, ;
+            state?:NullExtendedTables, state?:DirectFieldScope)
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, selectCtx)
         ELSEIF hashLookup != NULL
@@ -515,7 +523,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         emit AS Action<LONG[]>) AS List<LONG[]>
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState?:NullExtendedTables, outerScope)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope)
         IF allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
             runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
@@ -647,13 +655,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN MatchesPredicate(predicate:Plan)
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
-        outerScope := NULL AS SqlCorrelationScope) AS SqlJoinPredicateBundle
+        state AS SqlOuterJoinRuntimeState, outerScope AS SqlCorrelationScope) AS SqlJoinPredicateBundle
         VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}
         VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR aliasScope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
+        VAR nullExtendedTables := state?:NullExtendedTables
+        VAR aliasScope := state?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
         VAR childScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
         VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
+        evaluationContext:DirectFieldScope := state?:DirectFieldScope
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR onClause := selectCtx:Joins[joinIndex]:OnClause
             IF onClause == NULL

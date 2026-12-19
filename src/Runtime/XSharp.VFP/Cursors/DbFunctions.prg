@@ -177,7 +177,21 @@ FUNCTION Relation( nRelationNumber , uArea) AS STRING CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tag/*" />
 [FoxProFunction("TAG", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Tag( CDXFileName, nTagNumber, uArea) AS STRING CLIPPER
-    RETURN _DoInArea(uArea, { => (String) DbOrderInfo(DBOI_NAME, CDXFileName, nTagNumber) } , "",__FUNCTION__,3)
+    LOCAL nAreaArg := 3 AS DWORD
+    // The CDX name is optional: TAG(nTagNumber [, uArea]) is the usual call
+    IF IsNumeric(CDXFileName)
+        uArea := nTagNumber
+        nTagNumber := CDXFileName
+        CDXFileName := NIL
+        nAreaArg := 2
+    ENDIF
+    IF IsNil(CDXFileName)
+        VAR uTag := FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__)
+        RETURN _DoInArea(uArea, { => FoxTagInfo.Text(DbOrderInfo(DBOI_NAME, NIL, uTag)) } , "",__FUNCTION__,nAreaArg)
+    ENDIF
+    // With a CDX name the tag number is required, and counts the tags of that CDX only
+    VAR nTag := (INT) FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__, TRUE)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.NameInBag((STRING) CDXFileName, nTag) } , "",__FUNCTION__,nAreaArg)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tagcount/*" />
 [FoxProFunction("TAGCOUNT", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -733,8 +747,8 @@ INTERNAL STATIC CLASS FoxTagInfo
         RETURN "REGULAR"
 
     // VFP gives an error for a number below 1, but not for one above the last tag
-    INTERNAL STATIC METHOD TagNumber(nIndexNumber AS USUAL, cFunction AS STRING) AS USUAL
-        IF IsNil(nIndexNumber)
+    INTERNAL STATIC METHOD TagNumber(nIndexNumber AS USUAL, cFunction AS STRING, lRequired := FALSE AS LOGIC) AS USUAL
+        IF IsNil(nIndexNumber) .AND. !lRequired
             RETURN NIL
         ENDIF
         IF !IsNumeric(nIndexNumber)
@@ -747,6 +761,21 @@ INTERNAL STATIC CLASS FoxTagInfo
                 __VfpStr(VFPErrors.VFP_ATTRIBUTE_OUT_OF_RANGE, nameof(nIndexNumber)), 1, <OBJECT>{nIndexNumber})
         ENDIF
         RETURN nTag
+
+    // The RDD counts a tag number over all the open index files, even when it gets a bag name
+    INTERNAL STATIC METHOD NameInBag(cBag AS STRING, nTag AS INT) AS STRING
+        VAR fullPath := !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBag))
+        VAR cFilter := BagKey(cBag, fullPath)
+        VAR nTags := (LONG) DbOrderInfo(DBOI_ORDERCOUNT)
+        FOR VAR i := 1 TO nTags
+            IF BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) == cFilter
+                nTag--
+                IF nTag == 0
+                    RETURN Text(DbOrderInfo(DBOI_NAME, NIL, i))
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN ""
 
     INTERNAL STATIC METHOD Collation(tag AS INT) AS STRING
         VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, tag))

@@ -446,7 +446,6 @@ END CLASS
 
 INTERNAL CLASS SqlMultiTableWhereCandidates
     INTERNAL CandidateBitmaps AS Dictionary<STRING, RecordBitmap>
-    INTERNAL HasVolatilePredicate AS LOGIC
     PRIVATE _materializedRows AS Dictionary<STRING, List<LONG>>
 
     INTERNAL CONSTRUCTOR()

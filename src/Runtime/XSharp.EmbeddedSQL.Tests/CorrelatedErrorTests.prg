@@ -1,0 +1,195 @@
+﻿USING System
+USING XSharp.TestSupport
+USING Xunit
+USING Check := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS CorrelatedErrorTests
+        PRIVATE CONST Overflowing := "CAST(a.id + 2147483646 AS I)" AS STRING
+        PRIVATE CONST Matching := " FROM ce_data a WHERE a.id = o.id" AS STRING
+
+        PRIVATE CONST Residual := Matching + " AND " + Overflowing + " > 0)" AS STRING
+        PRIVATE STATIC METHOD Predicates() AS STRING[]
+            RETURN <STRING>{ "0 < (SELECT " + Overflowing + Matching + ")", ;
+                "0 < (SELECT SUM(" + Overflowing + ")" + Matching + ")", ;
+                "1 = (SELECT COUNT(*)" + Residual, "EXISTS (SELECT a.id" + Residual, "o.id IN (SELECT a.id" + Residual }
+
+        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, optimize AS LOGIC, work AS Action) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_data (id I, qty I NULL, txt C(3))
+                INSERT INTO ce_data VALUES (1, 1, "1")
+                INSERT INTO ce_data VALUES (2, .NULL., "bad")
+                DbGoTo(1)
+                CREATE CURSOR ce_rows (id I NULL, qty I)
+                INSERT INTO ce_rows VALUES (1, 0)
+                VAR saved := RuntimeState.Optimize
+                TRY
+                    RuntimeState.Optimize := optimize
+                    work()
+                FINALLY
+                    RuntimeState.Optimize := saved
+                END TRY
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD ExpectOverflow(predicate AS STRING) AS VOID
+            SELECT ce_data
+            DbGoTo(1)
+            VAR count := RuntimeState.Workareas:OpenAliases:Count
+            VAR area := RuntimeState.Workareas:CurrentWorkarea
+            _TALLY := 77
+            Check.ThrowsAny<OverflowException>({ =>
+                __SqlSelect("SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_failed")
+            })
+            Check.Equal(77, (INT)_TALLY)
+            Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+            Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+            Check.Equal(1, (INT)RecNo())
+            Check.False(Used("ce_failed"))
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD UnusedKeys(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                VAR plans := SqlOptimizationCount("CorrelatedScalarPlans")
+                VAR existsPlans := SqlOptimizationCount("CorrelatedExistsPlans")
+                VAR inPlans := SqlOptimizationCount("CorrelatedInPlans")
+                FOREACH VAR predicate IN Predicates()
+                    __SqlSelect("SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_result")
+                    VerifyTable(1, predicate, TRUE, {{1}})
+                NEXT
+                Check.Equal(plans, SqlOptimizationCount("CorrelatedScalarPlans"))
+                Check.Equal(existsPlans, SqlOptimizationCount("CorrelatedExistsPlans"))
+                Check.Equal(inPlans, SqlOptimizationCount("CorrelatedInPlans"))
+                // Even an unused key can fail before the equality is tested.
+                ExpectOverflow("EXISTS (SELECT a.id FROM ce_data a WHERE " + Overflowing + " > 0 AND a.id = o.id)")
+                INSERT INTO ce_rows VALUES (2, 0)
+                FOREACH VAR predicate IN Predicates()
+                    ExpectOverflow(predicate)
+                NEXT
+                // The same statements can still build single-pass plans when every key succeeds.
+                UPDATE ce_data SET id = 0 WHERE id = 2
+                FOREACH VAR predicate IN Predicates()
+                    __SqlSelect("SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_result")
+                    VerifyTable(1, predicate, TRUE, {{1}})
+                NEXT
+                VAR enabled := optimize .AND. !disabled
+                Check.Equal(IIF(enabled, 3, 0), SqlOptimizationCount("CorrelatedScalarPlans") - plans)
+                Check.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("CorrelatedExistsPlans") - existsPlans)
+                Check.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("CorrelatedInPlans") - inPlans)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD MembershipRefresh(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                INSERT INTO ce_rows VALUES (2, 0)
+                VAR before := SqlOptimizationCount("MembershipBitmaps")
+                VAR membership := "o.id IN (SELECT k.id FROM ce_data k WHERE k.id = 1)"
+                VAR residual := Matching + " AND " + Overflowing + " > 0)"
+                FOREACH VAR predicate IN <STRING>{"EXISTS (SELECT a.id" + residual, ;
+                        "1 = (SELECT COUNT(*)" + residual, "o.id IN (SELECT a.id" + residual}
+                    ExpectOverflow(membership + " AND " + predicate)
+                    ExpectOverflow(predicate + " AND " + membership)
+                NEXT
+                Check.Equal(before, SqlOptimizationCount("MembershipBitmaps"))
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD EmptyOuterUnion(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR ce_empty (id I)
+                VAR branch := "SELECT a.id" + Matching + " UNION ALL SELECT a.id FROM ce_data a WHERE " + Overflowing + " > 0)"
+                FOREACH VAR prefix IN <STRING>{"o.id = (", "o.id IN (", "EXISTS ("}
+                    VAR predicate := prefix + branch
+                    __SqlSelect("SELECT o.id FROM ce_empty o WHERE " + predicate + " INTO CURSOR ce_result")
+                    VerifyTable(0, predicate, TRUE)
+                    ExpectOverflow(predicate)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD ProjectionErrors(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                VAR prefix := "SELECT o.id FROM ce_rows o WHERE 1 = (SELECT "
+                VAR suffix := Matching + ") INTO CURSOR ce_failed"
+                VAR required := "CAST(a.qty AS I NOT NULL)"
+                VAR numeric := "CAST(a.txt AS I)"
+                FOREACH VAR projection IN <STRING>{required, numeric}
+                    __SqlSelect(prefix + projection + Matching + ") INTO CURSOR ce_result")
+                    VerifyTable(1, projection, TRUE, {{1}})
+                NEXT
+                INSERT INTO ce_rows VALUES (2, 0)
+                Check.ThrowsAny<FormatException>({ => __SqlSelect(prefix + numeric + suffix) })
+                // The second projection fails before cardinality is checked.
+                UPDATE ce_data SET id = 1 WHERE id = 2
+                VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })
+                Check.Equal(2159u, failure:SubCode)
+                // DISTINCT already has two distinct values when the third projection fails.
+                UPDATE ce_data SET qty = 2 WHERE qty IS NULL
+                INSERT INTO ce_data VALUES (1, .NULL., "bad")
+                failure := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + "DISTINCT " + required + suffix) })
+                Check.Equal(2159u, failure:SubCode)
+                Check.False(Used("ce_failed"))
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD NullKey(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                UPDATE ce_rows SET id = .NULL.
+                CREATE CURSOR ce_probe (id I)
+                INSERT INTO ce_probe VALUES (2)
+                VAR joinSql := "0 = (SELECT COUNT(*) FROM ce_data a JOIN ce_probe b ON a.id = b.id"
+                VAR key := " WHERE a.id = o.id"
+                VAR skips := SqlOptimizationCount("CorrelatedScalarNullKeys")
+                ExpectOverflow(joinSql + key + " AND " + Overflowing + " > 0)")
+                ExpectOverflow(joinSql + " AND " + Overflowing + " > 0" + key + ")")
+                ExpectOverflow("0 = (SELECT COUNT(*) FROM (SELECT a.id FROM ce_data a WHERE " + ;
+                    Overflowing + " > 0) d WHERE d.id = o.id)")
+                Check.Equal(skips, SqlOptimizationCount("CorrelatedScalarNullKeys"))
+                __SqlSelect("SELECT o.qty FROM ce_rows o WHERE " + joinSql + key + ") INTO CURSOR ce_result")
+                VerifyTable(1, "Safe empty COUNT", TRUE, {{0}})
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 1), SqlOptimizationCount("CorrelatedScalarNullKeys") - skips)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD SecondRowFailure(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                INSERT INTO ce_rows VALUES (2, 0)
+                SELECT ce_rows
+                VAR area := RuntimeState.Workareas:CurrentWorkarea
+                FOREACH VAR isDelete IN <LOGIC>{FALSE, TRUE}
+                    DbGoTo(1)
+                    _TALLY := 77
+                    IF isDelete
+                        Check.ThrowsAny<OverflowException>({ =>
+                            DELETE FROM ce_rows WHERE EXISTS (SELECT a.id FROM ce_data a WHERE a.id = ce_rows.id ;
+                                AND CAST(a.id + 2147483646 AS I) > 0)
+                        })
+                    ELSE
+                        VAR failure := Check.ThrowsAny<XSharp.RDD.RddError>({ =>
+                            UPDATE ce_rows SET qty = (SELECT CAST(a.id + 2147483646 AS I) - 2147483646 ;
+                                FROM ce_data a WHERE a.id = ce_rows.id)
+                        })
+                        Check.IsType<OverflowException>(failure:InnerException)
+                    ENDIF
+                    Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.Equal(2, (INT)RecNo())
+                    Check.Equal(0, (INT)FieldGet(2))
+                    Check.False(Deleted())
+                    DbGoTo(1)
+                    Check.Equal(1, (INT)FieldGet(2))
+                    // Correlated DELETE collects all matches before deleting any row.
+                    Check.False(Deleted())
+                NEXT
+            })
+            RETURN
+    END CLASS
+END NAMESPACE

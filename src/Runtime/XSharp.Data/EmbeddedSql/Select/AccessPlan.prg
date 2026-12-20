@@ -115,7 +115,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL needsPerRowSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL hasDecorrelatedSubquery := wherePlan:HasDecorrelatedSubquery AS LOGIC
-        LOCAL safeForOuterBitmapPruning := wherePlan:SafeForOuterBitmapPruning AS LOGIC
+        VAR fullCandidate := hasWhereClause .AND. wherePlan:CandidateClause == selectCtx:WhereClause
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
         LOCAL predicateBitmapIsExact := FALSE AS LOGIC
@@ -130,10 +130,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR effectiveChildScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
             SqlCorrelationScope.Create(selectCtx:TableAliases, outerJoinState?:NullExtendedTables))
 
-        IF effectiveChildScope:HasVolatileExpressions
-            // A callback can change the eligibility of a row after candidates are collected.
-            hasVolatilePredicate := TRUE
-        ELSEIF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, wherePlan:Facts, ;
+        IF effectiveChildScope:HasVolatileExpressions .OR. needsPerRowSubqueryRefresh
+            // A callback can change eligibility, and a per-row subquery can fail before WHERE.
+            hasVolatilePredicate := effectiveChildScope:HasVolatileExpressions
+        ELSEIF fullCandidate .AND. ;
+               TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, wherePlan:Facts, ;
             subqueryResults, effectiveAliases, effectiveChildScope, OUT candidateRows)
             usesMembershipCandidates := TRUE
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
@@ -149,7 +150,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
-                   wherePlan:SafeForOuterBitmapPruning .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd)
+                   fullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd)
                     points := QueryOptimizer.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
@@ -162,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     wherePlan, joinPlan, hasLeftOuterJoin, ;
                     multiTableWhereCandidates, effectiveAliases, aggregation, points, OUT predicateBitmap, OUT predicateBitmapIsExact, ;
-                    OUT candidateRows, OUT hasVolatilePredicate)
+                    OUT candidateRows)
             ENDIF
         ENDIF
 
@@ -175,7 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 candidateRows[tableNames[0]] := joinPlan:OuterCandidates
             ENDIF
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, joinPlan:Cursor}
-        ELSEIF optimizationsEnabled .AND. safeForOuterBitmapPruning .AND. !needsPerRowSubqueryRefresh .AND. ;
+        ELSEIF fullCandidate .AND. ;
                TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan:Facts, multiTableWhereCandidates, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
@@ -410,10 +411,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         candidateRows := NULL
         IF !optimizationsEnabled .OR. facts == NULL .OR. !facts:ContainsSubquery .OR. ;
            tableNames:Count != 1 .OR. selectCtx:Joins:Count != 0
-            RETURN FALSE
-        ENDIF
-        IF !IsSafeMembershipRemainder(selectCtx:WhereClause, childCorrelationScope, ;
-               facts:ContainsScalarOrQuantifiedSubquery, subqueryResults)
             RETURN FALSE
         ENDIF
         LOCAL tableName := tableNames[0] AS STRING
@@ -724,23 +721,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        IF wherePlan:HasWhereClause .AND. !wherePlan:SafeForOuterBitmapPruning
-            RETURN SqlMultiTableWhereCandidates{}{HasVolatilePredicate := TRUE}
+        IF (wherePlan:HasWhereClause .AND. wherePlan:CandidateClause == NULL) .OR. ;
+           !HasSafeJoinPredicates(selectCtx, aliasScope, FALSE, SqlPredicateUse.Candidate)
+            RETURN NULL
         ENDIF
         VAR hasOn := tableNames:Count == 2 .AND. QueryOptimizer.HasJoinRestriction(selectCtx)
         IF !wherePlan:HasWhereClause .AND. !hasOn
             RETURN NULL
         ENDIF
         VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan:Facts)
-        VAR adaptive := stable .AND. tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. ;
-            aliasScope:Parent == NULL
+        VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
+            tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
         VAR includeOn := hasOn .AND. adaptive .AND. StableJoinSources(selectCtx) .AND. ;
             HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
         IF !wherePlan:HasWhereClause .AND. !includeOn
             RETURN NULL
         ENDIF
         VAR result := SqlMultiTableWhereCandidates{}
-        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery(selectCtx:WhereClause, aliasScope, ;
+        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery(wherePlan:CandidateClause, aliasScope, ;
             SqlWorkarea.CollectTableRecordCounts(tableNames), TRUE, stable, ;
             IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
         FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
@@ -901,6 +899,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Only the root conjunction has a one-to-one mapping to the compiled AND leaves.
     PRIVATE STATIC METHOD RemoveExactTerms(plan AS SqlExpressionPlan, terms AS SqlTermCoverage[], pos REF INT) AS SqlExpressionPlan
+        IF pos >= terms:Length
+            RETURN plan
+        ENDIF
         IF plan:Kind != SqlExpressionPlanKind.AndOp
             pos++
             RETURN IIF(terms[pos] == SqlTermCoverage.Exact, NULL, plan)
@@ -1470,6 +1471,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
         RETURN records >= 1024 .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
 
+    PRIVATE STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
+        IF candidate == NULL
+            RETURN NULL
+        ENDIF
+        RETURN IIF(predicate != NULL, AdaptiveCandidates(candidate, predicate, aliases, rdd, records), NULL) ?? ;
+            QueryOptimizer.OptimizeQuery(candidate, records, aliases, TRUE, table)
+
     INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
@@ -1511,17 +1520,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !ContainsVolatileSelectOutput(query) .AND. ;
             !ContainsPotentiallyVolatileExpression(query:TopExpression)
 
-    PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
+    PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
+        aliases AS IDictionary<STRING,STRING>, ;
         tableName AS STRING, rdd AS IRdd, predicate REF SqlExpressionPlan, exact OUT LOGIC, ;
         aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
         points := NULL AS SqlSelectIndexTerm) AS RecordBitmap
         exact := FALSE
+        IF candidate == NULL
+            RETURN NULL
+        ENDIF
+        VAR fullPredicate := candidate == query:WhereClause
         VAR records := (LONG)rdd:RecCount
         VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd)
         LOCAL bitmap := probe?:Candidates AS RecordBitmap
         LOCAL terms := NULL AS SqlTermCoverage[]
         VAR complete := TRUE
-        IF bitmap == NULL .AND. canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, records)
+        IF fullPredicate .AND. bitmap == NULL .AND. canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, records)
             // Scalar subqueries enter here without the outer SELECT's OR seed check.
             IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
                 points ??= QueryOptimizer.SelectPoints(query:WhereClause, predicate, aliases, rdd)
@@ -1567,8 +1581,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         IF bitmap == NULL
-            bitmap := QueryOptimizer.TryEvaluateExpression(query:WhereClause, (LONG)rdd:RecCount, ;
+            bitmap := QueryOptimizer.TryEvaluateExpression(candidate, (LONG)rdd:RecCount, ;
                 aliases, TRUE, tableName, OUT complete, OUT terms)
+            IF complete .AND. !fullPredicate
+                // A single covered leaf has no conjunction coverage array.
+                terms ??= <SqlTermCoverage>{SqlTermCoverage.Exact}
+                complete := FALSE
+            ENDIF
         ENDIF
         IF canUseExact .AND. bitmap != NULL
             IF complete
@@ -1589,25 +1608,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
         aliases AS IDictionary<STRING,STRING>, aggregation AS SqlSelectAggregationContext, points AS SqlSelectIndexTerm, ;
         predicateBitmap OUT RecordBitmap, predicateBitmapIsExact OUT LOGIC, ;
-        candidateRows OUT Dictionary<STRING,List<LONG>>, hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
+        candidateRows OUT Dictionary<STRING,List<LONG>>) AS SqlSelectCandidateStrategy
         predicateBitmap := NULL
         predicateBitmapIsExact := FALSE
         candidateRows := NULL
-        hasVolatilePredicate := FALSE
 
-        IF !optimizationsEnabled .OR. (!wherePlan:HasWhereClause .AND. multiTableWhereCandidates == NULL) .OR. ;
-           wherePlan:NeedsPerRowSubqueryRefresh
+        IF !optimizationsEnabled .OR. (wherePlan:CandidateClause == NULL .AND. multiTableWhereCandidates == NULL)
             RETURN SqlSelectCandidateStrategy.Unfiltered
         ENDIF
 
         IF tableNames:Count == 1
-            IF !wherePlan:SafeForOuterBitmapPruning
-                hasVolatilePredicate := TRUE
-                RETURN SqlSelectCandidateStrategy.Unfiltered
-            ENDIF
             LOCAL tableName := tableNames[0] AS STRING
             VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "SELECT bitmap source")
-            VAR queryBitmap := SelectBitmap(selectCtx, aliases, tableName, tableRdd, ;
+            VAR queryBitmap := SelectBitmap(selectCtx, wherePlan:CandidateClause, aliases, tableName, tableRdd, ;
                 REF wherePlan:ThreeValueWhere, OUT predicateBitmapIsExact, aggregation, wherePlan:OrderedProbe, points)
             IF queryBitmap == NULL
                 RETURN SqlSelectCandidateStrategy.Unfiltered
@@ -1619,39 +1632,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlSelectCandidateStrategy.Unfiltered
         ENDIF
 
-        IF tableNames:Count > 1 .AND. joinPlan:Cursor == NULL .AND. !hasLeftOuterJoin
-            IF multiTableWhereCandidates != NULL
-                hasVolatilePredicate := multiTableWhereCandidates:HasVolatilePredicate
-                IF hasVolatilePredicate
-                    RETURN SqlSelectCandidateStrategy.Unfiltered
+        IF multiTableWhereCandidates != NULL .AND. joinPlan:Cursor == NULL .AND. !hasLeftOuterJoin
+            IF multiTableWhereCandidates:CandidateBitmaps:Count > 0
+                candidateRows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
+                IF candidateRows:Count > 0
+                    RETURN SqlSelectCandidateStrategy.MultiTableCandidates
                 ENDIF
-                IF multiTableWhereCandidates:CandidateBitmaps:Count > 0
-                    candidateRows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
-                    IF candidateRows:Count > 0
-                        RETURN SqlSelectCandidateStrategy.MultiTableCandidates
-                    ENDIF
-                ENDIF
-                RETURN SqlSelectCandidateStrategy.Unfiltered
-            ENDIF
-
-            hasVolatilePredicate := !wherePlan:SafeForOuterBitmapPruning
-            IF hasVolatilePredicate
-                RETURN SqlSelectCandidateStrategy.Unfiltered
-            ENDIF
-
-            VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
-            VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                selectCtx:WhereClause, aliases, tableRecordCounts, TRUE)
-            candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-            FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
-                VAR candidateTable := tableNames[(INT)tableIdx - 1]
-                IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
-                   !candidateBitmap:IsAllMatch()
-                    candidateRows[candidateTable] := MaterializeCandidateRecordList(candidateTable, candidateBitmap, 0)
-                ENDIF
-            NEXT
-            IF candidateRows:Count > 0
-                RETURN SqlSelectCandidateStrategy.MultiTableCandidates
             ENDIF
         ENDIF
 

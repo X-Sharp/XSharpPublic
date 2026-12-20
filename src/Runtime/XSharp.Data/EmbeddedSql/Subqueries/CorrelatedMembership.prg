@@ -29,7 +29,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF query:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope, TRUE)
+            RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope)
         ENDIF
 
         IF !AreUnionBranchSchemasCompatible(query, outerScope, FALSE, OUT VAR _)
@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL alwaysTrue := FALSE AS LOGIC
         FOREACH VAR branch IN allBranches
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
-                VAR branchEval := TryCreateSingleBranchCorrelatedExistsEvaluator(branch, outerScope, FALSE)
+                VAR branchEval := TryCreateSingleBranchCorrelatedExistsEvaluator(branch, outerScope)
                 IF branchEval == NULL
                     RETURN NULL
                 ENDIF
@@ -60,7 +60,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
         IF alwaysTrue
             RETURN SqlCorrelatedExistsEvaluator{TRUE}
         ENDIF
@@ -70,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedExistsEvaluator{evaluators:ToArray()}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedExistsEvaluator(query AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, recordDiagnostic AS LOGIC) AS SqlCorrelatedExistsEvaluator
+        outerScope AS SqlCorrelationScope) AS SqlCorrelatedExistsEvaluator
         IF outerScope == NULL .OR. query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:Joins:Count != 0 .OR. query:HavingClause != NULL .OR. ;
            query:OrderByClause:Count != 0 .OR. ;
@@ -120,9 +119,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL keyCount := keyPairs:Count AS INT
         ScanInnerTableForCorrelation(innerTable, query:TableAliases, remainder, fieldPositions, ;
             { rowValues => AddCorrelatedExistsKey(rowValues, keyCount, keys) })
-        IF recordDiagnostic
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
-        ENDIF
         RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{keyPlans}}
 
     PRIVATE STATIC METHOD AddCorrelatedExistsKey(rowValues AS USUAL[], keyCount AS INT, ;
@@ -178,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF subquery:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, subquery, outerScope, TRUE)
+            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, subquery, outerScope)
         ENDIF
 
         IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR _)
@@ -199,7 +195,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR evaluators := List<SqlCorrelatedInEvaluator>{allBranches:Count}
         FOREACH VAR branch IN allBranches
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
-                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, branch, outerScope, FALSE)
+                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, branch, outerScope)
                 IF branchEval == NULL
                     RETURN NULL
                 ENDIF
@@ -236,14 +232,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
         IF evaluators:Count == 1
             RETURN evaluators[0]
         ENDIF
         RETURN SqlCorrelatedInEvaluator{evaluators:ToArray()}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedInEvaluator(valueExpression AS SqlExpressionContext, ;
-        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope, recordDiagnostic AS LOGIC) AS SqlCorrelatedInEvaluator
+        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
         IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:HavingClause != NULL .OR. subquery:OrderByClause:Count != 0 .OR. ;
@@ -315,9 +310,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR keyBuffer := USUAL[]{keyCount}
         ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, innerOnlyWhere, fieldPositions, ;
             { rowValues => AddCorrelatedInBucketValue(rowValues, keyCount, keyBuffer, buckets) })
-        IF recordDiagnostic
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
-        ENDIF
         RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, buckets}
 
     PRIVATE STATIC METHOD AddCorrelatedInBucketValue(rowValues AS USUAL[], keyCount AS INT, ;

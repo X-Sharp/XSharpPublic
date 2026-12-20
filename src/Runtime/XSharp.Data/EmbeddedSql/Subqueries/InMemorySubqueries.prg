@@ -168,7 +168,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
                aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
-                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, ;
+                VAR candidate := CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
+                VAR candidateBitmap := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, ;
                     aggContext, aggContext?:OrderedProbe)
                 IF exact .AND. aggContext != NULL
                     aggContext:ExactBitmap := candidateBitmap
@@ -189,7 +190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
-                 EarlyExitOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
+                 SafeOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
                 IsSafeEarlyExitPredicate(query:WhereClause, aliasScope), ;
             InnerBitmap := innerBitmap }
         RETURN TRUE
@@ -234,12 +235,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR inheritedNulls := outerScope:BuildInheritedNullExtendedTables(query:TableList)
             VAR innerTable := (STRING)query:TableList[0]
             VAR aliasScope := SqlAliasScope{query:TableAliases, outerScope:AliasScope}
-            IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
+            IF !SqlSubqueryPosition.TryEnter(innerTable, OUT VAR position, OUT VAR innerRdd)
                 RETURN FALSE
             ENDIF
-            LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
-            LOCAL wasBof := innerRdd:BoF AS LOGIC
-            LOCAL wasEof := innerRdd:EoF AS LOGIC
             TRY
                 IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, innerTable, innerRdd, ;
                     inheritedNulls, result:ResultFieldDefinition, OUT VAR ephemeralPlan)
@@ -247,7 +245,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
             FINALLY
-                RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
+                position:Restore(innerRdd)
             END TRY
         FINALLY
             sourceWorkAreaScope:Dispose()
@@ -255,16 +253,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD RunInMemorySubqueryScan(plan AS SqlInMemorySubqueryPlan, kind AS SqlInMemorySubqueryKind, ;
         result AS SqlSubqueryResult) AS LOGIC
-        IF !SqlWorkAreaScope.TryEnter(plan:InnerTable, OUT VAR areaScope, OUT VAR innerRdd)
+        IF !SqlSubqueryPosition.TryEnter(plan:InnerTable, OUT VAR position, OUT VAR innerRdd)
             RETURN FALSE
         ENDIF
-        LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
-        LOCAL wasBof := innerRdd:BoF AS LOGIC
-        LOCAL wasEof := innerRdd:EoF AS LOGIC
         TRY
             RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
         FINALLY
-            RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
+            position:Restore(innerRdd)
         END TRY
 
     PRIVATE STATIC METHOD RunInMemorySubqueryScanCore(plan AS SqlInMemorySubqueryPlan, innerRdd AS IRdd, ;
@@ -298,7 +293,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
-                    plan:InnerBitmap := SelectBitmap(query, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, ;
+                    plan:InnerBitmap := SelectBitmap(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, ;
                         OUT VAR exact, context, context:OrderedProbe)
                     IF exact
                         context:ExactBitmap := plan:InnerBitmap

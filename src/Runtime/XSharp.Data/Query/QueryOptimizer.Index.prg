@@ -20,7 +20,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD IsIndexLiteral(expression AS SqlExpressionContext) AS LOGIC
         RETURN IndexLiteral(expression, TRUE) != NULL
 
-    PRIVATE STATIC METHOD IndexLiteral(expression AS SqlExpressionContext, allowSign AS LOGIC) AS SqlLiteralExpressionContext
+    INTERNAL STATIC METHOD IndexLiteral(expression AS SqlExpressionContext, allowSign AS LOGIC) AS SqlLiteralExpressionContext
         expression := UnwrapParentheses(expression)
         IF allowSign .AND. expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
            (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)

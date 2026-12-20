@@ -145,7 +145,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         NEXT
 
         isExact := exactCount == conjuncts:Count
-        IF !isExact .AND. exactCount > 0
+        // A fully covered prefix can still leave a residual in the original WHERE.
+        IF exactCount > 0
             partialTerms := coverage
         ENDIF
         RETURN combinedBitmap

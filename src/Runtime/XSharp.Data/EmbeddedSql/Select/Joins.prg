@@ -559,67 +559,57 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN TRUE
 
+    // Collect all usable keys even if a residual prevents first-match compaction.
     PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, outerTable AS STRING, innerTable AS STRING, ;
-        keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
-
-        IF expression IS SqlParenExpressionContext VAR parenExpr
-            FindHashJoinKeys(parenExpr:Expr, tableAliases, outerTable, innerTable, keys)
-            RETURN
+        tableAliases AS IDictionary<STRING,STRING>, leftTables AS IList<STRING>, ;
+        rightTables AS IList<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS LOGIC
+        expression := UnwrapParens(expression)
+        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
+            VAR leftOnly := FindHashJoinKeys(logicExpr:Left, tableAliases, leftTables, rightTables, keys)
+            RETURN FindHashJoinKeys(logicExpr:Right, tableAliases, leftTables, rightTables, keys) .AND. leftOnly
         ENDIF
-
-        IF expression IS SqlLogicExpressionContext VAR logicExpr
-            IF logicExpr:Op:Type == XTokenType.AND
-                FindHashJoinKeys(logicExpr:Left, tableAliases, outerTable, innerTable, keys)
-                FindHashJoinKeys(logicExpr:Right, tableAliases, outerTable, innerTable, keys)
+        IF expression IS SqlCompareExpressionContext VAR compareExpr .AND. compareExpr:Op:Type == XTokenType.EQ .AND. ;
+           compareExpr:Left IS SqlNameExpressionContext VAR leftField .AND. ;
+           compareExpr:Right IS SqlNameExpressionContext VAR rightField .AND. ;
+           !String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table)
+            VAR leftDeps := leftField:GetTableDependencies(tableAliases)
+            VAR rightDeps := rightField:GetTableDependencies(tableAliases)
+            IF leftDeps:Count != 1 .OR. rightDeps:Count != 1
+                RETURN FALSE
             ENDIF
-            RETURN
-        ENDIF
-
-        IF expression IS SqlCompareExpressionContext VAR compareExpr
-            IF compareExpr:Op:Type != XTokenType.EQ .OR. ;
-               compareExpr:Left IS NOT SqlNameExpressionContext .OR. ;
-               compareExpr:Right IS NOT SqlNameExpressionContext
-                RETURN
-            ENDIF
-
-            VAR leftName := (SqlNameExpressionContext)compareExpr:Left
-            VAR rightName := (SqlNameExpressionContext)compareExpr:Right
-            IF String.IsNullOrEmpty(leftName:Table) .OR. String.IsNullOrEmpty(rightName:Table)
-                RETURN
-            ENDIF
-
-            VAR leftDependencies := leftName:GetTableDependencies(tableAliases)
-            VAR rightDependencies := rightName:GetTableDependencies(tableAliases)
-            IF leftDependencies:Count != 1 .OR. rightDependencies:Count != 1
-                RETURN
-            ENDIF
-
-            IF leftDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
-               rightDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
-                keys:Add(SqlEqualityKeyFieldPair{leftName, rightName})
-            ELSEIF rightDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
-                   leftDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
-                keys:Add(SqlEqualityKeyFieldPair{rightName, leftName})
+            IF IsSourceTableName(leftTables, leftDeps[0]) .AND. IsSourceTableName(rightTables, rightDeps[0])
+                keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
+                RETURN TRUE
+            ELSEIF IsSourceTableName(rightTables, leftDeps[0]) .AND. IsSourceTableName(leftTables, rightDeps[0])
+                keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
+                RETURN TRUE
             ENDIF
         ENDIF
-        RETURN
+        RETURN FALSE
 
-    PRIVATE STATIC METHOD CollectJoinEquiKeys(onClause AS SqlExpressionContext, ;
-        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+    PRIVATE STATIC METHOD CollectJoinEquiKeys(onClause AS SqlExpressionContext, whereClause AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
-        innerTable AS STRING, keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
+        innerTable AS STRING) AS List<SqlEqualityKeyFieldPair>
+        // Keep the existing index preference: ON before WHERE, then source order.
         VAR rawKeys := List<SqlEqualityKeyFieldPair>{}
-        IF onClause != NULL .AND. !ContainsPotentiallyVolatileExpression(onClause)
-            FOREACH VAR outerTable IN outerTables
-                FindHashJoinKeys(onClause, tableAliases, outerTable, innerTable, rawKeys)
+        VAR inner := <STRING>{innerTable}
+        VAR outer := STRING[]{1}
+        IF onClause != NULL
+            FOREACH VAR table IN outerTables
+                outer[1] := table
+                FindHashJoinKeys(onClause, tableAliases, outer, inner, rawKeys)
             NEXT
         ENDIF
-        IF allowWhereEquiKeys .AND. whereClause != NULL
-            FOREACH VAR outerTable IN outerTables
-                FindHashJoinKeys(whereClause, tableAliases, outerTable, innerTable, rawKeys)
+        IF whereClause != NULL
+            FOREACH VAR table IN outerTables
+                outer[1] := table
+                FindHashJoinKeys(whereClause, tableAliases, outer, inner, rawKeys)
             NEXT
         ENDIF
+        IF rawKeys:Count < 2
+            RETURN rawKeys
+        ENDIF
+        VAR keys := List<SqlEqualityKeyFieldPair>{rawKeys:Count}
         VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR pair IN rawKeys
             VAR signature := pair:OuterField:ToResolvedString(tableAliases) + "=" + ;
@@ -628,13 +618,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 keys:Add(pair)
             ENDIF
         NEXT
-        RETURN
+        RETURN keys
 
     // Build a lookup for an incoming source against one or more sources on
     // the left side of the current join step. Any failure leaves execution on
     // the ordinary nested-loop path.
-    INTERNAL STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
-        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+    INTERNAL STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, whereClause AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
@@ -643,13 +632,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
-        IF onClause != NULL .AND. ContainsPotentiallyVolatileExpression(onClause)
-            RETURN NULL
-        ENDIF
 
-        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        CollectJoinEquiKeys(onClause, whereClause, allowWhereEquiKeys, tableAliases, ;
-            outerTables, innerTable, keyPairs)
+        VAR keyPairs := CollectJoinEquiKeys(onClause, whereClause, tableAliases, outerTables, innerTable)
         IF keyPairs:Count == 0
             RETURN NULL
         ENDIF
@@ -895,8 +879,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN best:Lookup
 
-    PRIVATE STATIC METHOD TryCreateJoinIndexLookup(onClause AS SqlExpressionContext, ;
-        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+    PRIVATE STATIC METHOD TryCreateJoinIndexLookup(onClause AS SqlExpressionContext, whereClause AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
@@ -906,13 +889,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
-        IF onClause != NULL .AND. ContainsPotentiallyVolatileExpression(onClause)
-            RETURN NULL
-        ENDIF
 
-        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        CollectJoinEquiKeys(onClause, whereClause, allowWhereEquiKeys, tableAliases, ;
-            outerTables, innerTable, keyPairs)
+        VAR keyPairs := CollectJoinEquiKeys(onClause, whereClause, tableAliases, outerTables, innerTable)
         IF keyPairs:Count == 0
             RETURN NULL
         ENDIF
@@ -992,8 +970,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(outerTables[0]), innerRdd, getOuterRecords, hashThreshold, prefix)
 
-    PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, ;
-        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+    PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, whereClause AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, outerEstCount AS LONG, innerEstCount AS LONG, ;
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
@@ -1016,7 +993,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (SqlJoinIndexProbe.DuplicateLimit + 1) * outerEstCount >= 4 * innerEstCount
                 threshold := (INT)Math.Ceiling((REAL8)(4 * SqlJoinIndexProbe.SampleCount * innerEstCount) / outerEstCount)
             ENDIF
-            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
+            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, ;
                 tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope, ;
                 query, getOuterRecords, threshold, prefix)
             IF indexLookup != NULL
@@ -1028,7 +1005,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         VAR hashInner := innerRecords ?? getHashInnerRecords?:Invoke()
-        hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
+        hashLookup := TryCreateJoinHashLookup(onClause, whereClause, ;
             tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, directScope, buildLeft, getOuterRecords)
         IF indexLookup != NULL
             IF hashLookup == NULL
@@ -1038,10 +1015,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashJoins)
             ENDIF
         ELSEIF hashLookup == NULL .AND. outerEstCount > innerEstCount
-            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
+            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, ;
                 tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables, directScope)
         ENDIF
         RETURN
+
+    // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
+    // subqueries are refreshed before short-circuit evaluation of the predicate.
+    PRIVATE STATIC METHOD JoinCandidate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+        nullableInputs AS LOGIC) AS SqlExpressionContext
+        VAR candidate := CandidatePredicate(expression, scope:AliasScope)
+        IF candidate != NULL .AND. candidate != expression .AND. ;
+           (nullableInputs .OR. HasCorrelatedInSubquery(expression, scope))
+            RETURN NULL
+        ENDIF
+        RETURN candidate
 
     INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope) AS LOGIC
@@ -1050,24 +1038,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            selectCtx:Joins:Count != selectCtx:TableList:Count - 1
             RETURN FALSE
         ENDIF
-        LOCAL allowWhereEquiKeys := !HasOuterJoin(selectCtx) .AND. selectCtx:WhereClause != NULL .AND. ;
-            !HasCorrelatedInSubquery(selectCtx:WhereClause, SqlCorrelationScope.Create(selectCtx:TableAliases, NULL, outerScope)) .AND. ;
-            !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
+        // Materializing a prefix can execute ON even when a later input is empty.
+        VAR scope := SqlCorrelationScope.Create(selectCtx:TableAliases, NULL, outerScope)
+        IF !HasSafeJoinPredicates(selectCtx, scope:AliasScope, FALSE, SqlPredicateUse.Candidate)
+            RETURN FALSE
+        ENDIF
+        VAR whereKeys := JoinCandidate(selectCtx:WhereClause, scope, FALSE)
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR joinContext := selectCtx:Joins[joinIndex]
-            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Full
-                LOOP
-            ENDIF
             VAR incoming := (STRING)selectCtx:TableList[joinIndex + 1]
-            VAR outerTables := List<STRING>{joinIndex + 1}
-            FOR LOCAL outerIndex := 0 AS INT TO joinIndex
-                outerTables:Add((STRING)selectCtx:TableList[outerIndex])
-            NEXT
-            VAR keys := List<SqlEqualityKeyFieldPair>{}
-            CollectJoinEquiKeys(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
-                selectCtx:TableAliases, outerTables, incoming, keys)
+            VAR keys := CollectJoinEquiKeys(joinContext:OnClause, whereKeys, selectCtx:TableAliases, ;
+                selectCtx:TableList:GetRange(0, joinIndex + 1), incoming)
             IF keys:Count > 0
                 RETURN TRUE
             ENDIF
@@ -1161,17 +1142,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF SqlOptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
-            selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;
-           (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause))
+            selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross)
             VAR outerTable := tableNames[0]
             VAR innerTable := tableNames[1]
-            VAR outerTables := List<STRING>{1}
-            outerTables:Add(outerTable)
 
-            LOCAL allowWhereEquiKeys := wherePlan != NULL .AND. wherePlan:HasWhereClause .AND. ;
-                !wherePlan:NeedsPerRowSubqueryRefresh .AND. ;
-                (multiTableWhereCandidates == NULL .OR. !multiTableWhereCandidates:HasVolatilePredicate) .AND. ;
-                wherePlan:SafeForOuterBitmapPruning AS LOGIC
+            VAR onClause := selectCtx:Joins[0]:OnClause
+            VAR onKeys := JoinCandidate(onClause, effectiveScope, FALSE)
+            LOCAL whereKeys := NULL AS SqlExpressionContext
+            IF onKeys == onClause .AND. wherePlan != NULL .AND. !wherePlan:NeedsPerRowSubqueryRefresh
+                whereKeys := wherePlan:CandidateClause
+            ENDIF
+            IF onKeys == NULL .AND. whereKeys == NULL
+                RETURN plan
+            ENDIF
 
             VAR outerRdd := SqlWorkarea.TryGetRdd(outerTable)
             VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
@@ -1184,7 +1167,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outerEst > 0 .AND. innerEst > 0 .AND. outerEst <= MaxNestedLoopPairs / innerEst .AND. ;
                SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
-               (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:SafeForOuterBitmapPruning .AND. ;
+               (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:CandidateClause != NULL .AND. ;
                 !wherePlan:Facts:ContainsSubquery)) .AND. ;
                !ContainsVolatileSelectOutput(selectCtx)
                 RETURN plan
@@ -1204,8 +1187,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF outerEst <= innerEst .AND. filteredOuter
                     getOuterRecords := { => multiTableWhereCandidates:GetOrMaterializeRows(outerTable) }
                 ENDIF
-                TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
-                    selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
+                TrySelectJoinLookup(onKeys, whereKeys, selectCtx:TableAliases, <STRING>{outerTable}, ;
+                    innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, { => multiTableWhereCandidates?:GetOrMaterializeRows(innerTable) }, ;
                     OUT VAR indexLookup, OUT VAR hashLookup, NULL, evaluationContext:DirectFieldScope, ;
                     selectCtx, getOuterRecords, buildLeft)

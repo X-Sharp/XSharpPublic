@@ -58,10 +58,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF clause:IsCommaSource != query:Joins[0]:IsCommaSource
                 RETURN NULL
             ENDIF
-            VAR pairs := List<SqlEqualityKeyFieldPair>{}
             VAR table := query:TableList[i - 1]
-            CollectJoinEquiKeys(clause:OnClause, query:WhereClause, TRUE, query:TableAliases, ;
-                query:TableList:GetRange(0, i - 1), table, pairs)
+            VAR pairs := CollectJoinEquiKeys(clause:OnClause, query:WhereClause, query:TableAliases, ;
+                query:TableList:GetRange(0, i - 1), table)
             IF pairs:Count != 1
                 RETURN NULL
             ENDIF

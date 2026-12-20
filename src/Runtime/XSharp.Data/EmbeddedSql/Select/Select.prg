@@ -85,7 +85,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
     INTERNAL HasDecorrelatedSubquery AS LOGIC
-    INTERNAL SafeForOuterBitmapPruning AS LOGIC
+    INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
@@ -561,18 +561,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
         IF outerJoinState?:OuterJoinRows == NULL .AND. ;
-           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
-            (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope)))
-            LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
-            IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
-                workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
-            ENDIF
-            LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
-                outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
-            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, ;
-                outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
-            RETURN
+           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
+           EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
+            workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
         ENDIF
 
         IF selectCtx:TableList:Count == 0
@@ -591,6 +584,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL executionFailure := NULL AS Exception
 
         TRY
+            IF outerJoinState?:OuterJoinRows == NULL .AND. ;
+               (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
+                (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope)))
+                LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
+                    outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
+                ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, ;
+                    outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions, sourceSet)
+                RETURN
+            ENDIF
             VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
             IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
                 selectCtx := PrepareExistsSelect(selectCtx, aliasScope, REF subquery)
@@ -859,8 +861,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
             preparationMode, expressionContext:SubqueryResults)
         plan:HasDecorrelatedSubquery := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
-        plan:SafeForOuterBitmapPruning := !childCorrelationScope:HasVolatileExpressions .AND. ;
-            IsSafeForOuterBitmapPruning(selectCtx:WhereClause, childCorrelationScope, expressionContext:SubqueryResults)
+        IF !childCorrelationScope:HasVolatileExpressions .AND. !plan:NeedsPerRowSubqueryRefresh .AND. SqlOptimizationsEnabled()
+            plan:CandidateClause := CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
+                expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
+        ENDIF
 
         plan:Facts := whereFacts
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;

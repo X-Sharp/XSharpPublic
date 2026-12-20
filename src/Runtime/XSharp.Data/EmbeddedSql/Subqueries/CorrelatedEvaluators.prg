@@ -42,25 +42,40 @@ INTERNAL CLASS SqlCorrelatedKeyProbe
 END CLASS
 
 INTERNAL CLASS SqlCorrelatedScalarMemo
-    INTERNAL Values AS Dictionary<USUAL[],USUAL>
-    INTERNAL INITONLY AllowNullKeyComponents AS LOGIC
+    INTERNAL CanShortcutNull AS LOGIC
+    INTERNAL NullKeyValue AS USUAL
+    PRIVATE _values AS Dictionary<USUAL[],USUAL>
+    PRIVATE INITONLY _allowNullKeyComponents AS LOGIC
     PRIVATE _probe AS SqlCorrelatedKeyProbe
 
     INTERNAL CONSTRUCTOR(outerValuePlans AS IList<SqlExpressionPlan>, allowNullKeyComponents := FALSE AS LOGIC)
-        SELF:Values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
-        SELF:AllowNullKeyComponents := allowNullKeyComponents
+        SELF:_values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
+        SELF:_allowNullKeyComponents := allowNullKeyComponents
         SELF:_probe := SqlCorrelatedKeyProbe{outerValuePlans}
         RETURN
 
-    INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC) AS USUAL[]
-        RETURN SELF:_probe:EvaluateProbeKey(OUT hasNullKey, !SELF:AllowNullKeyComponents)
+    INTERNAL METHOD TryGetValue(probeKey OUT USUAL[], value OUT USUAL) AS LOGIC
+        probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull, !SELF:_allowNullKeyComponents)
+        IF hasNull .AND. !SELF:_allowNullKeyComponents
+            // A partial key must never be stored, even when the query runs.
+            probeKey := NULL
+            value := SELF:NullKeyValue
+            IF !SELF:CanShortcutNull
+                RETURN FALSE
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+            RETURN TRUE
+        ENDIF
+        IF !SELF:_values:TryGetValue(probeKey, OUT value)
+            RETURN FALSE
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCacheHits)
+        RETURN TRUE
 
     INTERNAL METHOD StoreValue(probeKey AS USUAL[], value AS USUAL) AS VOID
-        VAR storedKey := USUAL[]{probeKey:Length}
-        FOR LOCAL i := 1 AS INT TO probeKey:Length
-            storedKey[i] := probeKey[i]
-        NEXT
-        SELF:Values[storedKey] := value
+        IF probeKey != NULL
+            SELF:_values[probeKey] := value
+        ENDIF
         RETURN
 END CLASS
 

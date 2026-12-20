@@ -114,7 +114,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:ColumnName := updateContext:ColumnList[assignmentIndex]
             assignment:Expression := expression
             assignment:HasSubquery := analysis:ContainsSubquery
-            plan:CanUseBitmap := plan:CanUseBitmap .AND. !analysis:ContainsPotentiallyVolatileOperation
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
                 THROW Error{"UPDATE target column not found: " + assignment:ColumnName}

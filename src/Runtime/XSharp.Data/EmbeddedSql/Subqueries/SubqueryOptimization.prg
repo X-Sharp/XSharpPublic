@@ -23,6 +23,39 @@ INTERNAL ENUM SqlReuseScope
     MEMBER Nested
 END ENUM
 
+INTERNAL ENUM SqlPredicateUse
+    MEMBER Candidate
+    MEMBER Prefix
+    MEMBER EarlyExit
+END ENUM
+
+// Reading RecNo can force a pending relation and fail after the work area changed.
+INTERNAL STRUCTURE SqlSubqueryPosition
+    PRIVATE _area AS SqlWorkAreaScope
+    PRIVATE _record AS LONG
+    PRIVATE _bof AS LOGIC
+    PRIVATE _eof AS LOGIC
+
+    INTERNAL STATIC METHOD TryEnter(table AS STRING, position OUT SqlSubqueryPosition, rdd OUT IRdd) AS LOGIC
+        position := SqlSubqueryPosition{}
+        IF !SqlWorkAreaScope.TryEnter(table, OUT position:_area, OUT rdd)
+            RETURN FALSE
+        ENDIF
+        TRY
+            position:_record := (LONG)rdd:RecNo
+            position:_bof := rdd:BoF
+            position:_eof := rdd:EoF
+        CATCH
+            position:_area:Restore()
+            THROW
+        END TRY
+        RETURN TRUE
+
+    INTERNAL METHOD Restore(rdd AS IRdd) AS VOID
+        SqlEngine.RestoreSourcePosition(rdd, SELF:_record, SELF:_bof, SELF:_eof, SELF:_area)
+        RETURN
+END STRUCTURE
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeSubqueries(outerScope := NULL AS SqlCorrelationScope) AS LOGIC
@@ -58,37 +91,89 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN callExpr:FunctionToken != NULL .AND. callExpr:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
             (callExpr:Exprs == NULL .OR. callExpr:Exprs:Count == 0)
 
-    INTERNAL STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
-        outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+    // A single-table index can prove an atomic predicate directly. When combining
+    // predicates or moving them across a join, also prove what can be skipped.
+    PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        results := NULL AS SqlSubqueryResultStore, singleTable := FALSE AS LOGIC) AS SqlExpressionContext
+        VAR predicate := UnwrapParens(expression)
+        IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. !(predicate IS SqlSubqueryExpressionContext)
+            RETURN expression
+        ENDIF
+        IF CanSkipPredicate(predicate, aliases, SqlPredicateUse.Candidate, results)
+            RETURN expression
+        ENDIF
+        RETURN CandidatePrefix(predicate, aliases)
+
+    // UNKNOWN AND expr still evaluates expr. Only a definite FALSE in a leading
+    // conjunction can suppress an error later in the predicate.
+    PRIVATE STATIC METHOD CandidatePrefix(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS SqlExpressionContext
+        IF UnwrapParens(expression) IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            VAR left := CandidatePrefix(pair:Left, aliases)
+            IF left != pair:Left
+                RETURN left
+            ENDIF
+            VAR right := CandidatePrefix(pair:Right, aliases)
+            IF right == NULL
+                RETURN left
+            ELSEIF right == pair:Right
+                RETURN expression
+            ENDIF
+            RETURN SqlLogicExpressionContext{} { Left := left, Op := pair:Op, Right := right }
+        ENDIF
+        RETURN IIF(CanSkipPredicate(expression, aliases, SqlPredicateUse.Prefix), expression, NULL)
+
+    PRIVATE STATIC METHOD CanSkipPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        purpose := SqlPredicateUse.Candidate AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS LOGIC
+        expression := UnwrapParens(expression)
         IF expression == NULL
             RETURN TRUE
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext VAR subquery
-            IF !subquery:IsExists() .AND. !subquery:IsIn() .AND. !subquery:IsScalar()
-                RETURN FALSE
-            ENDIF
-            IF subqueryResults == NULL .OR. !subqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:IsPrepared
-                RETURN FALSE
-            ENDIF
-            IF subquery:IsScalar()
-                RETURN result:ScalarEvaluator != NULL .AND. result:ScalarEvaluator:IsCardinalitySafe
-            ENDIF
-            IF !result:HasDecorrelatedEvaluator .AND. ;
-               ((subquery:IsIn() .AND. result:Values == NULL) .OR. ;
-                HasExternalSubqueryReference(subquery:Subquery, outerScope))
-                RETURN FALSE
-            ENDIF
-            RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerScope, subqueryResults)
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            IF !IsZeroArgDeleted(functionCall) .AND. !SqlFunctionClassification.IsPureFunction(functionCall)
-                RETURN FALSE
-            ENDIF
-        ELSEIF expression IS SqlSimpleExpressionContext
+        ELSEIF expression IS SqlLogicExpressionContext VAR pair
+            RETURN (pair:Op:Type == XTokenType.AND .OR. purpose != SqlPredicateUse.EarlyExit) .AND. ;
+                CanSkipPredicate(pair:Left, aliases, purpose, results) .AND. CanSkipPredicate(pair:Right, aliases, purpose, results)
+        ELSEIF expression IS SqlIsNullExpressionContext VAR nullTest
+            RETURN SafeOperandType(nullTest:Expr, aliases) != NULL
+        ELSEIF expression IS SqlCompareExpressionContext VAR comparison
+            VAR leftType := SafeOperandType(comparison:Left, aliases, purpose, results)
+            VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
+            RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
+                (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType)) .OR. ;
+                (purpose != SqlPredicateUse.EarlyExit .AND. ;
+                 ((leftType == "D" .AND. rightType == "T") .OR. (leftType == "T" .AND. rightType == "D")))
+        ELSEIF purpose == SqlPredicateUse.EarlyExit
             RETURN FALSE
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.NOT
+            RETURN CanSkipPredicate(prefix:Expr, aliases, purpose, results)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR callExpr
+            RETURN IsZeroArgDeleted(callExpr)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subquery
+            // A failed speculative plan may still need to execute for each row.
+            RETURN purpose == SqlPredicateUse.Candidate .AND. results != NULL .AND. results:TryGet(subquery, OUT VAR result) .AND. ;
+                result:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
+                (result:Values != NULL .OR. result:InEvaluator != NULL) .AND. ;
+                SafeOperandType(subquery:ValueExpression, aliases) != NULL))
+        ELSEIF expression IS SqlInListExpressionContext VAR list
+            VAR field := EarlyExitField(list:ValueExpression, aliases)
+            IF !SupportsIndexOrder(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR item IN list:Items
+                IF !QueryOptimizer.IsBoundLiteral(field, item) .AND. ;
+                   (purpose == SqlPredicateUse.Prefix .OR. !IsNullLiteralExpression(item))
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
+            VAR field := EarlyExitField(bounds:ValueExpression, aliases)
+            RETURN SupportsIndexOrder(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
+                QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
+        ELSEIF expression IS SqlLikeExpressionContext VAR pattern
+            RETURN SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
+                SafeOperandType(pattern:PatternExpression, aliases, purpose) == "C"
+        ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext
+            RETURN SafeOperandType(expression, aliases, purpose) == "L"
         ENDIF
-        LOCAL safe := TRUE AS LOGIC
-        expression:ForEachChild({ child => safe := safe .AND. IsSafeForOuterBitmapPruning(child, outerScope, subqueryResults) })
-        RETURN safe
+        RETURN FALSE
 
     PRIVATE STATIC METHOD HasPreparedSubqueryValues(inExpression AS SqlSubqueryExpressionContext, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
@@ -96,19 +181,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN subqueryResults:TryGet(inExpression, OUT VAR result) .AND. result:Values != NULL
         ENDIF
         RETURN inExpression:Values != NULL
-
-    PRIVATE STATIC METHOD TryGetPreparedScalarValue(scalarExpression AS SqlSubqueryExpressionContext, ;
-        subqueryResults AS SqlSubqueryResultStore, scalarValue OUT USUAL) AS LOGIC
-        IF subqueryResults != NULL
-            IF subqueryResults:TryGet(scalarExpression, OUT VAR result)
-                scalarValue := result:Value
-                RETURN TRUE
-            ENDIF
-            scalarValue := NIL
-            RETURN FALSE
-        ENDIF
-        scalarValue := scalarExpression:Value
-        RETURN TRUE
 
     // Only a positive conjunct can safely discard rows before the full WHERE.
     // Candidate pruning must not skip or duplicate calls whose behavior may be
@@ -187,29 +259,59 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN HasSafeJoinPredicates(query, aliases, ;
             query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
 
-    // Even a pure function or arithmetic expression can raise an error on a later row.
+    // Stopping a scan early requires a stricter proof than selecting candidates.
     INTERNAL STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
-        expression := UnwrapParens(expression)
-        IF expression == NULL
-            RETURN TRUE
-        ELSEIF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
-            RETURN IsSafeEarlyExitPredicate(logicExpr:Left, aliases) .AND. IsSafeEarlyExitPredicate(logicExpr:Right, aliases)
-        ELSEIF expression IS SqlIsNullExpressionContext VAR nullTest
-            RETURN EarlyExitOperandType(nullTest:Expr, aliases) != NULL
-        ELSEIF expression IS SqlCompareExpressionContext VAR comparison
-            VAR leftType := EarlyExitOperandType(comparison:Left, aliases)
-            VAR rightType := EarlyExitOperandType(comparison:Right, aliases)
-            RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
-                (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType))
-        ENDIF
-        RETURN FALSE
+        RETURN CanSkipPredicate(expression, aliases, SqlPredicateUse.EarlyExit)
 
-    PRIVATE STATIC METHOD EarlyExitOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS STRING
+    PRIVATE STATIC METHOD SafeOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+        purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS STRING
         expression := UnwrapParens(expression)
-        IF expression IS SqlLiteralExpressionContext
+        IF expression IS SqlLiteralExpressionContext VAR literal
+            IF literal:Token:Type == XTokenType.NUMERIC_CONST
+                RETURN "N"
+            ELSEIF purpose == SqlPredicateUse.Prefix .AND. literal:Token:Type == XTokenType.NULL
+                RETURN NULL
+            ENDIF
             RETURN InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
+        ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlNameExpressionContext VAR name .AND. ;
+               name:IsMemoryVariable(aliases)
+            RETURN InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
+        ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlPrefixExpressionContext .AND. ;
+               QueryOptimizer.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
+            RETURN "N"
+        ELSEIF purpose == SqlPredicateUse.Candidate .AND. expression IS SqlBinaryExpressionContext VAR addition .AND. ;
+               addition:Op:Type == XTokenType.PLUS .AND. ;
+               EarlyExitField(addition:Left, aliases)?:FieldType == DbFieldType.Integer .AND. ;
+               EarlyExitField(addition:Right, aliases)?:FieldType == DbFieldType.Integer
+            // Adding two DBF integers widens to Int64 on overflow.
+            RETURN "N"
+        ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlFunctionCallExpressionContext VAR fn
+            IF IsZeroArgDeleted(fn)
+                RETURN "L"
+            ENDIF
+            IF fn:FunctionToken != NULL .AND. fn:Exprs?:Count == 1
+                VAR typeCode := SafeOperandType(fn:Exprs[0], aliases, purpose)
+                SWITCH fn:FunctionToken:Type
+                CASE XTokenType.FN_UPPER
+                CASE XTokenType.FN_LOWER
+                    RETURN IIF(typeCode == "C", "C", NULL)
+                CASE XTokenType.FN_DTOS
+                    RETURN IIF(typeCode == "D" .OR. typeCode == "T", "C", NULL)
+                END SWITCH
+            ENDIF
+            RETURN NULL
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar() .AND. ;
+               results != NULL .AND. results:TryGet(scalar, OUT VAR result) .AND. result:IsPrepared
+            IF result:ScalarEvaluator != NULL .AND. !result:ScalarEvaluator:IsCardinalitySafe
+                RETURN NULL
+            ENDIF
+            RETURN result:ResultFieldDefinition?:TypeCode
         ENDIF
-        RETURN EarlyExitField(expression, aliases)?:FieldTypeStr
+        VAR field := EarlyExitField(expression, aliases)
+        IF field == NULL .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
+            RETURN NULL
+        ENDIF
+        RETURN field:FieldTypeStr
 
     PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         localOnly := FALSE AS LOGIC) AS RddFieldInfo
@@ -235,7 +337,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
         VAR aliases := SqlAliasScope{query:TableAliases}
         RETURN !query:SelectList:Any({ item => !(item IS SqlWildcardExpressionContext) .AND. ;
-            EarlyExitOperandType(item, aliases) == NULL })
+            SafeOperandType(item, aliases) == NULL })
 
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID
@@ -304,12 +406,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
         innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
         fieldPositions AS INT[], onRow AS Action<USUAL[]>) AS VOID
-        IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
+        IF !SqlSubqueryPosition.TryEnter(innerTable, OUT VAR position, OUT VAR innerRdd)
             RETURN
         ENDIF
-        LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
-        LOCAL wasBof := innerRdd:BoF AS LOGIC
-        LOCAL wasEof := innerRdd:EoF AS LOGIC
         TRY
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF recordCount <= 0
@@ -323,8 +422,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases, NULL, NULL})
-                VAR candidateBitmap := AdaptiveCandidates(remainder, predicate, innerAliases, innerRdd, recordCount) ?? ;
-                    QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE, innerTable)
+                VAR candidate := CandidatePredicate(remainder, SqlAliasScope{innerAliases}, NULL, TRUE)
+                VAR candidateBitmap := SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
+                    innerAliases, innerRdd, recordCount, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     bitmap := candidateBitmap
                     IF bitmap:NextMatch(1) == 0
@@ -362,7 +462,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDDO
             ENDIF
         FINALLY
-            RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
+            position:Restore(innerRdd)
         END TRY
         RETURN
 

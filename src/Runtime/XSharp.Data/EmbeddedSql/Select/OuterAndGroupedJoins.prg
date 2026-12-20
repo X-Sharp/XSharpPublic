@@ -26,43 +26,38 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteOuterJoinSelect(source AS FoxSelectContext, ;
         workAreaSnapshot AS Dictionary<STRING,LONG>, ;
-        inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>, ;
-        sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
-        outerScope := NULL AS SqlCorrelationScope, ;
-        resolvedLongFieldNames := NULL AS List<STRING>, subquery := NULL AS SqlSubqueryCursorExecution, ;
-        hasVolatileExpressions := FALSE AS LOGIC) AS VOID
-        LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
+        inheritedNullTables AS Dictionary<STRING,LOGIC>, ;
+        sourceWorkAreaScope AS SqlSourceWorkAreaScope, ;
+        outerScope AS SqlCorrelationScope, ;
+        resolvedLongFieldNames AS List<STRING>, subquery AS SqlSubqueryCursorExecution, ;
+        hasVolatileExpressions AS LOGIC, sourceSet AS SqlSelectSourceSet) AS VOID
         VAR resultAlias := SelectResultAlias(source)
-        TRY
-            VAR stream := outerScope == NULL
-            IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
-                VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}
-                source := PrepareExistsSelect(source, aliases, REF subquery)
-                stream := subquery != NULL
+        VAR stream := outerScope == NULL
+        IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
+            VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}
+            source := PrepareExistsSelect(source, aliases, REF subquery)
+            stream := subquery != NULL
+        ENDIF
+        VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
+        IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
+           !source:HasNestedJoinGroups
+            VAR directScope := SqlAliasScope{source:TableAliases}
+            IF CanBindSelectFields(source, sourceSet:TableNames, directScope)
+                runtimeState:DirectFieldScope := directScope
             ENDIF
-            VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
-            IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
-               !source:HasNestedJoinGroups
-                VAR directScope := SqlAliasScope{source:TableAliases}
-                IF CanBindSelectFields(source, sourceSet:TableNames, directScope)
-                    runtimeState:DirectFieldScope := directScope
-                ENDIF
-            ENDIF
-            VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream, ;
-                NULL, TRUE, FALSE, hasVolatileExpressions)
-            IF rows != NULL
-                runtimeState:OuterJoinRows := SqlSelectOuterRows{sourceSet:TableNames, runtimeState, rows}
-            ELSE
-                runtimeState:ResetNullState(source:TableList)
-            ENDIF
-            ExecuteSelectCore(source, runtimeState, subquery, sourceWorkAreaScope, outerScope, ;
-                resolvedLongFieldNames, hasVolatileExpressions)
-            IF subquery == NULL .OR. !subquery:Result:IsPrepared
-                DbSelectArea(resultAlias)
-            ENDIF
-        FINALLY
-            sourceSet:CloseNewlyOpenedSources()
-        END TRY
+        ENDIF
+        VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream, ;
+            NULL, TRUE, FALSE, hasVolatileExpressions)
+        IF rows != NULL
+            runtimeState:OuterJoinRows := SqlSelectOuterRows{sourceSet:TableNames, runtimeState, rows}
+        ELSE
+            runtimeState:ResetNullState(source:TableList)
+        ENDIF
+        ExecuteSelectCore(source, runtimeState, subquery, sourceWorkAreaScope, outerScope, ;
+            resolvedLongFieldNames, hasVolatileExpressions)
+        IF subquery == NULL .OR. !subquery:Result:IsPrepared
+            DbSelectArea(resultAlias)
+        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD IsStableJoinSource(rdd AS IRdd) AS LOGIC
@@ -83,9 +78,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN HasSafeJoinPredicates(query, scope:AliasScope, rdds:Length > 2)
 
     PRIVATE STATIC METHOD HasSafeJoinPredicates(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
-        checkOperands AS LOGIC) AS LOGIC
+        checkOperands AS LOGIC, purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse) AS LOGIC
         FOREACH VAR joinContext IN query:Joins
-            IF !IsSafeEarlyExitPredicate(joinContext:OnClause, aliases)
+            IF !CanSkipPredicate(joinContext:OnClause, aliases, purpose)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -118,11 +113,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD MayUseJoinIndex(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
-        leftTables AS IList<STRING>, rightTable AS STRING, allowWhereKeys AS LOGIC, ;
+        leftTables AS IList<STRING>, rightTable AS STRING, whereKeys AS SqlExpressionContext, ;
         streamable OUT LOGIC, scope := NULL AS SqlAliasScope) AS LOGIC
         streamable := FALSE
-        VAR keys := List<SqlEqualityKeyFieldPair>{}
-        CollectJoinEquiKeys(onClause, query:WhereClause, allowWhereKeys, query:TableAliases, leftTables, rightTable, keys)
+        VAR keys := CollectJoinEquiKeys(onClause, whereKeys, query:TableAliases, leftTables, rightTable)
         FOREACH VAR pair IN keys
             VAR order := FindJoinOrder(pair, query:TableAliases, rightTable)
             IF order <= 0
@@ -139,12 +133,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN streamable
 
-    PRIVATE STATIC METHOD FirstStreamingStep(query AS FoxSelectContext, hasOuter AS LOGIC, ;
+    PRIVATE STATIC METHOD FirstStreamingStep(query AS FoxSelectContext, whereKeys AS SqlExpressionContext, ;
         scope AS SqlAliasScope, indexed OUT LOGIC[]) AS INT
         indexed := NULL
         FOR LOCAL i := query:Joins:Count - 1 AS INT DOWNTO 1
             IF MayUseJoinIndex(query, query:Joins[i]:OnClause, query:TableList:GetRange(0, i + 1), ;
-                query:TableList[i + 1], !hasOuter, OUT VAR streamable, scope)
+                query:TableList[i + 1], whereKeys, OUT VAR streamable, scope)
                 IF !streamable
                     RETURN i
                 ENDIF
@@ -254,6 +248,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             !childScope:HasVolatileExpressions .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
             (canStream .OR. (HasStableJoinExpressions(selectCtx) .AND. ;
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
+        VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, ;
+            OUT VAR whereKeys, adaptive .OR. dmlCandidates)
         LOCAL indexed := NULL AS LOGIC[]
         VAR firstStream := tableCount
         LOCAL scope := NULL AS SqlAliasScope
@@ -262,9 +258,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !adaptive .OR. scope == NULL .OR. !IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope)
                 scope := NULL
             ENDIF
-            firstStream := FirstStreamingStep(selectCtx, hasOuter, scope, OUT indexed)
+            firstStream := FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed)
         ENDIF
-        VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, adaptive .OR. dmlCandidates)
         VAR written := selectCtx
         LOCAL order := NULL AS SqlJoinOrder
         IF allowReorder .AND. firstStream == 0 .AND. scope != NULL .AND. !selectCtx:IsForce
@@ -272,7 +267,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF order != NULL
                 selectCtx := ApplyJoinOrder(written, order, joinBundle)
                 // A reversed edge can expose an index that requires a materialized prefix.
-                IF FirstStreamingStep(selectCtx, FALSE, scope, OUT indexed) != 0
+                IF FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed) != 0
                     RETURN BuildLeftJoinRows(written, FALSE, runtimeState, NULL, TRUE, NULL, FALSE)
                 ENDIF
                 tableNames := selectCtx:TableList:ToArray()
@@ -289,6 +284,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR joinCodeBlocks := joinBundle:Plans
         LOCAL recordedPrefilteredJoin := FALSE AS LOGIC
+        VAR nullableInputs := FALSE
 
         IF firstStream > 0
             FOREACH VAR firstRecord IN sourceRecords[1]
@@ -324,10 +320,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF hasLeft
                         VAR leftTables := selectCtx:TableList:GetRange(0, rightSourceIndex)
                         IF canSeek
-                            PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, leftTables, ;
+                            PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, whereKeys, leftTables, ;
                                 sourceRecords[1], rightTableName, tableRdds[rightSourceIndex + 1], rightBitmap, runtimeState)
                         ELSE
-                            current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, !hasOuter, ;
+                            current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, whereKeys, ;
                                 leftTables, rightTableName, current:RightRecords, runtimeState)
                         ENDIF
                         IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
@@ -364,11 +360,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF adaptive .AND. joinIndex == 0 .AND. runtimeState?:DirectFieldScope != NULL
                 getOuterRecords := { => sourceRecords[1] }
             ENDIF
-            TryCreateStepJoinLookup(selectCtx, tableNames, joinIndex, physicalRecordOrder, ;
-                outOfScopeTargets != NULL, IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
+            TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
+                IIF(outOfScopeTargets == NULL, whereKeys, NULL), IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
                 rightRecords, rightBitmap, getOuterRecords, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState, joinBundle:ChildScope, OUT VAR indexLookup, OUT VAR hashLookup)
+            nullableInputs := nullableInputs .OR. preserveLeft .OR. preserveRight
             IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                 recordedPrefilteredJoin := TRUE
@@ -469,7 +466,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN NULL
 
     PRIVATE STATIC METHOD PrepareStreamingIndex(step AS SqlSelectStreamingJoinRows, query AS FoxSelectContext, ;
-        onClause AS SqlExpressionContext, leftTables AS IList<STRING>, firstRecords AS List<LONG>, ;
+        onClause AS SqlExpressionContext, whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, firstRecords AS List<LONG>, ;
         rightTable AS STRING, rightRdd AS IRdd, bitmap AS RecordBitmap, state AS SqlOuterJoinRuntimeState) AS VOID
         VAR count := IIF(bitmap != NULL, bitmap:CountMatches(), (LONG)rightRdd:RecCount)
         IF count == 0
@@ -479,7 +476,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
         LOCAL getRecords := { => IIF(bitmap == NULL, NULL, CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)) } AS Func<IList<LONG>>
-        TrySelectJoinLookup(onClause, query:WhereClause, TRUE, query:TableAliases, leftTables, rightTable, ;
+        TrySelectJoinLookup(onClause, whereKeys, query:TableAliases, leftTables, rightTable, ;
             estimate, count, NULL, bitmap, getRecords, OUT VAR indexLookup, OUT VAR hashLookup, ;
             NULL, state:DirectFieldScope, query, NULL, FALSE, prefix)
         IF indexLookup != NULL
@@ -489,7 +486,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF prefix:HasContinuation .AND. estimate <= count .AND. !indexLookup:PreferHash
                 step:ProbeLimit := count
                 step:RemainingCandidates := (INT64)count * 4
-                step:BuildHash := { => TryCreateJoinHashLookup(onClause, query:WhereClause, TRUE, ;
+                step:BuildHash := { => TryCreateJoinHashLookup(onClause, whereKeys, ;
                     query:TableAliases, leftTables, rightTable, getRecords(), NULL, state:DirectFieldScope) }
             ENDIF
         ELSEIF hashLookup != NULL
@@ -503,20 +500,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD BuildStreamingHash(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
-        allowWhereKeys AS LOGIC, leftTables AS IList<STRING>, rightTable AS STRING, records AS List<LONG>, ;
+        whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, rightTable AS STRING, records AS List<LONG>, ;
         state AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
         IF records:Count == 0
             RETURN NULL
         ENDIF
-        VAR lookup := TryCreateJoinHashLookup(onClause, query:WhereClause, allowWhereKeys, ;
+        VAR lookup := TryCreateJoinHashLookup(onClause, whereKeys, ;
             query:TableAliases, leftTables, rightTable, records, state:NullExtendedTables, state:DirectFieldScope)
         IF lookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
         RETURN lookup
 
-    PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, tableNames AS STRING[], ;
-        joinIndex AS INT, physicalRecordOrder AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
+    PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, nullableInputs AS LOGIC, ;
+        joinIndex AS INT, physicalRecordOrder AS LOGIC, whereKeys AS SqlExpressionContext, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
         state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, ;
@@ -529,22 +526,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
             RETURN
         ENDIF
-        VAR joinContext := selectCtx:Joins[joinIndex]
-        VAR outerTables := List<STRING>{joinIndex + 1}
-        FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
-            outerTables:Add(tableNames[sourceIndex])
-        NEXT
-        VAR rightTableName := tableNames[joinIndex + 2]
-        LOCAL allowWhereEquiKeys := !hasOutOfScopeTargets .AND. !HasOuterJoin(selectCtx) .AND. ;
-            selectCtx:WhereClause != NULL .AND. ;
-            !HasCorrelatedInSubquery(selectCtx:WhereClause, childScope) .AND. ;
-            !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
-
+        VAR onKeys := JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
+        IF onKeys == NULL .AND. whereKeys == NULL
+            RETURN
+        ENDIF
+        VAR outerTables := selectCtx:TableList:GetRange(0, joinIndex + 1)
+        VAR rightTableName := selectCtx:TableList[joinIndex + 1]
         IF physicalRecordOrder
             // Preserve exact physical record order in hash buckets for DML statements.
             LOCAL hashInner := IIF(rightRecords != NULL, rightRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
-            hashLookup := TryCreateJoinHashLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+            hashLookup := TryCreateJoinHashLookup(onKeys, whereKeys, ;
                 selectCtx:TableAliases, outerTables, rightTableName, hashInner, state?:NullExtendedTables)
             IF hashLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
@@ -552,7 +544,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
 
-        TrySelectJoinLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+        TrySelectJoinLookup(onKeys, whereKeys, ;
             selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
             rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, ;
             state?:NullExtendedTables, state?:DirectFieldScope, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
@@ -666,7 +658,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR first := GetOrCollectJoinSourceRecords(records, 0, leftTables[0], NULL, FALSE)
             left := SqlSelectOuterRows{rdds[1], first}
             leftCount := first:Count
-        ELSEIF canSeek .AND. MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, FALSE, OUT VAR _)
+        ELSEIF canSeek .AND. MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
             VAR rows := BuildGroupedJoinNodeRows(node:LeftNode, query, rdds, records, bundle, FALSE, state)
             left := SqlSelectOuterRows{query:TableList, state, rows, rightIndex}
             leftCount := rows:Count
@@ -681,7 +673,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF node:RightNode:Kind == FoxSelectFromNodeKind.Source
             step:PrepareRight := { current, hasLeft =>
                 IF canSeek .AND. leftCount > 0 .AND. leftCount <= (LONG)rdds[rightIndex + 1]:RecCount
-                    current:IndexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, FALSE, query:TableAliases, ;
+                    current:IndexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, query:TableAliases, ;
                         leftTables, rightTable, NULL, NULL, state:NullExtendedTables)
                 ENDIF
                 IF current:IndexLookup != NULL
@@ -689,7 +681,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSE
                     current:RightRecords := GetOrCollectJoinSourceRecords(records, rightIndex, rightTable, NULL, FALSE)
                     IF hasLeft .AND. node:OnClause != NULL
-                        current:HashLookup := BuildStreamingHash(query, node:OnClause, FALSE, leftTables, ;
+                        current:HashLookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
                     ENDIF
                 ENDIF
@@ -714,25 +706,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN FALSE
 
     PRIVATE STATIC METHOD CollectJoinWhereBitmaps(selectCtx AS FoxSelectContext, ;
-        physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
-        LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
-        LOCAL hasRightOrFull := HasRightOrFullJoin(selectCtx) AS LOGIC
-        IF !SqlOptimizationsEnabled() .OR. childScope?:HasVolatileExpressions == TRUE .OR. ;
+        physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, whereKeys OUT SqlExpressionContext, ;
+        adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
+        whereKeys := NULL
+        IF !SqlOptimizationsEnabled() .OR. childScope:HasVolatileExpressions .OR. ;
            (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
            (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
-           selectCtx:HasNestedJoinGroups .OR. ;
-           (hasOuter .AND. hasRightOrFull) .OR. ;
-           HasCorrelatedInSubquery(selectCtx:WhereClause, childScope) .OR. ;
-           ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
+           selectCtx:HasNestedJoinGroups .OR. HasRightOrFullJoin(selectCtx) .OR. ;
+           !HasSafeJoinPredicates(selectCtx, childScope:AliasScope, FALSE, SqlPredicateUse.Candidate)
+            RETURN NULL
+        ENDIF
+        VAR hasOuter := HasOuterJoin(selectCtx)
+        VAR candidate := IIF(physicalRecordOrder, selectCtx:WhereClause, ;
+            JoinCandidate(selectCtx:WhereClause, childScope, hasOuter))
+        IF !hasOuter
+            whereKeys := candidate
+        ENDIF
+        IF candidate == NULL .AND. !adaptive
             RETURN NULL
         ENDIF
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(selectCtx:TableList, TRUE)
         IF tableRecordCounts == NULL
             RETURN NULL
         ENDIF
-        LOCAL effectiveAliases := IIF(childScope != NULL, ;
-            (IDictionary<STRING,STRING>)childScope:AliasScope, ;
-            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR hideDeleted := physicalRecordOrder .AND. adaptive .AND. SetDeleted()
         LOCAL plan AS QueryOptimizationPlan
         TRY
@@ -740,7 +736,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SetDeleted(FALSE)
             ENDIF
             plan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, ;
+                candidate, childScope:AliasScope, tableRecordCounts, TRUE, ;
                 !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx), NULL, IIF(adaptive, selectCtx, NULL))
         FINALLY
             IF hideDeleted
@@ -802,56 +798,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         bundle:ChildScope := childScope
         RETURN bundle
 
+    // Report null extension inside this operand, excluding the join that consumes it.
     PRIVATE STATIC METHOD CollectJoinNodeLeaves(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
-        leafIndices AS List<INT>, tableNames AS List<STRING>) AS VOID
+        leafIndices AS List<INT>, tableNames AS List<STRING>) AS LOGIC
         IF node == NULL
-            RETURN
+            RETURN FALSE
         ENDIF
         IF node:Kind == FoxSelectFromNodeKind.Source
             leafIndices:Add(node:LeafIndex)
             tableNames:Add((STRING)selectCtx:TableList[node:LeafIndex])
-            RETURN
+            RETURN FALSE
         ENDIF
-        CollectJoinNodeLeaves(node:LeftNode, selectCtx, leafIndices, tableNames)
-        CollectJoinNodeLeaves(node:RightNode, selectCtx, leafIndices, tableNames)
-        RETURN
-
-    // Collect all usable keys even if a residual prevents first-match compaction.
-    PRIVATE STATIC METHOD CollectGroupedJoinEquiKeys(expression AS SqlExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, leftTables AS HashSet<STRING>, ;
-        rightTables AS HashSet<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS LOGIC
-        expression := UnwrapParens(expression)
-        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
-            VAR leftOnly := CollectGroupedJoinEquiKeys(logicExpr:Left, tableAliases, leftTables, rightTables, keys)
-            RETURN CollectGroupedJoinEquiKeys(logicExpr:Right, tableAliases, leftTables, rightTables, keys) .AND. leftOnly
-        ENDIF
-        IF expression IS SqlCompareExpressionContext VAR compareExpr .AND. compareExpr:Op:Type == XTokenType.EQ .AND. ;
-           compareExpr:Left IS SqlNameExpressionContext VAR leftField .AND. ;
-           compareExpr:Right IS SqlNameExpressionContext VAR rightField .AND. ;
-           !String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table)
-            VAR leftDeps := leftField:GetTableDependencies(tableAliases)
-            VAR rightDeps := rightField:GetTableDependencies(tableAliases)
-            IF leftDeps:Count != 1 .OR. rightDeps:Count != 1
-                RETURN FALSE
-            ENDIF
-            IF leftTables:Contains(leftDeps[0]) .AND. rightTables:Contains(rightDeps[0])
-                keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
-                RETURN TRUE
-            ELSEIF rightTables:Contains(leftDeps[0]) .AND. leftTables:Contains(rightDeps[0])
-                keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
-                RETURN TRUE
-            ENDIF
-        ENDIF
-        RETURN FALSE
+        VAR leftNullable := CollectJoinNodeLeaves(node:LeftNode, selectCtx, leafIndices, tableNames)
+        VAR rightNullable := CollectJoinNodeLeaves(node:RightNode, selectCtx, leafIndices, tableNames)
+        RETURN leftNullable .OR. rightNullable .OR. ;
+            (node:JoinKind != FoxSelectJoinKind.Inner .AND. node:JoinKind != FoxSelectJoinKind.Cross)
 
     PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
         compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlJoinHashLookup
         compiledRight := NULL
-        VAR leftSet := HashSet<STRING>{leftTables, StringComparer.OrdinalIgnoreCase}
-        VAR rightSet := HashSet<STRING>{rightTables, StringComparer.OrdinalIgnoreCase}
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        VAR complete := CollectGroupedJoinEquiKeys(predicate, aliases, leftSet, rightSet, keyPairs)
+        VAR complete := FindHashJoinKeys(predicate, aliases, leftTables, rightTables, keyPairs)
         IF keyPairs:Count == 0 .OR. (requireComplete .AND. !complete)
             RETURN NULL
         ENDIF
@@ -931,25 +899,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR leftLeaves := List<INT>{}
         VAR leftTables := List<STRING>{}
-        CollectJoinNodeLeaves(node:LeftNode, selectCtx, leftLeaves, leftTables)
+        VAR leftNullable := CollectJoinNodeLeaves(node:LeftNode, selectCtx, leftLeaves, leftTables)
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
-        CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
+        VAR rightNullable := CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
         VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
-        LOCAL canOptimize := !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. ;
-            !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
-            node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL .AND. ;
-            node:OnClause != NULL .AND. !ContainsPotentiallyVolatileExpression(node:OnClause) AS LOGIC
+        LOCAL onKeys := NULL AS SqlExpressionContext
+        IF !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
+           node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
+            onKeys := JoinCandidate(node:OnClause, joinBundle:ChildScope, leftNullable .OR. rightNullable)
+        ENDIF
 
         // Zero-prescan IndexJoin for an indexed leaf right operand on Inner/Left joins.
-        IF canOptimize .AND. node:RightNode:Kind == FoxSelectFromNodeKind.Source .AND. ;
+        IF onKeys != NULL .AND. node:RightNode:Kind == FoxSelectFromNodeKind.Source .AND. ;
            (node:JoinKind == FoxSelectJoinKind.Inner .OR. node:JoinKind == FoxSelectJoinKind.Left)
             LOCAL rightLeafIndex := node:RightNode:LeafIndex AS INT
             VAR rightTableName := (STRING)selectCtx:TableList[rightLeafIndex]
             VAR rightRdd := tableRdds[rightLeafIndex + 1]
             LOCAL rightEstCount := (LONG)rightRdd:RecCount AS LONG
             IF leftRows:Count <= rightEstCount
-                VAR indexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, FALSE, selectCtx:TableAliases, ;
+                VAR indexLookup := TryCreateJoinIndexLookup(onKeys, NULL, selectCtx:TableAliases, ;
                     leftTables, rightTableName, NULL, NULL, runtimeState?:NullExtendedTables)
                 IF indexLookup != NULL
                     RegisterIndexJoin(indexLookup, selectCtx)
@@ -986,7 +955,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN rows
         ENDIF
 
-        VAR lookup := IIF(canOptimize, TryCreateGroupedJoinHashLookup(node:OnClause, selectCtx:TableAliases, ;
+        VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, selectCtx:TableAliases, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
         VAR matchedRightRows := IIF(preserveRight, LOGIC[]{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]

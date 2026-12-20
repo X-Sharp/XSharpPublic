@@ -141,7 +141,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCachePlans") - plans)
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("CorrelatedScalarCacheHits") - hits)
-                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarNullKeys") - skips)
+                // Materializing a derived source can fail even for a NULL key.
+                Check.Equal(skips, SqlOptimizationCount("CorrelatedScalarNullKeys"))
             })
             RETURN
     END CLASS

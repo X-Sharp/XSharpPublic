@@ -33,6 +33,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             SELF:Hits++
             RETURN TRUE
 
+        PUBLIC OVERRIDE PROPERTY RecNo AS DWORD
+            GET
+                IF SELF:FailOnce("record")
+                    THROW IOException{"Record position failed"}
+                ENDIF
+                RETURN SUPER:RecNo
+            END GET
+        END PROPERTY
+
         PUBLIC OVERRIDE METHOD GoTo(number AS DWORD) AS LOGIC
             IF number == 3 .AND. SELF:FailOnce("last")
                 RETURN FALSE
@@ -650,6 +659,37 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.Optimize := savedOptimize
                 END TRY
             }, disabled)
+            RETURN
+
+        [Theory, InlineData("field"), InlineData("record"), InlineData("last")];
+        PUBLIC METHOD CorrelatedSetupFailure(operation AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                CREATE CURSOR feed (id I)
+                INSERT INTO feed VALUES (1)
+                VAR area := RuntimeState.Workareas:CurrentWorkarea
+                _TALLY := 77
+                // Key 2 is never probed. Only its arithmetic error is recoverable.
+                driver:Fault := operation
+                IF operation == "record"
+                    driver:FailWhen := { => RuntimeState.Workareas:CurrentWorkarea == driver }
+                ENDIF
+                LOCAL execute := { =>
+                    SELECT j.id FROM feed j WHERE 0 < (SELECT CAST(f.id + 2147483646 AS I) ;
+                        FROM faultrows f WHERE f.id = j.id) INTO CURSOR failedresult
+                } AS Action
+                IF operation == "last"
+                    Check.ThrowsAny<RddError>(execute)
+                ELSE
+                    Check.ThrowsAny<IOException>(execute)
+                    Check.Equal(3, (INT)driver:RecNo)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+                Check.False(Used("failedresult"))
+            })
             RETURN
 
         [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE)];

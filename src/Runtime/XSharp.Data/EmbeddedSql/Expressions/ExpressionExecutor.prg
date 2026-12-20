@@ -127,7 +127,6 @@ END CLASS
 INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
-    INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
     INTERNAL RequiresSqlValuePlan AS LOGIC
     INTERNAL ContainsNullSensitiveOperation AS LOGIC
     INTERNAL ContainsNegatedMembership AS LOGIC
@@ -150,9 +149,6 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             facts:SubqueryCount++
             facts:ContainsSubquery := TRUE
             facts:ContainsPotentiallyVolatileOperation := TRUE
-            IF subquery:IsScalar() .OR. subquery:IsQuantified()
-                facts:ContainsScalarOrQuantifiedSubquery := TRUE
-            ENDIF
             IF subquery:IsIn()
                 facts:ContainsNullSensitiveOperation := TRUE
                 IF negated

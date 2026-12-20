@@ -1596,8 +1596,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Theory, InlineData("seek"), InlineData("skip")];
-        PUBLIC METHOD StreamingMiddleProbeFailure(fault AS STRING) AS VOID
+        [Theory, InlineData("seek", FALSE), InlineData("skip", FALSE)];
+        [InlineData("seek", TRUE), InlineData("skip", TRUE)];
+        PUBLIC METHOD StreamingJoinKeyProbeFailure(fault AS STRING, driving AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 CREATE CURSOR prefix_rows (id I)
@@ -1611,8 +1612,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 driver:Fault := fault
                 driver:FailWhen := { => driver:SeekKeys:Count == 2 }
                 LOCAL execute := { =>
-                    SELECT b.id FROM prefix_rows p JOIN faultrows b ON p.id <= b.id ;
-                        JOIN probe_keys k ON b.id = k.id INTO CURSOR joined
+                    IF driving
+                        SELECT b.id FROM faultrows b JOIN prefix_rows p ON p.id <= b.id ;
+                            JOIN probe_keys k ON b.id = k.id INTO CURSOR joined
+                    ELSE
+                        SELECT b.id FROM prefix_rows p JOIN faultrows b ON p.id <= b.id ;
+                            JOIN probe_keys k ON b.id = k.id INTO CURSOR joined
+                    ENDIF
                 } AS Action
                 _TALLY := 77
                 Check.ThrowsAny<RddError>(execute)

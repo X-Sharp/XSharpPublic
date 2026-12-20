@@ -100,6 +100,104 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingDriverIndex(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateStreamingKeys()
+                OrdDescend("bytwin",, TRUE)
+                OrdSetFocus(0)
+                VAR skips := SqlOptimizationCount("JoinKeySkips")
+                VAR sources := " FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag JOIN probe_keys k ON "
+                // The first tuple consumes two driving records. Its key misses.
+                Verify("SELECT b.Id, p.Id AS LeadId, k.Seq" + sources + "k.Id = b.Twin AND p.Id <> k.Seq", ;
+                    {{100, 4, 2}, {8, 4, 7}, {8, 2, 7}, {2, 4, 1}, {2, 4, 3}, {2, 2, 1}, {2, 2, 3}}, 5, 5)
+                Check.Equal(IIF(disabled, 0, 1027 - 2 - 5), SqlOptimizationCount("JoinKeySkips") - skips)
+                // Rev = 2 hits on the first tuple. Finish both prefixes without replaying it.
+                Verify("SELECT b.Rev, p.Id AS LeadId, k.Seq FROM broad_rows b, prefix_rows p, probe_keys k " + ;
+                    "WHERE b.Extra = p.Flag AND b.Rev = k.Id", ;
+                    {{2, 4, 1}, {2, 4, 3}, {2, 2, 1}, {2, 2, 3}, {8, 4, 7}, {8, 2, 7}, {100, 4, 2}, {100, 2, 2}})
+                skips := SqlOptimizationCount("JoinKeySkips")
+                // The tag also finds IDs 1 and 2, which the driver's WHERE bitmap excluded.
+                Verify("SELECT COUNT(*)" + sources + "b.Twin = k.Id WHERE b.Id > 3", {{4}}, 5, 5)
+                Check.Equal(IIF(disabled, 0, 1024 - 2 - 3), SqlOptimizationCount("JoinKeySkips") - skips)
+                Verify("SELECT COUNT(*)" + sources + "b.Id = k.Id WHERE k.Seq = 5", {{0}}, 1, 0)
+                Verify("SELECT COUNT(*)" + sources + "b.Id = k.Id WHERE k.Seq = 6", {{0}}, 0, 0)
+            }, 1027)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingEarlierIndex(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateStreamingKeys()
+                CREATE CURSOR bridge_rows (Id I, Flag I)
+                INSERT INTO bridge_rows VALUES (2, 0)
+                INSERT INTO bridge_rows VALUES (8, 0)
+                CREATE CURSOR tail_rows (Id I)
+                INSERT INTO tail_rows VALUES (2)
+                DbSelectArea("broad_rows")
+                VAR prefix := "SELECT COUNT(*) FROM prefix_rows p JOIN broad_rows b ON p.Flag = b.Extra "
+                VAR bridge := "JOIN bridge_rows c ON p.Flag = c.Flag "
+                VAR keys := "JOIN probe_keys k ON b.Twin = k.Id "
+                VAR skips := SqlOptimizationCount("JoinKeySkips")
+                Verify(prefix + bridge + keys, {{16}}, 5, 5)
+                VerifySqlOptimization("JoinKeySkips", skips)
+                Verify(prefix + bridge + "JOIN tail_rows t ON c.Id = t.Id " + keys + "AND p.Id <> k.Seq", {{7}}, 5, 5)
+                // Keep the installed filter when a second join targets b.
+                Verify(prefix + keys + "JOIN bridge_rows c ON b.Id = c.Id", {{6}}, 5, 5)
+                // The pruned driving list is now too small for a second probe.
+                Verify("SELECT COUNT(*) FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag " + ;
+                    keys + "JOIN bridge_rows c ON b.Id = c.Id", {{6}}, 5, 5)
+                // The adjacent join has reserved miss caching before the first odd ID misses.
+                VAR probes := SqlOptimizationCount("JoinKeyProbes")
+                skips := SqlOptimizationCount("JoinKeySkips")
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM prefix_rows p JOIN broad_rows b ON p.Flag <= b.Extra " + ;
+                    "JOIN bridge_rows c ON b.Extra = c.Flag " + keys, {{16}})
+                Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
+                Check.Equal(IIF(disabled, 0, 512), SqlOptimizationCount("JoinKeySkips") - skips)
+            }, 1024)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD StreamingFilterBoundaries() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                CreateStreamingKeys()
+                CREATE CURSOR tail_rows (Id I)
+                INSERT INTO tail_rows VALUES (2)
+                DbSelectArea("broad_rows")
+                VAR probes := SqlOptimizationCount("JoinKeyProbes")
+                VAR buffered := SqlOptimizationCount("BufferedJoinRows")
+                VAR sources := " FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag "
+                VAR keys := "JOIN probe_keys k ON b.Twin = k.Id"
+                VAR replay := "SELECT COUNT(*)" + sources + "JOIN probe_keys k ON p.Id = k.Seq JOIN tail_rows t ON b.Id = t.Id"
+                BroadRangeTests.VerifyRows(replay, {{2}})
+                VerifySqlOptimization("BufferedJoinRows", buffered)
+                buffered := SqlOptimizationCount("BufferedJoinRows")
+                DbSelectArea("probe_keys")
+                OrdDescend("byseq",, TRUE)
+                OrdSetFocus(0)
+                DbSelectArea("broad_rows")
+                // A descending index materializes the prefix instead of buffering it.
+                BroadRangeTests.VerifyRows(replay, {{2}})
+                Check.Equal(buffered, SqlOptimizationCount("BufferedJoinRows"))
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows b JOIN prefix_rows p ON b.Extra > p.Id " + keys, {{0}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*)" + sources + "LEFT " + keys, {{1026}})
+                BroadRangeTests.VerifyRows("SELECT TOP 1 b.Id" + sources + keys + " ORDER BY b.Id DESC", {{100}, {100}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*)" + sources + keys + " WHERE SqlVolatileProbe(b.Id) > 2", {{4}})
+                Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
+
+                UPDATE broad_rows SET Twin = IIF(Id <= 128, 2, 0)
+                VAR sql := "SELECT COUNT(*)" + sources + keys
+                Verify(sql, {{256}}, 5, 128)
+                // One additional indexed record exceeds the scan budget. Discard all partial results.
+                DbGoTo(895)
+                FieldPut(3, 2)
+                DbGoTo(512)
+                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                BroadRangeTests.VerifyRows(sql, {{260}})
+                Check.Equal(fallbacks + 1, SqlOptimizationCount("JoinKeyFallbacks"))
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD StreamingFilterChain(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateStreamingKeys()
@@ -193,15 +291,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbAppend()
                     FieldPut(1, IIF(n == 1, 1, n - 1))
                 NEXT
+                CREATE CURSOR one_row (Id I)
+                INSERT INTO one_row VALUES (1)
                 DbSelectArea("broad_rows")
                 VAR sql := CountJoin + "b.Id = k.Id"
+                VAR stream := "SELECT COUNT(*) FROM broad_rows b JOIN one_row p ON b.Id >= p.Id JOIN probe_keys k ON b.Id = k.Id"
                 Verify(sql, {{limit + 1}}, limit, limit)
+                Verify(stream, {{limit + 1}}, limit, limit)
                 DbSelectArea("probe_keys")
                 DbAppend()
                 FieldPut(1, limit + 1)
                 DbSelectArea("broad_rows")
                 VAR probes := SqlOptimizationCount("JoinKeyProbes")
                 BroadRangeTests.VerifyRows(sql, {{limit + 2}})
+                BroadRangeTests.VerifyRows(stream, {{limit + 2}})
                 Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
             }, size)
             RETURN

@@ -301,15 +301,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, !hasOuter, ;
                                 leftTables, rightTableName, current:RightRecords, runtimeState)
                         ENDIF
-                        // Only a key from the immediately preceding streamed source can filter it.
-                        VAR middleTable := tableNames[rightSourceIndex]
-                        IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair .AND. ;
-                           String.Equals(ResolveOuterTableFor(pair, selectCtx:TableAliases), middleTable, StringComparison.OrdinalIgnoreCase)
-                            VAR middle := tableRdds[rightSourceIndex]
-                            VAR estimate := TryGetJoinSourceBitmap(whereBitmaps, middleTable, TRUE)?:CountMatches() ?? (LONG)middle:RecCount
-                            VAR matches := TryFilterJoinKeys(joinBundle:ChildScope:AliasScope, current:HashLookup, ;
-                                middle, tableRdds[rightSourceIndex + 1], estimate)
-                            current:FilterMiddleRecords(matches, rightSourceIndex > 2 .OR. sourceRecords[1]:Count > 1)
+                        IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
+                            VAR outerTable := ResolveOuterTableFor(pair, selectCtx:TableAliases)
+                            VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
+                            IF outerRdd != NULL
+                                VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
+                                    TryGetJoinSourceBitmap(whereBitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
+                                VAR matches := TryFilterJoinKeys(joinBundle:ChildScope:AliasScope, current:HashLookup, ;
+                                    outerRdd, tableRdds[rightSourceIndex + 1], estimate)
+                                current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sourceRecords[1]:Count > 1)
+                            ENDIF
                         ENDIF
                         IF !recordedPrefilteredJoin .AND. prefiltered .AND. (current:HashLookup != NULL .OR. current:IndexLookup != NULL)
                             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)

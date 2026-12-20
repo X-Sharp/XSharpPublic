@@ -727,10 +727,35 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         SELF:_left := prefix
         RETURN prefix
 
-    INTERNAL METHOD FilterMiddleRecords(matches AS List<LONG>, repeated AS LOGIC) AS VOID
-        VAR middle := (SqlSelectStreamingJoinRows)SELF:_left
+    INTERNAL METHOD FindFilterSource(tableName AS STRING, source OUT ISqlSelectRowSource) AS IRdd
+        source := SELF:_left
+        DO WHILE source IS SqlSelectStreamingJoinRows VAR step
+            IF String.Equals(step:_rightTable, tableName, StringComparison.OrdinalIgnoreCase)
+                // A miss cache reserves the filter before its first miss allocates the bitmap.
+                IF step:_keyFilter != NULL .OR. step:_skipState == RecordBitmap.RecordMatchState.Match
+                    RETURN NULL
+                ENDIF
+                RETURN step:_right
+            ENDIF
+            source := step:_left
+        ENDDO
+        // Never follow a buffered prefix into its suspended continuation.
+        IF source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount > 0 .AND. ;
+           String.Equals(SELF:_query:TableList[0], tableName, StringComparison.OrdinalIgnoreCase)
+            RETURN SELF:_rdds[1]
+        ENDIF
+        RETURN NULL
+
+    INTERNAL METHOD FilterSourceRecords(source AS ISqlSelectRowSource, matches AS List<LONG>, repeated AS LOGIC) AS VOID
+        IF source IS SqlSelectOuterRows VAR first
+            IF matches != NULL
+                first:FilterRecords(matches)
+            ENDIF
+            RETURN
+        ENDIF
+        VAR middle := (SqlSelectStreamingJoinRows)source
         IF matches == NULL
-            IF repeated
+            IF repeated .AND. middle == SELF:_left
                 SELF:_middle := middle
                 middle:_skipState := RecordBitmap.RecordMatchState.Match
             ENDIF
@@ -889,6 +914,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _continuation AS ISqlSelectRowSource
     INTERNAL PROPERTY BufferedCount AS INT GET SELF:_rows:Count
     INTERNAL PROPERTY HasContinuation AS LOGIC GET SELF:_continuation != NULL
+    INTERNAL PROPERTY FilterRecordCount AS INT GET IIF(SELF:_records != NULL .AND. SELF:_index < SELF:_records:Count, SELF:_records:Count, 0)
 
     INTERNAL CONSTRUCTOR(first AS IRdd, records AS List<LONG>)
         SELF:_tableRdds := <IRdd>{first}
@@ -903,6 +929,14 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         SELF:_outerJoinState := outerJoinState
         SELF:_count := count
         SELF:_continuation := continuation
+        RETURN
+
+    INTERNAL METHOD FilterRecords(matches AS List<LONG>) AS VOID
+        // Keep only unseen candidates. BufferLeft still needs the original driving list for estimates.
+        matches:RemoveAll({ rec => SELF:_records:BinarySearch(rec) < SELF:_index })
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.JoinKeySkips, SELF:_records:Count - SELF:_index - matches:Count)
+        SELF:_records := matches
+        SELF:_index := 0
         RETURN
 
     INTERNAL METHOD PositionRow(index AS INT) AS VOID

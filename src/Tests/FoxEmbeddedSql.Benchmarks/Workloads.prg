@@ -1266,11 +1266,24 @@ FUNCTION AdjacentJoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VO
     UPDATE exact_rows SET bucket = grp
     SELECT id, grp FROM exact_rows WHERE id <= 300 INTO CURSOR adj_b
     SELECT id FROM adj_b INTO CURSOR adj_a
+    SELECT grp FROM adj_b INTO CURSOR adj_c
     SELECT id FROM adj_b WHERE id <= 16 INTO CURSOR adj_d
+    LOCAL measure := { clause, expected, joins =>
+        Console.WriteLine("  " + clause)
+        ReportBenchmark("SELECT COUNT(*) AS matches FROM " + clause + " INTO CURSOR adj_out", ;
+            "adj_out", warmups, iterations, { => VerifyResultCount(expected) }, FALSE, { disabled => CheckJoinStrategy(joins) })
+    } AS Action<STRING, INT, INT>
     // The final 16 keys retain 48 of the 9,600 three-table matches.
-    ReportBenchmark("SELECT COUNT(*) AS matches FROM adj_a a JOIN adj_b b ON a.id = b.id " + ;
-        "JOIN exact_rows c ON b.grp = c.bucket JOIN adj_d d ON c.id = d.id INTO CURSOR adj_out", ;
-        "adj_out", warmups, iterations, { => VerifyResultCount(48) }, FALSE, { disabled => CheckJoinStrategy(3) })
+    measure("adj_a a JOIN adj_b b ON a.id = b.id JOIN exact_rows c ON b.grp = c.bucket JOIN adj_d d ON c.id = d.id", 48, 3)
+    VAR driver := "exact_rows a JOIN adj_b b ON a.grp = b.grp JOIN adj_d d ON "
+    measure(driver + "a.id = d.id", 48, 2)
+    // The same keys match 512 driving records by group, exceeding the 400-record budget.
+    measure(driver + "a.grp = d.id", 1536, 2)
+    // Both produce 144 of 28,800 triples. Joining c through b reserves b's filter for adjacent misses.
+    FOREACH VAR key IN <STRING>{"a.grp", "b.grp"}
+        measure("adj_b a JOIN exact_rows b ON a.grp = b.bucket JOIN adj_c c ON " + key + ;
+            " = c.grp JOIN adj_d d ON b.id = d.id", 144, 3)
+    NEXT
     RETURN
 
 STATIC FUNCTION CheckJoinStrategy(expected AS INT) AS Action

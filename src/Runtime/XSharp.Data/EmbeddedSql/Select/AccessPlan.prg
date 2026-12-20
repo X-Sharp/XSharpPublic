@@ -52,6 +52,27 @@ INTERNAL CLASS SqlSelectAccessPlan
         RETURN
 END CLASS
 
+// A short point seek can finish the filter before an ordered probe is needed.
+INTERNAL SEALED CLASS SqlOrderedProbe
+    INTERNAL Range AS SqlRangeBounds
+    INTERNAL Terms AS List<SqlSelectIndexTerm>
+    INTERNAL RangeCount AS INT
+    INTERNAL Candidates AS RecordBitmap
+    INTERNAL PROPERTY IsTrial AS LOGIC GET SELF:Candidates == NULL
+
+    INTERNAL METHOD Matches(rdd AS IRdd) AS LOGIC
+        IF SELF:Range != NULL
+            VAR value := SqlValue.FromField(rdd:GetValue(SELF:Range:RangeField:Ordinal))
+            RETURN !value:IsNull .AND. SELF:Range:ContainsKey(value)
+        ENDIF
+        FOREACH VAR term IN SELF:Terms
+            IF !QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(term:Bounds:RangeField:Ordinal))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+END CLASS
+
 INTERNAL CLASS SqlFieldEquality
     INTERNAL FieldName AS STRING
     INTERNAL FieldPosition AS INT
@@ -120,7 +141,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             LOCAL points := NULL AS SqlSelectIndexTerm
             IF optimizationsEnabled .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               wherePlan:ThreeValueWhere != NULL .AND. wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
+               wherePlan:OrderedProbe == NULL .AND. wherePlan:ThreeValueWhere != NULL .AND. ;
+               wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
@@ -179,17 +201,54 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ExactBitmap := IIF(predicateBitmapIsExact, predicateBitmap, NULL) }
 
     PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
-        rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlRangeBounds, topLimit := 0 AS INT) AS SqlRangeBounds
+        rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
         IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !IsStableDbfSource(rdd) .OR. ;
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
-        RETURN QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, field, ;
-            allowProbe .AND. rdd:RecCount >= Math.Max(1024, topLimit * 8), OUT probe)
+        allowProbe := allowProbe .AND. rdd:RecCount >= Math.Max(1024, topLimit * 8)
+        VAR direct := QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, field, allowProbe, OUT VAR bounds)
+        IF bounds != NULL
+            probe := SqlOrderedProbe{}{Range := bounds}
+        ELSEIF direct == NULL .AND. allowProbe .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. ;
+               CanUseExactBitmap(query, aliases, rdd)
+            probe := OrderedPointProbe(query, aliases, predicate, rdd)
+        ENDIF
+        RETURN direct
+
+    PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+        predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
+        VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
+        IF terms == NULL .OR. !terms:Exists({ term => term:IsPoint })
+            RETURN NULL
+        ENDIF
+        FOREACH VAR term IN terms
+            IF term:Intervals != NULL .OR. (term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds))
+                RETURN NULL
+            ENDIF
+        NEXT
+        // Prefer a complete small candidate set to trial walks on a different tag.
+        FOREACH VAR term IN terms
+            IF term:IsPoint
+                // Several short runs can finish together. Stop only on an expensive duplicate run.
+                LOCAL capped AS LOGIC
+                VAR bitmap := IIF(terms:Count == 1 .AND. term:Keys != NULL .AND. term:Keys:Count <= SmallCandidateLimit, ;
+                    PointSetBitmap(rdd, term, (LONG)rdd:RecCount, NULL, NULL, OUT capped, TRUE), ;
+                    PointBitmap(rdd, term, (LONG)rdd:RecCount, TRUE, OUT capped))
+                IF !capped
+                    IF bitmap != NULL .AND. terms:Count > 1
+                        term:Covered := TRUE
+                        bitmap := FilterRemainingTerms(rdd, terms, bitmap)
+                    ENDIF
+                    RETURN IIF(bitmap != NULL, SqlOrderedProbe{}{Candidates := bitmap}, NULL)
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN SqlOrderedProbe{}{Terms := terms, RangeCount := ranges}
 
     PRIVATE STATIC METHOD OrderedRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
-        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC, probe OUT SqlRangeBounds) AS SqlRangeBounds
+        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC, probe OUT SqlOrderedProbe) AS SqlRangeBounds
         probe := NULL
         IF query:OrderByClause:Count != 1 .OR. query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:IsDistinct .OR. query:TopPercent .OR. query:HavingClause != NULL .OR. aliases:Parent != NULL .OR. ;
@@ -213,14 +272,46 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TrySelectRange(query, aliases, predicate, SqlWorkarea.TryGetRdd(query:TableList[0]), field, ;
             topLimit > 0 .AND. topLimit <= 256, OUT probe, topLimit)
 
-    // Walking a different tag is worthwhile only when most records qualify.
-    PRIVATE STATIC METHOD DenseBitmap(bitmap AS RecordBitmap, rdd AS IRdd, excluded OUT INT) AS LOGIC
-        excluded := 0
+    // Zero selects the candidate scan. A full ORDER BY must decide before streaming its first row.
+    PRIVATE STATIC METHOD OrderedVisitLimit(bitmap AS RecordBitmap, rdd AS IRdd, requested AS INT, ;
+        matches OUT INT, output := NULL AS SqlSelectOutputPlan) AS INT
+        matches := 0
         IF bitmap == NULL .OR. bitmap:Length == 0 .OR. bitmap:Length != rdd:RecCount
-            RETURN FALSE
+            RETURN 0
         ENDIF
-        excluded := bitmap:Length - bitmap:CountMatches()
-        RETURN excluded <= (bitmap:Length >> 2)
+        VAR records := bitmap:Length
+        matches := bitmap:CountMatches()
+        VAR excluded := records - matches
+        VAR dense := excluded <= (records >> 2)
+        IF !SupportsCdxProbes(rdd, records) .OR. matches <= SmallCandidateLimit
+            RETURN IIF(dense, Int32.MaxValue, 0)
+        ENDIF
+        IF dense
+            // One order can miss at most the excluded rows. Several tags share a single allowance.
+            RETURN IIF(output == NULL, matches >> 1, Int32.MaxValue)
+        ENDIF
+        IF requested <= 0
+            // Charge the row and its arrays once, then each projected value. Small sorts can
+            // afford wide rows, but retaining several MiB can outweigh extra index visits.
+            VAR width := 64
+            FOREACH VAR field IN output:FieldList
+                width += 16 + field:Width
+            NEXT
+            VAR retained := (INT64)width * matches
+#ifdef NET8_0_OR_GREATER
+            // The .NET 8 CDX walk allocates about 256 extra bytes per visit on wide projections.
+            retained := Math.Max((INT64)0, retained - (INT64)records * 256)
+#endif
+            VAR savings := Math.Log(matches, 2) / 40.0 + Math.Min(retained, (INT64)(4 * 1024 * 1024)) / (8.0 * 1024 * 1024)
+            RETURN IIF(excluded < matches * savings, Int32.MaxValue, 0)
+        ENDIF
+        // A short lookup can repay a walk even at low density. Bound the loss on clustered misses.
+        VAR expected := (INT64)requested * records / matches
+        VAR budget := matches >> 2
+        IF expected > budget
+            RETURN 0
+        ENDIF
+        RETURN Math.Min(budget, Math.Max(16, (INT)expected * 2))
 
     PRIVATE STATIC METHOD TryIndexOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
         VAR output := state:OutputPlan
@@ -239,9 +330,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR bitmap := IIF(state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap, ;
             state:AccessPlan:ExactBitmap, NULL)
         IF !(rdd IS Workarea VAR area) .OR. area:HasRelations .OR. ;
-           (state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap .AND. !DenseBitmap(bitmap, rdd, OUT VAR _)) .OR. ;
            (bounds == NULL .AND. output:MaxRecords > 0 .AND. output:MaxRecords >= rdd:RecCount)
             RETURN NULL
+        ENDIF
+        VAR limit := 0
+        IF state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap
+            limit := OrderedVisitLimit(bitmap, rdd, output:MaxRecords, OUT VAR matches, output)
+            IF limit == 0
+                IF output:MaxRecords <= 0 .AND. matches > 0
+                    output:OrderedRows:Capacity := matches
+                ENDIF
+                RETURN NULL
+            ENDIF
+            // A failed predicate probe already sampled this order. Retry only a guaranteed walk.
+            IF limit != Int32.MaxValue .AND. state:WherePlan:OrderedProbe?:IsTrial == TRUE
+                RETURN NULL
+            ENDIF
         ENDIF
         VAR item := query:OrderByClause[0]
         VAR ordinal := output:OrderProjectionIndices[1]
@@ -261,7 +365,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             positions[i] := projected:Ordinal
         NEXT
         RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, temporaryOrder, descending, query:OrderByClause} { ;
-            Probe := IIF(state:WherePlan:Probe, state:WherePlan:ProbeRange, NULL), Bounds := bounds, Bitmap := bitmap }
+            Probe := IIF(state:WherePlan:Probe, state:WherePlan:OrderedProbe, NULL), Bounds := bounds, Bitmap := bitmap, ;
+            VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }
 
     PRIVATE STATIC METHOD SupportsIndexOrder(field AS RddFieldInfo) AS LOGIC
         RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
@@ -1069,7 +1174,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN bitmap
 
     PRIVATE STATIC METHOD PointSetBitmap(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
-        aggregation AS SqlSelectAggregationContext, candidates AS RecordBitmap) AS RecordBitmap
+        aggregation AS SqlSelectAggregationContext, candidates AS RecordBitmap, capped OUT LOGIC, ;
+        stopOnRun := FALSE AS LOGIC) AS RecordBitmap
+        capped := FALSE
+        VAR deferred := FALSE
         VAR remaining := candidates?:CountMatches() ?? records
         VAR scan := FALSE
         IF (INT64)term:Keys:Count * 4 >= remaining
@@ -1112,6 +1220,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         bounds:UpperValue := key
                         // The inclusive probe can stop just beyond a complete 65-entry run.
                         IF bounds:ContainsKey(USUAL{rdd:GetValue(bounds:RangeField:Ordinal)})
+                            IF stopOnRun
+                                deferred := TRUE
+                                RETURN FALSE
+                            ENDIF
                             IF runs == NULL
                                 runs := List<OBJECT>{}
                                 descending := IsDescendingOrder(rdd, bounds:OrderNumber)
@@ -1144,6 +1256,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             END TRY
         }, bounds:OrderNumber)
+        capped := deferred .AND. rdd:RecCount == records
         IF !success .OR. rdd:RecCount != records
             RETURN NULL
         ENDIF
@@ -1169,7 +1282,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF adaptive .AND. term:Keys != NULL
-            RETURN PointSetBitmap(rdd, term, records, aggregation, candidates)
+            RETURN PointSetBitmap(rdd, term, records, aggregation, candidates, OUT capped)
         ENDIF
         IF !bounded .AND. term:Keys == NULL
             RETURN RangeBitmap(rdd, bounds, records, NULL, term)
@@ -1229,7 +1342,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, ;
         terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
-        joinSource := FALSE AS LOGIC) AS RecordBitmap
+        joinSource := FALSE AS LOGIC, pointsCapped := FALSE AS LOGIC) AS RecordBitmap
         complete := TRUE
         coverage := NULL
         LOCAL result := NULL AS RecordBitmap
@@ -1259,7 +1372,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 IF checkSize .AND. SmallCandidateSet(result)
                     IF joinSource
-                        RETURN FilterJoinTerms(rdd, terms, result)
+                        RETURN FilterRemainingTerms(rdd, terms, result)
                     ENDIF
                     complete := FALSE
                     EXIT
@@ -1267,7 +1380,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 checkSize := FALSE
                 LOCAL bitmap AS RecordBitmap
                 IF term:IsPoint
-                    bitmap := PointBitmap(rdd, term, records, priority == 0, OUT VAR capped, NULL, priority == 3 .AND. !joinSource, result)
+                    VAR capped := pointsCapped .AND. priority == 0
+                    bitmap := IIF(capped, NULL, PointBitmap(rdd, term, records, priority == 0, OUT capped, ;
+                        NULL, priority == 3 .AND. !joinSource, result))
                     IF bitmap == NULL
                         IF capped
                             points ??= List<SqlSelectIndexTerm>{}
@@ -1293,7 +1408,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         IF term:Intervals == NULL
                             rangeCount--
                         ENDIF
-                        IF !joinSource .AND. !QueryOptimizer.BindSelectRange(term:Bounds)
+                        IF term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds)
                             LOOP
                         ENDIF
                     ENDIF
@@ -1360,8 +1475,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
 
-    // Finish a small source restriction before costing the join or evaluating ON.
-    PRIVATE STATIC METHOD FilterJoinTerms(rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, bitmap AS RecordBitmap) AS RecordBitmap
+    PRIVATE STATIC METHOD FilterRemainingTerms(rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, bitmap AS RecordBitmap) AS RecordBitmap
         IF !RunIndexProbe(rdd, { =>
             FOREACH VAR term IN terms
                 IF term:Covered
@@ -1384,21 +1498,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         tableName AS STRING, rdd AS IRdd, predicate REF SqlExpressionPlan, exact OUT LOGIC, ;
-        aggregation := NULL AS SqlSelectAggregationContext, probeRange := NULL AS SqlRangeBounds, ;
+        aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
         points := NULL AS SqlSelectIndexTerm) AS RecordBitmap
         exact := FALSE
         VAR records := (LONG)rdd:RecCount
         VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd)
-        LOCAL bitmap := NULL AS RecordBitmap
+        LOCAL bitmap := probe?:Candidates AS RecordBitmap
         LOCAL terms := NULL AS SqlTermCoverage[]
         VAR complete := TRUE
-        IF canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, records)
+        IF bitmap == NULL .AND. canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SupportsCdxProbes(rdd, records)
             // Scalar subqueries enter here without the outer SELECT's OR seed check.
             IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
                 points ??= QueryOptimizer.SelectPoints(query:WhereClause, predicate, aliases, rdd)
             ENDIF
-            VAR bounds := probeRange ?? QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _)
-            IF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
+            VAR bounds := IIF(probe != NULL, probe:Range, ;
+                QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _))
+            IF probe?:Terms != NULL
+                // Every point lookup already exceeded its limit before the ordered trial.
+                IF probe:Terms:Count == 1
+                    bitmap := PointBitmap(rdd, probe:Terms[0], records, FALSE, OUT VAR _, NULL, TRUE)
+                ELSE
+                    bitmap := CompoundBitmap(rdd, records, probe:Terms, probe:RangeCount, OUT complete, OUT terms, FALSE, TRUE)
+                ENDIF
+            ELSEIF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
                 bitmap := RangeBitmap(rdd, bounds, records, aggregation)
             ELSEIF points != NULL .OR. predicate:Kind == SqlExpressionPlanKind.InOp .OR. ;
                    (predicate:Kind == SqlExpressionPlanKind.Compare .AND. (predicate:Op == XTokenType.EQ .OR. predicate:Op == XTokenType.EEQ))
@@ -1471,7 +1593,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL tableName := tableNames[0] AS STRING
             VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "SELECT bitmap source")
             VAR queryBitmap := SelectBitmap(selectCtx, aliases, tableName, tableRdd, ;
-                REF wherePlan:ThreeValueWhere, OUT predicateBitmapIsExact, aggregation, wherePlan:ProbeRange, points)
+                REF wherePlan:ThreeValueWhere, OUT predicateBitmapIsExact, aggregation, wherePlan:OrderedProbe, points)
             IF queryBitmap == NULL
                 RETURN SqlSelectCandidateStrategy.Unfiltered
             ENDIF

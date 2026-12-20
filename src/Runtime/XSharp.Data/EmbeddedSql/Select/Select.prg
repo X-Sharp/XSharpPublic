@@ -90,7 +90,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
-    INTERNAL ProbeRange AS SqlRangeBounds
+    INTERNAL OrderedProbe AS SqlOrderedProbe
     INTERNAL Probe AS LOGIC
 END CLASS
 
@@ -644,14 +644,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregateMode
                     IF !aggregationContext:HasCount .AND. aggregationContext:MinMaxField != NULL
                         wherePlan:IndexRange := TrySelectRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:ProbeRange)
+                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:OrderedProbe)
                         aggregationContext:IndexRange := wherePlan:IndexRange
+                        aggregationContext:OrderedProbe := wherePlan:OrderedProbe
                     ENDIF
                 ELSE
                     wherePlan:IndexRange := OrderedRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                        projections, allowProbe, OUT wherePlan:ProbeRange)
+                        projections, allowProbe, OUT wherePlan:OrderedProbe)
                 ENDIF
-                wherePlan:Probe := wherePlan:ProbeRange != NULL
+                wherePlan:Probe := wherePlan:OrderedProbe?:IsTrial == TRUE
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                 hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope, aggregationContext)
@@ -696,8 +697,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             executionState:HavingCodeBlock := havingCodeBlock
 
             IF wherePlan:Probe .AND. !IIF(aggregateMode, ;
-                TryReadIndexMinMax(aggregationContext, aggregationContext:Groups[0], wherePlan:ThreeValueWhere), ;
-                TryAdaptiveTop(executionState, aliasScope))
+                TryReadIndexMinMax(aggregationContext, aggregationContext:Groups[0], wherePlan:OrderedProbe), ;
+                TryAdaptiveTop(executionState, TryIndexOrder(executionState, aliasScope)))
                 wherePlan:Probe := FALSE
                 executionState:AccessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                     hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
@@ -905,11 +906,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     // Fixed TOP buffers rows until finalization. A failed trial can therefore discard them safely.
-    PRIVATE STATIC METHOD TryAdaptiveTop(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS LOGIC
-        VAR rows := TryIndexOrder(state, aliases)
+    PRIVATE STATIC METHOD TryAdaptiveTop(state AS SqlSelectExecutionState, rows AS SqlSelectIndexRows) AS LOGIC
         IF rows == NULL .OR. state:OutputPlan:HasDynamicProjections
             RETURN FALSE
         ENDIF
+        VAR scan := state:AccessPlan:RowSource
         state:AccessPlan:RowSource := rows
         state:OutputPlan:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
@@ -922,11 +923,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             END TRY
         })
         IF !success
+            state:AccessPlan:RowSource := scan
             state:OutputPlan:OrderedRows:Clear()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopPlans)
+        IF rows:Bitmap != NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
+        ELSE
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopPlans)
+        ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
         RETURN TRUE
 
@@ -938,6 +944,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outputPlan:HasOrderBy .AND. SqlOptimizationsEnabled() .AND. ;
            !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
             indexedOrder := TryIndexOrder(state, aliasScope)
+            IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
+                IF subquery == NULL .AND. outputPlan:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
+                    RETURN
+                ENDIF
+                indexedOrder := NULL
+            ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                 outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
             ENDIF

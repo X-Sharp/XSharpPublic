@@ -152,17 +152,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN FALSE
             END TRY
-            IF aggContext?:MinMaxField != NULL
+            IF aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
-                    aggContext:MinMaxField, TRUE, OUT aggContext:ProbeRange)
-                IF aggContext:ProbeRange != NULL
+                    aggContext:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
+                IF aggContext:OrderedProbe?:IsTrial == TRUE
                     aggContext:ProbeAliases := aliasScope
                 ENDIF
             ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL .AND. ;
                !ContainsPotentiallyVolatileExpression(query:WhereClause)
-                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, aggContext)
+                VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, ;
+                    aggContext, aggContext?:OrderedProbe)
                 IF exact .AND. aggContext != NULL
                     aggContext:ExactBitmap := candidateBitmap
                 ENDIF
@@ -285,10 +286,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF aliases == NULL
                 direct := TryReadDirectAggregate(query, context, aggGroup)
             ELSE
-                direct := TryReadIndexMinMax(context, aggGroup, plan:WherePlan)
+                direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
                     plan:InnerBitmap := SelectBitmap(query, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, ;
-                        OUT VAR exact, context, context:ProbeRange)
+                        OUT VAR exact, context, context:OrderedProbe)
                     IF exact
                         context:ExactBitmap := plan:InnerBitmap
                         direct := TryReadDirectAggregate(query, context, aggGroup)

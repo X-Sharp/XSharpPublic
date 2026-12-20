@@ -1389,6 +1389,67 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("skip"), InlineData("id"), InlineData("bottom"), InlineData("goto")];
+        PUBLIC METHOD BitmapOrderReadFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                VAR endpoints := operation == "bottom"
+                VAR fallback := operation == "goto"
+                IF fallback
+                    // One matching key precedes a long gap. Fail on the second candidate of the retry.
+                    DbGoTo(1)
+                    FieldPut(2, 12000)
+                    DbGoTo(512)
+                ELSE
+                    RuntimeState.DataSession:CurrentWorkarea:Found := TRUE
+                ENDIF
+                VAR position := i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}"
+                VAR plan := IIF(endpoints, "BitmapIndexMinMaxPlans", "BitmapIndexOrderPlans")
+                VAR plans := SqlOptimizationCount(plan)
+                VAR counts := SqlOptimizationCount("BitmapCountPlans")
+                VAR retries := SqlOptimizationCount("AdaptiveTopFallbacks")
+                driver:QtyReads := 0
+                driver:Fault := operation
+                // The two WHERE tags never read qty. Wait for the first output row or MIN.
+                driver:FailWhen := { => driver:QtyReads > 0 }
+                LOCAL execute := { =>
+                    IF endpoints
+                        SELECT COUNT(*), MIN(qty), MAX(qty) FROM faultrows ;
+                            WHERE id <= 1022 AND bucket <= 19 INTO CURSOR hits
+                    ELSEIF fallback
+                        SELECT TOP 3 id FROM faultrows WHERE id <= 704 AND bucket <= 23 ORDER BY qty DESC INTO CURSOR hits
+                    ELSE
+                        SELECT TOP 3 id FROM faultrows WHERE id <= 1022 AND bucket <= 19 ORDER BY qty INTO CURSOR hits
+                    ENDIF
+                } AS Action
+                _TALLY := 77
+                IF operation == "id"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(plans, SqlOptimizationCount(plan))
+                Check.Equal(counts, SqlOptimizationCount("BitmapCountPlans"))
+                Check.Equal(retries + IIF(fallback, 1, 0), SqlOptimizationCount("AdaptiveTopFallbacks"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("hits"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(position, i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}")
+                execute()
+                IF endpoints
+                    VerifyTable(1, "Publish the count only with both endpoints", TRUE, {{640, 10, 10120}})
+                    Check.Equal(counts + 1, SqlOptimizationCount("BitmapCountPlans"))
+                ELSEIF fallback
+                    VerifyTable(3, "Discard the first buffered match before retrying", TRUE, {{1}, {696}, {695}})
+                    Check.Equal(retries + 2, SqlOptimizationCount("AdaptiveTopFallbacks"))
+                ELSE
+                    VerifyTable(3, "Retry the ordered bitmap from its first match", TRUE, {{1}, {2}, {3}})
+                ENDIF
+                Check.Equal(plans + IIF(fallback, 0, 1), SqlOptimizationCount(plan))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD CompoundReadFailure(unionRange AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

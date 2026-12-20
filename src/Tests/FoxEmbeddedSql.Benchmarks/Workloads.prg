@@ -533,16 +533,23 @@ STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projecti
     }, FALSE)
     RETURN
 
-STATIC FUNCTION PrepareBitmapRows(rows AS INT) AS VOID
+STATIC FUNCTION PrepareBitmapRows(rows AS INT, wide := FALSE AS LOGIC) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
-    CREATE CURSOR exact_rows (id I, rev I, grp I, bucket I)
+    IF wide
+        CREATE CURSOR exact_rows (id I, rev I, grp I, bucket I, descr C(128))
+    ELSE
+        CREATE CURSOR exact_rows (id I, rev I, grp I, bucket I)
+    ENDIF
     FOR VAR n := 1 TO rows
         DbAppend()
         FieldPut(1, n)
         FieldPut(2, rows + 1 - n)
         FieldPut(3, (n - 1) % 100)
         FieldPut(4, n % 2)
+        IF wide
+            FieldPut(5, "row " + n:ToString())
+        ENDIF
     NEXT
     INDEX ON id TAG byid
     INDEX ON rev TAG byrev
@@ -854,6 +861,58 @@ FUNCTION BitmapAccessAdaptiveBenchmark(warmups AS INT, iterations AS INT) AS VOI
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{182}, " WHERE dayval <= {^2024-06-30}")
     RETURN
 
+FUNCTION OrderedAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(3200, TRUE)
+    INDEX ON bucket TAG bybucket
+    OrdSetFocus(0)
+    LOCAL measure := { columns, clause, count, first, stride =>
+        VAR ordered := SqlOptimizationCount("IndexOrderedPlans")
+        VAR visits := SqlOptimizationCount("IndexOrderedTopRows")
+        ReportOrderedRows(warmups, iterations, columns, clause, count, first, stride)
+        visits := SqlOptimizationCount("IndexOrderedTopRows") - visits
+        IF SqlOptimizationCount("IndexOrderedPlans") > ordered
+            VAR peak := SqlOptimizationCount("LastIndexOrderPeak")
+            Console.WriteLine(i"  Peak buffered rows {peak}")
+        ELSEIF visits > 0
+            VAR scanned := visits / (warmups + iterations)
+            Console.WriteLine(i"  Indexed rows visited per query {scanned:F0}")
+        ENDIF
+    } AS Action<STRING, STRING, INT, INT, INT>
+
+    // At 50% selectivity compare a leading gap with evenly spaced matches.
+    FOREACH VAR columns IN <STRING>{"id", "id, rev, grp, bucket, descr"}
+        measure(columns, "id <= 1600 ORDER BY rev", 1600, 1600, -1)
+        measure(columns, "bucket = 0 ORDER BY rev", 1600, 3200, -2)
+    NEXT
+    measure("id", "id <= 160 ORDER BY rev", 160, 160, -1)
+    measure("id", "id > 800 ORDER BY rev", 2400, 3200, -1)
+    measure("id, rev, grp, bucket, descr", "id <= 2300 ORDER BY rev", 2300, 2300, -1)
+
+    VAR compound := "bucket = 0 AND id <= 1600"
+    VAR spaced := "grp IN (0, 25, 50, 75)"
+    VAR ends := "id <= 256 OR id >= 2945"
+    measure("TOP 10 id", "id > 1600 ORDER BY rev", 10, 3200, -1)
+    measure("TOP 10 id", "id <= 1600 ORDER BY rev", 10, 1600, -1)
+    measure("TOP 10 id", "bucket = 0 ORDER BY rev", 10, 3200, -2)
+    measure("TOP 10 id", compound + " ORDER BY rev", 10, 1600, -2)
+    measure("TOP 10 id", spaced + " ORDER BY rev DESC", 10, 1, 25)
+    measure("TOP 10 id", ends + " ORDER BY rev", 10, 3200, -1)
+    // All 800 odd IDs tie for first place and retain physical order.
+    measure("TOP 10 id", "id <= 1600 ORDER BY bucket DESC", 800, 1, 2)
+
+    ReportExactAggregate(warmups, iterations, "MIN(rev)", <INT>{1}, " WHERE id > 1600")
+    ReportExactAggregate(warmups, iterations, "MIN(rev)", <INT>{1601}, " WHERE id <= 1600")
+    ReportExactAggregate(warmups, iterations, "MAX(rev)", <INT>{3200}, " WHERE id <= 1600")
+    ReportExactAggregate(warmups, iterations, "MIN(rev), MAX(rev)", <INT>{1, 3199}, " WHERE bucket = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*), MIN(rev), MAX(rev)", <INT>{800, 1601, 3199}, " WHERE " + compound)
+    ReportExactAggregate(warmups, iterations, "MIN(id), MAX(rev)", <INT>{1, 3200}, " WHERE " + spaced)
+    ReportExactAggregate(warmups, iterations, "COUNT(*), MIN(rev), MAX(rev)", <INT>{512, 1, 3200}, " WHERE " + ends)
+
+    DbCloseArea("exact_rows")
+    PrepareBitmapRows(8192, TRUE)
+    measure("id, rev, grp, bucket, descr", "id <= 5800 ORDER BY rev", 5800, 5800, -1)
+    RETURN
+
 STATIC FUNCTION PrepareTypedBitmapRows() AS VOID
     CREATE CURSOR exact_rows (id I, dayval D, qty N(8,2))
     VAR startDate := SToD("20231231")
@@ -871,10 +930,14 @@ STATIC FUNCTION PrepareTypedBitmapRows() AS VOID
 STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS STRING, ;
         first AS INT, stride AS INT, fullCount := 0 AS INT, limit := 10 AS INT) AS VOID
     VAR columns := IIF(fullCount == 0, i"TOP {limit} id", "id")
+    ReportOrderedRows(warmups, iterations, columns, clause, IIF(fullCount == 0, limit, fullCount), first, stride)
+    RETURN
+
+STATIC FUNCTION ReportOrderedRows(warmups AS INT, iterations AS INT, columns AS STRING, clause AS STRING, ;
+        count AS INT, first AS INT, stride AS INT) AS VOID
     VAR query := i"SELECT {columns} FROM exact_rows WHERE {clause} INTO CURSOR exact_out"
     Console.WriteLine(i"  {columns} WHERE {clause}")
     ReportBenchmark(query, "exact_out", warmups, iterations, { =>
-        VAR count := IIF(fullCount == 0, limit, fullCount)
         VerifyTopRows(count)
         FOR VAR row := 1 TO count
             DbGoTo(row)

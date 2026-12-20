@@ -56,7 +56,8 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _temporaryOrder AS LONG
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Bitmap AS RecordBitmap
-    INTERNAL Probe AS SqlRangeBounds
+    INTERNAL Probe AS SqlOrderedProbe
+    INTERNAL VisitLimit AS INT
     INTERNAL Abandoned AS LOGIC
     PRIVATE _descending AS LOGIC
     PRIVATE _step AS INT
@@ -142,8 +143,16 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
             SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
         ENDIF
         DO WHILE TRUE
-            // After 64 visits require one match per pair. Always finish the cutoff group.
-            IF SELF:Probe != NULL
+            // Always finish the cutoff group. Give up early if the first half of a trial misses entirely.
+            IF SELF:VisitLimit > 0
+                VAR buffered := SELF:_output:OrderedRows:Count
+                IF buffered < SELF:_output:MaxRecords .AND. (SELF:_visited >= SELF:VisitLimit .OR. ;
+                   (buffered == 0 .AND. SELF:_visited >= Math.Max(16, SELF:VisitLimit >> 1)))
+                    SELF:Abandoned := TRUE
+                    RETURN FALSE
+                ENDIF
+            ELSEIF SELF:Probe != NULL
+                // Without a bitmap require one match per pair after the first 64 visits.
                 VAR buffered := SELF:_output:OrderedRows:Count
                 IF buffered < SELF:_output:MaxRecords .AND. ((SELF:_visited >= 16 .AND. buffered == 0) .OR. ;
                    (SELF:_visited >= 64 .AND. buffered < (SELF:_visited >> 1)))
@@ -168,8 +177,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
                 RETURN FALSE
             ENDIF
             IF SELF:Probe != NULL
-                VAR value := SqlValue.FromField(SELF:_rdd:GetValue(SELF:Probe:RangeField:Ordinal))
-                IF value:IsNull .OR. !SELF:Probe:ContainsKey(value)
+                IF !SELF:Probe:Matches(SELF:_rdd)
                     LOOP
                 ENDIF
                 RETURN TRUE

@@ -71,6 +71,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL InferredFieldDefinition AS SqlFieldDefinition
     INTERNAL IsDistinct AS LOGIC
+    INTERNAL CanStopEarly AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap
 END CLASS
 

@@ -177,7 +177,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := InferCorrelatedScalarResultFieldDefinition(scalarQuery, outerScope)
             ENDIF
-            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. HasStableSubqueryExpressions(scalarQuery)
+            IF CanOptimizeSubqueries(outerScope) .AND. subqueryResults != NULL .AND. HasStableQueryExpressions(scalarQuery)
                 IF result:ScalarEvaluator == NULL
                     result:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(scalarQuery, outerScope)
                 ENDIF
@@ -304,8 +304,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF shouldDefer
             result:HasRows := FALSE
-            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ExistsEvaluator == NULL .AND. ;
-               HasStableSubqueryExpressions(existsQuery, TRUE)
+            IF CanOptimizeSubqueries(outerScope) .AND. subqueryResults != NULL .AND. result:ExistsEvaluator == NULL .AND. ;
+               HasStableQueryExpressions(existsQuery, SqlReuseScope.Correlated, TRUE)
                 result:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(existsQuery, outerScope)
             ENDIF
             result:IsPrepared := TRUE
@@ -353,8 +353,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF shouldDefer
             result:Values := List<USUAL>{}
-            IF expression:IsIn() .AND. CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. ;
-               result:InEvaluator == NULL .AND. HasStableSubqueryExpressions(subquery)
+            IF expression:IsIn() .AND. CanOptimizeSubqueries(outerScope) .AND. subqueryResults != NULL .AND. ;
+               result:InEvaluator == NULL .AND. HasStableQueryExpressions(subquery)
                 result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerScope)
             ENDIF
             result:IsPrepared := TRUE

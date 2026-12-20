@@ -17,10 +17,17 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL ENUM SqlReuseScope
+    MEMBER Statement
+    MEMBER Correlated
+    MEMBER Nested
+END ENUM
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
-        RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+    PRIVATE STATIC METHOD CanOptimizeSubqueries(outerScope := NULL AS SqlCorrelationScope) AS LOGIC
+        RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled() .AND. ;
+            (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
 
     INTERNAL STATIC METHOD RestoreSourcePosition(rdd AS IRdd, savedRecNo AS LONG, ;
         wasBof AS LOGIC, wasEof AS LOGIC, areaScope AS SqlWorkAreaScope) AS VOID
@@ -47,6 +54,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
+    PRIVATE STATIC METHOD IsZeroArgDeleted(callExpr AS SqlFunctionCallExpressionContext) AS LOGIC
+        RETURN callExpr:FunctionToken != NULL .AND. callExpr:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
+            (callExpr:Exprs == NULL .OR. callExpr:Exprs:Count == 0)
+
     INTERNAL STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF expression == NULL
@@ -69,10 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerScope, subqueryResults)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            LOCAL isZeroArgDeleted := functionCall:FunctionToken != NULL .AND. ;
-                functionCall:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
-                (functionCall:Exprs == NULL .OR. functionCall:Exprs:Count == 0) AS LOGIC
-            IF !isZeroArgDeleted .AND. !SqlFunctionClassification.IsPureFunction(functionCall)
+            IF !IsZeroArgDeleted(functionCall) .AND. !SqlFunctionClassification.IsPureFunction(functionCall)
                 RETURN FALSE
             ENDIF
         ELSEIF expression IS SqlSimpleExpressionContext
@@ -223,6 +231,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN field
 
+    // DISTINCT, GROUP BY and UNION evaluate projections. Even a pure cast can fail.
+    PRIVATE STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
+        VAR aliases := SqlAliasScope{query:TableAliases}
+        RETURN !query:SelectList:Any({ item => !(item IS SqlWildcardExpressionContext) .AND. ;
+            EarlyExitOperandType(item, aliases) == NULL })
+
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID
         VAR source := (STRING)query:TableList[0]
@@ -286,29 +300,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             groupColumns:Add(field:Name)
         NEXT
         RETURN TRUE
-
-    PRIVATE STATIC METHOD IsAllowedInGroupedExistsProjection(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, innerTable AS STRING, groupColumns AS HashSet<STRING>) AS LOGIC
-        IF expression == NULL .OR. expression IS SqlLiteralExpressionContext .OR. ;
-           expression IS SqlWildcardExpressionContext
-            RETURN TRUE
-        ENDIF
-        IF expression IS SqlNameExpressionContext VAR field
-            IF field:IsMemoryVariable(aliases)
-                RETURN TRUE
-            ENDIF
-            IF !String.IsNullOrEmpty(field:Table) .AND. ;
-               !String.Equals(ResolveSourceTable(field:Table, aliases), innerTable, StringComparison.OrdinalIgnoreCase)
-                RETURN FALSE
-            ENDIF
-            RETURN groupColumns:Contains(field:Name)
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext
-            RETURN FALSE
-        ENDIF
-        LOCAL allowed := TRUE AS LOGIC
-        expression:ForEachChild({ child => allowed := allowed .AND. IsAllowedInGroupedExistsProjection(child, aliases, innerTable, groupColumns) })
-        RETURN allowed
 
     PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
         innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
@@ -501,12 +492,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN AnyBranchExpression(branch, whereClause, { expr, allowAliases => ;
             HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
 
-    // Check the whole query before evaluating even the first independent UNION branch.
-    PRIVATE STATIC METHOD HasStableSubqueryExpressions(query AS FoxSelectContext, ;
-        existsOnly := FALSE AS LOGIC, derived := FALSE AS LOGIC) AS LOGIC
-        // Only a simple EXISTS skips projection evaluation.
-        VAR skipProjection := existsOnly .AND. query:UnionBranches:Count == 0
-        IF AnyBranchExpression(query, query:WhereClause, { expr, allowAliases => !IsStableForReuse(expr, derived) }, skipProjection)
+    PRIVATE STATIC METHOD HasStableDmlExpressions(source AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
+        update AS FoxUpdateContext) AS LOGIC
+        IF !IsStableForReuse(whereClause, TRUE, TRUE) .OR. ;
+           (source != NULL .AND. !HasStableQueryExpressions(source, SqlReuseScope.Statement))
+            RETURN FALSE
+        ENDIF
+        IF update != NULL
+            FOREACH VAR value IN update:ValueList
+                IF !IsStableForReuse(value, TRUE)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN TRUE
+
+    // Inspect siblings before preparing any one of them. A correlated cache key
+    // cannot account for an additional nested dependency in the same scope.
+    PRIVATE STATIC METHOD HasStableQueryExpressions(query AS FoxSelectContext, ;
+        scope := SqlReuseScope.Correlated AS SqlReuseScope, existsOnly := FALSE AS LOGIC) AS LOGIC
+        VAR skipProjection := existsOnly .AND. CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
+        IF AnyBranchExpression(query, query:WhereClause, { expr, allowAliases => ;
+            !IsStableForReuse(expr, scope != SqlReuseScope.Correlated, ;
+                scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) }, skipProjection)
             RETURN FALSE
         ENDIF
         FOREACH VAR buffering IN query:SourceBufferingExpressions
@@ -515,33 +523,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         FOREACH VAR source IN query:DerivedTables:Values
-            IF !HasStableSubqueryExpressions(source, FALSE, TRUE)
+            IF !HasStableQueryExpressions(source, SqlReuseScope.Nested)
                 RETURN FALSE
             ENDIF
         NEXT
         FOREACH VAR branch IN query:UnionBranches
-            IF !HasStableSubqueryExpressions(branch, FALSE, derived)
+            IF !HasStableQueryExpressions(branch, scope)
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD IsStableForReuse(expression AS SqlExpressionContext, derived AS LOGIC) AS LOGIC
+    PRIVATE STATIC METHOD IsStableForReuse(expression AS SqlExpressionContext, inspectNested AS LOGIC, ;
+        allowDeleted := FALSE AS LOGIC) AS LOGIC
         IF expression == NULL
             RETURN TRUE
         ENDIF
-        // Derived sources have their own scope. Only there can nested queries
-        // be checked independently of the outer correlation key.
         IF expression IS SqlSubqueryExpressionContext VAR nested
-            RETURN derived .AND. HasStableSubqueryExpressions(nested:Subquery, FALSE, TRUE) .AND. ;
-                IsStableForReuse(nested:ValueExpression, TRUE)
+            RETURN inspectNested .AND. IsStableForReuse(nested:ValueExpression, TRUE) .AND. ;
+                HasStableQueryExpressions(nested:Subquery, SqlReuseScope.Nested, nested:IsExists())
         ENDIF
         IF expression IS SqlSimpleExpressionContext .OR. ;
-           (expression IS SqlFunctionCallExpressionContext VAR callExpr .AND. !SqlFunctionClassification.IsPureFunction(callExpr))
+           (expression IS SqlFunctionCallExpressionContext VAR callExpr .AND. !SqlFunctionClassification.IsPureFunction(callExpr) .AND. ;
+            !(allowDeleted .AND. IsZeroArgDeleted(callExpr)))
             RETURN FALSE
         ENDIF
         LOCAL stable := TRUE AS LOGIC
-        expression:ForEachChild({ child => stable := stable .AND. IsStableForReuse(child, derived) })
+        expression:ForEachChild({ child => stable := stable .AND. IsStableForReuse(child, inspectNested, allowDeleted) })
         RETURN stable
 
     PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC

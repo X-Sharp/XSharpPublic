@@ -74,9 +74,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
         inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS SqlFieldDefinition, ;
-        plan OUT SqlInMemorySubqueryPlan) AS LOGIC
+        plan OUT SqlInMemorySubqueryPlan, volatileOwner := FALSE AS LOGIC) AS LOGIC
         plan := NULL
         IF kind == SqlInMemorySubqueryKind.Exists
+            IF query:IsDistinct .AND. !CanSkipMaterializedExistsProjection(query)
+                RETURN FALSE
+            ENDIF
             ValidateExistsProjection(query, aliasScope)
         ENDIF
 
@@ -153,7 +156,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             END TRY
             // A projection can change which records qualify on the next scan.
-            VAR stable := HasStableSubqueryExpressions(query, kind == SqlInMemorySubqueryKind.Exists)
+            VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
+                kind == SqlInMemorySubqueryKind.Exists)
             IF stable .AND. aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
@@ -183,6 +187,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             GroupScope := groupScope, ;
             InferredFieldDefinition := inferredFieldDef, ;
             IsDistinct := query:IsDistinct, ;
+            CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
+                (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
+                 EarlyExitOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
+                IsSafeEarlyExitPredicate(query:WhereClause, aliasScope), ;
             InnerBitmap := innerBitmap }
         RETURN TRUE
 
@@ -207,7 +215,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR aliasScope := SqlAliasScope{query:TableAliases, IIF(correlated, outerScope?:AliasScope, NULL)}
                     LOCAL liveNulls := IIF(correlated, outerScope?:NullExtendedTables, NULL) AS Dictionary<STRING,LOGIC>
                     IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, rawInnerTable, buildRdd, ;
-                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan)
+                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan, ;
+                        correlated .AND. outerScope?:HasVolatileExpressions == TRUE)
                         result:InMemoryPlanUnavailable := TRUE
                         RETURN FALSE
                     ENDIF
@@ -268,8 +277,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 plan:AggregationContext:CurrencyAggregates, 0}
         ENDIF
 
-        LOCAL foundExists := FALSE AS LOGIC
-        LOCAL hasScalarValue := FALSE AS LOGIC
+        LOCAL matches := 0 AS INT
         LOCAL scalarValue := SqlValue.NullValue AS USUAL
         LOCAL values := NULL AS List<USUAL>
         LOCAL distinctValues := NULL AS HashSet<USUAL>
@@ -311,8 +319,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 DO WHILE nextRec > 0
                     IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF foundExists, ;
-                            REF hasScalarValue, REF scalarValue, values, distinctValues)
+                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF matches, ;
+                            REF scalarValue, values, distinctValues)
                             EXIT
                         ENDIF
                     ENDIF
@@ -324,8 +332,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
                     IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF foundExists, ;
-                            REF hasScalarValue, REF scalarValue, values, distinctValues)
+                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF matches, ;
+                            REF scalarValue, values, distinctValues)
                             EXIT
                         ENDIF
                     ENDIF
@@ -336,14 +344,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Exists
-            result:HasRows := foundExists
+            result:HasRows := matches != 0
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryExistsExecutions)
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
                 result:Value := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
             ELSE
-                result:Value := IIF(hasScalarValue, scalarValue, SqlValue.NullValue)
+                // The ordinary cursor reports cardinality after all row expressions have run.
+                IF matches > 1
+                    THROW Error{"Scalar subquery returned more than one record"}
+                ENDIF
+                result:Value := scalarValue
             ENDIF
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := plan:InferredFieldDefinition
@@ -357,26 +369,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD AccumulateInMemorySubqueryRow(plan AS SqlInMemorySubqueryPlan, ;
-        kind AS SqlInMemorySubqueryKind, aggGroup AS SqlAggregateGroup, foundExists REF LOGIC, ;
-        hasScalarValue REF LOGIC, scalarValue REF USUAL, values AS List<USUAL>, ;
-        distinctValues AS HashSet<USUAL>) AS LOGIC
+        kind AS SqlInMemorySubqueryKind, aggGroup AS SqlAggregateGroup, matches REF INT, ;
+        scalarValue REF USUAL, values AS List<USUAL>, distinctValues AS HashSet<USUAL>) AS LOGIC
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Exists
-            foundExists := TRUE
-            RETURN TRUE
+            matches := 1
+            RETURN plan:CanStopEarly
         CASE SqlInMemorySubqueryKind.Scalar
             IF aggGroup != NULL
                 UpdateGroup(aggGroup, plan:AggregationContext)
                 RETURN FALSE
             ENDIF
             VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
-            IF hasScalarValue
-                IF !plan:IsDistinct .OR. !SqlEqualityValueComparer.Instance:Equals(scalarValue, val)
-                    THROW Error{"Scalar subquery returned more than one record"}
-                ENDIF
-            ELSE
-                hasScalarValue := TRUE
+            IF matches == 0
+                matches := 1
                 scalarValue := val
+            ELSEIF !plan:IsDistinct .OR. !SqlEqualityValueComparer.Instance:Equals(scalarValue, val)
+                matches := 2
+                RETURN plan:CanStopEarly
             ENDIF
             RETURN FALSE
         CASE SqlInMemorySubqueryKind.ValueList

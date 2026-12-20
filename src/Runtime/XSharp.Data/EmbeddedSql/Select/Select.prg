@@ -526,11 +526,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF subquery != NULL .AND. !CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
+            VAR hasVolatileExpressions := outerScope?:HasVolatileExpressions == TRUE .OR. ;
+                !HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             derivedScope:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(selectCtx, outerJoinState, subquery, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
+            ExecuteSelectCore(selectCtx, outerJoinState, subquery, sourceWorkAreaScope, outerScope, ;
+                resolvedLongFieldNames, hasVolatileExpressions)
         CATCH failure AS Exception
             statementFailure := failure
             areaScope:Restore()
@@ -550,9 +553,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, subquery AS SqlSubqueryCursorExecution, ;
-        sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
-        outerScope := NULL AS SqlCorrelationScope, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
+        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
             RETURN
@@ -560,7 +562,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
         IF outerJoinState?:OuterJoinRows == NULL .AND. ;
-           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. HasPotentialFlatHashJoin(selectCtx, outerScope))
+           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
+            (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope)))
             LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
@@ -568,7 +571,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
             ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, ;
-                outerScope, resolvedLongFieldNames, subquery)
+                outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
             RETURN
         ENDIF
 
@@ -598,6 +601,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL nullExtendedTables := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
             VAR childCorrelationScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
+            childCorrelationScope:HasVolatileExpressions := hasVolatileExpressions
             FOREACH VAR projectionExpression IN selectCtx:SelectList
                 PrepareSubqueryExpression(projectionExpression, childCorrelationScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
@@ -635,12 +639,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState, aliasScope)
             // The prepared join source already owns and evaluates its ON predicates.
-            VAR joinPlan := IIF(outerJoinState?:DirectFieldScope != NULL, SqlSelectJoinPlan{}, ;
+            VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
                 PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                     wherePlan, multiTableWhereCandidates, childCorrelationScope))
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
-            IF wherePlan:HasWhereClause
+            IF wherePlan:HasWhereClause .AND. !hasVolatileExpressions
                 VAR allowProbe := originalTarget == NULL .AND. subquery == NULL
                 IF aggregateMode
                     IF !aggregationContext:HasCount .AND. aggregationContext:MinMaxField != NULL
@@ -855,8 +859,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
             preparationMode, expressionContext:SubqueryResults)
         plan:HasDecorrelatedSubquery := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
-        plan:SafeForOuterBitmapPruning := IsSafeForOuterBitmapPruning(selectCtx:WhereClause, ;
-            childCorrelationScope, expressionContext:SubqueryResults)
+        plan:SafeForOuterBitmapPruning := !childCorrelationScope:HasVolatileExpressions .AND. ;
+            IsSafeForOuterBitmapPruning(selectCtx:WhereClause, childCorrelationScope, expressionContext:SubqueryResults)
 
         plan:Facts := whereFacts
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;
@@ -1019,6 +1023,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
+        LOCAL prefixScan := NULL AS SqlSelectScanRows
+        IF childCorrelationScope:HasVolatileExpressions .AND. checkJoinOn .AND. tableNames:Count > 2 .AND. ;
+           onPredicates:Count == tableNames:Count - 1 .AND. childCorrelationScope:Parent == NULL .AND. ;
+           SqlOptimizationsEnabled() .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
+           HasSafeJoinPredicates(selectCtx, childCorrelationScope:AliasScope, TRUE)
+            prefixScan := rowSource ASTYPE SqlSelectScanRows
+        ENDIF
         VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
@@ -1030,7 +1041,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
-        IF continueProcessing .AND. aggregateMode .AND. aggregationContext:CanReadDirect
+        IF continueProcessing .AND. aggregateMode .AND. aggregationContext:CanReadDirect .AND. ;
+           !childCorrelationScope:HasVolatileExpressions
             IF aggregationContext:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
                 aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
             ENDIF
@@ -1053,6 +1065,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     includeRecord := MatchesPredicate(predicate:Plan)
                     IF !includeRecord
+                        IF prefixScan != NULL .AND. joinIndex + 2 < tableNames:Count
+                            prefixScan:RejectPrefix(joinIndex + 2)
+                        ENDIF
                         EXIT
                     ENDIF
                 NEXT

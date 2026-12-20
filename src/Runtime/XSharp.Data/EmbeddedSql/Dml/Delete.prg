@@ -37,9 +37,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR targetInfo := ResolveDmlTarget(deleteContext:TableName, sourceContext, "DELETE", FALSE)
             VAR sources := PrepareDmlSources(sourceContext, targetInfo, "DELETE", "DEL", deleteContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, OUT VAR aliases)
+                derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions)
 
-            VAR deletePlan := PrepareDeletePlan(deleteContext:WhereClause, aliases)
+            VAR deletePlan := PrepareDeletePlan(deleteContext:WhereClause, aliases, hasVolatileExpressions)
             CheckWriteTarget(targetInfo:Target)
             LOCAL deletedCount AS LONG
             IF sources == NULL
@@ -59,9 +59,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     PRIVATE STATIC METHOD PrepareDeletePlan(whereClause AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS SqlDmlPlan
+        aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS SqlDmlPlan
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR outerScope := SqlCorrelationScope.Create(aliases)
+        outerScope:HasVolatileExpressions := hasVolatileExpressions
         VAR plan := SqlDmlPlan{subqueryResults, outerScope}
         PrepareDmlWhere(whereClause, plan, SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults})
         RETURN plan

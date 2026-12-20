@@ -1158,7 +1158,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
 
         // The complete ON and WHERE predicates remain checked per candidate pair.
-        IF SqlOptimizationsEnabled() .AND. !selectCtx:HasNestedJoinGroups .AND. ;
+        IF SqlOptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;

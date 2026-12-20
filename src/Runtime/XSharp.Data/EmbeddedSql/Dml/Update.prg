@@ -49,9 +49,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
             VAR sources := PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, OUT VAR aliases, updateContext)
+                derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
 
-            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, sources?:OuterState?:NullExtendedTables)
+            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, ;
+                hasVolatileExpressions, sources?:OuterState?:NullExtendedTables)
             CheckWriteTarget(targetInfo:Target)
             LOCAL updatedCount AS LONG
             IF sources == NULL
@@ -97,9 +98,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
         targetArea AS STRING, aliases AS Dictionary<STRING,STRING>, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlUpdatePlan
+        hasVolatileExpressions AS LOGIC, nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlUpdatePlan
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR outerScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
+        outerScope:HasVolatileExpressions := hasVolatileExpressions
         VAR evaluationContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
         VAR plan := SqlUpdatePlan{subqueryResults, outerScope}
         LOCAL setSubqueryCount := 0 AS INT

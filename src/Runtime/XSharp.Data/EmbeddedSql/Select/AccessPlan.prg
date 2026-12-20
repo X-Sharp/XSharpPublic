@@ -130,7 +130,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR effectiveChildScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
             SqlCorrelationScope.Create(selectCtx:TableAliases, outerJoinState?:NullExtendedTables))
 
-        IF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, wherePlan:Facts, ;
+        IF effectiveChildScope:HasVolatileExpressions
+            // A callback can change the eligibility of a row after candidates are collected.
+            hasVolatilePredicate := TRUE
+        ELSEIF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, wherePlan:Facts, ;
             subqueryResults, effectiveAliases, effectiveChildScope, OUT candidateRows)
             usesMembershipCandidates := TRUE
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
@@ -323,7 +326,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryIndexOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
         VAR output := state:OutputPlan
         VAR query := state:SelectContext
-        IF !RuntimeState.Optimize .OR. output:IsDistinct .OR. state:AggregateMode .OR. ;
+        IF !RuntimeState.Optimize .OR. state:ChildCorrelationScope:HasVolatileExpressions .OR. output:IsDistinct .OR. state:AggregateMode .OR. ;
            aliases:Parent != NULL .OR. state:TableNames:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:OrderByClause:Count != 1 .OR. state:HasRowHaving .OR. ;
            (state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.Unfiltered .AND. ;

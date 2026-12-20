@@ -213,6 +213,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tableRdds AS IRdd[]
     PRIVATE _tableCandidates AS List<LONG>[]
     PRIVATE _positions AS INT[]
+    PRIVATE _advanceFrom AS INT
     PRIVATE _membership AS LOGIC
     PRIVATE _predicateBitmap AS RecordBitmap
     PRIVATE _useDirectBitmapSkip AS LOGIC
@@ -227,6 +228,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         SELF:_tableRdds := IRdd[]{tableCount}
         SELF:_tableCandidates := List<LONG>[]{tableCount}
         SELF:_positions := INT[]{tableCount}
+        SELF:_advanceFrom := tableCount
         FOR LOCAL i := 1 AS INT TO tableCount
             VAR tableName := tables[(INT)i - 1]
             SELF:_tableRdds[i] := SqlWorkarea.GetRddRequired(tableName, "SELECT scan source")
@@ -238,6 +240,18 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         SELF:_predicateBitmap := predicateBitmap
         SELF:_nextBitmapRecNo := 1
         SELF:_respectDeleted := SetDeleted()
+        RETURN
+
+    // A failed inner ON cannot match any suffix of this prefix. Only skip
+    // untouched sources, already at the start of their next scan.
+    INTERNAL METHOD RejectPrefix(count AS INT) AS VOID
+        FOR LOCAL i := count + 1 AS INT TO SELF:_tableRdds:Length
+            IF SELF:_positions[i] != 1 .OR. !(SELF:_tableRdds[i] IS Workarea VAR area) .OR. ;
+               area:HasActiveFilter .OR. area:HasRelations
+                RETURN
+            ENDIF
+        NEXT
+        SELF:_advanceFrom := count
         RETURN
 
     PRIVATE METHOD AdvanceDirectBitmap(tableRdd AS IRdd) AS LOGIC
@@ -327,7 +341,8 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             RETURN SELF:SeekBitmapMatch(firstRdd)
         ENDIF
 
-        LOCAL position := tableCount AS INT
+        LOCAL position := SELF:_advanceFrom AS INT
+        SELF:_advanceFrom := tableCount
         DO WHILE position >= 1
             VAR tableRdd := SELF:_tableRdds[position]
             VAR candidates := SELF:_tableCandidates[position]

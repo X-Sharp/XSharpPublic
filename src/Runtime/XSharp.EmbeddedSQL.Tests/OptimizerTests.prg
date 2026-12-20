@@ -2992,7 +2992,8 @@ FUNCTION TestAdaptiveJoin(large AS LOGIC) AS VOID
         VAR indexed := SqlOptimizationCount("IndexJoins")
         SELECT SqlVolatileProbe(l.Seq) AS n FROM aj_left l JOIN aj_right r ON l.Grp = r.Grp AND l.Part = r.Part ;
             WHERE r.Rid <= 128 INTO CURSOR aj_out
-        VerifySqlOptimization("IndexJoins", indexed)
+        // A projection can change the remaining matches for the current key.
+        Xunit.Assert.Equal(indexed, SqlOptimizationCount("IndexJoins"))
         Xunit.Assert.Equal(adaptive, SqlOptimizationCount("AdaptiveHashJoins"))
         Xunit.Assert.Equal(128, (INT)_TALLY)
         DbCloseArea()

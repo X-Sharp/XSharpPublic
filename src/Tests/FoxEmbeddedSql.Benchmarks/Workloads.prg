@@ -1384,6 +1384,25 @@ FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT, multi := FALSE
     ENDIF
     RETURN
 
+FUNCTION SqlJoinProbe(id AS INT) AS INT
+    RETURN id
+
+FUNCTION VolatileJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR probe_mid (id I)
+    FOR VAR n := 1 TO 64
+        DbAppend()
+        FieldPut(1, n)
+    NEXT
+    SELECT id FROM probe_mid WHERE id <= 32 INTO CURSOR probe_left READWRITE
+    SELECT id FROM probe_mid WHERE id <= 32 INTO CURSOR probe_right READWRITE
+
+    ReportBenchmark("SELECT COUNT(*) AS matches FROM probe_left a JOIN probe_mid b ON a.id = b.id " + ;
+        "JOIN probe_right c ON b.id = c.id WHERE SqlJoinProbe(c.id) <= 16 INTO CURSOR probe_out", ;
+        "probe_out", warmups, iterations, { => VerifyResultCount(16) }, TRUE)
+    RETURN
+
 FUNCTION LaterJoinPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF

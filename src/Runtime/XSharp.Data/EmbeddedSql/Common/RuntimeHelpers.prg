@@ -756,6 +756,7 @@ END CLASS
 /// </summary>
 INTERNAL CLASS SqlCorrelationScope
     INTERNAL IsDml AS LOGIC
+    INTERNAL HasVolatileExpressions AS LOGIC
     INTERNAL INITONLY OwnAliases AS Dictionary<STRING,STRING>
     INTERNAL INITONLY AliasScope AS SqlAliasScope
     INTERNAL INITONLY NullExtendedTables AS Dictionary<STRING,LOGIC>
@@ -766,6 +767,7 @@ INTERNAL CLASS SqlCorrelationScope
         SELF:OwnAliases := ownAliases
         SELF:Parent := parent
         SELF:IsDml := parent != NULL .AND. parent:IsDml
+        SELF:HasVolatileExpressions := parent != NULL .AND. parent:HasVolatileExpressions
         SELF:AliasScope := SqlAliasScope{ownAliases, parent?:AliasScope}
         SELF:NullExtendedTables := nullExtendedTables
         RETURN

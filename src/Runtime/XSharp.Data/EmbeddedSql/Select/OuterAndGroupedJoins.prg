@@ -29,7 +29,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>, ;
         sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
         outerScope := NULL AS SqlCorrelationScope, ;
-        resolvedLongFieldNames := NULL AS List<STRING>, subquery := NULL AS SqlSubqueryCursorExecution) AS VOID
+        resolvedLongFieldNames := NULL AS List<STRING>, subquery := NULL AS SqlSubqueryCursorExecution, ;
+        hasVolatileExpressions := FALSE AS LOGIC) AS VOID
         LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
         VAR resultAlias := SelectResultAlias(source)
         TRY
@@ -47,13 +48,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     runtimeState:DirectFieldScope := directScope
                 ENDIF
             ENDIF
-            VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream)
+            VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream, ;
+                NULL, TRUE, FALSE, hasVolatileExpressions)
             IF rows != NULL
                 runtimeState:OuterJoinRows := SqlSelectOuterRows{sourceSet:TableNames, runtimeState, rows}
             ELSE
                 runtimeState:ResetNullState(source:TableList)
             ENDIF
-            ExecuteSelectCore(source, runtimeState, subquery, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
+            ExecuteSelectCore(source, runtimeState, subquery, sourceWorkAreaScope, outerScope, ;
+                resolvedLongFieldNames, hasVolatileExpressions)
             IF subquery == NULL .OR. !subquery:Result:IsPrepared
                 DbSelectArea(resultAlias)
             ENDIF
@@ -217,7 +220,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState := NULL AS SqlOuterJoinRuntimeState, ;
         outerScope := NULL AS SqlCorrelationScope, allowStreaming := FALSE AS LOGIC, ;
-        emit := NULL AS Action<LONG[]>, allowReorder := TRUE AS LOGIC, dmlCandidates := FALSE AS LOGIC) AS List<LONG[]>
+        emit := NULL AS Action<LONG[]>, allowReorder := TRUE AS LOGIC, dmlCandidates := FALSE AS LOGIC, ;
+        hasVolatileExpressions := FALSE AS LOGIC) AS List<LONG[]>
         LOCAL rows := List<LONG[]>{} AS List<LONG[]>
         IF selectCtx:TableList:Count == 0
             RETURN rows
@@ -225,8 +229,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF selectCtx:Joins:Count != selectCtx:TableList:Count - 1
             THROW Error{"JOIN execution requires an ordered FROM source list"}
         ENDIF
+        VAR childScope := SqlCorrelationScope.Create(selectCtx:TableAliases, runtimeState?:NullExtendedTables, outerScope)
+        IF hasVolatileExpressions
+            childScope:HasVolatileExpressions := TRUE
+        ENDIF
+        allowStreaming := allowStreaming .AND. !childScope:HasVolatileExpressions
         IF selectCtx:HasNestedJoinGroups
-            RETURN BuildGroupedJoinRows(selectCtx, physicalRecordOrder, runtimeState, outerScope, allowStreaming, emit)
+            RETURN BuildGroupedJoinRows(selectCtx, physicalRecordOrder, runtimeState, childScope, allowStreaming, emit)
         ENDIF
 
         LOCAL tableCount := selectCtx:TableList:Count AS INT
@@ -238,11 +247,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             tableRdds[i + 1] := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope, !physicalRecordOrder)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         VAR canStream := allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         LOCAL input := NULL AS ISqlSelectRowSource
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. SqlOptimizationsEnabled() .AND. ;
-            CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
+            !childScope:HasVolatileExpressions .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
             (canStream .OR. (HasStableJoinExpressions(selectCtx) .AND. ;
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
         LOCAL indexed := NULL AS LOGIC[]
@@ -514,7 +523,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
         hashLookup := NULL
-        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !SqlOptimizationsEnabled()
+        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !SqlOptimizationsEnabled() .OR. childScope:HasVolatileExpressions
             RETURN
         ENDIF
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
@@ -624,11 +633,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
-        runtimeState AS SqlOuterJoinRuntimeState, outerScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
+        runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
         emit AS Action<LONG[]>) AS List<LONG[]>
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, outerScope, !physicalRecordOrder)
+        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         IF allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
             runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
@@ -708,7 +717,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
         LOCAL hasRightOrFull := HasRightOrFullJoin(selectCtx) AS LOGIC
-        IF !SqlOptimizationsEnabled() .OR. (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
+        IF !SqlOptimizationsEnabled() .OR. childScope?:HasVolatileExpressions == TRUE .OR. ;
+           (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
            (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
            selectCtx:HasNestedJoinGroups .OR. ;
            (hasOuter .AND. hasRightOrFull) .OR. ;
@@ -771,12 +781,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN MatchesPredicate(predicate:Plan)
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
-        state AS SqlOuterJoinRuntimeState, outerScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
+        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
         VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR nullExtendedTables := state?:NullExtendedTables
-        VAR aliasScope := state?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
-        VAR childScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
+        VAR aliasScope := state?:DirectFieldScope ?? childScope:AliasScope
         VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, selectPlan}
         evaluationContext:DirectFieldScope := state?:DirectFieldScope
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
@@ -928,6 +937,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
         VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
         LOCAL canOptimize := !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. ;
+            !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
             node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL .AND. ;
             node:OnClause != NULL .AND. !ContainsPotentiallyVolatileExpression(node:OnClause) AS LOGIC
 

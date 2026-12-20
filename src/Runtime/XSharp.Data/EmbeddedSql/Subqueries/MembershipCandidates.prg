@@ -53,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. ;
            query:HavingClause != NULL .OR. query:UnionBranches:Count != 0 .OR. ;
            query:OrderByClause:Count != 0 .OR. query:IsDistinct .OR. ;
-           !String.IsNullOrEmpty(query:TopCount) .OR. !HasStableSubqueryExpressions(query)
+           !String.IsNullOrEmpty(query:TopCount) .OR. !HasStableQueryExpressions(query)
             RETURN FALSE
         ENDIF
         LOCAL innerTable := (STRING)query:TableList[0] AS STRING

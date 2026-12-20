@@ -23,6 +23,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outerScope == NULL
             RETURN NULL
         ENDIF
+        IF (query:IsDistinct .OR. query:GroupByItems:Count > 0 .OR. query:UnionBranches:Count > 0) .AND. ;
+           (!CanSkipMaterializedExistsProjection(query) .OR. ;
+            query:UnionBranches:Any({ branch => !CanSkipMaterializedExistsProjection(branch) }))
+            RETURN NULL
+        ENDIF
         IF query:UnionBranches:Count == 0
             RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope, TRUE)
         ENDIF
@@ -88,7 +93,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             FOREACH VAR item IN query:SelectList
-                IF !IsAllowedInGroupedExistsProjection(item, query:TableAliases, innerTable, groupColumns)
+                IF UnwrapParens(item) IS SqlNameExpressionContext VAR field .AND. !groupColumns:Contains(field:Name)
                     RETURN NULL
                 ENDIF
             NEXT

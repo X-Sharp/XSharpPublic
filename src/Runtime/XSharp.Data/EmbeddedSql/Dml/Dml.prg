@@ -24,13 +24,14 @@ INTERNAL CLASS SqlDmlPlan
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
     INTERNAL HasCorrelatedSubquery AS LOGIC
-    INTERNAL CanUseBitmap := TRUE AS LOGIC
+    INTERNAL CanUseBitmap AS LOGIC
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL OuterScope AS SqlCorrelationScope
 
     INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
         SELF:SubqueryResults := subqueryResults
         SELF:OuterScope := outerScope
+        SELF:CanUseBitmap := !outerScope:HasVolatileExpressions
         outerScope:IsDml := TRUE
         RETURN
 END CLASS
@@ -169,8 +170,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
         whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
-        update := NULL AS FoxUpdateContext) AS SqlDmlSources
+        hasVolatileExpressions OUT LOGIC, update := NULL AS FoxUpdateContext) AS SqlDmlSources
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        hasVolatileExpressions := !HasStableDmlExpressions(sourceContext, whereClause, update)
 
         targetInfo:Target := OpenWriteTarget(targetInfo:TargetArea, commandName)
         IF targetInfo:Target == NULL
@@ -226,11 +228,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR previousWhere := sourceContext:WhereClause
         TRY
-            IF whereClause != NULL .AND. previousWhere == NULL .AND. ;
+            // SET expressions can change the rows that qualify for a later target.
+            IF !hasVolatileExpressions .AND. whereClause != NULL .AND. previousWhere == NULL .AND. ;
                (sources:TargetIndex >= 0 .OR. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery)
                 sourceContext:WhereClause := whereClause
             ENDIF
-            sources:Adaptive := sourceContext:WhereClause == whereClause .AND. ;
+            sources:Adaptive := !hasVolatileExpressions .AND. sourceContext:WhereClause == whereClause .AND. ;
                 CanOptimizeDmlSources(sourceContext, targetInfo:Target, aliases, update)
             IF sourceContext:TableList:Count == 1
                 // The target may supply a much smaller set of source keys.
@@ -239,6 +242,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 VAR table := sourceContext:TableList[0]
                 VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
+                scope:HasVolatileExpressions := hasVolatileExpressions
                 VAR bitmaps := CollectJoinWhereBitmaps(sourceContext, TRUE, scope)
                 sources:Records := CollectSingleJoinSourceRecords(table, TryGetJoinSourceBitmap(bitmaps, table, TRUE), TRUE)
             ELSEIF sources:TargetIndex >= 0
@@ -251,7 +255,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 sources:ByTarget := Dictionary<LONG, List<LONG[]>>{}
                 BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, ;
-                    { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive)
+                    { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive, hasVolatileExpressions)
             ELSE
                 LOCAL emit := NULL AS System.Action<LONG[]>
                 IF sources:Adaptive
@@ -263,7 +267,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         emit := { row => sources:AddRow(row, TRUE, keys) }
                     ENDIF
                 ENDIF
-                VAR rows := BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, emit, TRUE, sources:Adaptive)
+                VAR rows := BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, emit, ;
+                    TRUE, sources:Adaptive, hasVolatileExpressions)
                 sources:Rows ??= rows
             ENDIF
             IF sources:Adaptive .AND. sources:Compacted

@@ -400,31 +400,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF selectCtx == NULL
             RETURN FALSE
         ENDIF
-        FOREACH VAR expression IN selectCtx:SelectList
-            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        IF HasExternalSubqueryDependency(selectCtx:WhereClause, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx) .OR. ;
-           HasExternalSubqueryDependency(selectCtx:HavingClause, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx) .OR. ;
-           HasExternalSubqueryDependency(selectCtx:TopExpression, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
+        IF HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause, localShadow)
             RETURN TRUE
         ENDIF
-        FOREACH VAR expression IN selectCtx:GroupByItems
-            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR joinContext IN selectCtx:Joins
-            IF HasExternalSubqueryDependency(joinContext:OnClause, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR orderItem IN selectCtx:OrderByClause
-            IF HasExternalSubqueryDependency(orderItem:Expression, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx)
-                RETURN TRUE
-            ENDIF
-        NEXT
         FOREACH VAR branch IN selectCtx:UnionBranches
             IF HasExternalSubqueryReference(branch, outerScope, localShadow)
                 RETURN TRUE

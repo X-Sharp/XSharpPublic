@@ -466,37 +466,83 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope) AS LOGIC
-        IF branch == NULL .OR. outerScope == NULL
-            RETURN FALSE
+    PRIVATE STATIC METHOD AnyBranchExpression(branch AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
+        matches AS Func<SqlExpressionContext, LOGIC, LOGIC>, skipProjection := FALSE AS LOGIC) AS LOGIC
+        // The second argument indicates whether the clause can reference a SELECT alias.
+        IF !skipProjection
+            FOREACH VAR item IN branch:SelectList
+                IF matches(item, FALSE)
+                    RETURN TRUE
+                ENDIF
+            NEXT
         ENDIF
-        IF HasExternalSubqueryDependency(branch:WhereClause, branch:TableAliases, outerScope, NULL, FALSE, branch) .OR. ;
-           HasExternalSubqueryDependency(branch:HavingClause, branch:TableAliases, outerScope, NULL, TRUE, branch) .OR. ;
-           HasExternalSubqueryDependency(branch:TopExpression, branch:TableAliases, outerScope, NULL, FALSE, branch)
+        IF matches(whereClause, FALSE) .OR. matches(branch:HavingClause, TRUE) .OR. matches(branch:TopExpression, FALSE)
             RETURN TRUE
         ENDIF
-        FOREACH VAR selectItem IN branch:SelectList
-            IF HasExternalSubqueryDependency(selectItem, branch:TableAliases, outerScope, NULL, FALSE, branch)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR groupItem IN branch:GroupByItems
-            IF HasExternalSubqueryDependency(groupItem, branch:TableAliases, outerScope, NULL, TRUE, branch)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR orderItem IN branch:OrderByClause
-            IF HasExternalSubqueryDependency(orderItem:Expression, branch:TableAliases, outerScope, NULL, TRUE, branch)
+        FOREACH VAR item IN branch:GroupByItems
+            IF matches(item, TRUE)
                 RETURN TRUE
             ENDIF
         NEXT
         FOREACH VAR joinContext IN branch:Joins
-            IF HasExternalSubqueryDependency(joinContext:OnClause, branch:TableAliases, outerScope, NULL, FALSE, branch)
+            IF matches(joinContext:OnClause, FALSE)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR item IN branch:OrderByClause
+            IF matches(item:Expression, TRUE)
                 RETURN TRUE
             ENDIF
         NEXT
         RETURN FALSE
+
+    PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
+        RETURN AnyBranchExpression(branch, whereClause, { expr, allowAliases => ;
+            HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
+
+    // Check the whole query before evaluating even the first independent UNION branch.
+    PRIVATE STATIC METHOD HasStableSubqueryExpressions(query AS FoxSelectContext, ;
+        existsOnly := FALSE AS LOGIC, derived := FALSE AS LOGIC) AS LOGIC
+        // Only a simple EXISTS skips projection evaluation.
+        VAR skipProjection := existsOnly .AND. query:UnionBranches:Count == 0
+        IF AnyBranchExpression(query, query:WhereClause, { expr, allowAliases => !IsStableForReuse(expr, derived) }, skipProjection)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR buffering IN query:SourceBufferingExpressions
+            IF buffering != NULL .AND. ContainsPotentiallyVolatileExpression(buffering)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        FOREACH VAR source IN query:DerivedTables:Values
+            IF !HasStableSubqueryExpressions(source, FALSE, TRUE)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        FOREACH VAR branch IN query:UnionBranches
+            IF !HasStableSubqueryExpressions(branch, FALSE, derived)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD IsStableForReuse(expression AS SqlExpressionContext, derived AS LOGIC) AS LOGIC
+        IF expression == NULL
+            RETURN TRUE
+        ENDIF
+        // Derived sources have their own scope. Only there can nested queries
+        // be checked independently of the outer correlation key.
+        IF expression IS SqlSubqueryExpressionContext VAR nested
+            RETURN derived .AND. HasStableSubqueryExpressions(nested:Subquery, FALSE, TRUE) .AND. ;
+                IsStableForReuse(nested:ValueExpression, TRUE)
+        ENDIF
+        IF expression IS SqlSimpleExpressionContext .OR. ;
+           (expression IS SqlFunctionCallExpressionContext VAR callExpr .AND. !SqlFunctionClassification.IsPureFunction(callExpr))
+            RETURN FALSE
+        ENDIF
+        LOCAL stable := TRUE AS LOGIC
+        expression:ForEachChild({ child => stable := stable .AND. IsStableForReuse(child, derived) })
+        RETURN stable
 
     PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF aliases == NULL

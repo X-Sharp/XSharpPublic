@@ -409,8 +409,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            tableNames:Count != 1 .OR. selectCtx:Joins:Count != 0
             RETURN FALSE
         ENDIF
-        IF HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, childCorrelationScope) .OR. ;
-           !IsSafeMembershipRemainder(selectCtx:WhereClause, childCorrelationScope, ;
+        IF !IsSafeMembershipRemainder(selectCtx:WhereClause, childCorrelationScope, ;
                facts:ContainsScalarOrQuantifiedSubquery, subqueryResults)
             RETURN FALSE
         ENDIF

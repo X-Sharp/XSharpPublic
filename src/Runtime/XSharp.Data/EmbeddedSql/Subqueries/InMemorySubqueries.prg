@@ -152,7 +152,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN FALSE
             END TRY
-            IF aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
+            // A projection can change which records qualify on the next scan.
+            VAR stable := HasStableSubqueryExpressions(query, kind == SqlInMemorySubqueryKind.Exists)
+            IF stable .AND. aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
                 IF aggContext:OrderedProbe?:IsTrial == TRUE
@@ -160,8 +162,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
-            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL .AND. ;
-               !ContainsPotentiallyVolatileExpression(query:WhereClause)
+            IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
+               aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
                 VAR candidateBitmap := SelectBitmap(query, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, ;
                     aggContext, aggContext?:OrderedProbe)
                 IF exact .AND. aggContext != NULL

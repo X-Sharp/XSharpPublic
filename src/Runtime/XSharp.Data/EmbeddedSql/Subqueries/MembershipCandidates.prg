@@ -53,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. ;
            query:HavingClause != NULL .OR. query:UnionBranches:Count != 0 .OR. ;
            query:OrderByClause:Count != 0 .OR. query:IsDistinct .OR. ;
-           !String.IsNullOrEmpty(query:TopCount)
+           !String.IsNullOrEmpty(query:TopCount) .OR. !HasStableSubqueryExpressions(query)
             RETURN FALSE
         ENDIF
         LOCAL innerTable := (STRING)query:TableList[0] AS STRING
@@ -83,9 +83,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(query:WhereClause, ;
             query:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count == 0 .OR. ;
-           (innerOnlyWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(innerOnlyWhere, query:TableAliases, outerScope, NULL, FALSE, query) .OR. ;
-             ContainsInSubqueryExpression(innerOnlyWhere)))
+           HasExternalSubqueryDependency(innerOnlyWhere, query:TableAliases, outerScope, NULL, FALSE, query)
             RETURN FALSE
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
@@ -102,28 +100,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         RETURN TRUE
-
-    PRIVATE STATIC METHOD HasUnsafeCorrelatedCandidate(expression AS SqlExpressionContext, ;
-        outerScope AS SqlCorrelationScope) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            IF subqueryExpression:IsQuantified()
-                RETURN TRUE
-            ELSEIF subqueryExpression:IsScalar()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope) .AND. ;
-                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerScope, TRUE)
-            ELSEIF subqueryExpression:IsExists()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope) .AND. ;
-                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerScope, FALSE)
-            ELSEIF subqueryExpression:IsIn()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
-            ENDIF
-        ENDIF
-        LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasUnsafeCorrelatedCandidate(child, outerScope) })
-        RETURN found
 
     PRIVATE STATIC METHOD IsSafeMembershipOperand(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope) AS LOGIC

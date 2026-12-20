@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR evaluators := List<SqlCorrelatedExistsEvaluator>{allBranches:Count}
         LOCAL alwaysTrue := FALSE AS LOGIC
         FOREACH VAR branch IN allBranches
-            IF HasSingleBranchExternalReference(branch, outerScope)
+            IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedExistsEvaluator(branch, outerScope, FALSE)
                 IF branchEval == NULL
                     RETURN NULL
@@ -96,8 +96,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
         VAR remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, keyPairs)
-        IF keyPairs:Count == 0 .OR. HasExternalSubqueryDependency(remainder, query:TableAliases, outerScope, NULL, FALSE, query) .OR. ;
-           ContainsPotentiallyVolatileExpression(remainder)
+        IF keyPairs:Count == 0 .OR. ;
+           HasExternalSubqueryDependency(remainder, query:TableAliases, outerScope, NULL, FALSE, query)
             RETURN NULL
         ENDIF
 
@@ -193,7 +193,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR evaluators := List<SqlCorrelatedInEvaluator>{allBranches:Count}
         FOREACH VAR branch IN allBranches
-            IF HasSingleBranchExternalReference(branch, outerScope)
+            IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, branch, outerScope, FALSE)
                 IF branchEval == NULL
                     RETURN NULL
@@ -286,10 +286,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
             subquery:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
-           (innerOnlyWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
-             ContainsPotentiallyVolatileExpression(innerOnlyWhere) .OR. ;
-             ContainsInSubqueryExpression(innerOnlyWhere)))
+           HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
         ENDIF
 

@@ -44,35 +44,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         VAR residualWhere := ExtractCorrelatedKeyEqualities(branch:WhereClause, ;
             branch:TableAliases, outerScope, correlationKeys)
-        IF ContainsPotentiallyVolatileExpression(branch:SelectList[0]) .OR. ;
-           HasExternalSubqueryDependency(branch:SelectList[0], branch:TableAliases, outerScope, NULL, FALSE, branch) .OR. ;
-           ContainsPotentiallyVolatileExpression(branch:HavingClause) .OR. ;
-           HasExternalSubqueryDependency(branch:HavingClause, branch:TableAliases, outerScope, NULL, TRUE, branch) .OR. ;
-           ContainsPotentiallyVolatileExpression(branch:TopExpression) .OR. ;
-           HasExternalSubqueryDependency(branch:TopExpression, branch:TableAliases, outerScope, NULL, FALSE, branch) .OR. ;
-           (residualWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(residualWhere, branch:TableAliases, outerScope, NULL, FALSE, branch) .OR. ;
-             ContainsInSubqueryExpression(residualWhere) .OR. ;
-             ContainsPotentiallyVolatileExpression(residualWhere)))
+        IF HasSingleBranchExternalReference(branch, outerScope, residualWhere)
             RETURN FALSE
         ENDIF
-        FOREACH VAR groupItem IN branch:GroupByItems
-            IF ContainsPotentiallyVolatileExpression(groupItem) .OR. ;
-               HasExternalSubqueryDependency(groupItem, branch:TableAliases, outerScope, NULL, TRUE, branch)
-                RETURN FALSE
-            ENDIF
-        NEXT
-        FOREACH VAR joinContext IN branch:Joins
-            IF HasExternalSubqueryDependency(joinContext:OnClause, branch:TableAliases, outerScope, NULL, FALSE, branch)
-                RETURN FALSE
-            ENDIF
-        NEXT
-        FOREACH VAR orderItem IN branch:OrderByClause
-            IF ContainsPotentiallyVolatileExpression(orderItem:Expression) .OR. ;
-               HasExternalSubqueryDependency(orderItem:Expression, branch:TableAliases, outerScope, NULL, TRUE, branch)
-                RETURN FALSE
-            ENDIF
-        NEXT
 
         VAR innerScope := SqlAliasScope{branch:TableAliases}
         FOREACH VAR keyPair IN correlationKeys
@@ -214,7 +188,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR evaluators := List<SqlCorrelatedScalarEvaluator>{allBranches:Count}
         FOREACH VAR branch IN allBranches
-            IF HasSingleBranchExternalReference(branch, outerScope)
+            IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedScalarEvaluator( ;
                     branch, outerScope, deduplicateValues .OR. branch:IsDistinct, FALSE)
                 IF branchEval == NULL
@@ -249,8 +223,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR projExpr := UnwrapParens(subquery:SelectList[0])
-        IF projExpr == NULL .OR. ContainsPotentiallyVolatileExpression(projExpr) .OR. ;
-           ContainsInSubqueryExpression(projExpr) .OR. ;
+        IF projExpr == NULL .OR. ;
            HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
         ENDIF
@@ -291,10 +264,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR remainder := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
             subquery:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
-           (remainder != NULL .AND. ;
-            (HasExternalSubqueryDependency(remainder, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
-             ContainsInSubqueryExpression(remainder) .OR. ;
-             ContainsPotentiallyVolatileExpression(remainder)))
+           HasExternalSubqueryDependency(remainder, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
         ENDIF
 

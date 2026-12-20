@@ -1321,6 +1321,72 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("update"), InlineData("delete"), InlineData("join"), InlineData("exists")];
+        PUBLIC METHOD BroadCandidateFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                VAR reading := operation == "join" .OR. operation == "exists"
+                IF reading
+                    CREATE CURSOR join_keys (id I)
+                    INSERT INTO join_keys VALUES (1)
+                    INSERT INTO join_keys VALUES (958)
+                    INSERT INTO join_keys VALUES (959)
+                    SELECT faultrows
+                ELSE
+                    SET DELETED ON
+                ENDIF
+                LOCAL execute := { =>
+                    IF operation == "exists"
+                        SELECT SUM(j.id) FROM join_keys j WHERE EXISTS ;
+                            (SELECT * FROM faultrows r WHERE r.id = j.id AND r.id <= 958) INTO CURSOR hits
+                    ELSEIF reading
+                        SELECT SUM(r.id) FROM faultrows r JOIN join_keys j ON r.id = j.id ;
+                            WHERE r.id <= 958 INTO CURSOR hits
+                    ELSEIF operation == "delete"
+                        DELETE FROM faultrows WHERE id <= 958
+                    ELSE
+                        UPDATE faultrows SET qty = qty + 1 WHERE id <= 958
+                    ENDIF
+                } AS Action
+                VAR broad := SqlOptimizationCount("BroadRangePlans")
+                driver:Fault := IIF(reading, "position", "storage")
+                driver:NextFault := "invalid"
+                _TALLY := 77
+                IF reading
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("hits"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                Check.Equal(!reading, SetDeleted())
+                DbGoTo(1)
+                Check.False(Deleted())
+                Check.Equal(10, (INT)FieldGet(2))
+
+                // An invalid rank without a storage error must retry the full range.
+                execute()
+                Check.Equal(2, driver:Hits)
+                Check.Equal(broad, SqlOptimizationCount("BroadRangePlans"))
+                IF reading
+                    VerifyTable(1, "Both ends of the range are included", TRUE, {{959}})
+                ELSE
+                    Check.Equal(958, (INT)_TALLY)
+                    Check.Equal(958, (INT)RecNo())
+                    Check.True(SetDeleted())
+                    Check.Equal(operation == "delete", Deleted())
+                    Check.Equal(IIF(operation == "delete", 9580, 9581), (INT)FieldGet(2))
+                    DbGoTo(959)
+                    Check.False(Deleted())
+                    Check.Equal(9590, (INT)FieldGet(2))
+                ENDIF
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD RangePositionFallback() AS VOID
             RunInEmbeddedSqlScope({ =>

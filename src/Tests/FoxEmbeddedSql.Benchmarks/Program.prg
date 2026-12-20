@@ -89,6 +89,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptivePoints", { warmup, runs => AdaptivePointsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiRange", { warmup, runs => MultiRangeBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedPredicates", { warmup, runs => JoinedPredicatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesJoins", { warmup, runs => AdaptiveJoinCandidatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesSubqueries", { warmup, runs => AdaptiveSubqueryCandidatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesDml", { warmup, runs => AdaptiveDmlCandidatesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyFiltering", { warmup, runs => JoinKeyFilteringBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinFiltering", { warmup, runs => JoinFilteringBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})
@@ -609,7 +612,11 @@ FUNCTION SparseDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 IF sample >= 0
                     samples:Add(timer:Elapsed:TotalMilliseconds)
                 ENDIF
-                IF RecNo() != 17000 .OR. !Deleted()
+                IF RecNo() != IIF(indexed, 17000, 20000)
+                    THROW Exception{"Unexpected final DELETE position"}
+                ENDIF
+                DbGoTo(17000)
+                IF !Deleted()
                     THROW Exception{"DELETE changed an unexpected record"}
                 ENDIF
                 RECALL
@@ -1110,6 +1117,37 @@ STATIC FUNCTION ReportMaterializeDml(warmups AS INT, iterations AS INT, label AS
     }, NULL)
     Console.WriteLine(i"  Median {elapsed:F3} ms")
     RETURN
+
+FUNCTION ReportCandidateDml(warmups AS INT, iterations AS INT, predicate AS STRING, expected AS INT[], ;
+    deleting AS LOGIC) AS VOID
+    VAR sql := IIF(deleting, "DELETE FROM exact_rows WHERE ", "UPDATE exact_rows SET bucket = 9 WHERE ") + predicate
+    Console.WriteLine("  " + sql)
+    DbGoTop()
+    VAR elapsed := MeasureStatement(CandidateStatement(sql, deleting), NULL, warmups, iterations, FALSE, { =>
+        IF _TALLY != expected:Length
+            THROW Exception{"Unexpected DML tally"}
+        ENDIF
+        FOREACH VAR id IN expected
+            DbGoTo(id)
+            IF Deleted() != deleting .OR. (!deleting .AND. (INT)FieldGet(4) != 9)
+                THROW Exception{"Unexpected DML candidates"}
+            ENDIF
+            IF deleting
+                RECALL
+            ELSE
+                FieldPut(4, id % 2)
+            ENDIF
+        NEXT
+        DbGoTop()
+    }, NULL)
+    Console.WriteLine(i"  Median {elapsed:F3} ms")
+    RETURN
+
+STATIC FUNCTION CandidateStatement(sql AS STRING, deleting AS LOGIC) AS Action
+    IF deleting
+        RETURN { => __SqlDelete(sql) }
+    ENDIF
+    RETURN { => __SqlUpdate(sql) }
 
 FUNCTION MaterializeSubqueriesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON

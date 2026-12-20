@@ -751,13 +751,65 @@ FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, ;
             joinClause + i"{source}.grp BETWEEN 10 AND 39 AND {source}.id <= 40")
     NEXT
-    UPDATE exact_rows SET grp = 0 WHERE id <= 2800
-    UPDATE paired_rows SET grp = 0 WHERE id <= 2800
+    SkewJoinedRows()
     FOREACH VAR source IN <STRING>{"a", "b"}
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, ;
             joinClause + i"{source}.grp = 0 AND {source}.id = 42")
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, ;
             joinClause + i"{source}.grp IN (0, 1) AND {source}.id BETWEEN 101 AND 120")
+    NEXT
+    RETURN
+
+STATIC FUNCTION SkewJoinedRows() AS VOID
+    UPDATE exact_rows SET grp = 0 WHERE id <= 2800
+    UPDATE paired_rows SET grp = 0 WHERE id <= 2800
+    RETURN
+
+STATIC FUNCTION PrepareCandidateRows(misses OUT STRING, mixed OUT STRING) AS VOID
+    PrepareJoinedRows()
+    // Group 0 has 2,804 rows. Each other key still has four.
+    SkewJoinedRows()
+    misses := "grp IN ("
+    FOR VAR n := 100 TO 179
+        misses += n:ToString() + ","
+    NEXT
+    misses += "7)"
+    mixed := "grp IN (1, 0, 1, .NULL.)"
+    RETURN
+
+FUNCTION AdaptiveJoinCandidatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareCandidateRows(OUT VAR misses, OUT VAR mixed)
+    VAR pair := " a JOIN paired_rows b ON a.id = b.id"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, pair + " WHERE b.grp = 7")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2804}, pair + " WHERE b.grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2808}, pair + " WHERE b." + mixed)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2808}, pair + " WHERE a.grp = 1 OR a.grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2800}, pair + " AND b.id <= 2800")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, pair + " WHERE b." + misses)
+    RETURN
+
+FUNCTION AdaptiveSubqueryCandidatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareCandidateRows(OUT VAR misses, OUT VAR mixed)
+    VAR existsClause := " a WHERE EXISTS (SELECT b.id FROM paired_rows b WHERE b.id = a.id AND b."
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, existsClause + "grp = 7)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2804}, existsClause + "grp = 0)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, existsClause + misses + ")")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2808}, ;
+        " a WHERE a.id IN (SELECT b.id FROM paired_rows b WHERE b.rev = a.rev AND b." + mixed + ")")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{5}, ;
+        " a WHERE (SELECT COUNT(*) FROM paired_rows b WHERE b.id = a.id AND b." + mixed + ;
+        " AND b.id BETWEEN 2798 AND 2804) > 0")
+    RETURN
+
+FUNCTION AdaptiveDmlCandidatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareCandidateRows(OUT VAR misses, OUT VAR mixed)
+    DbSelectArea("exact_rows")
+    VAR sparse := <INT>{2808, 2908, 3008, 3108}
+    VAR boundary := <INT>{2798, 2799, 2800, 2801, 2802}
+    FOREACH VAR deleting IN <LOGIC>{FALSE, TRUE}
+        ReportCandidateDml(warmups, iterations, "grp = 7", sparse, deleting)
+        ReportCandidateDml(warmups, iterations, misses, sparse, deleting)
+        ReportCandidateDml(warmups, iterations, mixed + " AND id BETWEEN 2798 AND 2804", boundary, deleting)
     NEXT
     RETURN
 

@@ -217,17 +217,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN direct
 
-    PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
-        predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
-        VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
-        IF terms == NULL .OR. !terms:Exists({ term => term:IsPoint })
-            RETURN NULL
+    // Consumers that need the full candidate set must be able to finish every term.
+    PRIVATE STATIC METHOD BindCandidateTerms(terms AS List<SqlSelectIndexTerm>) AS LOGIC
+        IF terms == NULL .OR. terms:Count == 0
+            RETURN FALSE
         ENDIF
         FOREACH VAR term IN terms
             IF term:Intervals != NULL .OR. (term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds))
-                RETURN NULL
+                RETURN FALSE
             ENDIF
         NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+        predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
+        VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
+        IF terms == NULL .OR. !terms:Exists({ term => term:IsPoint }) .OR. !BindCandidateTerms(terms)
+            RETURN NULL
+        ENDIF
         // Prefer a complete small candidate set to trial walks on a different tag.
         FOREACH VAR term IN terms
             IF term:IsPoint
@@ -1342,7 +1349,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, ;
         terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
-        joinSource := FALSE AS LOGIC, pointsCapped := FALSE AS LOGIC) AS RecordBitmap
+        requireComplete := FALSE AS LOGIC, pointsCapped := FALSE AS LOGIC) AS RecordBitmap
         complete := TRUE
         coverage := NULL
         LOCAL result := NULL AS RecordBitmap
@@ -1371,7 +1378,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     term:Probed := TRUE
                 ENDIF
                 IF checkSize .AND. SmallCandidateSet(result)
-                    IF joinSource
+                    IF requireComplete
                         RETURN FilterRemainingTerms(rdd, terms, result)
                     ENDIF
                     complete := FALSE
@@ -1382,12 +1389,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF term:IsPoint
                     VAR capped := pointsCapped .AND. priority == 0
                     bitmap := IIF(capped, NULL, PointBitmap(rdd, term, records, priority == 0, OUT capped, ;
-                        NULL, priority == 3 .AND. !joinSource, result))
+                        NULL, priority == 3, result))
                     IF bitmap == NULL
                         IF capped
                             points ??= List<SqlSelectIndexTerm>{}
                             points:Add(term)
-                        ELSEIF joinSource
+                        ELSEIF requireComplete
                             RETURN NULL
                         ENDIF
                         LOOP
@@ -1445,7 +1452,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF result == NULL .OR. rdd:RecCount != records
             RETURN NULL
         ENDIF
-        IF joinSource
+        IF requireComplete
             RETURN result
         ENDIF
         coverage := SqlTermCoverage[]{terms:Count}
@@ -1461,17 +1468,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
         RETURN records >= 1024 .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
 
-    INTERNAL STATIC METHOD JoinRangeBitmap(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, tableName AS STRING, records AS LONG, ;
-        sourceTerms AS IList<SqlExpressionContext>) AS RecordBitmap
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. !IsStableDbfSource(rdd) .OR. ;
+    INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
+        sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
+        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !IsStableDbfSource(rdd) .OR. ;
            IsMemoryVariableAlias(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
         VAR terms := QueryOptimizer.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
-        IF terms == NULL
+        IF !BindCandidateTerms(terms)
             RETURN NULL
+        ENDIF
+        IF terms:Count == 1
+            VAR term := terms[0]
+            IF term:IsPoint
+                RETURN PointBitmap(rdd, term, records, TRUE, OUT VAR _, NULL, TRUE)
+            ENDIF
+            RETURN RangeBitmap(rdd, term:Bounds, records, NULL)
         ENDIF
         RETURN CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
 

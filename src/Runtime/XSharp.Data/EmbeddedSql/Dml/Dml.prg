@@ -318,22 +318,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
                 SetDeleted(FALSE)
                 IF joinedTarget == NULL
-                    bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+                    bitmap := AdaptiveCandidates(whereClause, plan:WherePlan, aliases, targetRdd, recordCount) ?? ;
+                        QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
                 ELSE
                     VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
                     counts[joinedTarget:TargetArea] := recordCount
-                    VAR candidates := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, counts, TRUE)
+                    VAR candidates := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, counts, TRUE, FALSE, plan:WherePlan)
                     IF !candidates:CandidateBitmaps:TryGetValue(joinedTarget:TargetArea, OUT bitmap)
                         RETURN NULL
                     ENDIF
                 ENDIF
             FINALLY
                 SetDeleted(savedDeleted)
+                // BOF can point to a different first record while deleted rows are visible.
+                IF wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF .OR. savedRecord != targetRdd:RecNo
+                    VAR wasFound := targetRdd:Found
+                    SqlEngine.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+                    targetRdd:Found := wasFound
+                ENDIF
             END TRY
-            // The optimizer restores RECNO(), but a GoTo can clear BOF.
-            IF (wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF) .AND. bitmap:NextMatch(1) == 0
-                SqlEngine.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
-            ENDIF
             IF !bitmap:IsAllMatch()
                 RETURN bitmap
             ENDIF

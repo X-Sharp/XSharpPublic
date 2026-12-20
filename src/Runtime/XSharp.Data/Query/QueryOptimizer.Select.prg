@@ -43,8 +43,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         expression := UnwrapParentheses(expression)
         VAR bounds := term:Bounds
         IF expression IS SqlLogicExpressionContext VAR pair
-            RETURN pair:Op:Type == XTokenType.OR .AND. predicate:Kind == SqlExpressionPlanKind.OrOp .AND. ;
-                AddPointKeys(term, pair:Left, predicate:Left, aliases) .AND. AddPointKeys(term, pair:Right, predicate:Right, aliases)
+            RETURN pair:Op:Type == XTokenType.OR .AND. (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
+                AddPointKeys(term, pair:Left, predicate?:Left, aliases) .AND. AddPointKeys(term, pair:Right, predicate?:Right, aliases)
         ELSEIF expression IS SqlCompareExpressionContext VAR cmp
             RETURN (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ) .AND. ;
                 AddSelectBounds(bounds, cmp, predicate, aliases, term:Keys)
@@ -91,8 +91,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             NEXT
         ENDIF
         FOREACH VAR term IN ranges:Values
-            // A join needs all its source ranges before it can discard candidate pairs.
-            IF !HasRangeSpan(term:Bounds) .OR. (sourceTerms != NULL .AND. !BindSelectRange(term:Bounds))
+            IF !HasRangeSpan(term:Bounds)
                 RETURN NULL
             ENDIF
         NEXT
@@ -114,17 +113,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
         VAR disjunction := expression IS SqlLogicExpressionContext
-        IF disjunction .AND. sourceTerms != NULL
-            RETURN FALSE
-        ENDIF
         IF disjunction .OR. expression IS SqlInListExpressionContext .OR. (expression IS SqlCompareExpressionContext VAR cmp .AND. ;
            (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ))
             VAR point := SelectPoints(expression, predicate, aliases, rdd)
             IF point != NULL
                 terms:Add(point)
-                RETURN sourceTerms == NULL .OR. BindSelectRange(point:Bounds)
+                RETURN TRUE
             ENDIF
-            IF !disjunction
+            IF !disjunction .OR. sourceTerms != NULL
                 RETURN FALSE
             ENDIF
             VAR intervals := SelectIntervals(expression, predicate, aliases, rdd, OUT VAR merged)

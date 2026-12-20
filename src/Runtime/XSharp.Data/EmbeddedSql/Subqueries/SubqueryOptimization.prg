@@ -332,7 +332,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases, NULL, NULL})
-                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE, innerTable)
+                VAR candidateBitmap := AdaptiveCandidates(remainder, predicate, innerAliases, innerRdd, recordCount) ?? ;
+                    QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     bitmap := candidateBitmap
                     IF bitmap:NextMatch(1) == 0

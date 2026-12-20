@@ -56,8 +56,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     LOOP
                 ENDIF
                 LOCAL candidateBitmap := NULL AS RecordBitmap
-                IF (predicate != NULL .OR. joinQuery != NULL) .AND. entry:Value:Count > 1
-                    candidateBitmap := SqlEngine.JoinRangeBitmap(query, predicate, tableAliases, entry:Key, recordCount, entry:Value)
+                IF predicate != NULL .OR. joinQuery != NULL
+                    candidateBitmap := SqlEngine.AdaptiveCandidates(query, predicate, tableAliases, ;
+                        SqlWorkarea.TryGetRdd(entry:Key), recordCount, entry:Value)
                 ENDIF
                 candidateBitmap ??= TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
                 IF candidateBitmap == NULL

@@ -758,6 +758,9 @@ INTERNAL CLASS SqlCorrelationScope
     INTERNAL IsDml AS LOGIC
     INTERNAL CanProbeCorrelation AS LOGIC
     INTERNAL OutputQuery AS FoxSelectContext
+    INTERNAL OuterPredicate AS SqlExpressionContext
+    INTERNAL OuterRecords AS List<LONG>
+    INTERNAL LastLookup AS SqlCorrelationRecords
     INTERNAL HasVolatileExpressions AS LOGIC
     INTERNAL INITONLY OwnAliases AS Dictionary<STRING,STRING>
     INTERNAL INITONLY AliasScope AS SqlAliasScope

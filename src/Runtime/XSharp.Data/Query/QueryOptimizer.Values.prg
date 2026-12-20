@@ -241,7 +241,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END SWITCH
         RETURN NULL
 
-    PRIVATE STATIC METHOD BuildCanonicalDedupeKey(fieldType AS STRING, normalizedKey AS OBJECT) AS OBJECT
+    INTERNAL STATIC METHOD BuildCanonicalDedupeKey(fieldType AS STRING, normalizedKey AS OBJECT) AS OBJECT
         SWITCH fieldType
         CASE "I"
             RETURN (LONG)normalizedKey

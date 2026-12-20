@@ -243,6 +243,11 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelationIndexProbes AS INT
     INTERNAL STATIC CorrelationIndexRows AS INT
     INTERNAL STATIC CorrelationIndexFallbacks AS INT
+    INTERNAL STATIC CorrelationOuterSelections AS INT
+    INTERNAL STATIC CorrelationIndexReuses AS INT
+    INTERNAL STATIC CorrelationFirstHits AS INT
+    INTERNAL STATIC CorrelationSpanCounts AS INT
+    INTERNAL STATIC CorrelatedQuantifiedPlans AS INT
     INTERNAL STATIC DirectFieldBindings AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
@@ -607,6 +612,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR childCorrelationScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
             childCorrelationScope:HasVolatileExpressions := hasVolatileExpressions
             childCorrelationScope:OutputQuery := selectCtx
+            childCorrelationScope:OuterPredicate := selectCtx:WhereClause
             childCorrelationScope:CanProbeCorrelation := rootSelect .AND. outerScope == NULL .AND. subquery == NULL .AND. ;
                 tableNames:Count == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:GroupByItems:Count == 0 .AND. ;
                 selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)

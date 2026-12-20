@@ -101,6 +101,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !TryBindCorrelation(query, outerScope, allowProbe, OUT VAR scan)
             RETURN NULL
         ENDIF
+        scan:ExistsOnly := TRUE
         ValidateExistsProjection(query)
         VAR keys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
         ScanInnerTableForCorrelation(query, scan, { key =>
@@ -113,11 +114,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryCreateCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
         VAR subquery := inExpression:Subquery
-        IF outerScope == NULL
+        IF outerScope == NULL .OR. (inExpression:IsQuantified() .AND. ;
+           (!outerScope:CanProbeCorrelation .OR. subquery:UnionBranches:Count > 0 .OR. inExpression:Op:Type == XTokenType.DOLLAR))
             RETURN NULL
         ENDIF
         IF subquery:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, subquery, outerScope, ;
+            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression, subquery, outerScope, ;
                 outerScope:CanProbeCorrelation)
         ENDIF
 
@@ -139,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR evaluators := List<SqlCorrelatedInEvaluator>{allBranches:Count}
         FOREACH VAR branch IN allBranches
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
-                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, branch, outerScope)
+                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression, branch, outerScope)
                 IF branchEval == NULL
                     RETURN NULL
                 ENDIF
@@ -177,7 +179,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN SqlCorrelatedInEvaluator{evaluators:ToArray()}
 
-    PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedInEvaluator(valueExpression AS SqlExpressionContext, ;
+    PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
         subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedInEvaluator
         IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
@@ -187,7 +189,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR outerValueExpr := UnwrapParens(valueExpression)
+        VAR outerValueExpr := UnwrapParens(inExpression:ValueExpression)
         VAR innerValueExpr := UnwrapParens(subquery:SelectList[0])
         IF !(outerValueExpr IS SqlNameExpressionContext VAR outerValue) .OR. ;
            !(innerValueExpr IS SqlNameExpressionContext VAR innerValue)
@@ -226,6 +228,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valueFieldPos := IIF(innerRdd != NULL, (INT)innerRdd:FieldIndex(innerValue:Name), 0) AS INT
         IF valueFieldPos <= 0 .OR. !TryBindCorrelation(subquery, outerScope, allowProbe, OUT VAR scan, valueFieldPos)
             RETURN NULL
+        ENDIF
+
+        IF inExpression:IsQuantified()
+            // Only reorder comparisons when all values have compatible, stable SQL semantics.
+            VAR probe := ResolveSelectField(outerValue, outerScope:AliasScope, OUT VAR outerRdd, TRUE)
+            IF scan:OuterField == NULL .OR. probe == NULL .OR. !StableCorrelationSources(outerRdd, innerRdd)
+                RETURN NULL
+            ENDIF
+            VAR op := inExpression:Op:Type
+            IF op != XTokenType.EQ .AND. op != XTokenType.NEQ .AND. op != XTokenType.POUND
+                VAR field := innerRdd:GetField(valueFieldPos)
+                IF !SupportsIndexOrder(probe) .OR. !SupportsIndexOrder(field) .OR. probe:FieldType != field:FieldType
+                    RETURN NULL
+                ENDIF
+            ENDIF
         ENDIF
 
         VAR buckets := Dictionary<USUAL[],SqlMembershipBucket>{SqlEqualityKeyComparer{}}

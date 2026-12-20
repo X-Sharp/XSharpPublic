@@ -83,6 +83,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveMembership", { warmup, runs => AdaptiveMembershipBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCorrelation", { warmup, runs => AdaptiveCorrelationBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelationReuse", { warmup, runs => CorrelationReuseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExactSelection", { warmup, runs => ExactSelectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectAggregates", { warmup, runs => DirectAggregatesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RangeAccess", { warmup, runs => RangeAccessBenchmark(warmup, runs) }})

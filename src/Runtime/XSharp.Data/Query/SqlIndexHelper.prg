@@ -544,9 +544,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
         RETURN TryCollectEqualitySeekRecNos(seekValue, maxTraversal, onMatch, fieldName, 0)
 
     INTERNAL STATIC METHOD TryCollectEqualitySeekRecNos(seekValue AS OBJECT, maxTraversal AS LONG, ;
-        onMatch AS Action<LONG>, fieldName AS STRING, fieldPos AS INT) AS LOGIC
+        onMatch AS Action<LONG>, fieldName AS STRING, fieldPos AS INT, reverse := FALSE AS LOGIC) AS LOGIC
+        // Reverse a descending typed CDX walk to start at the physical first duplicate.
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
-        IF oRdd == NULL .OR. !SqlWorkarea.Seek(oRdd, seekValue, FALSE, FALSE)
+        IF oRdd == NULL .OR. !SqlWorkarea.Seek(oRdd, seekValue, FALSE, reverse)
             RETURN FALSE
         ENDIF
         IF !oRdd:Found
@@ -568,7 +569,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                         RETURN TRUE
                     ENDIF
                     onMatch((LONG)oRdd:RecNo)
-                    IF !oRdd:Skip(1)
+                    IF !oRdd:Skip(IIF(reverse, -1, 1))
                         RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                     ENDIF
                     traversed++

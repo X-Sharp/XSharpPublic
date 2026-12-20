@@ -2002,11 +2002,112 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD CorrelationFirstMatch() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareJoinKeys(1024, 513)
+                driver:ForwardSkips := 0
+                VAR firstHits := SqlOptimizationCount("CorrelationFirstHits")
+                SELECT j.id FROM feed j WHERE EXISTS (SELECT f.id FROM faultrows f WHERE f.id = j.id) INTO CURSOR hits
+                VerifyTable(3, "A single hit suffices even for a long duplicate run", TRUE, {{1}, {1024}, {1024}})
+                Check.Equal(2, driver:SeekKeys:Count)
+                Check.Equal(2, SqlOptimizationCount("CorrelationFirstHits") - firstHits)
+                Check.Equal(0, driver:ForwardSkips)
+                Check.Equal(0, driver:PositionReads)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("short"), InlineData("missing"), InlineData("invalid")];
+        [InlineData("incomplete"), InlineData("position"), InlineData("storage")];
+        PUBLIC METHOD CorrelationSpanFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(512)
+                CREATE CURSOR feed (qty I)
+                INSERT INTO feed VALUES (10)
+                INSERT INTO feed VALUES (10240)
+                INSERT INTO feed VALUES (10)
+                SELECT faultrows
+                VAR spans := SqlOptimizationCount("CorrelationSpanCounts")
+                driver:Found := TRUE
+                driver:Fault := fault
+                IF fault == "incomplete"
+                    // Interrupt the second run after the first count was obtained by position.
+                    driver:FailWhen := { => driver:PositionReads > 0 .AND. driver:RecNo == 1024 }
+                ENDIF
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(*) FROM faultrows f WHERE f.qty = j.qty) AS n FROM feed j INTO CURSOR hits
+                } AS Action
+                _TALLY := 77
+                IF fault == "position" .OR. fault == "storage"
+                    IF fault == "position"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("hits"))
+                ELSE
+                    execute()
+                    VerifyTable(3, "Discard partial counts and scan each key once", TRUE, {{512}, {1}, {512}})
+                    SELECT faultrows
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(spans, SqlOptimizationCount("CorrelationSpanCounts"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                Check.True(Found())
+                driver:ForwardSkips := 0
+                execute()
+                VerifyTable(3, "Retry with reliable positions", TRUE, {{512}, {1}, {512}})
+                Check.Equal(spans + 1, SqlOptimizationCount("CorrelationSpanCounts"))
+                Check.True(driver:ForwardSkips <= 66)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("seek"), InlineData("skip"), InlineData("incomplete")];
+        PUBLIC METHOD CorrelationOuterFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                SELECT id FROM faultrows INTO CURSOR lookup_rows READWRITE
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                SELECT faultrows
+                VAR selections := SqlOptimizationCount("CorrelationOuterSelections")
+                driver:SeekKeys := List<INT>{}
+                driver:Fault := fault
+                driver:FailWhen := { => driver:SeekKeys:Count == 2 }
+                LOCAL execute := { =>
+                    SELECT f.id FROM faultrows f WHERE f.id IN (1, 2) AND ;
+                        EXISTS (SELECT l.id FROM lookup_rows l WHERE l.id = f.id) INTO CURSOR hits
+                } AS Action
+                _TALLY := 77
+                IF fault == "incomplete"
+                    execute()
+                    VerifyTable(2, "An incomplete outer probe cannot narrow the inner lookup", TRUE, {{1}, {2}})
+                    SELECT faultrows
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("hits"))
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(selections, SqlOptimizationCount("CorrelationOuterSelections"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                execute()
+                VerifyTable(2, "Retry after an outer probe failure", TRUE, {{1}, {2}})
+                Check.Equal(selections + 1, SqlOptimizationCount("CorrelationOuterSelections"))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("seek", FALSE), InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("goto", FALSE)];
         [InlineData("seek", TRUE), InlineData("skip", TRUE), InlineData("id", TRUE), InlineData("goto", TRUE)];
         PUBLIC METHOD JoinKeyReadFailure(fault AS STRING, correlated AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
-                VAR driver := PrepareJoinKeys(2, 2)
+                // Seek past record 2 to exercise restoration even when EXISTS stops on its first match.
+                VAR driver := PrepareJoinKeys(IIF(fault == "goto", 3, 2), 2)
                 driver:Fault := fault
                 IF fault == "goto"
                     // Fail while restoring the saved position after both probes.
@@ -2021,7 +2122,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR fallbacks := SqlOptimizationCount(fallback)
                 _TALLY := 77
                 LOCAL execute := { =>
-                    IF correlated
+                    IF correlated .AND. fault == "skip"
+                        SELECT j.id FROM feed j WHERE (SELECT COUNT(*) FROM faultrows f WHERE f.id = j.id) > 0 INTO CURSOR failedresult
+                    ELSEIF correlated
                         SELECT j.id FROM feed j WHERE EXISTS (SELECT f.id FROM faultrows f WHERE f.id = j.id) INTO CURSOR failedresult
                     ELSE
                         SELECT COUNT(*) FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR failedresult

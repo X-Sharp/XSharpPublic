@@ -561,12 +561,50 @@ FUNCTION AdaptiveCorrelationBenchmark(warmups AS INT, iterations AS INT) AS VOID
 
     UPDATE exact_rows SET grp = 0 WHERE id <= 6000
     measure("COUNT with a hot key", "6004 = (SELECT COUNT(*)" + byGroup, 4)
+    measure("EXISTS with a hot key", "EXISTS (SELECT c.id" + byGroup, 12)
     INSERT INTO corr_keys SELECT id, grp FROM exact_rows
     DbSelectArea("corr_keys")
     INDEX ON id TAG byid
     OrdSetFocus(0)
     measure("Large outer filtered to one row", "p.id = 42 AND " + existsById, 1)
+    measure("Large outer filtered to hits and misses", "p.id IN (42, 43, 6401) AND " + existsById, 2)
     measure("Many distinct outer keys", existsById, 6412)
+    RETURN
+
+FUNCTION CorrelationReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(1600)
+    CREATE CURSOR corr_keys (id I, grp I)
+    FOR VAR n := 1 TO 2
+        INSERT INTO corr_keys VALUES (1, 0)
+        INSERT INTO corr_keys VALUES (1600, 99)
+        INSERT INTO corr_keys VALUES (7, 7)
+        INSERT INTO corr_keys VALUES (1601, 100)
+    NEXT
+    VAR byGroup := " FROM exact_rows c WHERE c.grp = p.grp)"
+    VAR target := " INTO CURSOR corr_out"
+    Console.WriteLine("  Four aggregate projections per key")
+    ReportBenchmark("SELECT (SELECT COUNT(*)" + byGroup + " AS hits, (SELECT SUM(c.bucket)" + byGroup + ;
+        " AS total, (SELECT MIN(c.id)" + byGroup + " AS lo, (SELECT MAX(c.id)" + byGroup + ;
+        " AS hi FROM corr_keys p" + target, "corr_out", warmups, iterations, { =>
+        IF RecCount() != 8
+            THROW Exception{"Unexpected aggregate row count"}
+        ENDIF
+        FOREACH VAR first IN <INT>{1, 100, 8}
+            IF (INT)FieldGet(1) != 16 .OR. (INT)FieldGet(2) != 16 * (first % 2) .OR. ;
+               (INT)FieldGet(3) != first .OR. (INT)FieldGet(4) != first + 1500
+                THROW Exception{"Unexpected correlated aggregate values"}
+            ENDIF
+            DbSkip()
+        NEXT
+        IF (INT)FieldGet(1) != 0
+            THROW Exception{"Unexpected count for a missing group"}
+        ENDIF
+    }, FALSE)
+    FOREACH VAR comparison IN <STRING>{"= ANY", "<> ALL", "< SOME", ">= ALL"}
+        Console.WriteLine("  Correlated " + comparison)
+        ReportBenchmark("SELECT COUNT(*) FROM corr_keys p WHERE p.id " + comparison + " (SELECT c.id" + ;
+            byGroup + target, "corr_out", warmups, iterations, { => VerifyResultCount(4) }, FALSE)
+    NEXT
     RETURN
 
 FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID

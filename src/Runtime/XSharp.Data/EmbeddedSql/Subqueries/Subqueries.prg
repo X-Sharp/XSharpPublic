@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD DeferCorrelatedSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
-        IF subqueryResults != NULL .AND. !expression:IsQuantified()
+        IF subqueryResults != NULL
             PrepareCorrelatedEvaluator(expression, outerScope, result)
         ENDIF
         result:IsPrepared := TRUE
@@ -169,10 +169,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF result:ExistsEvaluator != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
                 ENDIF
-            ELSEIF expression:IsIn()
+            ELSEIF expression:IsIn() .OR. expression:IsQuantified()
                 result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerScope)
                 IF result:InEvaluator != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
+                    IF expression:IsQuantified()
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedQuantifiedPlans)
+                    ELSE
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
+                    ENDIF
                 ENDIF
             ENDIF
         CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)

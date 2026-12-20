@@ -305,6 +305,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
+        // WHERE checks scalar cardinality before evaluating even a leading false conjunct.
+        scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. aggIsStar
+
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         IF valueExpr != NULL
             TRY
@@ -328,6 +331,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF isAggregate
             IF aggFunction == XTokenType.COUNT .OR. aggFunction == XTokenType.CNT
                 defaultValue := 0
+            ENDIF
+            IF aggIsStar .AND. !aggIsDistinct .AND. scan:Remainder == NULL
+                scan:Counts := values
             ENDIF
             VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}
             VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)

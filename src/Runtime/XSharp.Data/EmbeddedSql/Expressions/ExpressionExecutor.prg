@@ -1292,9 +1292,19 @@ INTERNAL CLASS SqlExpressionPlan
             LOCAL hasUnknown := FALSE AS LOGIC
             LOCAL isAll := SELF:Subquery:LeadingToken:Type == XTokenType.ALL AS LOGIC
             VAR result := SELF:SubqueryResults?:GetRequired(SELF:Subquery, "Quantified")
-            VAR operands := IIF(result != NULL, result:Values, SELF:Subquery:Values)
-            IF result != NULL .AND. result:StaticValues .AND. SELF:Op == IIF(isAll, XTokenType.NEQ, XTokenType.EQ)
-                VAR lookup := SELF:MembershipLookup(leftValue, operands)
+            VAR membershipOp := SELF:Op == IIF(isAll, XTokenType.NEQ, XTokenType.EQ)
+            LOCAL operands := IIF(result != NULL, result:Values, SELF:Subquery:Values) AS IEnumerable<USUAL>
+            IF result?:InEvaluator != NULL
+                IF !result:InEvaluator:TryGetBucket(OUT VAR bucket)
+                    RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
+                ENDIF
+                IF membershipOp
+                    RETURN bucket:Evaluate(leftValue, isAll)
+                ENDIF
+                operands := bucket:Values
+                hasUnknown := bucket:HasNull
+            ELSEIF result != NULL .AND. result:StaticValues .AND. membershipOp
+                VAR lookup := SELF:MembershipLookup(leftValue, result:Values)
                 IF lookup != NULL
                     RETURN lookup:Evaluate(leftValue, isAll)
                 ENDIF

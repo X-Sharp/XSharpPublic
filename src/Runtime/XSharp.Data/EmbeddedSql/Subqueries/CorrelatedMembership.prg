@@ -230,6 +230,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
+        VAR order := XTokenType.EQ
         IF inExpression:IsQuantified()
             // Only reorder comparisons when all values have compatible, stable SQL semantics.
             VAR probe := ResolveSelectField(outerValue, outerScope:AliasScope, OUT VAR outerRdd, TRUE)
@@ -242,6 +243,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF !SupportsIndexOrder(probe) .OR. !SupportsIndexOrder(field) .OR. probe:FieldType != field:FieldType
                     RETURN NULL
                 ENDIF
+                order := SqlMembershipBucket.ExtremumOperator(op, inExpression:LeadingToken:Type == XTokenType.ALL)
             ENDIF
         ENDIF
 
@@ -250,11 +252,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ScanInnerTableForCorrelation(subquery, scan, { rowValues =>
             System.Array.Copy(rowValues, 1, keyBuffer, 0, keyBuffer:Length)
             IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
-                bucket := SqlMembershipBucket{}
+                bucket := SqlMembershipBucket{order}
                 buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
             ENDIF
             bucket:Add(rowValues[1])
         })
+        IF order != XTokenType.EQ
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.QuantifiedExtrema)
+        ENDIF
         RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, buckets}
 
 END CLASS

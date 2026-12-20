@@ -31,6 +31,12 @@ INTERNAL CLASS SqlAggregateState
     INTERNAL STATIC METHOD IsCount(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.COUNT .OR. kind == XTokenType.CNT
 
+    INTERNAL STATIC METHOD IsTotal(kind AS XTokenType) AS LOGIC
+        RETURN kind == XTokenType.SUM .OR. kind == XTokenType.AVG
+
+    INTERNAL STATIC METHOD IsSupported(kind AS XTokenType) AS LOGIC
+        RETURN IsCount(kind) .OR. IsTotal(kind) .OR. kind == XTokenType.MIN .OR. kind == XTokenType.MAX
+
     INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC, isCurrency := FALSE AS LOGIC)
         SELF:FunctionType := functionType
         SELF:IsDistinct := isDistinct
@@ -121,7 +127,7 @@ INTERNAL CLASS SqlSelectAggregationContext
         SELF:Groups := List<SqlAggregateGroup>{}
         RETURN
 
-    // Keep every expression in the slot map, but allocate and update each identical state only once.
+    // Keep every expression in the slot map. SUM and AVG already count non-NULL inputs.
     INTERNAL METHOD ShareFieldInputs() AS VOID
         VAR fields := SELF:AggregateEvaluators
         VAR used := 0
@@ -137,12 +143,26 @@ INTERNAL CLASS SqlSelectAggregationContext
                     LOOP
                 ENDIF
                 input := SELF:AggregateInputs[j]
-                VAR previousKind := previous:FunctionToken:Type
-                IF item:IsDistinct == previous:IsDistinct .AND. (kind == previousKind .OR. ;
-                   (SqlAggregateState.IsCount(kind) .AND. SqlAggregateState.IsCount(previousKind)))
-                    slot := j
-                    EXIT
+                IF item:IsDistinct != previous:IsDistinct
+                    LOOP
                 ENDIF
+                VAR previousKind := previous:FunctionToken:Type
+                IF kind != previousKind .AND. !(SqlAggregateState.IsCount(kind) .AND. SqlAggregateState.IsCount(previousKind))
+                    // Never move a potentially overflowing total ahead of an intervening operation.
+                    VAR promote := SqlAggregateState.IsCount(previousKind) .AND. j == used .AND. SqlAggregateState.IsTotal(kind)
+                    VAR reuse := SqlAggregateState.IsTotal(previousKind) .AND. ;
+                        (SqlAggregateState.IsTotal(kind) .OR. SqlAggregateState.IsCount(kind))
+                    IF !(promote .OR. reuse) .OR. ;
+                       !SqlEngine.IsNumericSqlFieldType(fields[i]:FieldRdd:GetField((INT)fields[i]:FieldPosition)?:FieldTypeStr)
+                        LOOP
+                    ENDIF
+                    IF promote
+                        SELF:Aggregates[j - 1] := item
+                        SELF:CurrencyAggregates[j] := SELF:CurrencyAggregates[i]
+                    ENDIF
+                ENDIF
+                slot := j
+                EXIT
             NEXT
             IF slot != i
                 SELF:AggregateIndexMap[item] := slot
@@ -205,7 +225,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF state:IsDistinct .AND. !state:DistinctValues:Add(value)
             RETURN
         ENDIF
-        IF state:FunctionType == XTokenType.SUM .OR. state:FunctionType == XTokenType.AVG
+        IF SqlAggregateState.IsTotal(state:FunctionType)
             IF value:IsNumeric
                 IF state:IsCurrency
                     state:CurrencyTotal += (System.Decimal)(CURRENCY)value
@@ -235,8 +255,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:Count++
         RETURN
 
-    INTERNAL STATIC METHOD FinalizeAggregateState(state AS SqlAggregateState, hasInputRows AS LOGIC) AS USUAL
-        SWITCH state:FunctionType
+    INTERNAL STATIC METHOD FinalizeAggregateState(state AS SqlAggregateState, hasInputRows AS LOGIC, kind AS XTokenType) AS USUAL
+        SWITCH kind
         CASE XTokenType.COUNT
         CASE XTokenType.CNT
             RETURN state:Count
@@ -263,14 +283,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN state:Value
         OTHERWISE
-            THROW Error{"Unsupported aggregate function: " + state:FunctionType:ToString()}
+            THROW Error{"Unsupported aggregate function: " + kind:ToString()}
         END SWITCH
 
-    INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup) AS USUAL
+    INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup, kind AS XTokenType) AS USUAL
         IF group:CountRowsOnly
             RETURN group:InputCount
         ENDIF
-        RETURN FinalizeAggregateState(group:States[slotIndex], group:InputCount > 0)
+        RETURN FinalizeAggregateState(group:States[slotIndex], group:InputCount > 0, kind)
 
     INTERNAL STATIC METHOD TryMatchGroupExpressionIndex(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, context AS SqlSelectAggregationContext, ;
@@ -387,9 +407,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             VAR aggregate := aggregates[i]
             VAR functionType := aggregate:FunctionToken:Type
-            IF !SqlAggregateState.IsCount(functionType) .AND. ;
-               functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG .AND. ;
-               functionType != XTokenType.MIN .AND. functionType != XTokenType.MAX
+            IF !SqlAggregateState.IsSupported(functionType)
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
             context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;

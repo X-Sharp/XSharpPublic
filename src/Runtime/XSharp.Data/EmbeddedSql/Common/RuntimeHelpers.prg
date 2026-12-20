@@ -759,6 +759,8 @@ INTERNAL CLASS SqlCorrelationScope
     INTERNAL CanProbeCorrelation AS LOGIC
     INTERNAL OutputQuery AS FoxSelectContext
     INTERNAL OuterPredicate AS SqlExpressionContext
+    INTERNAL OuterSource AS IRdd
+    INTERNAL OuterCount AS LONG
     INTERNAL OuterRecords AS List<LONG>
     INTERNAL LastLookup AS SqlCorrelationRecords
     INTERNAL HasVolatileExpressions AS LOGIC

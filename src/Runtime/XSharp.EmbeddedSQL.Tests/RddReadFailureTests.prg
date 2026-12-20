@@ -777,6 +777,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD AggregateErrorOrder(disabled AS LOGIC) AS VOID
+            WithOptimization(disabled, { =>
+                CREATE TABLE faultrows FREE (id I, amt Y)
+                FOR VAR i := 1 TO 2
+                    DbAppend()
+                    FieldPut(2, (CURRENCY)600000000000000m)
+                NEXT
+                VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+                // Reading id on row two must fail before SUM(amt) can overflow.
+                driver:Fault := "id"
+                Check.ThrowsAny<IOException>({ =>
+                    SELECT COUNT(amt), SUM(id), SUM(amt), AVG(amt) FROM faultrows INTO CURSOR totals
+                })
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("totals"))
+                driver:Fault := "id"
+                VAR failure := Check.ThrowsAny<Exception>({ =>
+                    SELECT COUNT(amt), AVG(amt), SUM(amt), SUM(id) FROM faultrows INTO CURSOR totals
+                })
+                Check.Contains("Currency value is out of range.", failure:ToString())
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("totals"))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD CurrencyInputOverflow(disabled AS LOGIC) AS VOID
             WithOptimization(disabled, { =>
                 CREATE CURSOR amounts (amt Y)
@@ -2068,8 +2094,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("seek"), InlineData("skip"), InlineData("incomplete")];
-        PUBLIC METHOD CorrelationOuterFailure(fault AS STRING) AS VOID
+        [Theory, InlineData("seek", FALSE), InlineData("skip", FALSE), InlineData("incomplete", FALSE)];
+        [InlineData("seek", TRUE), InlineData("skip", TRUE), InlineData("incomplete", TRUE)];
+        PUBLIC METHOD CorrelationOuterFailure(fault AS STRING, useRange AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 SELECT id FROM faultrows INTO CURSOR lookup_rows READWRITE
@@ -2077,13 +2104,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 OrdSetFocus(0)
                 SELECT faultrows
                 VAR selections := SqlOptimizationCount("CorrelationOuterSelections")
+                VAR reused := SqlOptimizationCount("CorrelationCandidateReuses")
+                VAR seeks := IIF(useRange, 1, 2)
+                VAR predicate := IIF(useRange, "f.id BETWEEN 1 AND 10 AND f.id <= 2", "f.id IN (1, 2)")
                 driver:SeekKeys := List<INT>{}
+                driver:ForwardSkips := 0
                 driver:Fault := fault
-                driver:FailWhen := { => driver:SeekKeys:Count == 2 }
-                LOCAL execute := { =>
-                    SELECT f.id FROM faultrows f WHERE f.id IN (1, 2) AND ;
-                        EXISTS (SELECT l.id FROM lookup_rows l WHERE l.id = f.id) INTO CURSOR hits
-                } AS Action
+                // Fail the range lookahead after the first seven single steps.
+                driver:FailWhen := { => driver:SeekKeys:Count == seeks .AND. ;
+                    (!useRange .OR. fault == "seek" .OR. driver:ForwardSkips == 7) }
+                LOCAL execute := { => __SqlSelect("SELECT f.id FROM faultrows f WHERE " + predicate + ;
+                    " AND EXISTS (SELECT l.id FROM lookup_rows l WHERE l.id = f.id) INTO CURSOR hits") } AS Action
                 _TALLY := 77
                 IF fault == "incomplete"
                     execute()
@@ -2096,12 +2127,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 ENDIF
                 Check.Equal(1, driver:Hits)
                 Check.Equal(selections, SqlOptimizationCount("CorrelationOuterSelections"))
+                Check.Equal(reused, SqlOptimizationCount("CorrelationCandidateReuses"))
                 Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
                 Check.Equal(0, (INT)IndexOrd())
                 Check.Equal(512, (INT)RecNo())
+                driver:SeekKeys:Clear()
                 execute()
                 VerifyTable(2, "Retry after an outer probe failure", TRUE, {{1}, {2}})
                 Check.Equal(selections + 1, SqlOptimizationCount("CorrelationOuterSelections"))
+                Check.Equal(reused + 1, SqlOptimizationCount("CorrelationCandidateReuses"))
+                Check.Equal(seeks, driver:SeekKeys:Count)
             }, FALSE)
             RETURN
 

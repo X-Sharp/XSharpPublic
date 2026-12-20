@@ -310,6 +310,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             IF aggCtx:AggregateIndexMap:TryGetValue(aggExpr, OUT VAR aggSlot)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.AggregateRef
+                plan:Op := aggExpr:FunctionToken:Type
                 plan:GroupScope := groupScope
                 plan:SlotIndex := aggSlot
                 RETURN TRUE
@@ -761,7 +762,7 @@ INTERNAL CLASS SqlExpressionPlan
         ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef
-            RETURN SqlEngine.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup)
+            RETURN SqlEngine.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup, SELF:Op)
         ENDIF
         IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
             VAR scalarValue := SELF:GetScalarValue()
@@ -834,14 +835,15 @@ INTERNAL CLASS SqlExpressionPlan
 
     // Delay allocation until the second probe. One-row and highly selective
     // queries often consume a prepared list only once.
-    PRIVATE METHOD MembershipLookup(candidate AS USUAL, values AS IList<USUAL>) AS SqlMembershipBucket
+    PRIVATE METHOD MembershipLookup(candidate AS USUAL, values AS IList<USUAL>, ;
+        order := XTokenType.EQ AS XTokenType) AS SqlMembershipBucket
         IF values:Count < 16 .OR. IsUnknown(candidate)
             RETURN NULL
         ENDIF
         IF SELF:_membershipProbes < 2
             SELF:_membershipProbes++
             IF SELF:_membershipProbes == 2
-                SELF:_membership := SqlMembershipBucket.TryBuild(values)
+                SELF:_membership := SqlMembershipBucket.TryBuild(values, order)
             ENDIF
         ENDIF
         RETURN IIF(SELF:_membership != NULL .AND. SELF:_membership:Compatible(candidate), SELF:_membership, NULL)
@@ -1293,6 +1295,8 @@ INTERNAL CLASS SqlExpressionPlan
             LOCAL isAll := SELF:Subquery:LeadingToken:Type == XTokenType.ALL AS LOGIC
             VAR result := SELF:SubqueryResults?:GetRequired(SELF:Subquery, "Quantified")
             VAR membershipOp := SELF:Op == IIF(isAll, XTokenType.NEQ, XTokenType.EQ)
+            LOCAL remaining := 0 AS INT
+            VAR order := XTokenType.EQ
             LOCAL operands := IIF(result != NULL, result:Values, SELF:Subquery:Values) AS IEnumerable<USUAL>
             IF result?:InEvaluator != NULL
                 IF !result:InEvaluator:TryGetBucket(OUT VAR bucket)
@@ -1301,6 +1305,9 @@ INTERNAL CLASS SqlExpressionPlan
                 IF membershipOp
                     RETURN bucket:Evaluate(leftValue, isAll)
                 ENDIF
+                IF bucket:Values == NULL
+                    RETURN bucket:Compare(leftValue, SELF:Op, isAll)
+                ENDIF
                 operands := bucket:Values
                 hasUnknown := bucket:HasNull
             ELSEIF result != NULL .AND. result:StaticValues .AND. membershipOp
@@ -1308,8 +1315,24 @@ INTERNAL CLASS SqlExpressionPlan
                 IF lookup != NULL
                     RETURN lookup:Evaluate(leftValue, isAll)
                 ENDIF
+            ELSEIF result != NULL .AND. result:StaticValues .AND. result:Values:Count >= 16
+                IF SELF:_membership != NULL .AND. SELF:_membership:Compatible(leftValue)
+                    RETURN SELF:_membership:Compare(leftValue, SELF:Op, isAll)
+                ENDIF
+                // Early matches can be cheaper than inspecting the entire prepared list.
+                order := SqlMembershipBucket.ExtremumOperator(SELF:Op, isAll)
+                IF SELF:_membershipProbes < 2 .AND. order != XTokenType.EQ
+                    remaining := Math.Max(16, result:Values:Count >> 1)
+                ENDIF
             ENDIF
             FOREACH VAR rightValue IN operands
+                remaining--
+                IF remaining == 0
+                    VAR summary := SELF:MembershipLookup(leftValue, result:Values, order)
+                    IF summary != NULL
+                        RETURN summary:Compare(leftValue, SELF:Op, isAll)
+                    ENDIF
+                ENDIF
                 VAR comparison := CompareValues(leftValue, rightValue, SELF:Op)
                 IF comparison == SqlTriState.Unknown
                     hasUnknown := TRUE

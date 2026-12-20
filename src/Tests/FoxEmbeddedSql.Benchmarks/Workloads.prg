@@ -664,6 +664,49 @@ FUNCTION CorrelationReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
     RETURN
 
+FUNCTION CorrelationRangesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(8192)
+    SELECT id FROM exact_rows INTO CURSOR corr_rows READWRITE
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    VAR child := " FROM corr_rows c WHERE c.id = p.id)"
+    VAR hit := " AND EXISTS (SELECT c.id" + child
+    VAR narrow := " p WHERE p.id BETWEEN 6101 AND 6132"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " p WHERE p.id = 6101" + hit)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, narrow + hit)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{32}, " p WHERE p.id >= 6101 AND p.id < 6133" + hit)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{64}, " p WHERE p.id > 8128" + hit)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{65}, " p WHERE p.id > 8127" + hit)
+    VAR query := "SELECT p.id, (SELECT COUNT(*)" + child + " AS hits, (SELECT SUM(c.id)" + child + " AS total FROM exact_rows" + narrow
+    Console.WriteLine("  " + query)
+    ReportBenchmark(query + " INTO CURSOR corr_out", "corr_out", warmups, iterations, { =>
+        VerifyTopRows(32)
+        FOR VAR n := 1 TO 32
+            DbGoTo(n)
+            IF (INT)FieldGet(1) != 6100 + n .OR. (INT)FieldGet(2) != 1 .OR. (INT)FieldGet(3) != 6100 + n
+                THROW Exception{"Unexpected correlated aggregate values"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    RETURN
+
+FUNCTION QuantifiedComparisonsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(1600)
+    CREATE CURSOR corr_keys (grp I, item I)
+    FOR VAR n := 1 TO 128
+        INSERT INTO corr_keys VALUES (0, 0)
+    NEXT
+    // Groups of 16, 800 and a static list of 1600. Zero matches the first inequality in every list.
+    FOREACH VAR clause IN <STRING>{" WHERE c.grp = p.grp", " WHERE c.bucket = p.grp", ""}
+        FOREACH VAR comparison IN <STRING>{"= ANY", "< ANY", "< ALL"}
+            VAR query := "SELECT COUNT(*) FROM corr_keys p WHERE p.item " + comparison + " (SELECT c.id FROM exact_rows c" + clause + ")"
+            Console.WriteLine("  " + query)
+            ReportBenchmark(query + " INTO CURSOR corr_out", "corr_out", warmups, iterations, ;
+                { => VerifyResultCount(IIF(comparison == "= ANY", 0, 128)) }, FALSE)
+        NEXT
+    NEXT
+    RETURN
+
 FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
@@ -759,6 +802,29 @@ FUNCTION DirectAggregatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             ENDIF
         NEXT
     }, FALSE)
+    RETURN
+
+FUNCTION SharedAggregatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(10001)
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{50015001})
+    ReportExactAggregate(warmups, iterations, "SUM(id), AVG(id), COUNT(id)", <INT>{50015001, 5001, 10001})
+    ReportExactAggregate(warmups, iterations, "COUNT(DISTINCT id), SUM(DISTINCT id), AVG(DISTINCT id)", <INT>{10001, 50015001, 5001})
+    FOREACH VAR count IN <INT>{10001, 100}
+        VAR query := "SELECT id, SUM(id) AS total, AVG(id) AS mean, COUNT(id) AS hits FROM exact_rows GROUP BY id"
+        IF count == 100
+            query += " HAVING SUM(id) <= 100"
+        ENDIF
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + " ORDER BY id INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+            VerifyTopRows(count)
+            FOR VAR n := 1 TO count
+                DbGoTo(n)
+                IF (INT)FieldGet(1) != n .OR. (INT)FieldGet(2) != n .OR. (INT)FieldGet(3) != n .OR. (INT)FieldGet(4) != 1
+                    THROW Exception{"Unexpected grouped aggregate values"}
+                ENDIF
+            NEXT
+        }, FALSE)
+    NEXT
     RETURN
 
 FUNCTION RangeAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID

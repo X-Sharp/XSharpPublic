@@ -180,6 +180,37 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SharedTotals(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR sql := "SELECT AVG(MaybeId), SUM(MaybeId), COUNT(MaybeId) FROM broad_rows"
+                Verify(sql, {{NULL, NULL, 0}}, "", FALSE, 2)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, -2)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, -2)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, -7)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, .NULL.)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (2, .NULL.)
+                Verify(sql, {{-3, -11, 3}}, "", FALSE, 2)
+                Verify("SELECT Id, CNT(b.MaybeId), AVG(MaybeId), SUM(b.MaybeId), COUNT(*), " + ;
+                    "SUM(DISTINCT MaybeId), COUNT(DISTINCT b.MaybeId), AVG(DISTINCT MaybeId) " + ;
+                    "FROM broad_rows b GROUP BY Id ORDER BY Id", ;
+                    {{1,3,-3,-11,4,-9,2,-4}, {2,0,NULL,NULL,1,NULL,0,NULL}}, "", FALSE, 4)
+                Verify("SELECT COUNT(MaybeId), SUM(Id), SUM(MaybeId), AVG(MaybeId) FROM broad_rows", ;
+                    {{3, 6, -11, -3}}, "", FALSE, 1)
+                Verify("SELECT Id, SUM(MaybeId) FROM broad_rows GROUP BY Id " + ;
+                    "HAVING COUNT(MaybeId) = 3 ORDER BY AVG(MaybeId)", {{1, -11}}, "", FALSE, 2)
+
+                CREATE CURSOR amounts (amt Y)
+                DbAppend()
+                FieldPut(1, (CURRENCY)0.0001m)
+                DbAppend()
+                FieldPut(1, (CURRENCY)0.0002m)
+                DbSelectArea("broad_rows")
+                Verify("SELECT COUNT(amt), SUM(amt), AVG(amt) FROM amounts", ;
+                    {{2, (CURRENCY)0.0003m, (CURRENCY)0.0002m}}, "", FALSE, 2)
+            }, 0)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD VisibilityGuards(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 VAR sql := "SELECT COUNT(Id), MAX(Id) FROM broad_rows"

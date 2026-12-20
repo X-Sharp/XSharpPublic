@@ -6,16 +6,37 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Correlated keys are checked at binding time. For a prepared list we must
-// also prove that every value and the current probe use hashable SQL equality.
+// Correlated fields are checked at binding time. Prepared lists must also
+// validate every value and the current probe for hashing or ordering.
 INTERNAL SEALED CLASS SqlMembershipBucket
-    INTERNAL INITONLY Values := HashSet<USUAL>{SqlEqualityValueComparer.Instance} AS HashSet<USUAL>
+    INTERNAL INITONLY Values AS HashSet<USUAL>
     INTERNAL HasNull AS LOGIC
+    PRIVATE _extremum AS USUAL
+    PRIVATE INITONLY _order AS XTokenType
     PRIVATE _type AS DWORD
     PRIVATE _width AS INT
+
+    INTERNAL CONSTRUCTOR(order := XTokenType.EQ AS XTokenType)
+        SELF:_order := order
+        IF order == XTokenType.EQ
+            SELF:Values := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
+        ENDIF
+
+    // For x < ANY only the largest value matters. ALL reverses the choice.
+    INTERNAL STATIC METHOD ExtremumOperator(op AS XTokenType, isAll AS LOGIC) AS XTokenType
+        SWITCH op
+        CASE XTokenType.LT
+        CASE XTokenType.LTE
+            RETURN IIF(isAll, XTokenType.LT, XTokenType.GT)
+        CASE XTokenType.GT
+        CASE XTokenType.GTE
+            RETURN IIF(isAll, XTokenType.GT, XTokenType.LT)
+        END SWITCH
+        RETURN XTokenType.EQ
 
     INTERNAL METHOD Add(value AS USUAL, validate := FALSE AS LOGIC) AS LOGIC
         IF SqlExpressionPlan.IsUnknown(value)
@@ -23,7 +44,7 @@ INTERNAL SEALED CLASS SqlMembershipBucket
             RETURN TRUE
         ENDIF
         IF validate
-            IF SELF:Values:Count == 0
+            IF SELF:_type == 0
                 SELF:_type := UsualType(value)
                 IF SELF:_type == __UsualType.String
                     SELF:_width := value:ToString():Length
@@ -36,8 +57,20 @@ INTERNAL SEALED CLASS SqlMembershipBucket
                 SELF:_width := -1
             ENDIF
         ENDIF
-        SELF:Values:Add(value)
+        IF SELF:_order == XTokenType.EQ
+            SELF:Values:Add(value)
+        ELSEIF SqlExpressionPlan.IsUnknown(SELF:_extremum) .OR. ;
+               SqlExpressionPlan.CompareValues(value, SELF:_extremum, SELF:_order) == SqlTriState.True
+            SELF:_extremum := value
+        ENDIF
         RETURN TRUE
+
+    INTERNAL METHOD Compare(candidate AS USUAL, op AS XTokenType, isAll AS LOGIC) AS SqlTriState
+        VAR result := SqlExpressionPlan.CompareValues(candidate, SELF:_extremum, op)
+        IF SELF:HasNull .AND. result == IIF(isAll, SqlTriState.True, SqlTriState.False)
+            RETURN SqlTriState.Unknown
+        ENDIF
+        RETURN result
 
     INTERNAL METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
         IF SqlExpressionPlan.IsUnknown(candidate)
@@ -45,18 +78,27 @@ INTERNAL SEALED CLASS SqlMembershipBucket
         ENDIF
         RETURN SqlExpressionPlan.MembershipResult(SELF:Values:Contains(candidate), SELF:HasNull, negated)
 
-    INTERNAL STATIC METHOD TryBuild(values AS IList<USUAL>) AS SqlMembershipBucket
-        VAR bucket := SqlMembershipBucket{}
+    INTERNAL STATIC METHOD TryBuild(values AS IList<USUAL>, order := XTokenType.EQ AS XTokenType) AS SqlMembershipBucket
+        VAR bucket := SqlMembershipBucket{order}
         FOREACH VAR value IN values
             IF !bucket:Add(value, TRUE)
                 RETURN NULL
             ENDIF
         NEXT
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MembershipHashPlans)
+        IF order == XTokenType.EQ
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MembershipHashPlans)
+        ELSE
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.QuantifiedExtrema)
+        ENDIF
         RETURN bucket
 
     INTERNAL METHOD Compatible(value AS USUAL) AS LOGIC
         VAR kind := UsualType(value)
+        IF SELF:Values == NULL .AND. SELF:_type != 0
+            IF kind != SELF:_type .OR. (kind != __UsualType.Long .AND. kind != __UsualType.Float .AND. kind != __UsualType.Date)
+                RETURN FALSE
+            ENDIF
+        ENDIF
         SWITCH SELF:_type
         CASE __UsualType.Long
         CASE __UsualType.Float

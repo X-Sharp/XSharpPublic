@@ -201,13 +201,71 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql + "k.Seq = 7 AND 7 = (SELECT SUM(r.Id)" + ByTwin, {{1}}, 0, 0, 0)
                 VerifyCardinalityError(sql + "k.Seq = 7 AND k.Id = " + scalar)
                 Check.Equal(selections + 8, SqlOptimizationCount("CorrelationOuterSelections"))
+
+                VAR reused := SqlOptimizationCount("CorrelationCandidateReuses")
+                Verify(sql + i"k.Seq BETWEEN {1025 - limit} AND 1024 AND " + exists, {{limit}}, limit, limit)
+                Verify(sql + i"101 <= k.Seq AND k.Seq < {101 + limit} AND k.Id IN (SELECT r.Id" + ByTwin, {{limit}}, limit, limit)
+                Check.Equal(reused + 2, SqlOptimizationCount("CorrelationCandidateReuses"))
+                Verify(sql + "k.Seq < 1 AND " + exists, {{0}}, 0, 0)
+                Verify(sql + "k.Part <= 1 AND " + exists, {{limit}}, limit, limit)
+                Verify(sql + "k.Seq > 100 AND k.Seq <= 103 AND " + exists, {{3}}, 4, 4)
+                Verify(sql + "k.Part > 2 AND k.Part <= 3 AND " + exists, {{limit + 1}}, 0, 0, 0)
+                Verify(sql + i"k.Seq <= {limit + 1} AND " + exists, {{limit + 1}}, 0, 0, 0)
+                Verify(sql + "k.Maybe BETWEEN 2 AND 3 AND " + exists, {{2}}, 0, 0, 0)
+                Verify(sql + "k.Seq NOT BETWEEN 2 AND 1023 AND " + exists, {{2}}, 0, 0, 0)
+
+                // An empty global group reads the first physical row, even when WHERE rejected every candidate.
+                VAR grouped := "SELECT COUNT(*), EXISTS (SELECT r.Id FROM broad_rows r WHERE r.Id = k.Id AND r.Id = 1) AS Hit" + Source + " WHERE "
+                Verify(grouped + "k.Seq = 7 AND NOT " + exists, {{0,TRUE}}, 1, 1)
+                Verify(grouped + "k.Seq = 0 AND " + exists, {{0,TRUE}}, 0, 0)
                 // A filtered projection's record list would hide the duplicate key in WHERE.
-                VerifyCardinalityError("SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits" + Source + ;
-                    " WHERE k.Seq = 7 AND k.Id = " + scalar)
+                VAR projection := "SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits" + Source + " WHERE "
+                VerifyCardinalityError(projection + "k.Seq = 7 AND k.Id = " + scalar)
+                VerifyCardinalityError(projection + "k.Seq BETWEEN 6 AND 8 AND k.Id = " + scalar)
                 DbSelectArea("corr_keys")
                 Check.Equal(300, (INT)RecNo())
                 Check.Equal(0, (INT)IndexOrd())
             }, size)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OuterRanges(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                SELECT Id FROM broad_rows INTO CURSOR corr_keys READWRITE
+                INDEX ON Id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(300)
+                DbSelectArea("broad_rows")
+                VAR byKey := " FROM corr_keys k WHERE k.Id = r.Twin)"
+                VAR sql := "SELECT r.Id, (SELECT COUNT(*)" + byKey + " AS Hits, (SELECT MIN(k.Id)" + byKey + ;
+                    " AS LowId FROM broad_rows r WHERE "
+                FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("byid",, isDesc)
+                    OrdSetFocus(0)
+                    DbGoTo(512)
+                    // Physical order is descending. Ids 1 and 2 share a lookup key.
+                    Verify(sql + "r.Id BETWEEN 1 AND 4 AND r.Extra = 0", {{4,1,4}, {2,1,2}}, 3, 3)
+                    Verify(sql + "1 <= r.Id AND r.Id < 4", {{3,1,3}, {2,1,2}, {1,1,2}}, 2, 2)
+                    Verify(sql + "r.Id > 2 AND r.Id < 11", ;
+                        {{10,1,10}, {9,1,9}, {8,1,8}, {7,1,7}, {6,1,6}, {5,1,5}, {4,1,4}, {3,1,3}}, 8, 8)
+                    Verify(sql + "r.Id > 2 AND r.Id <= 4", {{4,1,4}, {3,1,3}}, 3, 3)
+                    IF !disabled
+                        // Check probe budgets without repeating a full inner scan for every outer row.
+                        VAR count := "SELECT COUNT(*) FROM broad_rows r WHERE "
+                        VAR exists := " AND EXISTS (SELECT k.Id" + byKey
+                        Verify(count + "r.Id > 1016" + exists, {{8}}, 7, 7)
+                        Verify(count + "r.Id > 10 AND r.Id < 43" + exists, {{32}}, 32, 32)
+                        Verify(count + "r.Id > 959" + exists, {{65}}, 0, 0, 0)
+                    ENDIF
+                NEXT
+                Verify(sql + "r.DayKey BETWEEN {^2024-01-03} AND {^2024-01-04}", {{4,1,4}, {3,1,3}}, 2, 2)
+                Verify(sql + "r.Qty < 1.25", {{1,1,2}}, 1, 1)
+                RuntimeState.FloatDelta := 0.0001
+                Verify(sql + "r.Qty < 1.25", {{1,1,2}}, 0, 0, 0)
+                DbSelectArea("corr_keys")
+                Check.Equal(300, (INT)RecNo())
+                Check.Equal(0, (INT)IndexOrd())
+            }, 1024)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

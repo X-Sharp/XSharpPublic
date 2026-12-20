@@ -248,10 +248,12 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelationIndexRows AS INT
     INTERNAL STATIC CorrelationIndexFallbacks AS INT
     INTERNAL STATIC CorrelationOuterSelections AS INT
+    INTERNAL STATIC CorrelationCandidateReuses AS INT
     INTERNAL STATIC CorrelationIndexReuses AS INT
     INTERNAL STATIC CorrelationFirstHits AS INT
     INTERNAL STATIC CorrelationSpanCounts AS INT
     INTERNAL STATIC CorrelatedQuantifiedPlans AS INT
+    INTERNAL STATIC QuantifiedExtrema AS INT
     INTERNAL STATIC DirectFieldBindings AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
@@ -340,6 +342,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
             System.Threading.Interlocked.Increment(REF IndexedOrPlans)
         ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.NegatedBitmap
             System.Threading.Interlocked.Increment(REF NegatedBitmapPlans)
+        ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.CorrelationCandidates
+            System.Threading.Interlocked.Increment(REF CorrelationCandidateReuses)
         ENDIF
 
         IF plan:FallbackReason == SqlSelectAccessFallbackReason.NoFallback
@@ -683,7 +687,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 wherePlan:Probe := wherePlan:OrderedProbe?:IsTrial == TRUE
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions, aggregationContext)
+                hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions, aggregationContext, childCorrelationScope)
 
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 

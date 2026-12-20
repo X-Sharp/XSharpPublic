@@ -18,6 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL ENUM SqlSelectCandidateStrategy
     MEMBER Unfiltered := 0
+    MEMBER CorrelationCandidates := 1
     MEMBER SingleTableBitmap := 2
     MEMBER MultiTableCandidates := 3
     MEMBER NegatedBitmap := 4
@@ -111,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         hasLeftOuterJoin AS LOGIC, outerJoinState AS SqlOuterJoinRuntimeState, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
         effectiveAliases AS SqlAliasScope, hasVolatilePredicate AS LOGIC, ;
-        aggregation := NULL AS SqlSelectAggregationContext) AS SqlSelectAccessPlan
+        aggregation := NULL AS SqlSelectAggregationContext, correlation := NULL AS SqlCorrelationScope) AS SqlSelectAccessPlan
         // The probe supplies its own row source. Only a retry needs a scan plan.
         IF wherePlan:Probe
             RETURN SqlSelectAccessPlan{NULL, FALSE, SqlSelectCandidateStrategy.Unfiltered, SqlSelectAccessFallbackReason.NoFallback}
@@ -130,7 +131,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         // A callback can change eligibility, and a per-row subquery can fail before WHERE.
         VAR canPrune := optimizationsEnabled .AND. !hasVolatilePredicate .AND. !needsPerRowSubqueryRefresh
-        IF canPrune .AND. hasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
+        // The leading predicate only prunes rows. Evaluate the original WHERE on every candidate.
+        IF canPrune .AND. correlation?:OuterRecords != NULL .AND. aggregation?:NeedsSourcePositions != TRUE .AND. ;
+           wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL .AND. ;
+           (hasDecorrelatedSubquery .OR. !fullCandidate) .AND. ;
+           CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
+            candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+            candidateRows[tableNames[0]] := correlation:OuterRecords
+            candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
+        ELSEIF canPrune .AND. hasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
                TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact)
             candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap

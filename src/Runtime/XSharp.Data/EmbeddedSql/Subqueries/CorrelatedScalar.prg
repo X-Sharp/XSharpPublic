@@ -273,12 +273,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valueExpr := projExpr AS SqlExpressionContext
         IF projExpr IS SqlAggregateExpressionContext VAR aggExpr
             aggFunction := aggExpr:FunctionToken:Type
-            IF aggFunction != XTokenType.COUNT .AND. aggFunction != XTokenType.CNT .AND. ;
-               aggFunction != XTokenType.SUM .AND. aggFunction != XTokenType.AVG .AND. ;
-               aggFunction != XTokenType.MIN .AND. aggFunction != XTokenType.MAX
-                RETURN NULL
-            ENDIF
-            IF aggExpr:IsStar .AND. aggFunction != XTokenType.COUNT .AND. aggFunction != XTokenType.CNT
+            IF !SqlAggregateState.IsSupported(aggFunction) .OR. (aggExpr:IsStar .AND. !SqlAggregateState.IsCount(aggFunction))
                 RETURN NULL
             ENDIF
             isAggregate := TRUE
@@ -329,7 +324,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL defaultValue := SqlValue.NullValue AS USUAL
 
         IF isAggregate
-            IF aggFunction == XTokenType.COUNT .OR. aggFunction == XTokenType.CNT
+            IF SqlAggregateState.IsCount(aggFunction)
                 defaultValue := 0
             ENDIF
             IF aggIsStar .AND. !aggIsDistinct .AND. scan:Remainder == NULL
@@ -341,7 +336,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, aggIsStar, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
-                values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE)
+                values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE, aggFunction)
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;

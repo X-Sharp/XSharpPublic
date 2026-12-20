@@ -537,7 +537,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                fieldType:Equals("T", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("L", StringComparison.OrdinalIgnoreCase)
 
-    PRIVATE STATIC METHOD IsNumericSqlFieldType(fieldType AS STRING) AS LOGIC
+    INTERNAL STATIC METHOD IsNumericSqlFieldType(fieldType AS STRING) AS LOGIC
         RETURN IsHashJoinFieldType(fieldType) .OR. ;
             String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase)
 

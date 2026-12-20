@@ -512,29 +512,88 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR storage := SqlDatabaseAdapter.CursorStorage(outerRdd)
         RETURN storage == NULL .OR. !Object.ReferenceEquals(storage, SqlDatabaseAdapter.CursorStorage(innerRdd))
 
+    PRIVATE STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
+        RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
+            DbTransactionManager.CurrentLevel == 0 .AND. IsStableDbfSource(rdd) .AND. ;
+            SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd) .AND. rdd:RecCount == scope:OuterCount
+
+    PRIVATE STATIC METHOD CollectCorrelationRange(rdd AS IRdd, bounds AS SqlRangeBounds, rows AS List<LONG>) AS LOGIC
+        // Avoid last-key seeks over unbounded duplicate runs. For (low, high] let WHERE discard low.
+        IF bounds:HasLower .AND. bounds:HasUpper .AND. bounds:UpperInclusive
+            bounds:LowerInclusive := TRUE
+        ENDIF
+        RETURN RunIndexProbe(rdd, { =>
+            TRY
+                VAR descending := IsDescendingOrder(rdd, bounds:OrderNumber)
+                VAR fromTop := (!bounds:HasLower .OR. (bounds:HasUpper .AND. bounds:LowerInclusive)) != descending
+                VAR step := IIF(fromTop, 1, -1)
+                VAR ordinal := bounds:RangeField:Ordinal
+                SqlIndexHelper.PositionIndex(rdd, fromTop, descending, bounds)
+                DO WHILE !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
+                    IF rows:Count == SmallCandidateLimit
+                        RETURN FALSE
+                    ENDIF
+                    rows:Add((LONG)rdd:RecNo)
+                    // Reject broad ranges in one skip without penalizing the shortest runs.
+                    IF rows:Count == 8
+                        VAR current := rdd:RecNo
+                        SqlWorkarea.SkipChecked(rdd, step * (SmallCandidateLimit + 1 - rows:Count))
+                        IF !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
+                            RETURN FALSE
+                        ENDIF
+                        SqlWorkarea.GoToChecked(rdd, current)
+                    ENDIF
+                    SqlWorkarea.SkipChecked(rdd, step)
+                ENDDO
+                RETURN TRUE
+            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+                RETURN FALSE
+            END TRY
+        }, bounds:OrderNumber)
+
     // Only a definite FALSE in the leading conjunct can exclude an outer row.
     // The full WHERE still runs in its original order.
     PRIVATE STATIC METHOD CorrelationOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd, records AS LONG) AS List<LONG>
         VAR leading := UnwrapParens(scope:OuterPredicate)
         IF leading == NULL
-            RETURN scope:OuterRecords
+            RETURN IIF(scope:OuterRecords != NULL .AND. CanReuseOuterRecords(scope, rdd), scope:OuterRecords, NULL)
         ENDIF
         scope:OuterPredicate := NULL
+        LOCAL adjacent := NULL AS SqlExpressionContext
         DO WHILE leading IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            adjacent := UnwrapParens(pair:Right)
             leading := UnwrapParens(pair:Left)
         ENDDO
         IF !SupportsCdxProbes(rdd, records) .OR. !CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
         ENDIF
         VAR term := QueryOptimizer.SelectPoints(leading, NULL, scope:AliasScope, rdd)
-        IF term == NULL .OR. (term:Keys != NULL .AND. term:Keys:Count > SmallCandidateLimit) .OR. ;
+        IF term == NULL
+            VAR leaves := List<SqlExpressionContext>{2}
+            leaves:Add(leading)
+            IF leading IS SqlCompareExpressionContext .AND. adjacent IS SqlCompareExpressionContext .AND. ;
+               CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
+                leaves:Add(adjacent)
+            ENDIF
+            VAR terms := QueryOptimizer.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
+            IF terms == NULL .OR. terms:Count == 0
+                RETURN NULL
+            ENDIF
+            term := terms[0]
+        ENDIF
+        IF (term:Keys != NULL .AND. term:Keys:Count > SmallCandidateLimit) .OR. ;
            !QueryOptimizer.BindSelectRange(term:Bounds)
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{}
-        IF !CollectPointRecords(rdd, term, records, rows, NULL) .OR. rows:Count > SmallCandidateLimit .OR. rdd:RecCount != records
+        VAR complete := IIF(term:IsPoint, CollectPointRecords(rdd, term, records, rows, NULL), ;
+            CollectCorrelationRange(rdd, term:Bounds, rows))
+        IF !complete .OR. rows:Count > SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
+           !SqlJoinHashLookup.ValidateRecords(rdd, rows)
             RETURN NULL
         ENDIF
+        scope:OuterSource := rdd
+        scope:OuterCount := records
         scope:OuterRecords := rows
         RETURN rows
 

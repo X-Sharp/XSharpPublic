@@ -41,23 +41,26 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, plans := 1 AS INT) AS VOID
+        PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, plans := 1 AS INT, extrema := 0 AS INT) AS VOID
             VAR before := SqlOptimizationCount("CorrelatedQuantifiedPlans")
+            VAR summaries := SqlOptimizationCount("QuantifiedExtrema")
             __SqlSelect(sql + " INTO CURSOR qc_result")
             IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
                 plans := 0
+                extrema := 0
             ENDIF
             Check.True(SqlOptimizationCount("CorrelatedQuantifiedPlans") - before == plans, sql)
+            Check.True(SqlOptimizationCount("QuantifiedExtrema") - summaries == extrema, sql)
             Check.Equal((INT)expected:Count, (INT)_TALLY)
             VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
             RETURN
 
-        PRIVATE STATIC METHOD Compare(op AS STRING, low AS ARRAY, high AS ARRAY, same AS ARRAY) AS VOID
+        PRIVATE STATIC METHOD Compare(op AS STRING, low AS ARRAY, high AS ARRAY, same AS ARRAY, extrema := 0 AS INT) AS VOID
             VAR lhs := "p.Item " + op
             // NULL-only, missing, NULL key, and NULL probe against a nonempty set.
             Verify("SELECT " + lhs + " ANY" + Choices + " AS Hit, " + lhs + " SOME" + Choices + " AS SomeHit, " + ;
                 lhs + " ALL" + Choices + " AS AllHit" + Source, {low, high, {NULL,NULL,NULL}, ;
-                    {FALSE,FALSE,TRUE}, {FALSE,FALSE,TRUE}, {NULL,NULL,NULL}, same}, 3)
+                    {FALSE,FALSE,TRUE}, {FALSE,FALSE,TRUE}, {NULL,NULL,NULL}, same}, 3, extrema)
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
@@ -69,15 +72,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 FOREACH VAR op IN <STRING>{"<>", "!=", "#"}
                     Compare(op, {TRUE,TRUE,FALSE}, {TRUE,TRUE,NULL}, {FALSE,FALSE,FALSE})
                 NEXT
-                Compare("<", {TRUE,TRUE,FALSE}, {NULL,NULL,FALSE}, {FALSE,FALSE,FALSE})
-                Compare("<=", {TRUE,TRUE,NULL}, {NULL,NULL,FALSE}, {TRUE,TRUE,TRUE})
-                Compare(">", {NULL,NULL,FALSE}, {TRUE,TRUE,NULL}, {FALSE,FALSE,FALSE})
-                Compare(">=", {TRUE,TRUE,FALSE}, {TRUE,TRUE,NULL}, {TRUE,TRUE,TRUE})
-                Verify(SelectKeys + "p.Item < SOME (SELECT c.Item FROM qc_values c WHERE p.KeyId = c.KeyId AND c.Item = 2)", {{1}})
+                Compare("<", {TRUE,TRUE,FALSE}, {NULL,NULL,FALSE}, {FALSE,FALSE,FALSE}, 3)
+                Compare("<=", {TRUE,TRUE,NULL}, {NULL,NULL,FALSE}, {TRUE,TRUE,TRUE}, 3)
+                Compare(">", {NULL,NULL,FALSE}, {TRUE,TRUE,NULL}, {FALSE,FALSE,FALSE}, 3)
+                Compare(">=", {TRUE,TRUE,FALSE}, {TRUE,TRUE,NULL}, {TRUE,TRUE,TRUE}, 3)
+                Verify(SelectKeys + "p.Item < SOME (SELECT c.Item FROM qc_values c WHERE p.KeyId = c.KeyId AND c.Item = 2)", {{1}}, 1, 1)
                 VAR sql := SelectKeys + "NOT (p.Item = ANY" + Choices + ")"
                 Verify(sql, {{4}, {5}})
                 INSERT INTO qc_values VALUES (3, 3)
                 Verify(sql, {{5}})
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD PreparedInequalities(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR qc_static (Item I NULL, Code C(1))
+                FOR VAR n := 1 TO 15
+                    INSERT INTO qc_static VALUES (2, "X")
+                NEXT
+                VAR items := " (SELECT c.Item FROM qc_static c)"
+                VAR less := "p.KeyId < ALL" + items
+                Verify(SelectKeys + less, {{1}, {2}}, 0)
+                INSERT INTO qc_static VALUES (2, "X")
+                Verify(SelectKeys + "p.Seq = 1 AND " + less, {{1}}, 0)
+                Verify(SelectKeys + "p.KeyId = 1 AND p.KeyId < SOME" + items, {{1}, {2}}, 0)
+                Verify(SelectKeys + less, {{1}, {2}}, 0, 1)
+                Verify(SelectKeys + "'A' < ALL (SELECT c.Code FROM qc_static c)", {{1},{2},{3},{4},{5},{6},{7}}, 0)
+
+                // Both extremes and the NULL occur after the repeated prefix.
+                INSERT INTO qc_static VALUES (1, "X")
+                INSERT INTO qc_static VALUES (4, "X")
+                INSERT INTO qc_static VALUES (.NULL., "X")
+                Verify("SELECT p.KeyId < ANY" + items + " AS LtAny, p.KeyId > SOME" + items + ;
+                    " AS GtSome, p.KeyId <= ALL" + items + " AS LeAll, p.KeyId >= ALL" + items + " AS GeAll" + Source, ;
+                    {{TRUE,NULL,NULL,FALSE}, {TRUE,NULL,NULL,FALSE}, {TRUE,TRUE,FALSE,FALSE}, {TRUE,TRUE,FALSE,FALSE}, ;
+                     {NULL,NULL,NULL,NULL}, {NULL,TRUE,FALSE,NULL}, {NULL,TRUE,FALSE,NULL}}, 0, 4)
+                Verify(SelectKeys + "p.KeyId > ALL (SELECT c.Item FROM qc_static c WHERE c.Item = 0)", ;
+                    {{1},{2},{3},{4},{5},{6},{7}}, 0)
+                UPDATE qc_static SET Item = .NULL.
+                Verify("SELECT p.KeyId >= ALL" + items + " AS Hit" + Source, ;
+                    {{NULL},{NULL},{NULL},{NULL},{NULL},{NULL},{NULL}}, 0, 1)
             })
             RETURN
 
@@ -121,11 +156,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR byKey := " FROM broad_rows r WHERE r.Twin = p.KeyId)"
                 VAR sql := SelectKeys + "p.Qty < ANY (SELECT r.Qty" + byKey
                 VAR before := SqlOptimizationCount("CorrelationIndexPlans")
-                Verify(sql, {{1}})
-                Verify(SelectKeys + "p.DayKey <= ALL (SELECT r.DayKey" + byKey, {{1}, {3}})
+                Verify(sql, {{1}}, 1, 1)
+                Verify(SelectKeys + "p.DayKey <= ALL (SELECT r.DayKey" + byKey, {{1}, {3}}, 1, 1)
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("CorrelationIndexPlans") - before)
+                VAR amounts := SelectKeys + "p.Qty < ALL (SELECT r.Qty FROM broad_rows r)"
+                Verify(amounts, {{3}}, 0, 1)
+                Verify(SelectKeys + "p.DayKey <= ALL (SELECT r.DayKey FROM broad_rows r)", {{1}, {3}}, 0, 1)
                 RuntimeState.FloatDelta := 0.0001
                 Verify(sql, {{1}}, 0)
+                Verify(amounts, {{3}}, 0)
             }, 1024)
             RETURN
     END CLASS

@@ -1286,6 +1286,59 @@ FUNCTION AdjacentJoinFilteringBenchmark(warmups AS INT, iterations AS INT) AS VO
     NEXT
     RETURN
 
+FUNCTION JoinReorderingBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(3200)
+    UPDATE exact_rows SET bucket = grp
+    SELECT id, grp FROM exact_rows WHERE id <= 300 INTO CURSOR plan_a READWRITE
+    SELECT id FROM plan_a WHERE id <= 72 INTO CURSOR plan_d
+    SELECT id FROM plan_a WHERE id = 16 INTO CURSOR plan_one
+    SELECT id FROM plan_a WHERE id <= 16 INTO CURSOR plan_few
+    SELECT grp FROM plan_a WHERE id <= 100 INTO CURSOR plan_all
+    LOCAL measure := { query, verify =>
+        Console.WriteLine("  " + query)
+        ReportBenchmark("SELECT " + query + " INTO CURSOR plan_out", "plan_out", warmups, iterations, verify, FALSE)
+    } AS Action<STRING, Action>
+
+    // The 72 driving keys exceed the 64-key filter limit. Only 216 of the 9,600 pairs survive.
+    VAR prefix := " FROM plan_a a JOIN exact_rows b ON a.grp = b.bucket JOIN "
+    VAR sources := prefix + "plan_d d ON b.id = d.id"
+    VAR fields := "a.id AS aid, b.id AS bid"
+    measure("COUNT(*)" + sources, { => VerifyResultCount(216) })
+    measure(fields + sources, { =>
+        VerifyTopRows(216)
+        DbGoTo(2)
+        VerifyJoinFields(<INT>{2, 2})
+        DbGoTo(73)
+        VerifyJoinFields(<INT>{101, 1})
+        DbGoBottom()
+        VerifyJoinFields(<INT>{272, 72})
+    })
+    measure(fields + prefix + "plan_one d ON a.id = d.id", { =>
+        VerifyTopRows(32)
+        DbGoBottom()
+        VerifyJoinFields(<INT>{16, 3116})
+    })
+
+    // No tag on bucket. Compare a shared key, a different field and a lookup with no misses.
+    VAR fanout := "COUNT(*) FROM exact_rows a JOIN plan_a b ON "
+    VAR tail := " = b.grp JOIN plan_few d ON a.bucket = d.id"
+    measure(fanout + "a.bucket" + tail, { => VerifyResultCount(1536) })
+    measure(fanout + "a.grp" + tail, { => VerifyResultCount(1536) })
+    measure(fanout + "a.grp = b.grp JOIN plan_all d ON a.bucket = d.grp", { => VerifyResultCount(9600) })
+
+    // The same lookup now finds 60 rows per key, exceeding the 4,096-tuple replay limit.
+    UPDATE plan_a SET grp = 0 WHERE id <= 58
+    UPDATE exact_rows SET bucket = 0 WHERE id <= 72
+    Console.WriteLine("  Skewed duplicates")
+    measure(fields + sources, { =>
+        VerifyTopRows(4320)
+        DbGoTo(73)
+        VerifyJoinFields(<INT>{2, 1})
+        DbGoBottom()
+        VerifyJoinFields(<INT>{201, 72})
+    })
+    RETURN
+
 STATIC FUNCTION CheckJoinStrategy(expected AS INT) AS Action
     VAR before := SqlOptimizationCount("IndexJoins") + SqlOptimizationCount("HashJoins")
     RETURN { =>

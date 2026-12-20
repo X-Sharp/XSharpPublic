@@ -111,7 +111,7 @@ END CLASS
 INTERNAL CLASS SqlJoinHashLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
-    PRIVATE INITONLY _buckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
     PRIVATE _key AS USUAL[]
     INTERNAL SingleKey AS SqlEqualityKeyFieldPair
     INTERNAL PROPERTY KeyCount AS INT GET SELF:_buckets:Count
@@ -172,6 +172,19 @@ INTERNAL CLASS SqlJoinHashLookup
             RETURN matches
         ENDIF
         RETURN EmptyMatches
+
+    // Both lookups use the same outer field. Keep the original lists, including
+    // duplicates and the current list still being consumed by the earlier join.
+    INTERNAL METHOD IntersectKeys(later AS SqlJoinHashLookup) AS VOID
+        VAR common := Dictionary<USUAL[],List<LONG>>{later:KeyCount, SELF:_buckets:Comparer}
+        FOREACH VAR key IN later:_buckets:Keys
+            IF SELF:_buckets:TryGetValue(key, OUT VAR matches)
+                common:Add(key, matches)
+            ENDIF
+        NEXT
+        SELF:_buckets := common
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashIntersections)
+        RETURN
 
     // Probe each distinct non-NULL key once. A failed trial must leave the hash usable.
     INTERNAL METHOD CollectOuterRecords(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
@@ -491,7 +504,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN String.IsNullOrEmpty(foxCollation) .OR. ;
                String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
 
-    PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
+    INTERNAL STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
         rightTable AS STRING, rightField AS STRING) AS LOGIC
         IF !TryGetSqlFieldMetadata(leftTable, leftField, OUT VAR leftType, OUT VAR leftLength) .OR. ;
            !TryGetSqlFieldMetadata(rightTable, rightField, OUT VAR rightType, OUT VAR rightLength)
@@ -1070,12 +1083,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     // Bound both the number of seeks and the records visited before bitmap filtering.
+    PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC
+        RETURN SupportsCdxProbes(rdd, records) .AND. keys <= Math.Min(64, records >> 5)
+
     PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
         candidates := NULL AS SqlMultiTableWhereCandidates) AS List<LONG>
         VAR pair := lookup:SingleKey
-        IF pair == NULL .OR. !SupportsCdxProbes(outerRdd, outerEst) .OR. ;
-           lookup:KeyCount > Math.Min(64, outerEst >> 5) .OR. ;
+        IF pair == NULL .OR. !CanProbeJoinKeys(outerRdd, outerEst, lookup:KeyCount) .OR. ;
            DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)

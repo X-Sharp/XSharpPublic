@@ -661,7 +661,8 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _finishedLeft AS LOGIC
     PRIVATE _keyFilter AS RecordBitmap
     PRIVATE _skipState AS RecordBitmap.RecordMatchState
-    PRIVATE _middle AS SqlSelectStreamingJoinRows
+    PRIVATE _missSource AS ISqlSelectRowSource
+    PRIVATE _fanoutSkips AS INT64
     PRIVATE _probes AS LONG
     PRIVATE _cacheHits AS INT64
     PRIVATE _consecutiveMisses AS LONG
@@ -740,11 +741,39 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
             source := step:_left
         ENDDO
         // Never follow a buffered prefix into its suspended continuation.
-        IF source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount > 0 .AND. ;
+        IF source IS SqlSelectOuterRows VAR first .AND. first:IsDriver .AND. ;
            String.Equals(SELF:_query:TableList[0], tableName, StringComparison.OrdinalIgnoreCase)
             RETURN SELF:_rdds[1]
         ENDIF
         RETURN NULL
+
+    INTERNAL METHOD TryFilterHash(source AS ISqlSelectRowSource, tableName AS STRING) AS LOGIC
+        IF source == SELF:_left
+            RETURN FALSE
+        ENDIF
+        SELF:_missSource := source
+        VAR count := SELF:HashLookup:KeyCount
+        IF count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
+            RETURN FALSE
+        ENDIF
+        // Prefer the earliest matching hash so misses avoid all subsequent joins.
+        VAR key := SELF:HashLookup:SingleKey
+        LOCAL target := NULL AS SqlJoinHashLookup
+        VAR input := SELF:_left
+        DO WHILE input != source
+            VAR step := (SqlSelectStreamingJoinRows)input
+            VAR lookup := step:HashLookup
+            IF lookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair .AND. count <= (lookup:KeyCount >> 1) .AND. ;
+               String.Equals(pair:OuterField:Name, key:OuterField:Name, StringComparison.OrdinalIgnoreCase) .AND. ;
+               pair:OuterField:TryResolveQualifier(SELF:_query:TableAliases, OUT VAR owner) .AND. ;
+               String.Equals(owner, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
+               SqlEngine.SqlEqualityKeyFieldsCompatible(step:_rightTable, pair:InnerField:Name, SELF:_rightTable, key:InnerField:Name)
+                target := lookup
+            ENDIF
+            input := step:_left
+        ENDDO
+        target?:IntersectKeys(SELF:HashLookup)
+        RETURN target != NULL
 
     INTERNAL METHOD FilterSourceRecords(source AS ISqlSelectRowSource, matches AS List<LONG>, repeated AS LOGIC) AS VOID
         IF source IS SqlSelectOuterRows VAR first
@@ -756,7 +785,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         VAR middle := (SqlSelectStreamingJoinRows)source
         IF matches == NULL
             IF repeated .AND. middle == SELF:_left
-                SELF:_middle := middle
+                SELF:_missSource := middle
                 middle:_skipState := RecordBitmap.RecordMatchState.Match
             ENDIF
             RETURN
@@ -767,6 +796,24 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         FOREACH VAR rec IN matches
             middle:_keyFilter:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
         NEXT
+        RETURN
+
+    PRIVATE METHOD SkipMissingKey() AS VOID
+        IF SELF:_missSource == SELF:_left
+            VAR middle := (SqlSelectStreamingJoinRows)SELF:_left
+            middle:_keyFilter ??= RecordBitmap{}{Length := (LONG)middle:_right:RecCount}
+            middle:_keyFilter:SetMatchState((LONG)middle:_right:RecNo, RecordBitmap.RecordMatchState.Match)
+            RETURN
+        ENDIF
+        // The key stays missing until its source advances. Exhaust only the
+        // intervening candidate lists and leave the source's siblings intact.
+        VAR input := SELF:_left
+        DO WHILE input != SELF:_missSource
+            VAR step := (SqlSelectStreamingJoinRows)input
+            SELF:_fanoutSkips += step:_candidates:Count - step:_candidateIndex
+            step:_candidateIndex := step:_candidates:Count
+            input := step:_left
+        ENDDO
         RETURN
 
     PRIVATE METHOD PositionRight(record AS LONG) AS VOID
@@ -839,10 +886,8 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 SELF:_candidates := IIF(SELF:BuildHash != NULL, SELF:FindAdaptiveMatches(), ;
                     SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords)
                 // A failed residual can depend on earlier sources. Only cache a missing hash key.
-                IF SELF:_middle != NULL .AND. SELF:_candidates:Count == 0
-                    VAR middle := SELF:_middle
-                    middle:_keyFilter ??= RecordBitmap{}{Length := (LONG)middle:_right:RecCount}
-                    middle:_keyFilter:SetMatchState((LONG)middle:_right:RecNo, RecordBitmap.RecordMatchState.Match)
+                IF SELF:_missSource != NULL .AND. SELF:_candidates:Count == 0
+                    SELF:SkipMissingKey()
                 ENDIF
                 SELF:_candidateIndex := 0
                 SELF:_matched := FALSE
@@ -879,6 +924,11 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 RETURN TRUE
             ENDIF
         ENDDO
+        IF SELF:_fanoutSkips > 0
+            VAR skipped := (INT)Math.Min(SELF:_fanoutSkips, (INT64)Int32.MaxValue)
+            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.JoinFanoutSkips, skipped)
+            SELF:_fanoutSkips := 0
+        ENDIF
         RETURN SELF:NextUnmatchedRight()
 
     // RIGHT and FULL append right-only rows in the original source order.
@@ -914,7 +964,8 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _continuation AS ISqlSelectRowSource
     INTERNAL PROPERTY BufferedCount AS INT GET SELF:_rows:Count
     INTERNAL PROPERTY HasContinuation AS LOGIC GET SELF:_continuation != NULL
-    INTERNAL PROPERTY FilterRecordCount AS INT GET IIF(SELF:_records != NULL .AND. SELF:_index < SELF:_records:Count, SELF:_records:Count, 0)
+    INTERNAL PROPERTY IsDriver AS LOGIC GET SELF:_records != NULL
+    INTERNAL PROPERTY FilterRecordCount AS INT GET IIF(SELF:IsDriver .AND. SELF:_index < SELF:_records:Count, SELF:_records:Count, 0)
 
     INTERNAL CONSTRUCTOR(first AS IRdd, records AS List<LONG>)
         SELF:_tableRdds := <IRdd>{first}

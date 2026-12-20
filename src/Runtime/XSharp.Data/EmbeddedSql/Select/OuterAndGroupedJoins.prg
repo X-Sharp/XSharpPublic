@@ -217,7 +217,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState := NULL AS SqlOuterJoinRuntimeState, ;
         outerScope := NULL AS SqlCorrelationScope, allowStreaming := FALSE AS LOGIC, ;
-        emit := NULL AS Action<LONG[]>) AS List<LONG[]>
+        emit := NULL AS Action<LONG[]>, allowReorder := TRUE AS LOGIC) AS List<LONG[]>
         LOCAL rows := List<LONG[]>{} AS List<LONG[]>
         IF selectCtx:TableList:Count == 0
             RETURN rows
@@ -247,12 +247,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
         LOCAL indexed := NULL AS LOGIC[]
         VAR firstStream := tableCount
+        LOCAL scope := NULL AS SqlAliasScope
         IF canStream
-            VAR scope := runtimeState:DirectFieldScope
-            firstStream := FirstStreamingStep(selectCtx, hasOuter, ;
-                IIF(adaptive .AND. scope != NULL .AND. IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope), scope, NULL), OUT indexed)
+            scope := runtimeState:DirectFieldScope
+            IF !adaptive .OR. scope == NULL .OR. !IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope)
+                scope := NULL
+            ENDIF
+            firstStream := FirstStreamingStep(selectCtx, hasOuter, scope, OUT indexed)
         ENDIF
         VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, adaptive)
+        VAR written := selectCtx
+        LOCAL order := NULL AS SqlJoinOrder
+        IF allowReorder .AND. firstStream == 0 .AND. scope != NULL .AND. !selectCtx:IsForce
+            order := ChooseJoinOrder(selectCtx, tableRdds, whereBitmaps, scope)
+            IF order != NULL
+                selectCtx := ApplyJoinOrder(written, order, joinBundle)
+                // A reversed edge can expose an index that requires a materialized prefix.
+                IF FirstStreamingStep(selectCtx, FALSE, scope, OUT indexed) != 0
+                    RETURN BuildLeftJoinRows(written, FALSE, runtimeState, NULL, TRUE, NULL, FALSE)
+                ENDIF
+                tableNames := selectCtx:TableList:ToArray()
+                tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
+            ENDIF
+        ENDIF
         LOCAL sourceRecords := List<LONG>[]{tableCount} AS List<LONG>[]
         VAR firstBitmap := TryGetJoinSourceBitmap(whereBitmaps, tableNames[1], TRUE)
         LOCAL hasPrefilteredSource := firstBitmap != NULL AS LOGIC
@@ -304,7 +321,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
                             VAR outerTable := ResolveOuterTableFor(pair, selectCtx:TableAliases)
                             VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
-                            IF outerRdd != NULL
+                            IF outerRdd != NULL .AND. !current:TryFilterHash(source, outerTable)
                                 VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
                                     TryGetJoinSourceBitmap(whereBitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
                                 VAR matches := TryFilterJoinKeys(joinBundle:ChildScope:AliasScope, current:HashLookup, ;
@@ -396,6 +413,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             rows := joinedRows
         NEXT
         IF input != NULL
+            IF order != NULL
+                IF order:Restore
+                    IF !RestoreJoinOrder(input, written:TableList, rows, tableRdds[1], sourceRecords[1])
+                        // Nothing was emitted. Retry the original stream once, without speculation.
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderFallbacks)
+                        RETURN BuildLeftJoinRows(written, FALSE, runtimeState, NULL, TRUE, NULL, FALSE)
+                    ENDIF
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderRestores)
+                    input := SqlSelectOuterRows{written:TableList, runtimeState, rows}
+                ENDIF
+                IF order:Sources[1] != 1
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinDriverChanges)
+                ENDIF
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinReorders)
+            ENDIF
             runtimeState:OuterJoinRows := input
             IF tableCount == 2
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingOuterJoins)

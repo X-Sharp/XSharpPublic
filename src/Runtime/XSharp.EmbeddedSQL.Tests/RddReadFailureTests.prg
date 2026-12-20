@@ -1635,6 +1635,45 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("seek"), InlineData("skip"), InlineData("id"), InlineData("goto")];
+        PUBLIC METHOD ReorderedJoinFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                CREATE CURSOR feed (n I)
+                FOR VAR n := 0 TO 127
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                CREATE CURSOR picks (id I)
+                INSERT INTO picks VALUES (2)
+                INSERT INTO picks VALUES (1)
+                SELECT faultrows
+                VAR restored := SqlOptimizationCount("JoinOrderRestores")
+                LOCAL execute := { =>
+                    SELECT p.n, b.id FROM feed p JOIN faultrows b ON p.n = b.bucket ;
+                        JOIN picks k ON k.id = b.id INTO CURSOR joined
+                } AS Action
+                // Exercise both the speculative index walk and replay after output starts.
+                driver:Fault := fault
+                driver:FailWhen := { => fault != "goto" .OR. Used("joined") }
+                _TALLY := 77
+                IF fault == "id"
+                    Check.ThrowsAny<IOException>(execute)
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                execute()
+                VerifyTable(2, "Retry a reordered join in the original row order", TRUE, {{0, 1}, {1, 2}})
+                Check.Equal(restored + IIF(fault == "goto", 2, 1), SqlOptimizationCount("JoinOrderRestores"))
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD PrepareJoinKeys(runKey AS INT, hits AS INT) AS ReadFaultRdd
             VAR driver := PrepareRangeRows()
             // The first key contributes one match. The existing runKey contributes another.

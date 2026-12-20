@@ -19,8 +19,7 @@
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
 [P2][SELECT] Evaluate disk spilling for large sorts, DISTINCT, UNION, grouping and hash joins.
-[P2][OPTIMIZER] Use measured selectivity, row width, probe counts and memory costs to improve scan, seek, join strategy and materialization choices.
-[P2][OPTIMIZER] Reorder eligible inner joins to reduce intermediate row counts.
+[P2][OPTIMIZER] Use measured selectivity, row width, probe counts and memory costs to improve scan, seek and materialization choices.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
 [P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
 [P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().

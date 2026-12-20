@@ -100,19 +100,115 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingHashIntersection(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CREATE CURSOR fanout_rows (Id I NULL, Seq I)
+                FOR VAR n := 1 TO 16
+                    INSERT INTO fanout_rows VALUES (n, n)
+                NEXT
+                INSERT INTO fanout_rows VALUES (2, 17)
+                INSERT INTO fanout_rows VALUES (1024, 18)
+                INSERT INTO fanout_rows VALUES (1024, 19)
+                INSERT INTO fanout_rows VALUES (.NULL., 20)
+                CreateStreamingKeys()
+                VAR intersections := SqlOptimizationCount("JoinHashIntersections")
+                VAR probes := SqlOptimizationCount("JoinKeyProbes")
+                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                VAR skips := SqlOptimizationCount("JoinFanoutSkips")
+                VAR sources := " FROM FORCE broad_rows b JOIN fanout_rows f ON b.Id = f.Id JOIN probe_keys k ON k.Id = b.Id"
+                // The first key misses. Keep both duplicate lists for Id = 2 in their original order.
+                BroadRangeTests.VerifyRows("SELECT b.Id, f.Seq AS FirstSeq, k.Seq" + sources, ;
+                    {{8, 8, 7}, {7, 7, 4}, {2, 2, 1}, {2, 2, 3}, {2, 17, 1}, {2, 17, 3}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("JoinFanoutSkips") - skips)
+                // The 512 records for Twin = 2 exceed the CDX traversal budget.
+                UPDATE broad_rows SET Twin = IIF(Id <= 512, 2, Id)
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b, fanout_rows f, probe_keys k " + ;
+                    "WHERE b.Twin = f.Id AND b.Twin = k.Id", {{2048}})
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("JoinHashIntersections") - intersections)
+                Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
+                Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
+
+                // p.Id and b.Id belong to different sources. The missing key 4 must not exclude p.
+                intersections := SqlOptimizationCount("JoinHashIntersections")
+                Verify("SELECT COUNT(*) FROM FORCE broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag " + ;
+                    "JOIN fanout_rows f ON p.Id = f.Id JOIN probe_keys k ON b.Id = k.Id", {{12}})
+                Check.Equal(intersections, SqlOptimizationCount("JoinHashIntersections"))
+            }, 1024)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD StreamingHashIntersectionLimits() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                CREATE CURSOR wide_keys (Id I)
+                FOR VAR n := 1 TO 127
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                SELECT Id FROM wide_keys WHERE Id <= 64 INTO CURSOR small_keys READWRITE
+                VAR sql := "SELECT COUNT(*) FROM FORCE broad_rows b JOIN wide_keys w ON b.Id = w.Id JOIN small_keys k ON b.Id = k.Id"
+                VAR intersections := SqlOptimizationCount("JoinHashIntersections")
+                DbSelectArea("broad_rows")
+                DbGoTop()
+                BroadRangeTests.VerifyRows(sql, {{8}})
+                Check.Equal(intersections, SqlOptimizationCount("JoinHashIntersections"))
+                // Exactly half the earlier key count and exactly 64 later keys.
+                INSERT INTO wide_keys VALUES (128)
+                DbSelectArea("broad_rows")
+                BroadRangeTests.VerifyRows(sql, {{8}})
+                Check.Equal(intersections + 1, SqlOptimizationCount("JoinHashIntersections"))
+                INSERT INTO wide_keys VALUES (129)
+                INSERT INTO wide_keys VALUES (130)
+                INSERT INTO small_keys VALUES (65)
+                DbSelectArea("broad_rows")
+                BroadRangeTests.VerifyRows(sql, {{8}})
+                Check.Equal(intersections + 1, SqlOptimizationCount("JoinHashIntersections"))
+            }, 8)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD StreamingFanoutMiss(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET OPTIMIZE ON
+                SET DELETED OFF
+                CREATE CURSOR broad_rows (Id I NULL, Flag I)
+                INSERT INTO broad_rows VALUES (.NULL., 0)
+                INSERT INTO broad_rows VALUES (2, 0)
+                INSERT INTO broad_rows VALUES (7, 0)
+                INSERT INTO broad_rows VALUES (2, 0)
+                INSERT INTO broad_rows VALUES (99, 0)
+                CREATE CURSOR bridge_rows (Id I, Flag I)
+                INSERT INTO bridge_rows VALUES (1, 0)
+                INSERT INTO bridge_rows VALUES (2, 0)
+                CreateStreamingKeys()
+                VAR skips := SqlOptimizationCount("JoinFanoutSkips")
+                VAR tail := " JOIN bridge_rows c ON p.Flag = c.Flag JOIN probe_keys k ON b.Id = k.Id"
+                // Both intervening steps have a sibling. A rejected residual for p.Id = 4 still allows p.Id = 2.
+                BroadRangeTests.VerifyRows("SELECT b.Id, c.Id AS OtherId, k.Seq FROM FORCE broad_rows b " + ;
+                    "JOIN prefix_rows p ON b.Flag = p.Flag" + tail + " AND p.Id < k.Seq", ;
+                    {{2, 1, 3}, {2, 2, 3}, {7, 1, 4}, {7, 2, 4}, {2, 1, 3}, {2, 2, 3}})
+                Check.Equal(IIF(disabled, 0, 4), SqlOptimizationCount("JoinFanoutSkips") - skips)
+                skips := SqlOptimizationCount("JoinFanoutSkips")
+                // The only left tuple to reach the final join starts on the last driver record.
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b JOIN prefix_rows p " + ;
+                    "ON b.Flag = p.Flag AND b.Id > 90" + tail, {{0}})
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("JoinFanoutSkips") - skips)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD StreamingDriverIndex(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateStreamingKeys()
                 OrdDescend("bytwin",, TRUE)
                 OrdSetFocus(0)
                 VAR skips := SqlOptimizationCount("JoinKeySkips")
-                VAR sources := " FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag JOIN probe_keys k ON "
+                VAR sources := " FROM FORCE broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag JOIN probe_keys k ON "
                 // The first tuple consumes two driving records. Its key misses.
                 Verify("SELECT b.Id, p.Id AS LeadId, k.Seq" + sources + "k.Id = b.Twin AND p.Id <> k.Seq", ;
                     {{100, 4, 2}, {8, 4, 7}, {8, 2, 7}, {2, 4, 1}, {2, 4, 3}, {2, 2, 1}, {2, 2, 3}}, 5, 5)
                 Check.Equal(IIF(disabled, 0, 1027 - 2 - 5), SqlOptimizationCount("JoinKeySkips") - skips)
                 // Rev = 2 hits on the first tuple. Finish both prefixes without replaying it.
-                Verify("SELECT b.Rev, p.Id AS LeadId, k.Seq FROM broad_rows b, prefix_rows p, probe_keys k " + ;
+                Verify("SELECT b.Rev, p.Id AS LeadId, k.Seq FROM FORCE broad_rows b, prefix_rows p, probe_keys k " + ;
                     "WHERE b.Extra = p.Flag AND b.Rev = k.Id", ;
                     {{2, 4, 1}, {2, 4, 3}, {2, 2, 1}, {2, 2, 3}, {8, 4, 7}, {8, 2, 7}, {100, 4, 2}, {100, 2, 2}})
                 skips := SqlOptimizationCount("JoinKeySkips")
@@ -134,7 +230,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 CREATE CURSOR tail_rows (Id I)
                 INSERT INTO tail_rows VALUES (2)
                 DbSelectArea("broad_rows")
-                VAR prefix := "SELECT COUNT(*) FROM prefix_rows p JOIN broad_rows b ON p.Flag = b.Extra "
+                VAR prefix := "SELECT COUNT(*) FROM FORCE prefix_rows p JOIN broad_rows b ON p.Flag = b.Extra "
                 VAR bridge := "JOIN bridge_rows c ON p.Flag = c.Flag "
                 VAR keys := "JOIN probe_keys k ON b.Twin = k.Id "
                 VAR skips := SqlOptimizationCount("JoinKeySkips")
@@ -144,7 +240,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // Keep the installed filter when a second join targets b.
                 Verify(prefix + keys + "JOIN bridge_rows c ON b.Id = c.Id", {{6}}, 5, 5)
                 // The pruned driving list is now too small for a second probe.
-                Verify("SELECT COUNT(*) FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag " + ;
+                Verify("SELECT COUNT(*) FROM FORCE broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag " + ;
                     keys + "JOIN bridge_rows c ON b.Id = c.Id", {{6}}, 5, 5)
                 // The adjacent join has reserved miss caching before the first odd ID misses.
                 VAR probes := SqlOptimizationCount("JoinKeyProbes")
@@ -165,7 +261,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("broad_rows")
                 VAR probes := SqlOptimizationCount("JoinKeyProbes")
                 VAR buffered := SqlOptimizationCount("BufferedJoinRows")
-                VAR sources := " FROM broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag "
+                VAR sources := " FROM FORCE broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag "
                 VAR keys := "JOIN probe_keys k ON b.Twin = k.Id"
                 VAR replay := "SELECT COUNT(*)" + sources + "JOIN probe_keys k ON p.Id = k.Seq JOIN tail_rows t ON b.Id = t.Id"
                 BroadRangeTests.VerifyRows(replay, {{2}})
@@ -204,7 +300,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 CREATE CURSOR tail_rows (Id I)
                 INSERT INTO tail_rows VALUES (2)
                 DbSelectArea("broad_rows")
-                VAR chain := "SELECT p.Id AS LeadId, b.Id, k.Seq FROM prefix_rows p " + ;
+                VAR chain := "SELECT p.Id AS LeadId, b.Id, k.Seq FROM FORCE prefix_rows p " + ;
                     "JOIN broad_rows b ON p.Flag = b.Extra JOIN probe_keys k ON b.Twin = k.Id JOIN tail_rows t ON "
                 // Filter b by the keys from k. Neither a rejected residual nor a miss on p can exclude k for the next prefix.
                 Verify(chain + "k.Id = t.Id AND p.Id <= t.Id", {{2, 2, 1}, {2, 2, 3}}, 5, 5)

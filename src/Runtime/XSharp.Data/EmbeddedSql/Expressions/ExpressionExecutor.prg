@@ -589,7 +589,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
 
     PRIVATE STATIC METHOD CompileMembership(node AS SqlExpressionPlan, candidate AS SqlExpressionContext, ;
         items AS IList<SqlExpressionContext>, context AS SqlExpressionEvaluationContext) AS VOID
-        VAR first := IIF(node:UseExactMembership, 1, 0)
+        LOCAL first := IIF(node:UseExactMembership, 1, 0) AS INT
         node:Kind := SqlExpressionPlanKind.InOp
         node:Left := CompileOperand(candidate, context)
         node:Items := List<SqlExpressionPlan>{items:Count - first}

@@ -1082,6 +1082,85 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD OverlappingPointRanks() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(64)
+                UPDATE faultrows SET qty = 9000 WHERE id BETWEEN 100 AND 900
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                // Position 65 after one lookahead puts the second run inside the first 64 matches.
+                driver:Fault := "short"
+                FOR VAR attempt := 0 TO 1
+                    SELECT faultrows
+                    SELECT COUNT(*) FROM faultrows WHERE qty IN (10, 9000) INTO CURSOR hits
+                    VerifyTable(1, "Discard overlapping positions and retry with valid ranks", TRUE, {{865}})
+                    Check.Equal(1, driver:Hits)
+                    Check.Equal(counts + attempt, SqlOptimizationCount("RangeCountPlans"))
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("missing", TRUE), InlineData("position", TRUE)];
+        [InlineData("invalid", FALSE), InlineData("storage", FALSE)];
+        [InlineData("incomplete", TRUE), InlineData("incomplete", FALSE)];
+        PUBLIC METHOD LatePointSetFailure(fault AS STRING, countOnly AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(512)
+                // Both runs touch an end of the tag. Interrupt the second walk or fail its rank.
+                UPDATE faultrows SET qty = 10240 WHERE id > 600
+                DbGoTo(512)
+                driver:PositionReads := 0
+                driver:FailWhen := { => IIF(fault == "incomplete", driver:RecNo > 600, driver:PositionReads == 2) }
+                driver:Fault := fault
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                LOCAL execute := { =>
+                    IF countOnly
+                        SELECT COUNT(*), CNT(id) FROM faultrows WHERE qty IN (10, 10240, 10, .NULL.) INTO CURSOR hits
+                    ELSE
+                        SELECT id FROM faultrows WHERE qty = 10 OR 10240 == qty INTO CURSOR hits
+                    ENDIF
+                } AS Action
+                LOCAL verify := { =>
+                    IF countOnly
+                        VerifyTable(1, "Count both duplicate runs once", TRUE, {{936, 936}})
+                    ELSE
+                        VerifyTable(936, "Keep both runs in physical order")
+                        DbGoTo(512)
+                        Check.Equal(512, (INT)FieldGet(1))
+                        DbSkip()
+                        Check.Equal(601, (INT)FieldGet(1))
+                        DbCloseArea()
+                    ENDIF
+                } AS Action
+                _TALLY := 77
+                IF fault == "position" .OR. fault == "storage"
+                    IF fault == "position"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("hits"))
+                ELSE
+                    execute()
+                    verify()
+                    SELECT faultrows
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                driver:ForwardSkips := 0
+                execute()
+                verify()
+                IF countOnly
+                    Check.Equal(counts + 1, SqlOptimizationCount("RangeCountPlans"))
+                    Check.True(driver:ForwardSkips < 256)
+                ENDIF
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("seek"), InlineData("skip"), InlineData("field"), InlineData("incomplete")];
         [InlineData("position"), InlineData("storage")];
         PUBLIC METHOD PointProbeFailure(fault AS STRING) AS VOID
@@ -1134,6 +1213,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 SELECT faultrows
                 SELECT COUNT(*) FROM faultrows WHERE qty >= 401 AND id = 1025 INTO CURSOR hits
                 VerifyTable(1, "An empty lookup needs no range", TRUE, {{0}})
+                FOREACH VAR predicate IN <STRING>{"id IN (42, 7, .NULL., 42)", "id = 42 OR 7 == id OR id = 42"}
+                    SELECT faultrows
+                    driver:SeekKeys := List<INT>{}
+                    __SqlSelect("SELECT id FROM faultrows WHERE " + predicate + " INTO CURSOR hits")
+                    VerifyTable(2, "Seek each distinct key once", TRUE, {{7}, {42}})
+                    Check.Equal(2, driver:SeekKeys:Count)
+                NEXT
                 Check.Equal(0, driver:PositionReads)
             }, FALSE)
             RETURN

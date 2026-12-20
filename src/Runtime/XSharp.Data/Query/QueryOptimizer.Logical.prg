@@ -297,7 +297,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase)
 
     PRIVATE STATIC METHOD AddSelectBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
-        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, keys := NULL AS HashSet<OBJECT>) AS LOGIC
         expression := UnwrapParentheses(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
@@ -315,15 +315,19 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.Compare) .AND. ;
             TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
             MatchesRangeField(bounds, info:TableName, info:FieldName) .AND. ;
-            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate?:Left, predicate?:Right))
+            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate?:Left, predicate?:Right), keys)
 
     PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
-        operand AS SqlExpressionPlan) AS LOGIC
+        operand AS SqlExpressionPlan, keys := NULL AS HashSet<OBJECT>) AS LOGIC
         VAR equality := op == XTokenType.EQ .OR. op == XTokenType.EEQ
         IF (!equality .AND. !IsRangeOperator(op)) .OR. !SelectBoundValue(bounds:RangeField, expression, operand, OUT VAR value)
             RETURN FALSE
         ENDIF
         IF equality
+            IF keys != NULL
+                keys:Add(BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
+                RETURN TRUE
+            ENDIF
             RETURN MergeRangeBound(bounds, XTokenType.GTE, value) .AND. MergeRangeBound(bounds, XTokenType.LTE, value)
         ENDIF
         RETURN MergeRangeBound(bounds, op, value)

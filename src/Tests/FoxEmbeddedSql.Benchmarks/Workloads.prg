@@ -620,6 +620,49 @@ FUNCTION EqualityRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{65}, " WHERE grp = 0")
     RETURN
 
+FUNCTION AdaptivePointsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(6400)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3}, " WHERE id IN (6400, 7, 9, 7, .NULL.)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3}, " WHERE id = 6400 OR 7 == id OR id = 9 OR id = 7")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{128}, " WHERE grp IN (7, 9)")
+
+    // Both lists exceed the probe budget. Only the last key of the second list matches.
+    VAR groups := ""
+    VAR misses := ""
+    FOR VAR n := 0 TO 79
+        groups += n:ToString() + ","
+        misses += (100 + n):ToString() + ","
+    NEXT
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{5120}, " WHERE grp IN (" + groups + "0)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{64}, " WHERE grp IN (" + misses + "7)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{185}, " WHERE grp IN (" + groups + "0) AND id BETWEEN 400 AND 625")
+
+    // Group 0 now has 6,004 rows. Each remaining group still has four.
+    UPDATE exact_rows SET grp = 0 WHERE id <= 6000
+    VAR mixed := " WHERE grp IN (1, 0, 1, .NULL.)"
+    VAR disjunction := " WHERE grp = 0 OR 1 == grp OR grp = 0"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6004}, " WHERE grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6008}, " WHERE grp IN (0, 1)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6008}, mixed)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6008}, disjunction)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{506}, mixed + " AND id BETWEEN 5501 AND 6300")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{18027604}, " WHERE grp = 0")
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{18052212}, mixed)
+    ReportExactAggregate(warmups, iterations, "SUM(id)", <INT>{18052212}, disjunction)
+
+    Console.WriteLine("  id, grp" + mixed)
+    ReportBenchmark("SELECT id, grp FROM exact_rows" + mixed + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+        VerifyTopRows(6008)
+        // The last eight rows alternate groups in physical order, regardless of key order.
+        FOR VAR i := 0 TO 7
+            DbGoTo(6001 + i)
+            IF (INT)FieldGet(1) != 6001 + (i >> 1) * 100 + i % 2 .OR. (INT)FieldGet(2) != i % 2
+                THROW Exception{"Unexpected point selection order"}
+            ENDIF
+        NEXT
+    }, FALSE)
+    RETURN
+
 FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     MeasureEqualityRanges(warmups, iterations)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE rev >= 401 AND id BETWEEN 101 AND 120")

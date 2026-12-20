@@ -66,7 +66,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{65, 65, 65}}, "RangeCountPlans")
                 Verify("SELECT COUNT(MaybeId) FROM broad_rows WHERE Twin = 2", {{65}})
                 Verify("SELECT COUNT(*), SUM(Id) FROM broad_rows WHERE Twin = 2", {{65, 2795}})
-                Verify("SELECT COUNT(*) FROM broad_rows WHERE Twin IN (1, 1, .NULL.)", {{949}}, "BitmapCountPlans")
+                Verify("SELECT COUNT(*) FROM broad_rows WHERE Twin IN (1, 1, .NULL.)", {{949}}, "RangeCountPlans")
                 UPDATE broad_rows SET Twin = 1
                 Verify("SELECT COUNT(*) FROM broad_rows WHERE Twin = 1", {{1024}}, "RangeCountPlans")
             })

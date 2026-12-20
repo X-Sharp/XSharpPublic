@@ -292,6 +292,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC WherePrefilteredJoins AS INT
     INTERNAL STATIC ExactBitmapPlans AS INT
     INTERNAL STATIC BroadRangePlans AS INT
+    INTERNAL STATIC PointScanPlans AS INT
     INTERNAL STATIC MergedRangePlans AS INT
     INTERNAL STATIC PartialBitmapPlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT

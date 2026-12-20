@@ -651,18 +651,16 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("xppclass", "no ENDCLASS");
             }
-            var ctx = Enter<XP.XppclassContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.XppclassContext>(parent), c, at), c, at);
             ctx.Attributes = Attributes(ctx, c.AttributeLists);
             if (c.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.XppclassModifiersContext>(ctx, c.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.XppclassModifiersContext>(ctx, c.Modifiers), c, at), c, at, XsRole.Modifiers);
             }
             ctx.C = Match(ctx, c.Keyword);
-            if (c.NamePrefix != null)
-            {
-                ctx.Namespace = NameDot(ctx, c.NamePrefix, c.NamePrefixDot);
-            }
-            ctx.Id = Identifier(ctx, c.Identifier);
+            ctx.Namespace = TypeNamePrefix(ctx, c.NamePrefix, c.NamePrefixDot);
+            ctx.Id = ChildIdentifier(ctx, c.Identifier);
             if (c.TypeParameterList != null)
             {
                 ctx.TypeParameters = TypeParameters(ctx, c.TypeParameterList);
@@ -676,7 +674,7 @@ namespace XSharp.Syntax.Bridge
                     {
                         Match(ctx, c.BaseTypes.GetSeparator(i - 1));
                     }
-                    var dt = Datatype(ctx, c.BaseTypes[i]!);
+                    var dt = ChildDatatype(ctx, c.BaseTypes[i]!);
                     ctx._datatype = dt;
                     ctx._BaseTypes.Add(dt);
                 }
@@ -690,13 +688,13 @@ namespace XSharp.Syntax.Bridge
                     {
                         Match(ctx, c.Interfaces.GetSeparator(i - 1));
                     }
-                    var dt = Datatype(ctx, c.Interfaces[i]!);
+                    var dt = ChildDatatype(ctx, c.Interfaces[i]!);
                     ctx._datatype = dt;
                     ctx._Implements.Add(dt);
                 }
             }
             ConstraintClauses(ctx, c.ConstraintClauses, ctx._ConstraintsClauses, x => ctx._typeparameterconstraintsclause = x);
-            ctx.e = Eos(ctx, c.Eos);
+            ctx.e = ChildEos(ctx, c.Eos);
             foreach (var member in c.Members)
             {
                 Unit(ctx, member, () => XppClassMember(ctx, member), m =>
@@ -718,8 +716,10 @@ namespace XSharp.Syntax.Bridge
                 case XppVisibilitySectionSyntax v:
                     {
                         // xppmethodvis: Vis=xppvisibility COLON eos
-                        var ctx = Enter<XP.XppclsvisibilityContext>(parent);
-                        var m = Enter<XP.XppmethodvisContext>(ctx);
+                        // the xppmethodvis is registered under the node (role Node) of the xppclsvisibility
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclsvisibilityContext>(parent), v, at);
+                        var m = Child(Origin(Enter<XP.XppmethodvisContext>(ctx), v, at), v, at);
                         m.Vis = XppVisibility(m, v.Visibility);
                         Match(m, v.ColonToken);
                         Eos(m, v.Eos);
@@ -728,13 +728,15 @@ namespace XSharp.Syntax.Bridge
                     }
                 case XppClassVarsSyntax cv:
                     {
-                        var ctx = Enter<XP.XppclsvarsContext>(parent);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclsvarsContext>(parent), cv, at);
                         ctx.Member = XppClassVars(ctx, cv);
                         return Exit(ctx);
                     }
                 case XppMethodDeclarationSyntax md:
                     {
-                        var ctx = Enter<XP.XppclsdeclaremethodContext>(parent);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclsdeclaremethodContext>(parent), md, at);
                         ctx.Member = XppDeclareMethod(ctx, md);
                         return Exit(ctx);
                     }
@@ -742,27 +744,28 @@ namespace XSharp.Syntax.Bridge
                     {
                         // xppdeclareproperty: Attributes=attributes? Accessors=xppaccessors Modifiers=xppmemberModifiers? M=METHOD Id=identifier
                         //   (VAR VarName=identifier)? (AS Type=datatype)? end=eos
-                        var ctx = Enter<XP.XppclspropertyContext>(parent);
-                        var m = Enter<XP.XppdeclarepropertyContext>(ctx);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclspropertyContext>(parent), pd, at);
+                        var m = Child(Origin(Enter<XP.XppdeclarepropertyContext>(ctx), pd, at), pd, at);
                         m.Attributes = Attributes(m, pd.AttributeLists);
-                        m.Accessors = TokenSet<XP.XppaccessorsContext>(m, pd.Accessors);
+                        m.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(m, pd.Accessors), pd, at);
                         if (pd.Modifiers.Count > 0)
                         {
-                            m.Modifiers = TokenSet<XP.XppmemberModifiersContext>(m, pd.Modifiers);
+                            m.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(m, pd.Modifiers), pd, at), pd, at, XsRole.Modifiers);
                         }
                         m.M = Match(m, pd.Keyword);
-                        m.Id = Identifier(m, pd.Identifier);
+                        m.Id = ChildIdentifier(m, pd.Identifier);
                         if (Present(pd.VarKeyword))
                         {
                             Match(m, pd.VarKeyword);
-                            m.VarName = Identifier(m, pd.VarName);
+                            m.VarName = ChildIdentifier(m, pd.VarName);
                         }
                         if (Present(pd.AsKeyword))
                         {
                             Match(m, pd.AsKeyword);
-                            m.Type = Datatype(m, pd.Type!);
+                            m.Type = ChildDatatype(m, pd.Type!);
                         }
-                        m.end = Eos(m, pd.Eos);
+                        m.end = ChildEos(m, pd.Eos);
                         ctx.Member = Exit(m);
                         return Exit(ctx);
                     }
@@ -770,23 +773,24 @@ namespace XSharp.Syntax.Bridge
                     {
                         // xppinlineMethod: Attributes=attributes? I=INLINE Accessors=xppaccessors? Modifiers=xppmemberModifiers? METHOD Sig=signature
                         //   end=eos StmtBlk=statementBlock (END METHOD eos)?
-                        var ctx = Enter<XP.XppclsinlinemethodContext>(parent);
-                        var m = Enter<XP.XppinlineMethodContext>(ctx);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclsinlinemethodContext>(parent), im, at);
+                        var m = Child(Origin(Enter<XP.XppinlineMethodContext>(ctx), im, at), im, at);
                         m.Attributes = Attributes(m, im.AttributeLists);
                         m.I = Match(m, im.InlineKeyword);
                         if (im.Accessors.Count > 0)
                         {
-                            m.Accessors = TokenSet<XP.XppaccessorsContext>(m, im.Accessors);
+                            m.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(m, im.Accessors), im, at);
                         }
                         if (im.Modifiers.Count > 0)
                         {
-                            m.Modifiers = TokenSet<XP.XppmemberModifiersContext>(m, im.Modifiers);
+                            m.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(m, im.Modifiers), im, at), im, at, XsRole.Modifiers);
                         }
                         Match(m, im.Keyword);
-                        m.Sig = Signature(m, im.Identifier, im.TypeParameterList, im.ParameterList, im.AsKeyword, im.ReturnType, im.ConstraintClauses, im.CallingConvention,
-                            im.ExpressionBody);
-                        m.end = Eos(m, im.Eos);
-                        m.StmtBlk = StatementBlock(m, im.Body);
+                        m.Sig = Child(Origin(Signature(m, im.Identifier, im.TypeParameterList, im.ParameterList, im.AsKeyword, im.ReturnType, im.ConstraintClauses,
+                            im.CallingConvention, im.ExpressionBody), im, at), im, at, XsRole.Signature);
+                        m.end = ChildEos(m, im.Eos);
+                        m.StmtBlk = ChildBlock(m, im.Body);
                         if (im.End != null)
                         {
                             Match(m, im.End.EndKeyword);
@@ -832,34 +836,35 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.XppclassvarsContext XppClassVars(ParserRuleContext parent, XppClassVarsSyntax v)
         {
-            var ctx = Enter<XP.XppclassvarsContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.XppclassvarsContext>(parent), v, at), v, at);
             if (v.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.XppmemberModifiersContext>(ctx, v.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(ctx, v.Modifiers), v, at), v, at, XsRole.Modifiers);
             }
             Match(ctx, v.VarKeyword);
             var ids = v.Identifiers;
-            var first = Identifier(ctx, ids[0]!.Identifier);
+            var first = ChildIdentifier(ctx, ids[0]!.Identifier);
             ctx._identifier = first;
             ctx._Vars.Add(first);
             bool isIn = Present(v.IsKeyword) || Present(v.InKeyword);
             if (isIn || (ids.Count == 1 && !Present(v.AsKeyword)))
             {
-                ctx.Is = XppIsIn(ctx, v.IsKeyword, v.IsName, v.InKeyword, v.InName);
+                ctx.Is = Child(XppIsIn(ctx, v.IsKeyword, v.IsName, v.InKeyword, v.InName), v, at, XsRole.IsIn);
             }
             else
             {
                 for (int i = 1; i < ids.Count; i++)
                 {
                     Match(ctx, ids.GetSeparator(i - 1));
-                    var id = Identifier(ctx, ids[i]!.Identifier);
+                    var id = ChildIdentifier(ctx, ids[i]!.Identifier);
                     ctx._identifier = id;
                     ctx._Vars.Add(id);
                 }
                 if (Present(v.AsKeyword))
                 {
                     Match(ctx, v.AsKeyword);
-                    ctx.DataType = Datatype(ctx, v.Type!);
+                    ctx.DataType = ChildDatatype(ctx, v.Type!);
                 }
             }
             ctx.Shared = MatchOpt(ctx, v.SharedKeyword);
@@ -872,7 +877,7 @@ namespace XSharp.Syntax.Bridge
                 ctx.Assignment = Exit(a);
             }
             ctx.Nosave = MatchOpt(ctx, v.NoSaveKeyword);
-            Eos(ctx, v.Eos);
+            ChildEos(ctx, v.Eos);
             return Exit(ctx);
         }
 
@@ -883,11 +888,12 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.XppdeclareMethodContext XppDeclareMethod(ParserRuleContext parent, XppMethodDeclarationSyntax d)
         {
-            var ctx = Enter<XP.XppdeclareMethodContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.XppdeclareMethodContext>(parent), d, at), d, at);
             ctx.Attributes = Attributes(ctx, d.AttributeLists);
             if (d.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.XppmemberModifiersContext>(ctx, d.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(ctx, d.Modifiers), d, at), d, at, XsRole.Modifiers);
             }
             Match(ctx, d.Keyword);
             var names = d.Names;
@@ -895,7 +901,7 @@ namespace XSharp.Syntax.Bridge
             bool isIn = Present(d.IsKeyword) || Present(d.InKeyword);
             if (isIn || names.Count == 1)
             {
-                ctx.Is = XppIsIn(ctx, d.IsKeyword, d.IsName, d.InKeyword, d.InName);
+                ctx.Is = Child(XppIsIn(ctx, d.IsKeyword, d.IsName, d.InKeyword, d.InName), d, at, XsRole.IsIn);
             }
             else
             {
@@ -905,13 +911,13 @@ namespace XSharp.Syntax.Bridge
                     XppDeclaredName(ctx, names[i]!);
                 }
             }
-            Eos(ctx, d.Eos);
+            ChildEos(ctx, d.Eos);
             return Exit(ctx);
         }
 
         private void XppDeclaredName(XP.XppdeclareMethodContext ctx, XppDeclaredNameSyntax n)
         {
-            var id = Identifier(ctx, n.Identifier);
+            var id = ChildIdentifier(ctx, n.Identifier);
             ctx._identifier = id;
             ctx._Methods.Add(id);
             if (Present(n.OpenParen))
@@ -938,25 +944,31 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void XppMethod(ParserRuleContext parent, XppMethodSyntax m)
         {
-            var ctx = Enter<XP.XppmethodContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.XppmethodContext>(parent), m, at), m, at);
             ctx.Attributes = Attributes(ctx, m.AttributeLists);
             if (m.Accessors.Count > 0)
             {
-                ctx.Accessors = TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors);
+                ctx.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors), m, at);
             }
             if (m.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.XppmemberModifiersContext>(ctx, m.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(ctx, m.Modifiers), m, at), m, at, XsRole.Modifiers);
             }
             ctx.M = Match(ctx, m.Keyword);
             if (Present(m.ClassName))
             {
-                ctx.ClassId = Identifier(ctx, m.ClassName);
+                ctx.ClassId = ChildIdentifier(ctx, m.ClassName);
                 Match(ctx, m.ClassColon);
             }
-            ctx.Sig = Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody);
-            ctx.end = Eos(ctx, m.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, m.Body);
+            ctx.Sig = Child(Origin(Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody),
+                m, at), m, at, XsRole.Signature);
+            if (ctx.Sig.CallingConvention != null)
+            {
+                Origin(ctx.Sig.CallingConvention, m, at);
+            }
+            ctx.end = ChildEos(ctx, m.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, m.Body);
             if (m.End != null)
             {
                 Match(ctx, m.End.EndKeyword);

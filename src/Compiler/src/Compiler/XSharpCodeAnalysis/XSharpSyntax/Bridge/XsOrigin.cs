@@ -240,6 +240,12 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>The <c>identifier</c> of an identifier token, inside the rule that is keyed by the same token.</summary>
         Identifier,
+
+        /// <summary>
+        /// The <c>xppisin</c> (<c>IS name IN name</c>) of an XBase++ VAR or METHOD declaration: a slot of the declaration without a
+        /// node of its own, and possibly empty.
+        /// </summary>
+        IsIn,
     }
 
     /// <summary>
@@ -482,6 +488,10 @@ namespace XSharp.Syntax.Bridge
                 m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody, m.Body),
             global::XSharp.Syntax.FoxMethodSyntax fm => new XsSignature(fm.Identifier, fm.TypeParameterList, fm.ParameterList,
                 fm.AsKeyword, fm.ReturnType, fm.ConstraintClauses, fm.CallingConvention, fm.ExpressionBody, fm.Body),
+            global::XSharp.Syntax.XppMethodSyntax xm => new XsSignature(xm.Identifier, xm.TypeParameterList, xm.ParameterList,
+                xm.AsKeyword, xm.ReturnType, xm.ConstraintClauses, xm.CallingConvention, xm.ExpressionBody, xm.Body),
+            global::XSharp.Syntax.XppInlineMethodSyntax xi => new XsSignature(xi.Identifier, xi.TypeParameterList, xi.ParameterList,
+                xi.AsKeyword, xi.ReturnType, xi.ConstraintClauses, xi.CallingConvention, xi.ExpressionBody, xi.Body),
             global::XSharp.Syntax.ConstructorDeclarationSyntax c => new XsSignature(default, null, c.ParameterList,
                 default, null, default, c.CallingConvention, c.ExpressionBody, c.Body),
             global::XSharp.Syntax.DelegateDeclarationSyntax d => new XsSignature(d.Identifier, d.TypeParameterList, d.ParameterList,

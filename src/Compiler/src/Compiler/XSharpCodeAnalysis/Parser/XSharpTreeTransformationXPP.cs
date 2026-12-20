@@ -91,9 +91,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             get
             {
-                if (Declaration is XP.XppdeclareMethodContext declmeth)
+                if (Declaration is XP.XppdeclareMethodContext)
                 {
-                    var tokens = declmeth.Modifiers?._Tokens;
+                    // the modifier tokens of the declaration
+                    var tokens = ModifierTokens;
                     return tokens != null && tokens.Any(x => x.Type == XP.SYNC);
                 }
 
@@ -164,10 +165,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterXppclass([NotNull] XP.XppclassContext context)
         {
             ClassEntities.Push(CreateClassEntities());
-            var info = AddClassInfo(context.Id.GetText());
-            if (context._BaseTypes.Count > 0)
+            var parts = XppclassParts(context);
+            var info = AddClassInfo(parts.Id.GetText());
+            if (parts.BaseTypes.Count > 0)
             {
-                info.BaseClassName = context._BaseTypes[0].GetText();
+                info.BaseClassName = parts.BaseTypes[0].GetText();
             }
             info.Entity = context;
             _currentXPPClass = info;
@@ -208,25 +210,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitXppclass([NotNull] XP.XppclassContext context)
         {
-            context.SetSequencePoint(context.C, context.e.Stop);
+            var parts = XppclassParts(context);
+            context.SetSequencePoint(parts.Keyword, parts.End.Stop);
             var members = _pool.Allocate<MemberDeclarationSyntax>();
             var generated = ClassEntities.Pop();
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
             XP.DatatypeContext basetype = null;
             if (generated.Members.Count > 0)                // inline methods, properties and fields
             {
                 members.AddRange(generated.Members);
             }
-            if (context.Modifiers != null && context.Modifiers._Tokens.Any(t => t.Type == XP.STATIC))
+            if (parts.ModifierTokens != null && parts.ModifierTokens.Any(t => t.Type == XP.STATIC))
             {
                 context.TypeData.HasStatic = true;
             }
             // check if all declared methods have been implemented
             // and if so, then add the methods to the members list
-            string className = context.Id.GetText();
-            if (context._BaseTypes.Count == 1)
+            string className = parts.Id.GetText();
+            if (parts.BaseTypes.Count == 1)
             {
-                basetype = context._BaseTypes[0];
+                basetype = parts.BaseTypes[0];
             }
             XppClassInfo thisClass = FindClassInfo(className);
             if (thisClass == null || thisClass.Entity != context)
@@ -249,7 +252,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 baseTypes.Add(_syntaxFactory.SimpleBaseType(GenerateQualifiedName(XSharpQualifiedTypeNames.XppAbstract)));
             }
-            foreach (var iCtx in context._Implements)
+            foreach (var iCtx in parts.Implements)
             {
                 if (baseTypes.Count > 0)
                     baseTypes.AddSeparator(SyntaxFactory.CommaToken);
@@ -257,10 +260,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
 
             MemberDeclarationSyntax c = _syntaxFactory.ClassDeclaration(
-                attributeLists: getAttributes(context.Attributes),
+                attributeLists: getAttributes(parts.Attributes),
                 modifiers: mods,
                 keyword: SyntaxFactory.MakeToken(SyntaxKind.ClassKeyword),
-                identifier: context.Id.Get<SyntaxToken>(),
+                identifier: parts.Id.Get<SyntaxToken>(),
                 typeParameterList: null,
                 parameterList: null, //TODO nvk
                 baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
@@ -278,7 +281,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // Generate XBase++ Class Function
             var expr = _syntaxFactory.TypeOfExpression(SyntaxFactory.MakeToken(SyntaxKind.TypeOfKeyword),
                                     SyntaxFactory.OpenParenToken,
-                                    GenerateSimpleName(context.Id.GetText()),
+                                    GenerateSimpleName(parts.Id.GetText()),
                                     SyntaxFactory.CloseParenToken);
             var args = MakeArgumentList(MakeArgument(expr));
             var result = GenerateMethodCall(ReservedNames.GetXppClassObject, args, true);
@@ -291,7 +294,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 modifiers: TokenListWithDefaultVisibility(false, SyntaxKind.PublicKeyword, SyntaxKind.StaticKeyword),
                 returnType: ObjectType,
                 explicitInterfaceSpecifier: null,
-                identifier: context.Id.Get<SyntaxToken>(),
+                identifier: parts.Id.Get<SyntaxToken>(),
                 typeParameterList: null,
                 parameterList: EmptyParameterList(),
                 constraintClauses: null,
@@ -319,14 +322,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // Generate an error
                 return;
             }
-            foreach (var name in context._Methods)
+            var parts = XppdeclareMethodParts(context);
+            foreach (var name in parts.Methods)
             {
                 var declInfo = new XppDeclaredMethodInfo(name.GetText(), _currentXPPClass)
                 {
                     Declaration = context,
                     DeclaredType = null,
-                    Attributes = context.Attributes,
-                    ModifierTokens = context.Modifiers?._Tokens
+                    Attributes = parts.Attributes,
+                    ModifierTokens = parts.ModifierTokens
                 };
                 declInfo.Visibility = _currentXPPClass.CurrentVisibility;
                 _currentXPPClass.Methods.Add(declInfo);
@@ -368,11 +372,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 endif
             return (::cLogPath)
              */
-            string name = context.Id.GetText();
-            bool hasVarName = context.VarName != null;
+            var parts = XppdeclarepropertyParts(context);
+            string name = parts.Id.GetText();
+            bool hasVarName = parts.VarName != null;
             if (hasVarName)
             {
-                name = context.VarName.GetText();
+                name = parts.VarName.GetText();
             }
             _currentXPPClass.AddProperty(name);
             // it is allowed to have a separate line for ACCESS and ASSIGN and map them to different methods
@@ -384,20 +389,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     Declaration = context,
                     IsProperty = true,
                     Visibility = _currentXPPClass.CurrentVisibility,
-                    DeclaredType = context.Type,
-                    Attributes = context.Attributes,
-                    ModifierTokens = context.Modifiers?._Tokens
+                    DeclaredType = parts.Type,
+                    Attributes = parts.Attributes,
+                    ModifierTokens = parts.ModifierTokens
                 };
                 _currentXPPClass.Methods.Add(declInfo);
             }
             declInfo.HasVarName = hasVarName;
-            CheckAccessors(context.Accessors, declInfo, context.Id.GetText());
+            CheckAccessors(parts.Accessors, declInfo, parts.Id.GetText());
             context.Data.IsProperty = declInfo.IsProperty;
         }
         public override void ExitXppdeclareproperty([NotNull] XP.XppdeclarepropertyContext context)
         {
-            context.SetSequencePoint(context.M, context.end.Stop);
-
+            var parts = XppdeclarepropertyParts(context);
+            context.SetSequencePoint(parts.M, parts.End.Stop);
         }
         public override void ExitXppclassvars([NotNull] XP.XppclassvarsContext context)
         {
@@ -428,15 +433,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var varList = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
             // Check to see if the variables have not been also declared as property
             // when they are we do not generate variables
-            var varType = getDataType(context.DataType);
+            var parts = XppclassvarsParts(context);
+            var varType = getDataType(parts.DataType);
             varType.XCanBeVoStruct = true;
             var fieldList = new List<MemberDeclarationSyntax>();
             var attributeLists = _pool.Allocate<AttributeListSyntax>();
-            if (context.Nosave != null)
+            if (parts.Nosave != null)
             {
                 GenerateAttributeList(attributeLists, SystemQualifiedNames.NonSerialized);
             }
-            foreach (var id in context._Vars)
+            foreach (var id in parts.Vars)
             {
                 varList.Clear();
                 var idToken = id.Get<SyntaxToken>();
@@ -446,10 +452,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // calculate modifiers
                 // each field is added separately so we can later decide which field to keep and which one to delete when they are duplicated by a
                 var modifiers = decodeXppMemberModifiers(context, context.Visibility, false,
-                    context.Modifiers?._Tokens, false, isReadonly);
-                if (context.Assignment != null || context.ReadOnly != null)
+                    parts.ModifierTokens, false, isReadonly);
+                if (parts.Assignment != null || parts.ReadOnly != null)
                 {
-                    var setvis = context.Assignment?.xppvisibility().Token.SyntaxKeyword() ?? DecodeReadonlyVisibility(context.Visibility);
+                    var setvis = parts.AssignmentVisibility?.SyntaxKeyword() ?? DecodeReadonlyVisibility(context.Visibility);
                     var acclist = MakeAccessorList(
                                 _syntaxFactory.AccessorDeclaration(
                                     kind: SyntaxKind.GetAccessorDeclaration,
@@ -468,7 +474,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                     body: null,
                                     expressionBody: null,
                                     semicolonToken: SyntaxFactory.SemicolonToken));
-                    var initValue = GenerateInitializer(context.DataType, false);
+                    var initValue = GenerateInitializer(parts.DataType, false);
                     var initializer = initValue == null ? null :
                         _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, initValue);
                     var fdecl = _syntaxFactory.PropertyDeclaration(
@@ -514,16 +520,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // Generate an error
                 return;
             }
-            _currentXPPClass.CurrentVisibility = context.Vis.Token.Type;
+            _currentXPPClass.CurrentVisibility = XppmethodvisToken(context).Type;
         }
 
         #endregion
         #region Methods with Bodies
 
-        private static void CheckInitMethods(XP.IMemberContext context)
+        private static void CheckInitMethods(XP.IMemberContext context, string idName)
         {
             context.Data.MustBeVoid = false;
-            var idName = context.ShortName;
             if (XSharpString.Equals(idName, XSharpIntrinsicNames.InitMethod))
             {
                 context.Data.MustBeVoid = true;
@@ -537,16 +542,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        private static void CheckAccessors(XP.XppaccessorsContext context, XppDeclaredMethodInfo decl, string Id)
+        private static void CheckAccessors(IList<IToken> accessors, XppDeclaredMethodInfo decl, string Id)
         {
-            if (context != null)
+            if (accessors != null)
             {
-                if (context._Tokens.Any((t) => t.Type == XSharpLexer.ACCESS))
+                if (accessors.Any((t) => t.Type == XSharpLexer.ACCESS))
                 {
                     decl.AccessMethod = Id;
                     decl.IsProperty = true;
                 }
-                if (context._Tokens.Any((t) => t.Type == XSharpLexer.ASSIGN))
+                if (accessors.Any((t) => t.Type == XSharpLexer.ASSIGN))
                 {
                     decl.AssignMethod = Id;
                     decl.IsProperty = true;
@@ -559,20 +564,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // should do the same as the 'normal' methods in VO Class
             // method init becomes constructor
             // method initClass becomes Class constructor
-            Check4ClipperCC(context, context.Params?._Params, context.CC?.Convention, context.ReturnType);
-            CheckInitMethods(context);
-            var decl = new XppDeclaredMethodInfo(context.ShortName, _currentXPPClass)
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, returnType) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, returnType);
+            }
+            else
+            {
+                Check4ClipperCC(context, context.Params?._Params, context.CC?.Convention, context.ReturnType);
+            }
+            var parts = XppinlineMethodParts(context);
+            CheckInitMethods(context, parts.Name);
+            var decl = new XppDeclaredMethodInfo(parts.Name, _currentXPPClass)
             {
                 Visibility = _currentXPPClass.CurrentVisibility,
                 Declaration = context,
                 Entity = context,
                 Inline = true,
-                DeclaredType = context.ReturnType,
-                Attributes = context.Attributes,
-                ModifierTokens = context.Modifiers?._Tokens
+                DeclaredType = parts.ReturnType,
+                Attributes = parts.Attributes,
+                ModifierTokens = parts.ModifierTokens
             };
-            var name = context.Sig.Id.GetText();
-            CheckAccessors(context.Accessors, decl, name);
+            var name = parts.Name;
+            CheckAccessors(XppAccessorTokens(context.Accessors), decl, name);
             context.Data.IsProperty = decl.IsProperty;
             if (decl.IsProperty)
             {
@@ -586,20 +600,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // should do the same as the 'normal' methods in VO Class
             // method init becomes constructor
             // method initClass becomes Class constructor
-            context.SetSequencePoint(context.I, context.end.Stop);
+            var parts = XppinlineMethodParts(context);
+            context.SetSequencePoint(parts.Keyword, parts.End.Stop);
             if (context.Info == null)   // This should not happen
             {
-                ParseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_XPPMethodNotDeclared, context.ShortName));
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_XPPMethodNotDeclared, parts.Name));
                 // setup dummy declaration
-                context.Info = new XppDeclaredMethodInfo(context.ShortName, _currentXPPClass)
+                context.Info = new XppDeclaredMethodInfo(parts.Name, _currentXPPClass)
                 {
                     Declaration = context,
                     Entity = context,
                     Visibility = XP.HIDDEN,
                     Inline = true,
-                    DeclaredType = context.ReturnType,
-                    Attributes = context.Attributes,
-                    ModifierTokens = context.Modifiers?._Tokens
+                    DeclaredType = parts.ReturnType,
+                    Attributes = parts.Attributes,
+                    ModifierTokens = parts.ModifierTokens
                 };
             }
 
@@ -608,39 +623,48 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 implementConstructor(context);
                 return;
             }
-            var attributes = getAttributes(context.Attributes);
-            var modifiers = decodeXppMemberModifiers(context, context.Info.Visibility, false, context.Modifiers?._Tokens, true);
+            var attributes = getAttributes(parts.Attributes);
+            var modifiers = decodeXppMemberModifiers(context, context.Info.Visibility, false, parts.ModifierTokens, true);
             if (context.Info.IsProperty)
             {
                 // the backing method becomes private
-                modifiers = decodeXppMemberModifiers(context, XP.PRIVATE, false, context.Modifiers?._Tokens, true);
+                modifiers = decodeXppMemberModifiers(context, XP.PRIVATE, false, parts.ModifierTokens, true);
             }
-            TypeSyntax returnType = getReturnType(context);
-            var parameters = getParameters(context.Params);
-            var name = context.Sig.Id.Get<SyntaxToken>();
+            TypeSyntax returnType = parts.ReturnType == null && context.Data.HasClipperCallingConvention ? DefaultType() : getDataType(parts.ReturnType);
+            var parameters = getParameters(parts.ParamList);
+            var name = parts.Id.Get<SyntaxToken>();
             if (context.Info.IsProperty && !context.Info.HasVarName)
             {
                 // rename method because the property has the same name as the method
-                name = SyntaxFactory.MakeIdentifier(context.Sig.Id.GetText() + XSharpSpecialNames.PropertySuffix);
+                name = SyntaxFactory.MakeIdentifier(parts.Name + XSharpSpecialNames.PropertySuffix);
             }
-            var method = XppCreateMethod(context, name, attributes, modifiers, parameters, returnType);
+            var method = XppCreateMethod(context, parts, name, attributes, modifiers, parameters, returnType);
             context.Put(method);
         }
         public override void EnterXppmethod([NotNull] XP.XppmethodContext context)
         {
-            CheckVirtualOverride(context, context.Modifiers?._Tokens);
-            Check4ClipperCC(context, context.Params?._Params, context.CC?.Convention, context.ReturnType);
-            CheckInitMethods(context);
+            var parts = XppmethodParts(context);
+            CheckVirtualOverride(context, parts.ModifierTokens);
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, returnType) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, returnType);
+            }
+            else
+            {
+                Check4ClipperCC(context, context.Params?._Params, context.CC?.Convention, context.ReturnType);
+            }
+            CheckInitMethods(context, parts.Name);
             string name;
             XppClassInfo current;
-            if (context.ClassId == null)
+            if (parts.ClassId == null)
             {
                 current = _xppClasses.LastOrDefault();
             }
             else
             {
                 // when context contains a classname, find the right class in the list of classes
-                name = context.ClassId.GetText();
+                name = parts.ClassId.GetText();
                 current = FindClassInfo(name);
                 if (current == null)
                 {
@@ -652,7 +676,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 current.ExternalMethods.Add(context);
                 // link to method
-                name = context.Sig.Id.GetText();
+                name = parts.Name;
                 var decl = current.FindMethod(name);
                 if (decl is null)
                 {
@@ -663,14 +687,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         Entity = context,
                         Visibility = XP.PUBLIC,
                         Inline = false,
-                        DeclaredType = context.ReturnType,
-                        Attributes = context.Attributes,
-                        ModifierTokens = context.Modifiers?._Tokens
+                        DeclaredType = parts.ReturnType,
+                        Attributes = parts.Attributes,
+                        ModifierTokens = parts.ModifierTokens
                     };
                     current.Methods.Add(decl);
                 }
                 // Xbase++ ignores the modifiers for the external method
-                CheckAccessors(context.Accessors, decl, name);
+                CheckAccessors(XppAccessorTokens(context.Accessors), decl, name);
                 context.Data.IsProperty = decl.IsProperty;
                 if (decl.IsProperty)
                 {
@@ -692,15 +716,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         private void implementConstructor([NotNull] XP.IXPPMemberContext context)
         {
-            var idName = context.ShortName;
-            var classCtor = XSharpString.Compare(idName, XSharpIntrinsicNames.InitClassMethod) == 0;
+            var parts = context switch
+            {
+                XP.XppmethodContext m => XppmethodParts(m),
+                XP.XppinlineMethodContext im => XppinlineMethodParts(im),
+                _ => throw new System.InvalidOperationException("no XBase++ method: " + context.GetType().Name),
+            };
+            var classCtor = XSharpString.Compare(parts.Name, XSharpIntrinsicNames.InitClassMethod) == 0;
             // find method in the declarations and find the visibility
-            var mods = decodeXppMemberModifiers((XSharpParserRuleContext)context, context.Info.Visibility, classCtor, classCtor ? null : context.Mods?._Tokens, false);
+            var mods = decodeXppMemberModifiers((XSharpParserRuleContext)context, context.Info.Visibility, classCtor, classCtor ? null : parts.ModifierTokens, false);
             if (mods.Any((int)SyntaxKind.StaticKeyword))
             {
                 context.Data.HasClipperCallingConvention = false;
             }
-            var ctor = createConstructor(context, mods, context.Atts, context.Params, context.Statements, (XSharpParserRuleContext)context);
+            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StmtBlk, (XSharpParserRuleContext)context);
             if (ctor != null)
             {
                 context.Put(ctor);
@@ -717,19 +746,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // Retrieve visibility from the XppClassInfo, from the list of declared methods
             // when not declared produce warning (error ?)
             // When classname clause is missing then assume the last class in the file before this method
-            context.SetSequencePoint(context.M, context.end.Stop);
+            var parts = XppmethodParts(context);
+            context.SetSequencePoint(parts.Keyword, parts.End.Stop);
             if (context.Info == null)
             {
-                ParseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_XPPMethodNotDeclared, context.ShortName));
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_XPPMethodNotDeclared, parts.Name));
                 // setup dummy declaration
-                context.Info = new XppDeclaredMethodInfo(context.ShortName, _currentXPPClass)
+                context.Info = new XppDeclaredMethodInfo(parts.Name, _currentXPPClass)
                 {
                     Declaration = context,
                     Entity = context,
                     Visibility = XP.HIDDEN,
-                    DeclaredType = context.ReturnType,
-                    Attributes = context.Attributes,
-                    ModifierTokens = context.Modifiers?._Tokens
+                    DeclaredType = parts.ReturnType,
+                    Attributes = parts.Attributes,
+                    ModifierTokens = parts.ModifierTokens
                 };
             }
             if (context.Data.IsInitAxit)
@@ -743,9 +773,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 tokens.AddRange(context.Info.ModifierTokens);
             }
-            if (context.Modifiers != null)
+            if (parts.ModifierTokens != null)
             {
-                foreach (var token in context.Modifiers._Tokens)
+                foreach (var token in parts.ModifierTokens)
                 {
                     if (!tokens.Any(t => t.Type == token.Type))
                         tokens.Add(token);
@@ -757,30 +787,30 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // the backing method becomes private
                 modifiers = decodeXppMemberModifiers(context, XP.PRIVATE, false, tokens, true);
             }
-            TypeSyntax returnType = getDataType(context.ReturnType);
-            var attributes = getAttributes(context.Attributes);
-            var parameters = getParameters(context.Params);
-            var name = context.Sig.Id.Get<SyntaxToken>();
+            TypeSyntax returnType = getDataType(parts.ReturnType);
+            var attributes = getAttributes(parts.Attributes);
+            var parameters = getParameters(parts.ParamList);
+            var name = parts.Id.Get<SyntaxToken>();
             if (context.Info.IsProperty && !context.Info.HasVarName)
             {
                 // rename method because the property has the same name as the method
-                name = SyntaxFactory.MakeIdentifier(context.Sig.Id.GetText() + XSharpSpecialNames.PropertySuffix);
+                name = SyntaxFactory.MakeIdentifier(parts.Name + XSharpSpecialNames.PropertySuffix);
             }
-            var method = XppCreateMethod(context, name, attributes, modifiers, parameters, returnType);
+            var method = XppCreateMethod(context, parts, name, attributes, modifiers, parameters, returnType);
             context.Put(method);
         }
 
-        MemberDeclarationSyntax XppCreateMethod(XP.IXPPMemberContext context, SyntaxToken idName, SyntaxList<AttributeListSyntax> attributes,
+        MemberDeclarationSyntax XppCreateMethod(XP.IXPPMemberContext context, MemberParts parts, SyntaxToken idName, SyntaxList<AttributeListSyntax> attributes,
             SyntaxList<SyntaxToken> modifiers, ParameterListSyntax parameters, TypeSyntax returnType)
         {
-            var nobody = context.ExpressionBody != null;
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             var oldbody = body;
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returnType);
             if (body != oldbody)
             {
-                context.Statements.Put(body);
+                parts.StmtBlk.Put(body);
             }
             if (context.Info.IsSync)
             {
@@ -792,9 +822,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                   returnType: returnType,
                   explicitInterfaceSpecifier: null,
                   identifier: idName,
-                  typeParameterList: getTypeParameters(context.TypeParameters),
+                  typeParameterList: getTypeParameters(parts.TypeParameters),
                   parameterList: parameters,
-                  constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                  constraintClauses: getTypeConstraints(parts.Constraints),
                   body: body,
                   expressionBody: expressionBody,
                   semicolonToken: SyntaxFactory.SemicolonToken);
@@ -1048,17 +1078,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // we do not call base.ExitNamespace
             bindXPPClasses();
             _xppClasses = _xppClassstack.Pop();
-            var entities = new List<XSharpParserRuleContext>();
+            var (name, all) = NamespaceParts(context);
             // do not add the methods. These should be linked to a class
-            entities.AddRange(context._Entities.Where(e => !(e.GetChild(0) is XP.XppmethodContext)));
-            _exitNamespace(context, context.Name.GetText(), entities);
+            var entities = all.Where(e => !(e.GetChild(0) is XP.XppmethodContext)).ToList();
+            _exitNamespace(context, name, entities);
         }
         #endregion
         #region Modifiers
         public override void ExitXppclassModifiers([NotNull] XP.XppclassModifiersContext context)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            foreach (var m in context._Tokens)
+            foreach (var m in XppModifierTokens(context, context._Tokens))
             {
                 SyntaxToken kw = null;
                 switch (m.Type)

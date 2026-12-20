@@ -137,16 +137,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterAccessMember([NotNull] AccessMemberContext context)
         {
             // do not assume an area when no Expr (inside WITH Block)
-            if (context.Expr != null && context.Op.Type == XP.DOT
-                && !context.IsStaticMethodCall
-                && (context.AreaName == "M" ||
+            var (expr, op, _) = context.XsOrigin != null ? AccessMemberParts(context.XsOrigin) : (context.Expr, context.Op, context.Name);
+            if (expr != null && op.Type == XP.DOT
+                && context.XParent is not XP.MethodCallContext
+                && (FoxAreaName(expr) == "M" ||
                     _options.HasOption(CompilerOption.FoxCursorSupport, context, PragmaOptions)))
             {
                 context.foxFlags |= XP.FoxFlags.MemberAccess;
                 if (context.Parent is not AccessMemberContext && CurrentMember != null)
                 {
                     var cb = GetCodeBlock(context);
-                    var name = context.AreaName;
+                    var name = FoxAreaName(expr);
                     if (cb != null && cb.HasParameter(name))
                     {
                         ; // do nothing
@@ -164,12 +165,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.EnterAccessMember(context);
         }
 
+        /// <summary>The area name of a FoxPro member access: the expression before the dot in upper case, "" without one.</summary>
+        private static string FoxAreaName(XP.ExpressionContext expr) => expr == null ? "" : expr.GetText().ToUpperInvariant();
+
         protected override void PutAccessMember(XP.AccessMemberContext context, XP.ExpressionContext exprContext, IToken op, XP.SimpleNameContext name)
         {
             base.PutAccessMember(context, exprContext, op, name);
             // FoxPro uses M. for Locals and memvars
             // We assume it is a local and then will later correct this inside Binder_Expressions.cs if we can't find the local
-            if (context.foxFlags.HasFlag(XP.FoxFlags.MemberAccess) && context.AreaName == "M")
+            if (context.foxFlags.HasFlag(XP.FoxFlags.MemberAccess) && FoxAreaName(exprContext) == "M")
             {
                 context.foxFlags |= XP.FoxFlags.MPrefix;
                 context.Put(name.Get<ExpressionSyntax>());
@@ -306,7 +310,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // register the names of local variables as pseudo memvars because for FoxPro they are not really local
             //if (_options.HasOption(CompilerOption.FoxCursorSupport, context, PragmaOptions))
             {
-                var name = context.Id.GetText();
+                var name = ImpliedvarId(context).GetText();
                 AddLocalName(name, context);
             }
         }
@@ -382,15 +386,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             var isMethodCall = false;
             var amc = context.XParent.XParent as XP.AccessMemberContext;
+            var dotCall = false;
             if (amc != null)
             {
-                isMethodCall = amc.IsStaticMethodCall;
+                var amcOp = amc.XsOrigin != null ? AccessMemberParts(amc.XsOrigin).Op : amc.Op;
+                dotCall = amcOp.Type == XP.DOT;
+                isMethodCall = dotCall && amc.XParent is XP.MethodCallContext;
             }
             if (!isMethodCall &&
                 (_options.HasOption(CompilerOption.FoxArraySupport, context, PragmaOptions)))
             {
                 MemVarFieldInfo fieldInfo = findVar(name);
-                var dotCall = amc?.Op.Type == XP.DOT;
                 if (fieldInfo != null && dotCall)
                 {
                     // for code that looks like this we do not want to change the expression
@@ -1242,7 +1248,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ParameterListSyntax initparams = EmptyParameterList();
             ConstructorDeclarationSyntax ctor = null;
             bool hasInit = false;
-            foreach (var member in FoxclassParts(context).Members)
+            var parts = FoxclassParts(context);
+            foreach (var member in parts.Members)
             {
                 if (member is XP.FoxclsmethodContext fm)
                 {
@@ -1296,7 +1303,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                                                         args
                                                                         );
                     var mods = TokenList(SyntaxKind.PublicKeyword);
-                    var id = context.Id.Get<SyntaxToken>();
+                    var id = parts.Id.Get<SyntaxToken>();
                     GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
                     var body = MakeBlock(stmts);
                     ctor = _syntaxFactory.ConstructorDeclaration(attributeLists, mods, id, initparams, chain, body, null, null);
@@ -1319,7 +1326,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                                                     args
                                                                     );
                 var mods = TokenList(SyntaxKind.PublicKeyword);
-                var id = context.Id.Get<SyntaxToken>();
+                var id = parts.Id.Get<SyntaxToken>();
                 GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
                 attributeLists.Add(MakeClipperCallingConventionAttribute(new List<ExpressionSyntax>()));
                 var body = MakeBlock(stmts);

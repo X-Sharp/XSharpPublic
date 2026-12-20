@@ -100,6 +100,114 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OrderedTopPercent(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET DELETED OFF
+                CREATE CURSOR top_rows (id I, grp I NULL, extra I)
+                VerifyOrderedResult("SELECT TOP 1 PERCENT id FROM top_rows ORDER BY id", {})
+                FOR VAR n := 1 TO 32
+                    DbAppend()
+                    FieldPut(1, n)
+                    FieldPut(2, IIF(n <= 2, (USUAL).NULL., (USUAL)Math.Min(n, 30)))
+                    FieldPut(3, n % 2)
+                NEXT
+                DbGoTo(8)
+                VerifyOrderedResult("SELECT TOP 4 PERCENT id FROM top_rows ORDER BY id DESC", {{32}, {31}})
+                IF !disabled
+                    XunitAssert.Equal(32, Metric("LastCandidates"))
+                    XunitAssert.Equal(2, Metric("LastPeak"))
+                ENDIF
+                VerifyOrderedResult("SELECT TOP 4 PERCENT id FROM top_rows ORDER BY grp DESC, id", {{30}, {31}})
+                INDEX ON id TAG byid
+                INDEX ON grp TAG bygrp
+                OrdSetFocus(0)
+                DbGoTo(8)
+                VerifyIndexedTop("SELECT TOP 0.01 PERCENT id FROM top_rows ORDER BY grp", 3, {{1}, {2}})
+                VerifyIndexedTop("SELECT TOP (2 + 2) PERCENT id FROM top_rows ORDER BY grp DESC", 4, {{30}, {31}, {32}})
+                VerifyIndexedTop("SELECT TOP 12.5 PERCENT id FROM top_rows ORDER BY id", 5, {{1}, {2}, {3}, {4}})
+
+                // The cutoff uses the 24 exact matches.
+                VAR bitmaps := SqlOptimizationCount("BitmapIndexOrderPlans")
+                VerifyIndexedTop("SELECT TOP 10 PERCENT id FROM top_rows WHERE id <= 24 ORDER BY grp", 4, {{1}, {2}, {3}})
+                VerifySqlOptimization("BitmapIndexOrderPlans", bitmaps)
+
+                VAR plans := SqlOptimizationCount("IndexOrderedTopPlans")
+                VAR savedOptimize := RuntimeState.Optimize
+                TRY
+                    SET OPTIMIZE OFF
+                    VerifyOrderedResult("SELECT TOP 4 PERCENT id FROM top_rows ORDER BY id", {{1}, {2}})
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                END TRY
+                VerifyOrderedResult("SELECT TOP 10 PERCENT id FROM top_rows WHERE id <= 24 AND extra = 1 ORDER BY id", {{1}, {3}})
+                VerifyOrderedResult("SELECT DISTINCT TOP 10 PERCENT extra FROM top_rows ORDER BY extra", {{0}})
+                VerifyOrderedResult("SELECT TOP 13 PERCENT id FROM top_rows ORDER BY id", {{1}, {2}, {3}, {4}, {5}})
+                OrdSetFocus("byid")
+                OrdScope(0, 17)
+                VerifyOrderedResult("SELECT TOP 10 PERCENT id FROM top_rows ORDER BY id", {{17}, {18}})
+                OrdScope(0, NIL)
+                OrdSetFocus(0)
+                DbSetFilter("id <= 16")
+                VerifyOrderedResult("SELECT TOP 10 PERCENT id FROM top_rows ORDER BY id", {{1}, {2}})
+                DbClearFilter()
+                DbGoTo(1)
+                DbDelete()
+                DbGoTo(8)
+                SET DELETED ON
+                VerifyOrderedResult("SELECT TOP 3.2 PERCENT id FROM top_rows ORDER BY id", {{2}})
+                SET DELETED OFF
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    SELECT TOP 1 PERCENT CAST(SqlTopSortProbe(id) AS I) AS seen FROM top_rows ORDER BY id INTO CURSOR best
+                })
+                XunitAssert.Contains("Sort error on row 5", failure:Message)
+                XunitAssert.False(Used("best"))
+                XunitAssert.Equal(plans, SqlOptimizationCount("IndexOrderedTopPlans"))
+                FOREACH VAR invalid IN <STRING>{"0", "100.01"}
+                    failure := XunitAssert.ThrowsAny<Error>({ =>
+                        __SqlSelect("SELECT TOP " + invalid + " PERCENT id FROM top_rows ORDER BY id INTO CURSOR best")
+                    })
+                    XunitAssert.Contains("TOP PERCENT", failure:Message)
+                    XunitAssert.False(Used("best"))
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GroupedOutput(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR weights (grp I, points I)
+                INSERT INTO weights VALUES (1, 5)
+                INSERT INTO weights VALUES (2, 1)
+                INSERT INTO weights VALUES (3, 9)
+                CREATE CURSOR top_rows (grp I)
+                FOR VAR n := 256 DOWNTO 1
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                INSERT INTO top_rows VALUES (1)
+                INSERT INTO top_rows VALUES (3)
+                DbGoTo(17)
+                VAR grouped := " grp, COUNT(*) AS hits FROM top_rows GROUP BY grp"
+                VAR savedCollation := SetFoxCollation("MACHINE")
+                TRY
+                    VerifyOrderedResult("SELECT" + grouped + " HAVING COUNT(*) > 1", {{1,2}, {3,2}})
+                FINALLY
+                    SetFoxCollation(savedCollation)
+                END TRY
+                VerifyOrderedResult("SELECT" + grouped + " HAVING COUNT(*) > 2 ORDER BY grp", {})
+                VerifyOrderedResult("SELECT TOP 1" + grouped + " ORDER BY 2 DESC", {{3,2}, {1,2}})
+                VerifyOrderedResult("SELECT TOP 100 PERCENT" + grouped + " HAVING COUNT(*) > 1 ORDER BY grp DESC", {{3,2}, {1,2}})
+                VerifyOrderedResult("SELECT DISTINCT COUNT(*) AS hits FROM top_rows GROUP BY grp ORDER BY 1 DESC", {{2}, {1}})
+                VerifyOrderedResult("SELECT t.grp FROM top_rows t GROUP BY t.grp " + ;
+                    "HAVING (SELECT w.points FROM weights w WHERE w.grp = t.grp) > 1 ORDER BY t.grp", {{1}, {3}})
+                // Only ORDER BY needs the grouped source, including its NULL-extended row.
+                VerifyOrderedResult("SELECT w.grp, COUNT(*) AS hits FROM top_rows t LEFT JOIN weights w ON t.grp = w.grp " + ;
+                    "GROUP BY w.grp ORDER BY (SELECT m.points FROM weights m WHERE m.grp = w.grp) DESC", ;
+                    {{3,2}, {1,2}, {2,1}, {.NULL.,253}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD IndexOrderedTopVisibility(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR top_rows (id I, amt N(8,2) NULL, dayval D NULL, grp I)

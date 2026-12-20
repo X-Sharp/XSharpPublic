@@ -161,6 +161,63 @@ FUNCTION StreamingUnionAllBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
     RETURN
 
+FUNCTION BufferedUnionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(1024, TRUE)
+    FOREACH VAR extra IN <STRING>{"", ",rev,grp,bucket,descr"}
+        FOREACH VAR branches IN <INT>{2, 8, 16}
+            // Disjoint ranges grow the prefix on every UNION. The mixed chain repeats each range twice.
+            VAR mixed := branches == 8
+            VAR query := i"SELECT id{extra} FROM exact_rows"
+            VAR offset := 0
+            FOR VAR n := 1 TO branches - 1
+                VAR keepDuplicates := mixed .AND. n % 2 == 0
+                IF !mixed .OR. keepDuplicates
+                    offset += 1024
+                ENDIF
+                query += IIF(keepDuplicates, " UNION ALL ", " UNION ") + i"SELECT id + {offset}{extra} FROM exact_rows"
+            NEXT
+            VAR count := offset + 1024
+            VAR label := i"{branches} branches, {count} unique rows, id{extra}"
+            ReportResultRows(warmups, iterations, query, count, 1, 1, label)
+            IF branches == 16
+                ReportResultRows(warmups, iterations, query + " ORDER BY 1 DESC", count, count, -1, label + " ordered")
+            ENDIF
+        NEXT
+    NEXT
+    RETURN
+
+FUNCTION DistinctRowsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(20000)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT grp FROM exact_rows ORDER BY grp DESC", 100, 99, -1)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT grp,bucket,grp AS g,bucket AS b FROM exact_rows", 100, 0, 1)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT id,rev,grp,bucket FROM exact_rows", 20000, 1, 1)
+    RETURN
+
+FUNCTION TopPercentBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(20000)
+    SELECT id, rev, grp FROM exact_rows INTO CURSOR no_tags
+    FOREACH VAR source IN <STRING>{"no_tags", "exact_rows"}
+        FOREACH VAR pct IN <INT>{1, 12, 80}
+            VAR query := i"SELECT TOP {pct} PERCENT id,rev,grp FROM {source} ORDER BY id DESC"
+            ReportResultRows(warmups, iterations, query, pct * 200, 20000, -1)
+        NEXT
+        // The cutoff falls inside the first group of 200 tied keys.
+        ReportResultRows(warmups, iterations, i"SELECT TOP 0.5 PERCENT id FROM {source} ORDER BY grp", 200, 1, 100)
+    NEXT
+    ReportResultRows(warmups, iterations, "SELECT TOP 1 PERCENT id FROM exact_rows WHERE id <= 5000 ORDER BY id DESC", 50, 5000, -1)
+    RETURN
+
+FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(20000)
+    FOREACH VAR threshold IN <INT>{0, 100, 20000}
+        VAR query := "SELECT SUM(rev) AS total,id FROM exact_rows GROUP BY id"
+        IF threshold > 0
+            query += i" HAVING SUM(rev) <= {threshold}"
+        ENDIF
+        ReportResultRows(warmups, iterations, query + " ORDER BY 1", IIF(threshold == 0, 20000, threshold), 1, 1)
+    NEXT
+    RETURN
+
 STATIC FUNCTION CreateTemporaryInput(rows AS INT, payload := NULL AS STRING) AS VOID
     IF String.IsNullOrEmpty(payload)
         // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
@@ -1148,9 +1205,14 @@ STATIC FUNCTION ReportBitmapRows(warmups AS INT, iterations AS INT, clause AS ST
 
 STATIC FUNCTION ReportOrderedRows(warmups AS INT, iterations AS INT, columns AS STRING, clause AS STRING, ;
         count AS INT, first AS INT, stride AS INT) AS VOID
-    VAR query := i"SELECT {columns} FROM exact_rows WHERE {clause} INTO CURSOR exact_out"
-    Console.WriteLine(i"  {columns} WHERE {clause}")
-    ReportBenchmark(query, "exact_out", warmups, iterations, { =>
+    ReportResultRows(warmups, iterations, i"SELECT {columns} FROM exact_rows WHERE {clause}", ;
+        count, first, stride, i"{columns} WHERE {clause}", FALSE)
+    RETURN
+
+STATIC FUNCTION ReportResultRows(warmups AS INT, iterations AS INT, query AS STRING, count AS INT, ;
+        first AS INT, stride AS INT, label := NULL AS STRING, compareBaseline := TRUE AS LOGIC) AS VOID
+    Console.WriteLine("  " + (label ?? query))
+    ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
         VerifyTopRows(count)
         FOR VAR row := 1 TO count
             DbGoTo(row)
@@ -1158,7 +1220,7 @@ STATIC FUNCTION ReportOrderedRows(warmups AS INT, iterations AS INT, columns AS 
                 THROW Exception{i"Unexpected row {row} in {query}"}
             ENDIF
         NEXT
-    }, FALSE)
+    }, compareBaseline)
     RETURN
 
 FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID

@@ -89,6 +89,10 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
     INTERNAL Groups AS List<SqlAggregateGroup>
     INTERNAL SourceRdds AS IRdd[]
+    INTERNAL CorrelatedSelect AS LOGIC[]
+    INTERNAL CorrelatedOrder AS LOGIC[]
+    INTERNAL CorrelatedHaving AS LOGIC
+    INTERNAL NeedsSourcePositions AS LOGIC
     INTERNAL HasCount AS LOGIC
     INTERNAL PROPERTY CountOnly AS LOGIC GET SELF:HasCount .AND. SELF:Endpoints == NULL
     INTERNAL PROPERTY CanReadDirect AS LOGIC GET SELF:HasCount .OR. SELF:Endpoints != NULL
@@ -328,13 +332,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD PositionAggregateGroupSources(selectCtx AS FoxSelectContext, ;
-        sourceRdds AS IRdd[], group AS SqlAggregateGroup, ;
-        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
-        IF group:SourceRecordNumbers == NULL .OR. group:SourceRecordNumbers:Length != selectCtx:TableList:Count
-            RETURN
+    PRIVATE STATIC METHOD RefreshGroupSubquery(state AS SqlSelectExecutionState, group AS SqlAggregateGroup, ;
+        expression AS SqlExpressionContext) AS VOID
+        IF group:SourceRecordNumbers != NULL .AND. group:SourceRecordNumbers:Length == state:TableNames:Count
+            PositionJoinSources(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
         ENDIF
-        PositionJoinSources(selectCtx:TableList, sourceRdds, group:SourceRecordNumbers, outerJoinState)
+        PrepareSubqueryExpression(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
         RETURN
 
     PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
@@ -493,7 +496,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR pair IN context:Endpoints
                 requested += IIF(pair:SecondSlot != 0, 2, 1)
             NEXT
-            budget := OrderedVisitLimit(context:ExactBitmap, rdd, requested, OUT matches)
+            budget := OrderedVisitLimit(context:ExactBitmap, rdd, requested, REF matches)
             IF budget == 0 .OR. (budget <= 64 .AND. context:OrderedProbe?:IsTrial == TRUE)
                 RETURN FALSE
             ENDIF
@@ -710,6 +713,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
+    // Even a decorrelated lookup may read the first source row of the group.
+    PRIVATE STATIC METHOD PrepareGroupCorrelations(context AS SqlSelectAggregationContext, ;
+        query AS FoxSelectContext, scope AS SqlCorrelationScope) AS VOID
+        context:CorrelatedHaving := HasCorrelatedProjectionSubquery(query:HavingClause, scope)
+        context:NeedsSourcePositions := context:CorrelatedHaving
+        context:CorrelatedSelect := LOGIC[]{query:SelectList:Count}
+        FOR VAR i := 1 TO context:CorrelatedSelect:Length
+            context:CorrelatedSelect[i] := HasCorrelatedProjectionSubquery(query:SelectList[i - 1], scope)
+            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. context:CorrelatedSelect[i]
+        NEXT
+        context:CorrelatedOrder := LOGIC[]{query:OrderByClause:Count}
+        FOR VAR i := 1 TO context:CorrelatedOrder:Length
+            context:CorrelatedOrder[i] := HasCorrelatedProjectionSubquery(query:OrderByClause[i - 1]:Expression, scope)
+            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. context:CorrelatedOrder[i]
+        NEXT
+        RETURN
+
     PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
         tableNames AS IList<STRING>, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         IF context:LookupKey == NULL
@@ -731,7 +751,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
         tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
-        IF group:InputCount == 0
+        IF context:NeedsSourcePositions .AND. group:InputCount == 0
             LOCAL tableCount := tableNames:Count AS INT
             group:SourceRecordNumbers := LONG[]{tableCount}
             FOR LOCAL sourceIndex := 1 AS INT TO tableCount
@@ -746,20 +766,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         UpdateGroup(group, context)
         RETURN
 
-    PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
-        selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
-        childCorrelationScope := NULL AS SqlCorrelationScope, topRows := NULL AS SqlTopRows) ;
-        AS List<SqlSelectResultRow>
+    PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS List<SqlSelectResultRow>
+        VAR context := state:AggregationContext
+        VAR selectCtx := state:SelectContext
+        VAR topRows := state:OutputPlan:TopRows
+        VAR subqueryResults := state:SubqueryResults
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
-        LOCAL nullExtendedTables := IIF(outerJoinState?.NullExtendedTables != NULL, ;
-            outerJoinState:NullExtendedTables, childCorrelationScope?:NullExtendedTables) AS Dictionary<STRING,LOGIC>
-        LOCAL effectiveAliases := IIF(childCorrelationScope != NULL, ;
-            (IDictionary<STRING,STRING>)childCorrelationScope:AliasScope, ;
-            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
-        LOCAL effectiveChildScope := IIF(childCorrelationScope != NULL, ;
-            childCorrelationScope, SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables)) AS SqlCorrelationScope
+        VAR nullExtendedTables := state:OuterJoinState?:NullExtendedTables ?? state:ChildCorrelationScope:NullExtendedTables
+        VAR effectiveAliases := state:ChildCorrelationScope:AliasScope
 
         // Precompile HAVING, SELECT, and ORDER BY plans once per query using
         // group-key and aggregate-slot readers (zero per-group MCompile calls).
@@ -767,13 +782,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables, TRUE}
 
         LOCAL havingPlan := NULL AS SqlExpressionPlan
-        LOCAL havingHasCorrelated := FALSE AS LOGIC
         IF selectCtx:HavingClause != NULL
-            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause, effectiveChildScope)
             havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
         ENDIF
 
-        LOCAL correlatedFlags := LOGIC[]{selectCount} AS LOGIC[]
         VAR integerAverages := LOGIC[]{selectCount}
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
@@ -783,12 +795,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
                 integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
             ENDIF
-            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, effectiveChildScope)
             selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
         NEXT
 
         LOCAL orderOrdinals := INT[]{orderCount} AS INT[]
-        LOCAL orderCorrelatedFlags := LOGIC[]{orderCount} AS LOGIC[]
         LOCAL orderPlans := SqlExpressionPlan[]{orderCount} AS SqlExpressionPlan[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
             VAR orderExpr := selectCtx:OrderByClause[orderIndex]:Expression
@@ -800,7 +810,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 orderOrdinals[orderIndex + 1] := ord
             ELSE
-                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr, effectiveChildScope)
                 orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
             ENDIF
         NEXT
@@ -811,15 +820,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL, context:Groups:Count, 0)}
+        VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
         FOREACH VAR group IN context:Groups
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL
-                IF havingHasCorrelated
-                    PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
-                    PrepareSubqueryExpression(selectCtx:HavingClause, ;
-                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                IF context:CorrelatedHaving
+                    RefreshGroupSubquery(state, group, selectCtx:HavingClause)
                 ENDIF
                 IF havingPlan:Evaluate() != SqlTriState.True
                     LOOP
@@ -828,10 +835,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             LOCAL resultValues := USUAL[]{selectCount} AS USUAL[]
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-                IF correlatedFlags[selectIndex + 1]
-                    PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
-                    PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
-                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                IF context:CorrelatedSelect[selectIndex + 1]
+                    RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
                 ENDIF
                 VAR projected := selectPlans[selectIndex + 1]:Value()
                 IF integerAverages[selectIndex + 1] .AND. projected:IsNumeric
@@ -848,10 +853,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF orderOrdinals[orderIndex + 1] > 0
                     sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
                 ELSE
-                    IF orderCorrelatedFlags[orderIndex + 1]
-                        PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
-                        PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
-                            effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                    IF context:CorrelatedOrder[orderIndex + 1]
+                        RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
                     ENDIF
                     sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                 ENDIF

@@ -481,7 +481,33 @@ FUNCTION TestDistinctGroupKeys() AS VOID
         IF RecCount() != 2
             THROW Exception{"Composite DISTINCT keys should not collide when values contain the old delimiter"}
         ENDIF
+
+        CREATE CURSOR distinct_rows (Id I, Score I, Label C(160))
+        INSERT INTO distinct_rows VALUES (1, 50, "one")
+        INSERT INTO distinct_rows VALUES (1, 0, "one")
+        INSERT INTO distinct_rows VALUES (2, 30, "two")
+        INSERT INTO distinct_rows VALUES (3, 20, "three")
+        INSERT INTO distinct_rows VALUES (4, 10, "four")
+        INSERT INTO distinct_rows VALUES (5, 60, "five")
+        INSERT INTO distinct_rows VALUES (1, 0, "one")
+        INSERT INTO distinct_rows VALUES (2, 0, "two")
+        INSERT INTO distinct_rows VALUES (5, 0, "five")
+        INSERT INTO distinct_rows VALUES (6, 20, "six")
+
+        // Later copies have better scores, but even a discarded TOP row owns its DISTINCT key.
+        SELECT DISTINCT TOP 2 Id, Label FROM distinct_rows ORDER BY Score
+        CheckImplicitSelectResult(3)
+        VerifyTable(3, "DISTINCT retains the first score and all cutoff ties", TRUE, ;
+            {{4, "four"}, {3, "three"}, {6, "six"}})
+
+        SELECT DISTINCT SqlDynamicIntUdf(Id) AS DynId FROM distinct_rows
+        VerifySchemaColumn(DbStruct(), 1, "I", 4, 0, TRUE)
+        VerifyTable(6, "DISTINCT preserves pending NULLs and later unique dynamic values", TRUE, ;
+            {{NULL}, {200}, {300}, {400}, {500}, {600}})
     FINALLY
+        IF Used("distinct_rows")
+            USE IN distinct_rows
+        ENDIF
         IF Used("DistinctKeyValues")
             USE IN DistinctKeyValues
         ENDIF
@@ -3267,6 +3293,16 @@ FUNCTION TestUnionFunctionality() AS VOID
     VerifySchemaColumn(DbStruct(), 3, "M", 4, 0, TRUE)
     VerifyTable(3, "Last UNION ALL branch widens earlier rows", TRUE, ;
         {{1, "one", "one"}, {3.75, "a label wider than twenty", "memo value"}, {NULL, NULL, NULL}})
+
+    SELECT Id AS SortId, 1 AS Bucket, Label FROM union_left ;
+        UNION ALL SELECT Id, 2 AS Bucket, Label FROM union_middle ;
+        UNION SELECT Id, 1 AS Bucket, Label FROM union_right ;
+        UNION ALL SELECT Id, 1 AS Bucket, Label FROM union_wide ORDER BY SortId, 2 DESC
+    CheckImplicitSelectResult(8)
+    VerifySchemaColumn(DbStruct(), 3, "C", 32, 0, TRUE)
+    VerifyTable(8, "UNION sorts by alias and ordinal with stable ties after widening", TRUE, ;
+        {{NULL, 1, NULL}, {1, 1, "one"}, {2, 2, "shared"}, {2, 1, "shared"}, ;
+         {2, 1, "duplicate value"}, {3, 2, "three"}, {3.75, 1, "a label wider than twenty"}, {4, 1, "four"}})
     USE IN union_wide
 
     SELECT Id FROM union_empty UNION ALL SELECT Id FROM union_left WHERE Id < 0
@@ -3298,6 +3334,22 @@ FUNCTION TestUnionFunctionality() AS VOID
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_middle UNION SELECT Id, Label FROM union_right
     VerifyTable(5, "Mixed UNION operators should apply left to right", TRUE)
     Xunit.Assert.Equal(before, SqlOptimizationCount("StreamingUnionAll"))
+
+    SELECT Id FROM union_left UNION SELECT Id FROM union_middle UNION SELECT Id FROM union_right ;
+        UNION ALL SELECT Id FROM union_left UNION ALL SELECT Id FROM union_integer ;
+        UNION SELECT Id FROM union_empty UNION ALL SELECT Id FROM union_middle
+    CheckImplicitSelectResult(7)
+    VerifyTable(7, "An empty UNION deduplicates all preceding rows and preserves trailing ALL rows", TRUE, ;
+        {{1}, {2}, {3}, {4}, {5}, {2}, {3}})
+
+    VAR savedCollation := SetFoxCollation("MACHINE")
+    TRY
+        SELECT 'A' AS Txt FROM union_integer UNION SELECT 'a' AS Txt FROM union_integer ;
+            UNION SELECT CAST(SetFoxCollation('GENERAL') AS C(10)) AS Txt FROM union_integer
+        VerifyTable(2, "UNION rechecks earlier rows when a branch changes collation", TRUE, {{"A"}, {"MACHINE"}})
+    FINALLY
+        SetFoxCollation(savedCollation)
+    END TRY
 
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_empty
     VerifyTable(3, "An empty UNION ALL branch should add no rows", TRUE)
@@ -3342,6 +3394,18 @@ FUNCTION TestUnionFunctionality() AS VOID
     })
     Xunit.Assert.Contains("same number of columns", mismatch:Message)
     Xunit.Assert.False(Used("bad_union"))
+
+    SELECT union_integer
+    VAR original := RuntimeState.Workareas:CurrentWorkarea
+    VAR areaCount := RuntimeState.Workareas:OpenAliases:Count
+    VAR failure := Xunit.Assert.ThrowsAny<Error>({ =>
+        SELECT Id FROM union_integer UNION SELECT Id FROM union_left ;
+            UNION SELECT SqlDynamicThrowUdf(Id) AS Boom FROM union_right INTO CURSOR union_integer
+    })
+    Xunit.Assert.Contains("Dynamic UDF error", failure:Message)
+    Xunit.Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+    Xunit.Assert.Equal(areaCount, RuntimeState.Workareas:OpenAliases:Count)
+    VerifyTable(1, "A later failed UNION branch preserves the original destination", FALSE, {{5, "five"}})
 
     SELECT union_empty
     VAR oldArea := VoDbGetSelect()

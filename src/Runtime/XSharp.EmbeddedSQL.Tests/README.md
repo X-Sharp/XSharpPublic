@@ -409,7 +409,9 @@ For a single table, `ORDER BY` can scan a matching CDX tag in either direction. 
 
 Without `TOP`, rows stream directly to the result cursor when the index preserves the original scan order within ties. Otherwise the engine buffers one group at a time to restore that order. The largest group can span the whole result when all keys are equal. Fixed-count `TOP` stops at the first key beyond the cutoff and keeps all ties in their original scan order.
 
-Other eligible fixed-count ordered TOP queries use a bounded heap and evaluate all input expressions. Both strategies can retain the full input for all-equal keys. DISTINCT sets, group state and join inputs have separate memory costs. TOP PERCENT, dynamic projection types, DISTINCT aggregate output and final UNION ordering retain full buffering. An engine-mode compatibility setting is deferred.
+Other eligible fixed-count ordered TOP queries use a bounded heap and evaluate all input expressions. Both strategies can retain the full input for all-equal keys. DISTINCT sets, group state and join inputs have separate memory costs.
+
+Ordered `TOP n PERCENT` can use the same strategies for direct fields on a stable, exclusive DBF with `SET DELETED OFF` and no active order or filter. The engine needs an exact qualifying count from the table or a complete predicate bitmap. It rounds the limit up and uses fixed-count execution when the limit is at most one eighth of the qualifying rows. Other percentage queries, dynamic projection types, DISTINCT aggregate output and final UNION ordering retain full buffering. An engine-mode compatibility setting is deferred.
 
 ## Implicit MACHINE ordering of grouped text
 

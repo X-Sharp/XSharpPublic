@@ -261,14 +261,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR expression := query:OrderByClause[0]:Expression
         VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, FALSE)
         VAR field := EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
-        IF field == NULL
+        IF field == NULL .OR. !ResolveOrderedProjections(projections, aliases)
             RETURN NULL
         ENDIF
-        FOREACH VAR projected IN projections
-            IF EarlyExitField(projected:Expression, aliases) == NULL
-                RETURN NULL
-            ENDIF
-        NEXT
         VAR topLimit := IIF(allowProbe .AND. query:DerivedTables:Count == 0 .AND. ;
             UnwrapParens(query:TopExpression) IS SqlLiteralExpressionContext VAR literal .AND. ;
             literal:Token:Type == XTokenType.NUMERIC_CONST .AND. Int32.TryParse(literal:Token:Text, OUT VAR limit), limit, 0)
@@ -277,13 +272,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Zero selects the candidate scan. A full ORDER BY must decide before streaming its first row.
     PRIVATE STATIC METHOD OrderedVisitLimit(bitmap AS RecordBitmap, rdd AS IRdd, requested AS INT, ;
-        matches OUT INT, output := NULL AS SqlSelectOutputPlan) AS INT
-        matches := 0
+        matches REF INT, output := NULL AS SqlSelectOutputPlan) AS INT
         IF bitmap == NULL .OR. bitmap:Length == 0 .OR. bitmap:Length != rdd:RecCount
             RETURN 0
         ENDIF
         VAR records := bitmap:Length
-        matches := bitmap:CountMatches()
+        IF matches < 0
+            matches := bitmap:CountMatches()
+        ENDIF
         VAR excluded := records - matches
         VAR dense := excluded <= (records >> 2)
         IF !SupportsCdxProbes(rdd, records) .OR. matches <= SmallCandidateLimit
@@ -316,19 +312,81 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN Math.Min(budget, Math.Max(16, (INT)expected * 2))
 
-    PRIVATE STATIC METHOD TryIndexOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
+    PRIVATE STATIC METHOD ResolveOrderedProjections(projections AS List<SqlSelectProjection>, ;
+        aliases AS SqlAliasScope, positions := NULL AS INT[]) AS LOGIC
+        FOR VAR i := 1 TO projections:Count
+            VAR projected := EarlyExitField(projections[i - 1]:Expression, aliases)
+            IF projected == NULL
+                RETURN FALSE
+            ENDIF
+            IF positions != NULL
+                positions[i] := projected:Ordinal
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD OrderedField(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, index AS INT) AS RddFieldInfo
+        VAR output := state:OutputPlan
+        VAR ordinal := output:OrderProjectionIndices[index + 1]
+        RETURN EarlyExitField(IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, ;
+            state:SelectContext:OrderByClause[index]:Expression), aliases)
+
+    // A small percentage with a known denominator can use either fixed TOP strategy.
+    PRIVATE STATIC METHOD ApplyTopPercent(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, ;
+        rdd AS IRdd, matches OUT INT, positions OUT INT[]) AS LOGIC
+        matches := -1
+        positions := NULL
+        VAR output := state:OutputPlan
+        VAR query := state:SelectContext
+        VAR bitmap := state:AccessPlan:ExactBitmap
+        IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
+           (query:WhereClause != NULL .AND. bitmap == NULL) .OR. !CanUseExactBitmap(query, aliases, rdd) .OR. IsMemoryVariableAlias(rdd)
+            RETURN FALSE
+        ENDIF
+        VAR records := rdd:RecCount
+        IF records > Int32.MaxValue .OR. (bitmap != NULL .AND. bitmap:Length != records)
+            RETURN FALSE
+        ENDIF
+        matches := IIF(bitmap == NULL, (INT)records, bitmap:CountMatches())
+        VAR limit := output:PercentLimit(matches)
+        IF limit <= 0 .OR. limit > (matches >> 3)
+            RETURN FALSE
+        ENDIF
+        FOR VAR i := 0 TO query:OrderByClause:Count - 1
+            VAR field := OrderedField(state, aliases, i)
+            IF field == NULL .OR. (RuntimeState.FloatDelta != 0 .AND. ;
+                (field:FieldType == DbFieldType.Number .OR. field:FieldType == DbFieldType.Float .OR. field:FieldType == DbFieldType.Double))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        positions := INT[]{output:Projections:Count}
+        IF !ResolveOrderedProjections(output:Projections, aliases, positions)
+            RETURN FALSE
+        ENDIF
+        output:TopPercent := FALSE
+        output:MaxRecords := limit
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD PrepareOrderedAccess(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlSelectIndexRows
         VAR output := state:OutputPlan
         VAR query := state:SelectContext
         IF !RuntimeState.Optimize .OR. state:ChildCorrelationScope:HasVolatileExpressions .OR. output:IsDistinct .OR. state:AggregateMode .OR. ;
            aliases:Parent != NULL .OR. state:TableNames:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
-           query:OrderByClause:Count != 1 .OR. state:HasRowHaving .OR. ;
+           state:HasRowHaving .OR. ;
            (state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.Unfiltered .AND. ;
             state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.SingleTableBitmap)
             RETURN NULL
         ENDIF
 
-        VAR tableName := state:TableNames[0]
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
+        VAR matches := -1
+        LOCAL positions := NULL AS INT[]
+        IF output:TopPercent .AND. !ApplyTopPercent(state, aliases, rdd, OUT matches, OUT positions)
+            RETURN NULL
+        ENDIF
+        IF query:OrderByClause:Count != 1
+            RETURN NULL
+        ENDIF
         VAR bounds := state:WherePlan:IndexRange
         VAR bitmap := IIF(state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap, ;
             state:AccessPlan:ExactBitmap, NULL)
@@ -338,7 +396,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR limit := 0
         IF state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap
-            limit := OrderedVisitLimit(bitmap, rdd, output:MaxRecords, OUT VAR matches, output)
+            limit := OrderedVisitLimit(bitmap, rdd, output:MaxRecords, REF matches, output)
             IF limit == 0
                 IF output:MaxRecords <= 0 .AND. matches > 0
                     output:OrderedRows:Capacity := matches
@@ -350,23 +408,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
         ENDIF
-        VAR item := query:OrderByClause[0]
-        VAR ordinal := output:OrderProjectionIndices[1]
-        VAR expression := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
-        VAR field := EarlyExitField(expression, aliases)
+        VAR field := OrderedField(state, aliases, 0)
         IF !TryFindFieldOrder(rdd, field, bounds, OUT VAR temporaryOrder, OUT VAR descending) .OR. ;
            (bounds == NULL .AND. !state:WherePlan:Probe .AND. state:AccessPlan:RequiresWhereEvaluation .AND. ;
             !IsSafeEarlyExitPredicate(query:WhereClause, aliases))
             RETURN NULL
         ENDIF
-        VAR positions := INT[]{output:Projections:Count}
-        FOR VAR i := 1 TO positions:Length
-            VAR projected := EarlyExitField(output:Projections[i - 1]:Expression, aliases)
-            IF projected == NULL
+        IF positions == NULL
+            positions := INT[]{output:Projections:Count}
+            IF !ResolveOrderedProjections(output:Projections, aliases, positions)
                 RETURN NULL
             ENDIF
-            positions[i] := projected:Ordinal
-        NEXT
+        ENDIF
         RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, temporaryOrder, descending, query:OrderByClause} { ;
             Probe := IIF(state:WherePlan:Probe, state:WherePlan:OrderedProbe, NULL), Bounds := bounds, Bitmap := bitmap, ;
             VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }

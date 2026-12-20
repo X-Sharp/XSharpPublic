@@ -24,14 +24,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         branchContexts:AddRange(selectCtx:UnionBranches)
 
         VAR cursors := List<SqlOwnedCursor>{branchContexts:Count}
-        LOCAL unionRows := NULL AS List<USUAL[]>
         LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
         VAR resultAlias := SelectResultAlias(selectCtx)
 
         VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
+        LOCAL seen := NULL AS HashSet<USUAL[]>
+        LOCAL equality := NULL AS SqlEqualityValueComparer
+        VAR optimize := SqlOptimizationsEnabled()
         // Finish reading all branches before closing an existing destination.
         VAR streamAll := existingRdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
-            !selectCtx:UnionAll:Contains(FALSE) .AND. SqlOptimizationsEnabled()
+            lastDistinct == 0 .AND. optimize
+        VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
         TRY
             FOR LOCAL branchIndex := 0 AS INT TO branchContexts:Count - 1
                 VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
@@ -57,13 +61,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     LOOP
                 ENDIF
 
-                VAR branchRows := ReadUnionRows(branchRdd, branchStruct)
-                IF branchIndex == 0
-                    unionRows := branchRows
-                ELSEIF selectCtx:UnionAll[branchIndex - 1]
-                    unionRows:AddRange(branchRows)
-                ELSE
-                    unionRows := DeduplicateUnionRows(unionRows, branchRows)
+                SqlWorkarea.GoTopChecked(branchRdd)
+                DO WHILE !branchRdd:EoF
+                    VAR values := USUAL[]{branchStruct:Length}
+                    ReadNextUnionRow(branchRdd, values)
+                    unionRows:Add(values)
+                ENDDO
+                IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
+                    // A branch callback may have changed the collation since the previous UNION.
+                    VAR current := SqlEqualityValueComparer.Instance
+                    IF seen == NULL .OR. current != equality
+                        equality := current
+                        seen := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+                    ENDIF
+                    DeduplicateUnionRows(unionRows, seen)
+                    IF !optimize .OR. branchIndex == lastDistinct
+                        seen := NULL
+                    ENDIF
                 ENDIF
             NEXT
 
@@ -119,21 +133,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD DeduplicateUnionRows(existingRows AS List<USUAL[]>, ;
-        branchRows AS List<USUAL[]>) AS List<USUAL[]>
-        VAR seen := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
-        VAR uniqueRows := List<USUAL[]>{existingRows:Count + branchRows:Count}
-        FOREACH VAR row IN existingRows
+    PRIVATE STATIC METHOD DeduplicateUnionRows(rows AS List<USUAL[]>, seen AS HashSet<USUAL[]>) AS VOID
+        // The prefix already in seen is unique. Include any intervening UNION ALL rows now.
+        VAR write := seen:Count
+        FOR VAR i := write TO rows:Count - 1
+            VAR row := rows[i]
             IF seen:Add(row)
-                uniqueRows:Add(row)
+                IF write != i
+                    rows[write] := row
+                ENDIF
+                write++
             ENDIF
         NEXT
-        FOREACH VAR row IN branchRows
-            IF seen:Add(row)
-                uniqueRows:Add(row)
-            ENDIF
-        NEXT
-        RETURN uniqueRows
+        rows:RemoveRange(write, rows:Count - write)
+        RETURN
 
     PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS SqlFieldDefinition[], ;
         columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
@@ -144,30 +157,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             orderFieldIndices[orderIndex + 1] := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
         NEXT
 
-        VAR orderedRows := List<SqlSelectResultRow>{unionRows:Count}
+        VAR orderedRows := List<INT>{unionRows:Count}
         FOR LOCAL rowIndex := 0 AS INT TO unionRows:Count - 1
-            VAR row := unionRows[rowIndex]
-            LOCAL sortValues := USUAL[]{orderCount} AS USUAL[]
-            FOR LOCAL orderIndex := 1 AS INT TO orderCount
-                sortValues[orderIndex] := row[orderFieldIndices[orderIndex]]
-            NEXT
-            orderedRows:Add(SqlSelectResultRow{row, sortValues, rowIndex})
+            orderedRows:Add(rowIndex)
         NEXT
-        orderedRows:Sort(SqlSelectResultRowComparer{orderByClause})
+        orderedRows:Sort({ left, right =>
+            VAR a := unionRows[left]
+            VAR b := unionRows[right]
+            FOR VAR i := 1 TO orderCount
+                VAR field := orderFieldIndices[i]
+                VAR difference := SqlSelectResultRowComparer.CompareKeyValues(a[field], b[field])
+                IF difference != 0
+                    RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
+                ENDIF
+            NEXT
+            RETURN left:CompareTo(right)
+        })
         FOREACH VAR orderedRow IN orderedRows
-            AppendSelectResult(resultRdd, columnTypes, orderedRow:Values)
+            AppendSelectResult(resultRdd, columnTypes, unionRows[orderedRow])
         NEXT
         RETURN
-
-    PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS SqlFieldDefinition[]) AS List<USUAL[]>
-        LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
-        SqlWorkarea.GoTopChecked(branchRdd)
-        DO WHILE !branchRdd:EoF
-            VAR values := USUAL[]{schema:Length}
-            ReadNextUnionRow(branchRdd, values)
-            rows:Add(values)
-        ENDDO
-        RETURN rows
 
     PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[]) AS VOID
         FOR LOCAL fieldIndex := 1 AS INT TO values:Length

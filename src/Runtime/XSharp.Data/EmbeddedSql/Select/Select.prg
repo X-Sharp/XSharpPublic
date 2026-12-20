@@ -198,6 +198,10 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
 
+    INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
+        VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
+        RETURN Math.Min(total, Math.Max(0, count))
+
     INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
         IF SELF:TopRows != NULL
             VAR discarded := SELF:TopRows:Add(row)
@@ -660,6 +664,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     wherePlan, multiTableWhereCandidates, childCorrelationScope))
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
+            IF aggregateMode
+                PrepareGroupCorrelations(aggregationContext, selectCtx, childCorrelationScope)
+            ENDIF
             IF wherePlan:HasWhereClause .AND. !hasVolatileExpressions
                 VAR allowProbe := originalTarget == NULL .AND. subquery == NULL
                 IF aggregateMode
@@ -719,7 +726,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             IF wherePlan:Probe .AND. !IIF(aggregateMode, ;
                 TryReadIndexMinMax(aggregationContext, aggregationContext:Groups[0], wherePlan:OrderedProbe), ;
-                TryAdaptiveTop(executionState, TryIndexOrder(executionState, aliasScope)))
+                TryAdaptiveTop(executionState, PrepareOrderedAccess(executionState, aliasScope)))
                 wherePlan:Probe := FALSE
                 executionState:AccessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
                     hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions)
@@ -970,8 +977,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR accessPlan := state:AccessPlan
         LOCAL indexedOrder := NULL AS SqlSelectIndexRows
         IF outputPlan:HasOrderBy .AND. SqlOptimizationsEnabled() .AND. ;
-           !outputPlan:TopPercent .AND. !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
-            indexedOrder := TryIndexOrder(state, aliasScope)
+           !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
+            indexedOrder := PrepareOrderedAccess(state, aliasScope)
             IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
                 IF subquery == NULL .AND. outputPlan:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
                     RETURN
@@ -1125,10 +1132,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR tieRow := IIF(!bufferRows .AND. indexedOrder != NULL, indexedOrder:PrepareTieRow(), NULL)
             IF tieRow != NULL
                 sourceValues := tieRow:Values
-            ELSEIF !isDistinct .AND. !bufferRows .AND. (writeRdd != NULL .OR. subquery != NULL)
-                IF streamingValues == NULL
-                    streamingValues := USUAL[]{projections:Count}
-                ENDIF
+            ELSEIF isDistinct .OR. (!bufferRows .AND. (writeRdd != NULL .OR. subquery != NULL))
+                streamingValues ??= USUAL[]{projections:Count}
                 sourceValues := streamingValues
             ELSE
                 sourceValues := spare?:Values ?? USUAL[]{projections:Count}
@@ -1148,8 +1153,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
 
-            IF isDistinct .AND. !distinctValues:Add(sourceValues)
-                LOOP
+            IF isDistinct
+                IF !distinctValues:Add(sourceValues)
+                    LOOP
+                ENDIF
+                // Only rejected rows can be reused. The set owns every accepted projection.
+                streamingValues := NULL
             ENDIF
 
             IF subquery != NULL
@@ -1207,7 +1216,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             subquery:Result:Value := firstValue
             subquery:Result:ResultFieldDefinition := outputPlan:FieldList[1]
         ELSEIF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope, outputPlan:TopRows)
+            VAR aggregateRows := ProjectSelectAggregationRows(state)
+            IF bufferRows .AND. !isDistinct .AND. outputPlan:TopRows == NULL
+                outputPlan:OrderedRows := aggregateRows
+                RETURN
+            ENDIF
             FOREACH VAR aggregateRow IN aggregateRows
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP

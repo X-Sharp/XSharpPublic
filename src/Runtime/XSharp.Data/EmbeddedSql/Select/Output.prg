@@ -183,8 +183,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG
             LOCAL rowsToWrite := totalRows AS LONG
             IF outputPlan:TopPercent
-                rowsToWrite := (LONG)Math.Ceiling(totalRows * outputPlan:TopPercentValue / 100.0)
-                rowsToWrite := Math.Min(totalRows, Math.Max(0, rowsToWrite))
+                rowsToWrite := outputPlan:PercentLimit(totalRows)
             ELSEIF outputPlan:MaxRecords > 0
                 rowsToWrite := Math.Min(totalRows, outputPlan:MaxRecords)
             ENDIF

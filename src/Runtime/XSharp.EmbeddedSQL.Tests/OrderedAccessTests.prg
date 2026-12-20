@@ -64,6 +64,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Verify("SELECT TOP 1 Id" + Filtered + " ORDER BY Twin", {{2}, {1}}, Ordered)
                     VerifyRetry("SELECT TOP 3 Id" + Filtered + " ORDER BY Twin DESC", {{384}, {383}, {382}}, Ordered)
                 NEXT
+                // 384 matches give a cutoff of 3, including after a failed index walk.
+                VAR percentSql := "SELECT TOP 0.75 PERCENT Id" + Filtered + " ORDER BY Twin"
+                Verify(percentSql, {{2}, {1}, {3}}, Ordered)
+                VerifyRetry(percentSql + " DESC", {{384}, {383}, {382}}, Ordered)
                 // The trial admits two rows before a long gap. A retry must discard them.
                 UPDATE broad_rows SET Twin = IIF(Id <= 382, 1, IIF(Id >= 1023, 2, 0))
                 DbGoTo(512)

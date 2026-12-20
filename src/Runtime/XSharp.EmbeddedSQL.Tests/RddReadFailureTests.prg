@@ -1495,8 +1495,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("skip"), InlineData("id"), InlineData("bottom"), InlineData("goto")];
-        PUBLIC METHOD BitmapOrderReadFailure(operation AS STRING) AS VOID
+        [Theory, InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("bottom", FALSE), ;
+            InlineData("goto", FALSE), InlineData("id", TRUE)];
+        PUBLIC METHOD BitmapOrderReadFailure(operation AS STRING, usePercent AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows()
                 VAR endpoints := operation == "bottom"
@@ -1524,6 +1525,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                             WHERE id <= 1022 AND bucket <= 19 INTO CURSOR hits
                     ELSEIF fallback
                         SELECT TOP 3 id FROM faultrows WHERE id <= 704 AND bucket <= 23 ORDER BY qty DESC INTO CURSOR hits
+                    ELSEIF usePercent
+                        SELECT TOP 0.4 PERCENT id FROM faultrows WHERE id <= 1022 AND bucket <= 19 ORDER BY qty INTO CURSOR hits
                     ELSE
                         SELECT TOP 3 id FROM faultrows WHERE id <= 1022 AND bucket <= 19 ORDER BY qty INTO CURSOR hits
                     ENDIF

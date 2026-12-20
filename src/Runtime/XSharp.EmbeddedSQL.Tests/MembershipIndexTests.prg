@@ -74,6 +74,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INDEX ON Id TAG byid
                 SET ORDER TO 0
                 PRIVATE Id := 77
+                // Every row ties on the memory variable, regardless of the physical index keys.
+                SET DELETED OFF
+                SELECT TOP 1 PERCENT Id FROM m ORDER BY Id INTO CURSOR m_result
+                Check.Equal(1024, (INT)_TALLY)
+                Check.Equal(77, (INT)FieldGet(1))
+                USE IN m_result
                 VAR before := QueryOptimizerIndexSeekCount()
                 VAR sql := "SELECT COUNT(*) FROM m p WHERE p.Id IN " + Keys
                 FOREACH VAR suffix IN <STRING>{"", " AND p.Id = 77"}

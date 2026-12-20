@@ -54,6 +54,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        INTERNAL STATIC METHOD WithPointRows(disabled AS LOGIC, work AS Action) AS VOID
+            WithRows(disabled, { =>
+                // Twin = 2 ends the tag with 65 matches. Qty and DayKey have runs of 64 and 63.
+                UPDATE broad_rows SET Twin = IIF(Id <= 10, 0, IIF(Id <= 75, 2, 1)), ;
+                    Qty = IIF(Id <= 64, 1.25, -2.50), ;
+                    DayKey = IIF(Id <= 63, {^2024-01-01}, IIF(Id <= 65, {^2024-02-29}, {^2024-03-01}))
+                DbGoTo(512)
+                work()
+            }, 1024)
+            RETURN
+
         INTERNAL STATIC METHOD VerifyRows(sql AS STRING, expected AS ARRAY) AS VOID
             VAR position := i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}"
             __SqlSelect(sql + " INTO CURSOR broad_out")

@@ -615,6 +615,9 @@ FUNCTION EqualityRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
     MeasureEqualityRanges(warmups, iterations)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE id = 42")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE rev >= 401 AND id = 42")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE id IN (7, 9, 7, .NULL.) AND rev >= 401")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{64}, " WHERE grp = 2")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{65}, " WHERE grp = 0")
     RETURN
 
 FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -640,6 +643,19 @@ FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     UPDATE exact_rows SET grp = 0 WHERE id <= 6000
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE id BETWEEN 3001 AND 6250 AND grp > 98")
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE grp > 98 AND id BETWEEN 3001 AND 6250")
+    // Key 0 now covers the first 6,000 rows and one odd id in each remaining block.
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6004}, " WHERE grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE grp = 0 AND id = 42")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE id = 42 AND grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE grp = 0 AND id BETWEEN 101 AND 120")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, " WHERE id BETWEEN 101 AND 120 AND grp = 0")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE grp IN (1, 0, 0, .NULL.) AND id = 42")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{2}, " WHERE grp = 0 AND id IN (42, 6001, 6002)")
+    DbSelectArea("exact_rows")
+    INDEX ON bucket TAG bybucket
+    OrdSetFocus(0)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, " WHERE grp = 0 AND bucket = 1 AND id = 41")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{3004}, " WHERE grp = 0 AND bucket = 1")
     RETURN
 
 STATIC FUNCTION PrepareJoinedRows() AS VOID
@@ -684,6 +700,14 @@ FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             joinClause + i"{source}.grp IN (7, 8) AND {source}.rev > 400")
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{30}, ;
             joinClause + i"{source}.grp BETWEEN 10 AND 39 AND {source}.id <= 40")
+    NEXT
+    UPDATE exact_rows SET grp = 0 WHERE id <= 2800
+    UPDATE paired_rows SET grp = 0 WHERE id <= 2800
+    FOREACH VAR source IN <STRING>{"a", "b"}
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1}, ;
+            joinClause + i"{source}.grp = 0 AND {source}.id = 42")
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20}, ;
+            joinClause + i"{source}.grp IN (0, 1) AND {source}.id BETWEEN 101 AND 120")
     NEXT
     RETURN
 

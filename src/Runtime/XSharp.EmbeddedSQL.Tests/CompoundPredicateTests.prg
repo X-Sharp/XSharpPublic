@@ -64,6 +64,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DeferredPointLookups(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bytwin",, descending)
+                    OrdSetFocus(0)
+                    DbGoTo(0)
+                    VerifyCount("Twin = 2 AND Id = 11", 1, 0, "ExactBitmapPlans")
+                    VerifyCount("Twin = 1 AND Id = 76", 1, 0, "PartialBitmapPlans")
+                    VerifyCount("Id = 10 AND 2 == Twin", 0, 0, "PartialBitmapPlans")
+                    // The bounded scan visits one more key to detect the end of the range.
+                    VerifyScans("Twin = 2 AND Id BETWEEN 8 AND 13", 3, 7, 0, "ExactBitmapPlans")
+                    VerifyScans("Twin = 1 AND Id BETWEEN 73 AND 78", 3, 7)
+                    VerifyScans("Id BETWEEN 73 AND 78 AND Twin IN (2, .NULL., 2)", 3, 7)
+                    VerifyCount("Twin = 1 AND Qty = -2.50", 949, 2, "BitmapCountPlans")
+                    Verify("SELECT Id FROM broad_rows WHERE Twin IN (1, 2, 1) AND Id IN (10, 11, 75, 76)", ;
+                        {{76}, {75}, {11}}, 0, "PartialBitmapPlans")
+                NEXT
+                // Neither date alone exceeds the limit, but the two together do.
+                VAR dates := "DayKey IN ({^2024-01-01}, .NULL., {^2024-02-29}, {^2024-01-01})"
+                VerifyScans(dates + " AND Id BETWEEN 64 AND 67", 2, 5)
+                VerifyCount("Qty IN (-2.50, -2.5, .NULL.) AND (" + dates + " AND Id IN (64, 65, 66))", ;
+                    1, 0, "PartialBitmapPlans")
+                VerifyCount("Twin = 1 AND Id IN (.NULL., .NULL.)", 0)
+                VerifyCount("Twin = 1 AND Id NOT IN (1, .NULL.)", 0)
+                VerifyCount("Twin = 2 AND Extra = 0 AND Id <= 16", 3, 0, "PartialBitmapPlans")
+                // All lookups are dense. No partial run can stand in for the complete intersection.
+                BroadRangeTests.VerifyRows("SELECT COUNT(*), SUM(Id) FROM broad_rows WHERE Twin = 2 " + ;
+                    "AND Qty IN (-2.5, .NULL.) AND DayKey = {^2024-03-01}", {{10, 705}})
+                VAR keys := ""
+                FOR VAR n := 1 TO 64
+                    keys += i"-{n},"
+                NEXT
+                VerifyCount("Id IN (" + keys + "64) AND Rev = 961", 1, 0, "PartialBitmapPlans")
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD SparseRangeIntersections(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}

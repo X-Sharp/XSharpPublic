@@ -14,7 +14,8 @@ BEGIN NAMESPACE XSharp.Data.Query
 
 // Each AND leaf retains its original slot. Bounds on the same field share one probe.
 INTERNAL CLASS SqlSelectIndexTerm
-    INTERNAL Lookup AS SqlExpressionContext
+    INTERNAL IsPoint AS LOGIC
+    INTERNAL Keys AS HashSet<OBJECT>
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Intervals AS List<SqlRangeBounds>
     INTERNAL Probed AS LOGIC
@@ -22,10 +23,24 @@ INTERNAL CLASS SqlSelectIndexTerm
     INTERNAL FirstPosition AS LONG
     INTERNAL LastPosition AS LONG
 
-    INTERNAL PROPERTY Priority AS INT GET IIF(SELF:Lookup != NULL, 0, IIF(SELF:Bounds:HasLower .AND. SELF:Bounds:HasUpper, 1, 2))
+    INTERNAL PROPERTY Priority AS INT GET IIF(SELF:IsPoint, 0, IIF(SELF:Bounds:HasLower .AND. SELF:Bounds:HasUpper, 1, 2))
 END CLASS
 
 PUBLIC PARTIAL CLASS QueryOptimizer
+    INTERNAL STATIC METHOD SelectEquality(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd) AS SqlSelectIndexTerm
+        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
+        IF !AddSelectBounds(bounds, expression, predicate, aliases)
+            RETURN NULL
+        ENDIF
+        RETURN SqlSelectIndexTerm{}{Bounds := bounds, IsPoint := TRUE}
+
+    INTERNAL STATIC METHOD MatchesSelectTerm(term AS SqlSelectIndexTerm, value AS OBJECT) AS LOGIC
+        IF term:Keys != NULL
+            RETURN term:Keys:Contains(BuildCanonicalDedupeKey(term:Bounds:RangeField:FieldTypeStr, value))
+        ENDIF
+        RETURN term:Bounds:ContainsKey(USUAL{value})
+
     INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS List<SqlSelectIndexTerm>
@@ -79,18 +94,23 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
+        LOCAL keys := NULL AS HashSet<OBJECT>
         IF expression IS SqlInListExpressionContext VAR list
             IF list:IsNegated .OR. (predicate != NULL .AND. predicate:Kind != SqlExpressionPlanKind.InOp) .OR. ;
                !TryExtractSingleTableField(list:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
                !MatchesRangeField(bounds, tableName, fieldName)
                 RETURN FALSE
             ENDIF
+            keys := HashSet<OBJECT>{}
             FOR VAR i := 0 TO list:Items:Count - 1
                 VAR item := UnwrapParentheses(list:Items[i])
-                IF !(item IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL) .AND. ;
-                   !SelectBoundValue(bounds:RangeField, item, IIF(predicate != NULL, predicate:Items[i], NULL), OUT VAR _)
+                IF item IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
+                    LOOP
+                ENDIF
+                IF !SelectBoundValue(bounds:RangeField, item, IIF(predicate != NULL, predicate:Items[i], NULL), OUT VAR value)
                     RETURN FALSE
                 ENDIF
+                keys:Add(BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
             NEXT
         ELSEIF !AddSelectBounds(bounds, expression, predicate, aliases)
             RETURN FALSE
@@ -98,7 +118,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
         IF expression IS SqlInListExpressionContext .OR. (expression IS SqlCompareExpressionContext VAR cmp .AND. ;
            (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ))
-            terms:Add(SqlSelectIndexTerm{}{Lookup := expression})
+            IF sourceTerms != NULL .AND. !BindSelectRange(bounds)
+                RETURN FALSE
+            ENDIF
+            terms:Add(SqlSelectIndexTerm{}{Bounds := bounds, IsPoint := TRUE, Keys := keys})
             RETURN TRUE
         ENDIF
 

@@ -45,6 +45,34 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DuplicateKeyCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bytwin",, descending)
+                    OrdDescend("byqty",, descending)
+                    OrdDescend("bydate",, descending)
+                    OrdSetFocus(0)
+                    DbGoTo(0)
+                    VAR sql := "SELECT COUNT(*) FROM broad_rows WHERE "
+                    Verify(sql + "Twin = -1", {{0}}, "BitmapCountPlans")
+                    Verify(sql + "DayKey = {^2024-01-01}", {{63}}, "BitmapCountPlans")
+                    Verify(sql + "Qty = 1.25", {{64}}, "BitmapCountPlans")
+                    Verify(sql + "2 == Twin", {{65}}, "RangeCountPlans")
+                    Verify(sql + "Twin = 1", {{949}}, "RangeCountPlans")
+                    Verify(sql + "Qty = -2.50", {{960}}, "RangeCountPlans")
+                    Verify(sql + "DayKey = {^2024-03-01}", {{959}}, "RangeCountPlans")
+                NEXT
+                Verify("SELECT CNT(*), COUNT(Id), COUNT(Rev) FROM broad_rows WHERE Twin = 2", ;
+                    {{65, 65, 65}}, "RangeCountPlans")
+                Verify("SELECT COUNT(MaybeId) FROM broad_rows WHERE Twin = 2", {{65}})
+                Verify("SELECT COUNT(*), SUM(Id) FROM broad_rows WHERE Twin = 2", {{65, 2795}})
+                Verify("SELECT COUNT(*) FROM broad_rows WHERE Twin IN (1, 1, .NULL.)", {{949}}, "BitmapCountPlans")
+                UPDATE broad_rows SET Twin = 1
+                Verify("SELECT COUNT(*) FROM broad_rows WHERE Twin = 1", {{1024}}, "RangeCountPlans")
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ResidualCounts(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 Verify("SELECT COUNT(Id), CNT(*) FROM broad_rows WHERE Extra = 2", {{0, 0}})

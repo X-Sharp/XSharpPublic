@@ -137,6 +137,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DeferredPointCandidates(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                CreateKeys()
+                // The deferred point restriction cuts 64 rows to 54 before costing against 60.
+                VAR seeks := SqlOptimizationCount("IndexJoins")
+                VerifyPrefilter(InnerQuery + "r.Twin IN (2, 2, .NULL.) AND r.Id <= 64", {{55}}, 64)
+                VerifySqlOptimization("IndexJoins", seeks)
+                VerifyPrefilter("SELECT r.Id, j.Rev FROM join_keys j JOIN broad_rows r ON j.Id = r.Id AND 2 == r.Twin " + ;
+                    "WHERE r.Id IN (7, 64, 65) AND j.Rev IN (1, 2, 3, 4, 5, 6, 7, 59, 60) ORDER BY j.Rev", ;
+                    {{64, 1}, {64, 59}, {65, 60}}, 0)
+                VerifyPrefilter(InnerQuery + "r.Qty IN (-2.50, .NULL., -2.5) AND r.Id IN (64, 65)", {{1}}, 0)
+                VerifyPrefilter(InnerQuery + "r.DayKey = {^2024-02-29} AND r.Twin = 2", {{3}}, 0)
+                seeks := SqlOptimizationCount("IndexJoins")
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                BroadRangeTests.VerifyRows(InnerQuery + "r.Twin = 2 AND r.Id = 7", {{0}})
+                Check.Equal(seeks, SqlOptimizationCount("IndexJoins"))
+                Check.Equal(hashes, SqlOptimizationCount("HashJoins"))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD InterleavedBounds(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateKeys()

@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL Hits AS INT
         INTERNAL QtyReads AS INT
         INTERNAL PositionReads AS INT
+        INTERNAL ForwardSkips AS INT
         INTERNAL SeekKeys AS List<INT>
         INTERNAL FieldLookupsAfterSeek AS INT
         INTERNAL OnSkip AS Action
@@ -60,6 +61,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RETURN 0u
                 ELSEIF SELF:FailOnce("invalid")
                     RETURN SELF:RecCount + 1u
+                ELSEIF SELF:FailOnce("short")
+                    RETURN 65u
                 ENDIF
             ENDIF
             RETURN SUPER:OrderInfo(nOrdinal, info)
@@ -71,6 +74,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN SUPER:GoBottom()
 
         PUBLIC OVERRIDE METHOD Skip(count AS INT) AS LOGIC
+            IF count == 1
+                SELF:ForwardSkips++
+            ENDIF
             VAR callback := SELF:OnSkip
             SELF:OnSkip := NULL
             callback?:Invoke()
@@ -876,13 +882,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        PRIVATE STATIC METHOD PrepareRangeRows() AS ReadFaultRdd
+        PRIVATE STATIC METHOD PrepareRangeRows(duplicates := 1 AS INT) AS ReadFaultRdd
             CREATE TABLE faultrows FREE (id I, qty I, bucket I)
             VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
             FOR VAR n := 1 TO 1024
                 DbAppend()
                 FieldPut(1, n)
-                FieldPut(2, n * 10)
+                FieldPut(2, IIF(n <= duplicates, 10, n * 10))
                 FieldPut(3, (n - 1) % 32)
             NEXT
             INDEX ON id TAG byid
@@ -1023,6 +1029,95 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 SELECT SUM(id) FROM faultrows WHERE id <= 32 INTO CURSOR hits
                 VerifyTable(1, "Reposition after an invalid rank", TRUE, {{528}})
                 Check.Equal(2, driver:SeekKeys:Count)
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD BoundedPointLookups() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(512)
+                driver:SeekKeys := List<INT>{}
+                // Only the last key in this long list of misses contributes a row.
+                VAR keys := ""
+                FOR VAR n := 11 TO 90
+                    keys += n:ToString() + ","
+                NEXT
+                __SqlSelect("SELECT COUNT(*) FROM faultrows WHERE qty IN (" + keys + "10) AND id = 511 INTO CURSOR hits")
+                VerifyTable(1, "Limit unsuccessful IN seeks without dropping the last key", TRUE, {{1}})
+                Check.True(driver:SeekKeys:Count <= 65 .AND. driver:SeekKeys:Contains(511))
+
+                // Allow at most 65 duplicate visits across the whole term and one for the ID.
+                FOREACH VAR predicate IN <STRING>{"qty = 10", "bucket IN (0,1,2,3)"}
+                    SELECT faultrows
+                    driver:ForwardSkips := 0
+                    __SqlSelect("SELECT COUNT(*) FROM faultrows WHERE " + predicate + " AND id = 484 INTO CURSOR hits")
+                    VerifyTable(1, "The candidate lies beyond the bounded probe", TRUE, {{1}})
+                    Check.True(driver:ForwardSkips <= 66)
+                NEXT
+                Check.Equal(0, driver:PositionReads)
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD EqualityCountFallback() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(512)
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                // Position 65 is in range but the next record still has the same key.
+                FOREACH VAR fault IN <STRING>{"missing", "invalid", "short"}
+                    driver:Fault := fault
+                    SELECT COUNT(*) FROM faultrows WHERE qty = 10 INTO CURSOR hits
+                    VerifyTable(1, "An unreliable endpoint requires a complete lookup", TRUE, {{512}})
+                    Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
+                    SELECT faultrows
+                    Check.Equal(0, (INT)IndexOrd())
+                    Check.Equal(512, (INT)RecNo())
+                NEXT
+                Check.Equal(3, driver:Hits)
+                driver:ForwardSkips := 0
+                SELECT COUNT(*) FROM faultrows WHERE qty = 10 INTO CURSOR hits
+                VerifyTable(1, "Retry counts the entire run from its endpoints", TRUE, {{512}})
+                Check.Equal(counts + 1, SqlOptimizationCount("RangeCountPlans"))
+                Check.True(driver:ForwardSkips <= 65)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("seek"), InlineData("skip"), InlineData("field"), InlineData("incomplete")];
+        [InlineData("position"), InlineData("storage")];
+        PUBLIC METHOD PointProbeFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows(512)
+                VAR counts := SqlOptimizationCount("RangeCountPlans")
+                VAR rank := fault == "position" .OR. fault == "storage"
+                LOCAL execute := { =>
+                    IF rank
+                        SELECT COUNT(*) FROM faultrows WHERE qty = 10 INTO CURSOR hits
+                    ELSE
+                        SELECT COUNT(*) FROM faultrows WHERE qty = 10 AND id BETWEEN 510 AND 512 INTO CURSOR hits
+                    ENDIF
+                } AS Action
+                driver:Fault := fault
+                _TALLY := 77
+                IF fault == "incomplete"
+                    execute()
+                    VerifyTable(1, "An interrupted probe cannot exclude later duplicates", TRUE, {{3}})
+                    SELECT faultrows
+                ELSE
+                    IF fault == "position" .OR. fault == "field"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("hits"))
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(counts, SqlOptimizationCount("RangeCountPlans"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                execute()
+                VerifyTable(1, "Retry after a point probe failure", TRUE, {{IIF(rank, 512, 3)}})
             }, FALSE)
             RETURN
 

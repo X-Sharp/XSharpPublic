@@ -756,7 +756,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
 
 
-        protected override StatementSyntax HandleExpressionStmt(IList<XP.ExpressionContext> expressions)
+        protected override StatementSyntax HandleExpressionStmt(IEnumerable<IXLowerNode> expressions)
         {
             var statements = _pool.Allocate<StatementSyntax>();
             StatementSyntax result;
@@ -832,7 +832,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 RegisterParamAssign(bin.Left.XNode.GetText());
                             }
                         }
-                        if (oldStyleAssign && !_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))
+                        if (oldStyleAssign && !HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
                         {
                             expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_AssignmentOperatorExpected));
                         }
@@ -856,7 +856,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #endregion
 
         #region MemVar and Fields
-        internal ExpressionSyntax GenerateMemVarPut(XSharpParserRuleContext context, ExpressionSyntax memvar, ExpressionSyntax right)
+        internal ExpressionSyntax GenerateMemVarPut(IXParseTree context, ExpressionSyntax memvar, ExpressionSyntax right)
         {
             var arg1 = MakeArgument(memvar);
             arg1.XNode = memvar.XNode;
@@ -1908,7 +1908,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerJump(context, context.XsOrigin);
+                LowerJump(context.XsNode);
                 return;
             }
             if (context.Key.Type == XP.BREAK)
@@ -1935,7 +1935,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerQout(context, context.XsOrigin);
+                LowerQout(context.XsNode);
                 return;
             }
             // Simply generate call to Functions.QOut or QQOut
@@ -2342,7 +2342,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             if (context.XsOrigin != null)
             {
-                LowerSeq(context, context.XsOrigin);
+                LowerSeq(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -2399,7 +2399,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(stmts);
         }
 
-        public CatchClauseSyntax generateRecoverBlock(XSharpParserRuleContext context, BlockSyntax block, XP.VaridentifierContext Id)
+        /// <summary>
+        /// The catch clause of a RECOVER block: <paramref name="context"/> is the statement or the block (context or side object),
+        /// <paramref name="Id"/> the variable of RECOVER USING (null when absent).
+        /// </summary>
+        public CatchClauseSyntax generateRecoverBlock(IXLowerNode context, BlockSyntax block, IXParseTree Id)
         {
             var stmts = _pool.Allocate<StatementSyntax>();
             var name = XSharpSpecialNames.RecoverVarName + "_" + context.Position.ToString();
@@ -2462,7 +2466,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 assignstmt2.XGenerated = true;
 
                 ExpressionSyntax assign3;
-                if (_options.HasOption(CompilerOption.CompatibleBeginSequence, context, PragmaOptions))
+                if (HasOptionAt(CompilerOption.CompatibleBeginSequence, context))
                 {
                     assign3 = MakeSimpleAssignment(idName, callRtError);
                 }
@@ -2487,7 +2491,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ifstmt.XGenerated = true;
                 stmts.Add(ifstmt);
             }
-            else if (_options.HasOption(CompilerOption.CompatibleBeginSequence, context, PragmaOptions))
+            else if (HasOptionAt(CompilerOption.CompatibleBeginSequence, context))
             {
                 // A block with just RECOVER
                 // will have the following contents
@@ -2530,7 +2534,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerRecover(context, context.XsOrigin);
+                LowerRecover(context.XsNode);
                 return;
             }
             var catchClause = generateRecoverBlock(context, context.StmtBlock.Get<BlockSyntax>(), context.Id);
@@ -2670,7 +2674,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerReturn(context, context.XsOrigin);
+                LowerReturn(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);

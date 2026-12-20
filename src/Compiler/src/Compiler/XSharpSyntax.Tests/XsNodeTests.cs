@@ -12,6 +12,7 @@ using LanguageService.SyntaxTree.Tree;
 using XSharp.Syntax.Bridge;
 using XSharp.Syntax.Shared;
 using Xunit;
+using Core = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 namespace XSharp.Syntax.Tests
@@ -1444,6 +1445,233 @@ namespace XSharp.Syntax.Tests
                 .Where(p => p.Name != nameof(IXParseTree.CsNode) && p.GetIndexParameters().Length == 0)
                 .Select(p => p.Name).OrderBy(n => n, System.StringComparer.Ordinal);
             Assert.Equal(expected, XsFactsCheck.FactNames.OrderBy(n => n, System.StringComparer.Ordinal));
+        }
+
+        // ---------------------------------------------------------------- statements: type tests moved to the side objects
+
+        private const string StatementsSource =
+            "FUNCTION F(a AS INT) AS USUAL\r\n" +
+            "LOCAL i AS INT\r\n" +
+            "LOCAL o AS OBJECT\r\n" +
+            "FOR i := 1 TO 3\r\n    EXIT\r\nNEXT\r\n" +
+            "FOR i = 1 TO 3\r\n    LOOP\r\nNEXT\r\n" +
+            "FOR VAR j := 1 TO 3\r\n    NOP\r\nNEXT\r\n" +
+            "FOREACH VAR x IN <INT>{1, 2}\r\n    ? x\r\nNEXT\r\n" +
+            "DO WHILE a > 0\r\n    a--\r\nENDDO\r\n" +
+            "REPEAT\r\n    a++\r\nUNTIL a > 3\r\n" +
+            "BEGIN SCOPE\r\n    ? a\r\nEND SCOPE\r\n" +
+            "BEGIN LOCK o\r\n    RETURN 1\r\nEND LOCK\r\n" +
+            "BEGIN SEQUENCE\r\n    BREAK 1\r\nRECOVER USING u\r\n    ? u\r\nEND SEQUENCE\r\n" +
+            "TRY\r\n    THROW System.Exception{}\r\nCATCH e AS System.Exception\r\n    ? e\r\nFINALLY\r\n    NOP\r\nEND TRY\r\n" +
+            "IF a == 1\r\n    RETURN 1\r\nELSEIF a == 2\r\n    RETURN 2\r\nELSE\r\n    THROW System.Exception{}\r\nENDIF\r\n" +
+            "IF a == 3\r\n    RETURN 3\r\nENDIF\r\n" +
+            "DO CASE\r\nCASE a == 1\r\n    RETURN 1\r\nOTHERWISE\r\n    RETURN 2\r\nENDCASE\r\n" +
+            "DO CASE\r\nCASE a == 1\r\n    NOP\r\nENDCASE\r\n" +
+            "SWITCH a\r\nCASE 1\r\n    RETURN 1\r\nCASE 2\r\n    EXIT\r\nCASE 3\r\n    FOR i := 1 TO 2\r\n        EXIT\r\n    NEXT\r\n" +
+            "CASE 4\r\n    IF a == 4\r\n        EXIT\r\n    ENDIF\r\nCASE 5\r\n    DO CASE\r\n    CASE a == 5\r\n        EXIT\r\n    ENDCASE\r\n" +
+            "CASE 6\r\n    BEGIN SCOPE\r\n        EXIT\r\n    END SCOPE\r\nOTHERWISE\r\n    NOP\r\nEND SWITCH\r\n" +
+            "SWITCH a\r\nCASE 1\r\n    SWITCH i\r\n    CASE 1\r\n        RETURN 1\r\n    OTHERWISE\r\n        RETURN 2\r\n    END SWITCH\r\nCASE 2\r\n    NOP\r\nEND SWITCH\r\n" +
+            "? a\r\n" +
+            "RETURN NIL\r\n";
+
+        private static Core.StatementShape ContextShape(XP.StatementContext s) => s switch
+        {
+            XP.JumpStmtContext => Core.StatementShape.Jump,
+            XP.ReturnStmtContext => Core.StatementShape.Return,
+            XP.ILoopStmtContext => Core.StatementShape.Loop,
+            XP.IBlockStmtContext => Core.StatementShape.Block,
+            XP.IfStmtContext => Core.StatementShape.If,
+            XP.CaseStmtContext => Core.StatementShape.Case,
+            XP.SwitchStmtContext => Core.StatementShape.Switch,
+            _ => Core.StatementShape.Other
+        };
+
+        [Fact]
+        public void ContainsExitStatement_ShapeOf_SameAsContextTest()
+        {
+            var stmts = Contexts(Bridge(StatementsSource)).OfType<XP.StatementContext>().Where(s => s.XsNode != null).ToList();
+            var shapes = new HashSet<Core.StatementShape>();
+            foreach (var s in stmts)
+            {
+                var shape = Core.ShapeOf(s.XsNode!);
+                Assert.True(ContextShape(s) == shape, s.GetType().Name + " is " + shape);
+                shapes.Add(shape);
+                if (shape is Core.StatementShape.Loop or Core.StatementShape.Block)
+                {
+                    // the statement block of ANTLR's IBlockStmtContext
+                    Assert.Same(((XP.IBlockStmtContext)s).Statements, s.XsOrigin!.Node(Core.BodyOf(s.XsOrigin)).Context);
+                }
+            }
+            // every form, the 'other' statements included
+            Assert.Equal(System.Enum.GetValues(typeof(Core.StatementShape)).Length, shapes.Count);
+        }
+
+        [Fact]
+        public void ContainsExitStatement_NeedsBreak_SameAsContextTest()
+        {
+            var blocks = Contexts(Bridge(StatementsSource)).OfType<XP.StatementBlockContext>().Where(b => b.XsOrigin != null).ToList();
+            var exits = new HashSet<bool>();
+            var breaks = new HashSet<bool>();
+            foreach (var block in blocks)
+            {
+                var nodes = Core.BlockStatements(block.XsOrigin!);
+                Assert.Equal(block._Stmts.Select(s => s.XsNode), nodes);
+                var exit = Core.ContainsExitStatement(nodes);
+                Assert.Equal(ContextContainsExit(block._Stmts), exit);
+                exits.Add(exit);
+                foreach (var inSideLoop in new[] { false, true })
+                {
+                    var needs = Core.NeedsBreak(nodes, inSideLoop);
+                    Assert.Equal(ContextNeedsBreak(block._Stmts, inSideLoop), needs);
+                    breaks.Add(needs);
+                }
+            }
+            Assert.Equal(2, exits.Count);
+            Assert.Equal(2, breaks.Count);
+        }
+
+        /// <summary>The context-based <c>ContainsExitStatement</c> of the transformation, as the reference.</summary>
+        private static bool ContextContainsExit(IList<XP.StatementContext> stmts)
+        {
+            foreach (var stmt in stmts)
+            {
+                switch (stmt)
+                {
+                    case XP.JumpStmtContext jmpstmt:
+                        return jmpstmt.Key.Type == XP.EXIT;
+                    case XP.ILoopStmtContext:
+                        continue;
+                    case XP.IBlockStmtContext blockstmt:
+                        return ContextContainsExit(blockstmt.Statements._Stmts);
+                    case XP.IfStmtContext ifstmt:
+                        return ifstmt._IfBlocks.Any(b => ContextContainsExit(b.StmtBlk._Stmts));
+                    case XP.CaseStmtContext docasestmt:
+                        return docasestmt._CaseBlocks.Any(b => ContextContainsExit(b.StmtBlk._Stmts));
+                }
+            }
+            return false;
+        }
+
+        /// <summary>The context-based <c>NeedsBreak</c> of the transformation, as the reference.</summary>
+        private static bool ContextNeedsBreak(IList<XP.StatementContext> stmts, bool inSideLoop = false)
+        {
+            if (stmts.Count == 0)
+                return true;
+            switch (stmts.Last())
+            {
+                case XP.ReturnStmtContext:
+                    return false;
+                case XP.JumpStmtContext jmpstmt:
+                    switch (jmpstmt.Key.Type)
+                    {
+                        case XP.THROW:
+                        case XP.BREAK:
+                            return false;
+                        case XP.EXIT when !inSideLoop:
+                        case XP.LOOP when !inSideLoop:
+                            return false;
+                    }
+                    return true;
+                case XP.IfStmtContext ifstmt:
+                    if (ifstmt._IfBlocks.Any(b => ContextNeedsBreak(b.StmtBlk._Stmts)))
+                        return true;
+                    return ifstmt.ElseStmtBlk == null || ContextNeedsBreak(ifstmt.ElseStmtBlk._Stmts);
+                case XP.CaseStmtContext docasestmt:
+                    if (docasestmt._CaseBlocks.Any(b => ContextNeedsBreak(b.StmtBlk._Stmts)))
+                        return true;
+                    return docasestmt.OtherwiseStmtBlk == null || ContextNeedsBreak(docasestmt.OtherwiseStmtBlk._Stmts);
+                case XP.IBlockStmtContext blockstmt:
+                    return ContextNeedsBreak(blockstmt.Statements._Stmts);
+                case XP.SwitchStmtContext swstmt:
+                    bool hasdefault = false;
+                    foreach (var swBlock in swstmt._SwitchBlock)
+                    {
+                        if (swBlock.StmtBlk._Stmts.Count > 0 && ContextNeedsBreak(swBlock.StmtBlk._Stmts))
+                            return true;
+                        if (swBlock.Key.Type == XP.OTHERWISE)
+                            hasdefault = true;
+                    }
+                    return !hasdefault;
+            }
+            return true;
+        }
+
+        [Fact]
+        public void LowerFor_ForAssignmentIsComparison_SameAsContextTest()
+        {
+            var fors = Contexts(Bridge(StatementsSource)).OfType<XP.ForStmtContext>().Where(f => f.AssignExpr != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var f in fors)
+            {
+                Assert.True(f.AssignExpr is XP.AssignmentExpressionContext or XP.BinaryExpressionContext, f.AssignExpr.GetType().Name);
+                var comparison = Core.ForAssignmentIsComparison(f.XsOrigin!);
+                Assert.Equal(f.AssignExpr is XP.BinaryExpressionContext, comparison);
+                seen.Add(comparison);
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        private const string ReturnSource =
+            "CLASS C\r\n" +
+            "CONSTRUCTOR()\r\nRETURN SELF\r\n" +
+            "METHOD M1() AS USUAL\r\nRETURN 1\r\n" +
+            "METHOD M2() AS USUAL\r\nRETURN \"a\"\r\n" +
+            "METHOD M3() AS USUAL\r\nRETURN (1)\r\n" +
+            "METHOD M4() AS USUAL\r\nRETURN ((2), 3)\r\n" +
+            "METHOD M5(x AS USUAL) AS USUAL\r\nRETURN x\r\n" +
+            "METHOD M6() AS USUAL\r\nRETURN SELF:M1()\r\n" +
+            "METHOD M7() AS USUAL\r\nRETURN (SELF)\r\n" +
+            "METHOD M8() AS USUAL\r\nRETURN (1, SELF)\r\n" +
+            "METHOD M9() AS VOID\r\nSELF:Run({ |o, e|\r\n? o, e\r\nRETURN 4\r\n})\r\nRETURN\r\n" +
+            "METHOD M10() AS USUAL\r\nLOCAL cb := {|a| a + 1 } AS CODEBLOCK\r\nRETURN Eval(cb, 1)\r\n" +
+            "METHOD M11() AS VOID\r\nLOCAL FUNCTION L() AS INT\r\nRETURN 5\r\nEND FUNCTION\r\nRETURN\r\n" +
+            "METHOD Run(o AS USUAL) AS VOID\r\nRETURN\r\n" +
+            "END CLASS\r\n";
+
+        private static List<(XP.ReturnStmtContext Context, XsNode? Expression)> Returns()
+            => Contexts(Bridge(ReturnSource)).OfType<XP.ReturnStmtContext>()
+                .Select(r => (r, r.Expr == null ? null : r.XsOrigin!.NodeOpt(r.XsOrigin.Red<ReturnStatementSyntax>().Expression)))
+                .ToList();
+
+        [Fact]
+        public void LowerReturn_IsSelfPrimary_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, expr) in Returns().Where(r => r.Context.Expr != null))
+            {
+                var self = Core.IsSelfPrimary(expr);
+                Assert.Equal(ret.Expr is XP.PrimaryExpressionContext && ret.Expr.GetChild(0) is XP.SelfExpressionContext, self);
+                seen.Add(self);
+            }
+            Assert.Equal(2, seen.Count);
+            Assert.False(Core.IsSelfPrimary(null));
+        }
+
+        [Fact]
+        public void LowerReturn_ExpressionLiteralToken_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, expr) in Returns().Where(r => r.Context.Expr != null))
+            {
+                var token = Core.ExpressionLiteralToken(expr);
+                Assert.Same(LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.TokenExtensions.GetLiteralToken(ret.Expr), token);
+                seen.Add(token != null);
+            }
+            Assert.Equal(2, seen.Count);
+            Assert.Null(Core.ExpressionLiteralToken(null));
+        }
+
+        [Fact]
+        public void LowerReturn_IsInLambdaOrCodeBlock_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, _) in Returns())
+            {
+                var inside = Core.IsInLambdaOrCodeBlock(ret.XsNode!);
+                Assert.Equal(ret.IsInLambdaOrCodeBlock(), inside);
+                seen.Add(inside);
+            }
+            Assert.Equal(2, seen.Count);
         }
     }
 }

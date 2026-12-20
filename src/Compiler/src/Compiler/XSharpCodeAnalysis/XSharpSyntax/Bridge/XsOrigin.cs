@@ -427,9 +427,20 @@ namespace XSharp.Syntax.Bridge
         internal XsNode Node(SyntaxToken child, XsRole role = XsRole.Node)
             => _table.Node(child.Node!, OrdinalAt(child.FullSpan.Start), role);
 
+        /// <summary>
+        /// The side object of the context the bridge built for a rule that spans several tokens of the node without a node of its own
+        /// (<see cref="Context{T}(SyntaxToken, SyntaxToken)"/>): keyed by <paramref name="key"/>, starting at <paramref name="first"/>.
+        /// </summary>
+        internal XsNode Node(SyntaxToken key, SyntaxToken first)
+            => _table.Node(key.Node!, OrdinalAt(first.FullSpan.Start), XsRole.Node);
+
         /// <summary>The side object of a child node, null when the child is absent (<see cref="ContextOpt{T}"/>).</summary>
         internal XsNode? NodeOpt(SyntaxNode? child)
             => child == null ? null : Node(child);
+
+        /// <summary>The side object of a child node that the bridge may have built no context for, null then (<see cref="TryContext{T}"/>).</summary>
+        internal XsNode? TryNode(SyntaxNode child)
+            => _table.TryNode(child.Green, OrdinalAt(child.FullSpan.Start), XsRole.Node);
 
         /// <summary>The side object of a context the bridge built for the node itself in a shape of its own (<see cref="Own{T}"/>).</summary>
         internal XsNode OwnNode(XsRole role)

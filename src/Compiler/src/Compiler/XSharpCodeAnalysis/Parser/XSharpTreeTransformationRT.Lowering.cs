@@ -10,6 +10,7 @@ using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 using XS = XSharp.Syntax;
+using XsNode = XSharp.Syntax.Bridge.XsNode;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
 using XsRole = XSharp.Syntax.Bridge.XsRole;
 
@@ -26,39 +27,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
     {
         #region Simple statements
 
-        protected override void LowerJump(XP.JumpStmtContext context, XsOrigin o)
+        protected override void LowerJump(XsNode n)
         {
+            var o = n.Origin;
             JumpParts(o, out var keyword, out var expression, out var eos);
             if (o.Token(keyword).Type == XP.BREAK)
             {
                 ArgumentListSyntax args;
-                context.SetSequencePoint(o.Context<XP.EosContext>(eos));
-                var exprContext = o.ContextOpt<XP.ExpressionContext>(expression);
+                n.SetSequencePoint(o.Node(eos));
+                var exprContext = o.NodeOpt(expression);
                 if (exprContext != null)
                     args = MakeArgumentList(MakeArgument(exprContext.Get<ExpressionSyntax>()));
                 else
                     args = MakeArgumentList(MakeArgument(GenerateNIL()));
                 var expr = CreateObject(GenerateQualifiedName(_wrappedExceptionType), args);
-                context.Put(_syntaxFactory.ThrowStatement(attributeLists: default,
+                n.Put(_syntaxFactory.ThrowStatement(attributeLists: default,
                     SyntaxFactory.MakeToken(SyntaxKind.ThrowKeyword),
                     expr,
                         SyntaxFactory.SemicolonToken));
             }
             else
             {
-                base.LowerJump(context, o);
+                base.LowerJump(n);
             }
         }
 
-        protected override void LowerQout(XP.QoutStmtContext context, XsOrigin o)
+        protected override void LowerQout(XsNode n)
         {
+            var o = n.Origin;
             var q = o.Red<XS.QoutStatementSyntax>();
             var exprs = QoutExpressions(o, q);
             // Simply generate call to Functions.QOut or QQOut
             // and pass list of expressions as argument
             ArgumentSyntax arg;
             string methodName;
-            context.SetSequencePoint(o.Context<XP.EosContext>(q.Eos));
+            n.SetSequencePoint(o.Node(q.Eos));
             if (o.Token(q.QuestionToken).Type == XP.QQMARK)
                 methodName = XSharpQualifiedFunctionNames.QQout;
             else
@@ -79,17 +82,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 args = EmptyArgumentList();
             }
             var call = GenerateMethodCall(methodName, args, true);
-            context.Put(GenerateExpressionStatement(call, context));
+            n.Put(GenerateExpressionStatement(call, n));
             return;
         }
 
-        protected override void LowerReturn(XP.ReturnStmtContext context, XsOrigin o)
+        protected override void LowerReturn(XsNode n)
         {
+            var o = n.Origin;
             var r = o.Red<XS.ReturnStatementSyntax>();
-            context.SetSequencePoint(o.Context<XP.EosContext>(r.Eos));
-            if (context.IsInLambdaOrCodeBlock() || (IsScript && CurrentMember == null))
+            n.SetSequencePoint(o.Node(r.Eos));
+            if (IsInLambdaOrCodeBlock(n) || (IsScript && CurrentMember == null))
             {
-                base.LowerReturn(context, o);
+                base.LowerReturn(n);
                 return;
             }
 
@@ -108,7 +112,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     expr = GenerateLiteral(0);
                     errcode = ErrorCode.WRN_MissingReturnValue;
                 }
-                if (expr == null && _options.HasOption(CompilerOption.AllowMissingReturns, context, PragmaOptions) && !ent.Data.MustBeVoid)
+                if (expr == null && HasOptionAt(CompilerOption.AllowMissingReturns, n) && !ent.Data.MustBeVoid)
                 {
                     if (ent is XP.PropertyAccessorContext pac && pac.Key.Type == XSharpLexer.GET)
                     {
@@ -152,15 +156,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // VAR Xs$Return := SELF:Field
                     // RETURN
 
-                    if (ent.Data.IsInitAxit && exprContext is XP.PrimaryExpressionContext && exprContext.GetChild(0) is XP.SelfExpressionContext)
+                    if (ent.Data.IsInitAxit && IsSelfPrimary(exprContext))
                     {
                         // allow return SELF and ignore SELF
-                        context.Put(GenerateReturn(null));
+                        n.Put(GenerateReturn(null));
                     }
                     else
                     {
                         errcode = ErrorCode.WRN_NoReturnValueAllowed;
-                        if (exprContext.GetLiteralToken() == null) // no  literal so we must evaluate the expression
+                        if (ExpressionLiteralToken(exprContext) == null) // no  literal so we must evaluate the expression
                         {
                             StatementSyntax stmt;
                             if (expr.Kind == SyntaxKind.InvocationExpression)
@@ -171,34 +175,34 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             {
                                 var declstmt = GenerateReturnVar(_impliedType, expr);
                                 declstmt.XGenerated = true;
-                                declstmt.XNode = context.LinkTarget();
+                                declstmt.XNode = n.LinkTarget();
                                 stmt = declstmt;
                             }
                             var retstmt = GenerateReturn(null);
-                            retstmt.XNode = context.LinkTarget();
+                            retstmt.XNode = n.LinkTarget();
                             var block = MakeBlock(MakeList<StatementSyntax>(stmt, retstmt));
-                            context.Put(block);
+                            n.Put(block);
                         }
                         else
                         {
                             var stmt = GenerateReturn(null);
-                            stmt.XNode = context.LinkTarget();
-                            context.Put(stmt);
+                            stmt.XNode = n.LinkTarget();
+                            n.Put(stmt);
                         }
                     }
                 }
                 else
                 {
                     var stmt = GenerateReturn(expr);
-                    stmt.XNode = context.LinkTarget();
-                    context.Put(stmt);
+                    stmt.XNode = n.LinkTarget();
+                    n.Put(stmt);
                 }
                 if ((int)errcode != 0)
                 {
-                    var stmt = context.CsNode as StatementSyntax;
+                    var stmt = n.CsNode as StatementSyntax;
                     stmt = stmt.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(errcode));
-                    stmt.XNode = context.LinkTarget();
-                    context.Put(stmt);
+                    stmt.XNode = n.LinkTarget();
+                    n.Put(stmt);
                 }
             }
         }
@@ -207,19 +211,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #region Blocks
 
-        private void LowerSeq(XP.SeqStmtContext context, XsOrigin o)
+        private void LowerSeq(XsNode n)
         {
+            var o = n.Origin;
             var sq = o.Red<XS.SequenceStatementSyntax>();
-            context.SetSequencePoint(o.Context<XP.EosContext>(sq.Eos));
+            n.SetSequencePoint(o.Node(sq.Eos));
             var stmts = _pool.Allocate<StatementSyntax>();
             var call = GenerateMethodCall(XSharpQualifiedFunctionNames.EnterSequence, true);
-            stmts.Add(GenerateExpressionStatement(call, context, true));
-            stmts.Add(MakeBlock(o.Context<XP.StatementBlockContext>(sq.Block).Get<BlockSyntax>()));
+            stmts.Add(GenerateExpressionStatement(call, n, true));
+            stmts.Add(MakeBlock(o.Node(sq.Block).Get<BlockSyntax>()));
             var tryBlock = MakeBlock(stmts);
             stmts.Clear();
             call = GenerateMethodCall(XSharpQualifiedFunctionNames.ExitSequence, true);
-            stmts.Add(GenerateExpressionStatement(call, context, true));
-            var finBlock = sq.Finally == null ? null : o.Context<XP.StatementBlockContext>(sq.Finally.Block);
+            stmts.Add(GenerateExpressionStatement(call, n, true));
+            var finBlock = sq.Finally == null ? null : o.Node(sq.Finally.Block);
             if (finBlock != null)
             {
                 finBlock.Start = o.Token(sq.Finally.FinallyKeyword);
@@ -239,7 +244,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             FinallyClauseSyntax finallyClause = null;
             if (sq.Recover != null)
             {
-                catchClause = o.Context<XP.RecoverBlockContext>(sq.Recover).Get<CatchClauseSyntax>();
+                catchClause = o.Node(sq.Recover).Get<CatchClauseSyntax>();
             }
             else
             {
@@ -247,7 +252,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // the code inside generateRecoverBlock
                 // also takes care of compiler option /vo17
                 var emptyStmt = GenerateEmptyStatement();
-                catchClause = generateRecoverBlock(context, MakeBlock(emptyStmt), null);
+                catchClause = generateRecoverBlock(n, MakeBlock(emptyStmt), null);
             }
             if (finBlock != null)
             {
@@ -261,17 +266,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                   tryBlock,
                   catchClause,
                   finallyClause);
-            context.Put(outerTry);
+            n.Put(outerTry);
             _pool.Free(stmts);
         }
 
-        private void LowerRecover(XP.RecoverBlockContext context, XsOrigin o)
+        private void LowerRecover(XsNode n)
         {
+            var o = n.Origin;
             var rc = o.Red<XS.RecoverClauseSyntax>();
-            var id = o.Token(rc.Identifier) != null ? o.Context<XP.VaridentifierContext>(rc.Identifier, rc.Identifier) : null;
-            var catchClause = generateRecoverBlock(context, o.Context<XP.StatementBlockContext>(rc.Block).Get<BlockSyntax>(), id);
-            context.SetSequencePoint(o.Context<XP.EosContext>(rc.Eos));
-            context.Put(catchClause);
+            var id = o.Token(rc.Identifier) != null ? o.Node(rc.Identifier, rc.Identifier) : null;
+            var catchClause = generateRecoverBlock(n, o.Node(rc.Block).Get<BlockSyntax>(), id);
+            n.SetSequencePoint(o.Node(rc.Eos));
+            n.Put(catchClause);
         }
 
         #endregion

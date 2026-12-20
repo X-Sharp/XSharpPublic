@@ -1428,11 +1428,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return;
         }
 
-        protected ExpressionStatementSyntax GenerateExpressionStatement(ExpressionSyntax expr, XSharpParserRuleContext context, bool markAsGenerated = false)
+        /// <summary>An expression statement whose XNode is the link target of <paramref name="context"/> (a context or a side object).</summary>
+        protected ExpressionStatementSyntax GenerateExpressionStatement(ExpressionSyntax expr, IXParseTree context, bool markAsGenerated = false)
         {
             expr.XGenerated = markAsGenerated;
 #if LINEERRORHANDLING
-            bool voErrorHandling = _options.HasOption(CompilerOption.CompatibleBeginSequence, context, PragmaOptions);
+            bool voErrorHandling = _options.HasOption(CompilerOption.CompatibleBeginSequence, context.ContextOf(), PragmaOptions);
             if (voErrorHandling && ! markAsGenerated)
             {
                 if (expr is AssignmentExpressionSyntax asexp )
@@ -7102,7 +7103,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDeclarationStmt(context, context.XsOrigin);
+                LowerDeclarationStmt(context.XsNode);
                 return;
             }
             context.PutList(context.Decl.GetList<StatementSyntax>());
@@ -7125,7 +7126,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerCommonLocalDecl(context, context.XsOrigin);
+                LowerCommonLocalDecl(context.XsNode);
                 return;
             }
             context.SetSequencePoint();
@@ -7142,7 +7143,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVarLocalDecl(context, context.XsOrigin);
+                LowerVarLocalDecl(context.XsNode);
                 return;
             }
             context.SetSequencePoint();
@@ -7154,7 +7155,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVarLocalDesignation(context, context.XsOrigin);
+                LowerVarLocalDesignation(context.XsNode);
                 return;
             }
             context.SetSequencePoint();
@@ -7171,7 +7172,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerTypeLocalDesignation(context, context.XsOrigin);
+                LowerTypeLocalDesignation(context.XsNode);
                 return;
             }
             context.SetSequencePoint();
@@ -7493,7 +7494,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerImpliedvar(context, context.XsOrigin);
+                LowerImpliedvar(context.XsNode);
                 return;
             }
             bool isConst = context.Const != null;
@@ -7531,7 +7532,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVariableDeclaration(context, context.XsOrigin);
+                LowerVariableDeclaration(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.VariableDeclaration(
@@ -7544,7 +7545,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVariableDeclarator(context, context.XsOrigin);
+                LowerVariableDeclarator(context.XsNode);
                 return;
             }
             var decl = _syntaxFactory.VariableDeclarator(
@@ -7558,7 +7559,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerFieldStmt(context, context.XsOrigin);
+                LowerFieldStmt(context.XsNode);
                 return;
             }
             context.Put(context.Decl.Get<StatementSyntax>());
@@ -7571,7 +7572,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerWhile(context, context.XsOrigin);
+                LowerWhile(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Expr);
@@ -7591,7 +7592,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerRepeat(context, context.XsOrigin);
+                LowerRepeat(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -7614,7 +7615,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerFor(context, context.XsOrigin);
+                LowerFor(context.XsNode);
                 return;
             }
             ExpressionSyntax assignExpr, whileExpr, incrExpr, iterExpr, initExpr;
@@ -7777,7 +7778,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerForeach(context, context.XsOrigin);
+                LowerForeach(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -7838,7 +7839,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerWith(context, context.XsOrigin);
+                LowerWith(context.XsNode);
                 return;
             }
             var stmts = new List<StatementSyntax>();
@@ -7898,7 +7899,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerIf(context, context.XsOrigin);
+                LowerIf(context.XsNode);
                 return;
             }
             if (context.el != null && context.ElseStmtBlk != null)
@@ -7911,7 +7912,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerCondBlock(context, context.XsOrigin);
+                LowerCondBlock(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.st, context.end.Start);
@@ -7922,7 +7923,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerCase(context, context.XsOrigin);
+                LowerCase(context.XsNode);
                 return;
             }
             if (context.oth != null && context.OtherwiseStmtBlk != null)
@@ -7932,10 +7933,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ExitConditionalStatement(context, CondParts(context._CaseBlocks), context.OtherwiseStmtBlk);
         }
 
-        /// <summary>The parts of an IF or CASE block that <see cref="ExitConditionalStatement"/> lowers.</summary>
+        /// <summary>
+        /// The parts of an IF or CASE block that <see cref="ExitConditionalStatement"/> lowers: the contexts (ANTLR) or their side
+        /// objects (new tree).
+        /// </summary>
         private sealed class CondPart
         {
-            internal CondPart(XP.CondBlockContext block, XP.ExpressionContext cond, XP.StatementBlockContext stmtBlk, IToken start, IToken endStop)
+            internal CondPart(IXParseTree block, IXLowerNode cond, IXParseTree stmtBlk, IToken start, IToken endStop)
             {
                 Block = block;
                 Cond = cond;
@@ -7943,10 +7947,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Start = start;
                 EndStop = endStop;
             }
-            /// <summary>The block's context, which gets the lowered statement.</summary>
-            internal XP.CondBlockContext Block { get; }
-            internal XP.ExpressionContext Cond { get; }
-            internal XP.StatementBlockContext StmtBlk { get; }
+            /// <summary>The block (its context or side object), which gets the lowered statement.</summary>
+            internal IXParseTree Block { get; }
+            internal IXLowerNode Cond { get; }
+            internal IXParseTree StmtBlk { get; }
             /// <summary>The IF, ELSEIF or CASE keyword.</summary>
             internal IToken Start { get; }
             /// <summary>The end of statement after the condition.</summary>
@@ -7974,7 +7978,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return stmt;
         }
 
-        private void CreateSimpleIfStatement(XSharpParserRuleContext context, CondPart ifcond, XP.StatementBlockContext elseBlock)
+        private void CreateSimpleIfStatement(IXParseTree context, CondPart ifcond, IXParseTree elseBlock)
         {
             var cond = ifcond.Cond.Get<ExpressionSyntax>();
             var ifblock = ifcond.StmtBlk.Get<StatementSyntax>();
@@ -7989,8 +7993,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(stmt);
         }
 
-        private void ExitConditionalStatement(XSharpParserRuleContext context, IList<CondPart> conditions,
-            XP.StatementBlockContext elseBlock)
+        /// <summary>
+        /// IF and DO CASE: the statement (its context or side object), its blocks and the ELSE or OTHERWISE block (null when absent).
+        /// </summary>
+        private void ExitConditionalStatement(IXLowerNode context, IList<CondPart> conditions,
+            IXParseTree elseBlock)
         {
             // Convert CASE blocks and ELSEIF blocks to avoid nesting too deep which may cause a stack error
             // if (condition1)
@@ -8125,7 +8132,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerSwitch(context, context.XsOrigin);
+                LowerSwitch(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -8177,7 +8184,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerSwitchBlock(context, context.XsOrigin);
+                LowerSwitchBlock(context.XsNode);
                 return;
             }
             var labels = _pool.Allocate<SwitchLabelSyntax>();
@@ -8245,7 +8252,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerTry(context, context.XsOrigin);
+                LowerTry(context.XsNode);
                 return;
             }
             // Add default Catch block for try stmt without catch blocks
@@ -8284,7 +8291,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerCatch(context, context.XsOrigin);
+                LowerCatch(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -8334,7 +8341,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerStatementBlock(context, context.XsOrigin);
+                LowerStatementBlock(context.XsNode);
                 return;
             }
             List<StatementSyntax> statements = new List<StatementSyntax>();
@@ -8541,7 +8548,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerJump(context, context.XsOrigin);
+                LowerJump(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -8567,7 +8574,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        protected virtual StatementSyntax HandleExpressionStmt(IList<XP.ExpressionContext> expressions)
+        /// <summary>
+        /// Is <paramref name="option"/> on at the first token of <paramref name="node"/>, a context or its side object (as the
+        /// <c>HasOption</c> of the parse options with a context)?
+        /// </summary>
+        protected bool HasOptionAt(CompilerOption option, IXLowerNode node)
+            => _options.HasOption2(option, (XSharpToken)node?.Start, PragmaOptions);
+
+        /// <summary>The statement of an expression statement's expressions (their contexts or side objects).</summary>
+        protected virtual StatementSyntax HandleExpressionStmt(IEnumerable<IXLowerNode> expressions)
         {
             var statements = _pool.Allocate<StatementSyntax>();
             StatementSyntax result;
@@ -8623,7 +8638,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             // other LHS to do a fieldput or memvar put are handled in XSharpTreeTransformationRT
                             expr = MakeSimpleAssignment(bin.Left, RHS);
                         }
-                        if (!_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))
+                        if (!HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
                         {
                             expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_AssignmentOperatorExpected));
                         }
@@ -8650,7 +8665,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerExpressionStmt(context, context.XsOrigin);
+                LowerExpressionStmt(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context._Exprs[0].Start, context._Exprs[0].Stop);
@@ -8662,7 +8677,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerReturn(context, context.XsOrigin);
+                LowerReturn(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -8680,7 +8695,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerYield(context, context.XsOrigin);
+                LowerYield(context.XsNode);
                 return;
             }
             SyntaxKind kind;
@@ -8710,7 +8725,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerQout(context, context.XsOrigin);
+                LowerQout(context.XsNode);
                 return;
             }
             ArgumentSyntax arg;
@@ -8763,7 +8778,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerBlock(context, context.XsOrigin);
+                LowerBlock(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -8827,7 +8842,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNop(context, context.XsOrigin);
+                LowerNop(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -9530,7 +9545,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDo(context, context.XsOrigin);
+                LowerDo(context.XsNode);
                 return;
             }
             var name = context.Id.Id.GetText();
@@ -10251,7 +10266,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return _emptyArgs;
         }
-        private ArgumentListSyntax GetArguments(XP.ArgumentListContext context)
+        private ArgumentListSyntax GetArguments(IXParseTree context)
         {
             return context?.Get<ArgumentListSyntax>() ?? EmptyArgumentList();
         }
@@ -11451,10 +11466,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             }
             // set debugger sequence point to first statement or first expression
-            XSharpParserRuleContext first = null;
+            IXLowerNode first = null;
             if (stmtBlk != null)
             {
-                first = (stmtBlk.XsOrigin != null ? BlockStatements(stmtBlk.XsOrigin) : stmtBlk._Stmts).FirstOrDefault();
+                first = stmtBlk.XsOrigin != null ? (IXLowerNode)BlockStatements(stmtBlk.XsOrigin).FirstOrDefault() : stmtBlk._Stmts.FirstOrDefault();
             }
             else if (exprList != null)
             {
@@ -12085,7 +12100,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #endregion
 
 
-        VariableDesignationSyntax GetDesignation(XP.VaridentifierContext id)
+        VariableDesignationSyntax GetDesignation(IXParseTree id)
         {
             if (id == null || id.GetText() == "_")
             {
@@ -12100,7 +12115,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDesignationTypeExpr(context, context.XsOrigin);
+                LowerDesignationTypeExpr(context.XsNode);
                 return;
             }
             var args = _pool.AllocateSeparated<ArgumentSyntax>();
@@ -12118,7 +12133,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerLocalDesignation(context, context.XsOrigin);
+                LowerLocalDesignation(context.XsNode);
                 return;
             }
             VariableDesignationSyntax designation = GetDesignation(context.Id);
@@ -12130,7 +12145,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDesignationExpr(context, context.XsOrigin);
+                LowerDesignationExpr(context.XsNode);
                 return;
             }
             var variables = _pool.AllocateSeparated<VariableDesignationSyntax>();

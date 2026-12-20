@@ -374,6 +374,12 @@ namespace XSharp.Syntax.Bridge
 
         private object TreeMethodCallHasRefArguments() => _shape != Shape.MethodCall ? false : _parts.RefMarker ? Unanswered : false;
 
+        /// <summary>
+        /// Set by the transformation on a call (DO WITH) that passes an argument by reference: written through to the context, which
+        /// answers <c>CallHasRefArguments</c> then (see <see cref="TreeCallHasRefArguments"/>).
+        /// </summary>
+        internal void MarkHasRefArguments() => ((XSharpParser.ICallContext)Context).HasRefArguments = true;
+
         /// <summary>A <c>primaryExpression</c> is a plain wrapper without a side object (<c>ContextBridge.Primary</c>).</summary>
         private object TreePrimaryCtorCallHasRefArguments() => false;
 

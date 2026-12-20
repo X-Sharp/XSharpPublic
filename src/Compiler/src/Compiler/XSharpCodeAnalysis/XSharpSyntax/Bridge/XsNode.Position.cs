@@ -370,6 +370,12 @@ namespace XSharp.Syntax.Bridge
 
         public void ClearSequencePoint() => Context.ClearSequencePoint();
 
+        /// <summary>
+        /// The sequence point from the first token up to the end of <paramref name="end"/> (for an end of statement: up to the last
+        /// token before it); written through to the context like the other overloads.
+        /// </summary>
+        internal void SetSequencePoint(XsNode end) => Context.SetSequencePoint(end?.Context);
+
         // ---------------------------------------------------------------- the facts
 
         private object TreePosition() => _bpStart >= 0 ? _bpStart : StartToken.StartIndex;

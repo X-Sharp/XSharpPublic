@@ -58,7 +58,6 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.BinaryParts",
             "XSharpTreeTransformationCore.BindMemberName",
             "XSharpTreeTransformationCore.BlockAccessorParts",
-            "XSharpTreeTransformationCore.BlockStatements",
             "XSharpTreeTransformationCore.BodyFromClause",
             "XSharpTreeTransformationCore.BoundAccessMemberParts",
             "XSharpTreeTransformationCore.BoundArrayAccessParts",
@@ -108,43 +107,26 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.LowerAttributeParam",
             "XSharpTreeTransformationCore.LowerAttributeTarget",
             "XSharpTreeTransformationCore.LowerAttributes",
-            "XSharpTreeTransformationCore.LowerBlock",
-            "XSharpTreeTransformationCore.LowerCase",
-            "XSharpTreeTransformationCore.LowerCatch",
             "XSharpTreeTransformationCore.LowerClass",
             "XSharpTreeTransformationCore.LowerClassOrStructConstraint",
             "XSharpTreeTransformationCore.LowerClassvars",
             "XSharpTreeTransformationCore.LowerClsproperty",
             "XSharpTreeTransformationCore.LowerClsvars",
-            "XSharpTreeTransformationCore.LowerCommonLocalDecl",
-            "XSharpTreeTransformationCore.LowerCondBlock",
             "XSharpTreeTransformationCore.LowerConstraintsClause",
             "XSharpTreeTransformationCore.LowerConstructor",
-            "XSharpTreeTransformationCore.LowerDeclarationStmt",
             "XSharpTreeTransformationCore.LowerDelegate",
-            "XSharpTreeTransformationCore.LowerDesignationExpr",
-            "XSharpTreeTransformationCore.LowerDesignationTypeExpr",
             "XSharpTreeTransformationCore.LowerDestructor",
-            "XSharpTreeTransformationCore.LowerDo",
             "XSharpTreeTransformationCore.LowerEnterFuncproc",
             "XSharpTreeTransformationCore.LowerEnterMethod",
             "XSharpTreeTransformationCore.LowerEnterParameter",
             "XSharpTreeTransformationCore.LowerEnum",
             "XSharpTreeTransformationCore.LowerEnummember",
             "XSharpTreeTransformationCore.LowerEvent",
-            "XSharpTreeTransformationCore.LowerExpressionStmt",
-            "XSharpTreeTransformationCore.LowerFieldStmt",
-            "XSharpTreeTransformationCore.LowerFor",
-            "XSharpTreeTransformationCore.LowerForeach",
             "XSharpTreeTransformationCore.LowerFuncproc",
             "XSharpTreeTransformationCore.LowerFuncprocModifiers",
             "XSharpTreeTransformationCore.LowerGlobalAttributeTarget",
             "XSharpTreeTransformationCore.LowerGlobalAttributes",
-            "XSharpTreeTransformationCore.LowerIf",
-            "XSharpTreeTransformationCore.LowerImpliedvar",
             "XSharpTreeTransformationCore.LowerInterface",
-            "XSharpTreeTransformationCore.LowerJump",
-            "XSharpTreeTransformationCore.LowerLocalDesignation",
             "XSharpTreeTransformationCore.LowerLocalFunctionStmt",
             "XSharpTreeTransformationCore.LowerLocalfuncproc",
             "XSharpTreeTransformationCore.LowerMemberModifiers",
@@ -152,36 +134,19 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.LowerMethod",
             "XSharpTreeTransformationCore.LowerNamespace",
             "XSharpTreeTransformationCore.LowerNestedType",
-            "XSharpTreeTransformationCore.LowerNop",
             "XSharpTreeTransformationCore.LowerOperator",
             "XSharpTreeTransformationCore.LowerParameter",
             "XSharpTreeTransformationCore.LowerParameterDeclMods",
             "XSharpTreeTransformationCore.LowerParameterList",
             "XSharpTreeTransformationCore.LowerProperty",
             "XSharpTreeTransformationCore.LowerPropertyLineAccessor",
-            "XSharpTreeTransformationCore.LowerQout",
-            "XSharpTreeTransformationCore.LowerRepeat",
-            "XSharpTreeTransformationCore.LowerReturn",
-            "XSharpTreeTransformationCore.LowerStatementBlock",
             "XSharpTreeTransformationCore.LowerStructure",
-            "XSharpTreeTransformationCore.LowerSwitch",
-            "XSharpTreeTransformationCore.LowerSwitchBlock",
-            "XSharpTreeTransformationCore.LowerTry",
             "XSharpTreeTransformationCore.LowerTypeConstraint",
-            "XSharpTreeTransformationCore.LowerTypeLocalDesignation",
             "XSharpTreeTransformationCore.LowerTypeparameter",
             "XSharpTreeTransformationCore.LowerTypeparameters",
             "XSharpTreeTransformationCore.LowerUsing",
-            "XSharpTreeTransformationCore.LowerVarLocalDecl",
-            "XSharpTreeTransformationCore.LowerVarLocalDesignation",
-            "XSharpTreeTransformationCore.LowerVariableDeclaration",
-            "XSharpTreeTransformationCore.LowerVariableDeclarator",
             "XSharpTreeTransformationCore.LowerVodefine",
             "XSharpTreeTransformationCore.LowerVoglobal",
-            "XSharpTreeTransformationCore.LowerWhile",
-            "XSharpTreeTransformationCore.LowerWith",
-            "XSharpTreeTransformationCore.LowerYield",
-            "XSharpTreeTransformationCore.MakeCondPart",
             "XSharpTreeTransformationCore.MemberinitializerParts",
             "XSharpTreeTransformationCore.MethodCallParts",
             "XSharpTreeTransformationCore.MethodParts",
@@ -196,12 +161,10 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.PrefixParts",
             "XSharpTreeTransformationCore.PropertyAccessorParts",
             "XSharpTreeTransformationCore.PropertyParameters",
-            "XSharpTreeTransformationCore.QoutExpressions",
             "XSharpTreeTransformationCore.QualifiedNameDotParts",
             "XSharpTreeTransformationCore.QualifiedNameParts",
             "XSharpTreeTransformationCore.QueryBodyParts",
             "XSharpTreeTransformationCore.QueryContinuationParts",
-            "XSharpTreeTransformationCore.ReturnExpression",
             "XSharpTreeTransformationCore.SelectClauseParts",
             "XSharpTreeTransformationCore.SimpleNamePart",
             "XSharpTreeTransformationCore.SimpleNameParts",
@@ -225,12 +188,7 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.XFunctionParts",
             "XSharpTreeTransformationRT.AliasIdentifier",
             "XSharpTreeTransformationRT.LateField",
-            "XSharpTreeTransformationRT.LowerJump",
             "XSharpTreeTransformationRT.LowerParameterList",
-            "XSharpTreeTransformationRT.LowerQout",
-            "XSharpTreeTransformationRT.LowerRecover",
-            "XSharpTreeTransformationRT.LowerReturn",
-            "XSharpTreeTransformationRT.LowerSeq",
             "XSharpTreeTransformationRT.Memvars",
             "XSharpTreeTransformationVO.VoMemberParts.Of",
             "XSharpTreeTransformationVO.VoStructParts.Of",
@@ -239,9 +197,9 @@ namespace XSharp.Syntax.Tests
         /// <summary>The calls that read a child's context from an origin, per in-scope file.</summary>
         private static readonly Dictionary<string, int> ExpectedContextReads = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["XSharpTreeTransformationCore.Lowering.cs"] = 382,
+            ["XSharpTreeTransformationCore.Lowering.cs"] = 294,
             ["XSharpTreeTransformationCore.cs"] = 0,
-            ["XSharpTreeTransformationRT.Lowering.cs"] = 119,
+            ["XSharpTreeTransformationRT.Lowering.cs"] = 108,
             ["XSharpTreeTransformationRT.cs"] = 0,
             ["XSharpTreeTransformationVO.cs"] = 8,
             ["XSharpTreeTransformationFox.cs"] = 0,
@@ -249,6 +207,209 @@ namespace XSharp.Syntax.Tests
         };
 
         private static readonly Regex ContextRead = new Regex(@"\.(Context|ContextOpt|Own|OwnOpt|TryContext|Attributes)<", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The methods (declaring class and name, all overloads) that read the context of a side object (<c>n.Context</c>), with the
+        /// count of reads. In scope: the <c>Lower*</c> methods and the methods with a side-object parameter (<see cref="XsNode"/>,
+        /// <see cref="XsOrigin"/>, <c>IXLowerNode</c>).
+        /// </summary>
+        private static readonly Dictionary<string, int> SideObjectContextReads = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            // S3: transformation state set in Enter* (the local is lowered by VisitLocalvar, on the context)
+            ["XSharpTreeTransformationCore.LowerCommonLocalDecl"] = 1,
+            // S3: transformation state set in Enter* (the default CATCH is built from generated contexts below the TRY's context)
+            ["XSharpTreeTransformationCore.LowerTry"] = 1,
+            // S3: transformation state set in Enter* (WithBlockContext.VarName, set in EnterWithBlock)
+            ["XSharpTreeTransformationCore.LowerWith"] = 1,
+        };
+
+        /// <summary>A read of the <c>Context</c> property: not the <c>Context&lt;T&gt;(...)</c> calls of an origin (see <see cref="ContextRead"/>).</summary>
+        private static readonly Regex ContextPropertyRead = new Regex(@"\.Context\b(?!\s*[<(])", RegexOptions.CultureInvariant);
+
+        /// <summary>The start of a method declaration: modifiers, the return type and the name before the parameter list.</summary>
+        private static readonly Regex MethodStart = new Regex(
+            @"(?m)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|sealed|new|unsafe|async|extern)\s+)+[^;={}]*?\b(\w+)\s*(?:<[^<>]*>)?\s*\(",
+            RegexOptions.CultureInvariant);
+
+        private static readonly Regex SideObjectParameter = new Regex(@"\b(XsNode|XsOrigin|IXLowerNode)\b", RegexOptions.CultureInvariant);
+
+        /// <summary>The source with comments and the contents of string and character literals blanked (line breaks kept).</summary>
+        internal static string StripCommentsAndLiterals(string text)
+        {
+            var sb = new System.Text.StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                char c = text[i];
+                char next = i + 1 < text.Length ? text[i + 1] : '\0';
+                if (c == '/' && next == '/')
+                {
+                    while (i < text.Length && text[i] != '\n')
+                    {
+                        sb.Append(' ');
+                        i++;
+                    }
+                }
+                else if (c == '/' && next == '*')
+                {
+                    int end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    end = end < 0 ? text.Length : end + 2;
+                    for (; i < end; i++)
+                    {
+                        sb.Append(text[i] == '\n' ? '\n' : ' ');
+                    }
+                }
+                else if (c == '"' || c == '\'' || (c == '@' && next == '"'))
+                {
+                    bool verbatim = c == '@';
+                    char quote = verbatim ? '"' : c;
+                    sb.Append(' ');
+                    i += verbatim ? 2 : 1;
+                    if (verbatim)
+                    {
+                        sb.Append(' ');
+                    }
+                    while (i < text.Length)
+                    {
+                        char d = text[i];
+                        if (!verbatim && d == '\\')
+                        {
+                            sb.Append("  ");
+                            i += 2;
+                            continue;
+                        }
+                        if (d == quote)
+                        {
+                            if (verbatim && i + 1 < text.Length && text[i + 1] == '"')
+                            {
+                                sb.Append("  ");
+                                i += 2;
+                                continue;
+                            }
+                            sb.Append(' ');
+                            i++;
+                            break;
+                        }
+                        sb.Append(d == '\n' ? '\n' : ' ');
+                        i++;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>The index of the bracket that closes the one at <paramref name="open"/>.</summary>
+        private static int Closing(string text, int open, char openChar, char closeChar)
+        {
+            int depth = 0;
+            for (int i = open; i < text.Length; i++)
+            {
+                if (text[i] == openChar)
+                {
+                    depth++;
+                }
+                else if (text[i] == closeChar && --depth == 0)
+                {
+                    return i;
+                }
+            }
+            return text.Length - 1;
+        }
+
+        /// <summary>
+        /// The methods of a source file (stripped by <see cref="StripCommentsAndLiterals"/>): name, parameter list and body (block or
+        /// expression body); declarations without a body are skipped.
+        /// </summary>
+        internal static IEnumerable<(string Name, string Parameters, string Body)> Methods(string stripped)
+        {
+            foreach (Match m in MethodStart.Matches(stripped))
+            {
+                int open = m.Index + m.Length - 1;
+                int close = Closing(stripped, open, '(', ')');
+                var parameters = stripped.Substring(open + 1, close - open - 1);
+                int i = close + 1;
+                while (i < stripped.Length && char.IsWhiteSpace(stripped[i]))
+                {
+                    i++;
+                }
+                if (stripped.Length > i + 4 && stripped.Substring(i, 5) == "where")
+                {
+                    // generic constraints: up to the body
+                    while (i < stripped.Length && stripped[i] != '{' && !(stripped[i] == '=' && i + 1 < stripped.Length && stripped[i + 1] == '>'))
+                    {
+                        i++;
+                    }
+                }
+                if (i < stripped.Length && stripped[i] == '{')
+                {
+                    int end = Closing(stripped, i, '{', '}');
+                    yield return (m.Groups[1].Value, parameters, stripped.Substring(i, end - i + 1));
+                }
+                else if (i + 1 < stripped.Length && stripped[i] == '=' && stripped[i + 1] == '>')
+                {
+                    int end = stripped.IndexOf(';', i);
+                    yield return (m.Groups[1].Value, parameters, stripped.Substring(i, (end < 0 ? stripped.Length : end) - i));
+                }
+            }
+        }
+
+        /// <summary>The reads of the <c>Context</c> property in the in-scope methods of the transformation files, per class and method.</summary>
+        private static SortedDictionary<string, int> ContextPropertyReads()
+        {
+            var dir = Path.Combine(CorpusFiles.RepoRoot, "src", "Compiler", "src", "Compiler", "XSharpCodeAnalysis", "Parser");
+            var result = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (var file in ExpectedContextReads.Keys)
+            {
+                var cls = Path.GetFileNameWithoutExtension(file).Split('.')[0];
+                var stripped = StripCommentsAndLiterals(File.ReadAllText(Path.Combine(dir, file)));
+                foreach (var (name, parameters, body) in Methods(stripped))
+                {
+                    if (!name.StartsWith("Lower", StringComparison.Ordinal) && !SideObjectParameter.IsMatch(parameters))
+                    {
+                        continue;
+                    }
+                    int reads = ContextPropertyRead.Matches(body).Count;
+                    if (reads > 0)
+                    {
+                        var key = cls + "." + name;
+                        result[key] = (result.TryGetValue(key, out var n) ? n : 0) + reads;
+                    }
+                }
+            }
+            return result;
+        }
+
+        [Fact]
+        public void LowerMethods_ReadNoSideObjectContext()
+        {
+            var actual = ContextPropertyReads();
+            var differences = actual.Where(a => !SideObjectContextReads.TryGetValue(a.Key, out var n) || n != a.Value)
+                .Select(a => "            [\"" + a.Key + "\"] = " + a.Value + ",")
+                .Concat(SideObjectContextReads.Where(e => !actual.ContainsKey(e.Key)).Select(e => "            no read any more: " + e.Key))
+                .ToList();
+            Assert.True(differences.Count == 0, "reads of a side object's Context outside SideObjectContextReads:\n" + string.Join("\n", differences));
+        }
+
+        [Fact]
+        public void ContextPropertyReads_FindsAReadAndSkipsCommentsLiteralsAndCalls()
+        {
+            const string source =
+                "class C\r\n{\r\n" +
+                "    private void LowerA(XsNode n)\r\n    {\r\n        var c = n.Context; // x.Context\r\n        var s = \"y.Context\";\r\n        o.Context<T>(z); o.Context(q);\r\n    }\r\n" +
+                "    private static bool Helper(XsOrigin o) => o.Node(a)?.Context != null;\r\n" +
+                "    private void Other(int i)\r\n    {\r\n        var c = m.Context;\r\n    }\r\n" +
+                "}\r\n";
+            var methods = Methods(StripCommentsAndLiterals(source)).ToList();
+            Assert.Equal(new[] { "LowerA", "Helper", "Other" }, methods.Select(m => m.Name));
+            Assert.Equal(new[] { 1, 1, 1 }, methods.Select(m => ContextPropertyRead.Matches(m.Body).Count));
+            Assert.Matches(SideObjectParameter, methods[1].Parameters);
+            Assert.DoesNotMatch(SideObjectParameter, methods[2].Parameters);
+        }
 
         /// <summary>The namespace of the transformation classes (the one of the compiler's internal syntax nodes).</summary>
         private static readonly string TransformationNamespace = typeof(LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode).Namespace!;

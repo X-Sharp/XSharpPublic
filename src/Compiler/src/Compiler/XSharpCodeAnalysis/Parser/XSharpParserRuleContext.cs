@@ -461,6 +461,20 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
         }
 
+        /// <summary>
+        /// The sequence point up to an end of statement given as its context or its side object: what
+        /// <see cref="SetSequencePoint(ParserRuleContext)"/> does with an <c>eos</c> context, or with null.
+        /// </summary>
+        internal void SetSequencePointToEos(IXLowerNode eos)
+        {
+            if (eos == null)
+            {
+                SetSequencePoint((ParserRuleContext)null);
+                return;
+            }
+            SetSequencePoint(this.Start, AdjustLastToken(eos.Start));
+        }
+
 #endif
         public string ParentName
         {

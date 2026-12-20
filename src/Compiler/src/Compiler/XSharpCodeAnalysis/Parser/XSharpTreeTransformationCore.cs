@@ -36,7 +36,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             public SyntaxListBuilder<UsingDirectiveSyntax> Usings;
             public SyntaxListBuilder<AttributeListSyntax> Attributes;
             public SyntaxListBuilder<MemberDeclarationSyntax> Members;
-            public XP.Namespace_Context FileScopedNamespace;
+            public IXParseTree FileScopedNamespace;
             public SyntaxListBuilder<MemberDeclarationSyntax> GlobalClassMembers;
             public SyntaxListBuilder<MemberDeclarationSyntax> StaticGlobalClassMembers;
             public MemVarFieldInfoList FileWidePublics { get; private set; }
@@ -417,7 +417,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return name;
 
         }
-        protected virtual BlockSyntax AddMissingReturnStatement(BlockSyntax body, XP.StatementBlockContext block, TypeSyntax returnType, bool warning = true)
+        protected virtual BlockSyntax AddMissingReturnStatement(BlockSyntax body, IXLowerNode block, TypeSyntax returnType, bool warning = true)
         {
             return body;
         }
@@ -1516,7 +1516,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        protected MemberDeclarationSyntax AddNameSpaceToMember(XP.NameDotContext ns, MemberDeclarationSyntax m)
+        protected MemberDeclarationSyntax AddNameSpaceToMember(IXParseTree ns, MemberDeclarationSyntax m)
         {
             if (ns != null)
             {
@@ -2586,26 +2586,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return body;
         }
 
-        protected ParameterListSyntax getParameters(XP.ParameterListContext context)
+        protected ParameterListSyntax getParameters(IXParseTree context)
         {
             return context?.Get<ParameterListSyntax>() ?? EmptyParameterList();
         }
-        protected static SyntaxList<AttributeListSyntax> getAttributes(XP.AttributesContext attributes)
+        protected static SyntaxList<AttributeListSyntax> getAttributes(IXParseTree attributes)
         {
             return attributes?.GetList<AttributeListSyntax>() ?? default;
         }
 
-        protected static TypeParameterListSyntax getTypeParameters(XP.TypeparametersContext context)
+        protected static TypeParameterListSyntax getTypeParameters(IXParseTree context)
         {
             if (context != null)
                 return context.Get<TypeParameterListSyntax>();
             return null;
         }
-        protected SyntaxList<TypeParameterConstraintClauseSyntax> getTypeConstraints(IList<XP.TypeparameterconstraintsclauseContext> context)
+        protected SyntaxList<TypeParameterConstraintClauseSyntax> getTypeConstraints(IEnumerable<IXParseTree> context)
         {
             return MakeList<TypeParameterConstraintClauseSyntax>(context);
         }
-        protected TypeSyntax getDataType(XP.DatatypeContext context)
+        protected TypeSyntax getDataType(IXParseTree context)
         {
             if (context != null)
                 return context.Get<TypeSyntax>();
@@ -2850,13 +2850,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerUsing(context, context.XsOrigin);
+                LowerUsing(context.XsNode);
                 return;
             }
             PutUsing(context, context.Global, context.Static, context.Unsafe, context.Alias, context.Name);
         }
 
-        private void PutUsing(XP.Using_Context context, IToken global, IToken isStatic, IToken unsafeToken, XP.IdentifierNameContext alias, XP.NameContext name)
+        private void PutUsing(IXParseTree context, IToken global, IToken isStatic, IToken unsafeToken, IXParseTree alias, IXParseTree name)
         {
             context.Put(_syntaxFactory.UsingDirective(
                 globalKeyword: global?.SyntaxKeyword(),
@@ -2868,7 +2868,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 semicolonToken: SyntaxFactory.SemicolonToken));
         }
 
-        protected void _exitNamespace(XP.Namespace_Context context, string name, IList<XSharpParserRuleContext> entities)
+        /// <summary>
+        /// The C# namespace of a namespace (its context or side object) from its entities; its full name (with the enclosing
+        /// namespaces) goes into the usings.
+        /// </summary>
+        protected void _exitNamespace(IXLowerNode context, string name, IEnumerable<IXParseTree> entities, bool isFileScoped, string fullName)
         {
             var externs = _pool.Allocate<ExternAliasDirectiveSyntax>();
             var usings = _pool.Allocate<UsingDirectiveSyntax>();
@@ -2895,7 +2899,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 members: members,
                 closeBraceToken: SyntaxFactory.CloseBraceToken,
                 semicolonToken: SyntaxFactory.SemicolonToken);
-            if (context.IsFileScopedNamespace)
+            if (isFileScoped)
             {
                 if (GlobalEntities.FileScopedNamespace == null)
                 {
@@ -2911,6 +2915,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(members);
             context.Put(ns);
             // Now add our namespace to the usings list so functions etc can find members
+            AddUsingWhenMissing(fullName, false, null);
+
+        }
+
+        /// <summary>The name of a namespace context with the names of the namespaces around it (ANTLR path).</summary>
+        internal static string NamespaceFullName(XP.Namespace_Context context, string name)
+        {
             string ourname = name;
             var parent = context.Parent;
             while (parent is XP.EntityContext)
@@ -2923,19 +2934,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else
                     break;
             }
-            AddUsingWhenMissing(ourname, false, null);
-
+            return ourname;
         }
         public override void ExitNamespace_([NotNull] XP.Namespace_Context context)
         {
             if (context.XsOrigin != null)
             {
-                LowerNamespace(context, context.XsOrigin);
+                LowerNamespace(context.XsNode);
                 return;
             }
             var entities = new List<XSharpParserRuleContext>();
             entities.AddRange(context._Entities);
-            _exitNamespace(context, context.Name.GetText(), entities);
+            var name = context.Name.GetText();
+            _exitNamespace(context, name, entities, context.IsFileScopedNamespace, NamespaceFullName(context, name));
         }
 
         protected void addGlobalEntity(MemberDeclarationSyntax m, bool isStatic)
@@ -3054,7 +3065,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerInterface(context, context.XsOrigin);
+                LowerInterface(context.XsNode);
                 return;
             }
             PutInterface(context, TypeParts.Of(context));
@@ -3108,7 +3119,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerClass(context, context.XsOrigin);
+                LowerClass(context.XsNode);
                 return;
             }
             PutClass(context, TypeParts.Of(context));
@@ -3185,7 +3196,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ClassEntities.Push(CreateClassEntities());
         }
 
-        private SyntaxListBuilder<MemberDeclarationSyntax> GetMembers(XSharpParserRuleContext context, IList<XP.ClassmemberContext> Members)
+        private SyntaxListBuilder<MemberDeclarationSyntax> GetMembers(XSharpParserRuleContext context, IEnumerable<IXParseTree> Members)
         {
             var members = _pool.Allocate<MemberDeclarationSyntax>();
 
@@ -3215,7 +3226,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return members;
         }
 
-        private SeparatedSyntaxListBuilder<BaseTypeSyntax> GetBaseTypes(TypeSyntax baseType, IList<XP.DatatypeContext> implements)
+        private SeparatedSyntaxListBuilder<BaseTypeSyntax> GetBaseTypes(TypeSyntax baseType, IEnumerable<IXParseTree> implements)
         {
             var baseTypes = _pool.AllocateSeparated<BaseTypeSyntax>();
             if (baseType != null)
@@ -3236,7 +3247,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerStructure(context, context.XsOrigin);
+                LowerStructure(context.XsNode);
                 return;
             }
             PutStructure(context, TypeParts.Of(context));
@@ -3311,7 +3322,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDelegate(context, context.XsOrigin);
+                LowerDelegate(context.XsNode);
                 return;
             }
             PutDelegate(context, TypeParts.Of(context));
@@ -3355,14 +3366,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEnum(context, context.XsOrigin);
+                LowerEnum(context.XsNode);
                 return;
             }
             PutEnum(context, TypeParts.Of(context));
         }
 
         /// <summary>The C# enum of an ENUM from its parts (<see cref="TypeParts"/>).</summary>
-        private void PutEnum(XP.Enum_Context context, TypeParts parts)
+        private void PutEnum(IXLowerNode context, TypeParts parts)
         {
             context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
             BaseListSyntax baseList = null;
@@ -3396,13 +3407,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEnummember(context, context.XsOrigin);
+                LowerEnummember(context.XsNode);
                 return;
             }
             PutEnummember(context, context.Attributes, context.Id, context.Expr);
         }
 
-        private void PutEnummember(XP.EnummemberContext context, XP.AttributesContext attributes, XP.IdentifierContext id, XP.ExpressionContext expr)
+        private void PutEnummember(IXParseTree context, IXParseTree attributes, IXParseTree id, IXParseTree expr)
         {
             context.Put(_syntaxFactory.EnumMemberDeclaration(
                 attributeLists: getAttributes(attributes),
@@ -3414,8 +3425,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// The parts of a class, structure, interface, delegate or enum that its transformation reads: from the context's fields
-        /// (<see cref="Of(XP.Class_Context)"/>) or from the declaration node of the new tree (XsOrigin). Both give the same child
-        /// contexts, whose results the C# declaration is built from.
+        /// (<see cref="Of(XP.Class_Context)"/>) or from the declaration node of the new tree (XsOrigin). The children are the
+        /// contexts (ANTLR) or their side objects (new tree), whose results the C# declaration is built from.
         /// </summary>
         protected sealed class TypeParts
         {
@@ -3424,21 +3435,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             /// <summary>The last token of the declaration's first line: the sequence point's end.</summary>
             internal IToken HeaderEnd;
             internal bool IsRecord;
-            internal XP.AttributesContext Attributes;
-            internal XP.ClassModifiersContext Modifiers;
-            internal XP.NameDotContext Namespace;
-            internal XP.IdentifierContext Id;
-            internal XP.TypeparametersContext TypeParameters;
-            internal XP.ParameterListContext ParamList;
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
+            internal IXParseTree Namespace;
+            internal IXParseTree Id;
+            internal IXParseTree TypeParameters;
+            internal IXParseTree ParamList;
             /// <summary>The base type of a class (INHERIT) or the underlying type of an enum.</summary>
-            internal XP.DatatypeContext BaseType;
+            internal IXParseTree BaseType;
             /// <summary>The interfaces of a class or structure, the parents of an interface.</summary>
-            internal IList<XP.DatatypeContext> Interfaces = Array.Empty<XP.DatatypeContext>();
-            internal IList<XP.TypeparameterconstraintsclauseContext> Constraints = Array.Empty<XP.TypeparameterconstraintsclauseContext>();
-            internal IList<XP.ClassmemberContext> Members = Array.Empty<XP.ClassmemberContext>();
-            internal IList<XP.EnummemberContext> EnumMembers = Array.Empty<XP.EnummemberContext>();
+            internal IEnumerable<IXParseTree> Interfaces = Array.Empty<IXParseTree>();
+            internal IEnumerable<IXParseTree> Constraints = Array.Empty<IXParseTree>();
+            internal IEnumerable<IXParseTree> Members = Array.Empty<IXParseTree>();
+            internal IEnumerable<IXParseTree> EnumMembers = Array.Empty<IXParseTree>();
             /// <summary>The return type of a delegate.</summary>
-            internal XP.DatatypeContext ReturnType;
+            internal IXParseTree ReturnType;
 
             internal static TypeParts Of(XP.Class_Context context) => new TypeParts
             {
@@ -3532,15 +3543,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             internal IToken Keyword;
             /// <summary>The end of the first line of a multi line event (with ADD and REMOVE blocks), else null.</summary>
-            internal XP.EosContext Multi;
+            internal IXLowerNode Multi;
             /// <summary>The end of a single line event, else null.</summary>
             internal IToken End;
-            internal XP.AttributesContext Attributes;
-            internal XP.MemberModifiersContext Modifiers;
-            internal XP.NameDotContext ExplicitIface;
-            internal XP.IdentifierContext Id;
-            internal IList<XP.EventLineAccessorContext> LineAccessors = Array.Empty<XP.EventLineAccessorContext>();
-            internal IList<XP.EventAccessorContext> Accessors = Array.Empty<XP.EventAccessorContext>();
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
+            internal IXParseTree ExplicitIface;
+            internal IXParseTree Id;
+            internal IEnumerable<IXParseTree> LineAccessors = Array.Empty<IXParseTree>();
+            internal IEnumerable<IXParseTree> Accessors = Array.Empty<IXParseTree>();
 
             internal static EventParts Of(XP.Event_Context context) => new EventParts
             {
@@ -3563,16 +3574,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         protected sealed class AccessorParts
         {
             internal IToken Key;
-            internal XP.AttributesContext Attributes;
-            internal XP.AccessorModifiersContext Modifiers;
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
             /// <summary>The expressions of a single line accessor with a list (SET, ADD, REMOVE).</summary>
-            internal XP.ExpressionListContext ExprList;
+            internal IXLowerNode ExprList;
             /// <summary>The expression of a single line GET accessor.</summary>
-            internal XP.ExpressionContext Expr;
-            internal XP.ExpressionContext ExpressionBody;
-            internal XP.StatementBlockContext StmtBlk;
+            internal IXLowerNode Expr;
+            internal IXParseTree ExpressionBody;
+            internal IXLowerNode StmtBlk;
             /// <summary>The last end of statement of a multi line accessor.</summary>
-            internal XP.EosContext End;
+            internal IXLowerNode End;
 
             internal static AccessorParts Of(XP.EventLineAccessorContext context) => new AccessorParts
             {
@@ -3623,7 +3634,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEvent(context, context.XsOrigin);
+                LowerEvent(context.XsNode);
                 return;
             }
             PutEvent(context, EventParts.Of(context));
@@ -3640,8 +3651,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             var attrLists = getAttributes(parts.Attributes);
             var type_ = getReturnType(context);
-            var singleLine = parts.LineAccessors != null && parts.LineAccessors.Count > 0;
-            var multiLine = parts.Multi != null && parts.Accessors.Count > 0;
+            var singleLine = parts.LineAccessors != null && parts.LineAccessors.Any();
+            var multiLine = parts.Multi != null && parts.Accessors.Any();
             ExplicitInterfaceSpecifierSyntax explIf = null;
             if (parts.ExplicitIface != null)
             {
@@ -3825,7 +3836,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (context.XsOrigin != null)
             {
                 modifiers = ModifierTokens(context.XsOrigin);
-                vars = Classvars(context.XsOrigin);
+                // the type propagated from the next declarator is written to the classvar contexts (see VisitClassvar)
+                vars = Classvars(context.XsOrigin).Select(v => (XP.ClassvarContext)v.Context).ToList();
             }
             else
             {
@@ -3861,7 +3873,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerClassvars(context, context.XsOrigin);
+                LowerClassvars(context.XsNode);
                 return;
             }
             // Modifiers is mandatory for ClassVars. We want at least EXPORT or PUBLIC
@@ -3869,13 +3881,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>The fields of a class variable declaration, added to the current class.</summary>
-        private void PutClassvars(XP.ClassvarsContext context, XP.AttributesContext attributes, XP.ClassvarModifiersContext modifiers,
-            IList<IToken> modifierTokens, bool isFixed, IList<XP.ClassvarContext> vars)
+        private void PutClassvars(IXParseTree context, IXParseTree attributes, IXParseTree modifiers,
+            IList<IToken> modifierTokens, bool isFixed, IEnumerable<IXParseTree> vars)
         {
             var mods = modifiers.GetList<SyntaxToken>();
 
-            foreach (var varCtx in vars)
+            foreach (var v in vars)
             {
+                // a classvar is lowered from its context (VisitClassvar), with the type EnterClassvars wrote to it
+                var varCtx = (XP.ClassvarContext)v.ContextOf();
                 var atts = getAttributes(attributes);
                 VisitClassvar(varCtx, isFixed);
                 if (_options.HasRuntime)
@@ -3999,22 +4013,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             internal IToken Keyword;
             /// <summary>The end of the first line of a multi line property.</summary>
-            internal XP.EosContext Multi;
+            internal IXLowerNode Multi;
             /// <summary>The end of statement of a single line or AUTO property.</summary>
             internal IToken End;
-            internal XP.AttributesContext Attributes;
-            internal XP.MemberModifiersContext Modifiers;
-            internal XP.NameDotContext ExplicitIface;
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
+            internal IXParseTree ExplicitIface;
             internal IToken Self;
-            internal XP.IdentifierContext Id;
-            internal XP.PropertyParameterListContext ParamList;
+            internal IXLowerNode Id;
+            internal IXParseTree ParamList;
             internal int ParamCount;
-            internal XP.DatatypeContext Type;
+            internal IXLowerNode Type;
             internal IToken Auto;
-            internal IList<XP.PropertyAutoAccessorContext> AutoAccessors;
-            internal XP.ExpressionContext Initializer;
-            internal IList<XP.PropertyLineAccessorContext> LineAccessors;
-            internal IList<XP.PropertyAccessorContext> Accessors;
+            internal IReadOnlyList<IXParseTree> AutoAccessors;
+            internal IXParseTree Initializer;
+            internal IReadOnlyList<IXLowerNode> LineAccessors;
+            internal IReadOnlyList<IXParseTree> Accessors;
             /// <summary>A single SET line accessor without expressions: a GET accessor is generated.</summary>
             internal bool SetOnly;
 
@@ -4032,10 +4046,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ParamCount = context.ParamList?._Params.Count ?? 0,
                 Type = context.Type,
                 Auto = context.Auto,
-                AutoAccessors = context._AutoAccessors,
+                AutoAccessors = context._AutoAccessors?.ToList<IXParseTree>(),
                 Initializer = context.Initializer,
-                LineAccessors = context._LineAccessors,
-                Accessors = context._Accessors,
+                LineAccessors = context._LineAccessors?.ToList<IXLowerNode>(),
+                Accessors = context._Accessors?.ToList<IXParseTree>(),
                 SetOnly = context._LineAccessors?.Count == 1 && context._LineAccessors[0].Key.Type == XSharpLexer.SET
                     && context._LineAccessors[0].ExprList == null,
             };
@@ -4045,7 +4059,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerProperty(context, context.XsOrigin);
+                LowerProperty(context.XsNode);
                 return;
             }
             PutProperty(context, PropertyParts.Of(context));
@@ -4087,7 +4101,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // If there is a property with just a SET Accessor then create a Get Accessor
                 var accessor = parts.LineAccessors[0];
                 var newAccessor = new XP.PropertyLineAccessorContext(context, 0);
-                newAccessor.CopyFrom(accessor);
+                // the generated GET is a context in the tree of contexts, copied from the SET's context
+                newAccessor.CopyFrom(accessor.ContextOf());
                 newAccessor.Key = new XSharpToken(XSharpLexer.GET, "GET");
                 var decl = _syntaxFactory.AccessorDeclaration(SyntaxKind.GetAccessorDeclaration,
                     attributeLists: default,
@@ -4131,7 +4146,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else if (parts.LineAccessors != null && parts.LineAccessors.Count > 0)
             {
-                IEnumerable<XP.PropertyLineAccessorContext> lineAccessors = parts.LineAccessors;
+                IEnumerable<IXParseTree> lineAccessors = parts.LineAccessors;
                 if (generatedGet != null)
                 {
                     lineAccessors = lineAccessors.Append(generatedGet);
@@ -4228,9 +4243,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         /// <param name="datatype"></param>
         /// <returns></returns>
-        protected virtual ExpressionSyntax GenerateInitializer(XP.DatatypeContext datatype, bool isLocal)
+        protected virtual ExpressionSyntax GenerateInitializer(IXLowerNode datatype, bool isLocal)
         {
-            if (_options.HasOption(CompilerOption.NullStrings, datatype, PragmaOptions) && datatype != null)
+            if (HasOptionAt(CompilerOption.NullStrings, datatype) && datatype != null)
             {
                 var isString = datatype.CsNode is PredefinedTypeSyntax pts
                     && pts.Keyword.Kind == SyntaxKind.StringKeyword;
@@ -4247,7 +4262,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     return value;
                 }
             }
-            if (isLocal && _options.HasOption(CompilerOption.InitLocals, datatype, PragmaOptions))
+            if (isLocal && HasOptionAt(CompilerOption.InitLocals, datatype))
             {
                 ExpressionSyntax value;
                 if (datatype == null)
@@ -4286,10 +4301,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             PutPropertyParameterList(context, context.XsOrigin != null ? PropertyParameters(context.XsOrigin) : context._Params);
         }
 
-        private void PutPropertyParameterList(XP.PropertyParameterListContext context, IList<XP.ParameterContext> parameters)
+        private void PutPropertyParameterList(IXParseTree context, IEnumerable<IXParseTree> parameters)
         {
             var @params = _pool.AllocateSeparated<ParameterSyntax>();
-            if (parameters.Count > 0)
+            if (parameters.Any())
             {
                 foreach (var paramCtx in parameters)
                 {
@@ -4325,7 +4340,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerPropertyLineAccessor(context, context.XsOrigin);
+                LowerPropertyLineAccessor(context.XsNode);
                 return;
             }
             var property = context.Parent as XP.PropertyContext;
@@ -4337,7 +4352,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             PutPropertyLineAccessor(context, AccessorParts.Of(context), setNeedsBody);
         }
 
-        private void PutPropertyLineAccessor(XP.PropertyLineAccessorContext context, AccessorParts parts, bool setNeedsBody)
+        private void PutPropertyLineAccessor(IXParseTree context, AccessorParts parts, bool setNeedsBody)
         {
             bool forceBody = false;
             int type = parts.Key.Type;
@@ -4424,7 +4439,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Data.MustBeVoid = true;
         }
 
-        protected ConstructorInitializerSyntax createInitializer(XP.ConstructorchainContext chain)
+        protected ConstructorInitializerSyntax createInitializer(IXLowerNode chain, IXParseTree argList)
         {
             if (chain == null)
                 return null;
@@ -4434,7 +4449,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var result = _syntaxFactory.ConstructorInitializer(chain.Start.CtorInitializerKind(),
                                             SyntaxFactory.ColonToken,
                                             chain.Start.SyntaxKeyword(),
-                                            GetArguments(chain.ArgList));
+                                            GetArguments(argList));
                 chain.Put(result);
                 return result;
             }
@@ -4467,7 +4482,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerConstructor(context, context.XsOrigin);
+                LowerConstructor(context.XsNode);
                 return;
             }
             PutConstructor(context, MemberParts.Of(context));
@@ -4476,7 +4491,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>The C# constructor of a CONSTRUCTOR from its parts (<see cref="MemberParts"/>).</summary>
         private void PutConstructor(XP.ConstructorContext context, MemberParts parts)
         {
-            context.SetSequencePoint(parts.End);
+            context.SetSequencePointToEos(parts.End);
             var attributes = getAttributes(parts.Attributes);
             var parameters = getParameters(parts.ParamList);
             var nobody = parts.ExpressionBody != null;
@@ -4505,10 +4520,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 modifiers: mods,
                 identifier: parentId,
                 parameterList: parameters,
-                initializer: createInitializer(parts.Chain),
+                initializer: createInitializer(parts.Chain, parts.ChainArgList),
                 body: body,
                 expressionBody: expressionBody,
-                semicolonToken: (parts.StmtBlk?._Stmts?.Count > 0) ? null : SyntaxFactory.SemicolonToken);
+                semicolonToken: (parts.StatementCount > 0) ? null : SyntaxFactory.SemicolonToken);
             if (parts.Chain != null)
             {
                 parts.Chain.SetSequencePoint();
@@ -4537,7 +4552,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerDestructor(context, context.XsOrigin);
+                LowerDestructor(context.XsNode);
                 return;
             }
             PutDestructor(context, MemberParts.Of(context));
@@ -4546,7 +4561,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>The C# destructor of a DESTRUCTOR from its parts (<see cref="MemberParts"/>).</summary>
         private void PutDestructor(XP.DestructorContext context, MemberParts parts)
         {
-            context.SetSequencePoint(parts.End);
+            context.SetSequencePointToEos(parts.End);
             // no return statement needed in DESTRUCTOR
             // body = AddMissingReturnStatement(body, context.StmtBlk, null);
             bool missingParent = false;
@@ -4602,7 +4617,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         private void PutPropertyAccessor(XP.PropertyAccessorContext context, AccessorParts parts)
         {
-            context.SetSequencePoint(parts.End);
+            context.SetSequencePointToEos(parts.End);
             var attributes = getAttributes(parts.Attributes);
             ParameterListSyntax parameters = null;
             var nobody = parts.ExpressionBody != null;
@@ -4628,7 +4643,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEnterMethod(context, context.XsOrigin);
+                LowerEnterMethod(context.XsNode);
                 return;
             }
             SetMethodData(context, context.T.Token.Type, context.Modifiers?._Tokens);
@@ -4650,14 +4665,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 for (int iAttr = 0; iAttr < al.Attributes.Count; iAttr++)
                 {
                     var attr = al.Attributes[iAttr];
-                    var name = attr.Name.ToFullString().Trim();
-                    var pos = name.LastIndexOf('.');
-                    if (pos > 0)
-                    {
-                        name = name.Substring(pos + 1).Trim();
-                    }
-                    if (XSharpString.Equals(name, attributeName) ||
-                        XSharpString.Equals(name, attributeName + "Attribute"))
+                    if (AttributeNameMatches(attr.Name.ToFullString().Trim(), attributeName))
                     {
                         return true;
                     }
@@ -4665,35 +4673,47 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return false;
         }
-        protected void removeAttribute(XP.AttributesContext attributes, string attributeName)
+        /// <summary>
+        /// Does the name of an attribute as written match <paramref name="attributeName"/>: without its namespace, the name itself
+        /// or the name with the suffix "Attribute"?
+        /// </summary>
+        private static bool AttributeNameMatches(string written, string attributeName)
+        {
+            var pos = written.LastIndexOf('.');
+            if (pos > 0)
+                written = written.Substring(pos + 1).Trim();
+            return XSharpString.Equals(written, attributeName) ||
+                XSharpString.Equals(written, attributeName + "Attribute");
+        }
+
+        /// <summary>
+        /// Marks the first attribute with the name as removed and gives the blocks up to it and the lists their results again;
+        /// from the contexts (ANTLR path) or the side objects (<see cref="AttributeBlocks"/>).
+        /// </summary>
+        protected void removeAttribute(IXParseTree attributes, string attributeName)
         {
             // the attribute is marked as removed (ExitAttributeBlock leaves it out); the attribute contexts stay
             bool found = false;
-            foreach (var attrBlock in attributes._AttrBlk)
+            foreach (var attrBlock in AttributeBlocks(attributes))
             {
-                foreach (var attr in attrBlock._Attributes)
+                foreach (var attr in BlockAttributes(attrBlock))
                 {
-                    if (attr.Removed)
+                    if (IsRemovedAttribute(attr))
                     {
                         continue;
                     }
-                    var name = attr.Name.GetText();
-                    var pos = name.LastIndexOf('.');
-                    if (pos > 0)
-                        name = name.Substring(pos + 1).Trim();
-                    if (XSharpString.Equals(name, attributeName) ||
-                        XSharpString.Equals(name, attributeName + "Attribute"))
+                    if (AttributeNameMatches(AttributeNameText(attr), attributeName))
                     {
-                        attr.Removed = true;
+                        MarkAttributeRemoved(attr);
                         found = true;
                         break;
                     }
                 }
-                PutAttributeBlock(attrBlock);
+                RelowerAttributeBlock(attrBlock);
                 if (found)
                     break;
             }
-            PutAttributes(attributes);
+            RelowerAttributes(attributes);
         }
 
         /// <summary>
@@ -4764,7 +4784,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMethod(context, context.XsOrigin);
+                LowerMethod(context.XsNode);
                 return;
             }
             PutMethod(context, MemberParts.Of(context));
@@ -4783,7 +4803,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var hasNoBody = isExtern || isAbstract | parts.ExpressionBody != null;
             if (isInInterface)
             {
-                hasNoBody = parts.StmtBlk == null || parts.StmtBlk._Stmts.Count == 0;
+                hasNoBody = parts.StmtBlk == null || parts.StatementCount == 0;
             }
             var expressionBody = GetExpressionBody(parts.ExpressionBody);
             if (_options.Dialect == XSharpDialect.FoxPro)
@@ -4826,7 +4846,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         {
                             hasExtensionAttribute = true;
                             // the first parameter already got SELF in EnterParameter (not when it has no type)
-                            hasSelf = parts.FirstParam.ExtensionSelf != null;
+                            hasSelf = parts.FirstParamExtensionSelf != null;
                             removeAttribute(parts.Attributes, "Extension");
                             attributes = getAttributes(parts.Attributes);
                         }
@@ -4978,7 +4998,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         // and add this context as child
                         // This is needed because our code in the XSharpLanguageParser that merges properties expects Class_Context nodes
                         var cls = new XP.Class_Context(parent, 0);
-                        cls.Id = parts.ClassId;
+                        // the generated class context goes into the tree of contexts (S3): its Id is the CLASS clause's context
+                        cls.Id = (XP.IdentifierContext)parts.ClassId.ContextOf();
                         cls.Start = context.Start;
                         cls.Stop = context.Stop;
                         parent.children.Remove(context);
@@ -5034,7 +5055,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerOperator(context, context.XsOrigin);
+                LowerOperator(context.XsNode);
                 return;
             }
             PutOperator(context, OperatorParts.Of(context));
@@ -5046,16 +5067,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         protected sealed class OperatorParts
         {
-            internal XP.EosContext End;
-            internal XP.AttributesContext Attributes;
-            internal XP.OperatorModifiersContext Modifiers;
-            internal XP.ConversionOpsContext Conversion;
-            internal XP.OverloadedOpsContext Operation;
+            internal IXLowerNode End;
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
+            internal IXParseTree Conversion;
+            internal IXParseTree Operation;
+            /// <summary>The operator token of an overloaded operator (not a conversion).</summary>
+            internal IToken OperationToken;
             /// <summary>The second '>' of a right shift operator.</summary>
             internal IToken Gt;
-            internal XP.ParameterListContext ParamList;
-            internal XP.ExpressionContext ExpressionBody;
-            internal XP.StatementBlockContext StmtBlk;
+            internal IXParseTree ParamList;
+            /// <summary>The number of parameters (0 without a parameter list).</summary>
+            internal int ParamCount;
+            internal IXParseTree ExpressionBody;
+            internal IXParseTree StmtBlk;
 
             internal static OperatorParts Of(XP.Operator_Context context) => new OperatorParts
             {
@@ -5064,8 +5089,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Modifiers = context.Modifiers,
                 Conversion = context.Conversion,
                 Operation = context.Operation,
+                OperationToken = context.Operation?.Token,
                 Gt = context.Gt,
                 ParamList = context.ParamList,
+                ParamCount = context.ParamList?._Params.Count ?? 0,
                 ExpressionBody = context.ExpressionBody,
                 StmtBlk = context.StmtBlk,
             };
@@ -5074,7 +5101,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>The C# operator of an OPERATOR from its parts (<see cref="OperatorParts"/>).</summary>
         private void PutOperator(XP.Operator_Context context, OperatorParts parts)
         {
-            context.SetSequencePoint(parts.End);
+            context.SetSequencePointToEos(parts.End);
             var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
             var expressionBody = GetExpressionBody(parts.ExpressionBody);
@@ -5094,9 +5121,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 SyntaxToken opToken;
-                if (parts.Operation.Token.Type == XP.GT && parts.Gt != null) // right shift
+                if (parts.OperationToken.Type == XP.GT && parts.Gt != null) // right shift
                 {
-                    opToken = GetRShiftToken(parts.Operation.Token, parts.Gt);
+                    opToken = GetRShiftToken(parts.OperationToken, parts.Gt);
                 }
                 else
                 {
@@ -5106,9 +5133,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // overloadedops only handles binary operators
                 // So for unary operator remap the token here.
 
-                if (parts.ParamList?._Params.Count == 1)
+                if (parts.ParamCount == 1)
                 {
-                    opToken = parts.Operation.Token.SyntaxPrefixOp();
+                    opToken = parts.OperationToken.SyntaxPrefixOp();
                 }
                 context.Put(_syntaxFactory.OperatorDeclaration(
                     attributeLists: getAttributes(parts.Attributes),
@@ -5188,7 +5215,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerTypeparameters(context, context.XsOrigin);
+                LowerTypeparameters(context.XsNode);
                 return;
             }
             var parameters = _pool.AllocateSeparated<TypeParameterSyntax>();
@@ -5208,7 +5235,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerTypeparameter(context, context.XsOrigin);
+                LowerTypeparameter(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.TypeParameter(
@@ -5221,7 +5248,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerConstraintsClause(context, context.XsOrigin);
+                LowerConstraintsClause(context.XsNode);
                 return;
             }
             var constraints = _pool.AllocateSeparated<TypeParameterConstraintSyntax>();
@@ -5243,7 +5270,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerTypeConstraint(context, context.XsOrigin);
+                LowerTypeConstraint(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.TypeConstraint(context.Type?.Get<TypeSyntax>() ?? MissingType()));
@@ -5253,7 +5280,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerClassOrStructConstraint(context, context.XsOrigin);
+                LowerClassOrStructConstraint(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.ClassOrStructConstraint(
@@ -5277,7 +5304,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMemberWrapper(context, context.XsOrigin);
+                LowerMemberWrapper(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Member.end);
@@ -5287,7 +5314,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMemberWrapper(context, context.XsOrigin);
+                LowerMemberWrapper(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Member.end);
@@ -5297,7 +5324,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMemberWrapper(context, context.XsOrigin);
+                LowerMemberWrapper(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Member.end);
@@ -5308,7 +5335,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMemberWrapper(context, context.XsOrigin);
+                LowerMemberWrapper(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Member.end);
@@ -5319,7 +5346,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerClsproperty(context, context.XsOrigin);
+                LowerClsproperty(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.Member.end);
@@ -5330,7 +5357,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerClsvars(context, context.XsOrigin);
+                LowerClsvars(context.XsNode);
                 return;
             }
             if (context.Member.CsNode != null)
@@ -5341,7 +5368,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5351,7 +5378,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5361,7 +5388,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5371,7 +5398,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5381,7 +5408,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5391,7 +5418,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerNestedType(context, context.XsOrigin);
+                LowerNestedType(context.XsNode);
                 return;
             }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
@@ -5442,7 +5469,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerAttributes(context, context.XsOrigin);
+                LowerAttributes(context.XsNode);
                 return;
             }
             PutAttributes(context);
@@ -5453,7 +5480,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (context.XsOrigin != null)
             {
                 // not for a VO string block, which has no origin
-                LowerAttributeBlock(context, context.XsOrigin);
+                LowerAttributeBlock(context.XsNode);
                 return;
             }
             if (context.String != null && context.CsNode == null)
@@ -5490,13 +5517,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerAttributeTarget(context, context.XsOrigin);
+                LowerAttributeTarget(context.XsNode);
                 return;
             }
             PutAttributeTarget(context, context.Token);
         }
 
-        private void PutAttributeTarget(XP.AttributeTargetContext context, IToken token)
+        private void PutAttributeTarget(IXParseTree context, IToken token)
         {
             string target = token.Text.ToLowerInvariant();
             switch (target)
@@ -5534,7 +5561,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerAttribute(context, context.XsOrigin);
+                LowerAttribute(context.XsNode);
                 return;
             }
             var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
@@ -5559,7 +5586,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerAttributeParam(context, context.XsOrigin);
+                LowerAttributeParam(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.AttributeArgument(
@@ -5573,7 +5600,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerAttributeParam(context, context.XsOrigin);
+                LowerAttributeParam(context.XsNode);
                 return;
             }
             context.Put(_syntaxFactory.AttributeArgument(null, null, context.Expr.Get<ExpressionSyntax>()));
@@ -5583,7 +5610,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerGlobalAttributes(context, context.XsOrigin);
+                LowerGlobalAttributes(context.XsNode);
                 return;
             }
             var attributes = _pool.AllocateSeparated<AttributeSyntax>();
@@ -5619,7 +5646,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// the version with the wildcard expanded replaces the argument (<paramref name="firstParamToken"/> is the first token of
         /// the first argument, <paramref name="name"/> the attribute name as written).
         /// </summary>
-        private void ExpandVersionWildcard(XP.AttributeContext attrCtx, string name, int paramCount, IToken firstParamToken)
+        private void ExpandVersionWildcard(IXParseTree attrCtx, string name, int paramCount, IToken firstParamToken)
         {
             string[] names = {  "AssemblyFileVersionAttribute","AssemblyFileVersion",
                                 "AssemblyInformationalVersionAttribute","AssemblyInformationalVersion"};
@@ -5663,13 +5690,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerGlobalAttributeTarget(context, context.XsOrigin);
+                LowerGlobalAttributeTarget(context.XsNode);
                 return;
             }
             PutGlobalAttributeTarget(context, context.Token);
         }
 
-        private void PutGlobalAttributeTarget(XP.GlobalAttributeTargetContext context, IToken token)
+        private void PutGlobalAttributeTarget(IXParseTree context, IToken token)
         {
             var text = token.Text.ToLowerInvariant();
             if (text != "assembly" && text != "module")
@@ -5700,7 +5727,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerLocalfuncproc(context, context.XsOrigin);
+                LowerLocalfuncproc(context.XsNode);
                 return;
             }
             PutLocalfuncproc(context, MemberParts.Of(context));
@@ -5751,7 +5778,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerLocalFunctionStmt(context, context.XsOrigin);
+                LowerLocalFunctionStmt(context.XsNode);
                 return;
             }
             context.Put(context.Decl.Get<StatementSyntax>());
@@ -5817,7 +5844,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerParameterList(context, context.XsOrigin);
+                LowerParameterList(context.XsNode);
                 return;
             }
             var @params = _pool.AllocateSeparated<ParameterSyntax>();
@@ -5874,9 +5901,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return null;
         }
-        protected virtual TypeSyntax _getParameterType([NotNull] XP.ParameterContext context)
+        /// <summary>The type of a parameter (its context or side object) from its data type, null without one.</summary>
+        protected virtual TypeSyntax _getParameterType(IXParseTree datatype, IXLowerNode parameter)
         {
-            TypeSyntax type = context.Type?.Get<TypeSyntax>();
+            TypeSyntax type = datatype?.Get<TypeSyntax>();
             if (type == null)
             {
                 type = _getMissingType();
@@ -5888,7 +5916,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEnterParameter(context, context.XsOrigin);
+                LowerEnterParameter(context.XsNode);
                 return;
             }
             if (context.Self == null && context.Modifiers != null &&
@@ -5916,7 +5944,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerParameter(context, context.XsOrigin);
+                LowerParameter(context.XsNode);
                 return;
             }
             bool hasParamArrayAttribute = false;
@@ -5941,7 +5969,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     identifier: context.Ellipsis.SyntaxLiteralValue(_options), null));
                 return;
             }
-            TypeSyntax type = _getParameterType(context);
+            TypeSyntax type = _getParameterType(context.Type, context);
             type.XCanBeVoStruct = true;
             if (context.Modifiers != null && context.Modifiers._Tokens != null)
             {
@@ -6050,7 +6078,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerFuncprocModifiers(context, context.XsOrigin);
+                LowerFuncprocModifiers(context.XsNode);
                 return;
             }
             PutFuncprocModifiers(context, context._Tokens);
@@ -6104,7 +6132,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerMemberModifiers(context, context.XsOrigin);
+                LowerMemberModifiers(context.XsNode);
                 return;
             }
             bool genericParent = false;
@@ -6113,23 +6141,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 genericParent = mc.TypeParameters != null || mc._ConstraintsClauses.Count > 0;
             }
-            PutMemberModifiers(context, context._Tokens, genericParent);
+            PutMemberModifiers(context, context._Tokens, genericParent, context.isInInterface(), context.isInStructure());
         }
 
         /// <summary>The modifiers of a method or property; a generic method is not made virtual or override.</summary>
-        private void PutMemberModifiers(XP.MemberModifiersContext context, IList<IToken> tokens, bool genericParent)
+        private void PutMemberModifiers(IXLowerNode context, IList<IToken> tokens, bool genericParent, bool isInInterface, bool isInStructure)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            bool isInInterface = context.isInInterface();
             AddUniqueModifiers(modifiers, tokens, false, isInInterface);
             if (!isInInterface)
             {
-                bool enforceOverride = _options.HasOption(CompilerOption.EnforceOverride, context, PragmaOptions);
+                bool enforceOverride = HasOptionAt(CompilerOption.EnforceOverride, context);
 
                 modifiers.FixDefaultVisibility();
                 if (!genericParent)
                 {
-                    if (_options.HasOption(CompilerOption.VirtualInstanceMethods, context, PragmaOptions) && !context.isInStructure())
+                    if (HasOptionAt(CompilerOption.VirtualInstanceMethods, context) && !isInStructure)
                     {
                         modifiers.FixVirtual(enforceOverride);
                     }
@@ -6194,7 +6221,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerParameterDeclMods(context, context.XsOrigin);
+                LowerParameterDeclMods(context.XsNode);
                 return;
             }
             PutParameterModifiers(context, ParameterModifierTokens(context));
@@ -6203,7 +6230,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>
         /// The C# modifiers of a parameter from its modifier tokens. Also called again when [ParamArray] turns them into PARAMS.
         /// </summary>
-        private void PutParameterModifiers(XP.ParameterDeclModsContext context, List<IToken> tokens)
+        private void PutParameterModifiers(IXParseTree context, List<IToken> tokens)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
             foreach (var m in tokens)
@@ -6228,7 +6255,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             HandleDefaultTypeModifiers(context, tokens, true);
         }
 
-        SyntaxList<SyntaxToken> GetFuncProcModifiers(XP.FuncprocModifiersContext context, bool isExtern, bool isInInterface)
+        SyntaxList<SyntaxToken> GetFuncProcModifiers(IXParseTree context, bool isExtern, bool isInInterface)
         {
             if (isExtern)
                 return context?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(isInInterface, SyntaxKind.StaticKeyword, SyntaxKind.ExternKeyword);
@@ -6250,29 +6277,37 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             /// <summary>The declaration's keyword: FUNCTION, PROCEDURE, METHOD, ACCESS, ASSIGN, CONSTRUCTOR or DESTRUCTOR.</summary>
             internal IToken Keyword;
             internal IToken InitExit;
-            internal XP.AttributesContext Attributes;
-            internal XSharpParserRuleContext Modifiers;
-            internal XP.IdentifierContext Id;
+            internal IXParseTree Attributes;
+            internal IXParseTree Modifiers;
+            internal IXParseTree Id;
             internal string Name;
-            internal XP.TypeparametersContext TypeParameters;
-            internal XP.ParameterListContext ParamList;
-            internal XP.DatatypeContext ReturnType;
+            internal IXParseTree TypeParameters;
+            internal IXParseTree ParamList;
+            /// <summary>The number of parameters (0 without a parameter list).</summary>
+            internal int ParamCount;
+            internal IXParseTree ReturnType;
             internal string ReturnTypeText;
-            internal IList<XP.TypeparameterconstraintsclauseContext> Constraints;
-            internal XP.CallingconventionContext CC;
-            internal XP.ExpressionContext ExpressionBody;
-            internal XP.EosContext End;
-            internal XP.StatementBlockContext StmtBlk;
+            internal IEnumerable<IXParseTree> Constraints;
+            internal IXParseTree CC;
+            internal IXParseTree ExpressionBody;
+            internal IXLowerNode End;
+            internal IXLowerNode StmtBlk;
+            /// <summary>The number of statements of the statement block (without a constructor's chain call).</summary>
+            internal int StatementCount;
             /// <summary>The source modifier tokens of a method, null without modifiers.</summary>
             internal IList<IToken> ModifierTokens;
-            internal XP.NameDotContext ExplicitIface;
-            internal XP.IdentifierContext ClassId;
+            internal IXParseTree ExplicitIface;
+            internal IXParseTree ClassId;
             internal string ClassName;
-            internal XP.ConstructorchainContext Chain;
+            /// <summary>The chain call (SUPER(...) / SELF(...)) of a constructor and its argument list.</summary>
+            internal IXLowerNode Chain;
+            internal IXParseTree ChainArgList;
             /// <summary>The first parameter of a method, null without parameters.</summary>
-            internal XP.ParameterContext FirstParam;
+            internal IXParseTree FirstParam;
             /// <summary>The SELF written before the first parameter's name.</summary>
             internal IToken FirstParamSelf;
+            /// <summary>The SELF the first parameter got for [Extension] (in EnterParameter), null without one.</summary>
+            internal IToken FirstParamExtensionSelf;
             /// <summary>The first parameter's modifiers include SELF, written or given by [Extension].</summary>
             internal bool FirstParamSelfModifier;
 
@@ -6286,6 +6321,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     Modifiers = context.Modifiers,
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                 };
                 return parts.WithSignature(context.Sig);
             }
@@ -6298,6 +6334,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     Modifiers = context.Modifiers,
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                 };
                 return parts.WithSignature(context.Sig);
             }
@@ -6315,12 +6352,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ClassName = context.ClassId?.GetText(),
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                 };
                 if (context.ParamList?._Params.Count > 0)
                 {
                     var par = context.ParamList._Params[0];
                     parts.FirstParam = par;
                     parts.FirstParamSelf = par.Self;
+                    parts.FirstParamExtensionSelf = par.ExtensionSelf;
                     parts.FirstParamSelfModifier = par.Modifiers != null && ParameterModifierTokens(par.Modifiers).Any(t => t.Type == XSharpParser.SELF);
                 }
                 return parts.WithSignature(context.Sig);
@@ -6336,6 +6375,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ModifierTokens = context.Modifiers?._Tokens,
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                 };
                 return parts.WithSignature(context.Sig);
             }
@@ -6350,6 +6390,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ModifierTokens = context.Modifiers?._Tokens,
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                     ClassId = context.ClassId,
                 };
                 return parts.WithSignature(context.Sig);
@@ -6365,6 +6406,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ModifierTokens = context.Modifiers?._Tokens,
                     End = context.end,
                     StmtBlk = context.StmtBlk,
+                    StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
                 };
                 return parts.WithSignature(context.Sig);
             }
@@ -6380,7 +6422,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ExpressionBody = context.ExpressionBody,
                 End = context.end,
                 Chain = context.Chain,
+                ChainArgList = context.Chain?.ArgList,
                 StmtBlk = context.StmtBlk,
+                StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
             };
 
             internal static MemberParts Of(XP.DestructorContext context) => new MemberParts
@@ -6392,6 +6436,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ExpressionBody = context.ExpressionBody,
                 End = context.end,
                 StmtBlk = context.StmtBlk,
+                StatementCount = context.StmtBlk?._Stmts?.Count ?? 0,
             };
 
             private MemberParts WithSignature(XP.SignatureContext sig)
@@ -6400,6 +6445,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Name = sig.Id.GetText();
                 TypeParameters = sig.TypeParameters;
                 ParamList = sig.ParamList;
+                ParamCount = sig.ParamList?._Params.Count ?? 0;
                 ReturnType = sig.Type;
                 ReturnTypeText = sig.Type?.GetText();
                 Constraints = sig._ConstraintsClauses;
@@ -6412,14 +6458,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerEnterFuncproc(context, context.XsOrigin);
+                LowerEnterFuncproc(context.XsNode);
                 return;
             }
             SetFuncprocData(context, context.T.Token, context.Id.GetText(), context.ReturnType);
         }
 
         /// <summary>What the body of a function or procedure must return, and whether it is the entry point.</summary>
-        private void SetFuncprocData(XP.FuncprocContext context, IToken keyword, string name, XP.DatatypeContext returnType)
+        private void SetFuncprocData(XP.FuncprocContext context, IToken keyword, string name, IXParseTree returnType)
         {
             if (keyword.Type == XP.PROCEDURE)
             {
@@ -6460,7 +6506,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        protected virtual ArrowExpressionClauseSyntax GetExpressionBody([NotNull] XP.ExpressionContext context)
+        protected virtual ArrowExpressionClauseSyntax GetExpressionBody(IXParseTree context)
         {
             ArrowExpressionClauseSyntax expressionBody = null;
             if (context != null)
@@ -6476,7 +6522,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerFuncproc(context, context.XsOrigin);
+                LowerFuncproc(context.XsNode);
                 return;
             }
             PutFuncproc(context, MemberParts.Of(context));
@@ -6500,7 +6546,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var isInInterface = false;
             var attributes = getAttributes(parts.Attributes);
             bool isextern = hasDllImport(attributes);
-            var modifiers = GetFuncProcModifiers((XP.FuncprocModifiersContext)parts.Modifiers, isextern, isInInterface);
+            var modifiers = GetFuncProcModifiers(parts.Modifiers, isextern, isInInterface);
             if (!isextern)
             {
                 isextern = modifiers.Any((int)SyntaxKind.ExternKeyword);
@@ -6588,10 +6634,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             internal IToken D;
             internal IToken End;
-            internal XP.FuncprocModifiersContext Modifiers;
-            internal XP.IdentifierContext Id;
-            internal XP.ExpressionContext Expr;
-            internal XP.DatatypeContext DataType;
+            internal IXParseTree Modifiers;
+            internal IXParseTree Id;
+            internal IXParseTree Expr;
+            internal IXParseTree DataType;
 
             internal static DefineParts Of(XP.VodefineContext context) => new DefineParts
             {
@@ -6608,22 +6654,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVodefine(context, context.XsOrigin);
+                LowerVodefine(context.XsNode);
                 return;
             }
             PutVodefine(context, DefineParts.Of(context));
         }
 
         /// <summary>The C# field of a DEFINE from its parts (<see cref="DefineParts"/>), added to the globals.</summary>
-        private void PutVodefine(XP.VodefineContext context, DefineParts parts)
+        private void PutVodefine(IXLowerNode context, DefineParts parts)
         {
             context.SetSequencePoint(parts.D, parts.End);
             var variables = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
             var expr = parts.Expr.Get<ExpressionSyntax>();
             variables.Add(GenerateVariable(parts.Id.Get<SyntaxToken>(), MakeChecked(expr, false)));
             var isConst = false;
-            // always process the expression to determine if it is a const
-            var type = GetExpressionType(parts.Expr, ref isConst);
+            // always process the expression to determine if it is a const: the type inference reads the expression contexts
+            var exprCtx = (XP.ExpressionContext)parts.Expr.ContextOf();
+            var type = GetExpressionType(exprCtx, ref isConst);
             if (parts.DataType != null)
             {
                 type = parts.DataType?.Get<TypeSyntax>();
@@ -6632,9 +6679,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (type.IsVoidPtr())
             {
                 isConst = false;
-                if (parts.Expr.IsVoCast())
+                if (exprCtx.IsVoCast())
                 {
-                    var pec = parts.Expr as XP.PrimaryExpressionContext;
+                    var pec = exprCtx as XP.PrimaryExpressionContext;
                     var cast = pec.Expr as XP.VoCastExpressionContext;
                     if (cast.IsPtrCastZero())
 					{
@@ -6707,7 +6754,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterVoglobal([NotNull] XP.VoglobalContext context)
         {
             // a classvar is lowered from its context: the type of the next declarator is written to it
-            var vars = context.XsOrigin != null ? GlobalVars(context.XsOrigin) : context._Vars;
+            var vars = context.XsOrigin != null ? GlobalVars(context.XsOrigin).Select(v => (XP.ClassvarContext)v.Context).ToList() : context._Vars;
             XP.DatatypeContext t = null;
             for (var i = vars.Count - 1; i >= 0; i--)
             {
@@ -6725,9 +6772,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal IToken End;
             /// <summary>The STATIC of a global declared without GLOBAL.</summary>
             internal IToken Static;
-            internal XP.FuncprocModifiersContext Modifiers;
-            internal XP.AttributesContext Attributes;
-            internal IList<XP.ClassvarContext> Vars;
+            internal IXParseTree Modifiers;
+            internal IXParseTree Attributes;
+            internal IEnumerable<IXParseTree> Vars;
 
             internal static GlobalParts Of(XP.VoglobalContext context) => new GlobalParts
             {
@@ -6743,14 +6790,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerVoglobal(context, context.XsOrigin);
+                LowerVoglobal(context.XsNode);
                 return;
             }
             PutVoglobal(context, GlobalParts.Of(context));
         }
 
         /// <summary>The C# fields of a GLOBAL from its parts (<see cref="GlobalParts"/>), added to the globals.</summary>
-        private void PutVoglobal(XP.VoglobalContext context, GlobalParts parts)
+        private void PutVoglobal(IXLowerNode context, GlobalParts parts)
         {
             context.SetSequencePoint(parts.End);
             SyntaxList<SyntaxToken> mods;
@@ -6764,8 +6811,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             bool isFixed = false;
             var atts = getAttributes(parts.Attributes);
-            foreach (var varCtx in parts.Vars)
+            foreach (var v in parts.Vars)
             {
+                // a classvar is lowered from its context (VisitClassvar), with the type EnterVoglobal wrote to it
+                var varCtx = (XP.ClassvarContext)v.ContextOf();
                 VisitClassvar(varCtx, isFixed);
                 var vardecl = varCtx.Get<VariableDeclarationSyntax>();
                 var global = _syntaxFactory.FieldDeclaration(

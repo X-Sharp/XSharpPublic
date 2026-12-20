@@ -1487,14 +1487,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Attributes, parameters and type parameters
 
         /// <summary>The attribute lists of a declaration or parameter (a slot of its node: <see cref="XsOrigin.Items"/>).</summary>
-        private void LowerAttributes(XP.AttributesContext context, XsOrigin o)
+        private void LowerAttributes(XsNode n)
         {
+            var o = n.Origin;
             var attributeLists = _pool.Allocate<AttributeListSyntax>();
             foreach (var list in o.Items<XS.AttributeListSyntax>())
             {
-                attributeLists.Add(o.Context<XP.AttributeBlockContext>(list).Get<AttributeListSyntax>());
+                attributeLists.Add(o.Node(list).Get<AttributeListSyntax>());
             }
-            context.PutList(attributeLists.ToList());
+            n.PutList(attributeLists.ToList());
             _pool.Free(attributeLists);
         }
 
@@ -1502,14 +1503,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// A bracketed attribute block, without the attributes the transformation removed. A VO string block has no origin: it
         /// is parsed by ANTLR's parser in <see cref="ExitAttributeBlock"/>.
         /// </summary>
-        private void LowerAttributeBlock(XP.AttributeBlockContext context, XsOrigin o)
+        private void LowerAttributeBlock(XsNode n)
         {
+            var o = n.Origin;
             var list = o.Red<XS.AttributeListSyntax>();
             var attributes = _pool.AllocateSeparated<AttributeSyntax>();
             foreach (var a in list.Attributes)
             {
-                var attrCtx = o.Context<XP.AttributeContext>(a);
-                if (attrCtx.Removed)
+                var attr = o.Node(a);
+                if (attr.IsRemovedAttribute)
                 {
                     continue;
                 }
@@ -1517,21 +1519,105 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     attributes.AddSeparator(SyntaxFactory.CommaToken);
                 }
-                attributes.Add(attrCtx.Get<AttributeSyntax>());
+                attributes.Add(attr.Get<AttributeSyntax>());
             }
-            context.Put(MakeAttributeList(
-                o.ContextOpt<XP.AttributeTargetContext>(list.Target)?.Get<AttributeTargetSpecifierSyntax>(),
+            n.Put(MakeAttributeList(
+                o.NodeOpt(list.Target)?.Get<AttributeTargetSpecifierSyntax>(),
                 attributes));
             _pool.Free(attributes);
         }
 
-        private void LowerAttributeTarget(XP.AttributeTargetContext context, XsOrigin o)
+        // the parts removeAttribute reads and writes, from an attributes context (ANTLR path) or its side object
+
+        /// <summary>The attribute blocks of an <c>attributes</c> context or of its side object.</summary>
+        private static IEnumerable<IXParseTree> AttributeBlocks(IXParseTree attributes)
         {
-            PutAttributeTarget(context, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
+            if (attributes is XsNode n)
+            {
+                var o = n.Origin;
+                return o.Items<XS.AttributeListSyntax>().Select(list => (IXParseTree)o.Node(list)).ToList();
+            }
+            return ((XP.AttributesContext)attributes)._AttrBlk;
         }
 
-        private void LowerAttribute(XP.AttributeContext context, XsOrigin o)
+        /// <summary>A VO string block (<c>String=BRACKETED_STRING_CONST</c>): its side object is a carrier, its attributes are parsed later.</summary>
+        private static bool IsStringAttributeBlock(XsNode block)
+            => block.Origin.Token(block.Origin.Red<XS.AttributeListSyntax>().OpenBracketToken).Type == XSharpLexer.BRACKETED_STRING_CONST;
+
+        /// <summary>The attributes of an attribute block (none in a VO string block before it is parsed).</summary>
+        private static IEnumerable<IXParseTree> BlockAttributes(IXParseTree block)
         {
+            if (block is XsNode n)
+            {
+                if (IsStringAttributeBlock(n))
+                {
+                    return Array.Empty<IXParseTree>();
+                }
+                var o = n.Origin;
+                return o.Red<XS.AttributeListSyntax>().Attributes.Select(a => (IXParseTree)o.Node(a)).ToList();
+            }
+            return ((XP.AttributeBlockContext)block)._Attributes;
+        }
+
+        /// <summary>The name of an attribute as ANTLR's <c>GetText()</c> gives it.</summary>
+        private static string AttributeNameText(IXParseTree attr)
+        {
+            if (attr is XsNode n)
+            {
+                return TokenText(n.Origin, n.Origin.Red<XS.AttributeSyntax>().Name);
+            }
+            return ((XP.AttributeContext)attr).Name.GetText();
+        }
+
+        private static bool IsRemovedAttribute(IXParseTree attr)
+            => attr is XsNode n ? n.IsRemovedAttribute : ((XP.AttributeContext)attr).Removed;
+
+        private static void MarkAttributeRemoved(IXParseTree attr)
+        {
+            if (attr is XsNode n)
+                n.MarkAttributeRemoved();
+            else
+                ((XP.AttributeContext)attr).Removed = true;
+        }
+
+        /// <summary>The result of an attribute block again, without the removed attributes; a VO string block gets an empty list.</summary>
+        private void RelowerAttributeBlock(IXParseTree block)
+        {
+            if (block is not XsNode n)
+            {
+                PutAttributeBlock((XP.AttributeBlockContext)block);
+            }
+            else if (IsStringAttributeBlock(n))
+            {
+                // what PutAttributeBlock gives a string block: no attributes, no target
+                var none = _pool.AllocateSeparated<AttributeSyntax>();
+                n.Put(MakeAttributeList(null, none));
+                _pool.Free(none);
+            }
+            else
+            {
+                LowerAttributeBlock(n);
+            }
+        }
+
+        /// <summary>The attribute lists of an <c>attributes</c> context or of its side object again.</summary>
+        private void RelowerAttributes(IXParseTree attributes)
+        {
+            if (attributes is XsNode n)
+                LowerAttributes(n);
+            else
+                PutAttributes((XP.AttributesContext)attributes);
+        }
+
+        private void LowerAttributeTarget(XsNode n)
+        {
+            var o = n.Origin;
+            PutAttributeTarget(n, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
+        }
+
+        private void LowerAttribute(XsNode n)
+        {
+            var o = n.Origin;
             var a = o.Red<XS.AttributeSyntax>();
             var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
             if (a.ArgumentList != null)
@@ -1542,31 +1628,32 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         arguments.AddSeparator(SyntaxFactory.CommaToken);
                     }
-                    arguments.Add(o.Context<XP.AttributeParamContext>(arg).Get<AttributeArgumentSyntax>());
+                    arguments.Add(o.Node(arg).Get<AttributeArgumentSyntax>());
                 }
             }
-            context.Put(_syntaxFactory.Attribute(
-                name: o.Context<XP.NameContext>(a.Name).Get<NameSyntax>(),
+            n.Put(_syntaxFactory.Attribute(
+                name: o.Node(a.Name).Get<NameSyntax>(),
                 argumentList: MakeAttributeArgumentList(arguments)));
             _pool.Free(arguments);
         }
 
         /// <summary>An attribute argument: <c>Name := expression</c> (propertyAttributeParam) or an expression (exprAttributeParam).</summary>
-        private void LowerAttributeParam(XP.AttributeParamContext context, XsOrigin o)
+        private void LowerAttributeParam(XsNode n)
         {
+            var o = n.Origin;
             var arg = o.Red<XS.AttributeArgumentSyntax>();
-            var expr = o.Context<XP.ExpressionContext>(arg.Expression).Get<ExpressionSyntax>();
+            var expr = o.Node(arg.Expression).Get<ExpressionSyntax>();
             if (arg.Name != null)
             {
-                context.Put(_syntaxFactory.AttributeArgument(
-                    _syntaxFactory.NameEquals(o.Context<XP.IdentifierNameContext>(arg.Name).Get<IdentifierNameSyntax>(),
+                n.Put(_syntaxFactory.AttributeArgument(
+                    _syntaxFactory.NameEquals(o.Node(arg.Name).Get<IdentifierNameSyntax>(),
                         SyntaxFactory.EqualsToken),
                     null,
                     expr));
             }
             else
             {
-                context.Put(_syntaxFactory.AttributeArgument(null, null, expr));
+                n.Put(_syntaxFactory.AttributeArgument(null, null, expr));
             }
         }
 
@@ -1581,14 +1668,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return sb.ToString();
         }
 
-        private void LowerGlobalAttributes(XP.GlobalAttributesContext context, XsOrigin o)
+        private void LowerGlobalAttributes(XsNode n)
         {
+            var o = n.Origin;
             var list = o.Red<XS.GlobalAttributeDeclarationSyntax>().AttributeList;
             bool isAssembly = o.Token(list.Target.Identifier).Text.Equals("assembly", StringComparison.CurrentCultureIgnoreCase);
             var attributes = _pool.AllocateSeparated<AttributeSyntax>();
             foreach (var a in list.Attributes)
             {
-                var attrCtx = o.Context<XP.AttributeContext>(a);
+                var attr = o.Node(a);
                 if (attributes.Count > 0)
                 {
                     attributes.AddSeparator(SyntaxFactory.CommaToken);
@@ -1598,19 +1686,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     var args = a.ArgumentList?.Arguments;
                     int count = args?.Count ?? 0;
-                    ExpandVersionWildcard(attrCtx, TokenText(o, a.Name), count, count > 0 ? o.Token(args.Value[0].GetFirstToken()) : null);
+                    ExpandVersionWildcard(attr, TokenText(o, a.Name), count, count > 0 ? o.Token(args.Value[0].GetFirstToken()) : null);
                 }
-                attributes.Add(attrCtx.Get<AttributeSyntax>());
+                attributes.Add(attr.Get<AttributeSyntax>());
             }
-            context.Put(MakeAttributeList(
-                o.Context<XP.GlobalAttributeTargetContext>(list.Target).Get<AttributeTargetSpecifierSyntax>(),
+            n.Put(MakeAttributeList(
+                o.Node(list.Target).Get<AttributeTargetSpecifierSyntax>(),
                 attributes));
             _pool.Free(attributes);
         }
 
-        private void LowerGlobalAttributeTarget(XP.GlobalAttributeTargetContext context, XsOrigin o)
+        private void LowerGlobalAttributeTarget(XsNode n)
         {
-            PutGlobalAttributeTarget(context, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
+            var o = n.Origin;
+            PutGlobalAttributeTarget(n, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
         }
 
         private static int ParameterCount(XsOrigin o) => o.Red<XS.ParameterListSyntax>().Parameters.Count;
@@ -1621,27 +1710,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// The parameters; an untyped one outside CLIPPER and ACCESS/ASSIGN gets the type of the next typed parameter, else USUAL
         /// (see ExitParameterList).
         /// </summary>
-        protected virtual void LowerParameterList(XP.ParameterListContext context, XsOrigin o)
+        protected virtual void LowerParameterList(XsNode n)
         {
+            var o = n.Origin;
             var ps = o.Red<XS.ParameterListSyntax>().Parameters;
             var @params = _pool.AllocateSeparated<ParameterSyntax>();
             for (int i = 0; i < ps.Count; i++)
             {
                 var p = ps[i];
-                var paramCtx = o.Context<XP.ParameterContext>(p);
-                var paramNode = paramCtx.Get<ParameterSyntax>();
+                var param = o.Node(p);
+                var paramNode = param.Get<ParameterSyntax>();
                 bool isClipper = CurrentMember?.Data.HasClipperCallingConvention ?? false;
                 bool isProperty = CurrentMember?.Data.IsProperty ?? false;
                 if (o.Token(p.AsKeyword) == null && !IsEllipsis(o, p) &&
                     !isClipper && !isProperty)
                 {
                     var parType = "USUAL";
-                    XP.DatatypeContext dt = null;
+                    IXParseTree dt = null;
                     for (int j = i + 1; j < ps.Count; j++)
                     {
                         if (o.Token(ps[j].AsKeyword) != null)
                         {
-                            dt = o.Context<XP.DatatypeContext>(ps[j].Type);
+                            dt = o.Node(ps[j].Type);
                             break;
                         }
                     }
@@ -1656,7 +1746,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         callconv = mcc.CC.GetText();
                     }
-                    _parseErrors.Add(new ParseErrorData(paramCtx, ErrorCode.WRN_ParameterMustBeTyped, o.Token(p.Identifier).Text, callconv, parType));
+                    _parseErrors.Add(new ParseErrorData(param, ErrorCode.WRN_ParameterMustBeTyped, o.Token(p.Identifier).Text, callconv, parType));
                 }
 
                 if (@params.Count > 0)
@@ -1664,54 +1754,68 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                 @params.Add(paramNode);
             }
-            context.Put(_syntaxFactory.ParameterList(
+            n.Put(_syntaxFactory.ParameterList(
                 SyntaxFactory.OpenParenToken,
                 @params,
                 SyntaxFactory.CloseParenToken));
             _pool.Free(@params);
         }
 
-        /// <summary>The first parameter, typed and without SELF, of a method with [Extension] gets SELF (<see cref="SetExtensionSelf"/>).</summary>
-        private void LowerEnterParameter(XP.ParameterContext context, XsOrigin o)
+        /// <summary>
+        /// Is the side object of a parameter the first one of a <c>parameterList</c> (the ANTLR test: the parent is a
+        /// <c>ParameterListContext</c> with an origin whose first parameter is this one)?
+        /// </summary>
+        internal static bool IsFirstOfParameterList(XsNode parameter)
         {
-            var p = o.Red<XS.ParameterSyntax>();
-            if (o.Token(p.SelfKeyword) == null && o.Token(p.AsKeyword) != null &&
-                context.Parent is XP.ParameterListContext { XsOrigin: { } lo })
+            if (parameter.Parent is not { Kind: XsSyntaxKind.ParameterList } list)
             {
-                var ps = lo.Red<XS.ParameterListSyntax>().Parameters;
-                if (ps.Count > 0 && lo.Context<XP.ParameterContext>(ps[0]) == context)
-                {
-                    SetExtensionSelf(context);
-                }
+                return false;
+            }
+            var lo = list.Origin;
+            var ps = lo.Red<XS.ParameterListSyntax>().Parameters;
+            return ps.Count > 0 && lo.Node(ps[0]) == parameter;
+        }
+
+        /// <summary>The first parameter, typed and without SELF, of a method with [Extension] gets SELF (<see cref="SetExtensionSelf"/>).</summary>
+        private void LowerEnterParameter(XsNode n)
+        {
+            var o = n.Origin;
+            var p = o.Red<XS.ParameterSyntax>();
+            if (o.Token(p.SelfKeyword) == null && o.Token(p.AsKeyword) != null && IsFirstOfParameterList(n))
+            {
+                // the SELF is transformation state on the parameter's context, read by ParameterModifierTokens and MethodParts
+                SetExtensionSelf((XP.ParameterContext)n.Context);
             }
         }
 
         /// <summary>
         /// The modifier tokens of a parameter (<see cref="ParameterModifierTokens(XP.ParameterDeclModsContext, bool)"/>) from the
-        /// parameter's node, the origin of its <c>parameterDeclMods</c>.
+        /// side object of its <c>parameterDeclMods</c>, whose origin is the parameter's node.
         /// </summary>
-        private static List<IToken> ParameterModifierTokens(XsOrigin mo, XP.ParameterDeclModsContext mods)
+        private static List<IToken> ParameterModifierTokens(XsNode mods)
         {
+            var mo = mods.Origin;
             if (mo.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.LambdaParameterSyntax lp)
             {
                 // a typed parameter of a lambda: no SELF and no attributes
                 return new List<IToken> { mo.Token(lp.AsKeyword) ?? mo.Token(lp.Modifier) };
             }
             var p = mo.Red<XS.ParameterSyntax>();
-            var self = mo.Token(p.SelfKeyword) ?? ((XP.ParameterContext)mods.Parent).ExtensionSelf;
+            var self = mo.Token(p.SelfKeyword) ?? mods.Parent.ExtensionSelf;
             return ParameterModifierTokens(new[] { mo.Token(p.AsKeyword) }, self, mods.IsParams);
         }
 
-        private void LowerParameterDeclMods(XP.ParameterDeclModsContext context, XsOrigin o)
+        private void LowerParameterDeclMods(XsNode n)
         {
-            PutParameterModifiers(context, ParameterModifierTokens(o, context));
+            PutParameterModifiers(n, ParameterModifierTokens(n));
         }
 
-        private void LowerParameter(XP.ParameterContext context, XsOrigin o)
+        private void LowerParameter(XsNode n)
         {
+            var o = n.Origin;
             var p = o.Red<XS.ParameterSyntax>();
-            var attributes = o.Attributes<XP.AttributesContext>(p.AttributeLists);
-            var mods = o.Token(p.AsKeyword) != null ? o.Context<XP.ParameterDeclModsContext>(p.AsKeyword) : null;
+            var attributes = o.AttributesNode(p.AttributeLists);
+            var mods = o.Token(p.AsKeyword) != null ? o.Node(p.AsKeyword) : null;
             bool hasParamArrayAttribute = false;
             var attributeList = getAttributes(attributes);
             if (hasAttribute(attributeList, "ParamArray"))
@@ -1720,25 +1824,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 removeAttribute(attributes, "ParamArray");
                 attributeList = getAttributes(attributes);
                 // any AS, IS, REF or OUT becomes PARAMS, CONST stays
-                mods.IsParams = true;
-                PutParameterModifiers(mods, ParameterModifierTokens(mods.XsOrigin, mods));
+                mods.MarkParams();
+                PutParameterModifiers(mods, ParameterModifierTokens(mods));
             }
 
             var id = o.Token(p.Identifier);
             if (id.Type == XP.ELLIPSIS)
             {
-                context.Put(_syntaxFactory.Parameter(
+                n.Put(_syntaxFactory.Parameter(
                     attributeLists: default,
                     modifiers: default,
                     type: null,
                     identifier: id.SyntaxLiteralValue(_options), null));
                 return;
             }
-            TypeSyntax type = _getParameterType(context);
+            TypeSyntax type = _getParameterType(mods != null ? o.Node(p.Type) : null, n);
             type.XCanBeVoStruct = true;
             if (mods != null)
             {
-                foreach (var token in ParameterModifierTokens(mods.XsOrigin, mods))
+                foreach (var token in ParameterModifierTokens(mods))
                 {
                     if (token.Type == XP.IS)
                     {
@@ -1748,12 +1852,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
 
-            var def = o.Token(p.AssignToken) != null ? o.Context<XP.ExpressionContext>(p.DefaultValue) : null;
+            var def = o.Token(p.AssignToken) != null ? o.Node(p.DefaultValue) : null;
             var par = _syntaxFactory.Parameter(
                 attributeLists: attributeList,
                 modifiers: mods?.GetList<SyntaxToken>() ?? default,
                 type: type,
-                identifier: o.Context<XP.IdentifierContext>(p.Identifier).Get<SyntaxToken>(),
+                identifier: o.Node(p.Identifier).Get<SyntaxToken>(),
                 @default: def == null ? null : _syntaxFactory.EqualsValueClause(
                     SyntaxFactory.EqualsToken,
                     def.Get<ExpressionSyntax>()));
@@ -1762,61 +1866,66 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 par = par.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExplicitParamArrayOrCollection));
             }
-            context.Put(par);
+            n.Put(par);
         }
 
-        private void LowerTypeparameters(XP.TypeparametersContext context, XsOrigin o)
+        private void LowerTypeparameters(XsNode n)
         {
+            var o = n.Origin;
             var parameters = _pool.AllocateSeparated<TypeParameterSyntax>();
             foreach (var tp in o.Red<XS.TypeParameterListSyntax>().Parameters)
             {
                 if (parameters.Count > 0)
                     parameters.AddSeparator(SyntaxFactory.CommaToken);
-                parameters.Add(o.Context<XP.TypeparameterContext>(tp).Get<TypeParameterSyntax>());
+                parameters.Add(o.Node(tp).Get<TypeParameterSyntax>());
             }
-            context.Put(_syntaxFactory.TypeParameterList(SyntaxFactory.MakeToken(SyntaxKind.LessThanToken),
+            n.Put(_syntaxFactory.TypeParameterList(SyntaxFactory.MakeToken(SyntaxKind.LessThanToken),
                 parameters,
                 SyntaxFactory.MakeToken(SyntaxKind.GreaterThanToken)));
             _pool.Free(parameters);
         }
 
-        private void LowerTypeparameter(XP.TypeparameterContext context, XsOrigin o)
+        private void LowerTypeparameter(XsNode n)
         {
+            var o = n.Origin;
             var tp = o.Red<XS.TypeParameterSyntax>();
-            context.Put(_syntaxFactory.TypeParameter(
-                attributeLists: getAttributes(o.Attributes<XP.AttributesContext>(tp.AttributeLists)),
+            n.Put(_syntaxFactory.TypeParameter(
+                attributeLists: getAttributes(o.AttributesNode(tp.AttributeLists)),
                 varianceKeyword: o.Token(tp.VarianceKeyword)?.SyntaxKeyword(),
-                identifier: o.Context<XP.IdentifierContext>(tp.Identifier).Get<SyntaxToken>()));
+                identifier: o.Node(tp.Identifier).Get<SyntaxToken>()));
         }
 
-        private void LowerConstraintsClause(XP.TypeparameterconstraintsclauseContext context, XsOrigin o)
+        private void LowerConstraintsClause(XsNode n)
         {
+            var o = n.Origin;
             var clause = o.Red<XS.TypeParameterConstraintClauseSyntax>();
             var constraints = _pool.AllocateSeparated<TypeParameterConstraintSyntax>();
             foreach (var c in clause.Constraints)
             {
                 if (constraints.Count > 0)
                     constraints.AddSeparator(SyntaxFactory.CommaToken);
-                constraints.Add(o.Context<XP.TypeparameterconstraintContext>(c).Get<TypeParameterConstraintSyntax>());
+                constraints.Add(o.Node(c).Get<TypeParameterConstraintSyntax>());
             }
-            context.Put(_syntaxFactory.TypeParameterConstraintClause(
+            n.Put(_syntaxFactory.TypeParameterConstraintClause(
                 SyntaxFactory.MakeToken(SyntaxKind.WhereKeyword),
-                o.Context<XP.IdentifierNameContext>(clause.Name).Get<IdentifierNameSyntax>(),
+                o.Node(clause.Name).Get<IdentifierNameSyntax>(),
                 SyntaxFactory.ColonToken,
                 constraints));
             _pool.Free(constraints);
         }
 
-        private void LowerTypeConstraint(XP.TypeConstraintContext context, XsOrigin o)
+        private void LowerTypeConstraint(XsNode n)
         {
+            var o = n.Origin;
             var t = o.Red<XS.TypeConstraintSyntax>();
-            context.Put(_syntaxFactory.TypeConstraint(o.ContextOpt<XP.TypeNameContext>(t.Type)?.Get<TypeSyntax>() ?? MissingType()));
+            n.Put(_syntaxFactory.TypeConstraint(o.NodeOpt(t.Type)?.Get<TypeSyntax>() ?? MissingType()));
         }
 
-        private void LowerClassOrStructConstraint(XP.ClassOrStructConstraintContext context, XsOrigin o)
+        private void LowerClassOrStructConstraint(XsNode n)
         {
+            var o = n.Origin;
             var key = o.Token(o.Red<XS.ClassOrStructConstraintSyntax>().Keyword);
-            context.Put(_syntaxFactory.ClassOrStructConstraint(
+            n.Put(_syntaxFactory.ClassOrStructConstraint(
                 key.ConstraintKind(),
                 key.SyntaxKeyword(),
                 questionToken: null));
@@ -1871,35 +1980,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return tokens;
         }
 
-        /// <summary>The signature parts of a declaration node (<see cref="XsSignature"/>) as the contexts the bridge built for them.</summary>
+        /// <summary>The signature parts of a declaration node (<see cref="XsSignature"/>) as the side objects of the contexts the bridge built for them.</summary>
         protected static MemberParts WithSignature(MemberParts parts, XsOrigin o)
         {
             var s = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>());
-            parts.Id = o.Context<XP.IdentifierContext>(s.Identifier);
+            parts.Id = o.Node(s.Identifier);
             parts.Name = o.Token(s.Identifier).Text;
-            parts.TypeParameters = o.ContextOpt<XP.TypeparametersContext>(s.TypeParameters);
-            parts.ParamList = o.ContextOpt<XP.ParameterListContext>(s.Parameters);
+            parts.TypeParameters = o.NodeOpt(s.TypeParameters);
+            parts.ParamList = o.NodeOpt(s.Parameters);
+            parts.ParamCount = s.Parameters?.Parameters.Count ?? 0;
             if (o.Token(s.AsKeyword) != null)
             {
-                parts.ReturnType = o.Context<XP.DatatypeContext>(s.ReturnType);
+                parts.ReturnType = o.Node(s.ReturnType);
                 parts.ReturnTypeText = TokenText(o, s.ReturnType);
             }
-            var constraints = new List<XP.TypeparameterconstraintsclauseContext>(s.Constraints.Count);
+            var constraints = new List<XsNode>(s.Constraints.Count);
             foreach (var c in s.Constraints)
             {
-                constraints.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(c));
+                constraints.Add(o.Node(c));
             }
             parts.Constraints = constraints;
             parts.CC = CallingConvention(o);
-            parts.ExpressionBody = s.ExpressionBody != null ? o.Context<XP.ExpressionContext>(s.ExpressionBody.Expression) : null;
+            parts.ExpressionBody = s.ExpressionBody != null ? o.Node(s.ExpressionBody.Expression) : null;
             return parts;
         }
 
-        /// <summary>The <c>callingconvention</c> context of a declaration node, null without a calling convention.</summary>
-        protected static XP.CallingconventionContext CallingConvention(XsOrigin o)
+        /// <summary>The side object of the <c>callingconvention</c> of a declaration node, null without a calling convention.</summary>
+        protected static XsNode CallingConvention(XsOrigin o)
         {
             var cc = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>()).CallingConvention;
-            return o.Token(cc) != null ? o.Context<XP.CallingconventionContext>(cc) : null;
+            return o.Token(cc) != null ? o.Node(cc) : null;
         }
 
         /// <summary>The calling convention token of a declaration node (the origin of its <c>callingconvention</c>).</summary>
@@ -1926,52 +2036,87 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return (parameters, o.Token(s.CallingConvention), returnType);
         }
 
-        private void LowerFuncprocModifiers(XP.FuncprocModifiersContext context, XsOrigin o)
+        /// <summary>
+        /// The number of statements of a member's body: the statements' side objects of a lowered block
+        /// (<see cref="BlockStatements(XsOrigin)"/>); a constructor's block, which the bridge builds after its chain without
+        /// registering the statements, counts the body's statements after the first <paramref name="skip"/>, without the empty
+        /// UDC statements the bridge folds into the end of statement before them.
+        /// </summary>
+        internal static int StatementCount(XsOrigin o, XS.StatementBlockSyntax body, int skip = 0)
         {
-            PutFuncprocModifiers(context, ModifierTokens(o));
+            var block = o.Node(body);
+            if (block.IsLinkTarget)
+            {
+                return BlockStatements(block.Origin).Count;
+            }
+            int count = 0;
+            int i = 0;
+            foreach (var s in body.Statements)
+            {
+                if (i++ < skip || s is XS.UdcStatementSyntax { Tokens.Count: 0 })
+                {
+                    continue;
+                }
+                count++;
+            }
+            return count;
         }
 
-        private void LowerEnterFuncproc(XP.FuncprocContext context, XsOrigin o)
+        private void LowerFuncprocModifiers(XsNode n)
         {
+            // EXTERN (set in EnterVodll) and IsStaticVisible are transformation state on the context
+            PutFuncprocModifiers((XP.FuncprocModifiersContext)n.Context, ModifierTokens(n.Origin));
+        }
+
+        private void LowerEnterFuncproc(XsNode n)
+        {
+            var o = n.Origin;
             var f = o.Red<XS.FunctionDeclarationSyntax>();
-            SetFuncprocData(context, o.Token(f.Keyword), o.Token(f.Identifier).Text,
-                o.Token(f.AsKeyword) != null ? o.Context<XP.DatatypeContext>(f.ReturnType) : null);
+            // the member data and the entity are transformation state on the context
+            SetFuncprocData((XP.FuncprocContext)n.Context, o.Token(f.Keyword), o.Token(f.Identifier).Text,
+                o.Token(f.AsKeyword) != null ? o.Node(f.ReturnType) : null);
         }
 
-        private void LowerFuncproc(XP.FuncprocContext context, XsOrigin o)
+        private void LowerFuncproc(XsNode n)
         {
+            var o = n.Origin;
             var f = o.Red<XS.FunctionDeclarationSyntax>();
             var parts = new MemberParts
             {
                 Keyword = o.Token(f.Keyword),
                 // VO style after the signature, else XPP style before FUNCTION / PROCEDURE
                 InitExit = o.Token(f.InitExitClause) ?? o.Token(f.InitExitPrefix),
-                Attributes = o.Attributes<XP.AttributesContext>(f.AttributeLists),
-                Modifiers = f.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
-                End = o.Context<XP.EosContext>(f.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(f.Body),
+                Attributes = o.AttributesNode(f.AttributeLists),
+                Modifiers = f.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                End = o.Node(f.Eos),
+                StmtBlk = o.Node(f.Body),
+                StatementCount = StatementCount(o, f.Body),
             };
-            PutFuncproc(context, WithSignature(parts, o));
+            // the entity's member data and body are transformation state on the context
+            PutFuncproc((XP.FuncprocContext)n.Context, WithSignature(parts, o));
         }
 
         private static IToken LocalfuncprocKeyword(XsOrigin o) => o.Token(o.Red<XS.LocalFunctionStatementSyntax>().Keyword);
 
-        private void LowerLocalfuncproc(XP.LocalfuncprocContext context, XsOrigin o)
+        private void LowerLocalfuncproc(XsNode n)
         {
+            var o = n.Origin;
             var lf = o.Red<XS.LocalFunctionStatementSyntax>();
             var parts = new MemberParts
             {
                 Keyword = o.Token(lf.Keyword),
-                Modifiers = lf.Modifiers.Count > 0 ? o.Own<XP.LocalfuncprocModifiersContext>(XsRole.Modifiers) : null,
-                End = o.Context<XP.EosContext>(lf.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(lf.Body),
+                Modifiers = lf.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                End = o.Node(lf.Eos),
+                StmtBlk = o.Node(lf.Body),
+                StatementCount = StatementCount(o, lf.Body),
             };
-            PutLocalfuncproc(context, WithSignature(parts, o));
+            // the entity's member data and body are transformation state on the context
+            PutLocalfuncproc((XP.LocalfuncprocContext)n.Context, WithSignature(parts, o));
         }
 
-        private void LowerLocalFunctionStmt(XP.LocalFunctionStmtContext context, XsOrigin o)
+        private void LowerLocalFunctionStmt(XsNode n)
         {
-            context.Put(o.Own<XP.LocalfuncprocContext>(XsRole.Declaration).Get<StatementSyntax>());
+            n.Put(n.Origin.OwnNode(XsRole.Declaration).Get<StatementSyntax>());
         }
 
         #endregion
@@ -1984,25 +2129,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var name = o.Token(className);
             if (name != null)
             {
-                parts.ClassId = o.Context<XP.IdentifierContext>(className);
+                parts.ClassId = o.Node(className);
                 parts.ClassName = name.Text;
             }
         }
 
-        private void LowerMemberModifiers(XP.MemberModifiersContext context, XsOrigin o)
+        private void LowerMemberModifiers(XsNode n)
         {
+            var o = n.Origin;
             // the modifiers of a method, an event or a property; only a method can be generic
             var m = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() as XS.MethodDeclarationSyntax;
-            PutMemberModifiers(context, ModifierTokens(o), m != null && (m.TypeParameterList != null || m.ConstraintClauses.Count > 0));
+            PutMemberModifiers(n, ModifierTokens(o), m != null && (m.TypeParameterList != null || m.ConstraintClauses.Count > 0),
+                IsInType(n, XsSyntaxKind.InterfaceDeclaration), IsInType(n, XsSyntaxKind.StructureDeclaration));
         }
 
         /// <summary>The name of a method node.</summary>
         protected static string MethodName(XsOrigin o) => o.Token(o.Red<XS.MethodDeclarationSyntax>().Identifier).Text;
 
-        private static void LowerEnterMethod(XP.MethodContext context, XsOrigin o)
+        private static void LowerEnterMethod(XsNode n)
         {
+            var o = n.Origin;
             var m = o.Red<XS.MethodDeclarationSyntax>();
-            SetMethodData(context, o.Token(m.Keyword).Type, m.Modifiers.Count > 0 ? ModifierTokens(o) : null);
+            // the member data is transformation state on the context
+            SetMethodData((XP.MethodContext)n.Context, o.Token(m.Keyword).Type, m.Modifiers.Count > 0 ? ModifierTokens(o) : null);
         }
 
         /// <summary>The parts of a method node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
@@ -2012,31 +2161,51 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var parts = new MemberParts
             {
                 Keyword = o.Token(m.Keyword),
-                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
-                ExplicitIface = m.ExplicitInterface != null ? o.Context<XP.NameDotContext>(m.ExplicitInterface) : null,
-                End = o.Context<XP.EosContext>(m.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+                Attributes = o.AttributesNode(m.AttributeLists),
+                ExplicitIface = m.ExplicitInterface != null ? o.Node(m.ExplicitInterface) : null,
+                End = o.Node(m.Eos),
+                StmtBlk = o.Node(m.Body),
+                StatementCount = StatementCount(o, m.Body),
             };
             if (m.Modifiers.Count > 0)
             {
-                parts.Modifiers = o.Own<XP.MemberModifiersContext>(XsRole.Modifiers);
+                parts.Modifiers = o.OwnNode(XsRole.Modifiers);
                 parts.ModifierTokens = ModifierTokens(o);
             }
             WithClassClause(parts, o, m.ClassName);
             if (m.ParameterList?.Parameters.Count > 0)
             {
                 var p = m.ParameterList.Parameters[0];
-                parts.FirstParam = o.Context<XP.ParameterContext>(p);
+                var first = o.Node(p);
+                parts.FirstParam = first;
                 parts.FirstParamSelf = o.Token(p.SelfKeyword);
+                // the SELF of [Extension], set in EnterParameter
+                parts.FirstParamExtensionSelf = first.ExtensionSelf;
                 // the parameter's modifiers (with an AS clause) get SELF from the parameter or from [Extension]
-                parts.FirstParamSelfModifier = o.Token(p.AsKeyword) != null && (parts.FirstParamSelf ?? parts.FirstParam.ExtensionSelf) != null;
+                parts.FirstParamSelfModifier = o.Token(p.AsKeyword) != null && (parts.FirstParamSelf ?? parts.FirstParamExtensionSelf) != null;
             }
             return WithSignature(parts, o);
         }
 
-        private void LowerMethod(XP.MethodContext context, XsOrigin o)
+        private void LowerMethod(XsNode n)
         {
-            PutMethod(context, MethodParts(o));
+            // the entity's member data, class nesting and body are transformation state on the context
+            PutMethod((XP.MethodContext)n.Context, MethodParts(n.Origin));
+        }
+
+        /// <summary>
+        /// Is the first statement of a constructor's body its chain call (<c>SUPER(...)</c> / <c>SELF(...)</c>)? The condition the
+        /// bridge builds a <c>constructorchain</c> on (ContextBridge.Constructor), the ANTLR type test of the statement's context.
+        /// </summary>
+        internal static bool IsConstructorChain(XsOrigin o, XS.StatementBlockSyntax body)
+        {
+            if (body.Statements.Count == 0 || body.Statements[0] is not XS.ExpressionStatementSyntax es || es.Expressions.Count != 1 ||
+                es.Expressions[0] is not XS.InvocationExpressionSyntax inv || inv.Expression is not XS.NameExpressionSyntax callee)
+            {
+                return false;
+            }
+            var type = o.Token(callee.Identifier)?.Type;
+            return type == XSharpLexer.SELF || type == XSharpLexer.SUPER;
         }
 
         /// <summary>The parts of a constructor node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
@@ -2046,26 +2215,32 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var parts = new MemberParts
             {
                 Keyword = o.Token(c.ConstructorKeyword),
-                Attributes = o.Attributes<XP.AttributesContext>(c.AttributeLists),
-                Modifiers = c.Modifiers.Count > 0 ? o.Own<XP.ConstructorModifiersContext>(XsRole.Modifiers) : null,
-                ParamList = o.ContextOpt<XP.ParameterListContext>(c.ParameterList),
+                Attributes = o.AttributesNode(c.AttributeLists),
+                Modifiers = c.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ParamList = o.NodeOpt(c.ParameterList),
                 CC = CallingConvention(o),
-                ExpressionBody = c.ExpressionBody != null ? o.Context<XP.ExpressionContext>(c.ExpressionBody.Expression) : null,
-                End = o.Context<XP.EosContext>(c.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(c.Body),
+                ExpressionBody = c.ExpressionBody != null ? o.Node(c.ExpressionBody.Expression) : null,
+                End = o.Node(c.Eos),
+                StmtBlk = o.Node(c.Body),
             };
             WithClassClause(parts, o, c.ClassName);
             // a chain call (SUPER(...) / SELF(...)) is the first statement of the body
-            if (c.Body.Statements.Count > 0)
+            int skip = 0;
+            if (IsConstructorChain(o, c.Body))
             {
-                parts.Chain = o.TryContext<XSharpParserRuleContext>(c.Body.Statements[0]) as XP.ConstructorchainContext;
+                var chain = o.Node(c.Body.Statements[0]);
+                parts.Chain = chain;
+                parts.ChainArgList = chain.ChainArguments;
+                skip = 1;
             }
+            parts.StatementCount = StatementCount(o, c.Body, skip);
             return parts;
         }
 
-        private void LowerConstructor(XP.ConstructorContext context, XsOrigin o)
+        private void LowerConstructor(XsNode n)
         {
-            PutConstructor(context, ConstructorParts(o));
+            // the entity's member data, class nesting and body are transformation state on the context
+            PutConstructor((XP.ConstructorContext)n.Context, ConstructorParts(n.Origin));
         }
 
         /// <summary>The parts of a destructor node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
@@ -2075,24 +2250,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var parts = new MemberParts
             {
                 Keyword = o.Token(d.DestructorKeyword),
-                Attributes = o.Attributes<XP.AttributesContext>(d.AttributeLists),
-                Modifiers = d.Modifiers.Count > 0 ? o.Own<XP.DestructorModifiersContext>(XsRole.Modifiers) : null,
-                ExpressionBody = d.ExpressionBody != null ? o.Context<XP.ExpressionContext>(d.ExpressionBody.Expression) : null,
-                End = o.Context<XP.EosContext>(d.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(d.Body),
+                Attributes = o.AttributesNode(d.AttributeLists),
+                Modifiers = d.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ExpressionBody = d.ExpressionBody != null ? o.Node(d.ExpressionBody.Expression) : null,
+                End = o.Node(d.Eos),
+                StmtBlk = o.Node(d.Body),
+                StatementCount = StatementCount(o, d.Body),
             };
             WithClassClause(parts, o, d.ClassName);
             return parts;
         }
 
-        private void LowerDestructor(XP.DestructorContext context, XsOrigin o)
+        private void LowerDestructor(XsNode n)
         {
-            PutDestructor(context, DestructorParts(o));
+            // the entity's member data, class nesting and body are transformation state on the context
+            PutDestructor((XP.DestructorContext)n.Context, DestructorParts(n.Origin));
         }
 
         /// <summary>A method, constructor, destructor or operator in a class: the member's declaration, its sequence point ending at its first line.</summary>
-        private static void LowerMemberWrapper(XP.ClassmemberContext context, XsOrigin o)
+        private static void LowerMemberWrapper(XsNode n)
         {
+            var o = n.Origin;
             var eos = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() switch
             {
                 XS.MethodDeclarationSyntax m => m.Eos,
@@ -2101,8 +2279,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.OperatorDeclarationSyntax op => op.Eos,
                 var node => throw new InvalidOperationException("no member wrapper for " + node.GetType().Name),
             };
-            context.SetSequencePoint(o.Context<XP.EosContext>(eos));
-            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+            n.SetSequencePoint(o.Node(eos));
+            n.Put(o.OwnNode(XsRole.Node).Get<MemberDeclarationSyntax>());
         }
 
         #endregion
@@ -2110,45 +2288,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Types, namespaces and usings
 
         /// <summary>A type or an event nested in a class: its declaration.</summary>
-        private static void LowerNestedType(XP.ClassmemberContext context, XsOrigin o)
+        private static void LowerNestedType(XsNode n)
         {
-            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+            n.Put(n.Origin.OwnNode(XsRole.Node).Get<MemberDeclarationSyntax>());
         }
 
-        private static List<XP.DatatypeContext> Datatypes(XsOrigin o, IEnumerable<XS.TypeSyntax> types)
+        private static List<XsNode> Datatypes(XsOrigin o, IEnumerable<XS.TypeSyntax> types)
         {
-            var list = new List<XP.DatatypeContext>();
+            var list = new List<XsNode>();
             foreach (var t in types)
             {
-                list.Add(o.Context<XP.DatatypeContext>(t));
+                list.Add(o.Node(t));
             }
             return list;
         }
 
-        private static List<XP.TypeparameterconstraintsclauseContext> Constraints(XsOrigin o, IEnumerable<XS.TypeParameterConstraintClauseSyntax> clauses)
+        private static List<XsNode> Constraints(XsOrigin o, IEnumerable<XS.TypeParameterConstraintClauseSyntax> clauses)
         {
-            var list = new List<XP.TypeparameterconstraintsclauseContext>();
+            var list = new List<XsNode>();
             foreach (var c in clauses)
             {
-                list.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(c));
+                list.Add(o.Node(c));
             }
             return list;
         }
 
-        /// <summary>The <c>classmember</c> contexts of a type's members (<see cref="XsRole.Member"/>).</summary>
-        private static List<XP.ClassmemberContext> ClassMembers(XsOrigin o, IEnumerable<XS.MemberDeclarationSyntax> members)
+        /// <summary>The side objects of the <c>classmember</c> contexts of a type's members (<see cref="XsRole.Member"/>).</summary>
+        private static List<XsNode> ClassMembers(XsOrigin o, IEnumerable<XS.MemberDeclarationSyntax> members)
         {
-            var list = new List<XP.ClassmemberContext>();
+            var list = new List<XsNode>();
             foreach (var m in members)
             {
-                list.Add(o.Context<XP.ClassmemberContext>(m, XsRole.Member));
+                list.Add(o.Node(m, XsRole.Member));
             }
             return list;
         }
 
-        /// <summary>The <c>classModifiers</c> of a type, delegate or enum node, null without modifiers.</summary>
-        private static XP.ClassModifiersContext TypeModifiers(XsOrigin o, int count)
-            => count > 0 ? o.Own<XP.ClassModifiersContext>(XsRole.Modifiers) : null;
+        /// <summary>The side object of the <c>classModifiers</c> of a type, delegate or enum node, null without modifiers.</summary>
+        private static XsNode TypeModifiers(XsOrigin o, int count)
+            => count > 0 ? o.OwnNode(XsRole.Modifiers) : null;
 
         /// <summary>The parts of a class, structure or interface node (<see cref="TypeParts"/>), without the keyword and the base types.</summary>
         private static TypeParts TypeDeclParts(XsOrigin o)
@@ -2156,37 +2334,40 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var t = o.Red<XS.TypeDeclarationSyntax>();
             return new TypeParts
             {
-                HeaderEnd = o.Context<XP.EosContext>(t.Eos).Stop,
+                HeaderEnd = o.Node(t.Eos).Stop,
                 IsRecord = o.Token(t.RecordKeyword) != null,
-                Attributes = o.Attributes<XP.AttributesContext>(t.AttributeLists),
+                Attributes = o.AttributesNode(t.AttributeLists),
                 Modifiers = TypeModifiers(o, t.Modifiers.Count),
-                Namespace = o.ContextOpt<XP.NameDotContext>(t.NamePrefix),
-                Id = o.Context<XP.IdentifierContext>(t.Identifier),
-                TypeParameters = o.ContextOpt<XP.TypeparametersContext>(t.TypeParameterList),
-                ParamList = o.ContextOpt<XP.ParameterListContext>(t.ParameterList),
+                Namespace = o.NodeOpt(t.NamePrefix),
+                Id = o.Node(t.Identifier),
+                TypeParameters = o.NodeOpt(t.TypeParameterList),
+                ParamList = o.NodeOpt(t.ParameterList),
                 Constraints = Constraints(o, t.ConstraintClauses),
                 Members = ClassMembers(o, t.Members),
             };
         }
 
-        private void LowerClass(XP.Class_Context context, XsOrigin o)
+        private void LowerClass(XsNode n)
         {
+            var o = n.Origin;
             var t = o.Red<XS.TypeDeclarationSyntax>();
             var parts = TypeDeclParts(o);
             parts.Keyword = o.Token(t.RecordKeyword) ?? o.Token(t.Keyword);
             if (o.Token(t.InheritKeyword) != null)
             {
-                parts.BaseType = o.Context<XP.DatatypeContext>(t.BaseTypes[0]);
+                parts.BaseType = o.Node(t.BaseTypes[0]);
             }
             if (o.Token(t.ImplementsKeyword) != null)
             {
                 parts.Interfaces = Datatypes(o, t.Interfaces);
             }
-            PutClass(context, parts);
+            // the class entity and its members are transformation state on the context
+            PutClass((XP.Class_Context)n.Context, parts);
         }
 
-        private void LowerStructure(XP.Structure_Context context, XsOrigin o)
+        private void LowerStructure(XsNode n)
         {
+            var o = n.Origin;
             var t = o.Red<XS.TypeDeclarationSyntax>();
             var parts = TypeDeclParts(o);
             parts.Keyword = o.Token(t.Keyword);
@@ -2194,11 +2375,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 parts.Interfaces = Datatypes(o, t.Interfaces);
             }
-            PutStructure(context, parts);
+            // the class entity and its members are transformation state on the context
+            PutStructure((XP.Structure_Context)n.Context, parts);
         }
 
-        private void LowerInterface(XP.Interface_Context context, XsOrigin o)
+        private void LowerInterface(XsNode n)
         {
+            var o = n.Origin;
             var t = o.Red<XS.TypeDeclarationSyntax>();
             var parts = TypeDeclParts(o);
             parts.Keyword = o.Token(t.Keyword);
@@ -2211,117 +2394,140 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 parts.Interfaces = Datatypes(o, t.Interfaces);
             }
-            PutInterface(context, parts);
+            // the class entity and its members are transformation state on the context
+            PutInterface((XP.Interface_Context)n.Context, parts);
         }
 
-        private void LowerDelegate(XP.Delegate_Context context, XsOrigin o)
+        private void LowerDelegate(XsNode n)
         {
+            var o = n.Origin;
             var d = o.Red<XS.DelegateDeclarationSyntax>();
-            PutDelegate(context, new TypeParts
+            // the entity's member data is transformation state on the context
+            PutDelegate((XP.Delegate_Context)n.Context, new TypeParts
             {
                 Keyword = o.Token(d.DelegateKeyword),
                 HeaderEnd = o.Token(d.Eos),
-                Attributes = o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                Attributes = o.AttributesNode(d.AttributeLists),
                 Modifiers = TypeModifiers(o, d.Modifiers.Count),
-                Namespace = o.ContextOpt<XP.NameDotContext>(d.NamePrefix),
-                Id = o.Context<XP.IdentifierContext>(d.Identifier),
-                TypeParameters = o.ContextOpt<XP.TypeparametersContext>(d.TypeParameterList),
-                ParamList = o.ContextOpt<XP.ParameterListContext>(d.ParameterList),
-                ReturnType = o.Token(d.AsKeyword) != null ? o.Context<XP.DatatypeContext>(d.ReturnType) : null,
+                Namespace = o.NodeOpt(d.NamePrefix),
+                Id = o.Node(d.Identifier),
+                TypeParameters = o.NodeOpt(d.TypeParameterList),
+                ParamList = o.NodeOpt(d.ParameterList),
+                ReturnType = o.Token(d.AsKeyword) != null ? o.Node(d.ReturnType) : null,
                 Constraints = Constraints(o, d.ConstraintClauses),
             });
         }
 
-        private void LowerEnum(XP.Enum_Context context, XsOrigin o)
+        private void LowerEnum(XsNode n)
         {
+            var o = n.Origin;
             var e = o.Red<XS.EnumDeclarationSyntax>();
-            var members = new List<XP.EnummemberContext>(e.Members.Count);
+            var members = new List<XsNode>(e.Members.Count);
             foreach (var m in e.Members)
             {
-                members.Add(o.Context<XP.EnummemberContext>(m));
+                members.Add(o.Node(m));
             }
-            PutEnum(context, new TypeParts
+            PutEnum(n, new TypeParts
             {
                 Keyword = o.Token(e.EnumKeyword),
-                HeaderEnd = o.Context<XP.EosContext>(e.Eos).Stop,
-                Attributes = o.Attributes<XP.AttributesContext>(e.AttributeLists),
+                HeaderEnd = o.Node(e.Eos).Stop,
+                Attributes = o.AttributesNode(e.AttributeLists),
                 Modifiers = TypeModifiers(o, e.Modifiers.Count),
-                Namespace = o.ContextOpt<XP.NameDotContext>(e.NamePrefix),
-                Id = o.Context<XP.IdentifierContext>(e.Identifier),
-                BaseType = o.Token(e.BaseKeyword) != null ? o.Context<XP.DatatypeContext>(e.BaseType) : null,
+                Namespace = o.NodeOpt(e.NamePrefix),
+                Id = o.Node(e.Identifier),
+                BaseType = o.Token(e.BaseKeyword) != null ? o.Node(e.BaseType) : null,
                 EnumMembers = members,
             });
         }
 
-        private void LowerEnummember(XP.EnummemberContext context, XsOrigin o)
+        private void LowerEnummember(XsNode n)
         {
+            var o = n.Origin;
             var m = o.Red<XS.EnumMemberDeclarationSyntax>();
-            PutEnummember(context, o.Attributes<XP.AttributesContext>(m.AttributeLists), o.Context<XP.IdentifierContext>(m.Identifier),
-                o.Token(m.AssignToken) != null ? o.Context<XP.ExpressionContext>(m.Value) : null);
+            PutEnummember(n, o.AttributesNode(m.AttributeLists), o.Node(m.Identifier),
+                o.Token(m.AssignToken) != null ? o.Node(m.Value) : null);
         }
 
-        private void LowerUsing(XP.Using_Context context, XsOrigin o)
+        private void LowerUsing(XsNode n)
         {
+            var o = n.Origin;
             var u = o.Red<XS.UsingDirectiveSyntax>();
-            PutUsing(context, o.Token(u.GlobalKeyword), o.Token(u.StaticKeyword), o.Token(u.UnsafeKeyword),
-                o.ContextOpt<XP.IdentifierNameContext>(u.Alias), o.Context<XP.NameContext>(u.Name));
+            PutUsing(n, o.Token(u.GlobalKeyword), o.Token(u.StaticKeyword), o.Token(u.UnsafeKeyword),
+                o.NodeOpt(u.Alias), o.Node(u.Name));
         }
 
-        /// <summary>A namespace: its entities are the <c>entity</c> contexts of its members (<see cref="XsRole.Member"/>).</summary>
-        private void LowerNamespace(XP.Namespace_Context context, XsOrigin o)
+        /// <summary>A namespace: its entities are the side objects of the <c>entity</c> contexts of its members (<see cref="XsRole.Member"/>).</summary>
+        private void LowerNamespace(XsNode n)
         {
-            var (name, entities) = NamespaceParts(context);
-            _exitNamespace(context, name, entities);
+            var (name, entities) = NamespaceParts(n.Origin);
+            _exitNamespace(n, name, entities, IsFileScopedNamespace(n.Origin), NamespaceFullName(n, name));
         }
 
-        /// <summary>The name and the <c>entity</c> contexts of a namespace, from the node (<see cref="XsRole.Member"/>) or the context.</summary>
-        protected static (string Name, List<XSharpParserRuleContext> Entities) NamespaceParts(XP.Namespace_Context context)
+        /// <summary>The name and the side objects (carriers) of the <c>entity</c> contexts of a namespace node (<see cref="XsRole.Member"/>).</summary>
+        internal static (string Name, List<XsNode> Entities) NamespaceParts(XsOrigin o)
         {
-            var o = context.XsOrigin;
-            if (o == null)
-            {
-                return (context.Name.GetText(), new List<XSharpParserRuleContext>(context._Entities));
-            }
             var n = o.Red<XS.NamespaceDeclarationSyntax>();
-            var entities = new List<XSharpParserRuleContext>(n.Members.Count);
+            var entities = new List<XsNode>(n.Members.Count);
             foreach (var m in n.Members)
             {
-                entities.Add(o.Context<XP.EntityContext>(m, XsRole.Member));
+                entities.Add(o.Node(m, XsRole.Member));
             }
             return (TokenText(o, n.Name), entities);
         }
+
+        /// <summary>A namespace node without BEGIN: a file scoped namespace.</summary>
+        internal static bool IsFileScopedNamespace(XsOrigin o) => o.Token(o.Red<XS.NamespaceDeclarationSyntax>().BeginKeyword) == null;
+
+        /// <summary>The name of a namespace node with the names of the namespaces around it (<see cref="XsNode.EnclosingNamespace"/>).</summary>
+        internal static string NamespaceFullName(XsNode ns, string name)
+        {
+            var fullName = name;
+            for (var outer = ns.EnclosingNamespace; outer != null; outer = outer.EnclosingNamespace)
+            {
+                var oo = outer.Origin;
+                fullName = TokenText(oo, oo.Red<XS.NamespaceDeclarationSyntax>().Name) + "." + fullName;
+            }
+            return fullName;
+        }
+
+        /// <summary>
+        /// Is the side object of an <c>entity</c> an XBase++ METHOD implementation (the ANTLR test: the entity's child is an
+        /// <c>XppmethodContext</c>)? The entity's carrier is registered by its member's node.
+        /// </summary>
+        internal static bool IsXppMethodEntity(XsNode entity) => entity.Kind == XsSyntaxKind.XppMethod;
 
         #endregion
 
         #region Fields, events and operators
 
         /// <summary>A class variable declaration in a class: its fields are added to the class, the declaration itself has a result only after an error.</summary>
-        private static void LowerClsvars(XP.ClsvarsContext context, XsOrigin o)
+        private static void LowerClsvars(XsNode n)
         {
-            var member = o.Own<XSharpParserRuleContext>(XsRole.Node);
+            var member = n.Origin.OwnNode(XsRole.Node);
             if (member.CsNode != null)
-                context.Put(member.Get<MemberDeclarationSyntax>());
+                n.Put(member.Get<MemberDeclarationSyntax>());
         }
 
-        private void LowerClassvars(XP.ClassvarsContext context, XsOrigin o)
+        private void LowerClassvars(XsNode n)
         {
+            var o = n.Origin;
             var f = o.Red<XS.FieldDeclarationSyntax>();
             var tokens = ModifierTokens(o);
-            PutClassvars(context, o.Attributes<XP.AttributesContext>(f.AttributeLists), o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers),
+            PutClassvars(n, o.AttributesNode(f.AttributeLists), o.OwnNode(XsRole.Modifiers),
                 tokens, tokens.Any(t => t.Type == XP.FIXED), Classvars(o));
         }
 
         /// <summary>
-        /// The <c>classvar</c> contexts of a field declaration's declarators. A <c>classvar</c> is lowered from its context
-        /// (<see cref="VisitClassvar"/>): the type propagated from the next declarator is written to the context.
+        /// The side objects of the <c>classvar</c> contexts of a field declaration's declarators. A <c>classvar</c> is lowered from
+        /// its context (<see cref="VisitClassvar"/>): the type propagated from the next declarator is written to the context.
         /// </summary>
-        private static List<XP.ClassvarContext> Classvars(XsOrigin o)
+        private static List<XsNode> Classvars(XsOrigin o)
         {
             var f = o.Red<XS.FieldDeclarationSyntax>();
-            var vars = new List<XP.ClassvarContext>(f.Declarators.Count);
+            var vars = new List<XsNode>(f.Declarators.Count);
             foreach (var d in f.Declarators)
             {
-                vars.Add(o.Context<XP.ClassvarContext>(d));
+                vars.Add(o.Node(d));
             }
             return vars;
         }
@@ -2330,39 +2536,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private static List<IToken> EventModifierTokens(XsOrigin o)
             => o.Red<XS.EventDeclarationSyntax>().Modifiers.Count > 0 ? ModifierTokens(o) : null;
 
-        private void LowerEvent(XP.Event_Context context, XsOrigin o)
+        private void LowerEvent(XsNode n)
         {
+            var o = n.Origin;
             var e = o.Red<XS.EventDeclarationSyntax>();
             var parts = new EventParts
             {
                 Keyword = o.Token(e.EventKeyword),
-                Attributes = o.Attributes<XP.AttributesContext>(e.AttributeLists),
-                Modifiers = e.Modifiers.Count > 0 ? o.Own<XP.MemberModifiersContext>(XsRole.Modifiers) : null,
-                ExplicitIface = e.ExplicitInterface != null ? o.Context<XP.NameDotContext>(e.ExplicitInterface) : null,
-                Id = o.Context<XP.IdentifierContext>(e.Identifier),
+                Attributes = o.AttributesNode(e.AttributeLists),
+                Modifiers = e.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ExplicitIface = e.ExplicitInterface != null ? o.Node(e.ExplicitInterface) : null,
+                Id = o.Node(e.Identifier),
             };
             if (e.Accessors.Count > 0)
             {
                 // ADD and REMOVE blocks after the first line
-                parts.Multi = o.Context<XP.EosContext>(e.Eos);
-                var accessors = new List<XP.EventAccessorContext>(e.Accessors.Count);
+                parts.Multi = o.Node(e.Eos);
+                var accessors = new List<XsNode>(e.Accessors.Count);
                 foreach (var a in e.Accessors)
                 {
-                    accessors.Add(o.Context<XP.EventAccessorContext>(a));
+                    accessors.Add(o.Node(a));
                 }
                 parts.Accessors = accessors;
             }
             else
             {
                 parts.End = o.Token(e.Eos);
-                var accessors = new List<XP.EventLineAccessorContext>(e.LineAccessors.Count);
+                var accessors = new List<XsNode>(e.LineAccessors.Count);
                 foreach (var a in e.LineAccessors)
                 {
-                    accessors.Add(o.Context<XP.EventLineAccessorContext>(a));
+                    accessors.Add(o.Node(a));
                 }
                 parts.LineAccessors = accessors;
             }
-            PutEvent(context, parts);
+            // the class nesting is transformation state on the context
+            PutEvent((XP.Event_Context)n.Context, parts);
         }
 
         /// <summary>
@@ -2375,15 +2583,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var parts = new AccessorParts
             {
                 Key = o.Token(a.Keyword),
-                Attributes = o.Attributes<XP.AttributesContext>(a.AttributeLists),
-                Modifiers = a.Modifiers.Count > 0 ? o.Own<XP.AccessorModifiersContext>(XsRole.Modifiers) : null,
+                Attributes = o.AttributesNode(a.AttributeLists),
+                Modifiers = a.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
             };
             if (a.Expressions.Count > 0)
             {
                 if (IsGetKey(parts.Key))
-                    parts.Expr = o.Context<XP.ExpressionContext>(a.Expressions[0]!);
+                    parts.Expr = o.Node(a.Expressions[0]!);
                 else
-                    parts.ExprList = o.Own<XP.ExpressionListContext>(XsRole.ExpressionList);
+                    parts.ExprList = o.OwnNode(XsRole.ExpressionList);
             }
             return parts;
         }
@@ -2398,37 +2606,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return new AccessorParts
             {
                 Key = o.Token(a.Keyword),
-                Attributes = o.Attributes<XP.AttributesContext>(a.AttributeLists),
-                Modifiers = a.Modifiers.Count > 0 ? o.Own<XP.AccessorModifiersContext>(XsRole.Modifiers) : null,
-                ExpressionBody = a.ExpressionBody != null ? o.Context<XP.ExpressionContext>(a.ExpressionBody.Expression) : null,
-                StmtBlk = a.Body != null ? o.Context<XP.StatementBlockContext>(a.Body) : null,
+                Attributes = o.AttributesNode(a.AttributeLists),
+                Modifiers = a.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ExpressionBody = a.ExpressionBody != null ? o.Node(a.ExpressionBody.Expression) : null,
+                StmtBlk = a.Body != null ? o.Node(a.Body) : null,
             };
         }
 
-        private void LowerOperator(XP.Operator_Context context, XsOrigin o)
+        private void LowerOperator(XsNode n)
         {
+            var o = n.Origin;
             var op = o.Red<XS.OperatorDeclarationSyntax>();
             var parts = new OperatorParts
             {
-                End = o.Context<XP.EosContext>(op.Eos),
-                Attributes = o.Attributes<XP.AttributesContext>(op.AttributeLists),
-                Modifiers = op.Modifiers.Count > 0 ? o.Own<XP.OperatorModifiersContext>(XsRole.Modifiers) : null,
-                ParamList = o.Context<XP.ParameterListContext>(op.ParameterList),
-                ExpressionBody = op.ExpressionBody != null ? o.Context<XP.ExpressionContext>(op.ExpressionBody.Expression) : null,
-                StmtBlk = o.Context<XP.StatementBlockContext>(op.Body),
+                End = o.Node(op.Eos),
+                Attributes = o.AttributesNode(op.AttributeLists),
+                Modifiers = op.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ParamList = o.Node(op.ParameterList),
+                ParamCount = op.ParameterList.Parameters.Count,
+                ExpressionBody = op.ExpressionBody != null ? o.Node(op.ExpressionBody.Expression) : null,
+                StmtBlk = o.Node(op.Body),
             };
             int kind = o.Token(op.OperatorToken).Type;
             if (kind == XSharpLexer.IMPLICIT || kind == XSharpLexer.EXPLICIT)
             {
-                parts.Conversion = o.Context<XP.ConversionOpsContext>(op.OperatorToken);
+                parts.Conversion = o.Node(op.OperatorToken);
             }
             else
             {
-                parts.Operation = o.Context<XP.OverloadedOpsContext>(op.OperatorToken);
+                parts.Operation = o.Node(op.OperatorToken);
+                parts.OperationToken = o.Token(op.OperatorToken);
             }
             // >> is one token of the new tree (its second '>' the next stream token) or two
             parts.Gt = (XsSyntaxKind)op.OperatorToken.RawKind == XsSyntaxKind.RSHIFT ? o.SecondToken(op.OperatorToken) : o.Token(op.SecondGreaterThanToken);
-            PutOperator(context, parts);
+            // the entity's member data and body are transformation state on the context
+            PutOperator((XP.Operator_Context)n.Context, parts);
         }
 
         #endregion
@@ -2446,18 +2658,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return o.Token(p.AutoKeyword) != null || p.LineAccessors.Count > 0 ? o.Token(p.Eos) : null;
         }
 
-        private void LowerProperty(XP.PropertyContext context, XsOrigin o)
+        private void LowerProperty(XsNode n)
         {
+            var o = n.Origin;
             var p = o.Red<XS.PropertyDeclarationSyntax>();
             var parts = new PropertyParts
             {
                 Keyword = o.Token(p.PropertyKeyword),
-                Attributes = o.Attributes<XP.AttributesContext>(p.AttributeLists),
-                Modifiers = p.Modifiers.Count > 0 ? o.Own<XP.MemberModifiersContext>(XsRole.Modifiers) : null,
-                ExplicitIface = p.ExplicitInterface != null ? o.Context<XP.NameDotContext>(p.ExplicitInterface) : null,
-                ParamList = o.ContextOpt<XP.PropertyParameterListContext>(p.ParameterList),
+                Attributes = o.AttributesNode(p.AttributeLists),
+                Modifiers = p.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                ExplicitIface = p.ExplicitInterface != null ? o.Node(p.ExplicitInterface) : null,
+                ParamList = o.NodeOpt(p.ParameterList),
                 ParamCount = p.ParameterList?.Parameters.Count ?? 0,
-                Type = o.ContextOpt<XP.DatatypeContext>(p.Type),
+                Type = o.NodeOpt(p.Type),
                 Auto = o.Token(p.AutoKeyword),
                 End = PropertyEnd(o),
             };
@@ -2465,23 +2678,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (id.Type == XSharpLexer.SELF)
                 parts.Self = id;
             else
-                parts.Id = o.Context<XP.IdentifierContext>(p.Identifier);
+                parts.Id = o.Node(p.Identifier);
             if (parts.Auto != null)
             {
-                var accessors = new List<XP.PropertyAutoAccessorContext>(p.LineAccessors.Count);
+                var accessors = new List<XsNode>(p.LineAccessors.Count);
                 foreach (var a in p.LineAccessors)
                 {
-                    accessors.Add(o.Context<XP.PropertyAutoAccessorContext>(a));
+                    accessors.Add(o.Node(a));
                 }
                 parts.AutoAccessors = accessors;
-                parts.Initializer = o.ContextOpt<XP.ExpressionContext>(p.Initializer);
+                parts.Initializer = o.NodeOpt(p.Initializer);
             }
             else if (p.LineAccessors.Count > 0)
             {
-                var accessors = new List<XP.PropertyLineAccessorContext>(p.LineAccessors.Count);
+                var accessors = new List<XsNode>(p.LineAccessors.Count);
                 foreach (var a in p.LineAccessors)
                 {
-                    accessors.Add(o.Context<XP.PropertyLineAccessorContext>(a));
+                    accessors.Add(o.Node(a));
                 }
                 parts.LineAccessors = accessors;
                 var first = p.LineAccessors[0]!;
@@ -2490,46 +2703,63 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 // the accessors after the first line
-                parts.Multi = o.Context<XP.EosContext>(p.Eos);
-                var accessors = new List<XP.PropertyAccessorContext>(p.Accessors.Count);
+                parts.Multi = o.Node(p.Eos);
+                var accessors = new List<XsNode>(p.Accessors.Count);
                 foreach (var a in p.Accessors)
                 {
-                    accessors.Add(o.Context<XP.PropertyAccessorContext>(a));
+                    accessors.Add(o.Node(a));
                 }
                 parts.Accessors = accessors;
             }
-            PutProperty(context, parts);
+            // the entity's member data and class nesting are transformation state on the context
+            PutProperty((XP.PropertyContext)n.Context, parts);
         }
 
-        /// <summary>The <c>parameter</c> contexts of a property's parameter list node.</summary>
-        private static List<XP.ParameterContext> PropertyParameters(XsOrigin o)
+        /// <summary>The side objects of the <c>parameter</c> contexts of a property's parameter list node.</summary>
+        private static List<XsNode> PropertyParameters(XsOrigin o)
         {
             var list = o.Red<XS.BaseParameterListSyntax>();
-            var parameters = new List<XP.ParameterContext>(list.Parameters.Count);
+            var parameters = new List<XsNode>(list.Parameters.Count);
             foreach (var p in list.Parameters)
             {
-                parameters.Add(o.Context<XP.ParameterContext>(p));
+                parameters.Add(o.Node(p));
             }
             return parameters;
+        }
+
+        /// <summary>
+        /// Is the side object in a type of the kind (the ANTLR walks <c>isInInterface</c> and <c>isInStructure</c>: the type around
+        /// the first enclosing <c>classmember</c>, the side object registered as a member, is an interface or a structure)?
+        /// </summary>
+        internal static bool IsInType(XsNode node, XsSyntaxKind typeKind)
+        {
+            for (var p = node.Parent; p != null; p = p.Parent)
+            {
+                if (p.Role == XsRole.Member)
+                {
+                    return p.Parent?.Kind == typeKind;
+                }
+            }
+            return false;
         }
 
         /// <summary>
         /// A single line accessor of a property. An empty SET gets a body when the property is not EXTERN, ABSTRACT or in an
         /// interface and one of its first two line accessors is a GET with an expression.
         /// </summary>
-        private void LowerPropertyLineAccessor(XP.PropertyLineAccessorContext context, XsOrigin o)
+        private void LowerPropertyLineAccessor(XsNode n)
         {
-            var property = (XP.PropertyContext)context.Parent;
-            var po = property.XsOrigin;
+            var property = n.Parent;
+            var po = property.Origin;
             var p = po.Red<XS.PropertyDeclarationSyntax>();
             var modifiers = PropertyModifierTokens(po) ?? new List<IToken>();
             var isExtern = modifiers.Any(t => t.Type == XSharpLexer.EXTERN);
             var isAbstract = modifiers.Any(t => t.Type == XSharpLexer.ABSTRACT);
             // the tokens of the property's accessors are read through the property's origin
             bool HasGetExpr(XS.AccessorDeclarationSyntax a) => IsGetKey(po.Token(a.Keyword)) && a.Expressions.Count > 0;
-            var setNeedsBody = !isExtern && !isAbstract && !property.isInInterface() && p.LineAccessors.Count > 1 &&
+            var setNeedsBody = !isExtern && !isAbstract && !IsInType(property, XsSyntaxKind.InterfaceDeclaration) && p.LineAccessors.Count > 1 &&
                 (HasGetExpr(p.LineAccessors[0]!) || HasGetExpr(p.LineAccessors[1]!));
-            PutPropertyLineAccessor(context, LineAccessorParts(o), setNeedsBody);
+            PutPropertyLineAccessor(n, LineAccessorParts(n.Origin), setNeedsBody);
         }
 
         /// <summary>The keyword of an accessor node.</summary>
@@ -2541,63 +2771,66 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var a = o.Red<XS.AccessorDeclarationSyntax>();
             var parts = BlockAccessorParts(o);
             if (a.End != null)
-                parts.End = o.Context<XP.EosContext>(a.End.Eos);
+                parts.End = o.Node(a.End.Eos);
             else if (o.Token(a.Eos) != null)
-                parts.End = o.Context<XP.EosContext>(a.Eos);
+                parts.End = o.Node(a.Eos);
             return parts;
         }
 
         /// <summary>A property in a class: the property's declaration, its sequence point ending at a single line property's end.</summary>
-        private static void LowerClsproperty(XP.ClspropertyContext context, XsOrigin o)
+        private static void LowerClsproperty(XsNode n)
         {
-            context.SetSequencePoint(PropertyEnd(o));
-            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+            var o = n.Origin;
+            n.SetSequencePoint(PropertyEnd(o));
+            n.Put(o.OwnNode(XsRole.Node).Get<MemberDeclarationSyntax>());
         }
 
         #endregion
 
         #region DEFINE, GLOBAL and _DLL
 
-        private void LowerVodefine(XP.VodefineContext context, XsOrigin o)
+        private void LowerVodefine(XsNode n)
         {
+            var o = n.Origin;
             var d = o.Red<XS.DefineDeclarationSyntax>();
-            PutVodefine(context, new DefineParts
+            PutVodefine(n, new DefineParts
             {
                 D = o.Token(d.DefineKeyword),
                 End = o.Token(d.Eos),
-                Modifiers = d.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
-                Id = o.Context<XP.IdentifierContext>(d.Identifier),
-                Expr = o.Context<XP.ExpressionContext>(d.Value),
-                DataType = o.Token(d.AsKeyword) != null ? o.Context<XP.DatatypeContext>(d.Type) : null,
+                Modifiers = d.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                Id = o.Node(d.Identifier),
+                Expr = o.Node(d.Value),
+                DataType = o.Token(d.AsKeyword) != null ? o.Node(d.Type) : null,
             });
         }
 
         /// <summary>
-        /// The <c>classvar</c> contexts of a global's declarators. A <c>classvar</c> is lowered from its context
+        /// The side objects of the <c>classvar</c> contexts of a global's declarators. A <c>classvar</c> is lowered from its context
         /// (<see cref="VisitClassvar"/>): the type propagated from the next declarator is written to the context.
         /// </summary>
-        private static List<XP.ClassvarContext> GlobalVars(XsOrigin o)
+        private static List<XsNode> GlobalVars(XsOrigin o)
         {
             var g = o.Red<XS.GlobalDeclarationSyntax>();
-            var vars = new List<XP.ClassvarContext>(g.Declarators.Count);
+            var vars = new List<XsNode>(g.Declarators.Count);
             foreach (var v in g.Declarators)
             {
-                vars.Add(o.Context<XP.ClassvarContext>(v));
+                vars.Add(o.Node(v));
             }
             return vars;
         }
 
-        private void LowerVoglobal(XP.VoglobalContext context, XsOrigin o)
+        private void LowerVoglobal(XsNode n)
         {
+            var o = n.Origin;
             var g = o.Red<XS.GlobalDeclarationSyntax>();
             // GLOBAL with its modifiers, or STATIC without GLOBAL (the modifier list is this STATIC)
             var isGlobal = o.Token(g.GlobalKeyword) != null;
-            PutVoglobal(context, new GlobalParts
+            PutVoglobal(n, new GlobalParts
             {
                 End = o.Token(g.Eos),
                 Static = isGlobal ? null : o.Token(g.Modifiers[0]),
-                Modifiers = isGlobal && g.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
-                Attributes = o.Attributes<XP.AttributesContext>(g.AttributeLists),
+                Modifiers = isGlobal && g.Modifiers.Count > 0 ? o.OwnNode(XsRole.Modifiers) : null,
+                Attributes = o.AttributesNode(g.AttributeLists),
                 Vars = GlobalVars(o),
             });
         }

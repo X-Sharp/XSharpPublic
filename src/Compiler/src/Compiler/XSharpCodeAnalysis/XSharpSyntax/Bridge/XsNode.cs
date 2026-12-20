@@ -203,6 +203,38 @@ namespace XSharp.Syntax.Bridge
             return true;
         }
 
+        // ---------------------------------------------------------------- state the transformation sets, written through to the context
+
+        /// <summary>An attribute the transformation removed ([Extension], [ParamArray]): the flag of its context, which the ANTLR path reads too.</summary>
+        internal bool IsRemovedAttribute => ((XSharpParser.AttributeContext)Context).Removed;
+
+        /// <summary>Marks an attribute as removed (<see cref="IsRemovedAttribute"/>), on its context.</summary>
+        internal void MarkAttributeRemoved() => ((XSharpParser.AttributeContext)Context).Removed = true;
+
+        /// <summary>The modifiers of a parameter with [ParamArray] read as PARAMS: the flag of the <c>parameterDeclMods</c> context, which __SIG__ reads too.</summary>
+        internal bool IsParams => ((XSharpParser.ParameterDeclModsContext)Context).IsParams;
+
+        /// <summary>Marks the modifiers of a parameter as PARAMS (<see cref="IsParams"/>), on its context.</summary>
+        internal void MarkParams() => ((XSharpParser.ParameterDeclModsContext)Context).IsParams = true;
+
+        /// <summary>The SELF a parameter gets for [Extension] (set on its context in EnterParameter), null without one.</summary>
+        internal IToken ExtensionSelf => ((XSharpParser.ParameterContext)Context).ExtensionSelf;
+
+        /// <summary>
+        /// The side object of the namespace around a namespace, null at the top. The <c>entity</c> between them is a carrier without
+        /// a side object, so <see cref="Parent"/> of a nested namespace is null; the bridge nests the contexts
+        /// <c>namespace_ / entity / namespace_</c>.
+        /// </summary>
+        internal XsNode EnclosingNamespace
+            => Context.Parent is XSharpParser.EntityContext { Parent: XSharpParser.Namespace_Context outer } ? outer.XsNode : null;
+
+        /// <summary>
+        /// The argument list of a constructor chain, read on the chain's carrier: the bridge does not register it (with one argument
+        /// its node is the argument's). Its side object, or its context when it has none (an empty list); null without a list.
+        /// </summary>
+        internal IXParseTree ChainArguments
+            => ((XSharpParser.ConstructorchainContext)Context).ArgList is { } args ? (IXParseTree)args.XsNode ?? args : null;
+
         // ---------------------------------------------------------------- IParseTree
 
         IParseTree IParseTree.Parent => ((IParseTree)Context).Parent;

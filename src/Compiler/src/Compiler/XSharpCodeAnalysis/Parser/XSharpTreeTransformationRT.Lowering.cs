@@ -285,13 +285,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Parameters
 
         /// <summary>The parameters, each first with its default value encoded (<see cref="VisitParameter"/>, see ExitParameterList).</summary>
-        protected override void LowerParameterList(XP.ParameterListContext context, XsOrigin o)
+        protected override void LowerParameterList(XsNode n)
         {
+            var o = n.Origin;
             foreach (var p in o.Red<XS.ParameterListSyntax>().Parameters)
             {
-                VisitParameter(o.Context<XP.ParameterContext>(p));
+                // VisitParameter reads CurrentMember and infers the default's type from the expression contexts
+                VisitParameter((XP.ParameterContext)o.Node(p).Context);
             }
-            base.LowerParameterList(context, o);
+            base.LowerParameterList(n);
         }
 
         #endregion
@@ -730,12 +732,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return MemberParts.Of(context);
             }
             var m = o.Red<XS.FoxMethodSyntax>();
+            var body = o.Context<XP.StatementBlockContext>(m.Body);
             var parts = new MemberParts
             {
                 Keyword = o.Token(m.Keyword),
                 Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
                 End = o.Context<XP.EosContext>(m.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+                StmtBlk = body,
+                StatementCount = body._Stmts.Count,
             };
             if (m.Modifiers.Count > 0)
             {
@@ -920,12 +924,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return MemberParts.Of(context);
             }
             var m = o.Red<XS.XppMethodSyntax>();
+            var body = o.Context<XP.StatementBlockContext>(m.Body);
             var parts = new MemberParts
             {
                 Keyword = o.Token(m.Keyword),
                 Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
                 End = o.Context<XP.EosContext>(m.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+                StmtBlk = body,
+                StatementCount = body._Stmts.Count,
                 ClassId = o.Token(m.ClassName) != null ? o.Context<XP.IdentifierContext>(m.ClassName) : null,
             };
             if (m.Modifiers.Count > 0)
@@ -945,12 +951,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return MemberParts.Of(context);
             }
             var m = o.Red<XS.XppInlineMethodSyntax>();
+            var body = o.Context<XP.StatementBlockContext>(m.Body);
             var parts = new MemberParts
             {
                 Keyword = o.Token(m.InlineKeyword),
                 Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
                 End = o.Context<XP.EosContext>(m.Eos),
-                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+                StmtBlk = body,
+                StatementCount = body._Stmts.Count,
             };
             if (m.Modifiers.Count > 0)
             {
@@ -969,7 +977,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XP.XppinlineMethodContext im => XppinlineMethodParts(im),
                 _ => throw new System.InvalidOperationException("no XBase++ method: " + context.GetType().Name),
             };
-            return (parts.ExpressionBody, parts.StmtBlk);
+            return ((XP.ExpressionContext)parts.ExpressionBody?.ContextOf(), (XP.StatementBlockContext)parts.StmtBlk?.ContextOf());
         }
 
         #endregion

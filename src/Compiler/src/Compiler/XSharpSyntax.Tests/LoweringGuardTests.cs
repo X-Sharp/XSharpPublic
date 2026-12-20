@@ -57,15 +57,11 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.AwaitOperand",
             "XSharpTreeTransformationCore.BinaryParts",
             "XSharpTreeTransformationCore.BindMemberName",
-            "XSharpTreeTransformationCore.BlockAccessorParts",
             "XSharpTreeTransformationCore.BodyFromClause",
             "XSharpTreeTransformationCore.BoundAccessMemberParts",
             "XSharpTreeTransformationCore.BoundArrayAccessParts",
             "XSharpTreeTransformationCore.BoundMethodCallParts",
-            "XSharpTreeTransformationCore.CallingConvention",
             "XSharpTreeTransformationCore.CheckedParts",
-            "XSharpTreeTransformationCore.ClassMembers",
-            "XSharpTreeTransformationCore.Classvars",
             "XSharpTreeTransformationCore.ClipperInputs",
             "XSharpTreeTransformationCore.CodeblockCodeParts",
             "XSharpTreeTransformationCore.CodeblockExprListParts",
@@ -73,19 +69,14 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.CodeblockParts",
             "XSharpTreeTransformationCore.CollectionInitializerMembers",
             "XSharpTreeTransformationCore.CondAccessParts",
-            "XSharpTreeTransformationCore.Constraints",
-            "XSharpTreeTransformationCore.ConstructorParts",
             "XSharpTreeTransformationCore.CtorCallParts",
-            "XSharpTreeTransformationCore.Datatypes",
             "XSharpTreeTransformationCore.DelegateCtorCallParts",
-            "XSharpTreeTransformationCore.DestructorParts",
             "XSharpTreeTransformationCore.ElementTypeName",
             "XSharpTreeTransformationCore.ExplicitParamParts",
             "XSharpTreeTransformationCore.ExplicitParams",
             "XSharpTreeTransformationCore.FromClauseParts",
             "XSharpTreeTransformationCore.GenericArguments",
             "XSharpTreeTransformationCore.GlobalQualifiedNameParts",
-            "XSharpTreeTransformationCore.GlobalVars",
             "XSharpTreeTransformationCore.GroupClauseParts",
             "XSharpTreeTransformationCore.IdentifierNamePart",
             "XSharpTreeTransformationCore.IdentifierPart",
@@ -98,69 +89,19 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.JoinIntoParts",
             "XSharpTreeTransformationCore.LambdaParameterListInner",
             "XSharpTreeTransformationCore.LetClauseParts",
-            "XSharpTreeTransformationCore.LineAccessorParts",
             "XSharpTreeTransformationCore.LinqQuery",
             "XSharpTreeTransformationCore.LinqQueryParts",
             "XSharpTreeTransformationCore.LiteralArrayParts",
-            "XSharpTreeTransformationCore.LowerAttribute",
-            "XSharpTreeTransformationCore.LowerAttributeBlock",
-            "XSharpTreeTransformationCore.LowerAttributeParam",
-            "XSharpTreeTransformationCore.LowerAttributeTarget",
-            "XSharpTreeTransformationCore.LowerAttributes",
-            "XSharpTreeTransformationCore.LowerClass",
-            "XSharpTreeTransformationCore.LowerClassOrStructConstraint",
-            "XSharpTreeTransformationCore.LowerClassvars",
-            "XSharpTreeTransformationCore.LowerClsproperty",
-            "XSharpTreeTransformationCore.LowerClsvars",
-            "XSharpTreeTransformationCore.LowerConstraintsClause",
-            "XSharpTreeTransformationCore.LowerConstructor",
-            "XSharpTreeTransformationCore.LowerDelegate",
-            "XSharpTreeTransformationCore.LowerDestructor",
-            "XSharpTreeTransformationCore.LowerEnterFuncproc",
-            "XSharpTreeTransformationCore.LowerEnterMethod",
-            "XSharpTreeTransformationCore.LowerEnterParameter",
-            "XSharpTreeTransformationCore.LowerEnum",
-            "XSharpTreeTransformationCore.LowerEnummember",
-            "XSharpTreeTransformationCore.LowerEvent",
-            "XSharpTreeTransformationCore.LowerFuncproc",
-            "XSharpTreeTransformationCore.LowerFuncprocModifiers",
-            "XSharpTreeTransformationCore.LowerGlobalAttributeTarget",
-            "XSharpTreeTransformationCore.LowerGlobalAttributes",
-            "XSharpTreeTransformationCore.LowerInterface",
-            "XSharpTreeTransformationCore.LowerLocalFunctionStmt",
-            "XSharpTreeTransformationCore.LowerLocalfuncproc",
-            "XSharpTreeTransformationCore.LowerMemberModifiers",
-            "XSharpTreeTransformationCore.LowerMemberWrapper",
-            "XSharpTreeTransformationCore.LowerMethod",
-            "XSharpTreeTransformationCore.LowerNamespace",
-            "XSharpTreeTransformationCore.LowerNestedType",
-            "XSharpTreeTransformationCore.LowerOperator",
-            "XSharpTreeTransformationCore.LowerParameter",
-            "XSharpTreeTransformationCore.LowerParameterDeclMods",
-            "XSharpTreeTransformationCore.LowerParameterList",
-            "XSharpTreeTransformationCore.LowerProperty",
-            "XSharpTreeTransformationCore.LowerPropertyLineAccessor",
-            "XSharpTreeTransformationCore.LowerStructure",
-            "XSharpTreeTransformationCore.LowerTypeConstraint",
-            "XSharpTreeTransformationCore.LowerTypeparameter",
-            "XSharpTreeTransformationCore.LowerTypeparameters",
-            "XSharpTreeTransformationCore.LowerUsing",
-            "XSharpTreeTransformationCore.LowerVodefine",
-            "XSharpTreeTransformationCore.LowerVoglobal",
             "XSharpTreeTransformationCore.MemberinitializerParts",
             "XSharpTreeTransformationCore.MethodCallParts",
-            "XSharpTreeTransformationCore.MethodParts",
             "XSharpTreeTransformationCore.NamedArgumentParts",
             "XSharpTreeTransformationCore.ObjectInitializerMembers",
             "XSharpTreeTransformationCore.OrderByParts",
             "XSharpTreeTransformationCore.OrderingParts",
             "XSharpTreeTransformationCore.OwnTypeName",
-            "XSharpTreeTransformationCore.ParameterModifierTokens",
             "XSharpTreeTransformationCore.ParenExpressions",
             "XSharpTreeTransformationCore.PostfixParts",
             "XSharpTreeTransformationCore.PrefixParts",
-            "XSharpTreeTransformationCore.PropertyAccessorParts",
-            "XSharpTreeTransformationCore.PropertyParameters",
             "XSharpTreeTransformationCore.QualifiedNameDotParts",
             "XSharpTreeTransformationCore.QualifiedNameParts",
             "XSharpTreeTransformationCore.QueryBodyParts",
@@ -175,8 +116,6 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.TypeArgumentParts",
             "XSharpTreeTransformationCore.TypeCastParts",
             "XSharpTreeTransformationCore.TypeCheckParts",
-            "XSharpTreeTransformationCore.TypeDeclParts",
-            "XSharpTreeTransformationCore.TypeModifiers",
             "XSharpTreeTransformationCore.TypeNamePart",
             "XSharpTreeTransformationCore.UnnamedArgumentExpr",
             "XSharpTreeTransformationCore.ValueContext",
@@ -184,11 +123,9 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.VoConversionParts",
             "XSharpTreeTransformationCore.VodllParts",
             "XSharpTreeTransformationCore.WhereClauseParts",
-            "XSharpTreeTransformationCore.WithSignature",
             "XSharpTreeTransformationCore.XFunctionParts",
             "XSharpTreeTransformationRT.AliasIdentifier",
             "XSharpTreeTransformationRT.LateField",
-            "XSharpTreeTransformationRT.LowerParameterList",
             "XSharpTreeTransformationRT.Memvars",
             "XSharpTreeTransformationVO.VoMemberParts.Of",
             "XSharpTreeTransformationVO.VoStructParts.Of",
@@ -197,9 +134,9 @@ namespace XSharp.Syntax.Tests
         /// <summary>The calls that read a child's context from an origin, per in-scope file.</summary>
         private static readonly Dictionary<string, int> ExpectedContextReads = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["XSharpTreeTransformationCore.Lowering.cs"] = 294,
+            ["XSharpTreeTransformationCore.Lowering.cs"] = 156,
             ["XSharpTreeTransformationCore.cs"] = 0,
-            ["XSharpTreeTransformationRT.Lowering.cs"] = 108,
+            ["XSharpTreeTransformationRT.Lowering.cs"] = 107,
             ["XSharpTreeTransformationRT.cs"] = 0,
             ["XSharpTreeTransformationVO.cs"] = 8,
             ["XSharpTreeTransformationFox.cs"] = 0,
@@ -209,29 +146,101 @@ namespace XSharp.Syntax.Tests
         private static readonly Regex ContextRead = new Regex(@"\.(Context|ContextOpt|Own|OwnOpt|TryContext|Attributes)<", RegexOptions.CultureInvariant);
 
         /// <summary>
-        /// The methods (declaring class and name, all overloads) that read the context of a side object (<c>n.Context</c>), with the
-        /// count of reads. In scope: the <c>Lower*</c> methods and the methods with a side-object parameter (<see cref="XsNode"/>,
-        /// <see cref="XsOrigin"/>, <c>IXLowerNode</c>).
+        /// The methods (declaring class and name, all overloads) that read the context of a side object (<c>n.Context</c> or
+        /// <c>ContextOf()</c>), with the count of reads; each with the stage that takes it off the context. In scope: the
+        /// <c>Lower*</c> methods, the methods with a side-object parameter (<see cref="XsNode"/>, <see cref="XsOrigin"/>,
+        /// <c>IXLowerNode</c>, <c>IXParseTree</c>) and the helpers of the new-tree path in <see cref="NewTreeHelpers"/>.
         /// </summary>
         private static readonly Dictionary<string, int> SideObjectContextReads = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            // S3: transformation state set in Enter* (the local is lowered by VisitLocalvar, on the context)
+            // S3: VisitClassvar lowers the classvars from their contexts, so EnterClassvars writes the propagated type to them
+            ["XSharpTreeTransformationCore.EnterClassvars"] = 1,
+            // S3: VisitClassvar lowers the GLOBAL vars from their contexts, so EnterVoglobal writes the propagated type to them
+            ["XSharpTreeTransformationCore.EnterVoglobal"] = 1,
+            // S2 Task 5: expressions (the option test of the statement inside #if LINEERRORHANDLING)
+            ["XSharpTreeTransformationCore.GenerateExpressionStatement"] = 1,
+            // S2 Task 5: expressions (old-style assignment: an ANTLR type test of the XNode of a binary expression)
+            ["XSharpTreeTransformationCore.HandleExpressionStmt"] = 2,
+            // S3: PutClass sets TypeData.Partial on the context and passes it to GetMembers and the type/namespace name check
+            ["XSharpTreeTransformationCore.LowerClass"] = 1,
+            // S3: the local is lowered by VisitLocalvar, on the context
             ["XSharpTreeTransformationCore.LowerCommonLocalDecl"] = 1,
-            // S3: transformation state set in Enter* (the default CATCH is built from generated contexts below the TRY's context)
+            // S3: PutConstructor reads the entity from the context (processEntityBody, ImplementClipperAndPSZ, getParentId)
+            ["XSharpTreeTransformationCore.LowerConstructor"] = 1,
+            // S3: PutDelegate passes the entity context to ImplementClipperAndPSZ and the type/namespace name check
+            ["XSharpTreeTransformationCore.LowerDelegate"] = 1,
+            // S3: PutDestructor reads the entity from the context (processEntityBody, getParentId)
+            ["XSharpTreeTransformationCore.LowerDestructor"] = 1,
+            // S3: SetFuncprocData writes the member data (Data) to the context in Enter*
+            ["XSharpTreeTransformationCore.LowerEnterFuncproc"] = 1,
+            // S3: SetMethodData writes the member data and RealType to the context in Enter*
+            ["XSharpTreeTransformationCore.LowerEnterMethod"] = 1,
+            // S3: ParameterContext.ExtensionSelf, set by SetExtensionSelf in EnterParameter
+            ["XSharpTreeTransformationCore.LowerEnterParameter"] = 1,
+            // S3: PutEvent reads the return type and the default modifiers from the entity context
+            ["XSharpTreeTransformationCore.LowerEvent"] = 1,
+            // S3: PutFuncproc reads the member data from the context (Data, handleInitExit, processEntityBody, GenerateEntryPoint)
+            ["XSharpTreeTransformationCore.LowerFuncproc"] = 1,
+            // S3: FuncprocModifiersContext.ExternToken (set in EnterVodll) and IsStaticVisible, state on the context
+            ["XSharpTreeTransformationCore.LowerFuncprocModifiers"] = 1,
+            // S3: PutInterface sets TypeData.Partial on the context and passes it to GetMembers and the type/namespace name check
+            ["XSharpTreeTransformationCore.LowerInterface"] = 1,
+            // S3: PutLocalfuncproc reads the entity from the context (processEntityBody, ImplementClipperAndPSZ)
+            ["XSharpTreeTransformationCore.LowerLocalfuncproc"] = 1,
+            // S3: PutMethod reads the member data and moves the context below a generated class context
+            ["XSharpTreeTransformationCore.LowerMethod"] = 1,
+            // S3: PutOperator reads the entity body and the return type from the context (processEntityBody, getReturnType)
+            ["XSharpTreeTransformationCore.LowerOperator"] = 1,
+            // S3: PutProperty reads the return type from the entity context and parents a generated accessor context to it
+            ["XSharpTreeTransformationCore.LowerProperty"] = 1,
+            // S3: PutStructure sets TypeData.Partial on the context and passes it to GetMembers and the type/namespace name check
+            ["XSharpTreeTransformationCore.LowerStructure"] = 1,
+            // S3: the default CATCH is built from generated contexts below the TRY's context
             ["XSharpTreeTransformationCore.LowerTry"] = 1,
-            // S3: transformation state set in Enter* (WithBlockContext.VarName, set in EnterWithBlock)
+            // S3: WithBlockContext.VarName, set in EnterWithBlock
             ["XSharpTreeTransformationCore.LowerWith"] = 1,
+            // S3: VisitClassvar lowers each classvar from its context, with the type EnterClassvars wrote to it
+            ["XSharpTreeTransformationCore.PutClassvars"] = 1,
+            // S3: the generated class context of a method with a CLASS clause goes into the tree of contexts, with that clause's context as Id
+            ["XSharpTreeTransformationCore.PutMethod"] = 1,
+            // S3: the generated GET accessor is a context in the tree of contexts, copied from the SET's context
+            ["XSharpTreeTransformationCore.PutProperty"] = 1,
+            // S2 Task 5: expression type inference
+            ["XSharpTreeTransformationCore.PutVodefine"] = 1,
+            // S3: VisitClassvar lowers each GLOBAL var from its context, with the type EnterVoglobal wrote to it
+            ["XSharpTreeTransformationCore.PutVoglobal"] = 1,
+            // S3: NeedsReturn reads the statement contexts, including the default CATCH LowerTry adds as generated contexts
+            ["XSharpTreeTransformationRT.AddMissingReturnStatement"] = 1,
+            // S2 Task 5: expressions (old-style assignment and late-bound/macro LHS: ANTLR type tests of the XNode of expressions)
+            ["XSharpTreeTransformationRT.HandleExpressionStmt"] = 3,
+            // S2 Task 5: expression type inference
+            ["XSharpTreeTransformationRT.LowerParameterList"] = 1,
+            // S4: the parse error analysis reads the XBase++ method body as contexts
+            ["XSharpTreeTransformationRT.XppMethodBody"] = 2,
         };
 
-        /// <summary>A read of the <c>Context</c> property: not the <c>Context&lt;T&gt;(...)</c> calls of an origin (see <see cref="ContextRead"/>).</summary>
-        private static readonly Regex ContextPropertyRead = new Regex(@"\.Context\b(?!\s*[<(])", RegexOptions.CultureInvariant);
+        /// <summary>The helpers that the <c>Lower*</c> methods call on the new-tree path without a side-object parameter.</summary>
+        private static readonly HashSet<string> NewTreeHelpers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "XSharpTreeTransformationCore.EnterClassvars",
+            "XSharpTreeTransformationCore.EnterVoglobal",
+            "XSharpTreeTransformationCore.PutMethod",
+            "XSharpTreeTransformationCore.PutProperty",
+            "XSharpTreeTransformationRT.XppMethodBody",
+        };
+
+        /// <summary>
+        /// A read of the <c>Context</c> property or a <c>ContextOf()</c> call: not the <c>Context&lt;T&gt;(...)</c> calls of an origin
+        /// (see <see cref="ContextRead"/>).
+        /// </summary>
+        private static readonly Regex ContextPropertyRead = new Regex(@"\.Context\b(?!\s*[<(])|\bContextOf\s*\(", RegexOptions.CultureInvariant);
 
         /// <summary>The start of a method declaration: modifiers, the return type and the name before the parameter list.</summary>
         private static readonly Regex MethodStart = new Regex(
             @"(?m)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|sealed|new|unsafe|async|extern)\s+)+[^;={}]*?\b(\w+)\s*(?:<[^<>]*>)?\s*\(",
             RegexOptions.CultureInvariant);
 
-        private static readonly Regex SideObjectParameter = new Regex(@"\b(XsNode|XsOrigin|IXLowerNode)\b", RegexOptions.CultureInvariant);
+        private static readonly Regex SideObjectParameter = new Regex(@"\b(XsNode|XsOrigin|IXLowerNode|IXParseTree)\b", RegexOptions.CultureInvariant);
 
         /// <summary>The source with comments and the contents of string and character literals blanked (line breaks kept).</summary>
         internal static string StripCommentsAndLiterals(string text)
@@ -369,7 +378,8 @@ namespace XSharp.Syntax.Tests
                 var stripped = StripCommentsAndLiterals(File.ReadAllText(Path.Combine(dir, file)));
                 foreach (var (name, parameters, body) in Methods(stripped))
                 {
-                    if (!name.StartsWith("Lower", StringComparison.Ordinal) && !SideObjectParameter.IsMatch(parameters))
+                    if (!name.StartsWith("Lower", StringComparison.Ordinal) && !SideObjectParameter.IsMatch(parameters)
+                        && !NewTreeHelpers.Contains(cls + "." + name))
                     {
                         continue;
                     }
@@ -396,17 +406,40 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void SideObjectContextReads_EachHaveTheirOwnReason()
+        {
+            var path = Path.Combine(CorpusFiles.RepoRoot, "src", "Compiler", "src", "Compiler", "XSharpSyntax.Tests", "LoweringGuardTests.cs");
+            var lines = File.ReadAllLines(path);
+            int start = Array.FindIndex(lines, l => l.Contains("Dictionary<string, int> SideObjectContextReads ="));
+            var missing = new List<string>();
+            for (int i = start + 2; i < lines.Length && lines[i].Trim() != "};"; i++)
+            {
+                var line = lines[i].Trim();
+                if (line.StartsWith("[\"", StringComparison.Ordinal))
+                {
+                    var reason = lines[i - 1].Trim();
+                    if (!(reason.StartsWith("// S3:", StringComparison.Ordinal) || reason.StartsWith("// S4:", StringComparison.Ordinal)
+                        || reason.StartsWith("// S2 Task 5:", StringComparison.Ordinal)))
+                    {
+                        missing.Add(line);
+                    }
+                }
+            }
+            Assert.True(missing.Count == 0, "entries without a reason of their own (S3:, S4: or S2 Task 5:):\n" + string.Join("\n", missing));
+        }
+
+        [Fact]
         public void ContextPropertyReads_FindsAReadAndSkipsCommentsLiteralsAndCalls()
         {
             const string source =
                 "class C\r\n{\r\n" +
                 "    private void LowerA(XsNode n)\r\n    {\r\n        var c = n.Context; // x.Context\r\n        var s = \"y.Context\";\r\n        o.Context<T>(z); o.Context(q);\r\n    }\r\n" +
                 "    private static bool Helper(XsOrigin o) => o.Node(a)?.Context != null;\r\n" +
-                "    private void Other(int i)\r\n    {\r\n        var c = m.Context;\r\n    }\r\n" +
+                "    private void Other(int i)\r\n    {\r\n        var c = m.Context; var d = t.ContextOf();\r\n    }\r\n" +
                 "}\r\n";
             var methods = Methods(StripCommentsAndLiterals(source)).ToList();
             Assert.Equal(new[] { "LowerA", "Helper", "Other" }, methods.Select(m => m.Name));
-            Assert.Equal(new[] { 1, 1, 1 }, methods.Select(m => ContextPropertyRead.Matches(m.Body).Count));
+            Assert.Equal(new[] { 1, 1, 2 }, methods.Select(m => ContextPropertyRead.Matches(m.Body).Count));
             Assert.Matches(SideObjectParameter, methods[1].Parameters);
             Assert.DoesNotMatch(SideObjectParameter, methods[2].Parameters);
         }

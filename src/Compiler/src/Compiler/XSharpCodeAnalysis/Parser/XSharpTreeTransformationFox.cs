@@ -766,7 +766,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitFoxclsmethod([NotNull] XP.FoxclsmethodContext context)
         {
             var member = FoxMemberPart(context, context.Member);
-            context.SetSequencePoint(FoxmethodParts(member).End);
+            context.SetSequencePointToEos(FoxmethodParts(member).End);
             context.Put(member.Get<MemberDeclarationSyntax>());
         }
         public override void ExitFoxclsctor([NotNull] XP.FoxclsctorContext context)
@@ -864,7 +864,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             var parts = FoxmethodParts(context);
             var name = parts.Name.ToUpperInvariant();
-            if (name == "INIT" && (parts.ParamList == null || parts.ParamList._Params.Count == 0))
+            if (name == "INIT" && parts.ParamCount == 0)
             {
                 context.Data.HasClipperCallingConvention = true;
             }

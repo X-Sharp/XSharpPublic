@@ -28,9 +28,9 @@ namespace XSharp.Syntax.Tests
     {
         private const string Source = "CLASS C\r\nPUBLIC METHOD M() AS VOID\r\nEND CLASS\r\n";
 
-        private static XSharpParserRuleContext Bridge(string source)
+        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO")
         {
-            var fe = FrontEnd.Run(source, "xsnode.prg", LexParity.OptionsFor("VO", null, noStdDef: false));
+            var fe = FrontEnd.Run(source, "xsnode.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
             Assert.False(fe.NewError);
             var bridged = CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _);
             Assert.True(bridged != null, reason);
@@ -1672,6 +1672,168 @@ namespace XSharp.Syntax.Tests
                 seen.Add(inside);
             }
             Assert.Equal(2, seen.Count);
+        }
+
+        // ---------------------------------------------------------------- declarations: type tests moved to the side objects
+
+        private const string DeclarationsSource =
+            "FUNCTION F(a AS INT, b AS STRING) AS VOID\r\n? a, b\r\nRETURN\r\n" +
+            "CLASS Base\r\n" +
+            "CONSTRUCTOR(a AS INT)\r\nRETURN\r\n" +
+            "END CLASS\r\n" +
+            "CLASS C INHERIT Base\r\n" +
+            "CONSTRUCTOR()\r\nSUPER(1)\r\n? 1\r\nRETURN\r\n" +
+            "CONSTRUCTOR(x AS INT)\r\nSELF()\r\n" +
+            "CONSTRUCTOR(x AS INT, y AS STRING)\r\n? x\r\nSUPER(x)\r\nRETURN\r\n" +
+            "CONSTRUCTOR(s AS STRING, t AS INT, u AS INT)\r\nSUPER:Init()\r\n" +
+            "DESTRUCTOR()\r\n? 2\r\n" +
+            "METHOD M(a AS INT, b AS INT) AS VOID\r\nRETURN\r\n" +
+            "PROTECTED METHOD N() AS VOID\r\n" +
+            "PROPERTY P AS INT GET 1 SET\r\n" +
+            "PROPERTY Item[i AS INT, j AS INT] AS INT GET i + j\r\n" +
+            "END CLASS\r\n" +
+            "INTERFACE I\r\n" +
+            "PROPERTY P AS INT GET SET\r\n" +
+            "PUBLIC METHOD M(a AS INT) AS VOID\r\n" +
+            "END INTERFACE\r\n" +
+            "STRUCTURE S\r\n" +
+            "PROPERTY P AS INT GET 1 SET\r\n" +
+            "PUBLIC METHOD M() AS VOID\r\nRETURN\r\n" +
+            "END STRUCTURE\r\n";
+
+        [Fact]
+        public void ConstructorParts_IsConstructorChain_SameAsContextTest()
+        {
+            var ctors = Contexts(Bridge(DeclarationsSource)).OfType<XP.ConstructorContext>().Where(c => c.XsOrigin != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var ctor in ctors)
+            {
+                var o = ctor.XsOrigin!;
+                var body = o.Red<ConstructorDeclarationSyntax>().Body;
+                var chain = Core.IsConstructorChain(o, body);
+                Assert.Equal(ctor.Chain != null, chain);
+                if (chain)
+                {
+                    // the chain's carrier is registered by the body's first statement
+                    Assert.Same(ctor.Chain, o.Node(body.Statements[0]).Context);
+                }
+                seen.Add(chain);
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        [Fact]
+        public void MemberParts_StatementCount_SameAsContextCount()
+        {
+            var members = Contexts(Bridge(DeclarationsSource)).Where(c => c.XsOrigin != null).ToList();
+            var counts = new HashSet<int>();
+            foreach (var ctx in members)
+            {
+                var o = ctx.XsOrigin!;
+                var (body, stmts) = ctx switch
+                {
+                    XP.FuncprocContext f => (o.Red<FunctionDeclarationSyntax>().Body, f.StmtBlk),
+                    XP.MethodContext m => (o.Red<MethodDeclarationSyntax>().Body, m.StmtBlk),
+                    XP.ConstructorContext c => (o.Red<ConstructorDeclarationSyntax>().Body, c.StmtBlk),
+                    XP.DestructorContext d => (o.Red<DestructorDeclarationSyntax>().Body, d.StmtBlk),
+                    _ => (null, null),
+                };
+                if (body == null)
+                {
+                    continue;
+                }
+                var count = Core.StatementCount(o, body, ctx is XP.ConstructorContext { Chain: not null } ? 1 : 0);
+                Assert.Equal(stmts?._Stmts?.Count ?? 0, count);
+                counts.Add(count);
+            }
+            Assert.Contains(0, counts);
+            Assert.Contains(2, counts);
+        }
+
+        [Fact]
+        public void LowerEnterParameter_IsFirstOfParameterList_SameAsContextTest()
+        {
+            var parameters = Contexts(Bridge(DeclarationsSource)).OfType<XP.ParameterContext>().Where(p => p.XsOrigin != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var par in parameters)
+            {
+                var first = Core.IsFirstOfParameterList(par.XsNode!);
+                // the ANTLR test: the parent is a parameterList with an origin whose first parameter is this one
+                var expected = par.Parent is XP.ParameterListContext { XsOrigin: { } lo } list && list._Params.Count > 0 && list._Params[0] == par;
+                Assert.Equal(expected, first);
+                seen.Add(first);
+            }
+            Assert.Equal(2, seen.Count);
+            // the parameters of an indexed property are in a propertyParameterList
+            Assert.Contains(parameters, p => p.Parent is XP.PropertyParameterListContext);
+        }
+
+        [Fact]
+        public void PutMemberModifiers_IsInType_SameAsContextTest()
+        {
+            var nodes = Contexts(Bridge(DeclarationsSource)).Where(c => c.XsOrigin != null && (c is XP.MemberModifiersContext || c is XP.PropertyContext)).ToList();
+            var inInterface = new HashSet<bool>();
+            var inStructure = new HashSet<bool>();
+            foreach (var ctx in nodes)
+            {
+                var interfaceMember = Core.IsInType(ctx.XsNode!, XsSyntaxKind.InterfaceDeclaration);
+                Assert.True(ctx.isInInterface() == interfaceMember, ctx.GetType().Name + " at " + ctx.Start.Line);
+                inInterface.Add(interfaceMember);
+                var structureMember = Core.IsInType(ctx.XsNode!, XsSyntaxKind.StructureDeclaration);
+                Assert.True(ctx.isInStructure() == structureMember, ctx.GetType().Name + " at " + ctx.Start.Line);
+                inStructure.Add(structureMember);
+            }
+            Assert.Equal(2, inInterface.Count);
+            Assert.Equal(2, inStructure.Count);
+            Assert.Contains(nodes, c => c is XP.MemberModifiersContext);
+            Assert.Contains(nodes, c => c is XP.PropertyContext);
+        }
+
+        private const string XppNamespaceSource =
+            "BEGIN NAMESPACE Outer\r\n" +
+            "BEGIN NAMESPACE Inner\r\n" +
+            "CLASS Foo\r\nEXPORTED:\r\nMETHOD Bar\r\nENDCLASS\r\n" +
+            "METHOD Foo:Bar\r\nRETURN SELF\r\n" +
+            "FUNCTION F() AS INT\r\nRETURN 1\r\n" +
+            "END NAMESPACE\r\n" +
+            "END NAMESPACE\r\n";
+
+        [Fact]
+        public void ExitNamespace_IsXppMethodEntity_SameAsContextTest()
+        {
+            var namespaces = Contexts(Bridge(XppNamespaceSource, "XPP")).OfType<XP.Namespace_Context>().Where(c => c.XsOrigin != null).ToList();
+            Assert.Equal(2, namespaces.Count);
+            var seen = new HashSet<bool>();
+            foreach (var ns in namespaces)
+            {
+                var (_, entities) = Core.NamespaceParts(ns.XsOrigin!);
+                Assert.Equal(ns._Entities.Count, entities.Count);
+                for (int i = 0; i < entities.Count; i++)
+                {
+                    var isMethod = Core.IsXppMethodEntity(entities[i]);
+                    // the ANTLR test in ExitNamespace_ of the XBase++ transformation
+                    Assert.Equal(ns._Entities[i].GetChild(0) is XP.XppmethodContext, isMethod);
+                    Assert.Same(ns._Entities[i], entities[i].Context);
+                    seen.Add(isMethod);
+                }
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        [Theory]
+        [InlineData("BEGIN NAMESPACE Outer\r\nBEGIN NAMESPACE Inner.Deep\r\nFUNCTION F() AS INT\r\nRETURN 1\r\nEND NAMESPACE\r\nEND NAMESPACE\r\n")]
+        [InlineData("NAMESPACE Flat\r\nFUNCTION F() AS INT\r\nRETURN 1\r\n")]
+        public void LowerNamespace_FullNameAndFileScoped_SameAsContext(string source)
+        {
+            var namespaces = Contexts(Bridge(source)).OfType<XP.Namespace_Context>().Where(c => c.XsOrigin != null).ToList();
+            Assert.NotEmpty(namespaces);
+            foreach (var ns in namespaces)
+            {
+                var (name, _) = Core.NamespaceParts(ns.XsOrigin!);
+                Assert.Equal(ns.Name.GetText(), name);
+                Assert.Equal(Core.NamespaceFullName(ns, name), Core.NamespaceFullName(ns.XsNode!, name));
+                Assert.Equal(ns.IsFileScopedNamespace, Core.IsFileScopedNamespace(ns.XsOrigin!));
+            }
         }
     }
 }

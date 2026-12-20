@@ -332,12 +332,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN MergeRangeBound(bounds, op, value)
 
+    INTERNAL STATIC METHOD IsBoundLiteral(field AS RddFieldInfo, expression AS SqlExpressionContext) AS LOGIC
+        VAR dateField := field:FieldType == DbFieldType.Date
+        VAR literal := IndexLiteral(expression, !dateField)
+        RETURN literal != NULL .AND. literal:Token:Type == IIF(dateField, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
+
     PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
         operand AS SqlExpressionPlan, value OUT OBJECT) AS LOGIC
         value := NULL
-        VAR literal := IndexLiteral(expression, field:FieldType != DbFieldType.Date)
-        IF literal == NULL .OR. ;
-           literal:Token:Type != IIF(field:FieldType == DbFieldType.Date, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
+        IF !IsBoundLiteral(field, expression)
             RETURN FALSE
         ENDIF
         // An early join probe only needs the SQL value of the literal, never a row expression.

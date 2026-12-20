@@ -108,14 +108,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF targetRowCount <= 0
             RETURN 0
         ENDIF
-        VAR targetCandidates := DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan, targetInfo)
+        VAR targetCandidates := JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, targetRowCount)
         IF sources:Count == 0 .AND. targetCandidates == NULL
             PositionDmlTarget(targetRdd, targetRowCount)
             RETURN 0
         ENDIF
 
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        sources:Lookup := TryCreateDmlSourceLookup(sources, targetInfo, whereClause, aliases, plan, targetCandidates)
 
         // Defer deletions until matching completes so self-joins and correlated subqueries
         // observe a consistent pre-delete snapshot under SET DELETED ON.

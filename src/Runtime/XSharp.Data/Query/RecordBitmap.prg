@@ -152,6 +152,20 @@ PUBLIC CLASS RecordBitmap
 #endif
         RETURN ((slot - 1) << 5) + offset + 1
 
+    INTERNAL METHOD LastMatch() AS LONG
+        FOR VAR slot := SELF:WordCount DOWNTO 1
+            VAR bits := SELF:_words[slot]
+            IF bits != 0
+                VAR rec := (slot - 1) << 5
+                DO WHILE bits != 0
+                    rec++
+                    bits := bits >> 1
+                ENDDO
+                RETURN rec
+            ENDIF
+        NEXT
+        RETURN 0
+
     PUBLIC METHOD IsAllMatch() AS LOGIC
         VAR count := SELF:WordCount
         FOR VAR i := 1 TO count - 1

@@ -38,25 +38,33 @@ END CLASS
 INTERNAL CLASS SqlDmlSources
     INTERNAL Context AS FoxSelectContext
     INTERNAL TargetIndex AS INT
+    INTERNAL Adaptive AS LOGIC
+    INTERNAL SourceBitmap AS RecordBitmap
     INTERNAL Records AS List<LONG>
     INTERNAL Rows AS List<LONG[]>
     INTERNAL ByTarget AS Dictionary<LONG, List<LONG[]>>
+    INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]
     INTERNAL Lookup AS SqlJoinHashLookup
     INTERNAL OuterState AS SqlOuterJoinRuntimeState
 
     INTERNAL PROPERTY Count AS INT GET IIF(SELF:Records != NULL, SELF:Records:Count, ;
-        IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows:Count))
+        IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows?:Count ?? SELF:Lookup:KeyCount))
 
-    INTERNAL METHOD AddTargetRow(row AS LONG[], firstOnly AS LOGIC) AS VOID
-        VAR record := row[SELF:TargetIndex + 1]
-        IF !SELF:ByTarget:TryGetValue(record, OUT VAR bucket)
-            bucket := List<LONG[]>{1}
-            SELF:ByTarget:Add(record, bucket)
-        ELSEIF firstOnly
-            RETURN
+    INTERNAL METHOD AddRow(row AS LONG[], firstOnly AS LOGIC, keys := NULL AS List<SqlExpressionPlan>) AS VOID
+        VAR rows := SELF:Rows
+        IF SELF:ByTarget != NULL
+            VAR record := row[SELF:TargetIndex + 1]
+            IF !SELF:ByTarget:TryGetValue(record, OUT rows)
+                rows := List<LONG[]>{1}
+                SELF:ByTarget:Add(record, rows)
+            ENDIF
         ENDIF
-        bucket:Add(row)
+        IF IIF(keys != NULL, SELF:Lookup:AddGroupedRow(keys, rows:Count, TRUE), !firstOnly .OR. rows:Count == 0)
+            rows:Add(IIF(SELF:Adaptive, (LONG[])row:Clone(), row))
+        ELSE
+            SELF:Compacted := TRUE
+        ENDIF
         RETURN
 END CLASS
 
@@ -115,10 +123,53 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN info
 
+    PRIVATE STATIC METHOD SafeDmlPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS LOGIC
+        expression := UnwrapSqlParentheses(expression)
+        IF expression IS SqlLogicExpressionContext VAR pair
+            RETURN SafeDmlPredicate(pair:Left, scope) .AND. SafeDmlPredicate(pair:Right, scope)
+        ELSEIF expression IS SqlInListExpressionContext VAR list
+            VAR field := EarlyExitField(list:ValueExpression, scope)
+            IF !SupportsIndexOrder(field)
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR item IN list:Items
+                IF !QueryOptimizer.IsBoundLiteral(field, item)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
+            VAR field := EarlyExitField(bounds:ValueExpression, scope)
+            RETURN SupportsIndexOrder(field) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. ;
+                QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
+        ENDIF
+        RETURN IsSafeEarlyExitPredicate(expression, scope)
+
+    PRIVATE STATIC METHOD CanOptimizeDmlSources(query AS FoxSelectContext, target AS IRdd, ;
+        aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
+        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
+           !IsStableDbfSource(target) .OR. IsMemoryVariableAlias(target) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(target) .OR. ;
+           !StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
+            RETURN FALSE
+        ENDIF
+        IF update != NULL
+            FOREACH VAR value IN update:ValueList
+                VAR facts := SqlExpressionAnalysis.Analyze(value)
+                IF facts:ContainsSubquery .OR. facts:ContainsPotentiallyVolatileOperation
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        ENDIF
+        VAR scope := SqlAliasScope{aliases}
+        // DELETE has only comma sources. Its parser does not build an ON expression tree.
+        RETURN SafeDmlPredicate(query:WhereClause, scope) .AND. ;
+            (update == NULL .OR. HasSafeJoinPredicates(query, scope, query:TableList:Count > 2))
+
     PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
         whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
-        sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>) AS SqlDmlSources
+        sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
+        update := NULL AS FoxUpdateContext) AS SqlDmlSources
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
 
         targetInfo:Target := OpenWriteTarget(targetInfo:TargetArea, commandName)
@@ -179,8 +230,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (sources:TargetIndex >= 0 .OR. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery)
                 sourceContext:WhereClause := whereClause
             ENDIF
+            sources:Adaptive := sourceContext:WhereClause == whereClause .AND. ;
+                CanOptimizeDmlSources(sourceContext, targetInfo:Target, aliases, update)
             IF sourceContext:TableList:Count == 1
-                // The scan and hash join both consume physical record numbers directly.
+                // The target may supply a much smaller set of source keys.
+                IF sources:Adaptive .AND. whereClause != NULL
+                    RETURN sources
+                ENDIF
                 VAR table := sourceContext:TableList[0]
                 VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
                 VAR bitmaps := CollectJoinWhereBitmaps(sourceContext, TRUE, scope)
@@ -188,11 +244,30 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF sources:TargetIndex >= 0
                 // Keep FROM order. A right-only UPDATE target may have to be skipped.
                 VAR firstOnly := whereClause == NULL .AND. !HasRightOrFullJoin(sourceContext)
+                IF sources:Adaptive .AND. whereClause != NULL
+                    // A target-only predicate gives the same answer for every matching source.
+                    VAR tables := whereClause:GetTableDependencies(aliases)
+                    firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
+                ENDIF
                 sources:ByTarget := Dictionary<LONG, List<LONG[]>>{}
                 BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, ;
-                    { row => sources:AddTargetRow(row, firstOnly) })
+                    { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive)
             ELSE
-                sources:Rows := BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState)
+                LOCAL emit := NULL AS System.Action<LONG[]>
+                IF sources:Adaptive
+                    // Without residuals the first tuple for a key wins for every target sharing it.
+                    sources:Lookup := TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
+                        sourceContext:TableList, NULL, OUT VAR keys, TRUE)
+                    IF whereClause == NULL .OR. sources:Lookup != NULL
+                        sources:Rows := List<LONG[]>{}
+                        emit := { row => sources:AddRow(row, TRUE, keys) }
+                    ENDIF
+                ENDIF
+                VAR rows := BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, emit, TRUE, sources:Adaptive)
+                sources:Rows ??= rows
+            ENDIF
+            IF sources:Adaptive .AND. sources:Compacted
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CompactDmlRows)
             ENDIF
         FINALLY
             sourceContext:WhereClause := previousWhere
@@ -204,7 +279,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
         targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
         VAR matches := sources:Lookup?:FindMatches()
-        IF sources:Records != NULL
+        IF sources:Rdds:Length == 1
             VAR records := matches ?? sources:Records
             IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
                 RETURN records:Count > 0
@@ -240,6 +315,103 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
+    // Probe the larger input before the first physical join expands either side into tuples.
+    PRIVATE STATIC METHOD ProbeDmlJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlAliasScope, ;
+        bitmaps AS Dictionary<STRING, RecordBitmap>, records AS List<LONG>[]) AS VOID
+        VAR left := TryGetJoinSourceBitmap(bitmaps, query:TableList[0], TRUE)
+        VAR right := TryGetJoinSourceBitmap(bitmaps, query:TableList[1], TRUE)
+        VAR leftCount := left?:CountMatches() ?? (LONG)rdds[1]:RecCount
+        VAR rightCount := right?:CountMatches() ?? (LONG)rdds[2]:RecCount
+        VAR large := IIF(leftCount > rightCount, 1, 2)
+        VAR small := IIF(large == 1, 2, 1)
+        VAR count := Math.Max(leftCount, rightCount)
+        IF !CanProbeJoinKeys(rdds[large], count, Math.Min(leftCount, rightCount))
+            RETURN
+        ENDIF
+        VAR table := query:TableList[small - 1]
+        records[small] := CollectSingleJoinSourceRecords(table, IIF(small == 1, left, right), TRUE)
+        VAR lookup := TryCreateJoinHashLookup(query:Joins[0]:OnClause, query:WhereClause, TRUE, query:TableAliases, ;
+            <STRING>{query:TableList[large - 1]}, table, records[small])
+        IF lookup?:SingleKey != NULL
+            records[large] := TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
+        ENDIF
+        RETURN
+
+    // A join can skip unmatched targets, but successful DML stops at the last
+    // physical WHERE candidate, even when that record is deleted or unmatched.
+    PRIVATE STATIC METHOD LimitDmlTargets(records AS LONG, candidates AS RecordBitmap, matches AS IEnumerable<LONG>) AS RecordBitmap
+        VAR last := candidates?:LastMatch() ?? records
+        IF last == 0
+            RETURN candidates
+        ENDIF
+        VAR result := RecordBitmap{}{Length := records}
+        FOREACH VAR rec IN matches
+            IF candidates == NULL .OR. candidates:GetMatchState(rec) == RecordBitmap.RecordMatchState.Match
+                result:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
+            ENDIF
+        NEXT
+        result:SetMatchState(last, RecordBitmap.RecordMatchState.Match)
+        RETURN result
+
+    PRIVATE STATIC METHOD DmlSourceRecords(sources AS SqlDmlSources, target AS IRdd, scope AS SqlAliasScope, ;
+        lookup AS SqlJoinHashLookup, pair AS SqlEqualityKeyFieldPair, sourceCount AS LONG) AS IList<LONG>
+        VAR bitmap := sources:SourceBitmap
+        IF pair != NULL
+            VAR rows := TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
+                SqlEqualityKeyFieldPair{pair:InnerField, pair:OuterField})
+            IF rows != NULL
+                RETURN rows
+            ENDIF
+        ENDIF
+        // Without a selective bitmap the hash builder can scan the source once.
+        RETURN IIF(bitmap == NULL, NULL, MaterializeCandidateRecordList(sources:Context:TableList[0], bitmap, 0, TRUE))
+
+    PRIVATE STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
+        whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, records AS LONG) AS RecordBitmap
+        VAR rdd := target:Target
+        IF sources:ByTarget != NULL
+            IF sources:Adaptive .AND. sources:ByTarget:Count < (records >> 1)
+                RETURN LimitDmlTargets(records, NULL, sources:ByTarget:Keys)
+            ENDIF
+            RETURN NULL
+        ENDIF
+
+        VAR candidates := DmlCandidates(rdd, whereClause, records, aliases, plan, target, sources)
+        IF sources:Rdds:Length == 1 .AND. sources:Records == NULL
+            VAR targetCount := candidates?:CountMatches() ?? records
+            VAR sourceCount := sources:SourceBitmap?:CountMatches() ?? (LONG)sources:Rdds[1]:RecCount
+            VAR table := sources:Context:TableList[0]
+            IF targetCount == 0 .OR. sourceCount == 0
+                sources:Records := List<LONG>{}
+                RETURN candidates
+            ENDIF
+            IF plan:CanUseBitmap .AND. SparseJoinKeys(sourceCount, targetCount)
+                // Finish all reads of the small target key set and source probes before any writes.
+                VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, TRUE, aliases, <STRING>{target:TargetArea}, ;
+                    table, NULL, NULL, NULL, TRUE, { => CollectSingleJoinSourceRecords(target:TargetArea, candidates, TRUE) }, ;
+                    { keys, pair => DmlSourceRecords(sources, rdd, plan:OuterScope:AliasScope, keys, pair, sourceCount) })
+                IF lookup != NULL
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+                    sources:Lookup := lookup
+                    RETURN candidates
+                ENDIF
+            ENDIF
+            sources:Records := CollectSingleJoinSourceRecords(table, sources:SourceBitmap, TRUE)
+            IF sources:Records:Count == 0 .OR. targetCount <= MaxNestedLoopPairs / sources:Records:Count
+                RETURN candidates
+            ENDIF
+        ENDIF
+
+        sources:Lookup := TryCreateDmlSourceLookup(sources, target, whereClause, aliases, plan, candidates)
+        IF sources:Adaptive .AND. sources:Lookup?:SingleKey != NULL
+            VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, sources:Lookup, rdd, sources:Rdds[1], ;
+                candidates?:CountMatches() ?? records)
+            IF matches != NULL
+                RETURN LimitDmlTargets(records, candidates, matches)
+            ENDIF
+        ENDIF
+        RETURN candidates
+
     PRIVATE STATIC METHOD TryCreateDmlSourceLookup(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
         candidates AS RecordBitmap) AS SqlJoinHashLookup
@@ -261,6 +433,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN lookup
         ENDIF
 
+        IF sources:Lookup != NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedDmlHashLookups)
+            RETURN sources:Lookup
+        ENDIF
         // Index the combinations by ordinal, preserving duplicates and first-match order.
         VAR targetCount := IIF(candidates != NULL, candidates:CountMatches(), (LONG)target:Target:RecCount)
         IF targetCount <= 1 .OR. targetCount <= MaxNestedLoopPairs / sources:Count .OR. ;
@@ -303,11 +480,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
         recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
-        joinedTarget := NULL AS SqlDmlTargetInfo) AS RecordBitmap
-        IF joinedTarget != NULL .AND. joinedTarget:TargetSourceIndex >= 0
-            // Targets in FROM already participate in source planning.
-            RETURN NULL
-        ENDIF
+        joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
         IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF
@@ -323,7 +496,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSE
                     VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
                     counts[joinedTarget:TargetArea] := recordCount
+                    VAR deferred := sources:Rdds:Length == 1 .AND. sources:Records == NULL
+                    IF deferred
+                        counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
+                    ENDIF
                     VAR candidates := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, counts, TRUE, FALSE, plan:WherePlan)
+                    IF deferred
+                        sources:SourceBitmap := TryGetJoinSourceBitmap(candidates:CandidateBitmaps, sources:Context:TableList[0], TRUE)
+                    ENDIF
                     IF !candidates:CandidateBitmaps:TryGetValue(joinedTarget:TargetArea, OUT bitmap)
                         RETURN NULL
                     ENDIF

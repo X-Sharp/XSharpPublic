@@ -6373,9 +6373,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
 
         LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
         UPDATE sj_upd SET MgrName = m.Name FROM sj_upd m WHERE sj_upd.MgrId = m.Id
-        IF !disableOptimizations
-            Xunit.Assert.True(SqlOptimizationCount("HashJoins") > hashBefore)
-        ENDIF
+        Xunit.Assert.Equal(hashBefore, SqlOptimizationCount("HashJoins"))
         Xunit.Assert.Equal(3, (INT)_TALLY)
         DbSelectArea("sj_upd")
         DbGoto(1) ; Xunit.Assert.Equal("", AllTrim((STRING)sj_upd->MgrName))
@@ -6385,6 +6383,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
 
         // Target at index 1 (m) in FROM self-join (must update managers 1 & 2, NOT reports 2, 3, 4!).
         UPDATE m SET Bonus = m.Bonus + 50 FROM sj_upd e INNER JOIN sj_upd m ON e.MgrId = m.Id
+        VerifySqlOptimization("HashJoins", hashBefore)
         Xunit.Assert.Equal(2, (INT)_TALLY)
         DbSelectArea("sj_upd")
         DbGoto(1) ; Xunit.Assert.Equal(60, (INT)sj_upd->Bonus)

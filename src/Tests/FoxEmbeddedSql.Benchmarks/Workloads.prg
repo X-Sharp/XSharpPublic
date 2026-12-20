@@ -813,6 +813,46 @@ FUNCTION AdaptiveDmlCandidatesBenchmark(warmups AS INT, iterations AS INT) AS VO
     NEXT
     RETURN
 
+FUNCTION AdaptiveDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(6400)
+    CREATE CURSOR dml_keys (Id I, Delta I)
+    INSERT INTO dml_keys VALUES (6201, 9)
+    INSERT INTO dml_keys VALUES (3, 9)
+    INSERT INTO dml_keys VALUES (3, 99)
+    INSERT INTO dml_keys VALUES (7000, 9)
+    CREATE CURSOR dml_source (Id I, Delta I, Hot I)
+    FOR VAR n := 1 TO 6400
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, IIF(n <= 4, 9, 99))
+        FieldPut(3, IIF(n <= 1600, 7, n))
+    NEXT
+
+    DbSelectArea("exact_rows")
+    VAR byId := "dml_source s WHERE exact_rows.id = s.id"
+    VAR restricted := byId + " AND exact_rows.id <= 4"
+    // Run the unindexed scan before any plan can warm up a full target scan.
+    Console.WriteLine("  Unindexed source")
+    ReportJoinedDml(warmups, iterations, restricted, <INT>{1, 2, 3, 4}, 4)
+    DbSelectArea("dml_source")
+    INDEX ON Id TAG byid
+    INDEX ON Hot TAG byhot
+    OrdSetFocus(0)
+    DbSelectArea("exact_rows")
+    Console.WriteLine("  Indexed source")
+    ReportJoinedDml(warmups, iterations, restricted, <INT>{1, 2, 3, 4}, 4)
+    ReportJoinedDml(warmups, iterations, "dml_keys s WHERE exact_rows.id = s.id", <INT>{3, 6201}, 6400)
+    ReportJoinedDml(warmups, iterations, byId + " AND s.id <= 4", <INT>{1, 2, 3, 4}, 6400)
+
+    // One distinct key among 512 source rows, then a single target with 1,600 matches.
+    VAR hotKey := "dml_source s WHERE exact_rows.id = s.hot"
+    ReportJoinedDml(warmups, iterations, hotKey + " AND s.id <= 512", <INT>{7}, 6400)
+    ReportJoinedDml(warmups, iterations, hotKey + " AND exact_rows.id = 7", <INT>{7}, 7)
+    ReportJoinedDml(warmups, iterations, "exact_rows t, dml_keys s WHERE t.id = s.id", <INT>{3, 6201}, 6400, "t")
+    ReportJoinedDml(warmups, iterations, ;
+        "dml_keys s, exact_rows t, dml_source f WHERE s.id = t.id AND t.id = f.id AND f.id <= 4", <INT>{3}, 6400, "t")
+    RETURN
+
 FUNCTION JoinKeyFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareJoinedRows()
     SELECT id FROM exact_rows WHERE id <= 32 INTO CURSOR small_keys READWRITE

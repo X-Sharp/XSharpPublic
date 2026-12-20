@@ -242,6 +242,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC DirectFieldBindings AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
+    INTERNAL STATIC CompactDmlRows AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
@@ -884,22 +885,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR wasBof := rdd:BoF
         VAR wasEof := rdd:EoF
         VAR wasFound := rdd:Found
+        LOCAL readFailure := NULL AS Exception
         TRY
-            IF order == 0
-                RETURN work()
-            ENDIF
-            TRY
+            IF order != 0
                 SqlWorkarea.SetOrderChecked(rdd, order)
-                RETURN work()
-            FINALLY
-                SqlWorkarea.SetOrderChecked(rdd, 0)
-            END TRY
+            ENDIF
+            RETURN work()
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
         FINALLY
             TRY
-                IF rdd:RecNo != savedRec .OR. rdd:BoF != wasBof .OR. rdd:EoF != wasEof
-                    RestoreRecordPosition(rdd, savedRec, wasBof, wasEof)
-                ENDIF
-                rdd:Found := wasFound
+                TRY
+                    IF order != 0
+                        SqlWorkarea.SetOrderChecked(rdd, 0)
+                    ENDIF
+                FINALLY
+                    IF rdd:RecNo != savedRec .OR. rdd:BoF != wasBof .OR. rdd:EoF != wasEof
+                        RestoreRecordPosition(rdd, savedRec, wasBof, wasEof)
+                    ENDIF
+                    rdd:Found := wasFound
+                END TRY
+            CATCH cleanup AS Exception WHEN readFailure != NULL
+                THROW AggregateException{readFailure, cleanup}
             FINALLY
                 areaScope:Restore()
             END TRY

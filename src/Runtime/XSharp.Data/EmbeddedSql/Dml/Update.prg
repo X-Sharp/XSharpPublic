@@ -49,7 +49,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
             VAR sources := PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, OUT VAR aliases)
+                derivedScope, sourceWorkAreaScope, OUT VAR aliases, updateContext)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, sources?:OuterState?:NullExtendedTables)
             CheckWriteTarget(targetInfo:Target)
@@ -176,8 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN 0
         ENDIF
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR candidates := DmlCandidates(targetRdd, updateContext:WhereClause, targetRowCount, aliases, plan, targetInfo)
-        sources:Lookup := TryCreateDmlSourceLookup(sources, targetInfo, updateContext:WhereClause, aliases, plan, candidates)
+        VAR candidates := JoinedDmlCandidates(sources, targetInfo, updateContext:WhereClause, aliases, plan, targetRowCount)
         LOCAL updatedCount := 0 AS LONG
         LOCAL targetRecord := 0 AS LONG
         TRY

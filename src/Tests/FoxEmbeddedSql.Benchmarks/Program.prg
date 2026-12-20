@@ -142,6 +142,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveDml", { warmup, runs => AdaptiveDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UpdateFromTargetIndex", { warmup, runs => UpdateFromTargetIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
@@ -693,7 +694,10 @@ FUNCTION UpdateFromTargetIndexBenchmark(warmups AS INT, iterations AS INT) AS VO
                 UPDATE sparse_target SET Qty = s.Delta FROM sparse_source s ;
                     WHERE sparse_target.Id = s.Id AND sparse_target.Id = 17000
                 timer:Stop()
-                VerifySqlOptimization("HashJoins", hashes)
+                // One indexed target and two source rows stay below the hash threshold.
+                IF (SqlOptimizationCount("HashJoins") > hashes) == indexed
+                    THROW Exception{"Unexpected UPDATE FROM join strategy"}
+                ENDIF
                 VerifyRushmoreSeeks(seeks, IIF(indexed, 1, 0))
                 DbGoTo(17000)
                 IF _TALLY != 1 .OR. (INT)FieldGet(2) != 5
@@ -1121,11 +1125,24 @@ STATIC FUNCTION ReportMaterializeDml(warmups AS INT, iterations AS INT, label AS
 FUNCTION ReportCandidateDml(warmups AS INT, iterations AS INT, predicate AS STRING, expected AS INT[], ;
     deleting AS LOGIC) AS VOID
     VAR sql := IIF(deleting, "DELETE FROM exact_rows WHERE ", "UPDATE exact_rows SET bucket = 9 WHERE ") + predicate
+    ReportDmlChanges(warmups, iterations, sql, expected, deleting, 0)
+    RETURN
+
+FUNCTION ReportJoinedDml(warmups AS INT, iterations AS INT, sources AS STRING, expected AS INT[], ;
+    lastRecord AS INT, target := "exact_rows" AS STRING) AS VOID
+    FOREACH VAR deleting IN <LOGIC>{FALSE, TRUE}
+        VAR sql := IIF(deleting, "DELETE " + target, "UPDATE " + target + " SET bucket = s.Delta") + " FROM " + sources
+        ReportDmlChanges(warmups, iterations, sql, expected, deleting, lastRecord)
+    NEXT
+    RETURN
+
+STATIC FUNCTION ReportDmlChanges(warmups AS INT, iterations AS INT, sql AS STRING, expected AS INT[], ;
+    deleting AS LOGIC, lastRecord AS INT) AS VOID
     Console.WriteLine("  " + sql)
     DbGoTop()
     VAR elapsed := MeasureStatement(CandidateStatement(sql, deleting), NULL, warmups, iterations, FALSE, { =>
-        IF _TALLY != expected:Length
-            THROW Exception{"Unexpected DML tally"}
+        IF _TALLY != expected:Length .OR. (lastRecord > 0 .AND. RecNo() != lastRecord)
+            THROW Exception{"Unexpected DML tally or target position"}
         ENDIF
         FOREACH VAR id IN expected
             DbGoTo(id)

@@ -1968,6 +1968,101 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE, "seek"), InlineData(TRUE, "skip"), InlineData(TRUE, "id")];
+        [InlineData(FALSE, "seek"), InlineData(FALSE, "skip")];
+        PUBLIC METHOD JoinedDmlProbeFailure(probeTarget AS LOGIC, fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareJoinKeys(2, 2)
+                SET DELETED ON
+                VAR failRestore := fault == "id"
+                IF failRestore
+                    SELECT faultrows
+                    DbGoTo(0)
+                    SELECT feed
+                    driver:NextFault := "bottom"
+                ENDIF
+                driver:Fault := fault
+                driver:FailWhen := { => driver:SeekKeys:Count == 2 }
+                LOCAL execute := { =>
+                    IF probeTarget
+                        UPDATE faultrows SET qty = qty + 1 FROM feed f WHERE faultrows.id = f.id
+                    ELSE
+                        UPDATE feed SET id = r.qty FROM faultrows r WHERE feed.id = r.id
+                    ENDIF
+                } AS Action
+                VAR filters := SqlOptimizationCount("JoinKeyFilters")
+                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                _TALLY := 77
+                IF failRestore
+                    VAR failure := Check.ThrowsAny<AggregateException>(execute)
+                    Check.IsType<IOException>(failure:InnerExceptions[0])
+                    Check.IsType<RddError>(failure:InnerExceptions[1])
+                ELSE
+                    Check.ThrowsAny<RddError>(execute)
+                ENDIF
+                Check.Equal(IIF(failRestore, 2, 1), driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal(filters, SqlOptimizationCount("JoinKeyFilters"))
+                Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
+                Check.True(SetDeleted())
+                Check.Equal("FEED", Alias())
+                Check.Equal(1, (INT)RecNo())
+                Check.Equal(1, (INT)FieldGet(1))
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                IF !failRestore
+                    Check.Equal(512, (INT)RecNo())
+                ENDIF
+                DbGoTo(1)
+                Check.Equal(10, (INT)FieldGet(2))
+                execute()
+                Check.Equal(IIF(probeTarget, 2, 3), (INT)_TALLY)
+                Check.Equal(filters + 1, SqlOptimizationCount("JoinKeyFilters"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinedDmlTargetKeyFailure(failRestore AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                SET OPTIMIZE ON
+                CREATE CURSOR feed (sid I)
+                FOR VAR n := 1 TO 1024
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                INDEX ON sid TAG bysid
+                OrdSetFocus(0)
+                DbGoTo(512)
+                SELECT faultrows
+                DbGoTo(IIF(failRestore, 0, 3))
+                // Reading the second target key must fail before the first assignment.
+                driver:Fault := "id"
+                _TALLY := 77
+                LOCAL execute := { =>
+                    UPDATE faultrows SET qty = f.sid FROM feed f WHERE faultrows.id = f.sid
+                } AS Action
+                IF failRestore
+                    driver:NextFault := "bottom"
+                    VAR failure := Check.ThrowsAny<AggregateException>(execute)
+                    Check.IsType<IOException>(failure:InnerExceptions[0])
+                    Check.IsType<RddError>(failure:InnerExceptions[1])
+                ELSE
+                    Check.ThrowsAny<IOException>(execute)
+                    Check.Equal(3, (INT)RecNo())
+                ENDIF
+                Check.Equal(IIF(failRestore, 2, 1), driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                DbGoTo(1)
+                Check.Equal(10, (INT)FieldGet(2))
+                VAR filters := SqlOptimizationCount("JoinKeyFilters")
+                execute()
+                Check.Equal(3, (INT)_TALLY)
+                Check.Equal(filters + 1, SqlOptimizationCount("JoinKeyFilters"))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(16, "seek"), InlineData(17, "skip"), InlineData(18, "id")];
         [InlineData(18, "goto"), InlineData(18, "incomplete")];
         PUBLIC METHOD IndexJoinKeyProbe(runLength AS INT, fault AS STRING) AS VOID

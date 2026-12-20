@@ -330,7 +330,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             VAR tally := (INT)_TALLY
             VAR state := i"{tally}|{Alias():ToUpperInvariant()}|{AreaState(dest)}|{AreaState(src)}|{AreaState(extra)}"
             IF scenario == "duplicate"
-                VerifySqlOptimization("HashJoins", hashBefore)
+                // Three targets and three source rows fit the nested-loop threshold.
+                XunitAssert.Equal(hashBefore, SqlOptimizationCount("HashJoins"))
             ENDIF
             DbSelectArea("destrows")
             FOR VAR n := 1 TO (INT)RecCount()

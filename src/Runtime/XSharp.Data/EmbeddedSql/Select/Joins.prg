@@ -145,7 +145,27 @@ INTERNAL CLASS SqlJoinHashLookup
         ENDIF
         RETURN bucket
 
-    INTERNAL METHOD AddLeftKey() AS VOID
+    INTERNAL METHOD CollectLeftKeys(rdd AS IRdd, getRecords AS Func<IList<LONG>>) AS LOGIC
+        TRY
+            VAR records := getRecords?:Invoke()
+            IF records != NULL
+                FOREACH VAR rec IN records
+                    SqlWorkarea.GoToChecked(rdd, (DWORD)rec)
+                    SELF:AddLeftKey()
+                NEXT
+            ELSE
+                SqlWorkarea.GoTopChecked(rdd)
+                DO WHILE !rdd:EoF
+                    SELF:AddLeftKey()
+                    SqlWorkarea.SkipChecked(rdd, 1)
+                ENDDO
+            ENDIF
+        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            RETURN FALSE
+        END TRY
+        RETURN TRUE
+
+    PRIVATE METHOD AddLeftKey() AS VOID
         IF SELF:ReadKey(SELF:_outerKeyPlans)
             SELF:GetBucket(TRUE)
         ENDIF
@@ -161,11 +181,16 @@ INTERNAL CLASS SqlJoinHashLookup
         SELF:GetBucket(!leftBuilt)?:Add(recordNumber)
         RETURN
 
-    INTERNAL METHOD AddGroupedRow(plans AS List<SqlExpressionPlan>, rowIndex AS INT) AS VOID
-        IF SELF:ReadKey(plans)
-            SELF:GetBucket(TRUE):Add(rowIndex)
+    INTERNAL METHOD AddGroupedRow(plans AS List<SqlExpressionPlan>, rowIndex AS INT, firstOnly := FALSE AS LOGIC) AS LOGIC
+        IF !SELF:ReadKey(plans)
+            RETURN FALSE
         ENDIF
-        RETURN
+        VAR bucket := SELF:GetBucket(TRUE)
+        IF firstOnly .AND. bucket:Count > 0
+            RETURN FALSE
+        ENDIF
+        bucket:Add(rowIndex)
+        RETURN TRUE
 
     INTERNAL METHOD FindMatches() AS List<LONG>
         IF SELF:ReadKey(SELF:_outerKeyPlans) .AND. SELF:_buckets:TryGetValue(SELF:_key, OUT VAR matches)
@@ -613,7 +638,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, directScope := NULL AS SqlAliasScope, ;
-        buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>) AS SqlJoinHashLookup
+        buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>, ;
+        filterInner := NULL AS Func<SqlJoinHashLookup, SqlEqualityKeyFieldPair, IList<LONG>>) AS SqlJoinHashLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -668,39 +694,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL leftBuilt := FALSE AS LOGIC
         IF buildLeft
             VAR outerRdd := SqlWorkarea.TryGetRdd(outerTables[0])
-            VAR areaScope := SqlWorkAreaScope.Capture()
-            VAR savedRecNo := (LONG)outerRdd:RecNo
-            VAR wasBof := outerRdd:BoF
-            VAR wasEof := outerRdd:EoF
-            TRY
-                VAR outerRecords := getOuterRecords?:Invoke()
-                IF outerRecords != NULL
-                    FOREACH VAR recNo IN outerRecords
-                        SqlWorkarea.GoToChecked(outerRdd, (DWORD)recNo)
-                        lookup:AddLeftKey()
-                    NEXT
-                ELSE
-                    SqlWorkarea.GoTopChecked(outerRdd)
-                    DO WHILE !outerRdd:EoF
-                        lookup:AddLeftKey()
-                        SqlWorkarea.SkipChecked(outerRdd, 1)
-                    ENDDO
-                ENDIF
-                leftBuilt := TRUE
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
+            leftBuilt := RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, getOuterRecords) })
+            IF !leftBuilt
                 lookup := SqlJoinHashLookup{outerKeyPlans}
-            FINALLY
-                RestoreSourcePosition(outerRdd, savedRecNo, wasBof, wasEof, areaScope)
-            END TRY
+            ENDIF
+            IF filterInner != NULL
+                innerRecords := filterInner(lookup, IIF(leftBuilt .AND. keyPairs:Count == 1, keyPairs[0], NULL))
+            ENDIF
         ENDIF
         TRY
             IF innerRecords != NULL
                 FOREACH VAR recordNumber IN innerRecords
                     SqlWorkarea.GoToChecked(innerRdd, (DWORD)recordNumber)
                     lookup:AddRecord(innerRdd, recordNumber, innerFieldPositions, leftBuilt)
+                NEXT
+            ELSEIF filterInner != NULL
+                // A physical DML scan can fill the restricted buckets in one pass.
+                VAR respectDeleted := SetDeleted()
+                VAR count := (LONG)innerRdd:RecCount
+                FOR VAR rec := 1 TO count
+                    IF PositionVisibleSqlRecord(innerRdd, rec, respectDeleted)
+                        lookup:AddRecord(innerRdd, rec, innerFieldPositions, leftBuilt)
+                    ENDIF
                 NEXT
             ELSE
                 SqlWorkarea.GoTopChecked(innerRdd)
@@ -1083,13 +1098,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     // Bound both the number of seeks and the records visited before bitmap filtering.
+    PRIVATE STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
+        RETURN records >= 1024 .AND. keys <= Math.Min(64, records >> 5)
+
     PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC
-        RETURN SupportsCdxProbes(rdd, records) .AND. keys <= Math.Min(64, records >> 5)
+        RETURN SparseJoinKeys(records, keys) .AND. SupportsCdxProbes(rdd, records)
 
     PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
-        candidates := NULL AS SqlMultiTableWhereCandidates) AS List<LONG>
-        VAR pair := lookup:SingleKey
+        bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
+        VAR reverse := pair != NULL
+        pair ??= lookup:SingleKey
         IF pair == NULL .OR. !CanProbeJoinKeys(outerRdd, outerEst, lookup:KeyCount) .OR. ;
            DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
@@ -1107,13 +1126,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR records := outerRdd:RecCount
         VAR limit := Math.Min(4096, outerEst >> 3)
+        IF reverse
+            // A restricted source scan is cheaper than traversing a broad duplicate run.
+            limit := Math.Min(limit, lookup:KeyCount * SqlJoinIndexProbe.DuplicateLimit)
+        ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
         IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(outerRdd, ;
            { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows) }, order) .OR. outerRdd:RecCount != records)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
             RETURN NULL
         ENDIF
-        IF candidates != NULL .AND. candidates:TryGetBitmap(outerRdd:Alias, OUT VAR bitmap)
+        IF bitmap != NULL
             rows:RemoveAll({ recNo => bitmap:GetMatchState(recNo) != RecordBitmap.RecordMatchState.Match })
         ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFilters)
@@ -1190,8 +1213,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF indexLookup != NULL .OR. hashLookup != NULL
                     IF hashLookup != NULL .AND. outerEst > innerEst .AND. evaluationContext:DirectFieldScope != NULL .AND. ;
                        CanFilterJoinSources(selectCtx)
+                        VAR outerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
+                            multiTableWhereCandidates:TryGetBitmap(outerRdd:Alias, OUT VAR bitmap), bitmap, NULL)
                         plan:OuterCandidates := TryFilterJoinKeys(evaluationContext:DirectFieldScope, ;
-                            hashLookup, outerRdd, innerRdd, outerEst, multiTableWhereCandidates)
+                            hashLookup, outerRdd, innerRdd, outerEst, outerBitmap)
                     ENDIF
                     plan:OuterCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     IF indexLookup != NULL

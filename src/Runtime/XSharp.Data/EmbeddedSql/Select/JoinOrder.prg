@@ -137,11 +137,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP") .AND. !IsDescendingOrder(rdd, order) .AND. ;
             QueryOptimizer.HasExactFieldKey(rdd, order, field)
 
-    PRIVATE STATIC METHOD JoinCountsOnly(query AS FoxSelectContext, scope AS SqlAliasScope) AS LOGIC
+    PRIVATE STATIC METHOD JoinCountsOnly(query AS FoxSelectContext, scope AS SqlAliasScope, starOnly := FALSE AS LOGIC) AS LOGIC
         FOREACH VAR expr IN query:SelectList
             IF !(UnwrapParens(expr) IS SqlAggregateExpressionContext VAR item) .OR. item:IsDistinct .OR. ;
                !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
-               (!item:IsStar .AND. EarlyExitField(item:Argument, scope, TRUE) == NULL)
+               (!item:IsStar .AND. (starOnly .OR. EarlyExitField(item:Argument, scope, TRUE) == NULL))
                 RETURN FALSE
             ENDIF
         NEXT

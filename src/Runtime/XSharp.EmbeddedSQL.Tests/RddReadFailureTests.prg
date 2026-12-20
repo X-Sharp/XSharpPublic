@@ -138,6 +138,35 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN RuntimeState.DataSession:CurrentWorkarea
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinCountReadFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                UPDATE faultrows SET id = 1
+                DbGoTo(3)
+                CREATE CURSOR feed (id I)
+                FOR VAR n := 1 TO 6
+                    INSERT INTO feed VALUES (1)
+                NEXT
+                VAR plans := SqlOptimizationCount("JoinCountPlans")
+                LOCAL execute := { =>
+                    SELECT COUNT(*) AS hits FROM feed j JOIN faultrows f ON j.id = f.id INTO CURSOR counts
+                } AS Action
+                // A custom driver can fail on the second member of a duplicate bucket.
+                driver:Fault := "goto"
+                _TALLY := 77
+                Check.ThrowsAny<RddError>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal("FEED", Alias())
+                Check.Equal(3, (INT)driver:RecNo)
+                Check.False(Used("counts"))
+                execute()
+                VerifyTable(1, "Retry after a duplicate read failure", TRUE, {{18}})
+                Check.Equal(plans, SqlOptimizationCount("JoinCountPlans"))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD InsertSelectTargetPosition(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
@@ -2046,9 +2075,58 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("short"), InlineData("missing"), InlineData("invalid")];
-        [InlineData("incomplete"), InlineData("position"), InlineData("storage")];
-        PUBLIC METHOD CorrelationSpanFailure(fault AS STRING) AS VOID
+        [Theory, InlineData("seek"), InlineData("id"), InlineData("incomplete")];
+        PUBLIC METHOD CorrelationBitmapFailure(fault AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareRangeRows()
+                INSERT INTO faultrows VALUES (1025, 10250, 0)
+                DbGoTo(512)
+                CREATE CURSOR feed (id I)
+                INSERT INTO feed VALUES (1)
+                INSERT INTO feed VALUES (2)
+                INSERT INTO feed VALUES (1025)
+                SELECT faultrows
+                VAR plans := SqlOptimizationCount("CorrelationBitmapProbes")
+                VAR fallbacks := SqlOptimizationCount("CorrelationIndexFallbacks")
+                driver:Found := TRUE
+                driver:Fault := fault
+                // Fail only on the correlation index, after building the Qty bitmap.
+                driver:FailWhen := { => IndexOrd() == 1 .AND. (fault == "seek" .OR. driver:RecNo == 2) }
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(f.id) FROM faultrows f WHERE f.id = j.id AND f.qty <= 10240) AS n ;
+                        FROM feed j INTO CURSOR hits
+                } AS Action
+                _TALLY := 77
+                IF fault == "incomplete"
+                    execute()
+                    VerifyTable(3, "The original bitmap survives a partial probe", TRUE, {{1}, {1}, {0}})
+                    SELECT faultrows
+                ELSE
+                    IF fault == "id"
+                        Check.ThrowsAny<IOException>(execute)
+                    ELSE
+                        Check.ThrowsAny<RddError>(execute)
+                    ENDIF
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("hits"))
+                ENDIF
+                Check.Equal(1, driver:Hits)
+                Check.Equal(plans, SqlOptimizationCount("CorrelationBitmapProbes"))
+                Check.Equal(IIF(fault == "incomplete", 1, 0), SqlOptimizationCount("CorrelationIndexFallbacks") - fallbacks)
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                Check.True(Found())
+                execute()
+                VerifyTable(3, "Retry after a residual probe failure", TRUE, {{1}, {1}, {0}})
+                Check.Equal(plans + 1, SqlOptimizationCount("CorrelationBitmapProbes"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("short", FALSE), InlineData("missing", FALSE), InlineData("invalid", FALSE)];
+        [InlineData("incomplete", FALSE), InlineData("position", FALSE), InlineData("storage", FALSE)];
+        [InlineData("incomplete", TRUE), InlineData("position", TRUE), InlineData("storage", TRUE)];
+        PUBLIC METHOD CorrelationSpanFailure(fault AS STRING, fieldCount AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareRangeRows(512)
                 CREATE CURSOR feed (qty I)
@@ -2063,9 +2141,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     // Interrupt the second run after the first count was obtained by position.
                     driver:FailWhen := { => driver:PositionReads > 0 .AND. driver:RecNo == 1024 }
                 ENDIF
-                LOCAL execute := { =>
-                    SELECT (SELECT COUNT(*) FROM faultrows f WHERE f.qty = j.qty) AS n FROM feed j INTO CURSOR hits
-                } AS Action
+                VAR count := IIF(fieldCount, "COUNT(f.id)", "COUNT(*)")
+                LOCAL execute := { => __SqlSelect("SELECT (SELECT " + count + ;
+                    " FROM faultrows f WHERE f.qty = j.qty) AS n FROM feed j INTO CURSOR hits") } AS Action
                 _TALLY := 77
                 IF fault == "position" .OR. fault == "storage"
                     IF fault == "position"

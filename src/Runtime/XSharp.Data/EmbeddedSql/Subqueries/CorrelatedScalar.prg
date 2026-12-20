@@ -48,9 +48,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             branch:TableAliases, outerScope, correlationKeys)
         IF HasSingleBranchExternalReference(branch, outerScope, residualWhere)
             RETURN FALSE
+        ELSEIF correlationKeys:Count == 0
+            RETURN TRUE
         ENDIF
 
         VAR innerScope := SqlAliasScope{branch:TableAliases}
+        outerEvalContext:DirectFieldScope := IIF(CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
         FOREACH VAR keyPair IN correlationKeys
             VAR outerField := keyPair:OuterField
             IF !outerScope:AliasScope:TryResolveField(outerField, OUT VAR resolvedOuterTable, OUT VAR _, FALSE) .OR. ;
@@ -293,21 +296,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
+        VAR countField := FALSE
         IF allowProbe .AND. valueExpr != NULL
-            allowProbe := EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE) != NULL
+            VAR field := EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE)
+            allowProbe := field != NULL
+            countField := allowProbe .AND. isAggregate .AND. SqlAggregateState.IsCount(aggFunction) .AND. CanCountField(field)
         ENDIF
         IF !TryBindCorrelation(subquery, outerScope, allowProbe, OUT VAR scan)
             RETURN NULL
         ENDIF
 
         // WHERE checks scalar cardinality before evaluating even a leading false conjunct.
-        scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. aggIsStar
+        VAR directCount := (aggIsStar .OR. countField) .AND. !aggIsDistinct .AND. scan:Remainder == NULL
+        scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. aggIsStar .OR. directCount
 
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         IF valueExpr != NULL
             TRY
                 valuePlan := SqlExpressionExecutor.CompileValue(valueExpr, ;
-                    SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL})
+                    SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
             CATCH failure AS Exception
                 IF SqlIndexHelper.IsFatalOrStorageException(failure)
                     THROW
@@ -327,7 +334,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlAggregateState.IsCount(aggFunction)
                 defaultValue := 0
             ENDIF
-            IF aggIsStar .AND. !aggIsDistinct .AND. scan:Remainder == NULL
+            IF directCount
                 scan:Counts := values
             ENDIF
             VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}

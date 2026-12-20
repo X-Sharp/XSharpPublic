@@ -1,4 +1,5 @@
 ﻿USING System
+USING XSharp.RDD
 USING XSharp.TestSupport
 USING XSharp.VFP
 USING Xunit
@@ -195,6 +196,80 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SubqueryFields(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                AddJoinRows()
+                DbGoTo(4)
+                VAR sql := "SELECT p.Id FROM bind_rows p WHERE "
+                // The inner alias shadows the outer one. Only the local fields should bind.
+                Verify(sql + "p.Id IN (SELECT p.Id FROM bind_detail p WHERE p.Seq > 20)", {{2}, {3}}, 2)
+                VAR scans := SqlOptimizationCount("InMemoryValueListExecutions")
+                Verify(sql + "p.Id IN (SELECT Id FROM bind_detail d WHERE d.Id <= p.Id)", {{2}, {1}, {3}}, 2)
+                Check.Equal(IIF(disabled, 0, 3), SqlOptimizationCount("InMemoryValueListExecutions") - scans)
+                Verify(sql + "p.Id < (SELECT MAX(d.Seq) FROM bind_detail d WHERE d.Id < p.Id)", {{2}, {3}}, 2)
+                Verify(sql + "EXISTS (SELECT d.Seq FROM bind_detail d WHERE d.Id > p.Id)", {{2}, {1}, {3}}, 1)
+                DbSelectArea("bind_detail")
+                Check.Equal(4, (INT)RecNo())
+                // The next statement reuses the alias with different field ordinals.
+                DbCloseArea()
+                CREATE CURSOR bind_detail (Seq I, Id I)
+                INSERT INTO bind_detail VALUES (40, 1)
+                Verify(sql + "p.Id IN (SELECT p.Id FROM bind_detail p WHERE p.Seq > 20)", {{1}}, 2)
+                SET OPTIMIZE OFF
+                Verify(sql + "p.Id IN (SELECT d.Id FROM bind_detail d WHERE d.Id <= p.Id)", {{1}}, 0)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CorrelationFields(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                AddJoinRows()
+                VAR sql := "SELECT p.Id FROM bind_rows p WHERE "
+                VAR byId := " FROM bind_detail d WHERE d.Id = p.Id"
+                // The scan already reads inner equality keys and IN values by ordinal.
+                Verify(sql + "EXISTS (SELECT d.Id" + byId + " AND d.Qty IS NULL)", {{2}}, 2)
+                Verify(sql + "p.Id IN (SELECT d.Id" + byId + " AND d.Seq >= 22)", {{2}, {3}}, 2)
+                Verify(sql + "p.Id < ANY (SELECT d.Seq" + byId + " AND d.Seq < 30)", {{2}, {1}}, 2)
+                Verify(sql + "22 < (SELECT SUM(d.Seq)" + byId + " AND d.Seq <= 22)", {{1}}, 3)
+                Verify(sql + "12 = (SELECT d.Seq" + byId + " AND d.Seq = 12)", {{1}}, 3)
+                Verify(sql + "EXISTS (SELECT d.Id" + byId + " AND d.Qty = p.Qty)", {{1}, {3}}, 2)
+                INSERT INTO bind_rows VALUES (1, "again", 0)
+                VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+                Verify(sql + "3 = (SELECT COUNT(*) + 1" + byId + ")", {{1}, {1}}, 2)
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - hits)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SubqueryGuards(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                AddJoinRows()
+                VAR sql := "SELECT p.Id FROM bind_rows p WHERE "
+                VAR values := "p.Id IN (SELECT d.Id FROM bind_detail d WHERE d.Seq > 20)"
+                Verify(sql + "SqlVolatileProbe(p.Id) > 0 AND " + values, {{2}, {3}}, 0)
+                Verify(sql + "p.Id IN (SELECT d.Id FROM bind_detail d WHERE SqlVolatileProbe(d.Seq) > 20)", {{2}, {3}}, 0)
+                VAR before := SqlOptimizationCount("DirectFieldBindings")
+                UPDATE bind_rows SET Qty = (SELECT MAX(d.Seq) FROM bind_detail d WHERE d.Id = bind_rows.Id)
+                Check.Equal(3, (INT)_TALLY)
+                DELETE FROM bind_rows WHERE Id IN (SELECT d.Id FROM bind_detail d WHERE d.Seq = 22)
+                Check.Equal(1, (INT)_TALLY)
+                Check.Equal(before, SqlOptimizationCount("DirectFieldBindings"))
+
+                // A custom driver can override field access.
+                CREATE TABLE bind_custom FREE (Id I)
+                INSERT INTO bind_custom VALUES (1)
+                VAR path := DBF()
+                DbCloseArea()
+                Check.True(CoreDb.UseArea(TRUE, TYPEOF(ReadFaultRdd), path, "bind_custom", FALSE, FALSE))
+                Verify(sql + "p.Id IN (SELECT Id FROM bind_custom)", {{1}}, 0)
+                PRIVATE Id := 1
+                CREATE CURSOR m (Id I)
+                INSERT INTO m VALUES (3)
+                Verify(sql + "p.Id IN (SELECT Id FROM m)", {{1}}, 0)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD Fallbacks(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 CREATE CURSOR bind_child (Id I)
@@ -214,19 +289,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{1,1}}, 0)
                 Verify("SELECT p.Id, t.Id FROM bind_rows p LEFT JOIN bind_child c ON p.Id = c.Id " + ;
                     "LEFT JOIN bind_more t ON c.Id = t.Id ORDER BY 1", {{1,1}, {2,NULL}}, 0)
-                Verify("SELECT Id FROM bind_rows WHERE Id IN (SELECT Id FROM bind_child)", {{1}}, 0)
+                Verify("SELECT p.Id FROM bind_rows p LEFT JOIN bind_child c ON p.Id = c.Id " + ;
+                    "WHERE NOT EXISTS (SELECT t.Id FROM bind_more t WHERE t.Id = c.Id)", {{2}}, 0)
+                Verify("SELECT Id FROM bind_rows WHERE Id IN (SELECT Id FROM bind_child)", {{1}}, 1)
                 Verify("SELECT Id FROM bind_rows WHERE SqlVolatileProbe(Id) = 2", {{2}}, 0)
+                VAR nested := "SELECT Id FROM bind_more WHERE Id IN (SELECT Id FROM bind_rows)"
                 DbSelectArea("bind_child")
                 INDEX ON Id TAG byid
                 DbSelectArea("bind_rows")
                 Check.True(DbSetRelation("bind_child", {|| 1}, "1"))
                 Verify("SELECT Id FROM bind_rows", {{2}, {1}}, 0)
                 Verify(sql, {{1,1}}, 0)
+                Verify(nested, {{1}}, 0)
                 DbSelectArea("bind_rows")
                 DbClearRelation()
                 DbSetFilter("Id = 1")
                 Verify("SELECT Id FROM bind_rows", {{1}}, 0)
                 Verify(sql, {{1,1}}, 0)
+                Verify(nested, {{1}}, 0)
                 DbSelectArea("bind_rows")
                 DbClearFilter()
                 SET OPTIMIZE OFF
@@ -255,6 +335,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 UPDATE bind_disk SET Id = 2
                 Verify("SELECT Id FROM bind_disk", {{2}}, 0)
                 Verify(sql, {{"alpha"}}, 0)
+                Verify("SELECT Id FROM bind_rows WHERE Id IN (SELECT Id FROM bind_disk)", {{2}}, 0)
                 ROLLBACK
                 Verify("SELECT Id FROM bind_disk", {{1}}, 1)
                 Verify(sql, {{"beta"}}, 7)

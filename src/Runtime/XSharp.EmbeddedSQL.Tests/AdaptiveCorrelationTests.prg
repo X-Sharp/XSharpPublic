@@ -122,6 +122,58 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, 1024)
             RETURN
 
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD BitmapResiduals(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                // Id 1500 is the first physical match for key 2. Only the later two pass the low range.
+                DbGoTo(37)
+                FieldPut(3, 2)
+                DbGoTo(512)
+                CreateKeys()
+                RuntimeState.Optimize := optimize
+                VAR bitmaps := SqlOptimizationCount("CorrelationBitmapProbes")
+                VAR firstHits := SqlOptimizationCount("CorrelationFirstHits")
+                VAR low := " FROM broad_rows r WHERE r.Twin = k.Id AND r.Id <= 1024)"
+                Verify("SELECT k.Seq" + Source + " WHERE EXISTS (SELECT r.Id" + low, {{1}, {2}, {3}, {6}}, 4, 5)
+                Check.Equal(firstHits, SqlOptimizationCount("CorrelationFirstHits"))
+                Verify("SELECT k.Seq" + Source + " WHERE k.Item IN (SELECT r.MaybeId" + low, {{1}}, 4, 5)
+                Verify("SELECT k.Seq" + Source + " WHERE k.Item < ANY (SELECT r.Id" + low, {{1}}, 4, 5)
+                VAR reused := SqlOptimizationCount("CorrelationIndexReuses")
+                // Both residuals and the unrestricted count must see the same unfiltered record list.
+                Verify("SELECT (SELECT COUNT(r.Id)" + low + " AS Lo, " + ;
+                    "(SELECT CNT(*) FROM broad_rows r WHERE r.Twin = k.Id AND r.Id >= 500) AS Hi, " + ;
+                    "(SELECT COUNT(*)" + ByTwin + " AS Hits" + Source, ;
+                    {{2,1,3}, {1,0,1}, {2,1,3}, {0,0,0}, {0,0,0}, {1,0,1}, {0,0,0}}, 4, 5)
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 2), SqlOptimizationCount("CorrelationIndexReuses") - reused)
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 5), SqlOptimizationCount("CorrelationBitmapProbes") - bitmaps)
+                VerifyCardinalityError("SELECT k.Seq" + Source + " WHERE k.Seq = 2 AND k.Id = (SELECT r.Id" + low)
+            }, 1536)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD BitmapBudget() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                UPDATE broad_rows SET Twin = IIF(Id <= 128, 2, 0)
+                CreateKeys()
+                VAR bitmaps := SqlOptimizationCount("CorrelationBitmapProbes")
+                VAR fallbacks := SqlOptimizationCount("CorrelationIndexFallbacks")
+                VAR sql := "SELECT (SELECT COUNT(r.Id) FROM broad_rows r WHERE r.Twin = k.Id AND r.Id <= "
+                VAR suffix := ") AS Hits" + Source
+                LOCAL expected := {{128}, {0}, {128}, {0}, {0}, {0}, {0}} AS ARRAY
+                Verify(sql + "0" + suffix, {{0}, {0}, {0}, {0}, {0}, {0}, {0}}, 0, 0, 0)
+                Verify(sql + "1023" + suffix, expected, 0, 0, 0)
+                Verify(sql + "1024" + suffix, expected, 4, 128)
+                Check.Equal(fallbacks, SqlOptimizationCount("CorrelationIndexFallbacks"))
+                // One more key match exceeds 1/8 of the bitmap, even though it fits 1/8 of the table.
+                DbGoTo(1920)
+                FieldPut(3, 2)
+                DbGoTo(512)
+                BroadRangeTests.VerifyRows(sql + "1024" + suffix, {{129}, {0}, {129}, {0}, {0}, {0}, {0}})
+                Check.Equal(fallbacks + 1, SqlOptimizationCount("CorrelationIndexFallbacks"))
+                Check.Equal(bitmaps + 1, SqlOptimizationCount("CorrelationBitmapProbes"))
+            }, 2048)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TypedKeys(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
@@ -188,9 +240,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql + "k.Part = 1 AND " + exists, {{limit}}, limit, limit)
                 Verify(sql + "k.Seq = 7 AND k.Id IN (SELECT r.Id" + ByTwin, {{1}}, 1, 1)
                 Verify(sql + "k.Seq = 2 AND 2 = (SELECT COUNT(*)" + ByTwin, {{1}}, 1, 2)
+                Verify(sql + "k.Seq = 2 AND 2 = (SELECT CNT(r.Id)" + ByTwin, {{1}}, 1, 2)
                 VAR scalar := "(SELECT r.Id" + ByTwin
                 Verify("SELECT " + scalar + " AS Hit" + Source + " WHERE k.Seq = 7", {{7}}, 1, 1)
-                Check.Equal(selections + 8, SqlOptimizationCount("CorrelationOuterSelections"))
+                Check.Equal(selections + 9, SqlOptimizationCount("CorrelationOuterSelections"))
 
                 // The final key ends at EOF and exceeds the limit by exactly one row.
                 Verify(sql + "k.Part = 3 AND " + exists, {{limit + 1}}, 0, 0, 0)
@@ -198,9 +251,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql + "k.Maybe = 7 AND " + exists, {{1}}, 0, 0, 0)
                 Verify(sql + "k.Seq IN (7,.NULL.) AND " + exists, {{1}}, 0, 0, 0)
                 Verify(sql + "k.Seq = 7 OR " + exists, {{1024}}, 0, 0, 0)
+                Verify(sql + "k.Seq = 7 AND 0 = (SELECT COUNT(r.MaybeId)" + ByTwin, {{1}}, 0, 0, 0)
+                Verify(sql + "k.Seq = 2 AND 1 = (SELECT COUNT(DISTINCT r.Twin)" + ByTwin, {{1}}, 0, 0, 0)
                 Verify(sql + "k.Seq = 7 AND 7 = (SELECT SUM(r.Id)" + ByTwin, {{1}}, 0, 0, 0)
                 VerifyCardinalityError(sql + "k.Seq = 7 AND k.Id = " + scalar)
-                Check.Equal(selections + 8, SqlOptimizationCount("CorrelationOuterSelections"))
+                Check.Equal(selections + 9, SqlOptimizationCount("CorrelationOuterSelections"))
 
                 VAR reused := SqlOptimizationCount("CorrelationCandidateReuses")
                 Verify(sql + i"k.Seq BETWEEN {1025 - limit} AND 1024 AND " + exists, {{limit}}, limit, limit)
@@ -319,12 +374,30 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FieldCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                UPDATE broad_rows SET Twin = IIF(Id <= 512, 2, IIF(Id = 513, 7, 0))
+                CreateKeys()
+                VAR spans := SqlOptimizationCount("CorrelationSpanCounts")
+                // Only the first two counts can use the full duplicate run.
+                BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(r.Id)" + ByTwin + " AS Hits, (SELECT CNT(r.DayKey)" + ByTwin + ;
+                    " AS Days, (SELECT COUNT(r.MaybeId)" + ByTwin + " AS Known, (SELECT COUNT(DISTINCT r.Extra)" + ByTwin + ;
+                    " AS Kinds, (SELECT COUNT(r.Id + 1)" + ByTwin + ;
+                    " AS Exprs, (SELECT COUNT(r.Id) FROM broad_rows r WHERE r.Twin = k.Id AND r.Extra = 0) AS Evens" + Source, ;
+                    {{512,512,511,2,512,256}, {1,1,1,1,1,0}, {512,512,511,2,512,256}, ;
+                     {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0,0,0}})
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("CorrelationSpanCounts") - spans)
+            }, 1024)
+            RETURN
+
         [Theory, InlineData(1024, 128), InlineData(4096, 256)];
         PUBLIC METHOD TraversalLimit(size AS INT, limit AS INT) AS VOID
             BroadRangeTests.WithRows(FALSE, { =>
                 __SqlUpdate(i"UPDATE broad_rows SET Twin = IIF(Id < {limit}, 2, IIF(Id = {limit}, 7, 0))")
                 CreateKeys()
-                VAR sql := "SELECT (SELECT COUNT(r.Id)" + ByTwin + " AS Hits" + Source
+                // DISTINCT requires the actual records, even though Id is unique.
+                VAR sql := "SELECT (SELECT COUNT(DISTINCT r.Id)" + ByTwin + " AS Hits" + Source
                 Verify(sql, {{limit - 1}, {1}, {limit - 1}, {0}, {0}, {0}, {0}}, 4, limit)
                 // One additional record exceeds the combined limit. No partial counts may survive.
                 DbGoTo(size - limit)

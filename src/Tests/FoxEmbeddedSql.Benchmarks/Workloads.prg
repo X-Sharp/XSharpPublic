@@ -592,6 +592,27 @@ FUNCTION AdaptiveMembershipBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("Indexed NOT IN", "p.id NOT IN " + keys, 3840)
     RETURN
 
+FUNCTION SubqueryFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(8)
+    CREATE CURSOR corr_rows (id I, grp I)
+    FOR VAR n := 1 TO 1600
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, (n - 1) % 8)
+    NEXT
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, ;
+        " p WHERE p.id = (SELECT c.id FROM corr_rows c WHERE c.id = p.id AND c.grp < 4)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{4}, ;
+        " p WHERE 40000 < (SELECT SUM(c.id) FROM corr_rows c WHERE c.grp = p.grp AND c.id <= 800)")
+    // The inequality requires an in-memory scan for each outer row.
+    VAR clause := " p WHERE p.id IN (SELECT c.id FROM corr_rows c WHERE c.id <= p.id)"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, clause)
+    Console.WriteLine("  SET OPTIMIZE OFF")
+    SET OPTIMIZE OFF
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, clause)
+    SET OPTIMIZE ON
+    RETURN
+
 FUNCTION AdaptiveCorrelationBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(6400)
     CREATE CURSOR corr_keys (id I, grp I)
@@ -688,6 +709,28 @@ FUNCTION CorrelationRangesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             ENDIF
         NEXT
     }, FALSE)
+    RETURN
+
+FUNCTION CorrelationFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(16)
+    CREATE CURSOR corr_rows (id I, grp I, maybe I NULL)
+    FOR VAR n := 1 TO 4096
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, IIF(n <= 3072, 0, 1))
+        FieldPut(3, IIF(n % 4 == 0, (USUAL).NULL., (USUAL)n))
+    NEXT
+    INDEX ON id TAG byid
+    INDEX ON grp TAG bygrp
+    OrdSetFocus(0)
+    VAR hit := " p WHERE EXISTS (SELECT c.id FROM corr_rows c WHERE c.id = p.id AND "
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, hit + "c.id <= 8)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, hit + "c.id > 8)")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{16}, hit + "c.grp = 0)")
+    VAR byGroup := " FROM corr_rows c WHERE c.grp = p.bucket)"
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 3072 = (SELECT COUNT(*)" + byGroup)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 3072 = (SELECT COUNT(c.id)" + byGroup)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 2304 = (SELECT COUNT(c.maybe)" + byGroup)
     RETURN
 
 FUNCTION QuantifiedComparisonsBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -1569,6 +1612,25 @@ FUNCTION JoinKeySelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("a.id = b.id AND a.grp = b.grp", 48)
     measure("a.bucket = b.bucket AND a.id = b.id", 64)
     measure("a.grp = b.grp AND a.rev = b.rev", 48 * 16)
+    RETURN
+
+FUNCTION JoinCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(200)
+    SELECT id, bucket FROM exact_rows INTO CURSOR count_rows READWRITE
+    VAR pair := " a JOIN count_rows b ON a.bucket = b.bucket"
+    FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
+        IF indexed
+            DbSelectArea("count_rows")
+            INDEX ON id TAG byid
+            INDEX ON bucket TAG bybucket
+            OrdSetFocus(0)
+        ENDIF
+        Console.WriteLine(IIF(indexed, "  CDX", "  Hash"))
+        // Two groups of 100 rows each. The residual accepts one triangle per group.
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " a JOIN count_rows b ON a.id = b.id")
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000}, pair)
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9900}, pair + " AND a.id < b.id")
+    NEXT
     RETURN
 
 FUNCTION AdaptiveJoinBenchmark(warmups AS INT, iterations AS INT, multi := FALSE AS LOGIC) AS VOID

@@ -920,6 +920,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsMemoryVariableAlias(rdd AS IRdd) AS LOGIC
         RETURN String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
 
+    // Custom drivers can observe individual field reads and record positioning.
+    PRIVATE STATIC METHOD IsBuiltinDbf(rdd AS IRdd) AS LOGIC
+        RETURN rdd != NULL .AND. (rdd:Driver == "DBFVFP" .OR. rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBF") .AND. ;
+            RegisteredRDD.Find(rdd:Driver)?:RddType == rdd:GetType()
+
     PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
         RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
             !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
@@ -1515,8 +1520,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN result
 
+    PRIVATE CONST MinCdxProbeRows := 1024 AS INT
+
     PRIVATE STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
-        RETURN records >= 1024 .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
+        RETURN records >= MinCdxProbeRows .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
 
     PRIVATE STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap

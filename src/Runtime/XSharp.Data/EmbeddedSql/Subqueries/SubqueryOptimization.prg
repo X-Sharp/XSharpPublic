@@ -31,6 +31,7 @@ END ENUM
 
 INTERNAL STRUCTURE SqlCorrelationScan
     INTERNAL Remainder AS SqlExpressionContext
+    INTERNAL DirectScope AS SqlAliasScope
     INTERNAL KeyPlans AS List<SqlExpressionPlan>
     INTERNAL Positions AS INT[]
     INTERNAL OuterField AS SqlNameExpressionContext
@@ -446,6 +447,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
+    // Bind only within the current SELECT. Inherited NULLs require live alias resolution.
+    PRIVATE STATIC METHOD CanBindSubqueryFields(owner AS SqlCorrelationScope, query AS FoxSelectContext) AS LOGIC
+        IF owner == NULL .OR. owner:Parent != NULL .OR. owner:IsDml .OR. owner:NullExtendedTables != NULL .OR. ;
+           !CanOptimizeSubqueries(owner) .OR. DbTransactionManager.CurrentLevel != 0
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR table IN owner:OwnAliases:Values
+            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        FOREACH VAR table IN query:TableList
+            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD CanBindSubquerySource(rdd AS IRdd) AS LOGIC
+        RETURN IsBuiltinDbf(rdd) .AND. IsStableDbfSource(rdd) .AND. !IsMemoryVariableAlias(rdd)
+
     // Bind all evaluator kinds to the same inner field order. IN reads its value first.
     PRIVATE STATIC METHOD TryBindCorrelation(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
         allowProbe AS LOGIC, scan OUT SqlCorrelationScan, valuePosition := 0 AS INT) AS LOGIC
@@ -463,6 +485,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
         VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        IF CanBindSubqueryFields(outerScope, query)
+            context:DirectFieldScope := outerScope:AliasScope
+            scan:DirectScope := innerScope
+        ENDIF
         scan:KeyPlans := List<SqlExpressionPlan>{pairs:Count}
         VAR offset := IIF(valuePosition > 0, 1, 0)
         scan:Positions := INT[]{pairs:Count + offset}
@@ -636,7 +662,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     // Publish only a complete trial. A failed trial must leave every accumulator empty.
-    PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationScan, innerRdd AS IRdd, records AS LONG) AS List<LONG>
+    PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationScan, innerRdd AS IRdd, records AS LONG, bitmap AS RecordBitmap) AS List<LONG>
         IF !SupportsCdxProbes(innerRdd, records)
             RETURN NULL
         ENDIF
@@ -648,8 +674,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF field:FieldType != outerField:FieldType .OR. field:Flags:HasFlag(DBFFieldFlags.Nullable)
             RETURN NULL
         ENDIF
+        VAR population := bitmap?:CountMatches() ?? records
+        IF population < MinCdxProbeRows
+            RETURN NULL
+        ENDIF
         VAR outerCount := (LONG)outerRdd:RecCount
-        VAR filtered := !SparseJoinKeys(records, outerCount)
+        VAR filtered := !SparseJoinKeys(population, outerCount)
         IF filtered .AND. (!scan:UseOuterFilter .OR. (scan:Scope:OuterPredicate == NULL .AND. scan:Scope:OuterRecords == NULL))
             RETURN NULL
         ENDIF
@@ -660,7 +690,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL selected := NULL AS List<LONG>
         IF filtered
             selected := CorrelationOuterRecords(scan:Scope, outerRdd, outerCount)
-            IF selected == NULL .OR. !SparseJoinKeys(records, selected:Count)
+            IF selected == NULL .OR. !SparseJoinKeys(population, selected:Count)
                 RETURN NULL
             ENDIF
         ENDIF
@@ -669,6 +699,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF cached != NULL .AND. Object.ReferenceEquals(cached:Parent, outerRdd) .AND. Object.ReferenceEquals(cached:Child, innerRdd) .AND. ;
            cached:ParentField == outerField:Ordinal .AND. cached:ChildField == field:Ordinal .AND. cached:Tag == order .AND. ;
            cached:ParentCount == outerCount .AND. cached:ChildCount == records .AND. Object.ReferenceEquals(cached:Candidates, selected)
+            IF cached:Records:Count > population
+                RETURN NULL
+            ENDIF
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexReuses)
             RETURN cached:Records
         ENDIF
@@ -683,7 +716,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
         // Cap speculative work for a few hot keys even on a very large table.
-        VAR limit := Math.Min(records >> 3, Math.Max(2, lookup:KeyCount) * SmallCandidateLimit)
+        VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SmallCandidateLimit)
         VAR firstOnly := scan:ExistsOnly .AND. scan:Remainder == NULL
         VAR spans := 0
         IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(innerRdd, { =>
@@ -730,8 +763,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
-                    SqlExpressionEvaluationContext{innerAliases, NULL, NULL})
-                VAR candidate := CandidatePredicate(remainder, SqlAliasScope{innerAliases}, NULL, TRUE)
+                    SqlExpressionEvaluationContext{innerAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
+                VAR candidate := CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
                 VAR candidateBitmap := SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
                     innerAliases, innerRdd, recordCount, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
@@ -744,8 +777,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             LOCAL rows := NULL AS List<LONG>
-            IF bitmap == NULL .AND. !respectDeleted .AND. scan:OuterField != NULL
-                rows := CorrelationRecords(scan, innerRdd, recordCount)
+            IF (bitmap == NULL .OR. useDirectBitmap) .AND. !respectDeleted .AND. scan:OuterField != NULL
+                rows := CorrelationRecords(scan, innerRdd, recordCount, bitmap)
+                IF rows != NULL .AND. bitmap != NULL
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationBitmapProbes)
+                ENDIF
                 IF scan:Counts != NULL .AND. scan:Counts:Count > 0
                     RETURN
                 ENDIF
@@ -766,6 +802,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     rec := rows[index]
                     index++
+                    // Sibling subqueries can reuse these records with a different residual.
+                    IF bitmap != NULL .AND. bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match
+                        LOOP
+                    ENDIF
                 ELSEIF useDirectBitmap
                     rec := bitmap:NextMatch(rec + 1)
                     IF rec == 0

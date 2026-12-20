@@ -481,97 +481,35 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         RETURN result
 END CLASS
 
-INTERNAL INTERFACE ISqlTwoTableJoinCursor
-    METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
-END INTERFACE
-
-INTERNAL CLASS SqlHashJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
+INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _outerRdd AS IRdd
-    PRIVATE _lookup AS SqlJoinHashLookup
-    PRIVATE _outerCandidates AS IList<LONG>
-    PRIVATE _outerCandidateIndex AS INT
-    PRIVATE _currentBucket AS List<LONG>
-    PRIVATE _bucketIndex AS INT
-    PRIVATE _currentOuterRecNo AS LONG
-    PRIVATE _started AS LOGIC
-
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, lookup AS SqlJoinHashLookup, ;
-         outerCandidates := NULL AS IList<LONG>)
-        SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "hash join outer table")
-        SELF:_lookup := lookup
-        SELF:_outerCandidates := outerCandidates
-        SELF:_outerCandidateIndex := 0
-        SELF:_currentBucket := NULL
-        SELF:_bucketIndex := 0
-        SELF:_currentOuterRecNo := 0
-        SELF:_started := FALSE
-        RETURN
-
-    PUBLIC METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
-        outerRecNo := 0
-        innerRecNo := 0
-        DO WHILE TRUE
-            IF SELF:_currentBucket != NULL .AND. SELF:_bucketIndex < SELF:_currentBucket:Count
-                outerRecNo := SELF:_currentOuterRecNo
-                innerRecNo := SELF:_currentBucket[SELF:_bucketIndex]
-                SELF:_bucketIndex++
-                RETURN TRUE
-            ENDIF
-
-            IF SELF:_outerCandidates != NULL
-                IF SELF:_outerCandidateIndex >= SELF:_outerCandidates:Count
-                    RETURN FALSE
-                ENDIF
-                SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
-                SELF:_outerCandidateIndex++
-                SqlWorkarea.GoToChecked(SELF:_outerRdd, (DWORD)SELF:_currentOuterRecNo)
-            ELSE
-                IF SELF:_started
-                    SqlWorkarea.SkipChecked(SELF:_outerRdd, 1)
-                ELSE
-                    SqlWorkarea.GoTopChecked(SELF:_outerRdd)
-                    SELF:_started := TRUE
-                ENDIF
-                IF SELF:_outerRdd:EoF
-                    RETURN FALSE
-                ENDIF
-                SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
-            ENDIF
-
-            SELF:_currentBucket := SELF:_lookup:FindMatches()
-            SELF:_bucketIndex := 0
-        ENDDO
-END CLASS
-
-INTERNAL CLASS SqlIndexJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
-    PRIVATE _outerRdd AS IRdd
+    PRIVATE _hashLookup AS SqlJoinHashLookup
     PRIVATE _indexLookup AS SqlJoinIndexLookup
     PRIVATE _outerCandidates AS IList<LONG>
     PRIVATE _outerCandidateIndex AS INT
-    PRIVATE _currentMatches AS IList<LONG>
+    PRIVATE _currentMatches AS List<LONG>
     PRIVATE _matchIndex AS INT
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
-    PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS IList<LONG>, ;
-        indexLookup AS SqlJoinIndexLookup)
-        SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "index join outer table")
+        hashLookup AS SqlJoinHashLookup, indexLookup AS SqlJoinIndexLookup)
+        SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "join outer table")
+        SELF:_hashLookup := hashLookup
         SELF:_indexLookup := indexLookup
         SELF:_outerCandidates := outerCandidates
-        SELF:_outerCandidateIndex := 0
-        SELF:_currentMatches := NULL
-        SELF:_matchIndex := 0
-        SELF:_currentOuterRecNo := 0
-        SELF:_started := FALSE
-        SELF:_finished := FALSE
         RETURN
 
-    PUBLIC METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+    // The first pair has already passed ON and WHERE. Leave cached lists intact.
+    INTERNAL METHOD ConsumeMatches() AS LONG
+        VAR count := SELF:_currentMatches:Count - SELF:_matchIndex + 1
+        SELF:_matchIndex := SELF:_currentMatches:Count
+        RETURN count
+
+    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
         innerRecNo := 0
-        IF SELF:_finished .OR. !SELF:_indexLookup:HasInnerRecords
-            SELF:_finished := TRUE
+        IF SELF:_indexLookup != NULL .AND. !SELF:_indexLookup:HasInnerRecords
             RETURN FALSE
         ENDIF
         DO WHILE TRUE
@@ -584,7 +522,6 @@ INTERNAL CLASS SqlIndexJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
 
             IF SELF:_outerCandidates != NULL
                 IF SELF:_outerCandidateIndex >= SELF:_outerCandidates:Count
-                    SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
                 SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
@@ -598,13 +535,12 @@ INTERNAL CLASS SqlIndexJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
                     SELF:_started := TRUE
                 ENDIF
                 IF SELF:_outerRdd:EoF
-                    SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
                 SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
-            SELF:_currentMatches := SELF:_indexLookup:FindMatches()
+            SELF:_currentMatches := IIF(SELF:_indexLookup != NULL, SELF:_indexLookup:FindMatches(), SELF:_hashLookup:FindMatches())
             SELF:_matchIndex := 0
         ENDDO
 END CLASS
@@ -613,12 +549,12 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _outerRdd AS IRdd
     PRIVATE _innerRdd AS IRdd
     PRIVATE _initialScan AS SqlSelectScanRows
-    PRIVATE _cursor AS ISqlTwoTableJoinCursor
+    PRIVATE _cursor AS SqlTwoTableJoinCursor
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
-        cursor AS ISqlTwoTableJoinCursor)
+        cursor AS SqlTwoTableJoinCursor)
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(tables[0], "two-table join outer source")
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(tables[1], "two-table join inner source")
         SELF:_initialScan := SqlSelectScanRows{tables, candidates, NULL}

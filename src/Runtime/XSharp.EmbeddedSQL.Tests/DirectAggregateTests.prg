@@ -23,6 +23,104 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(SqlOptimizationCount("SharedAggregateStates") - states == IIF(active, saved, 0), sql)
             RETURN
 
+        PRIVATE STATIC METHOD VerifyJoinCount(sql AS STRING, expected AS ARRAY, plan := "" AS STRING) AS VOID
+            VAR counts := SqlOptimizationCount("JoinCountPlans")
+            VAR joins := IIF(plan == "", 0, SqlOptimizationCount(plan))
+            BroadRangeTests.VerifyRows(sql, expected)
+            VAR active := RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+            Check.True(SqlOptimizationCount("JoinCountPlans") - counts == IIF(active .AND. plan != "", 1, 0), sql)
+            IF plan != ""
+                VerifySqlOptimization(plan, joins)
+            ENDIF
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinCountHash(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, 7)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (2, .NULL.)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, 8)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (9, 9)
+                CREATE CURSOR count_keys (Id I, Seq I NULL)
+                DbSelectArea("broad_rows")
+                DbGoTo(2)
+                VAR source := " FROM broad_rows b INNER JOIN count_keys k ON b.Id = k.Id"
+                VAR sql := "SELECT COUNT(*)" + source
+                VerifyJoinCount(sql, {{0}})
+                INSERT INTO count_keys VALUES (1, 7)
+                INSERT INTO count_keys VALUES (1, 7)
+                INSERT INTO count_keys VALUES (1, 8)
+                INSERT INTO count_keys VALUES (2, .NULL.)
+                DbSelectArea("broad_rows")
+                VerifyJoinCount(sql, {{7}}) // 16 pairs still use nested loops.
+                INSERT INTO count_keys VALUES (2, 8)
+                DbSelectArea("broad_rows")
+                VerifyJoinCount("SELECT COUNT(*), CNT(*)" + source, {{8, 8}}, "HashJoins")
+                VerifyJoinCount("SELECT CNT(*) FROM broad_rows b, count_keys k WHERE k.Id = b.Id", {{8}}, "HashJoins")
+                VerifyJoinCount(sql + " AND k.Seq = b.MaybeId", {{3}}, "HashJoins")
+                VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Rev = k.Id", {{0}}, "HashJoins")
+
+                VerifyJoinCount("SELECT COUNT(k.Seq)" + source, {{7}})
+                VerifyJoinCount("SELECT COUNT(DISTINCT b.Id)" + source, {{2}})
+                VerifyJoinCount("SELECT COUNT(*), SUM(k.Id)" + source, {{8, 10}})
+                VerifyJoinCount("SELECT b.Id, COUNT(*)" + source + " GROUP BY b.Id ORDER BY b.Id", {{1, 6}, {2, 2}})
+                VerifyJoinCount(sql + " WHERE k.Seq = 7", {{4}})
+                VerifyJoinCount(sql + " AND b.MaybeId < k.Seq", {{1}})
+                VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Qty = k.Id", {{0}})
+                VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b LEFT JOIN count_keys k ON b.Id = k.Id", {{9}})
+            }, 0)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinCountIndex(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                CREATE CURSOR count_keys (Id I)
+                FOREACH VAR key IN <INT>{2, 1, 2, -1}
+                    DbAppend()
+                    FieldPut(1, key)
+                NEXT
+                DbGoTo(3)
+                DbSelectArea("broad_rows")
+                VAR sql := "SELECT COUNT(*) FROM count_keys k JOIN broad_rows b ON k.Id = b."
+                VerifyJoinCount(sql + "Id", {{3}}, "IndexJoins")
+                VerifyJoinCount(sql + "Twin", {{1079}}, "IndexJoins") // 65 + 949 + 65, then a miss.
+                // The CDX covers only Twin. Extra rejects every even Id and both runs for key 2.
+                VerifyJoinCount(sql + "Twin AND k.Id = b.Extra", {{474}})
+                DbSelectArea("count_keys")
+                Check.Equal(3, (INT)RecNo())
+                DbSelectArea("broad_rows")
+                DbSetFilter("Id = 2")
+                VerifyJoinCount(sql + "Id", {{2}})
+                DbClearFilter()
+                OrdSetFocus("byid")
+                VerifyJoinCount(sql + "Id", {{3}})
+                OrdSetFocus(0)
+                CREATE CURSOR count_child (Id I)
+                INSERT INTO count_child VALUES (1)
+                INDEX ON Id TAG keyid
+                DbSelectArea("broad_rows")
+                Check.True(DbSetRelation("count_child", {|| 1}, "1"))
+                VerifyJoinCount(sql + "Id", {{3}})
+                DbClearRelation()
+                DbGoTo(1023)
+                DbDelete()
+                DbGoTo(512)
+                SET DELETED ON
+                VerifyJoinCount(sql + "Id", {{1}})
+                SET DELETED OFF
+                VerifyJoinCount(sql + "Id", {{3}}, "IndexJoins")
+                Check.True(MakeTransactable())
+                BEGIN TRANSACTION
+                TRY
+                    VerifyJoinCount(sql + "Id", {{3}})
+                FINALLY
+                    ROLLBACK
+                END TRY
+                SET OPTIMIZE OFF
+                VerifyJoinCount(sql + "Id", {{3}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD FieldCounts(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
@@ -245,6 +343,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.True(DbUseArea(TRUE, "DBFVFP", path, "broad_rows", TRUE, FALSE))
                     Verify("SELECT COUNT(Id), CNT(b.Id), SUM(Id), SUM(b.Id) FROM broad_rows b", {{1, 1, 7, 7}})
                     Verify("SELECT COUNT(*), CNT(*) FROM broad_rows", {{1, 1}})
+                    CREATE CURSOR count_keys (Id I)
+                    FOR VAR n := 1 TO 17
+                        DbAppend()
+                        FieldPut(1, n)
+                    NEXT
+                    DbSelectArea("broad_rows")
+                    VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Id = k.Id", {{1}})
                 FINALLY
                     RuntimeState.Optimize := savedOptimize
                 END TRY

@@ -74,7 +74,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
         inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS SqlFieldDefinition, ;
-        plan OUT SqlInMemorySubqueryPlan, volatileOwner := FALSE AS LOGIC) AS LOGIC
+        plan OUT SqlInMemorySubqueryPlan, owner AS SqlCorrelationScope, volatileOwner := FALSE AS LOGIC) AS LOGIC
         plan := NULL
         IF kind == SqlInMemorySubqueryKind.Exists
             IF query:IsDistinct .AND. !CanSkipMaterializedExistsProjection(query)
@@ -83,7 +83,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateExistsProjection(query, aliasScope)
         ENDIF
 
+        // A projection can change which records qualify on the next scan.
+        VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
+            kind == SqlInMemorySubqueryKind.Exists)
         VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls, TRUE}
+        IF stable .AND. CanBindSubqueryFields(owner, query)
+            evalContext:DirectFieldScope := aliasScope
+        ENDIF
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
@@ -155,9 +161,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN FALSE
             END TRY
-            // A projection can change which records qualify on the next scan.
-            VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
-                kind == SqlInMemorySubqueryKind.Exists)
             IF stable .AND. aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
                 aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
@@ -182,6 +185,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         plan := SqlInMemorySubqueryPlan{} { ;
             InnerTable := innerTable, ;
+            BoundSource := IIF(evalContext:DirectFieldScope != NULL, innerRdd, NULL), ;
             WherePlan := wherePlan, ;
             ValuePlan := valuePlan, ;
             AggregationContext := aggContext, ;
@@ -216,7 +220,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR aliasScope := SqlAliasScope{query:TableAliases, IIF(correlated, outerScope?:AliasScope, NULL)}
                     LOCAL liveNulls := IIF(correlated, outerScope?:NullExtendedTables, NULL) AS Dictionary<STRING,LOGIC>
                     IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, rawInnerTable, buildRdd, ;
-                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan, ;
+                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan, outerScope, ;
                         correlated .AND. outerScope?:HasVolatileExpressions == TRUE)
                         result:InMemoryPlanUnavailable := TRUE
                         RETURN FALSE
@@ -240,7 +244,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             TRY
                 IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, innerTable, innerRdd, ;
-                    inheritedNulls, result:ResultFieldDefinition, OUT VAR ephemeralPlan)
+                    inheritedNulls, result:ResultFieldDefinition, OUT VAR ephemeralPlan, outerScope)
                     RETURN FALSE
                 ENDIF
                 RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
@@ -257,6 +261,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         TRY
+            IF plan:BoundSource != NULL .AND. !Object.ReferenceEquals(plan:BoundSource, innerRdd)
+                result:InMemoryPlan := NULL
+                RETURN FALSE
+            ENDIF
             RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
         FINALLY
             position:Restore(innerRdd)

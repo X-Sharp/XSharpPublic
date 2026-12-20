@@ -38,7 +38,8 @@ END CLASS
 
 INTERNAL CLASS SqlSelectJoinPlan
     INTERNAL OnPredicates := List<SqlJoinPredicate>{} AS List<SqlJoinPredicate>
-    INTERNAL Cursor AS ISqlTwoTableJoinCursor
+    INTERNAL Cursor AS SqlTwoTableJoinCursor
+    INTERNAL CountMatches AS LOGIC
     INTERNAL OuterCandidates AS List<LONG>
 END CLASS
 
@@ -276,6 +277,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE _innerRdd AS IRdd
     PRIVATE _innerFieldName AS STRING
     PRIVATE _tagOrder AS LONG
+    INTERNAL PROPERTY TagOrder AS LONG GET SELF:_tagOrder
     PRIVATE _innerRecordCount AS LONG
     PRIVATE _innerFieldPos AS INT
     PRIVATE _innerKeyCodeBlock AS CODEBLOCK
@@ -1097,7 +1099,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Bound both the number of seeks and the records visited before bitmap filtering.
     PRIVATE STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
-        RETURN records >= 1024 .AND. keys <= Math.Min(64, records >> 5)
+        RETURN records >= MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
 
     PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC
         RETURN SparseJoinKeys(records, keys) .AND. SupportsCdxProbes(rdd, records)
@@ -1142,6 +1144,36 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.JoinKeyCandidates, rows:Count)
         RETURN rows
 
+    // Only complete integer equalities make every member of a match list interchangeable.
+    PRIVATE STATIC METHOD CanCountJoinMatches(query AS FoxSelectContext, scope AS SqlAliasScope, ;
+        outerRdd AS IRdd, innerRdd AS IRdd, indexLookup AS SqlJoinIndexLookup) AS LOGIC
+        IF scope == NULL .OR. scope:Parent != NULL .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
+           query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
+           !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
+           !IsBuiltinDbf(outerRdd) .OR. !IsBuiltinDbf(innerRdd) .OR. ;
+           (INT64)outerRdd:RecCount * (INT64)innerRdd:RecCount > Int32.MaxValue
+            RETURN FALSE
+        ENDIF
+        VAR keys := List<SqlEqualityKeyFieldPair>{}
+        VAR left := <STRING>{outerRdd:Alias}
+        VAR right := <STRING>{innerRdd:Alias}
+        VAR onClause := query:Joins[0]:OnClause
+        IF (onClause != NULL .AND. !FindHashJoinKeys(onClause, query:TableAliases, left, right, keys)) .OR. ;
+           (query:WhereClause != NULL .AND. !FindHashJoinKeys(query:WhereClause, query:TableAliases, left, right, keys))
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR pair IN keys
+            VAR first := EarlyExitField(pair:OuterField, scope, TRUE)
+            VAR second := EarlyExitField(pair:InnerField, scope, TRUE)
+            IF first == NULL .OR. first:FieldType != DbFieldType.Integer .OR. first:Length != 4 .OR. ;
+               second == NULL .OR. second:FieldType != DbFieldType.Integer .OR. second:Length != 4 .OR. ;
+               (indexLookup != NULL .AND. (keys:Count != 1 .OR. ;
+                JoinProbeField(pair, scope, innerRdd, second:Ordinal, indexLookup:TagOrder, NULL) == NULL))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN keys:Count > 0
+
     PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
@@ -1156,7 +1188,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
-        // The complete ON and WHERE predicates remain checked per candidate pair.
+        // Keep the full predicates even when only a prefix supplies lookup keys.
         IF SqlOptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
@@ -1222,11 +1254,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     plan:OuterCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     IF indexLookup != NULL
                         RegisterIndexJoin(indexLookup, selectCtx, stable)
-                        plan:Cursor := SqlIndexJoinCursor{outerTable, plan:OuterCandidates, indexLookup}
                     ELSE
-                        plan:Cursor := SqlHashJoinCursor{outerTable, hashLookup, plan:OuterCandidates}
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
                     ENDIF
+                    plan:Cursor := SqlTwoTableJoinCursor{outerTable, plan:OuterCandidates, hashLookup, indexLookup}
+                    plan:CountMatches := onKeys == onClause .AND. whereKeys == selectCtx:WhereClause .AND. ;
+                        CanCountJoinMatches(selectCtx, evaluationContext:DirectFieldScope, outerRdd, innerRdd, indexLookup)
                     IF innerBitmap != NULL .OR. filteredOuter
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                     ENDIF

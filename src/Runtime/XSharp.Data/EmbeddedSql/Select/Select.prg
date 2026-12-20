@@ -246,6 +246,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelationIndexPlans AS INT
     INTERNAL STATIC CorrelationIndexProbes AS INT
     INTERNAL STATIC CorrelationIndexRows AS INT
+    INTERNAL STATIC CorrelationBitmapProbes AS INT
+    INTERNAL STATIC JoinCountPlans AS INT
     INTERNAL STATIC CorrelationIndexFallbacks AS INT
     INTERNAL STATIC CorrelationOuterSelections AS INT
     INTERNAL STATIC CorrelationCandidateReuses AS INT
@@ -1068,6 +1070,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
+        VAR countCursor := IIF(aggregateMode .AND. subquery == NULL .AND. state:JoinPlan:CountMatches, state:JoinPlan:Cursor, NULL)
+        IF countCursor != NULL
+            aggregationContext:Groups[0]:CountRowsOnly := TRUE
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinCountPlans)
+        ENDIF
         IF continueProcessing .AND. aggregateMode .AND. aggregationContext:CanReadDirect .AND. ;
            !childCorrelationScope:HasVolatileExpressions
             IF aggregationContext:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
@@ -1127,7 +1134,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
 
-            IF aggregateMode
+            IF countCursor != NULL
+                aggregationContext:Groups[0]:InputCount += countCursor:ConsumeMatches()
+                LOOP
+            ELSEIF aggregateMode
                 AccumulateSelectAggregationRow(aggregationContext, tableNames, outerJoinState)
                 LOOP
             ENDIF

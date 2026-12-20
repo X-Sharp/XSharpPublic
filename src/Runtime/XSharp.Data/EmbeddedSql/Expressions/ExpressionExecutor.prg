@@ -65,6 +65,7 @@ END ENUM
 /// without creating a temporary DBF cursor on each outer row.
 INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL InnerTable AS STRING
+    INTERNAL BoundSource AS IRdd
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext

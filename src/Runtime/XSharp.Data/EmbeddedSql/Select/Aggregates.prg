@@ -468,8 +468,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             IF isCount
-                IF field:Flags:HasFlag(DBFFieldFlags.Nullable) .OR. field:Flags:HasFlag(DBFFieldFlags.System) .OR. ;
-                   field:FieldType == DbFieldType.NullFlags .OR. field:FieldType == DbFieldType.VOObject
+                IF !CanCountField(field)
                     RETURN
                 ENDIF
                 hasCount := TRUE
@@ -497,6 +496,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context:HasCount := hasCount
         context:Endpoints := endpoints
         RETURN
+
+    PRIVATE STATIC METHOD CanCountField(field AS RddFieldInfo) AS LOGIC
+        RETURN !field:Flags:HasFlag(DBFFieldFlags.Nullable) .AND. !field:Flags:HasFlag(DBFFieldFlags.System) .AND. ;
+            field:FieldType != DbFieldType.NullFlags .AND. field:FieldType != DbFieldType.VOObject
 
     PRIVATE STATIC METHOD CanBoundEndpoint(field AS RddFieldInfo) AS LOGIC
         RETURN !SetDeleted() .AND. !field:Flags:HasFlag(DBFFieldFlags.Nullable)

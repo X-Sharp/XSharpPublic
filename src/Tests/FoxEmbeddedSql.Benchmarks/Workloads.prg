@@ -483,7 +483,56 @@ FUNCTION MembershipBitmapBenchmark(warmups AS INT, iterations AS INT) AS VOID
     LOCAL query := "SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult" AS STRING
 
     ReportBenchmark(query, "BmBenchResult", warmups, iterations, ;
-        { => VerifyResultCount(2) }, TRUE, { disabled => CheckMembershipCounters(disabled) })
+        { => VerifyResultCount(2) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedExistsPlans") })
+    RETURN
+
+FUNCTION AdaptiveMembershipBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR member_one (id I)
+    INSERT INTO member_one VALUES (256)
+    CREATE CURSOR member_keys (id I, repeated I NULL)
+    VAR literals := List<STRING>{}
+    FOR VAR n := 1 TO 256
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, IIF(n == 256, (USUAL).NULL., (USUAL)((n - 1) % 8 + 1)))
+        literals:Add(n:ToString())
+    NEXT
+    CREATE CURSOR member_rows (id I, bucket I)
+    FOR VAR n := 1 TO 4096
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, (n - 1) % 256 + 1)
+    NEXT
+
+    LOCAL measure := { label, predicate, expected =>
+        Console.WriteLine("  " + label)
+        ReportBenchmark("SELECT COUNT(*) FROM member_rows p WHERE " + predicate + " INTO CURSOR member_out", ;
+            "member_out", warmups, iterations, { => VerifyResultCount(expected) }, TRUE)
+    } AS Action<STRING, STRING, INT>
+    FOREACH VAR size IN <INT>{2, 15, 16, 32, 256}
+        VAR items := String.Join(",", literals:GetRange(0, size))
+        measure(i"IN with {size} literals", i"p.id IN ({items})", size)
+        IF size == 16
+            measure("INLIST with 16 literals", i"INLIST(p.id, {items})", size)
+        ENDIF
+    NEXT
+    VAR keys := "(SELECT k.id FROM member_keys k)"
+    VAR repeated := "(SELECT d.repeated FROM member_keys d)"
+    measure("Sparse IN", "p.id IN " + keys, 256)
+    measure("Dense IN", "p.bucket IN " + keys, 4096)
+    measure("Dense NOT IN", "p.id NOT IN " + keys, 3840)
+    measure("NOT IN with duplicates and NULL", "p.bucket NOT IN " + repeated, 0)
+    measure("Two IN subqueries", "p.id IN " + keys + " AND p.bucket IN " + repeated, 8)
+    Console.WriteLine("  One outer row")
+    ReportBenchmark("SELECT COUNT(*) FROM member_one p WHERE p.id IN " + keys + " INTO CURSOR member_out", ;
+        "member_out", warmups, iterations, { => VerifyResultCount(1) }, TRUE)
+
+    DbSelectArea("member_rows")
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    measure("Indexed sparse IN", "p.id IN " + keys, 256)
+    measure("Indexed NOT IN", "p.id NOT IN " + keys, 3840)
     RETURN
 
 FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -1788,23 +1837,6 @@ FUNCTION VerifyResultCount(expected AS INT) AS VOID
 FUNCTION CheckOptimizerCounter(name AS STRING) AS Action
     LOCAL previous := SqlOptimizationCount(name) AS INT
     RETURN { => VerifySqlOptimization(name, previous) }
-
-FUNCTION CheckMembershipCounters(disabled AS LOGIC) AS Action
-    IF disabled
-        RETURN NULL
-    ENDIF
-    LOCAL bitmaps := SqlOptimizationCount("MembershipBitmaps") AS INT
-    LOCAL candidates := SqlOptimizationCount("MembershipCandidates") AS INT
-    LOCAL scanned := SqlOptimizationCount("MembershipScanned") AS INT
-    RETURN { => VerifyMembershipCounters(bitmaps, candidates, scanned) }
-
-FUNCTION VerifyMembershipCounters(bitmaps AS INT, candidates AS INT, scanned AS INT) AS VOID
-    VerifySqlOptimization("MembershipBitmaps", bitmaps)
-    IF SqlOptimizationCount("MembershipCandidates") - candidates != 2 .OR. ;
-       SqlOptimizationCount("MembershipScanned") - scanned != 80
-        THROW Exception{"Expected the membership bitmap to select 2 of 80 candidate rows"}
-    ENDIF
-    RETURN
 
 FUNCTION CheckRushmoreSeeks(disabled AS LOGIC, enabledSeeks AS INT) AS Action
     LOCAL previous := QueryOptimizerIndexSeekCount() AS INT

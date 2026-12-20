@@ -910,7 +910,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
 
     PRIVATE STATIC METHOD TryGetDecimalKey(value AS USUAL, key OUT System.Decimal) AS LOGIC
         IF UsualType(value) != __UsualType.Float
-            key := Convert.ToDecimal(value:Value)
+            key := (System.Decimal)value
             RETURN TRUE
         ENDIF
 

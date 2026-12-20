@@ -214,7 +214,6 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tableCandidates AS List<LONG>[]
     PRIVATE _positions AS INT[]
     PRIVATE _advanceFrom AS INT
-    PRIVATE _membership AS LOGIC
     PRIVATE _predicateBitmap AS RecordBitmap
     PRIVATE _useDirectBitmapSkip AS LOGIC
     PRIVATE _nextBitmapRecNo AS LONG
@@ -223,7 +222,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
-        membership AS LOGIC, predicateBitmap AS RecordBitmap)
+        predicateBitmap AS RecordBitmap)
         LOCAL tableCount := tables:Count AS INT
         SELF:_tableRdds := IRdd[]{tableCount}
         SELF:_tableCandidates := List<LONG>[]{tableCount}
@@ -236,7 +235,6 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 SELF:_tableCandidates[i] := tableCandidateList
             ENDIF
         NEXT
-        SELF:_membership := membership
         SELF:_predicateBitmap := predicateBitmap
         SELF:_nextBitmapRecNo := 1
         SELF:_respectDeleted := SetDeleted()
@@ -308,8 +306,6 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 IF candidates != NULL
                     IF candidates:Count > 0
                         SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
-                    ELSEIF SELF:_membership
-                        SqlWorkarea.GoTopChecked(tableRdd)
                     ENDIF
                 ELSE
                     SqlWorkarea.GoTopChecked(tableRdd)
@@ -363,11 +359,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
             SELF:_positions[position] := 1
             IF candidates != NULL
-                IF SELF:_membership .AND. tableCount == 1
-                    SqlWorkarea.GoTopChecked(tableRdd)
-                ELSE
-                    SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
-                ENDIF
+                SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
             ELSE
                 SqlWorkarea.GoTopChecked(tableRdd)
             ENDIF
@@ -626,10 +618,10 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
-        membership AS LOGIC, cursor AS ISqlTwoTableJoinCursor)
+        cursor AS ISqlTwoTableJoinCursor)
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(tables[0], "two-table join outer source")
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(tables[1], "two-table join inner source")
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, NULL}
+        SELF:_initialScan := SqlSelectScanRows{tables, candidates, NULL}
         SELF:_cursor := cursor
         RETURN
 

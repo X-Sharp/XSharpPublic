@@ -334,6 +334,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         result:IsPrepared := FALSE
+        result:StaticValues := !isCorrelated .AND. subqueryResults?:StableSelect == TRUE
         IF TryExecuteSimpleSubqueryInMemory(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result)
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN isCorrelated

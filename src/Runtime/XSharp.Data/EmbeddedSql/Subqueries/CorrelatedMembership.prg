@@ -219,13 +219,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN NULL
                 ENDIF
                 IF tempResult:Values != NULL .AND. tempResult:Values:Count > 0
-                    VAR staticBucket := SqlCorrelatedInBucket{}
+                    VAR staticBucket := SqlMembershipBucket{}
                     FOREACH VAR val IN tempResult:Values
-                        IF SqlExpressionPlan.IsUnknown(val)
-                            staticBucket:HasNull := TRUE
-                        ELSE
-                            staticBucket:Values:Add(val)
-                        ENDIF
+                        staticBucket:Add(val)
                     NEXT
                     evaluators:Add(SqlCorrelatedInEvaluator{staticBucket})
                 ENDIF
@@ -305,7 +301,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR buckets := Dictionary<USUAL[],SqlCorrelatedInBucket>{SqlEqualityKeyComparer{}}
+        VAR buckets := Dictionary<USUAL[],SqlMembershipBucket>{SqlEqualityKeyComparer{}}
         LOCAL keyCount := correlationKeys:Count AS INT
         VAR keyBuffer := USUAL[]{keyCount}
         ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, innerOnlyWhere, fieldPositions, ;
@@ -313,7 +309,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, buckets}
 
     PRIVATE STATIC METHOD AddCorrelatedInBucketValue(rowValues AS USUAL[], keyCount AS INT, ;
-        keyBuffer AS USUAL[], buckets AS Dictionary<USUAL[],SqlCorrelatedInBucket>) AS VOID
+        keyBuffer AS USUAL[], buckets AS Dictionary<USUAL[],SqlMembershipBucket>) AS VOID
         FOR LOCAL keyIndex := 1 AS INT TO keyCount
             VAR keyVal := rowValues[keyIndex + 1]
             IF keyVal:IsNull
@@ -326,15 +322,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOR LOCAL keyIndex := 1 AS INT TO keyCount
                 storedKey[keyIndex] := keyBuffer[keyIndex]
             NEXT
-            bucket := SqlCorrelatedInBucket{}
+            bucket := SqlMembershipBucket{}
             buckets[storedKey] := bucket
         ENDIF
-        VAR candidateValue := rowValues[1]
-        IF SqlExpressionPlan.IsUnknown(candidateValue)
-            bucket:HasNull := TRUE
-        ELSE
-            bucket:Values:Add(candidateValue)
-        ENDIF
+        bucket:Add(rowValues[1])
         RETURN
 
 END CLASS

@@ -45,12 +45,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD CandidateRows(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, TRUE, { =>
                 VAR prefix := "SELECT a.id, SqlEnableNextRow(a.id) AS called FROM sc_indexed a WHERE "
-                VAR before := SqlOptimizationCount("MembershipBitmaps")
+                VAR before := SqlOptimizationCount("ExactBitmapPlans")
                 FOREACH VAR predicate IN <STRING>{"a.qty = 1", "a.qty >= 1", "NOT (a.qty = 0)", ;
                     "a.qty = 1 OR a.qty = 2", "a.qty IN (SELECT o.qty FROM sc_outer o)"}
                     VerifyBoth(prefix + predicate)
                 NEXT
-                Check.Equal(before, SqlOptimizationCount("MembershipBitmaps"))
+                Check.Equal(before, SqlOptimizationCount("ExactBitmapPlans"))
                 VerifyBoth("SELECT a.id, a.id AS copyid FROM sc_indexed a WHERE a.qty = 1 ORDER BY SqlEnableNextRow(a.id)")
             })
             RETURN

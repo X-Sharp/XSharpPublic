@@ -961,103 +961,77 @@ FUNCTION TestMembershipBitmap() AS VOID
     LOCAL oldDeleted := SetDeleted() AS LOGIC
     AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     TRY
-        LOCAL before := SqlOptimizationCount("MembershipBitmaps") AS INT
+        VAR before := SqlOptimizationCount("MembershipHashPlans")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
-        VerifySqlOptimization("MembershipBitmaps", before)
-        VerifyTable(2, "Membership bitmap should preserve outer order and duplicate semantics", TRUE, {{4}, {2}})
-        before := SqlOptimizationCount("MembershipBitmaps")
+        VerifyTable(2, "Membership should preserve outer order and duplicate semantics", TRUE, {{4}, {2}})
         SELECT TOP 1 p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(1, "TOP should retain the first matching candidate", TRUE, {{4}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id NOT IN (SELECT i.Id FROM bitmap_inner i WHERE i.Id > 0)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(2, "NOT IN candidates should exclude NULL outer values", TRUE, {{1}, {3}})
         DbSelectArea("bitmap_outer")
         IF RecNo() != 1
             THROW Exception{"Membership candidate traversal should leave the same source position as baseline"}
         ENDIF
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id NOT IN (SELECT i.Id FROM bitmap_inner i)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(0, "NOT IN with NULL should have no matching candidates", TRUE)
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_empty i)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(0, "Empty IN should have no candidates", TRUE)
         DbSelectArea("bitmap_outer")
         IF RecNo() != 1
             THROW Exception{"Empty candidates should leave the same source position as baseline"}
         ENDIF
         INSERT INTO bitmap_empty VALUES (1)
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_empty i)
-        VerifySqlOptimization("MembershipBitmaps", before)
-        VerifyTable(1, "Membership bitmap should be rebuilt after inner data changes", TRUE, {{1}})
+        VerifyTable(1, "Membership values should be refreshed after inner data changes", TRUE, {{1}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND p.Flag = 3
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(0, "The complete WHERE predicate must filter candidates", TRUE)
 
         LOCAL existsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
         LOCAL existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND EXISTS (SELECT e.Id FROM bitmap_inner e WHERE e.Id = p.Id)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
-        VerifyTable(2, "Membership bitmap should retain the complete correlated WHERE", TRUE, {{4}, {2}})
+        VerifyTable(2, "Membership should retain the complete correlated WHERE", TRUE, {{4}, {2}})
         IF SqlOptimizationCount("ExistsExecutions") - existsBefore != IIF(disabled, 5, 0)
-            THROW Exception{"Equality-correlated EXISTS should decorrelate alongside membership bitmaps"}
+            THROW Exception{"Equality-correlated EXISTS should decorrelate alongside membership tests"}
         ENDIF
 
         existsBefore := SqlOptimizationCount("ExistsExecutions")
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND EXISTS (SELECT e.Id FROM bitmap_inner e WHERE e.Id >= p.Id)
-        VerifyTable(2, "Membership bitmap with inequality EXISTS should retain all matches", TRUE, {{4}, {2}})
+        VerifyTable(2, "Membership with inequality EXISTS should retain all matches", TRUE, {{4}, {2}})
         IF SqlOptimizationCount("ExistsExecutions") - existsBefore != 5
             THROW Exception{"Inequality-correlated EXISTS should stay on safe per-row evaluation"}
         ENDIF
 
         LOCAL scalarBefore := SqlOptimizationCount("ScalarExecutions") AS INT
         LOCAL scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i WHERE i.Id = 4) AND 1 = (SELECT COUNT(*) FROM bitmap_inner e WHERE e.Id = p.Id)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
         VerifyTable(1, "Membership candidates should retain the correlated scalar predicate", TRUE, {{4}})
         IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(disabled, 5, 0)
-            THROW Exception{"Precomputed correlated scalar should eliminate per-row scalar executions alongside membership bitmaps"}
+            THROW Exception{"Precomputed correlated scalar should eliminate per-row scalar executions alongside membership tests"}
         ENDIF
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_currency_outer p ;
             WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND p.Amount = 2.5 AND ;
                   1 = (SELECT COUNT(*) FROM bitmap_inner e WHERE e.Id = p.Id)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(1, "Currency comparisons should remain eligible for safe membership pruning", TRUE, {{4}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_double_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_double_inner i) ORDER BY p.Id
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(2, "Double membership should retain only exact numeric candidates", TRUE, {{-2.5}, {1.25}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_float_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_float_inner i) ORDER BY p.Id
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(2, "Float membership should handle differing precision and negative values", TRUE, {{-2.5}, {1.25}})
 
         LOCAL savedFloatDelta := RuntimeState.FloatDelta AS REAL8
         TRY
             RuntimeState.FloatDelta := 0
-            before := SqlOptimizationCount("MembershipBitmaps")
             SELECT p.Id FROM bitmap_numeric_cross_outer p ;
                 WHERE p.Id IN (SELECT i.Id FROM bitmap_numeric_cross_inner i) ORDER BY p.Id
-            VerifySqlOptimization("MembershipBitmaps", before)
-            VerifyTable(2, "Membership bitmaps should compare across numeric DBF types", TRUE, {{-2.5}, {1.25}})
+            VerifyTable(2, "Membership should compare across numeric DBF types", TRUE, {{-2.5}, {1.25}})
         FINALLY
             RuntimeState.FloatDelta := savedFloatDelta
         END TRY
@@ -1065,23 +1039,19 @@ FUNCTION TestMembershipBitmap() AS VOID
         LOCAL savedMembershipFloatDelta := RuntimeState.FloatDelta AS REAL8
         TRY
             RuntimeState.FloatDelta := 0.01
-            before := SqlOptimizationCount("MembershipBitmaps")
             SELECT p.Id FROM bitmap_float_outer p WHERE p.Id IN ;
                 (SELECT i.Id FROM bitmap_float_inner i WHERE i.Id = 1.255)
-            VerifySqlOptimization("MembershipBitmaps", before)
         FINALLY
             RuntimeState.FloatDelta := savedMembershipFloatDelta
         END TRY
-        VerifyTable(1, "FLOATDELTA membership bitmap should preserve the baseline predicate result", TRUE, {{1.25}})
+        VerifyTable(1, "FLOATDELTA membership should preserve the baseline predicate result", TRUE, {{1.25}})
 
         LOCAL temporalExistsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
         LOCAL temporalExistsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_temporal_outer p ;
             WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND ;
                   EXISTS (SELECT e.Id FROM bitmap_temporal_inner e WHERE e.Id = p.Id AND ;
                       e.Dte = p.Dte AND e.Stamp = p.Stamp AND e.Active = p.Active)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifySqlOptimization("CorrelatedExistsPlans", temporalExistsPlansBefore)
         VerifyTable(2, "Date/datetime/logical correlated EXISTS should stay eligible for membership pruning", TRUE, ;
             {{4}, {2}})
@@ -1089,57 +1059,32 @@ FUNCTION TestMembershipBitmap() AS VOID
             THROW Exception{"Composite temporal EXISTS should decorrelate when optimized"}
         ENDIF
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         LOCAL cardinalityRejected := FALSE AS LOGIC
         TRY
             SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i WHERE i.Id = 4) AND p.Id = (SELECT e.Id FROM bitmap_inner e WHERE e.Id = p.Id)
         CATCH ex AS Exception
             cardinalityRejected := ex:Message:Contains("more than one record")
         END TRY
-        IF !cardinalityRejected .OR. SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"Bitmap must not hide correlated scalar cardinality errors"}
+        IF !cardinalityRejected
+            THROW Exception{"Membership must not hide correlated scalar cardinality errors"}
         ENDIF
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) OR p.Flag = 1
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"OR predicates should not build a membership bitmap"}
-        ENDIF
         VerifyTable(3, "OR fallback should preserve all rows", TRUE, {{4}, {1}, {2}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE NOT (p.Id IN (SELECT i.Id FROM bitmap_inner i))
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"NOT around IN should not build a membership bitmap"}
-        ENDIF
         VerifyTable(0, "NOT IN fallback should preserve NULL semantics", TRUE)
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT Id FROM bitmap_outer p WHERE Id IN (SELECT i.Id FROM bitmap_inner i)
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"Unqualified membership values should use the fallback"}
-        ENDIF
         VerifyTable(2, "Unqualified membership fallback should retain matches", TRUE, {{4}, {2}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE (p.Id + 0) IN (SELECT i.Id FROM bitmap_inner i)
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"Membership value expressions should use the fallback"}
-        ENDIF
         VerifyTable(2, "Membership expression fallback should retain matches", TRUE, {{4}, {2}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i WHERE i.Id = p.Id AND i.Id = 4)
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"Correlated IN should not use membership candidate bitmaps"}
-        ENDIF
         VerifyTable(1, "Correlated IN fallback should retain matches", TRUE, {{4}})
 
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p CROSS JOIN bitmap_inner b WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND b.Id > 0
-        IF SqlOptimizationCount("MembershipBitmaps") != before
-            THROW Exception{"Joins should not use single-table membership candidates"}
-        ENDIF
         VerifyTable(6, "Join fallback should retain row combinations", TRUE)
 
         DbSelectArea("bitmap_outer")
@@ -1148,10 +1093,8 @@ FUNCTION TestMembershipBitmap() AS VOID
         ENDIF
         OrdSetFocus("BMFlag")
         DbSetFilter("Id >= 2")
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
-        VerifySqlOptimization("MembershipBitmaps", before)
-        VerifyTable(2, "Bitmap candidates should preserve filter and index traversal", TRUE, {{2}, {4}})
+        VerifyTable(2, "Membership should preserve filter and index traversal", TRUE, {{2}, {4}})
         DbSelectArea("bitmap_outer")
         IF String.IsNullOrWhiteSpace((STRING)DbInfo(DBI_DBFILTER))
             THROW Exception{"Membership scan cleared the source filter"}
@@ -1161,10 +1104,11 @@ FUNCTION TestMembershipBitmap() AS VOID
         GO 1
         __DbDelete()
         SetDeleted(TRUE)
-        before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
-        VerifySqlOptimization("MembershipBitmaps", before)
         VerifyTable(1, "Membership scan should respect SET DELETED", TRUE, {{2}})
+        IF SqlOptimizationCount("MembershipHashPlans") != before
+            THROW Exception{"Small membership lists should use linear comparisons"}
+        ENDIF
     FINALLY
         SetDeleted(oldDeleted)
         IF Used("bitmap_outer")

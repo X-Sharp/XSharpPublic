@@ -9,6 +9,7 @@ USING XSharp
 USING XSharp.Data.Sql
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Query
 
@@ -28,18 +29,45 @@ END CLASS
 
 PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD SelectPoints(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd) AS SqlSelectIndexTerm
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, negated := FALSE AS LOGIC) AS SqlSelectIndexTerm
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
         VAR term := SqlSelectIndexTerm{}{Bounds := bounds, IsPoint := TRUE}
-        IF !(UnwrapParentheses(expression) IS SqlCompareExpressionContext)
+        expression := UnwrapParentheses(expression)
+        IF !(expression IS SqlCompareExpressionContext)
             term:Keys := HashSet<OBJECT>{}
         ENDIF
-        RETURN IIF(AddPointKeys(term, expression, predicate, aliases), term, NULL)
+        // Prepared values belong to this execution and are never folded into an OR.
+        IF expression IS SqlSubqueryExpressionContext VAR subquery
+            IF predicate == NULL .OR. predicate:Kind != SqlExpressionPlanKind.InOp .OR. ;
+               subquery:IsNegated != negated .OR. predicate:SubqueryResults == NULL .OR. ;
+               !predicate:SubqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:StaticValues .OR. ;
+               !result:IsPrepared .OR. result:Values == NULL .OR. ;
+               !TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
+               !MatchesRangeField(bounds, tableName, fieldName) .OR. !BindSelectRange(bounds)
+                RETURN NULL
+            ENDIF
+            FOREACH VAR item IN result:Values
+                IF SqlExpressionPlan.IsUnknown(item)
+                    IF negated
+                        RETURN NULL
+                    ENDIF
+                    LOOP
+                ENDIF
+                IF (bounds:RangeField:FieldType == DbFieldType.Number .AND. ;
+                   UsualType(item) != __UsualType.Long .AND. UsualType(item) != __UsualType.Float) .OR. ;
+                   !SelectKeyValue(bounds:RangeField, item, OUT VAR value)
+                    RETURN NULL
+                ENDIF
+                term:Keys:Add(BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
+            NEXT
+            RETURN term
+        ENDIF
+        RETURN IIF(AddPointKeys(term, expression, predicate, aliases, negated), term, NULL)
 
     // A positive WHERE disjunction can share one set only when every leaf
     // binds to the same field and contributes exact literal keys.
     PRIVATE STATIC METHOD AddPointKeys(term AS SqlSelectIndexTerm, expression AS SqlExpressionContext, ;
-        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, negated := FALSE AS LOGIC) AS LOGIC
         expression := UnwrapParentheses(expression)
         VAR bounds := term:Bounds
         IF expression IS SqlLogicExpressionContext VAR pair
@@ -49,7 +77,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ) .AND. ;
                 AddSelectBounds(bounds, cmp, predicate, aliases, term:Keys)
         ENDIF
-        IF !(expression IS SqlInListExpressionContext VAR list) .OR. list:IsNegated .OR. ;
+        IF !(expression IS SqlInListExpressionContext VAR list) .OR. list:IsNegated != negated .OR. ;
            (predicate != NULL .AND. predicate:Kind != SqlExpressionPlanKind.InOp) .OR. ;
            !TryExtractSingleTableField(list:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
            !MatchesRangeField(bounds, tableName, fieldName)
@@ -58,6 +86,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         FOR VAR i := 0 TO list:Items:Count - 1
             VAR item := UnwrapParentheses(list:Items[i])
             IF item IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
+                IF negated
+                    RETURN FALSE
+                ENDIF
                 LOOP
             ENDIF
             IF !SelectBoundValue(bounds:RangeField, item, IIF(predicate != NULL, predicate:Items[i], NULL), OUT VAR value)
@@ -75,11 +106,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
-        sourceTerms := NULL AS IList<SqlExpressionContext>) AS List<SqlSelectIndexTerm>
+        sourceTerms := NULL AS IList<SqlExpressionContext>, allowPrepared := FALSE AS LOGIC) AS List<SqlSelectIndexTerm>
         rangeCount := 0
         VAR terms := List<SqlSelectIndexTerm>{}
         VAR ranges := Dictionary<INT,SqlSelectIndexTerm>{}
-        IF predicate != NULL .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms)
+        IF predicate != NULL .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
             RETURN NULL
         ENDIF
         // WHERE leaves precede ON leaves. Multi-way joins collect candidates before WHERE is compiled.
@@ -100,12 +131,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD AddSelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, ;
-        ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>) AS LOGIC
+        ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>, ;
+        allowPrepared := FALSE AS LOGIC) AS LOGIC
         expression := UnwrapParentheses(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             RETURN predicate != NULL .AND. predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-                AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms) .AND. ;
-                AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges, sourceTerms)
+                AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms, allowPrepared) .AND. ;
+                AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
         ENDIF
         // CollectTableConjuncts keeps the original leaves in order, even when aliases interleave.
         IF sourceTerms != NULL .AND. (terms:Count == sourceTerms:Count .OR. ;
@@ -113,8 +145,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
         VAR disjunction := expression IS SqlLogicExpressionContext
-        IF disjunction .OR. expression IS SqlInListExpressionContext .OR. (expression IS SqlCompareExpressionContext VAR cmp .AND. ;
-           (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ))
+        IF disjunction .OR. expression IS SqlInListExpressionContext .OR. ;
+           (allowPrepared .AND. expression IS SqlSubqueryExpressionContext) .OR. ;
+           (expression IS SqlCompareExpressionContext VAR cmp .AND. (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ))
             VAR point := SelectPoints(expression, predicate, aliases, rdd)
             IF point != NULL
                 terms:Add(point)

@@ -281,9 +281,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedScalarCachePlans AS INT
     INTERNAL STATIC CorrelatedScalarCacheHits AS INT
     INTERNAL STATIC CorrelatedScalarNullKeys AS INT
-    INTERNAL STATIC MembershipBitmaps AS INT
-    INTERNAL STATIC MembershipCandidates AS INT
-    INTERNAL STATIC MembershipScanned AS INT
+    INTERNAL STATIC MembershipHashPlans AS INT
     INTERNAL STATIC DerivedTableExecutions AS INT
     INTERNAL STATIC StreamingUnionAll AS INT
     INTERNAL STATIC StreamingOuterJoins AS INT
@@ -599,11 +597,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             // Prepare uncorrelated projection subqueries once. Correlated values are
             // deferred until their current outer row or group is positioned.
-            LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
             LOCAL nullExtendedTables := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
             VAR childCorrelationScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
             childCorrelationScope:HasVolatileExpressions := hasVolatileExpressions
+            VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := CanOptimizeSubqueries(childCorrelationScope)}
             FOREACH VAR projectionExpression IN selectCtx:SelectList
                 PrepareSubqueryExpression(projectionExpression, childCorrelationScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
@@ -662,7 +660,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 wherePlan:Probe := wherePlan:OrderedProbe?:IsTrial == TRUE
             ENDIF
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope, aggregationContext)
+                hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions, aggregationContext)
 
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
@@ -708,7 +706,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 TryAdaptiveTop(executionState, TryIndexOrder(executionState, aliasScope)))
                 wherePlan:Probe := FALSE
                 executionState:AccessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                    hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates, aliasScope, childCorrelationScope)
+                    hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions)
             ENDIF
             IF !wherePlan:Probe .OR. aggregateMode
                 ExecuteSelectPlan(executionState, aliasScope, subquery)

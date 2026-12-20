@@ -86,7 +86,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD MembershipRefresh(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
                 INSERT INTO ce_rows VALUES (2, 0)
-                VAR before := SqlOptimizationCount("MembershipBitmaps")
+                VAR before := SqlOptimizationCount("ExactBitmapPlans")
                 VAR membership := "o.id IN (SELECT k.id FROM ce_data k WHERE k.id = 1)"
                 VAR residual := Matching + " AND " + Overflowing + " > 0)"
                 FOREACH VAR predicate IN <STRING>{"EXISTS (SELECT a.id" + residual, ;
@@ -94,7 +94,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     ExpectOverflow(membership + " AND " + predicate)
                     ExpectOverflow(predicate + " AND " + membership)
                 NEXT
-                Check.Equal(before, SqlOptimizationCount("MembershipBitmaps"))
+                Check.Equal(before, SqlOptimizationCount("ExactBitmapPlans"))
             })
             RETURN
 

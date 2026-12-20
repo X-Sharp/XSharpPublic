@@ -79,27 +79,18 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
         RETURN
 END CLASS
 
-INTERNAL CLASS SqlCorrelatedInBucket
-    INTERNAL Values AS HashSet<USUAL>
-    INTERNAL HasNull AS LOGIC
-
-    INTERNAL CONSTRUCTOR()
-        SELF:Values := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
-        RETURN
-END CLASS
-
 INTERNAL CLASS SqlCorrelatedInEvaluator
     PRIVATE _probe AS SqlCorrelatedKeyProbe
-    PRIVATE _buckets AS Dictionary<USUAL[],SqlCorrelatedInBucket>
-    PRIVATE _staticBucket AS SqlCorrelatedInBucket
+    PRIVATE _buckets AS Dictionary<USUAL[],SqlMembershipBucket>
+    PRIVATE _staticBucket AS SqlMembershipBucket
     PRIVATE _branches AS SqlCorrelatedInEvaluator[]
 
-    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS Dictionary<USUAL[],SqlCorrelatedInBucket>)
+    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS Dictionary<USUAL[],SqlMembershipBucket>)
         SELF:_probe := probe
         SELF:_buckets := buckets
         RETURN
 
-    INTERNAL CONSTRUCTOR(staticBucket AS SqlCorrelatedInBucket)
+    INTERNAL CONSTRUCTOR(staticBucket AS SqlMembershipBucket)
         SELF:_staticBucket := staticBucket
         RETURN
 
@@ -107,7 +98,7 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
         SELF:_branches := branches
         RETURN
 
-    INTERNAL METHOD TryGetBucket(bucket OUT SqlCorrelatedInBucket) AS LOGIC
+    INTERNAL METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
         IF SELF:_staticBucket != NULL
             bucket := SELF:_staticBucket
             RETURN TRUE
@@ -148,16 +139,7 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
             // A NULL correlation component or missing key means the inner query returned 0 rows.
             RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
         ENDIF
-        IF SqlExpressionPlan.IsUnknown(candidate)
-            RETURN SqlTriState.Unknown
-        ENDIF
-        IF bucket:Values:Contains(candidate)
-            RETURN IIF(negated, SqlTriState.False, SqlTriState.True)
-        ENDIF
-        IF bucket:HasNull
-            RETURN SqlTriState.Unknown
-        ENDIF
-        RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+        RETURN bucket:Evaluate(candidate, negated)
 END CLASS
 
 INTERNAL CLASS SqlCorrelatedExistsEvaluator

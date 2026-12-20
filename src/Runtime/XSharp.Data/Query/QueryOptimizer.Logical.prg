@@ -344,28 +344,33 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF !IsBoundLiteral(field, expression)
             RETURN FALSE
         ENDIF
-        // An early join probe only needs the SQL value of the literal, never a row expression.
-        IF operand == NULL .AND. (field:FieldType == DbFieldType.Date .OR. field:FieldType == DbFieldType.Number)
-            operand := SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{NULL})
-        ENDIF
-        SWITCH field:FieldType
-        CASE DbFieldType.Integer
+        IF field:FieldType == DbFieldType.Integer
             value := TryEvaluateIndexInvariant(expression)
             RETURN field:Length == 4 .AND. value IS LONG
+        ENDIF
+        IF field:FieldType != DbFieldType.Date .AND. field:FieldType != DbFieldType.Number
+            RETURN FALSE
+        ENDIF
+        // An early join probe only needs the SQL value of the literal, never a row expression.
+        operand ??= SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{NULL})
+        RETURN SelectKeyValue(field, operand:Value(), OUT value)
+
+    PRIVATE STATIC METHOD SelectKeyValue(field AS RddFieldInfo, raw AS USUAL, value OUT OBJECT) AS LOGIC
+        value := NULL
+        SWITCH field:FieldType
+        CASE DbFieldType.Integer
+            value := (OBJECT)raw
+            RETURN field:Length == 4 .AND. value IS LONG
         CASE DbFieldType.Date
-            value := (OBJECT)operand:Value()
+            value := (OBJECT)raw
             VAR day := ToComparisonDateTime(value)
             RETURN day != DateTime.MinValue .AND. day == day:Date
         CASE DbFieldType.Number
-            IF RuntimeState.FloatDelta != 0
+            IF RuntimeState.FloatDelta != 0 .OR. !raw:IsNumeric
                 RETURN FALSE
             ENDIF
-            // Use the compiled SQL literal, without rounding it to the column's decimal count.
-            VAR number := operand:Value()
-            IF !number:IsNumeric
-                RETURN FALSE
-            ENDIF
-            VAR key := (REAL8)number
+            // Use the SQL value without rounding it to the column's decimal count.
+            VAR key := (REAL8)raw
             value := key
             RETURN IsExactNumber(key)
         END SWITCH

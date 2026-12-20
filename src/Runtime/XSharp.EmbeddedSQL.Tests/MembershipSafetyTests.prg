@@ -33,7 +33,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD VolatileRemainder(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
-                VAR before := SqlOptimizationCount("MembershipBitmaps")
+                VAR before := SqlOptimizationCount("ExactBitmapPlans")
                 VAR calls := List<INT>{}
                 DifferentialTests.Calls := calls
                 TRY
@@ -57,7 +57,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                             Check.False(Used("picked"))
                         NEXT
                     NEXT
-                    Check.Equal(before, SqlOptimizationCount("MembershipBitmaps"))
+                    Check.Equal(before, SqlOptimizationCount("ExactBitmapPlans"))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

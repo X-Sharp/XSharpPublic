@@ -81,6 +81,7 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL Value AS USUAL
     INTERNAL ResultFieldDefinition AS SqlFieldDefinition
     INTERNAL Values AS IList<USUAL>
+    INTERNAL StaticValues AS LOGIC
     INTERNAL IsPrepared AS LOGIC
     INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
     INTERNAL InEvaluator AS SqlCorrelatedInEvaluator
@@ -95,6 +96,7 @@ END CLASS
 /// Per-execution storage mapping parsed subquery AST nodes to their prepared runtime results,
 /// keeping parsed AST nodes free of mutable execution state.
 INTERNAL CLASS SqlSubqueryResultStore
+    INTERNAL StableSelect AS LOGIC
     PRIVATE _results AS Dictionary<SqlSubqueryExpressionContext, SqlSubqueryResult>
 
     INTERNAL CONSTRUCTOR()
@@ -741,6 +743,8 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL LiteralList AS LOGIC
     PRIVATE _literalValue AS USUAL
     PRIVATE _listValues AS USUAL[]
+    PRIVATE _membership AS SqlMembershipBucket
+    PRIVATE _membershipProbes AS INT
 
     INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD) AS SqlExpressionPlan
         RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, FieldRdd := rdd, FieldPosition := position}
@@ -828,11 +832,19 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN SELF:Subquery:HasRows
 
-    PRIVATE METHOD GetSubqueryValues(kind AS STRING) AS IList<USUAL>
-        IF SELF:SubqueryResults != NULL
-            RETURN SELF:SubqueryResults:GetRequired(SELF:Subquery, kind):Values
+    // Delay allocation until the second probe. One-row and highly selective
+    // queries often consume a prepared list only once.
+    PRIVATE METHOD MembershipLookup(candidate AS USUAL, values AS IList<USUAL>) AS SqlMembershipBucket
+        IF values:Count < 16 .OR. IsUnknown(candidate)
+            RETURN NULL
         ENDIF
-        RETURN SELF:Subquery:Values
+        IF SELF:_membershipProbes < 2
+            SELF:_membershipProbes++
+            IF SELF:_membershipProbes == 2
+                SELF:_membership := SqlMembershipBucket.TryBuild(values)
+            ENDIF
+        ENDIF
+        RETURN IIF(SELF:_membership != NULL .AND. SELF:_membership:Compatible(candidate), SELF:_membership, NULL)
 
     INTERNAL STATIC METHOD IsUnknown(value AS USUAL) AS LOGIC
         RETURN IsNil(value) .OR. value:IsNull
@@ -955,14 +967,19 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN IIF(matches, SqlTriState.True, SqlTriState.False)
 
-    INTERNAL STATIC METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, ;
-        negated AS LOGIC, useSqlAnsi := TRUE AS LOGIC) AS SqlTriState
+    PRIVATE METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, reusable AS LOGIC) AS SqlTriState
         VAR count := values:Count
         IF count == 0
-            RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+            RETURN IIF(SELF:Negated, SqlTriState.True, SqlTriState.False)
         ENDIF
         IF IsUnknown(candidate)
             RETURN SqlTriState.Unknown
+        ENDIF
+        IF reusable .AND. !SELF:UseExactMembership
+            VAR bucket := SELF:MembershipLookup(candidate, values)
+            IF bucket != NULL
+                RETURN bucket:Evaluate(candidate, SELF:Negated)
+            ENDIF
         ENDIF
         LOCAL hasNull := FALSE AS LOGIC
         LOCAL found := FALSE AS LOGIC
@@ -972,7 +989,7 @@ INTERNAL CLASS SqlExpressionPlan
                 hasNull := TRUE
             ELSE
                 LOCAL matched AS LOGIC
-                IF useSqlAnsi
+                IF !SELF:UseExactMembership
                     matched := CompareValues(candidate, value, XTokenType.EQ) == SqlTriState.True
                 ELSE
                     matched := candidate = value
@@ -982,6 +999,9 @@ INTERNAL CLASS SqlExpressionPlan
                 ENDIF
             ENDIF
         NEXT
+        RETURN MembershipResult(found, hasNull, SELF:Negated)
+
+    INTERNAL STATIC METHOD MembershipResult(found AS LOGIC, hasNull AS LOGIC, negated AS LOGIC) AS SqlTriState
         IF found
             RETURN IIF(negated, SqlTriState.False, SqlTriState.True)
         ENDIF
@@ -1201,17 +1221,18 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.InOp
             VAR candidate := SELF:Left:Value()
             IF SELF:Subquery != NULL
-                IF SELF:SubqueryResults != NULL
-                    VAR inResult := SELF:SubqueryResults:GetRequired(SELF:Subquery, "IN")
-                    IF inResult:InEvaluator != NULL
-                        RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
-                    ENDIF
-                    RETURN MembershipState(candidate, inResult:Values, SELF:Negated, TRUE)
+                VAR inResult := SELF:SubqueryResults?:GetRequired(SELF:Subquery, "IN")
+                IF inResult == NULL
+                    RETURN SELF:MembershipState(candidate, SELF:Subquery:Values, FALSE)
                 ENDIF
-                RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
+                IF inResult:InEvaluator != NULL
+                    RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
+                ENDIF
+                RETURN SELF:MembershipState(candidate, inResult:Values, inResult:StaticValues)
             ENDIF
+            VAR reusable := SELF:LiteralList .AND. SELF:SubqueryResults?:StableSelect == TRUE
             IF SELF:LiteralList .AND. SELF:_listValues != NULL
-                RETURN MembershipState(candidate, SELF:_listValues, SELF:Negated, !SELF:UseExactMembership)
+                RETURN SELF:MembershipState(candidate, SELF:_listValues, reusable)
             ENDIF
             // Keep the buffer private until all arguments and comparisons finish, even on reentry.
             VAR values := SELF:_listValues ?? USUAL[]{SELF:Items:Count}
@@ -1219,7 +1240,7 @@ INTERNAL CLASS SqlExpressionPlan
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT
-            VAR membership := MembershipState(candidate, values, SELF:Negated, !SELF:UseExactMembership)
+            VAR membership := SELF:MembershipState(candidate, values, reusable)
             IF SELF:ReuseList
                 SELF:_listValues := values
             ENDIF
@@ -1270,7 +1291,15 @@ INTERNAL CLASS SqlExpressionPlan
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
             LOCAL isAll := SELF:Subquery:LeadingToken:Type == XTokenType.ALL AS LOGIC
-            FOREACH VAR rightValue IN SELF:GetSubqueryValues("Quantified")
+            VAR result := SELF:SubqueryResults?:GetRequired(SELF:Subquery, "Quantified")
+            VAR operands := IIF(result != NULL, result:Values, SELF:Subquery:Values)
+            IF result != NULL .AND. result:StaticValues .AND. SELF:Op == IIF(isAll, XTokenType.NEQ, XTokenType.EQ)
+                VAR lookup := SELF:MembershipLookup(leftValue, operands)
+                IF lookup != NULL
+                    RETURN lookup:Evaluate(leftValue, isAll)
+                ENDIF
+            ENDIF
+            FOREACH VAR rightValue IN operands
                 VAR comparison := CompareValues(leftValue, rightValue, SELF:Op)
                 IF comparison == SqlTriState.Unknown
                     hasUnknown := TRUE

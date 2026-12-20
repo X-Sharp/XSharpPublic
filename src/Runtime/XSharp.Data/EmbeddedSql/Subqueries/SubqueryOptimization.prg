@@ -149,8 +149,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // A failed speculative plan may still need to execute for each row.
             RETURN purpose == SqlPredicateUse.Candidate .AND. results != NULL .AND. results:TryGet(subquery, OUT VAR result) .AND. ;
                 result:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
-                (result:Values != NULL .OR. result:InEvaluator != NULL) .AND. ;
-                SafeOperandType(subquery:ValueExpression, aliases) != NULL))
+                CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
             VAR field := EarlyExitField(list:ValueExpression, aliases)
             IF !SupportsIndexOrder(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
@@ -175,12 +174,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD HasPreparedSubqueryValues(inExpression AS SqlSubqueryExpressionContext, ;
-        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
-        IF subqueryResults != NULL
-            RETURN subqueryResults:TryGet(inExpression, OUT VAR result) .AND. result:Values != NULL
+    // A later indexed conjunct must not hide an incompatible IN comparison.
+    PRIVATE STATIC METHOD CanSkipMembership(fieldType AS STRING, result AS SqlSubqueryResult) AS LOGIC
+        IF fieldType == NULL .OR. result:InEvaluator != NULL
+            RETURN fieldType != NULL
         ENDIF
-        RETURN inExpression:Values != NULL
+        IF result:Values == NULL
+            RETURN FALSE
+        ENDIF
+        VAR numeric := IsNumericSqlFieldType(fieldType)
+        FOREACH VAR value IN result:Values
+            IF SqlExpressionPlan.IsUnknown(value)
+                LOOP
+            ENDIF
+            VAR kind := UsualType(value)
+            IF (numeric .AND. value:IsNumeric .AND. !(fieldType == "Y" .AND. kind == __UsualType.Float)) .OR. ;
+               ((fieldType == "C" .OR. fieldType == "V") .AND. (kind == __UsualType.String .OR. kind == __UsualType.Memo)) .OR. ;
+               ((fieldType == "D" .OR. fieldType == "T") .AND. (kind == __UsualType.Date .OR. kind == __UsualType.DateTime)) .OR. ;
+               (fieldType == "L" .AND. kind == __UsualType.Logic)
+                LOOP
+            ENDIF
+            RETURN FALSE
+        NEXT
+        RETURN TRUE
 
     // Only a positive conjunct can safely discard rows before the full WHERE.
     // Candidate pruning must not skip or duplicate calls whose behavior may be

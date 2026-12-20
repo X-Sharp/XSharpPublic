@@ -86,6 +86,261 @@ namespace XSharp.Syntax.Tests
             Assert.NotSame(method.XsNode, member.XsNode);
         }
 
+        // ---------------------------------------------------------------- side-object access for the transformation
+
+        private const string BinarySource = "FUNCTION F() AS INT\r\nRETURN 1 + 2\r\n";
+
+        [Fact]
+        public void Node_ReturnsTheChildsSideObject()
+        {
+            var binary = Contexts(Bridge(BinarySource)).OfType<XP.BinaryExpressionContext>().Single();
+            var o = binary.XsOrigin!;
+            var b = o.Red<BinaryExpressionSyntax>();
+            // the primary around the literal: no side object of its own, a carrier
+            var left = o.Context<XP.PrimaryExpressionContext>(b.Left);
+            Assert.Null(left.XsNode);
+            var carrier = o.Node(b.Left);
+            Assert.NotNull(carrier);
+            Assert.Same(left.XsCarrier, carrier);
+            Assert.Same(left, carrier.Context);
+            Assert.False(carrier.IsLinkTarget);
+            Assert.Same(carrier, o.NodeOpt(b.Left));
+            Assert.Same(binary.Right.XsCarrier, o.Node(b.Right));
+            Assert.Null(o.NodeOpt(null));
+            Assert.Equal((XsSyntaxKind)o.Green.RawKind, binary.XsNode!.Kind);
+            Assert.True(binary.XsNode.IsLinkTarget);
+            Assert.Equal((XsSyntaxKind)b.Left.Green.RawKind, carrier.Kind);
+            // a child with a side object of its own: 1 + 2 + 3, the left operand of the outer '+' is the inner binary expression
+            var outer = Contexts(Bridge("FUNCTION F() AS INT\r\nRETURN 1 + 2 + 3\r\n")).OfType<XP.BinaryExpressionContext>().First();
+            var oo = outer.XsOrigin!;
+            var inner = oo.Context<XP.BinaryExpressionContext>(oo.Red<BinaryExpressionSyntax>().Left);
+            Assert.NotNull(inner.XsNode);
+            Assert.Null(inner.XsCarrier);
+            Assert.Same(inner.XsNode, oo.Node(oo.Red<BinaryExpressionSyntax>().Left));
+        }
+
+        [Fact]
+        public void OwnNode_ReturnsTheRolesSideObject()
+        {
+            var method = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            var o = method.XsOrigin!;
+            var modifiers = o.OwnNode(XsRole.Modifiers);
+            Assert.Same(method.Modifiers.XsNode, modifiers);
+            Assert.NotSame(method.XsNode, modifiers);
+            Assert.Same(method.Modifiers.XsNode, o.OwnNodeOpt(XsRole.Modifiers));
+            Assert.Same(method.Parent is XSharpParserRuleContext member ? member.XsNode : null, o.OwnNode(XsRole.Member));
+            Assert.Null(o.OwnNodeOpt(XsRole.FirstCondBlock));
+        }
+
+        [Fact]
+        public void AttributesNode_ReturnsTheAttributesSideObject()
+        {
+            var method = Contexts(Bridge("CLASS C\r\n[Obsolete] PUBLIC METHOD M() AS VOID\r\nEND CLASS\r\n")).OfType<XP.MethodContext>().Single();
+            var o = method.XsOrigin!;
+            var m = o.Red<MethodDeclarationSyntax>();
+            Assert.NotNull(method.Attributes?.XsNode);
+            Assert.Same(method.Attributes!.XsNode, o.AttributesNode(m.AttributeLists));
+            var plain = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            Assert.Null(plain.XsOrigin!.AttributesNode(plain.XsOrigin.Red<MethodDeclarationSyntax>().AttributeLists));
+        }
+
+        [Fact]
+        public void Node_ContextWithoutSideObject_IsACarrier()
+        {
+            // the end of statement of RETURN: registered, without a side object of its own
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var o = ret.XsOrigin!;
+            var r = o.Red<ReturnStatementSyntax>();
+            var eos = o.Context<XP.EosContext>(r.Eos);
+            Assert.Null(eos.XsNode);
+            Assert.Same(eos.XsCarrier, o.Node(r.Eos));
+            Assert.False(eos.XsCarrier!.IsLinkTarget);
+            // the carrier reads and writes its context's state
+            IXLowerNode n = eos.XsCarrier;
+            Assert.Same(eos.Start, n.Start);
+            Assert.Same(eos.Stop, n.Stop);
+            n.SetSequencePoint(ret.Start, ret.Stop);
+            Assert.Equal(ret.Start.StartIndex, ((IXParseTree)eos).Position);
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            n.ClearSequencePoint();
+            n.Start = ret.Start;
+            Assert.Same(ret.Start, eos.Start);
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            n.SetSequencePoint();
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            // the facts check compares no facts of a carrier
+            Assert.Null(XsFactsCheck.Compare(eos.XsCarrier));
+            Assert.DoesNotContain(eos.XsCarrier, XsFactsCheck.SideObjects(ret));
+            Assert.Contains(eos.XsCarrier, XsFactsCheck.Carriers(ret));
+        }
+
+        /// <summary>The carrier's own answers are its context's (position, sequence point and the other facts).</summary>
+        private static void AssertCarrierAnswersAsContext(XsNode carrier, XSharpParserRuleContext context)
+        {
+            IXNodeFacts c = carrier;
+            IXNodeFacts x = context;
+            Assert.Equal(x.Position, c.Position);
+            Assert.Equal(x.FullWidth, c.FullWidth);
+            Assert.Equal(x.Line, c.Line);
+            Assert.Equal(x.Column, c.Column);
+            Assert.Equal(x.SourceFileName, c.SourceFileName);
+            Assert.Same(x.SourceSymbol, c.SourceSymbol);
+            Assert.Same(x.FirstToken, c.FirstToken);
+            Assert.Same(x.SequencePointNode, c.SequencePointNode);
+            Assert.Equal(x.SourceText, c.SourceText);
+            Assert.Same(context.Start, ((IXLowerNode)carrier).Start);
+            Assert.Same(context.Stop, ((IXLowerNode)carrier).Stop);
+        }
+
+        [Fact]
+        public void Carrier_IsNotTheXNode()
+        {
+            var tree = Compile(BinarySource, XSharpDialect.VO, "xs");
+            var xnodes = XNodes(tree);
+            Assert.DoesNotContain(xnodes, x => x is XsNode { IsLinkTarget: false });
+            // the primary around a literal has a carrier; its generated node links to the context, as before
+            var primary = xnodes.OfType<XP.PrimaryExpressionContext>().FirstOrDefault(p => p.XsCarrier != null);
+            Assert.NotNull(primary);
+            var cs = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)primary!.CsNode;
+            Assert.Same(primary, cs.XNode);
+            Assert.Same(primary, primary.XsCarrier!.LinkTarget());
+            Assert.Same(primary, primary.LinkTarget());
+        }
+
+        [Fact]
+        public void Carrier_KeepsCsNodeInSync()
+        {
+            var tree = Compile(BinarySource, XSharpDialect.VO, "xs");
+            var primary = XNodes(tree).OfType<XP.PrimaryExpressionContext>().First(p => p.XsCarrier != null);
+            var carrier = primary.XsCarrier!;
+            var node = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)primary.CsNode;
+            Assert.Same(primary.CsNode, carrier.CsNode);
+            var other = XNodes(tree).OfType<XsNode>().First(x => x.CsNode is LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode && !ReferenceEquals(x.CsNode, node));
+            var otherNode = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)other.CsNode;
+            var otherXNode = otherNode.XNode;
+            try
+            {
+                // Put on the context: the carrier has the same object, and the node links to the context
+                primary.Put(otherNode);
+                Assert.Same(otherNode, carrier.CsNode);
+                Assert.Same(primary, otherNode.XNode);
+                Assert.Null(XsFactsCheck.Compare(carrier));
+                // Put on the carrier: the context has the same object, and the node still links to the context
+                carrier.Put(node);
+                Assert.Same(node, primary.CsNode);
+                Assert.Same(primary, node.XNode);
+                carrier.PutUnlinked(null);
+                Assert.Null(primary.CsNode);
+                carrier.PutUnlinked(node);
+                Assert.Same(node, primary.CsNode);
+            }
+            finally
+            {
+                otherNode.XNode = otherXNode;
+            }
+        }
+
+        [Fact]
+        public void Node_SideObjectCreatedAfterTheRegistration()
+        {
+            // the calling convention of a signature is registered before the bridge gives it its side object
+            var sig = Contexts(Bridge("FUNCTION F() AS INT STRICT\r\nRETURN 1\r\n")).OfType<XP.SignatureContext>().Single();
+            var cc = sig.CallingConvention;
+            Assert.NotNull(cc.XsNode);
+            var o = sig.XsOrigin!;
+            Assert.Same(cc.XsNode, o.Node(XsSignature.Of(o.Red<FunctionDeclarationSyntax>()).CallingConvention));
+        }
+
+        [Fact]
+        public void SideObjectStart_WritesThrough()
+        {
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var binary = Contexts(ret).OfType<XP.BinaryExpressionContext>().Single();
+            IXLowerNode n = ret.XsNode!;
+            var start = binary.Start;
+            var stop = binary.Stop;
+            Assert.NotSame(start, ret.Start);
+            n.Start = start;
+            Assert.Same(start, ret.Start);
+            Assert.Same(start, n.Start);
+            n.Stop = stop;
+            Assert.Same(stop, ret.Stop);
+            Assert.Same(stop, n.Stop);
+            // the side object's facts see the moved tokens too
+            var facts = (IXNodeFacts)ret.XsNode!;
+            Assert.Same(start, facts.FirstToken);
+            Assert.Equal(start.StartIndex, facts.Position);
+            Assert.Equal(((IXParseTree)ret).FullWidth, facts.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+        }
+
+        [Fact]
+        public void SideObjectSequencePoint_WritesThrough()
+        {
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var binary = Contexts(ret).OfType<XP.BinaryExpressionContext>().Single();
+            IXLowerNode n = ret.XsNode!;
+            IXParseTree context = ret;
+            IXParseTree side = ret.XsNode!;
+            n.SetSequencePoint(binary.Start, binary.Stop);
+            Assert.Equal(binary.Start.StartIndex, context.Position);
+            Assert.Equal(binary.Stop.StopIndex - binary.Start.StartIndex + 1, context.FullWidth);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+            n.ClearSequencePoint();
+            Assert.Equal(ret.Start.StartIndex, context.Position);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            n.SetSequencePoint(binary.Start);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+            n.ClearSequencePoint();
+            n.SetSequencePoint();
+            Assert.Equal(ret.Start.StartIndex, context.Position);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+        }
+
+        [Fact]
+        public void PutList_OnSideObject_SetsTheContext()
+        {
+            var tree = Compile(FunctionSource, XSharpDialect.VO, "xs");
+            var xsnode = XNodes(tree).OfType<XsNode>().First(x => x.CsNode is LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode);
+            var cs = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)xsnode.CsNode;
+            var list = new LanguageService.CodeAnalysis.Syntax.InternalSyntax.SyntaxList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>(cs);
+            xsnode.Context.CsNode = null;
+            xsnode.PutList(list);
+            Assert.NotNull(xsnode.Context.CsNode);
+            Assert.Equal(list, xsnode.Context.GetList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>());
+            Assert.Equal(list, xsnode.GetList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>());
+            Assert.Null(XsFactsCheck.Compare(xsnode));
+        }
+
+        [Fact]
+        public void FactsCheck_ReportsAStaleCsNode()
+        {
+            var tree = Compile(FunctionSource, XSharpDialect.VO, "xs");
+            var xsnodes = XNodes(tree).OfType<XsNode>().Where(x => x.CsNode != null).Distinct().ToList();
+            var first = xsnodes.First();
+            var other = xsnodes.First(x => !ReferenceEquals(x.CsNode, first.CsNode));
+            Assert.Null(XsFactsCheck.Compare(first));
+            var old = first.Context.CsNode;
+            try
+            {
+                // a result written to the context alone (not through Put): the side object keeps the old one
+                first.Context.CsNode = other.CsNode;
+                Assert.StartsWith("CsNode at line " + first.Context.Start.Line + ": context ", XsFactsCheck.Compare(first));
+            }
+            finally
+            {
+                first.Context.CsNode = old;
+            }
+            Assert.Null(XsFactsCheck.Compare(first));
+        }
+
         // ---------------------------------------------------------------- the XNode of the transformed nodes
 
         private const string FunctionSource = "FUNCTION F() AS INT\r\nLOCAL x := 1 AS INT\r\nRETURN x + 1\r\n";

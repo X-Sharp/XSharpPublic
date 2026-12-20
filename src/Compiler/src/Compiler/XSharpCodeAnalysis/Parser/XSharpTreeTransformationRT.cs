@@ -1081,7 +1081,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 if (context.DataType.Get<TypeSyntax>().IsUsualType())
                 {
-                    context.DataType.CsNode = ArrayType;
+                    context.DataType.PutUnlinked(ArrayType);
                 }
                 var initializer = GenerateVOArrayInitializer(context.ArraySub);
                 if (context.Expression != null)
@@ -1368,7 +1368,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitMemvardeclStmt([NotNull] XP.MemvardeclStmtContext context)
         {
-            context.CsNode = MemvardeclPart(context).CsNode; // in the case of script LPARAMETERS this is a list
+            context.PutUnlinked(MemvardeclPart(context).CsNode); // in the case of script LPARAMETERS this is a list
         }
 
         public override void ExitMemvardecl([NotNull] XP.MemvardeclContext context)

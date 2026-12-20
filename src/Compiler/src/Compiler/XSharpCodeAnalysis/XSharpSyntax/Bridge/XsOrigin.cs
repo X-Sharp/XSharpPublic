@@ -26,6 +26,14 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// <see cref="XsOrigin"/>; null when the bridge gave the context no origin.
         /// </summary>
         internal global::XSharp.Syntax.Bridge.XsNode? XsNode { get; set; }
+
+        /// <summary>
+        /// The carrier side object of a context the bridge registers without an <see cref="XsNode"/> (an end of statement, an
+        /// identifier, the <c>primaryExpression</c> around a primary, ...): created by <see cref="global::XSharp.Syntax.Bridge.XsLowerTable.Register"/>
+        /// so that the transformation reads every child through a side object; never a link target
+        /// (<see cref="global::XSharp.Syntax.Bridge.XsNode.IsLinkTarget"/>). Null when the context has an <see cref="XsNode"/>.
+        /// </summary>
+        internal global::XSharp.Syntax.Bridge.XsNode? XsCarrier;
     }
 }
 
@@ -53,7 +61,15 @@ namespace XSharp.Syntax.Bridge
             _eof = eof;
         }
 
-        /// <summary>Registers the context built from <paramref name="node"/> at stream ordinal <paramref name="ordinal"/>.</summary>
+        private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XsNode> _nodes =
+            new Dictionary<(GreenNode, int, XsRole), XsNode>();
+
+        /// <summary>
+        /// Registers the context built from <paramref name="node"/> at stream ordinal <paramref name="ordinal"/>, and its side object
+        /// (<see cref="XsOrigin.Node(SyntaxNode, XsRole)"/>). Most contexts the bridge registers have no side object of their own (an
+        /// end of statement, an identifier, the <c>entity</c> around a declaration, the <c>primaryExpression</c> around a primary):
+        /// they get a carrier (<see cref="XsNode.Carrier"/>), built from the key, which is not the XNode of their generated nodes.
+        /// </summary>
         internal void Register(GreenNode node, int ordinal, XSharpParserRuleContext context, XsRole role = XsRole.Node)
         {
             var key = (node, ordinal, role);
@@ -67,19 +83,52 @@ namespace XSharp.Syntax.Bridge
             {
                 _firstKeys.Add(context, key);
             }
-            context.XsNode?.Register(node, ordinal, role);
+            var xsnode = context.XsNode;
+            if (xsnode != null)
+            {
+                _nodes.Add(key, xsnode);
+                xsnode.Register(node, ordinal, role);
+            }
+            else
+            {
+                var carrier = context.XsCarrier;
+                if (carrier == null)
+                {
+                    carrier = XsNode.Carrier(new XsOrigin(node, ordinal, this), role, context);
+                    context.XsCarrier = carrier;
+                }
+                else
+                {
+                    carrier.AddCarrierKey(key);
+                }
+                _nodes.Add(key, carrier);
+            }
         }
 
         /// <summary>The key of the first registration of each context.</summary>
         private readonly Dictionary<XSharpParserRuleContext, (GreenNode Node, int Ordinal, XsRole Role)> _firstKeys =
             new Dictionary<XSharpParserRuleContext, (GreenNode, int, XsRole)>();
 
-        /// <summary>Gives a side object created after its context was registered (a calling convention of a signature) the key of that registration.</summary>
+        /// <summary>
+        /// Gives a side object created after its context was registered (a calling convention of a signature, an attribute block) the key
+        /// of that registration, and registers it in the side-object table under that key.
+        /// </summary>
         internal void RegisterEarlier(XsNode xsnode)
         {
             if (_firstKeys.TryGetValue(xsnode.Context, out var key))
             {
                 xsnode.Register(key.Node, key.Ordinal, key.Role);
+                _nodes[key] = xsnode;
+                // the carrier the context got at its registration gives way to the side object
+                var carrier = xsnode.Context.XsCarrier;
+                if (carrier != null)
+                {
+                    foreach (var other in carrier.CarrierKeys)
+                    {
+                        _nodes[other] = xsnode;
+                    }
+                    xsnode.Context.XsCarrier = null;
+                }
             }
         }
 
@@ -95,6 +144,20 @@ namespace XSharp.Syntax.Bridge
         /// <summary>The context registered for a node occurrence, null when there is none.</summary>
         internal XSharpParserRuleContext? TryContext(GreenNode node, int ordinal, XsRole role)
             => _contexts.TryGetValue((node, ordinal, role), out var context) ? context : null;
+
+        /// <summary>The side object of the context registered for a node occurrence.</summary>
+        internal XsNode Node(GreenNode node, int ordinal, XsRole role)
+        {
+            if (_nodes.TryGetValue((node, ordinal, role), out var xsnode))
+            {
+                return xsnode;
+            }
+            throw new InvalidOperationException("no side object for " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
+        }
+
+        /// <summary>The side object of the context registered for a node occurrence, null when there is none.</summary>
+        internal XsNode? TryNode(GreenNode node, int ordinal, XsRole role)
+            => _nodes.TryGetValue((node, ordinal, role), out var xsnode) ? xsnode : null;
 
         private readonly Dictionary<(GreenNode Node, int Ordinal), int> _counts = new Dictionary<(GreenNode, int), int>();
 
@@ -353,6 +416,32 @@ namespace XSharp.Syntax.Bridge
         /// <summary>A context the bridge built for the node itself in a shape of its own, null when there is none.</summary>
         internal T? OwnOpt<T>(XsRole role) where T : XSharpParserRuleContext
             => (T?)_table.TryContext(Green, Ordinal, role);
+
+        // ---------------------------------------------------------------- the children's side objects (the twins of the context reads)
+
+        /// <summary>The side object of the context the bridge built for a child node of the node (<see cref="Context{T}(SyntaxNode, XsRole)"/>).</summary>
+        internal XsNode Node(SyntaxNode child, XsRole role = XsRole.Node)
+            => _table.Node(child.Green, OrdinalAt(child.FullSpan.Start), role);
+
+        /// <summary>The side object of the context the bridge built for a child token of the node (<see cref="Context{T}(SyntaxToken, XsRole)"/>).</summary>
+        internal XsNode Node(SyntaxToken child, XsRole role = XsRole.Node)
+            => _table.Node(child.Node!, OrdinalAt(child.FullSpan.Start), role);
+
+        /// <summary>The side object of a child node, null when the child is absent (<see cref="ContextOpt{T}"/>).</summary>
+        internal XsNode? NodeOpt(SyntaxNode? child)
+            => child == null ? null : Node(child);
+
+        /// <summary>The side object of a context the bridge built for the node itself in a shape of its own (<see cref="Own{T}"/>).</summary>
+        internal XsNode OwnNode(XsRole role)
+            => _table.Node(Green, Ordinal, role);
+
+        /// <summary>The side object of a context the bridge built for the node itself in a shape of its own, null when there is none (<see cref="OwnOpt{T}"/>).</summary>
+        internal XsNode? OwnNodeOpt(XsRole role)
+            => _table.TryNode(Green, Ordinal, role);
+
+        /// <summary>The side object of the <c>attributes</c> context of a child list of attribute lists, null when the list is empty (<see cref="Attributes{T}"/>).</summary>
+        internal XsNode? AttributesNode(Microsoft.CodeAnalysis.SyntaxList<global::XSharp.Syntax.AttributeListSyntax> lists)
+            => lists.Count == 0 ? null : Node(lists[0], XsRole.Attributes);
 
         /// <summary>The stream token the node starts with; the token itself for a context that is built from a token.</summary>
         internal IToken FirstToken => _table.Token(Ordinal);

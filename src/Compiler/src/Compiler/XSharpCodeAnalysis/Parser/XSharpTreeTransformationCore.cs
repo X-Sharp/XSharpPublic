@@ -1822,14 +1822,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         if (rule.Parent is XP.ClsmethodContext cmc)
                         {
                             if (rule.CsNode == null)
-                                rule.CsNode = cmc.CsNode;
-                            cmc.CsNode = null;
+                                rule.PutUnlinked(cmc.CsNode);
+                            cmc.PutUnlinked(null);
                         }
                         else if (rule.Parent is XP.FoxclsmethodContext fmc)
                         {
                             if (rule.CsNode == null)
-                                rule.CsNode = fmc.CsNode;
-                            fmc.CsNode = null;
+                                rule.PutUnlinked(fmc.CsNode);
+                            fmc.PutUnlinked(null);
                         }
                     }
                     if (AccMet != null)
@@ -2111,11 +2111,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 AccMet.Put(accessor);
                 if (AccMet.Parent is XP.ClsmethodContext cmc)
                 {
-                    cmc.CsNode = null;
+                    cmc.PutUnlinked(null);
                 }
                 else if (AccMet.Parent is XP.FoxmethodContext fmc)
                 {
-                    fmc.CsNode = null;
+                    fmc.PutUnlinked(null);
                 }
                 xnode = AccMet;
             }
@@ -2217,11 +2217,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 AssMet.Put(accessor);
                 if (AssMet.Parent is XP.ClsmethodContext cmc)
                 {
-                    cmc.CsNode = null;
+                    cmc.PutUnlinked(null);
                 }
                 else if (AssMet.Parent is XP.FoxmethodContext fmc)
                 {
-                    fmc.CsNode = null;
+                    fmc.PutUnlinked(null);
                 }
                 if (xnode == null)
                     xnode = AssMet;
@@ -11465,7 +11465,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 context.SetSequencePoint(first.Start, first.Stop);
             }
             //context.Put(block);
-            context.CsNode = block;
+            context.PutUnlinked(block);
         }
 
         public override void ExitCodeblock([NotNull] XP.CodeblockContext context)

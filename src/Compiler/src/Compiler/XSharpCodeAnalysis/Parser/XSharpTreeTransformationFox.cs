@@ -848,7 +848,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     list.Add(propdecl);
                 }
             }
-            context.CsNode = list;
+            context.PutUnlinked(list);
         }
 
         public override void EnterFoxmethod([NotNull] XP.FoxmethodContext context)

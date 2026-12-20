@@ -88,11 +88,28 @@ namespace XSharp.Syntax.Bridge
         /// <summary>The bridge built the context from the tokens before the origin as well: <c>M.</c> of a variable name (the new tree keeps the prefix in the declaration).</summary>
         internal void StartsAt(int ordinal) => _leading = ordinal;
 
-        /// <summary>The transformation moved the context's first token (an ELSE block that starts at its ELSE).</summary>
-        internal void SetStart(IToken token) => _start = token;
+        /// <summary>
+        /// Records that the transformation moved the context's first token (an ELSE block that starts at its ELSE); called by the
+        /// context's <c>Start</c> setter.
+        /// </summary>
+        internal void RecordStart(IToken token) => _start = token;
 
-        /// <summary>The transformation moved the context's last token.</summary>
-        internal void SetStop(IToken token) => _stop = token;
+        /// <summary>Records that the transformation moved the context's last token; called by the context's <c>Stop</c> setter.</summary>
+        internal void RecordStop(IToken token) => _stop = token;
+
+        /// <summary>The first token (the context's <c>Start</c>); set, it moves the context's first token, which records it here.</summary>
+        public IToken Start
+        {
+            get => IsLinkTarget ? StartToken : Context.Start;
+            set => Context.Start = value;
+        }
+
+        /// <summary>The last token (the context's <c>Stop</c>); set, it moves the context's last token, which records it here.</summary>
+        public IToken Stop
+        {
+            get => IsLinkTarget ? StopToken : Context.Stop;
+            set => Context.Stop = value;
+        }
 
         /// <summary>
         /// Computes the stream tokens of the context, once, when the bridge has built the tree (<see cref="ComputeSpans"/>): the
@@ -329,17 +346,29 @@ namespace XSharp.Syntax.Bridge
         private int _bpStart = -1;
         private int _bpLength = -1;
 
-        internal void SetSequencePoint(IToken start, IToken end) => XSharpParserRuleContext.SequencePointSpan(start, end, ref _bpStart, ref _bpLength);
+        // recorded by the context's methods of the same name (without Record)
 
-        internal void SetSequencePoint(IToken next) => XSharpParserRuleContext.SequencePointLength(StartToken, next, ref _bpLength);
+        internal void RecordSequencePoint(IToken start, IToken end) => XSharpParserRuleContext.SequencePointSpan(start, end, ref _bpStart, ref _bpLength);
 
-        internal void SetSequencePoint() => XSharpParserRuleContext.SequencePointSpan(StartToken, StopToken, ref _bpStart, ref _bpLength);
+        internal void RecordSequencePoint(IToken next) => XSharpParserRuleContext.SequencePointLength(StartToken, next, ref _bpLength);
 
-        internal void ClearSequencePoint()
+        internal void RecordSequencePoint() => XSharpParserRuleContext.SequencePointSpan(StartToken, StopToken, ref _bpStart, ref _bpLength);
+
+        internal void RecordClearSequencePoint()
         {
             _bpStart = -1;
             _bpLength = -1;
         }
+
+        // set by the transformation on the side object: written through to the context, which records it here
+
+        public void SetSequencePoint(IToken start, IToken end) => Context.SetSequencePoint(start, end);
+
+        public void SetSequencePoint(IToken next) => Context.SetSequencePoint(next);
+
+        public void SetSequencePoint() => Context.SetSequencePoint();
+
+        public void ClearSequencePoint() => Context.ClearSequencePoint();
 
         // ---------------------------------------------------------------- the facts
 

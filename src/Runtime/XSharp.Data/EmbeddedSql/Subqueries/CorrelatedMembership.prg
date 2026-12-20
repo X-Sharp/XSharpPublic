@@ -29,7 +29,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF query:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope)
+            RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope, outerScope:CanProbeCorrelation)
         ENDIF
 
         IF !AreUnionBranchSchemasCompatible(query, outerScope, FALSE, OUT VAR _)
@@ -69,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedExistsEvaluator{evaluators:ToArray()}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedExistsEvaluator(query AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope) AS SqlCorrelatedExistsEvaluator
+        outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedExistsEvaluator
         IF outerScope == NULL .OR. query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:Joins:Count != 0 .OR. query:HavingClause != NULL .OR. ;
            query:OrderByClause:Count != 0 .OR. ;
@@ -98,74 +98,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         ENDIF
 
-        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        VAR remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, keyPairs)
-        IF keyPairs:Count == 0 .OR. ;
-           HasExternalSubqueryDependency(remainder, query:TableAliases, outerScope, NULL, FALSE, query)
+        IF !TryBindCorrelation(query, outerScope, allowProbe, OUT VAR scan)
             RETURN NULL
         ENDIF
-
-        VAR keyPlans := BindCorrelatedKeyFields(keyPairs, query:TableAliases, outerScope)
-        IF keyPlans == NULL
-            RETURN NULL
-        ENDIF
-        VAR fieldPositions := TryResolveInnerKeyFieldPositions(innerTable, keyPairs, query:TableAliases)
-        IF fieldPositions == NULL
-            RETURN NULL
-        ENDIF
-
         ValidateExistsProjection(query)
         VAR keys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
-        LOCAL keyCount := keyPairs:Count AS INT
-        ScanInnerTableForCorrelation(innerTable, query:TableAliases, remainder, fieldPositions, ;
-            { rowValues => AddCorrelatedExistsKey(rowValues, keyCount, keys) })
-        RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{keyPlans}}
-
-    PRIVATE STATIC METHOD AddCorrelatedExistsKey(rowValues AS USUAL[], keyCount AS INT, ;
-        keys AS HashSet<USUAL[]>) AS VOID
-        FOR LOCAL index := 1 AS INT TO keyCount
-            IF rowValues[index]:IsNull
-                RETURN
+        ScanInnerTableForCorrelation(query, scan, { key =>
+            IF !keys:Contains(key)
+                keys:Add((USUAL[])key:Clone())
             ENDIF
-        NEXT
-        IF !keys:Contains(rowValues)
-            VAR keyCopy := USUAL[]{keyCount}
-            FOR LOCAL index := 1 AS INT TO keyCount
-                keyCopy[index] := rowValues[index]
-            NEXT
-            keys:Add(keyCopy)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD BindCorrelatedKeyFields(pairs AS IList<SqlEqualityKeyFieldPair>, ;
-        innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope) AS List<SqlExpressionPlan>
-        VAR innerScope := SqlAliasScope{innerAliases}
-        VAR evalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
-        VAR plans := List<SqlExpressionPlan>{pairs:Count}
-        FOREACH VAR pair IN pairs
-            IF !outerScope:AliasScope:TryResolveField(pair:OuterField, OUT VAR outerTable, OUT VAR _, FALSE) .OR. ;
-               !innerScope:TryResolveField(pair:InnerField, OUT VAR innerTable, OUT VAR _, FALSE)
-                RETURN NULL
-            ENDIF
-            IF !Used(outerTable) .OR. !Used(innerTable) .OR. ;
-               !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
-                RETURN NULL
-            ENDIF
-            LOCAL plan AS SqlExpressionPlan
-            TRY
-                plan := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
-                RETURN NULL
-            END TRY
-            IF plan == NULL
-                RETURN NULL
-            ENDIF
-            plans:Add(plan)
-        NEXT
-        RETURN plans
+        })
+        RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{scan:KeyPlans}}
 
     PRIVATE STATIC METHOD TryCreateCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
@@ -174,7 +117,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF subquery:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, subquery, outerScope)
+            RETURN TryCreateSingleBranchCorrelatedInEvaluator(inExpression:ValueExpression, subquery, outerScope, ;
+                outerScope:CanProbeCorrelation)
         ENDIF
 
         IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR _)
@@ -234,7 +178,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedInEvaluator{evaluators:ToArray()}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedInEvaluator(valueExpression AS SqlExpressionContext, ;
-        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
+        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedInEvaluator
         IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:HavingClause != NULL .OR. subquery:OrderByClause:Count != 0 .OR. ;
@@ -278,55 +222,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
-        VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
-            subquery:TableAliases, outerScope, correlationKeys)
-        IF correlationKeys:Count < 1 .OR. ;
-           HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
-            RETURN NULL
-        ENDIF
-
-        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerScope)
-        IF outerKeyPlans == NULL
-            RETURN NULL
-        ENDIF
-
         VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
         LOCAL valueFieldPos := IIF(innerRdd != NULL, (INT)innerRdd:FieldIndex(innerValue:Name), 0) AS INT
-        IF valueFieldPos <= 0
-            RETURN NULL
-        ENDIF
-        VAR fieldPositions := TryResolveInnerKeyFieldPositions(innerTable, correlationKeys, subquery:TableAliases, valueFieldPos)
-        IF fieldPositions == NULL
+        IF valueFieldPos <= 0 .OR. !TryBindCorrelation(subquery, outerScope, allowProbe, OUT VAR scan, valueFieldPos)
             RETURN NULL
         ENDIF
 
         VAR buckets := Dictionary<USUAL[],SqlMembershipBucket>{SqlEqualityKeyComparer{}}
-        LOCAL keyCount := correlationKeys:Count AS INT
-        VAR keyBuffer := USUAL[]{keyCount}
-        ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, innerOnlyWhere, fieldPositions, ;
-            { rowValues => AddCorrelatedInBucketValue(rowValues, keyCount, keyBuffer, buckets) })
-        RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, buckets}
-
-    PRIVATE STATIC METHOD AddCorrelatedInBucketValue(rowValues AS USUAL[], keyCount AS INT, ;
-        keyBuffer AS USUAL[], buckets AS Dictionary<USUAL[],SqlMembershipBucket>) AS VOID
-        FOR LOCAL keyIndex := 1 AS INT TO keyCount
-            VAR keyVal := rowValues[keyIndex + 1]
-            IF keyVal:IsNull
-                RETURN
+        VAR keyBuffer := USUAL[]{scan:KeyPlans:Count}
+        ScanInnerTableForCorrelation(subquery, scan, { rowValues =>
+            System.Array.Copy(rowValues, 1, keyBuffer, 0, keyBuffer:Length)
+            IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
+                bucket := SqlMembershipBucket{}
+                buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
             ENDIF
-            keyBuffer[keyIndex] := keyVal
-        NEXT
-        IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
-            VAR storedKey := USUAL[]{keyCount}
-            FOR LOCAL keyIndex := 1 AS INT TO keyCount
-                storedKey[keyIndex] := keyBuffer[keyIndex]
-            NEXT
-            bucket := SqlMembershipBucket{}
-            buckets[storedKey] := bucket
-        ENDIF
-        bucket:Add(rowValues[1])
-        RETURN
+            bucket:Add(rowValues[1])
+        })
+        RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, buckets}
 
 END CLASS
 END NAMESPACE

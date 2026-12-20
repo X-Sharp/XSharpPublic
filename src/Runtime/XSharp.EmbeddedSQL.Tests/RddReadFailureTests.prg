@@ -1972,8 +1972,39 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("seek"), InlineData("skip"), InlineData("id"), InlineData("goto")];
-        PUBLIC METHOD JoinKeyReadFailure(fault AS STRING) AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CorrelationIndexProbe(interrupt AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := PrepareJoinKeys(1024, 8)
+                INSERT INTO feed VALUES (2048)
+                INSERT INTO feed VALUES (2048)
+                driver:Found := TRUE
+                IF interrupt
+                    // Interrupt the duplicate run after the first key succeeded.
+                    driver:Fault := "incomplete"
+                    driver:FailWhen := { => driver:SeekKeys:Count == 2 }
+                ENDIF
+                VAR plans := SqlOptimizationCount("CorrelationIndexPlans")
+                VAR fallbacks := SqlOptimizationCount("CorrelationIndexFallbacks")
+                SELECT (SELECT COUNT(*) FROM faultrows f WHERE f.id = j.id) AS hits FROM feed j INTO CURSOR counted
+                VerifyTable(5, "Count each key once even after an incomplete probe", TRUE, {{1}, {7}, {7}, {0}, {0}})
+                Check.Equal(IIF(interrupt, 1, 0), driver:Hits)
+                Check.Equal(IIF(interrupt, 2, 3), driver:SeekKeys:Count)
+                IF !interrupt
+                    Check.True(driver:SeekKeys:Contains(2048))
+                ENDIF
+                Check.Equal(IIF(interrupt, 0, 1), SqlOptimizationCount("CorrelationIndexPlans") - plans)
+                Check.Equal(IIF(interrupt, 1, 0), SqlOptimizationCount("CorrelationIndexFallbacks") - fallbacks)
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(512, (INT)RecNo())
+                Check.True(Found())
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("seek", FALSE), InlineData("skip", FALSE), InlineData("id", FALSE), InlineData("goto", FALSE)];
+        [InlineData("seek", TRUE), InlineData("skip", TRUE), InlineData("id", TRUE), InlineData("goto", TRUE)];
+        PUBLIC METHOD JoinKeyReadFailure(fault AS STRING, correlated AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := PrepareJoinKeys(2, 2)
                 driver:Fault := fault
@@ -1984,11 +2015,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 ELSE
                     driver:FailWhen := { => IndexOrd() == 1 .AND. (fault == "id" .OR. driver:SeekKeys:Count == 2) }
                 ENDIF
-                VAR filters := SqlOptimizationCount("JoinKeyFilters")
-                VAR fallbacks := SqlOptimizationCount("JoinKeyFallbacks")
+                VAR plan := IIF(correlated, "CorrelationIndexPlans", "JoinKeyFilters")
+                VAR fallback := IIF(correlated, "CorrelationIndexFallbacks", "JoinKeyFallbacks")
+                VAR filters := SqlOptimizationCount(plan)
+                VAR fallbacks := SqlOptimizationCount(fallback)
                 _TALLY := 77
                 LOCAL execute := { =>
-                    SELECT COUNT(*) FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR failedresult
+                    IF correlated
+                        SELECT j.id FROM feed j WHERE EXISTS (SELECT f.id FROM faultrows f WHERE f.id = j.id) INTO CURSOR failedresult
+                    ELSE
+                        SELECT COUNT(*) FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR failedresult
+                    ENDIF
                 } AS Action
                 IF fault == "id"
                     Check.ThrowsAny<IOException>(execute)
@@ -1996,8 +2033,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.ThrowsAny<RddError>(execute)
                 ENDIF
                 Check.Equal(1, driver:Hits)
-                Check.Equal(filters, SqlOptimizationCount("JoinKeyFilters"))
-                Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
+                Check.Equal(filters, SqlOptimizationCount(plan))
+                Check.Equal(fallbacks, SqlOptimizationCount(fallback))
                 Check.Equal(77, (INT)_TALLY)
                 Check.False(Used("failedresult"))
                 Check.Equal("FEED", Alias())

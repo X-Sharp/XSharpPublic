@@ -192,7 +192,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         IF subquery:UnionBranches:Count == 0
-            RETURN TryCreateSingleBranchCorrelatedScalarEvaluator(subquery, outerScope, subquery:IsDistinct)
+            RETURN TryCreateSingleBranchCorrelatedScalarEvaluator(subquery, outerScope, subquery:IsDistinct, ;
+                outerScope:CanProbeCorrelation)
         ENDIF
 
         IF subquery:OrderByClause:Count != 0 .OR. subquery:TopExpression != NULL .OR. ;
@@ -244,7 +245,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, padCharWidth}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedScalarEvaluator(subquery AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, deduplicateValues AS LOGIC) AS SqlCorrelatedScalarEvaluator
+        outerScope AS SqlCorrelationScope, deduplicateValues AS LOGIC, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedScalarEvaluator
         IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:GroupByItems:Count != 0 .OR. subquery:HavingClause != NULL .OR. ;
@@ -297,20 +298,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
-        VAR remainder := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
-            subquery:TableAliases, outerScope, correlationKeys)
-        IF correlationKeys:Count < 1 .OR. ;
-           HasExternalSubqueryDependency(remainder, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
-            RETURN NULL
+        IF allowProbe .AND. valueExpr != NULL
+            allowProbe := EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE) != NULL
         ENDIF
-
-        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerScope)
-        IF outerKeyPlans == NULL
-            RETURN NULL
-        ENDIF
-        VAR fieldPositions := TryResolveInnerKeyFieldPositions(innerTable, correlationKeys, subquery:TableAliases)
-        IF fieldPositions == NULL
+        IF !TryBindCorrelation(subquery, outerScope, allowProbe, OUT VAR scan)
             RETURN NULL
         ENDIF
 
@@ -330,7 +321,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        LOCAL keyCount := correlationKeys:Count AS INT
         VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}
         LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
         LOCAL defaultValue := SqlValue.NullValue AS USUAL
@@ -341,34 +331,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}
             VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
-            ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, remainder, fieldPositions, ;
-                { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, keyCount, ;
+            ScanInnerTableForCorrelation(subquery, scan, ;
+                { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, aggIsStar, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
                 values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE)
             NEXT
         ELSE
-            ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, remainder, fieldPositions, ;
-                { rowValues => AccumulateCorrelatedScalarValue(rowValues, keyCount, valuePlan, deduplicateValues, values, REF multiRowKeys) })
+            ScanInnerTableForCorrelation(subquery, scan, ;
+                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, deduplicateValues, values, REF multiRowKeys) })
         ENDIF
 
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
-        RETURN SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, values, multiRowKeys, defaultValue, isCardinalitySafe, isAggregate}
+        RETURN SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, multiRowKeys, defaultValue, isCardinalitySafe, isAggregate}
 
-    PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], keyCount AS INT, ;
+    PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], ;
         aggFunction AS XTokenType, aggIsDistinct AS LOGIC, aggIsStar AS LOGIC, isCurrency AS LOGIC, ;
         valuePlan AS SqlExpressionPlan, states AS Dictionary<USUAL[], SqlAggregateState>) AS VOID
-        FOR LOCAL index := 1 AS INT TO keyCount
-            IF rowValues[index]:IsNull
-                RETURN
-            ENDIF
-        NEXT
         IF !states:TryGetValue(rowValues, OUT VAR state)
-            IF !CopyCorrelationKey(rowValues, keyCount, OUT VAR keyCopy)
-                RETURN
-            ENDIF
             state := SqlAggregateState{aggFunction, aggIsDistinct, isCurrency}
-            states[keyCopy] := state
+            states:Add((USUAL[])rowValues:Clone(), state)
         ENDIF
         LOCAL val := NIL AS USUAL
         IF !aggIsStar
@@ -377,14 +359,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         UpdateAggregate(state, val, aggIsStar)
         RETURN
 
-    PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], keyCount AS INT, ;
+    PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;
         valuePlan AS SqlExpressionPlan, deduplicateValues AS LOGIC, values AS Dictionary<USUAL[], USUAL>, ;
         multiRowKeys REF HashSet<USUAL[]>) AS VOID
-        FOR LOCAL index := 1 AS INT TO keyCount
-            IF rowValues[index]:IsNull
-                RETURN
-            ENDIF
-        NEXT
         // The ordinary scan evaluates all projections before reporting cardinality.
         VAR nextVal := NormalizeInMemorySubqueryValue(valuePlan:Value())
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
@@ -397,14 +374,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF multiRowKeys == NULL
                 multiRowKeys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
             ENDIF
-            IF CopyCorrelationKey(rowValues, keyCount, OUT VAR dupKey)
-                multiRowKeys:Add(dupKey)
-            ENDIF
+            multiRowKeys:Add((USUAL[])rowValues:Clone())
             RETURN
         ENDIF
-        IF CopyCorrelationKey(rowValues, keyCount, OUT VAR keyCopy)
-            values[keyCopy] := nextVal
-        ENDIF
+        values:Add((USUAL[])rowValues:Clone(), nextVal)
         RETURN
 
 END CLASS

@@ -239,6 +239,10 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC CorrelatedExistsPlans AS INT
     INTERNAL STATIC CorrelatedScalarPlans AS INT
+    INTERNAL STATIC CorrelationIndexPlans AS INT
+    INTERNAL STATIC CorrelationIndexProbes AS INT
+    INTERNAL STATIC CorrelationIndexRows AS INT
+    INTERNAL STATIC CorrelationIndexFallbacks AS INT
     INTERNAL STATIC DirectFieldBindings AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
@@ -515,7 +519,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !HasUnorderedTop(selectCtx)}
-        VAR reads := XSharp.RDD.DbStatementReads.BeginSelect()
+        VAR rootSelect := !DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+        VAR reads := DbStatementReads.BeginSelect()
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF outerScope == NULL
@@ -531,7 +536,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
             ExecuteSelectCore(selectCtx, outerJoinState, subquery, sourceWorkAreaScope, outerScope, ;
-                resolvedLongFieldNames, hasVolatileExpressions)
+                resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
             areaScope:Restore()
@@ -552,7 +557,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
-        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC) AS VOID
+        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect := FALSE AS LOGIC) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
             RETURN
@@ -601,6 +606,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
             VAR childCorrelationScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
             childCorrelationScope:HasVolatileExpressions := hasVolatileExpressions
+            childCorrelationScope:OutputQuery := selectCtx
+            childCorrelationScope:CanProbeCorrelation := rootSelect .AND. outerScope == NULL .AND. subquery == NULL .AND. ;
+                tableNames:Count == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:GroupByItems:Count == 0 .AND. ;
+                selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)
             VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := CanOptimizeSubqueries(childCorrelationScope)}
             FOREACH VAR projectionExpression IN selectCtx:SelectList
                 PrepareSubqueryExpression(projectionExpression, childCorrelationScope, ;
@@ -635,6 +644,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF outerScope == NULL .AND. subquery == NULL .AND. CanBindSelectFields(selectCtx, tableNames, aliasScope, whereFacts)
                 expressionEvaluationContext:DirectFieldScope := aliasScope
             ENDIF
+            childCorrelationScope:OutputQuery := NULL
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope, whereFacts)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState, aliasScope)
@@ -886,7 +896,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // A failed probe must leave the bitmap planner on the original work area and record.
     PRIVATE STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>, order := 0 AS LONG) AS LOGIC
-        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
+        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
         VAR savedRec := (LONG)rdd:RecNo
         VAR wasBof := rdd:BoF
         VAR wasEof := rdd:EoF
@@ -914,8 +924,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 END TRY
             CATCH cleanup AS Exception WHEN readFailure != NULL
                 THROW AggregateException{readFailure, cleanup}
-            FINALLY
-                areaScope:Restore()
             END TRY
         END TRY
 

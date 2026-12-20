@@ -18,15 +18,17 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlCorrelatedKeyProbe
-    PRIVATE _plans AS IList<SqlExpressionPlan>
+    PRIVATE INITONLY _plans AS IList<SqlExpressionPlan>
+    PRIVATE INITONLY _key AS USUAL[]
 
     INTERNAL CONSTRUCTOR(plans AS IList<SqlExpressionPlan>)
         SELF:_plans := plans
+        SELF:_key := USUAL[]{plans:Count}
         RETURN
 
     INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC, stopOnNull := TRUE AS LOGIC) AS USUAL[]
         hasNullKey := FALSE
-        VAR probeKey := USUAL[]{SELF:_plans:Count}
+        VAR probeKey := SELF:_key
         FOR LOCAL keyIndex := 1 AS INT TO SELF:_plans:Count
             VAR value := SELF:_plans[keyIndex - 1]:Value()
             probeKey[keyIndex] := value
@@ -67,6 +69,8 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
             RETURN TRUE
         ENDIF
         IF !SELF:_values:TryGetValue(probeKey, OUT value)
+            // Only misses outlive this lookup and can become dictionary keys.
+            probeKey := (USUAL[])probeKey:Clone()
             RETURN FALSE
         ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCacheHits)

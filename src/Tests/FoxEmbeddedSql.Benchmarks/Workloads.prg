@@ -535,6 +535,40 @@ FUNCTION AdaptiveMembershipBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("Indexed NOT IN", "p.id NOT IN " + keys, 3840)
     RETURN
 
+FUNCTION AdaptiveCorrelationBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(6400)
+    CREATE CURSOR corr_keys (id I, grp I)
+    // Two matching pairs, a mismatched group and a missing key, repeated out of order.
+    FOR VAR n := 1 TO 4
+        INSERT INTO corr_keys VALUES (1, 0)
+        INSERT INTO corr_keys VALUES (6400, 99)
+        INSERT INTO corr_keys VALUES (7, 7)
+        INSERT INTO corr_keys VALUES (6401, 100)
+    NEXT
+    LOCAL measure := { label, predicate, expected =>
+        Console.WriteLine("  " + label)
+        ReportBenchmark("SELECT COUNT(*) FROM corr_keys p WHERE " + predicate + " INTO CURSOR corr_out", ;
+            "corr_out", warmups, iterations, { => VerifyResultCount(expected) }, FALSE)
+    } AS Action<STRING, STRING, INT>
+    VAR existsById := "EXISTS (SELECT c.id FROM exact_rows c WHERE c.id = p.id)"
+    VAR byGroup := " FROM exact_rows c WHERE c.grp = p.grp)"
+    measure("Repeated EXISTS hits and misses", existsById, 12)
+    measure("IN with 64 rows per key", "p.id IN (SELECT c.id" + byGroup, 8)
+    measure("Scalar lookup", "p.grp = (SELECT c.grp FROM exact_rows c WHERE c.id = p.id)", 8)
+    measure("COUNT per key", "64 = (SELECT COUNT(*)" + byGroup, 12)
+    measure("SUM per key", "64 = (SELECT SUM(c.bucket)" + byGroup, 4)
+    measure("Unindexed EXISTS", "EXISTS (SELECT c.id FROM exact_rows c WHERE c.bucket = p.grp)", 4)
+
+    UPDATE exact_rows SET grp = 0 WHERE id <= 6000
+    measure("COUNT with a hot key", "6004 = (SELECT COUNT(*)" + byGroup, 4)
+    INSERT INTO corr_keys SELECT id, grp FROM exact_rows
+    DbSelectArea("corr_keys")
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    measure("Large outer filtered to one row", "p.id = 42 AND " + existsById, 1)
+    measure("Many distinct outer keys", existsById, 6412)
+    RETURN
+
 FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF

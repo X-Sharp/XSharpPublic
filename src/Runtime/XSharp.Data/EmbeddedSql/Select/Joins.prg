@@ -213,14 +213,14 @@ INTERNAL CLASS SqlJoinHashLookup
 
     // Probe each distinct non-NULL key once. A failed trial must leave the hash usable.
     INTERNAL METHOD CollectOuterRecords(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
-        limit AS LONG, rows AS List<LONG>) AS LOGIC
+        limit AS LONG, rows AS List<LONG>, probes REF INT) AS LOGIC
         LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
         TRY
             FOREACH VAR key IN SELF:_buckets:Keys
                 IF !SqlJoinIndexProbe.TryNormalize(rdd, field, order, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyProbes)
+                System.Threading.Interlocked.Increment(REF probes)
                 // The duplicate walk may reach EOF just after exceeding its traversal limit.
                 IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalized, limit - rows:Count, collect, field:Name, field:Ordinal) .OR. ;
                    rows:Count > limit
@@ -1113,7 +1113,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
         IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(outerRdd, ;
-           { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows) }, order) .OR. outerRdd:RecCount != records)
+           { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows, ;
+               REF SqlOptimizationDiagnostics.JoinKeyProbes) }, order) .OR. outerRdd:RecCount != records)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
             RETURN NULL
         ENDIF

@@ -29,12 +29,21 @@ INTERNAL ENUM SqlPredicateUse
     MEMBER EarlyExit
 END ENUM
 
+INTERNAL STRUCTURE SqlCorrelationScan
+    INTERNAL Remainder AS SqlExpressionContext
+    INTERNAL KeyPlans AS List<SqlExpressionPlan>
+    INTERNAL Positions AS INT[]
+    INTERNAL OuterField AS SqlNameExpressionContext
+    INTERNAL OuterAliases AS SqlAliasScope
+END STRUCTURE
+
 // Reading RecNo can force a pending relation and fail after the work area changed.
 INTERNAL STRUCTURE SqlSubqueryPosition
     PRIVATE _area AS SqlWorkAreaScope
     PRIVATE _record AS LONG
     PRIVATE _bof AS LOGIC
     PRIVATE _eof AS LOGIC
+    PRIVATE _found AS LOGIC
 
     INTERNAL STATIC METHOD TryEnter(table AS STRING, position OUT SqlSubqueryPosition, rdd OUT IRdd) AS LOGIC
         position := SqlSubqueryPosition{}
@@ -45,6 +54,7 @@ INTERNAL STRUCTURE SqlSubqueryPosition
             position:_record := (LONG)rdd:RecNo
             position:_bof := rdd:BoF
             position:_eof := rdd:EoF
+            position:_found := rdd:Found
         CATCH
             position:_area:Restore()
             THROW
@@ -53,6 +63,7 @@ INTERNAL STRUCTURE SqlSubqueryPosition
 
     INTERNAL METHOD Restore(rdd AS IRdd) AS VOID
         SqlEngine.RestoreSourcePosition(rdd, SELF:_record, SELF:_bof, SELF:_eof, SELF:_area)
+        rdd:Found := SELF:_found
         RETURN
 END STRUCTURE
 
@@ -419,9 +430,110 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
-        innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
-        fieldPositions AS INT[], onRow AS Action<USUAL[]>) AS VOID
+    // Bind all evaluator kinds to the same inner field order. IN reads its value first.
+    PRIVATE STATIC METHOD TryBindCorrelation(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
+        allowProbe AS LOGIC, scan OUT SqlCorrelationScan, valuePosition := 0 AS INT) AS LOGIC
+        scan := SqlCorrelationScan{}
+        VAR pairs := List<SqlEqualityKeyFieldPair>{}
+        scan:Remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, pairs)
+        IF pairs:Count == 0 .OR. HasExternalSubqueryDependency(scan:Remainder, query:TableAliases, outerScope, NULL, FALSE, query)
+            RETURN FALSE
+        ENDIF
+
+        VAR innerTable := (STRING)query:TableList[0]
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN FALSE
+        ENDIF
+        VAR innerScope := SqlAliasScope{query:TableAliases}
+        VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        scan:KeyPlans := List<SqlExpressionPlan>{pairs:Count}
+        VAR offset := IIF(valuePosition > 0, 1, 0)
+        scan:Positions := INT[]{pairs:Count + offset}
+        IF offset > 0
+            scan:Positions[1] := valuePosition
+        ENDIF
+        FOREACH VAR pair IN pairs
+            IF !outerScope:AliasScope:TryResolveField(pair:OuterField, OUT VAR outerTable, OUT VAR _, FALSE) .OR. ;
+               !innerScope:TryResolveField(pair:InnerField, OUT VAR resolved, OUT VAR _, FALSE) .OR. ;
+               !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .OR. !Used(outerTable) .OR. ;
+               !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
+                RETURN FALSE
+            ENDIF
+            LOCAL plan AS SqlExpressionPlan
+            TRY
+                plan := SqlExpressionExecutor.CompileValue(pair:OuterField, context)
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
+                RETURN FALSE
+            END TRY
+            VAR pos := (INT)innerRdd:FieldIndex(pair:InnerField:Name)
+            IF plan == NULL .OR. pos <= 0
+                RETURN FALSE
+            ENDIF
+            scan:KeyPlans:Add(plan)
+            scan:Positions[scan:KeyPlans:Count + offset] := pos
+        NEXT
+        // A global aggregate can project or test a group even with no physical input row.
+        IF allowProbe .AND. pairs:Count == 1 .AND. query:GroupByItems:Count == 0 .AND. ;
+           IsSafeEarlyExitPredicate(scan:Remainder, innerScope) .AND. ;
+           (outerScope:OutputQuery == NULL .OR. !IsAggregateSelect(outerScope:OutputQuery))
+            scan:OuterField := pairs[0]:OuterField
+            scan:OuterAliases := outerScope:AliasScope
+        ENDIF
+        RETURN TRUE
+
+    // Collect complete duplicate runs before calling any accumulator. A wide run
+    // can then fall back to the original scan without replaying partial groups.
+    PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationScan, innerRdd AS IRdd, records AS LONG) AS List<LONG>
+        IF !SupportsCdxProbes(innerRdd, records) .OR. DbTransactionManager.CurrentLevel > 0
+            RETURN NULL
+        ENDIF
+        VAR outerField := ResolveSelectField(scan:OuterField, scan:OuterAliases, OUT VAR outerRdd, TRUE)
+        IF !SupportsIndexOrder(outerField) .OR. Object.ReferenceEquals(outerRdd, innerRdd) .OR. ;
+           !IsStableDbfSource(outerRdd) .OR. !IsStableDbfSource(innerRdd) .OR. ;
+           !SparseJoinKeys(records, (INT)outerRdd:RecCount) .OR. ;
+           IsMemoryVariableAlias(outerRdd) .OR. IsMemoryVariableAlias(innerRdd) .OR. ;
+           !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+            RETURN NULL
+        ENDIF
+        VAR field := innerRdd:GetField(scan:Positions[scan:Positions:Length])
+        IF field:FieldType != outerField:FieldType .OR. field:Flags:HasFlag(DBFFieldFlags.Nullable)
+            RETURN NULL
+        ENDIF
+        VAR storage := SqlDatabaseAdapter.CursorStorage(outerRdd)
+        IF storage != NULL .AND. Object.ReferenceEquals(storage, SqlDatabaseAdapter.CursorStorage(innerRdd))
+            RETURN NULL
+        ENDIF
+        VAR order := QueryOptimizer.FindExactFieldOrder(innerRdd:Alias, field:Name, field)
+        IF order == 0
+            RETURN NULL
+        ENDIF
+
+        VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
+        IF !RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, NULL) })
+            RETURN NULL
+        ENDIF
+        VAR rows := List<LONG>{lookup:KeyCount}
+        // Cap speculative work for a few hot keys even on a very large table.
+        VAR limit := Math.Min(records >> 3, Math.Max(2, lookup:KeyCount) * SmallCandidateLimit)
+        IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(innerRdd, ;
+           { => lookup:CollectOuterRecords(innerRdd, field, order, limit, rows, ;
+               REF SqlOptimizationDiagnostics.CorrelationIndexProbes) }, order) .OR. innerRdd:RecCount != records)
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexFallbacks)
+            RETURN NULL
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexPlans)
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelationIndexRows, rows:Count)
+        RETURN rows
+
+    PRIVATE STATIC METHOD ScanInnerTableForCorrelation(query AS FoxSelectContext, scan AS SqlCorrelationScan, ;
+        onRow AS Action<USUAL[]>) AS VOID
+        VAR innerTable := (STRING)query:TableList[0]
+        VAR innerAliases := query:TableAliases
+        VAR remainder := scan:Remainder
         IF !SqlSubqueryPosition.TryEnter(innerTable, OUT VAR position, OUT VAR innerRdd)
             RETURN
         ENDIF
@@ -450,65 +562,57 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
 
-            VAR values := USUAL[]{fieldPositions:Length}
-            IF useDirectBitmap
-                LOCAL nextRec := bitmap:NextMatch(1) AS LONG
-                DO WHILE nextRec > 0
-                    IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
-                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                        FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := SqlValue.FromField(innerRdd:GetValue(fieldPositions[i]))
-                        NEXT
-                        onRow(values)
-                    ENDIF
-                    nextRec := bitmap:NextMatch(nextRec + 1)
-                ENDDO
-            ELSE
-                SqlWorkarea.GoTopChecked(innerRdd)
-                DO WHILE !innerRdd:EoF
-                    LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
-                    IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
-                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                        FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := SqlValue.FromField(innerRdd:GetValue(fieldPositions[i]))
-                        NEXT
-                        onRow(values)
-                    ENDIF
-                    SqlWorkarea.SkipChecked(innerRdd, 1)
-                ENDDO
+            LOCAL rows := NULL AS List<LONG>
+            IF bitmap == NULL .AND. !respectDeleted .AND. scan:OuterField != NULL
+                rows := CorrelationRecords(scan, innerRdd, recordCount)
             ENDIF
+            VAR positions := scan:Positions
+            VAR values := USUAL[]{positions:Length}
+            VAR firstKey := positions:Length - scan:KeyPlans:Count + 1
+            VAR direct := rows != NULL .OR. useDirectBitmap
+            VAR index := 0
+            VAR rec := 0
+            IF !direct
+                SqlWorkarea.GoTopChecked(innerRdd)
+            ENDIF
+            DO WHILE TRUE
+                IF rows != NULL
+                    IF index == rows:Count
+                        EXIT
+                    ENDIF
+                    rec := rows[index]
+                    index++
+                ELSEIF useDirectBitmap
+                    rec := bitmap:NextMatch(rec + 1)
+                    IF rec == 0
+                        EXIT
+                    ENDIF
+                ELSEIF innerRdd:EoF
+                    EXIT
+                ENDIF
+                VAR visible := IIF(direct, PositionVisibleSqlRecord(innerRdd, rec, respectDeleted), ;
+                    bitmap == NULL .OR. bitmap:GetMatchState((LONG)innerRdd:RecNo) == RecordBitmap.RecordMatchState.Match)
+                IF visible .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                    VAR valid := TRUE
+                    FOR VAR i := 1 TO positions:Length
+                        VAR value := SqlValue.FromField(innerRdd:GetValue(positions[i]))
+                        values[i] := value
+                        IF i >= firstKey .AND. value:IsNull
+                            valid := FALSE
+                        ENDIF
+                    NEXT
+                    IF valid
+                        onRow(values)
+                    ENDIF
+                ENDIF
+                IF !direct
+                    SqlWorkarea.SkipChecked(innerRdd, 1)
+                ENDIF
+            ENDDO
         FINALLY
             position:Restore(innerRdd)
         END TRY
         RETURN
-
-    PRIVATE STATIC METHOD TryResolveInnerKeyFieldPositions(innerTable AS STRING, ;
-        pairs AS IList<SqlEqualityKeyFieldPair>, innerAliases AS IDictionary<STRING,STRING>, ;
-        leadingFieldPosition := 0 AS INT) AS INT[]
-        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
-        IF innerRdd == NULL
-            RETURN NULL
-        ENDIF
-        LOCAL offset := IIF(leadingFieldPosition > 0, 1, 0) AS INT
-        VAR positions := INT[]{pairs:Count + offset}
-        IF offset == 1
-            positions[1] := leadingFieldPosition
-        ENDIF
-        FOR LOCAL i := 0 AS INT TO pairs:Count - 1
-            LOCAL innerField := pairs[i]:InnerField AS SqlNameExpressionContext
-            IF !String.IsNullOrEmpty(innerField:Table)
-                VAR resolved := ResolveSourceTable(innerField:Table, innerAliases)
-                IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
-                    RETURN NULL
-                ENDIF
-            ENDIF
-            LOCAL pos := (INT)innerRdd:FieldIndex(innerField:Name) AS INT
-            IF pos <= 0
-                RETURN NULL
-            ENDIF
-            positions[i + 1 + offset] := pos
-        NEXT
-        RETURN positions
 
     PRIVATE STATIC METHOD TryCollectBranchColumnFieldDefs(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, defs OUT List<SqlFieldDefinition>) AS LOGIC
@@ -766,19 +870,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valid := TRUE AS LOGIC
         expression:ForEachChild({ child => valid := valid .AND. AreInnerScalarExpressionFieldsValid(child, innerAliases, innerTable, innerRdd) })
         RETURN valid
-
-    PRIVATE STATIC METHOD CopyCorrelationKey(rowValues AS USUAL[], keyCount AS INT, keyCopy OUT USUAL[]) AS LOGIC
-        keyCopy := NULL
-        FOR LOCAL index := 1 AS INT TO keyCount
-            IF rowValues[index]:IsNull
-                RETURN FALSE
-            ENDIF
-        NEXT
-        keyCopy := USUAL[]{keyCount}
-        FOR LOCAL index := 1 AS INT TO keyCount
-            keyCopy[index] := rowValues[index]
-        NEXT
-        RETURN TRUE
 
     PRIVATE STATIC METHOD ContainsInSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsSubquery

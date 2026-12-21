@@ -449,14 +449,20 @@ OVERRIDE METHOD GetValue() AS OBJECT
         END SWITCH
         SWITCH SELF:AdsType
         CASE AdsFieldType.MEMO
+            VAR memoLength := mlength
             chars := CHAR[] {++mlength}
             result := ACE.AdsGetString(SELF:_Table, SELF:FieldPos, chars, REF mlength ,0)
             if (result == ACE.AE_INVALID_FIELD_TYPE)
+                // Binary content in a memo field (for example an image in a DBF memo).
+                // Use the length reported by AdsGetMemoLength, not the length that was
+                // incremented for the terminating zero of AdsGetString, and only convert
+                // the number of bytes that AdsGetBinary actually returned.
                 chars := NULL
+                mlength := memoLength
                 bytes := BYTE[] {mlength}
                 result := ACE.AdsGetBinary(SELF:_Table, SELF:FieldPos, 0, bytes, REF mlength )
-                SELF:RDD:_CheckError(result)
-                return RuntimeState.WinEncoding:GetString(bytes, 0, bytes:Length)
+                SELF:RDD:_CheckError(result,EG_READ)
+                return RuntimeState.WinEncoding:GetString(bytes, 0, (INT) mlength)
             ENDIF
             SELF:RDD:_CheckError(result,EG_READ)
             RETURN SELF:RDD:_Ansi2Unicode(chars, (INT) mlength)

@@ -568,6 +568,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !TryGetSqlFieldMetadata(rightTable, rightField, OUT VAR rightType, OUT VAR rightLength)
             RETURN FALSE
         ENDIF
+        RETURN SqlEqualityKeyTypesCompatible(leftType, leftLength, rightType, rightLength)
+
+    PRIVATE STATIC METHOD SqlEqualityKeyTypesCompatible(leftType AS STRING, leftLength AS INT, ;
+        rightType AS STRING, rightLength AS INT) AS LOGIC
         IF !IsSqlEqualityKeyFieldType(leftType) .OR. !IsSqlEqualityKeyFieldType(rightType)
             RETURN FALSE
         ENDIF
@@ -620,6 +624,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN keys:Count > 0
 
+    // Match only the operands. Joins and correlated subqueries have different scope rules.
+    PRIVATE STATIC METHOD TryGetEqualityFields(expression AS SqlExpressionContext, ;
+        leftField OUT SqlNameExpressionContext, rightField OUT SqlNameExpressionContext, extended OUT LOGIC) AS LOGIC
+        leftField := NULL
+        rightField := NULL
+        extended := FALSE
+        IF expression IS SqlCompareExpressionContext VAR comparison .AND. ;
+           (comparison:Op:Type == XTokenType.EQ .OR. comparison:Op:Type == XTokenType.EEQ)
+            leftField := UnwrapParens(comparison:Left) ASTYPE SqlNameExpressionContext
+            rightField := UnwrapParens(comparison:Right) ASTYPE SqlNameExpressionContext
+            extended := comparison:Op:Type == XTokenType.EEQ .OR. comparison:Left != leftField .OR. comparison:Right != rightField
+            RETURN leftField != NULL .AND. rightField != NULL
+        ENDIF
+        RETURN FALSE
+
     // Collect all usable keys even if a residual prevents first-match compaction.
     PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS LOGIC
@@ -628,15 +647,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR leftOnly := FindHashJoinKeys(logicExpr:Left, scope, leftTables, rightTables, keys)
             RETURN FindHashJoinKeys(logicExpr:Right, scope, leftTables, rightTables, keys) .AND. leftOnly
         ENDIF
-        IF expression IS SqlCompareExpressionContext VAR compareExpr .AND. ;
-           (compareExpr:Op:Type == XTokenType.EQ .OR. compareExpr:Op:Type == XTokenType.EEQ) .AND. ;
-           UnwrapParens(compareExpr:Left) IS SqlNameExpressionContext VAR leftField .AND. ;
-           UnwrapParens(compareExpr:Right) IS SqlNameExpressionContext VAR rightField .AND. ;
+        IF TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
            scope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. leftDepth == 0 .AND. ;
            scope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. rightDepth == 0
             // Keep the original qualified path for drivers that can observe extra reads.
-            IF (compareExpr:Op:Type == XTokenType.EEQ .OR. compareExpr:Left != leftField .OR. compareExpr:Right != rightField .OR. ;
-                String.IsNullOrEmpty(leftField:Table) .OR. String.IsNullOrEmpty(rightField:Table)) .AND. ;
+            IF (extended .OR. String.IsNullOrEmpty(leftField:Table) .OR. String.IsNullOrEmpty(rightField:Table)) .AND. ;
                (!StableJoinKeySource(leftTable) .OR. !StableJoinKeySource(rightTable))
                 RETURN FALSE
             ENDIF

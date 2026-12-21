@@ -184,8 +184,8 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL UnresolvedDynamicCount AS INT
     INTERNAL PendingDynamicRows AS List<USUAL[]>
     INTERNAL CursorCreated AS LOGIC
-    INTERNAL IsDistinct AS LOGIC
-    INTERNAL DistinctValues AS HashSet<USUAL[]>
+    INTERNAL DistinctComparer AS SqlEqualityKeyComparer
+    INTERNAL PROPERTY IsDistinct AS LOGIC GET SELF:DistinctComparer != NULL
     INTERNAL MaxRecords AS LONG
     INTERNAL TopPercent AS LOGIC
     INTERNAL TopPercentValue AS REAL8
@@ -204,9 +204,7 @@ INTERNAL CLASS SqlSelectOutputPlan
 
     INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
         IF SELF:TopRows != NULL
-            VAR discarded := SELF:TopRows:Add(row)
-            // DISTINCT retains the projection array even when TOP discards the row.
-            RETURN IIF(SELF:IsDistinct, NULL, discarded)
+            RETURN SELF:TopRows:Add(row)
         ENDIF
         SELF:OrderedRows:Add(row)
         RETURN NULL
@@ -371,7 +369,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
 END CLASS
 
 INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
-    PRIVATE INITONLY _elementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
+    INTERNAL INITONLY ElementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
 
     PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
         IF left == right
@@ -381,7 +379,7 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
             RETURN FALSE
         ENDIF
         FOR LOCAL i := 1 AS INT TO left:Length
-            IF !SELF:_elementComparer:Equals(left[i], right[i])
+            IF !SELF:ElementComparer:Equals(left[i], right[i])
                 RETURN FALSE
             ENDIF
         NEXT
@@ -393,10 +391,32 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         ENDIF
         LOCAL hash := 17 AS LONG
         FOR LOCAL i := 1 AS INT TO values:Length
-            LOCAL componentHash := SELF:_elementComparer:GetHashCode(values[i]) AS INT
+            LOCAL componentHash := SELF:ElementComparer:GetHashCode(values[i]) AS INT
             hash := (hash * 31 + componentHash) % 2147483647
         NEXT
         RETURN (INT)hash
+END CLASS
+
+// A scalar set leaves the projection buffer free for the next row or TOP candidate.
+INTERNAL SEALED CLASS SqlDistinctValues
+    PRIVATE _integers := HashSet<INT>{} AS HashSet<INT>
+    PRIVATE INITONLY _values AS HashSet<USUAL>
+
+    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
+        SELF:_values := HashSet<USUAL>{comparer}
+
+    INTERNAL METHOD Add(value AS USUAL) AS LOGIC
+        IF SELF:_integers != NULL .AND. !SqlExpressionPlan.IsUnknown(value)
+            IF UsualType(value) == __UsualType.Long
+                RETURN SELF:_integers:Add((INT)value)
+            ENDIF
+            // Expressions can change numeric type. Compare all keys in the same set from here on.
+            FOREACH VAR key IN SELF:_integers
+                SELF:_values:Add(key)
+            NEXT
+            SELF:_integers := NULL
+        ENDIF
+        RETURN SELF:_values:Add(value)
 END CLASS
 
 /// Runtime switches used by the embedded SQL implementation.
@@ -796,6 +816,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
+    // The sort comparer reads every slot, including when testing the TOP cutoff.
+    PRIVATE STATIC METHOD CanShareSortValues(ordinals AS INT[], columnCount AS INT) AS LOGIC
+        IF ordinals:Length != columnCount
+            RETURN FALSE
+        ENDIF
+        FOR VAR i := 1 TO columnCount
+            IF ordinals[i] != i
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
     PRIVATE STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
         projections AS IList<SqlSelectProjection>, validate := TRUE AS LOGIC) AS INT
         IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
@@ -1038,13 +1070,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
         LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
-        LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
         LOCAL hasOrderBy := outputPlan:HasOrderBy AS LOGIC
         LOCAL bufferRows := outputPlan:BufferRows AS LOGIC
         LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
         LOCAL orderNeedsRefresh := outputPlan:OrderNeedsSubqueryRefresh AS LOGIC[]
         LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
+        VAR shareSortValues := bufferRows .AND. hasOrderBy .AND. CanShareSortValues(orderProjectionIndices, projections:Count)
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
@@ -1058,6 +1090,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            SqlOptimizationsEnabled() .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
            HasSafeJoinPredicates(selectCtx, childCorrelationScope:AliasScope, TRUE)
             prefixScan := rowSource ASTYPE SqlSelectScanRows
+        ENDIF
+        // Full sorts retain every projection anyway. Pending dynamic rows also own their arrays.
+        LOCAL distinctRows := NULL AS HashSet<USUAL[]>
+        LOCAL distinctValues := NULL AS SqlDistinctValues
+        IF isDistinct
+            IF !aggregateMode .AND. projections:Count == 1 .AND. !outputPlan:HasDynamicProjections .AND. ;
+               (!bufferRows .OR. outputPlan:TopRows != NULL)
+                distinctValues := SqlDistinctValues{outputPlan:DistinctComparer:ElementComparer}
+            ELSE
+                distinctRows := HashSet<USUAL[]>{outputPlan:DistinctComparer}
+            ENDIF
         ENDIF
         VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
@@ -1147,7 +1190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF tieRow != NULL
                 sourceValues := tieRow:Values
             ELSEIF isDistinct .OR. (!bufferRows .AND. (writeRdd != NULL .OR. subquery != NULL))
-                streamingValues ??= USUAL[]{projections:Count}
+                streamingValues ??= spare?:Values ?? USUAL[]{projections:Count}
                 sourceValues := streamingValues
             ELSE
                 sourceValues := spare?:Values ?? USUAL[]{projections:Count}
@@ -1168,11 +1211,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
 
             IF isDistinct
-                IF !distinctValues:Add(sourceValues)
+                VAR added := IIF(distinctValues != NULL, distinctValues:Add(sourceValues[1]), distinctRows:Add(sourceValues))
+                IF !added
                     LOOP
                 ENDIF
-                // Only rejected rows can be reused. The set owns every accepted projection.
-                streamingValues := NULL
+                IF bufferRows .OR. distinctRows != NULL
+                    streamingValues := NULL
+                ENDIF
             ENDIF
 
             IF subquery != NULL
@@ -1183,7 +1228,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ELSEIF bufferRows
                 LOCAL sortValues := NULL AS USUAL[]
-                IF hasOrderBy
+                IF shareSortValues
+                    sortValues := sourceValues
+                ELSEIF hasOrderBy
                     sortValues := spare?:SortValues ?? USUAL[]{orderCodeBlocks:Count}
                     FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
                         VAR projIdx := orderProjectionIndices[(INT)i]
@@ -1206,6 +1253,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     spare:Sequence := (LONG)recordCount
                 ENDIF
                 spare := outputPlan:Collect(spare)
+                // Array keys stay in the set even after TOP evicts the row.
+                IF distinctRows != NULL
+                    spare := NULL
+                ENDIF
             ELSEIF tieRow == NULL
                 EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF
@@ -1231,17 +1282,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             subquery:Result:ResultFieldDefinition := outputPlan:FieldList[1]
         ELSEIF aggregateMode
             VAR aggregateRows := ProjectSelectAggregationRows(state)
-            IF bufferRows .AND. !isDistinct .AND. outputPlan:TopRows == NULL
-                outputPlan:OrderedRows := aggregateRows
+            IF bufferRows
+                IF outputPlan:TopRows == NULL
+                    IF isDistinct
+                        // Compact in projection order so the first row retains its sort keys.
+                        VAR seen := distinctRows
+                        aggregateRows:RemoveAll({ row => !seen:Add(row:Values) })
+                    ENDIF
+                    outputPlan:OrderedRows := aggregateRows
+                ENDIF
                 RETURN
             ENDIF
             FOREACH VAR aggregateRow IN aggregateRows
-                IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
+                IF isDistinct .AND. !distinctRows:Add(aggregateRow:Values)
                     LOOP
                 ENDIF
-                IF bufferRows
-                    outputPlan:Collect(aggregateRow)
-                ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
+                IF maxRecords <= 0 .OR. recordCount < maxRecords
                     EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
                 ENDIF
                 recordCount++

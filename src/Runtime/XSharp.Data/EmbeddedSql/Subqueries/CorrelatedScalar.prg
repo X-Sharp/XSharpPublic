@@ -18,21 +18,18 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ResolveScalarKeyFieldType(tableName AS STRING, fieldName AS STRING, ;
-        derivedTables AS Dictionary<STRING,FoxSelectContext>) AS STRING
-        IF Used(tableName)
-            RETURN HashJoinFieldType(tableName, fieldName)
+    // A NULL-key shortcut must not hide a conversion error in another comparison.
+    PRIVATE STATIC METHOD CanMemoizeCorrelationKey(pair AS SqlEqualityKeyFieldPair, ;
+        derivedTables AS Dictionary<STRING,FoxSelectContext>) AS LOGIC
+        IF Used(pair:InnerTable)
+            RETURN pair:Compatible
         ENDIF
-        IF derivedTables != NULL .AND. derivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
-            VAR derivedField := InferDerivedTableFieldDefinition(derivedQuery, fieldName)
-            IF derivedField != NULL .AND. !String.IsNullOrEmpty(derivedField:TypeCode)
-                LOCAL descriptor := derivedField:TypeCode AS STRING
-                IF descriptor:Length >= 1
-                    RETURN descriptor:Substring(0, 1)
-                ENDIF
-            ENDIF
+        IF derivedTables == NULL .OR. !derivedTables:TryGetValue(pair:InnerTable, OUT VAR derivedQuery) .OR. ;
+           !TryGetSqlFieldMetadata(pair:OuterTable, pair:OuterField:Name, OUT VAR outerType, OUT VAR outerLength)
+            RETURN FALSE
         ENDIF
-        RETURN NULL
+        VAR field := InferDerivedTableFieldDefinition(derivedQuery, pair:InnerField:Name)
+        RETURN field != NULL .AND. SqlEqualityKeyTypesCompatible(outerType, outerLength, field:TypeCode, field:Width)
 
     PRIVATE STATIC METHOD TryCollectMemoBranchKeys(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, seenOuterKeys AS HashSet<STRING>, ;
@@ -52,23 +49,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
 
-        VAR innerScope := SqlAliasScope{branch:TableAliases}
         outerEvalContext:DirectFieldScope := IIF(CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
         FOREACH VAR keyPair IN correlationKeys
+            IF !CanMemoizeCorrelationKey(keyPair, branch:DerivedTables)
+                RETURN FALSE
+            ENDIF
             VAR outerField := keyPair:OuterField
-            IF !outerScope:AliasScope:TryResolveField(outerField, OUT VAR resolvedOuterTable, OUT VAR _, FALSE) .OR. ;
-               !innerScope:TryResolveField(keyPair:InnerField, OUT VAR resolvedInnerTable, OUT VAR _, FALSE)
-                RETURN FALSE
-            ENDIF
-            IF !Used(resolvedOuterTable)
-                RETURN FALSE
-            ENDIF
-            VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, outerField:Name)
-            VAR innerFieldType := ResolveScalarKeyFieldType(resolvedInnerTable, keyPair:InnerField:Name, branch:DerivedTables)
-            IF !IsSqlEqualityKeyFieldType(outerFieldType) .OR. !IsSqlEqualityKeyFieldType(innerFieldType)
-                RETURN FALSE
-            ENDIF
-            LOCAL outerKeyId := resolvedOuterTable + "." + outerField:Name AS STRING
+            LOCAL outerKeyId := keyPair:OuterTable + "." + outerField:Name AS STRING
             IF seenOuterKeys:Add(outerKeyId)
                 LOCAL outerValuePlan AS SqlExpressionPlan
                 TRY

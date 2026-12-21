@@ -477,10 +477,12 @@ FUNCTION TestDistinctGroupKeys() AS VOID
         INSERT INTO select_key_source VALUES (NULL, 1, "A", "B|C")
 
         SELECT DISTINCT TextValue FROM select_key_source INTO CURSOR DistinctKeyValues
-        IF RecCount() != 3
-            THROW Exception{"DISTINCT under MACHINE should retain case and NULL distinctions while ignoring trailing spaces"}
-        ENDIF
-        USE IN DistinctKeyValues
+        VerifyTable(3, "MACHINE keeps case and ignores trailing spaces", TRUE, {{"A"}, {"a"}, {NULL}})
+        SetFoxCollation("GENERAL")
+        SELECT DISTINCT TextValue FROM select_key_source INTO CURSOR DistinctKeyValues
+        VerifyTable(2, "GENERAL retains the first spelling and one NULL", TRUE, {{"A"}, {NULL}})
+        SELECT DISTINCT TOP (LEN(SetFoxCollation('MACHINE'))) TextValue FROM select_key_source ORDER BY 1
+        VerifyTable(2, "DISTINCT keeps the collation captured before TOP evaluation", TRUE, {{NULL}, {"A"}})
 
         SELECT TextValue, COUNT(*) AS RowCount FROM select_key_source GROUP BY TextValue INTO CURSOR GroupedTextKeys
         IF RecCount() != 3
@@ -518,16 +520,30 @@ FUNCTION TestDistinctGroupKeys() AS VOID
         INSERT INTO distinct_rows VALUES (5, 0, "five")
         INSERT INTO distinct_rows VALUES (6, 20, "six")
 
+        SELECT DISTINCT IIF(Score == 10, 2.0, Id) AS MixedId FROM distinct_rows
+        VerifyTable(5, "Mixed numeric keys compare equal before and after the type changes", TRUE, {{1}, {2}, {3}, {5}, {6}})
+
         // Later copies have better scores, but even a discarded TOP row owns its DISTINCT key.
+        SELECT DISTINCT TOP 2 Id FROM distinct_rows ORDER BY Score
+        CheckImplicitSelectResult(3)
+        VerifyTable(3, "Scalar DISTINCT retains evicted and rejected keys", TRUE, {{4}, {3}, {6}})
+
         SELECT DISTINCT TOP 2 Id, Label FROM distinct_rows ORDER BY Score
         CheckImplicitSelectResult(3)
         VerifyTable(3, "DISTINCT retains the first score and all cutoff ties", TRUE, ;
             {{4, "four"}, {3, "three"}, {6, "six"}})
 
+        SELECT DISTINCT * FROM distinct_rows WHERE Id <= 2
+        VerifyTable(4, "Wildcard DISTINCT compares every expanded column", TRUE, ;
+            {{1,50,"one"}, {1,0,"one"}, {2,30,"two"}, {2,0,"two"}})
+
         SELECT DISTINCT SqlDynamicIntUdf(Id) AS DynId FROM distinct_rows
         VerifySchemaColumn(DbStruct(), 1, "I", 4, 0, TRUE)
         VerifyTable(6, "DISTINCT preserves pending NULLs and later unique dynamic values", TRUE, ;
             {{NULL}, {200}, {300}, {400}, {500}, {600}})
+        SELECT DISTINCT TOP 1 SqlDynamicIntUdf(Id) AS DynId FROM distinct_rows ORDER BY 1
+        VerifySchemaColumn(DbStruct(), 1, "I", 4, 0, TRUE)
+        VerifyTable(1, "DISTINCT TOP infers the type of the winning NULL beyond the cutoff", TRUE, {{NULL}})
     FINALLY
         IF Used("distinct_rows")
             USE IN distinct_rows

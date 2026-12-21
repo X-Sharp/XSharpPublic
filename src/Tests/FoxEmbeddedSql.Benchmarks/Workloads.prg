@@ -188,7 +188,23 @@ FUNCTION BufferedUnionBenchmark(warmups AS INT, iterations AS INT) AS VOID
 
 FUNCTION DistinctRowsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(20000)
+    VAR ids := "SELECT DISTINCT id FROM exact_rows"
+    ReportResultRows(warmups, iterations, ids, 20000, 1, 1)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT grp FROM exact_rows", 100, 0, 1)
+    ReportResultRows(warmups, iterations, ids + " ORDER BY 1", 20000, 1, 1)
+    ReportResultRows(warmups, iterations, ids + " ORDER BY id DESC", 20000, 20000, -1)
+    ReportResultRows(warmups, iterations, ids + " ORDER BY rev", 20000, 20000, -1)
     ReportResultRows(warmups, iterations, "SELECT DISTINCT grp FROM exact_rows ORDER BY grp DESC", 100, 99, -1)
+
+    VAR topIds := "SELECT DISTINCT TOP 10 id FROM exact_rows ORDER BY "
+    ReportResultRows(warmups, iterations, topIds + "id DESC", 10, 20000, -1)
+    ReportResultRows(warmups, iterations, topIds + "id", 10, 1, 1)
+    ReportResultRows(warmups, iterations, topIds + "grp", 200, 1, 100)
+    // The final partial cycle has better scores for groups 0 through 94. Only the first score counts.
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT TOP 10 grp FROM exact_rows WHERE id <= 19995 ORDER BY rev", 10, 99, -1)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT MAX(grp) FROM exact_rows GROUP BY id ORDER BY 1", 100, 0, 1)
+    ReportResultRows(warmups, iterations, "SELECT DISTINCT MAX(rev) FROM exact_rows GROUP BY id ORDER BY 1", 20000, 1, 1)
+
     ReportResultRows(warmups, iterations, "SELECT DISTINCT grp,bucket,grp AS g,bucket AS b FROM exact_rows", 100, 0, 1)
     ReportResultRows(warmups, iterations, "SELECT DISTINCT id,rev,grp,bucket FROM exact_rows", 20000, 1, 1)
     RETURN
@@ -750,6 +766,14 @@ FUNCTION AdaptiveCorrelationBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("COUNT per key", "64 = (SELECT COUNT(*)" + byGroup, 12)
     measure("SUM per key", "64 = (SELECT SUM(c.bucket)" + byGroup, 4)
     measure("Unindexed EXISTS", "EXISTS (SELECT c.id FROM exact_rows c WHERE c.bucket = p.grp)", 4)
+
+    // Compare equivalent key forms before expanding the outer input.
+    measure("EXISTS, parenthesized =", "EXISTS (SELECT c.id FROM exact_rows c WHERE ((c.id)) = (p.id))", 12)
+    measure("EXISTS, reversed ==", "EXISTS (SELECT c.id FROM exact_rows c WHERE p.id == c.id)", 12)
+    VAR reversedGroup := " FROM exact_rows c WHERE (p.grp) == ((c.grp)))"
+    measure("IN, reversed parenthesized ==", "p.id IN (SELECT c.id" + reversedGroup, 8)
+    measure("COUNT, reversed parenthesized ==", "64 = (SELECT COUNT(*)" + reversedGroup, 12)
+    measure("Unindexed EXISTS, reversed =", "EXISTS (SELECT c.id FROM exact_rows c WHERE (p.grp) = (c.bucket))", 4)
 
     UPDATE exact_rows SET grp = 0 WHERE id <= 6000
     measure("COUNT with a hot key", "6004 = (SELECT COUNT(*)" + byGroup, 4)

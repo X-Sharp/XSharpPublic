@@ -249,6 +249,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyOrderedResult("SELECT TOP 2" + grouped + " ORDER BY 2, MAX(extra) DESC", {{8,.NULL.}, {7,.NULL.}})
                 VerifyOrderedResult("SELECT DISTINCT TOP 2 SUM(score) AS total FROM top_rows GROUP BY grp ORDER BY 1", ;
                     {{.NULL.}, {10}})
+                VerifyOrderedResult("SELECT DISTINCT SUM(score) AS total, MAX(extra) AS peak FROM top_rows " + ;
+                    "GROUP BY grp ORDER BY 1, 2 DESC", {{.NULL.,3}, {.NULL.,2}, {10,7}, {20,8}, {30,9}, {40,4}})
+                // The first group with total 20 is group 2. Later copies must not change its sort key.
+                VerifyOrderedResult("SELECT DISTINCT SUM(score) AS total FROM top_rows GROUP BY grp ORDER BY grp DESC", ;
+                    {{.NULL.}, {40}, {10}, {20}, {30}})
+                VerifyOrderedResult("SELECT TOP 2" + grouped + " ORDER BY 1 DESC, 2", {{8,.NULL.}, {7,.NULL.}})
                 VerifyOrderedResult("SELECT TOP 1 grp FROM top_rows GROUP BY grp ORDER BY COUNT(*)", ;
                     {{1}, {3}, {4}, {5}, {6}, {7}, {8}})
 
@@ -460,6 +466,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO top_rows VALUES (5, 4, .NULL.)
                 INSERT INTO top_rows VALUES (6, 5, .NULL.)
 
+                VAR ranked := "SELECT DISTINCT TOP 1 score AS points, grp FROM top_rows ORDER BY "
+                VerifyOrderedResult(ranked + "points, 2 DESC", {{.NULL.,5}})
+                VerifyOrderedResult(ranked + "2, 1 DESC", {{2,1}})
+                VerifyOrderedResult(ranked + "1, 1 DESC", {{.NULL.,4}, {.NULL.,5}})
+
                 // Row 4 reuses row 1's buffers and must follow row 2 in the tie.
                 SELECT TOP 2 id,score FROM top_rows ORDER BY grp INTO CURSOR best
                 VerifyTable(3, "Stable cutoff ties", TRUE, {{3,2}, {2,3}, {4,4}})
@@ -477,6 +488,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     IF !disabled
                         XunitAssert.Equal(5, Metric("LastDiscarded"))
                     ENDIF
+                    Calls:Clear()
+                    SELECT DISTINCT TOP 2 grp FROM top_rows ORDER BY SqlParityProbe(id) DESC INTO CURSOR best
+                    VerifyTable(2, "Duplicate keys skip the hidden sort expression", TRUE, {{5}, {4}})
+                    XunitAssert.Equal("1,2,3,5,6", String.Join(",", Calls))
                 FINALLY
                     Calls := NULL
                 END TRY

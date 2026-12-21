@@ -85,6 +85,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD EqualityKeys(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                VAR values := " (SELECT c.Item FROM qc_values c WHERE "
+                Verify("SELECT p.Item = ANY" + values + "(c.KeyId) = p.KeyId) AS Hit, p.Item >= ALL" + ;
+                    values + "((p.KeyId)) == c.KeyId) AS High" + Source, ;
+                    {{TRUE,FALSE}, {NULL,NULL}, {NULL,NULL}, {FALSE,TRUE}, {FALSE,TRUE}, {NULL,NULL}, {TRUE,TRUE}}, 2, 1)
+                // A composite correlation is ineligible for a single-key probe.
+                Verify(SelectKeys + "p.Item = SOME" + values + "(c.KeyId) == p.KeyId AND c.Item = p.Item)", {{1}, {7}}, 0)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD PreparedInequalities(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
                 CREATE CURSOR qc_static (Item I NULL, Code C(1))

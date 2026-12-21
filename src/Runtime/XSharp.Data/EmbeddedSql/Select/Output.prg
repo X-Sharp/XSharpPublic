@@ -136,9 +136,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF plan:HasDynamicProjections
             plan:PendingDynamicRows := List<USUAL[]>{}
         ENDIF
-        plan:IsDistinct := selectCtx:IsDistinct
-        IF plan:IsDistinct
-            plan:DistinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+        IF selectCtx:IsDistinct
+            // Capture collation before evaluating TOP, even when the set is built later.
+            plan:DistinctComparer := SqlEqualityKeyComparer{}
         ENDIF
 
         EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
@@ -166,6 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
         outputPlan:TopRows?:Finish()
+        outputPlan:TopRows := NULL
         IF outputPlan:BufferRows
             IF !outputPlan:CursorCreated
                 FOREACH VAR row IN outputPlan:OrderedRows

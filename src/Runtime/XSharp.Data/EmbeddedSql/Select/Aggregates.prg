@@ -847,6 +847,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
+        VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. IsMachineSqlCollation() AS LOGIC
         LOCAL encoding := NULL AS Encoding
@@ -882,20 +883,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
 
             LOCAL sortValues := NULL AS USUAL[]
-            IF orderCount > 0
+            IF shareSortValues
+                sortValues := resultValues
+            ELSEIF orderCount > 0
                 sortValues := spare?:SortValues ?? USUAL[]{orderCount}
-            ENDIF
-            FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-                IF orderOrdinals[orderIndex + 1] > 0
-                    sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
-                ELSE
-                    IF context:CorrelatedOrder[orderIndex + 1]
-                        RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
+                FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
+                    IF orderOrdinals[orderIndex + 1] > 0
+                        sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
+                    ELSE
+                        IF context:CorrelatedOrder[orderIndex + 1]
+                            RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
+                        ENDIF
+                        sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                     ENDIF
-                    sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
-                ENDIF
-            NEXT
-            IF implicitOrder
+                NEXT
+            ELSEIF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
             VAR projectedRow := spare

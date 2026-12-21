@@ -64,6 +64,60 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, 1024)
             RETURN
 
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD EqualityKeys(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateKeys()
+                RuntimeState.Optimize := optimize
+                Verify(WhereExists + "((k.Id)) = (Twin))", {{1}, {2}, {3}, {6}}, 4, 3)
+                Verify("SELECT k.Seq" + Source + " WHERE k.Item NOT IN (SELECT r.MaybeId FROM broad_rows r WHERE (r.Twin) == k.Id)", ;
+                    {{3}, {4}, {5}, {7}})
+                VAR reused := SqlOptimizationCount("CorrelationIndexReuses")
+                Verify("SELECT (SELECT r.Rev FROM broad_rows r WHERE k.Id == r.Id) AS Hit, " + ;
+                    "(SELECT COUNT(*) FROM broad_rows r WHERE (r.Id) = (k.Id) AND r.Extra = 0) AS Evens" + Source, ;
+                    {{1023,1}, {1018,0}, {1023,1}, {NULL,0}, {NULL,0}, {1017,1}, {NULL,0}}, 4, 3)
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 1), SqlOptimizationCount("CorrelationIndexReuses") - reused)
+                VerifyCardinalityError("SELECT (SELECT r.Id FROM broad_rows r WHERE (k.Id) == r.Twin) AS Hit" + Source)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD EqualityGuards(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR corr_keys (Seq I, Id I, Code C(1))
+                INSERT INTO corr_keys VALUES (1, 2, "A")
+                INSERT INTO corr_keys VALUES (2, 2, "B")
+                INSERT INTO corr_keys VALUES (3, 3, "C")
+                INSERT INTO corr_keys VALUES (4, 4, "D")
+                CREATE CURSOR broad_rows (Id I, Part I, Code C(2))
+                INSERT INTO broad_rows VALUES (2, 1, "AB")
+                INSERT INTO broad_rows VALUES (2, 2, "B")
+                INSERT INTO broad_rows VALUES (3, 1, "B")
+                INSERT INTO broad_rows VALUES (3, 4, "D")
+                // Id binds locally and Seq belongs to the outer query. Both keys and the residual matter.
+                VAR sql := WhereExists + "(k.Id) = (Id)"
+                VAR plans := SqlOptimizationCount("CorrelatedExistsPlans")
+                BroadRangeTests.VerifyRows(sql + " AND ((r.Part) == Seq AND r.Code = 'B '))", {{2}})
+                VerifySqlOptimization("CorrelatedExistsPlans", plans)
+                plans := SqlOptimizationCount("CorrelatedExistsPlans")
+                BroadRangeTests.VerifyRows(sql + " OR r.Part = k.Seq)", {{1}, {2}, {3}, {4}})
+                BroadRangeTests.VerifyRows(sql + " AND r.Part < k.Seq)", {{2}, {3}})
+                BroadRangeTests.VerifyRows(WhereExists + "(Id) == r.Id)", {{1}, {2}, {3}, {4}})
+                DbSetFilter("Part > 0")
+                BroadRangeTests.VerifyRows(sql + ")", {{1}, {2}, {3}})
+                DbClearFilter()
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                TRY
+                    RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+                    BroadRangeTests.VerifyRows(sql + " AND (r.Code) = k.Code)", {{1}, {2}})
+                    BroadRangeTests.VerifyRows(sql + " AND (r.Code) == k.Code)", {{2}})
+                FINALLY
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                END TRY
+                Check.Equal(plans, SqlOptimizationCount("CorrelatedExistsPlans"))
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ScalarResults(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

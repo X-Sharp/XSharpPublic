@@ -65,6 +65,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(inPlans, SqlOptimizationCount("CorrelatedInPlans"))
                 // Even an unused key can fail before the equality is tested.
                 ExpectOverflow("EXISTS (SELECT a.id FROM ce_data a WHERE " + Overflowing + " > 0 AND a.id = o.id)")
+                ExpectOverflow("EXISTS (SELECT a.id FROM ce_data a WHERE " + Overflowing + " > 0 AND (o.id) == a.id)")
                 INSERT INTO ce_rows VALUES (2, 0)
                 FOREACH VAR predicate IN Predicates()
                     ExpectOverflow(predicate)
@@ -138,6 +139,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, "c.id = p.id"), InlineData(TRUE, "c.id = p.id"), ;
+            InlineData(FALSE, "(c.id) == p.id"), InlineData(TRUE, "(c.id) == p.id")];
+        PUBLIC METHOD CurrencyConversion(disabled AS LOGIC, key AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_child (id I, price Y)
+                INSERT INTO ce_child VALUES (1, $1.00)
+                CREATE CURSOR ce_parent (id I NULL, amount B)
+                INSERT INTO ce_parent VALUES (.NULL., 0)
+                FieldPut(2, Math.Pow(10.0, 35.0))
+                // A later NULL key cannot bypass an overflowing currency comparison.
+                VAR sql := "SELECT (SELECT COUNT(*) FROM ce_child c WHERE c.price = p.amount AND " + key + ;
+                    ") AS hits FROM ce_parent p INTO CURSOR ce_failed"
+                Check.ThrowsAny<OverflowException>({ => __SqlSelect(sql) })
+                Check.False(Used("ce_failed"))
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD NullKey(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
@@ -146,15 +164,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO ce_probe VALUES (2)
                 VAR joinSql := "0 = (SELECT COUNT(*) FROM ce_data a JOIN ce_probe b ON a.id = b.id"
                 VAR key := " WHERE a.id = o.id"
+                VAR exactKey := " WHERE (o.id) == (a.id)"
                 VAR skips := SqlOptimizationCount("CorrelatedScalarNullKeys")
                 ExpectOverflow(joinSql + key + " AND " + Overflowing + " > 0)")
+                ExpectOverflow(joinSql + exactKey + " AND " + Overflowing + " > 0)")
                 ExpectOverflow(joinSql + " AND " + Overflowing + " > 0" + key + ")")
                 ExpectOverflow("0 = (SELECT COUNT(*) FROM (SELECT a.id FROM ce_data a WHERE " + ;
                     Overflowing + " > 0) d WHERE d.id = o.id)")
                 Check.Equal(skips, SqlOptimizationCount("CorrelatedScalarNullKeys"))
-                __SqlSelect("SELECT o.qty FROM ce_rows o WHERE " + joinSql + key + ") INTO CURSOR ce_result")
-                VerifyTable(1, "Safe empty COUNT", TRUE, {{0}})
-                Check.Equal(IIF(disabled .OR. !optimize, 0, 1), SqlOptimizationCount("CorrelatedScalarNullKeys") - skips)
+                INSERT INTO ce_rows VALUES (2, 1)
+                INSERT INTO ce_rows VALUES (2, 2)
+                VAR expected := IIF(disabled .OR. !optimize, 0, 1)
+                FOREACH VAR predicate IN <STRING>{key, exactKey}
+                    VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+                    skips := SqlOptimizationCount("CorrelatedScalarNullKeys")
+                    __SqlSelect("SELECT o.qty FROM ce_rows o WHERE " + joinSql + predicate + ") INTO CURSOR ce_result")
+                    VerifyTable(1, "Only the NULL key has no matches", TRUE, {{0}})
+                    Check.Equal(expected, SqlOptimizationCount("CorrelatedScalarNullKeys") - skips)
+                    Check.Equal(expected, SqlOptimizationCount("CorrelatedScalarCacheHits") - hits)
+                NEXT
             })
             RETURN
 

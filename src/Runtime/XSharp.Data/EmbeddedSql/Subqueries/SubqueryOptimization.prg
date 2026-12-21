@@ -513,10 +513,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             scan:Positions[1] := valuePosition
         ENDIF
         FOREACH VAR pair IN pairs
-            IF !outerScope:AliasScope:TryResolveField(pair:OuterField, OUT VAR outerTable, OUT VAR _, FALSE) .OR. ;
-               !innerScope:TryResolveField(pair:InnerField, OUT VAR resolved, OUT VAR _, FALSE) .OR. ;
-               !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .OR. !Used(outerTable) .OR. ;
-               !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
+            IF !String.Equals(pair:InnerTable, innerTable, StringComparison.OrdinalIgnoreCase) .OR. !pair:Compatible
                 RETURN FALSE
             ENDIF
             LOCAL plan AS SqlExpressionPlan
@@ -1024,23 +1021,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryClassifyCorrelationKeyField(field AS SqlNameExpressionContext, ;
-        combinedScope AS SqlAliasScope, innerAllOpen AS LOGIC, isInner OUT LOGIC, isOuter OUT LOGIC) AS LOGIC
-        isInner := FALSE
-        isOuter := FALSE
-        IF field == NULL .OR. field:IsMemoryVariable(combinedScope)
-            RETURN FALSE
-        ENDIF
-        IF String.IsNullOrEmpty(field:Table) .AND. !innerAllOpen
-            RETURN FALSE
-        ENDIF
-        IF !combinedScope:TryResolveField(field, OUT VAR _, OUT VAR scopeDepth, FALSE)
-            RETURN FALSE
-        ENDIF
-        isInner := scopeDepth == 0
-        isOuter := scopeDepth >= 1
-        RETURN TRUE
-
     PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualities(expression AS SqlExpressionContext, ;
         innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope, ;
         keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
@@ -1074,19 +1054,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN SqlLogicExpressionContext{} { Left := leftResidual, Op := logicExpression:Op, Right := rightResidual }
         ENDIF
-        IF expression IS SqlCompareExpressionContext VAR compare .AND. compare:Op:Type == XTokenType.EQ .AND. ;
-           compare:Left IS SqlNameExpressionContext VAR leftField .AND. ;
-           compare:Right IS SqlNameExpressionContext VAR rightField
-            IF TryClassifyCorrelationKeyField(leftField, combinedScope, innerAllOpen, OUT VAR leftInner, OUT VAR leftOuter) .AND. ;
-               TryClassifyCorrelationKeyField(rightField, combinedScope, innerAllOpen, OUT VAR rightInner, OUT VAR rightOuter)
-                IF leftInner .AND. rightOuter
-                    keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
-                    RETURN NULL
-                ELSEIF rightInner .AND. leftOuter
-                    keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
-                    RETURN NULL
-                ENDIF
+        // Unqualified names can be shadowed by an inner source that has not opened yet.
+        IF TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
+           (innerAllOpen .OR. (!String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table))) .AND. ;
+           combinedScope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. ;
+           combinedScope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. ;
+           (leftDepth == 0) != (rightDepth == 0)
+            IF extended .AND. (!StableJoinKeySource(leftTable) .OR. !StableJoinKeySource(rightTable))
+                RETURN expression
             ENDIF
+            IF leftDepth == 0
+                keys:Add(SqlEqualityKeyFieldPair{rightField, leftField, rightTable, leftTable})
+            ELSE
+                keys:Add(SqlEqualityKeyFieldPair{leftField, rightField, leftTable, rightTable})
+            ENDIF
+            RETURN NULL
         ENDIF
         RETURN expression
 

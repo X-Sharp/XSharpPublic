@@ -63,6 +63,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD CorrelatedWhere(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             FOREACH VAR predicate IN <STRING>{"EXISTS (SELECT a.id" + MatchingRows, ;
+                    "EXISTS (SELECT a.id FROM sc_indexed a WHERE a.qty = 1 AND (sc_outer.id) == a.id)", ;
                     "sc_outer.id IN (SELECT a.id" + MatchingRows, "1 = (SELECT COUNT(*)" + MatchingRows}
                 WithRows(disabled, optimize, { =>
                     __SqlUpdate("UPDATE sc_outer SET qty = SqlEnableNextRow(sc_outer.id) WHERE " + predicate)

@@ -14,7 +14,6 @@
 [P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
 [P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
 [P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
-[P2][OPTIMIZER] Specialize single-column DISTINCT storage to reduce per-value allocations.
 [P2][OPTIMIZER] Bind fields directly in eligible UPDATE and DELETE predicates and UPDATE assignments.
 [P2][OPTIMIZER] Evaluate bitmap storage for dense deferred DELETE matches.
 [P2][OPTIMIZER] Reduce repeated expression analysis, alias resolution and schema preparation within a statement.

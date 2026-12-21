@@ -53,6 +53,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD RepeatedBinding(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR sql := "SELECT Id FROM bind_rows WHERE Qty IS NULL"
+                Verify(sql, {{2}}, 2)
+                DbSelectArea("bind_rows")
+                DbSetFilter("Id = 1")
+                Verify(sql, {{2}}, 0)
+                DbSelectArea("bind_rows")
+                DbClearFilter()
+                SET OPTIMIZE OFF
+                Verify(sql, {{2}}, 0)
+                SET OPTIMIZE ON
+                Verify(sql, {{2}}, 2)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ProjectionAndOrdering(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 Verify("SELECT p.* FROM bind_rows p ORDER BY 1", {{1,"beta",3.25}, {2,"alpha",NULL}}, 3)

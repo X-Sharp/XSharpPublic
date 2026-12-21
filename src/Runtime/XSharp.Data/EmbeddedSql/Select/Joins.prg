@@ -1373,13 +1373,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
                (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:CandidateClause != NULL .AND. ;
                 !wherePlan:Facts:ContainsSubquery)) .AND. ;
-               !ContainsVolatileSelectOutput(selectCtx)
+               !HasVolatileOutput(selectCtx, wherePlan)
                 RETURN plan
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
-                VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
-                    !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression)
+                VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan) .AND. ;
+                    !HasVolatileTop(selectCtx, wherePlan)
                 VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                     SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
                 VAR filteredOuter := outerBitmap != NULL

@@ -134,6 +134,11 @@ FUNCTION DirectJoinFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportBenchmark("SELECT COUNT(*) FROM lookup_keys b JOIN exact_rows a ON b.id = a.rev" + target, ;
         "exact_out", warmups, iterations, { => VerifyResultCount(1200) }, FALSE, { disabled => CheckOptimizerCounter("IndexJoins") })
 
+    Console.WriteLine("  Repeated join expression analysis")
+    ReportBenchmark("SELECT a.id + b.id AS total, a.rev + b.rev AS revsum FROM pair_keys a " + ;
+        "JOIN last_keys b ON a.id = b.id AND b.rev > 0 WHERE a.id > 0 ORDER BY total" + target, ;
+        "exact_out", warmups, iterations, { => VerifyTopRows(2) }, TRUE)
+
     // Two rows per lookup keep the unoptimized three-way product small.
     VAR joins := pair + " JOIN last_keys c ON b.bucket = c.grp"
     Console.WriteLine("  Three-way residual")

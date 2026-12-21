@@ -80,11 +80,14 @@ END CLASS
 
 /// Prepared WHERE execution state for a single SELECT.
 INTERNAL CLASS SqlSelectWherePlan
-    INTERNAL HasWhereClause AS LOGIC
+    INTERNAL PROPERTY HasWhereClause AS LOGIC GET SELF:Facts != NULL
+    // Structural facts belong to this SELECT branch and are discarded with its execution plan.
     INTERNAL Facts AS SqlExpressionFacts
+    INTERNAL StableExpressions AS Nullable<LOGIC>
+    INTERNAL VolatileOutput AS Nullable<LOGIC>
+    INTERNAL VolatileTop AS Nullable<LOGIC>
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
-    INTERNAL HasDecorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
@@ -688,14 +691,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, TRUE}
-            VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+            VAR wherePlan := SqlSelectWherePlan{}
+            IF selectCtx:WhereClause != NULL
+                wherePlan:Facts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+            ENDIF
             IF outerJoinState != NULL
                 expressionEvaluationContext:DirectFieldScope := outerJoinState:DirectFieldScope
-            ELSEIF outerScope == NULL .AND. subquery == NULL .AND. CanBindSelectFields(selectCtx, tableNames, aliasScope, whereFacts)
+            ELSEIF outerScope == NULL .AND. subquery == NULL .AND. CanBindSelectFields(selectCtx, tableNames, aliasScope, wherePlan)
                 expressionEvaluationContext:DirectFieldScope := aliasScope
             ENDIF
             childCorrelationScope:OutputQuery := NULL
-            VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope, whereFacts)
+            PrepareSelectWherePlan(selectCtx, expressionEvaluationContext, childCorrelationScope, wherePlan)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState, aliasScope)
             // The prepared join source already owns and evaluates its ON predicates.
@@ -892,26 +898,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
         expressionContext AS SqlExpressionEvaluationContext, ;
-        childCorrelationScope AS SqlCorrelationScope, whereFacts AS SqlExpressionFacts) AS SqlSelectWherePlan
-        VAR plan := SqlSelectWherePlan{}
-        IF selectCtx:WhereClause == NULL
-            RETURN plan
+        childCorrelationScope AS SqlCorrelationScope, plan AS SqlSelectWherePlan) AS VOID
+        VAR whereFacts := plan:Facts
+        IF whereFacts == NULL
+            RETURN
         ENDIF
 
-        plan:HasWhereClause := TRUE
         plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, childCorrelationScope)
         LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
             SqlSubqueryPreparationMode.DeferCorrelated, ;
             SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
         plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
             preparationMode, expressionContext:SubqueryResults)
-        plan:HasDecorrelatedSubquery := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
         IF !childCorrelationScope:HasVolatileExpressions .AND. !plan:NeedsPerRowSubqueryRefresh .AND. SqlOptimizationsEnabled()
             plan:CandidateClause := CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
-        plan:Facts := whereFacts
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;
            whereFacts:ContainsSubquery .OR. ;
            whereFacts:ContainsNegatedMembership .OR. ;
@@ -924,7 +927,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF plan:ThreeValueWhere == NULL
             plan:WhereCodeBlock := MCompile(selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases))
         ENDIF
-        RETURN plan
+        RETURN
 
     // VFP 9 propagates evaluation failures consistently across WHERE, HAVING, and JOIN ON.
     PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC

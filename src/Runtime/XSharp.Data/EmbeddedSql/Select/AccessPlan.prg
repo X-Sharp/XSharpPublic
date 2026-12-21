@@ -159,7 +159,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR correlation := IIF(retry, NULL, state:ChildCorrelationScope)
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL needsPerRowSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
-        LOCAL hasDecorrelatedSubquery := wherePlan:HasDecorrelatedSubquery AS LOGIC
+        VAR hasDecorrelatedSubquery := wherePlan:HasCorrelatedWhere .AND. !needsPerRowSubqueryRefresh
         VAR fullCandidate := hasWhereClause .AND. wherePlan:CandidateClause == selectCtx:WhereClause
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
@@ -191,7 +191,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
-                   fullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd)
+                   fullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
                     points := QueryOptimizer.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
@@ -204,7 +204,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
                     VAR result := SelectBitmap(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
-                        wherePlan:ThreeValueWhere, aggregation, wherePlan:OrderedProbe, points)
+                        wherePlan:ThreeValueWhere, aggregation, wherePlan:OrderedProbe, points, wherePlan)
                     wherePlan:ThreeValueWhere := result:Residual
                     IF result:IsExact .OR. (result:Bitmap != NULL .AND. !result:Bitmap:IsAllMatch())
                         predicateBitmap := result:Bitmap
@@ -231,7 +231,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, joinPlan:Cursor}
         ELSEIF fullCandidate .AND. ;
-               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan:Facts, multiTableWhereCandidates, OUT rowSource)
+               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.
@@ -402,7 +402,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR query := state:SelectContext
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
-           (query:WhereClause != NULL .AND. bitmap == NULL) .OR. !CanUseExactBitmap(query, aliases, rdd) .OR. IsMemoryVariableAlias(rdd)
+           (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
+           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan) .OR. IsMemoryVariableAlias(rdd)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount
@@ -550,6 +551,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FINALLY
             scope:Restore()
         END TRY
+
+    PRIVATE STATIC METHOD HasVolatileOutput(query AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN ContainsVolatileSelectOutput(query)
+        ENDIF
+        plan:VolatileOutput ??= ContainsVolatileSelectOutput(query)
+        RETURN plan:VolatileOutput:Value
+
+    PRIVATE STATIC METHOD HasVolatileTop(query AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN ContainsPotentiallyVolatileExpression(query:TopExpression)
+        ENDIF
+        plan:VolatileTop ??= ContainsPotentiallyVolatileExpression(query:TopExpression)
+        RETURN plan:VolatileTop:Value
 
     PRIVATE STATIC METHOD ContainsVolatileSelectOutput(selectCtx AS FoxSelectContext) AS LOGIC
         // Expressions executed between rows can invalidate future bitmap entries.
@@ -782,7 +797,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOREACH VAR tableName IN query:TableList
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableDbfSource(rdd) .OR. IsMemoryVariableAlias(rdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
+            IF !IsStableProbeSource(rdd)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -806,7 +821,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !wherePlan:HasWhereClause .AND. !hasOn
             RETURN NULL
         ENDIF
-        VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan:Facts)
+        VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan)
         VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
             tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
         VAR includeOn := hasOn .AND. adaptive .AND. StableJoinSources(selectCtx) .AND. ;
@@ -853,7 +868,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN NULL
 
     PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        aliases AS IDictionary<STRING,STRING>, facts AS SqlExpressionFacts, candidates AS SqlMultiTableWhereCandidates, ;
+        aliases AS IDictionary<STRING,STRING>, plan AS SqlSelectWherePlan, candidates AS SqlMultiTableWhereCandidates, ;
         rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL
         IF tableNames:Count != 2 .OR. selectCtx:Joins:Count != 1 .OR. !selectCtx:Joins[0]:IsCommaSource .OR. ;
@@ -861,7 +876,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         VAR disjunction := IndependentOr(selectCtx:WhereClause, scope)
-        IF disjunction == NULL .OR. !CanPruneCrossTableOr(selectCtx, facts)
+        IF disjunction == NULL .OR. !CanPruneCrossTableOr(selectCtx, plan)
             RETURN FALSE
         ENDIF
         VAR leftName := tableNames[0]
@@ -918,15 +933,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
-        whereAnalysis := NULL AS SqlExpressionFacts) AS LOGIC
+        plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN !selectCtx:HasNestedJoinGroups .AND. !HasOuterJoin(selectCtx) .AND. ;
-            HasStableJoinExpressions(selectCtx, whereAnalysis)
+            HasStableJoinExpressions(selectCtx, plan)
 
     PRIVATE STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, ;
-        whereAnalysis := NULL AS SqlExpressionFacts) AS LOGIC
-        IF whereAnalysis == NULL
-            whereAnalysis := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+        plan := NULL AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN CheckJoinExpressions(selectCtx, NULL)
         ENDIF
+        plan:StableExpressions ??= CheckJoinExpressions(selectCtx, plan)
+        RETURN plan:StableExpressions:Value
+
+    PRIVATE STATIC METHOD CheckJoinExpressions(selectCtx AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
+        VAR whereAnalysis := plan?:Facts ?? SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
         IF whereAnalysis:ContainsSubquery .OR. whereAnalysis:ContainsPotentiallyVolatileOperation
             RETURN FALSE
         ENDIF
@@ -936,7 +956,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
         NEXT
-        RETURN !ContainsVolatileSelectOutput(selectCtx)
+        RETURN !HasVolatileOutput(selectCtx, plan)
 
     INTERNAL STATIC METHOD BindSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
@@ -953,9 +973,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN (INT)field:Ordinal
 
     PRIVATE STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        aliases AS SqlAliasScope, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
+        aliases AS SqlAliasScope, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ;
-           !HasStableJoinExpressions(query, whereFacts) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !HasStableJoinExpressions(query, plan) .OR. HasVolatileTop(query, plan)
             RETURN FALSE
         ENDIF
         // A comma group can read the original position of an out-of-scope source.
@@ -965,7 +985,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOREACH VAR tableName IN tableNames
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableDbfSource(rdd, FALSE) .OR. IsMemoryVariableAlias(rdd)
+            IF !IsStableFieldSource(rdd, FALSE)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -979,6 +999,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsBuiltinDbf(rdd AS IRdd) AS LOGIC
         RETURN rdd != NULL .AND. (rdd:Driver == "DBFVFP" .OR. rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBF") .AND. ;
             RegisteredRDD.Find(rdd:Driver)?:RddType == rdd:GetType()
+
+    PRIVATE STATIC METHOD IsStableProbeSource(rdd AS IRdd) AS LOGIC
+        RETURN IsStableFieldSource(rdd) .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
+
+    PRIVATE STATIC METHOD IsStableFieldSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
+        RETURN IsStableDbfSource(rdd, requireExclusive) .AND. !IsMemoryVariableAlias(rdd)
 
     PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
         RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
@@ -1390,8 +1416,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
-        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !IsStableDbfSource(rdd) .OR. ;
-           IsMemoryVariableAlias(rdd) .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !IsStableFieldSource(rdd) .OR. ;
+           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
         VAR terms := QueryOptimizer.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
@@ -1422,22 +1448,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN bitmap
 
-    PRIVATE STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, rdd AS IRdd) AS LOGIC
+    PRIVATE STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
+        rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
             aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. IsStableDbfSource(rdd) .AND. ;
-            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !ContainsVolatileSelectOutput(query) .AND. ;
-            !ContainsPotentiallyVolatileExpression(query:TopExpression)
+            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !HasVolatileOutput(query, plan) .AND. ;
+            !HasVolatileTop(query, plan)
 
     PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;
         aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
-        points := NULL AS SqlSelectIndexTerm) AS SqlSelectBitmapResult
+        points := NULL AS SqlSelectIndexTerm, plan := NULL AS SqlSelectWherePlan) AS SqlSelectBitmapResult
         IF candidate == NULL .OR. IsMemoryVariableAlias(rdd)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
         VAR fullPredicate := candidate == query:WhereClause
         VAR records := (LONG)rdd:RecCount
-        VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd)
+        VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd, plan)
         VAR bitmap := probe?:Candidates
         IF bitmap != NULL
             RETURN ResolveBitmap(bitmap, predicate, canUseExact, NULL)
@@ -1456,10 +1483,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             terms ??= <SqlTermCoverage>{SqlTermCoverage.Exact}
             complete := FALSE
         ENDIF
-        RETURN ResolveBitmap(bitmap, predicate, canUseExact .AND. complete, IIF(canUseExact, terms, NULL), query:WhereClause)
+        RETURN ResolveBitmap(bitmap, predicate, canUseExact .AND. complete, IIF(canUseExact, terms, NULL), ;
+            query:WhereClause, plan?:Facts)
 
     PRIVATE STATIC METHOD ResolveBitmap(bitmap AS RecordBitmap, predicate AS SqlExpressionPlan, ;
-        complete AS LOGIC, terms AS SqlTermCoverage[], unboundWhere := NULL AS SqlExpressionContext) AS SqlSelectBitmapResult
+        complete AS LOGIC, terms AS SqlTermCoverage[], unboundWhere := NULL AS SqlExpressionContext, ;
+        facts := NULL AS SqlExpressionFacts) AS SqlSelectBitmapResult
         IF bitmap == NULL
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
@@ -1469,7 +1498,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Only bound index terms already prove the stability of prepared subqueries.
         IF terms != NULL .AND. predicate?:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-           (unboundWhere == NULL .OR. !ContainsPotentiallyVolatileExpression(unboundWhere))
+           (unboundWhere == NULL .OR. !(facts ?? SqlExpressionAnalysis.Analyze(unboundWhere)):ContainsPotentiallyVolatileOperation)
             VAR pos := 0
             VAR residual := RemoveExactTerms(predicate, terms, REF pos)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.PartialBitmapPlans)

@@ -145,14 +145,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE DbFieldType.Date
         CASE DbFieldType.Currency
         CASE DbFieldType.Double
-            RETURN HasStableJoinSources(query)
+            RETURN HasStableSubquerySources(query)
         CASE DbFieldType.DateTime
             // DBFVFP stores whole seconds and converts blank timestamps to NULL in nullable fields.
-            RETURN !plan:Projections[0]:IsNullable .AND. HasStableJoinSources(query, TRUE)
+            RETURN !plan:Projections[0]:IsNullable .AND. HasStableSubquerySources(query, TRUE)
         END SWITCH
         RETURN FALSE
 
-    PRIVATE STATIC METHOD HasStableJoinSources(query AS FoxSelectContext, vfpOnly := FALSE AS LOGIC) AS LOGIC
+    PRIVATE STATIC METHOD HasStableSubquerySources(query AS FoxSelectContext, vfpOnly := FALSE AS LOGIC) AS LOGIC
         FOREACH VAR tableName IN query:TableList
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
             IF !IsStableJoinSource(rdd) .OR. ;
@@ -176,7 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN branch
 
     PRIVATE STATIC METHOD CanStopJoinedExists(query AS FoxSelectContext, aliases AS SqlAliasScope) AS LOGIC
-        IF query:TableList:Count < 2 .OR. !CanOptimizeSubqueries() .OR. !HasStableJoinSources(query) .OR. ;
+        IF query:TableList:Count < 2 .OR. !CanOptimizeSubqueries() .OR. !HasStableSubquerySources(query) .OR. ;
            !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
             RETURN FALSE
         ENDIF
@@ -273,7 +273,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD CanBindSubquerySource(rdd AS IRdd) AS LOGIC
-        RETURN IsBuiltinDbf(rdd) .AND. IsStableDbfSource(rdd) .AND. !IsMemoryVariableAlias(rdd)
+        RETURN IsBuiltinDbf(rdd) .AND. IsStableFieldSource(rdd)
 
     // Bind all evaluator kinds to the same inner field order. IN reads its value first.
     PRIVATE STATIC METHOD TryBindCorrelation(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;

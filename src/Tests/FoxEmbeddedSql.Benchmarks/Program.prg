@@ -123,6 +123,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreBetweenRange", { warmup, runs => RushmoreBetweenRangeBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreInList", { warmup, runs => RushmoreInListBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreLikePrefix", { warmup, runs => RushmoreLikePrefixBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinLookupSetup", { warmup, runs => JoinLookupSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TinyJoinCrossover", { warmup, runs => TinyJoinCrossoverBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoin", { warmup, runs => IndexJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinClustered", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20, TRUE) }})

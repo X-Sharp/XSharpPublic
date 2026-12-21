@@ -240,6 +240,17 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         SELF:_respectDeleted := SetDeleted()
         RETURN
 
+    INTERNAL STATIC METHOD PositionFirst(rdd AS IRdd, candidates AS List<LONG>) AS VOID
+        IF candidates == NULL
+            SqlWorkarea.GoTopChecked(rdd)
+        ELSEIF candidates:Count > 0
+            SqlWorkarea.GoToChecked(rdd, (DWORD)candidates[0])
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD HasRows(rdd AS IRdd, candidates AS List<LONG>) AS LOGIC
+        RETURN IIF(candidates == NULL, !rdd:EoF, candidates:Count > 0)
+
     // A failed inner ON cannot match any suffix of this prefix. Only skip
     // untouched sources, already at the start of their next scan.
     INTERNAL METHOD RejectPrefix(count AS INT) AS VOID
@@ -301,31 +312,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
 
             FOR LOCAL i := 1 AS INT TO tableCount
                 SELF:_positions[i] := 1
-                VAR candidates := SELF:_tableCandidates[i]
-                VAR tableRdd := SELF:_tableRdds[i]
-                IF candidates != NULL
-                    IF candidates:Count > 0
-                        SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
-                    ENDIF
-                ELSE
-                    SqlWorkarea.GoTopChecked(tableRdd)
-                ENDIF
+                PositionFirst(SELF:_tableRdds[i], SELF:_tableCandidates[i])
             NEXT
-            LOCAL available := TRUE AS LOGIC
             FOR LOCAL i := 1 AS INT TO tableCount
-                VAR candidates := SELF:_tableCandidates[i]
-                IF candidates != NULL
-                    IF candidates:Count == 0
-                        available := FALSE
-                        EXIT
-                    ENDIF
-                ELSEIF SELF:_tableRdds[i]:EoF
-                    available := FALSE
-                    EXIT
+                IF !HasRows(SELF:_tableRdds[i], SELF:_tableCandidates[i])
+                    SELF:_finished := TRUE
+                    RETURN FALSE
                 ENDIF
             NEXT
-            SELF:_finished := !available
-            RETURN available
+            RETURN TRUE
         ENDIF
 
         IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
@@ -358,11 +353,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 RETURN TRUE
             ENDIF
             SELF:_positions[position] := 1
-            IF candidates != NULL
-                SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
-            ELSE
-                SqlWorkarea.GoTopChecked(tableRdd)
-            ENDIF
+            PositionFirst(tableRdd, candidates)
             position--
         ENDDO
         SELF:_finished := TRUE
@@ -473,7 +464,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _outerRdd AS IRdd
     PRIVATE _hashLookup AS SqlJoinHashLookup
     PRIVATE _indexLookup AS SqlJoinIndexLookup
-    PRIVATE _outerCandidates AS IList<LONG>
+    INTERNAL INITONLY OuterCandidates AS List<LONG>
     PRIVATE _outerCandidateIndex AS INT
     PRIVATE _currentMatches AS List<LONG>
     INTERNAL INITONLY CountOnly AS LOGIC
@@ -482,13 +473,12 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
 
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS IList<LONG>, ;
-        hashLookup AS SqlJoinHashLookup, indexLookup AS SqlJoinIndexLookup, countOnly AS LOGIC)
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS List<LONG>, lookup AS SqlJoinLookup, countOnly AS LOGIC)
         SELF:CountOnly := countOnly
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "join outer table")
-        SELF:_hashLookup := hashLookup
-        SELF:_indexLookup := indexLookup
-        SELF:_outerCandidates := outerCandidates
+        SELF:_hashLookup := lookup:HashLookup
+        SELF:_indexLookup := lookup:IndexLookup
+        SELF:OuterCandidates := outerCandidates
         RETURN
 
     INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
@@ -505,11 +495,11 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 RETURN TRUE
             ENDIF
 
-            IF SELF:_outerCandidates != NULL
-                IF SELF:_outerCandidateIndex >= SELF:_outerCandidates:Count
+            IF SELF:OuterCandidates != NULL
+                IF SELF:_outerCandidateIndex >= SELF:OuterCandidates:Count
                     RETURN FALSE
                 ENDIF
-                SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
+                SELF:_currentOuterRecNo := SELF:OuterCandidates[SELF:_outerCandidateIndex]
                 SELF:_outerCandidateIndex++
                 SqlWorkarea.GoToChecked(SELF:_outerRdd, (DWORD)SELF:_currentOuterRecNo)
             ELSE
@@ -543,16 +533,13 @@ END CLASS
 INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _outerRdd AS IRdd
     PRIVATE _innerRdd AS IRdd
-    PRIVATE _initialScan AS SqlSelectScanRows
     PRIVATE _cursor AS SqlTwoTableJoinCursor
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
-    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
-        cursor AS SqlTwoTableJoinCursor)
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, cursor AS SqlTwoTableJoinCursor)
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(tables[0], "two-table join outer source")
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(tables[1], "two-table join inner source")
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, NULL}
         SELF:_cursor := cursor
         RETURN
 
@@ -563,7 +550,11 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         LOCAL first := !SELF:_started AS LOGIC
         IF first
             SELF:_started := TRUE
-            IF !SELF:_initialScan:MoveNext()
+            // Match scan startup, including positioning the inner source for an empty outer input.
+            VAR candidates := SELF:_cursor:OuterCandidates
+            SqlSelectScanRows.PositionFirst(SELF:_outerRdd, candidates)
+            SqlWorkarea.GoTopChecked(SELF:_innerRdd)
+            IF !SqlSelectScanRows.HasRows(SELF:_outerRdd, candidates) .OR. SELF:_innerRdd:EoF
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF

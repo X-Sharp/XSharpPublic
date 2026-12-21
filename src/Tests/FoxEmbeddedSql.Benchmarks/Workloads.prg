@@ -1931,6 +1931,37 @@ FUNCTION JoinKeyRecognitionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
     RETURN
 
+FUNCTION JoinLookupSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR setup_outer (id I)
+    CREATE CURSOR setup_inner (id I)
+    FOR VAR n := 1 TO 8
+        INSERT INTO setup_outer VALUES (n)
+        INSERT INTO setup_inner VALUES (n)
+    NEXT
+    DbSelectArea("setup_outer")
+    INDEX ON id TAG byid
+    OrdSetFocus(0)
+    VAR query := "SELECT l.id FROM setup_outer l JOIN setup_inner r ON l.id = r.id"
+    FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
+        IF indexed
+            DbSelectArea("setup_inner")
+            INDEX ON id TAG byid
+            OrdSetFocus(0)
+        ENDIF
+        VAR counter := IIF(indexed, "IndexJoins", "HashJoins")
+        VAR before := SqlOptimizationCount(counter)
+        VAR filtered := SqlOptimizationCount("WherePrefilteredJoins")
+        // Both cases exceed the tiny nested-loop threshold.
+        ReportResultRows(warmups, iterations, query, 8, 1, 1, counter + " 8 x 8", FALSE)
+        ReportResultRows(warmups, iterations, query + " WHERE l.id >= 6", 3, 6, 1, counter + " 3 x 8", FALSE)
+        IF SqlOptimizationCount(counter) - before != 2 * (warmups + iterations) .OR. ;
+           SqlOptimizationCount("WherePrefilteredJoins") - filtered != warmups + iterations
+            THROW Exception{"Unexpected lookup or prefilter selection for " + counter}
+        ENDIF
+    NEXT
+    RETURN
+
 FUNCTION JoinCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(200)
     SELECT id, bucket FROM exact_rows INTO CURSOR count_rows READWRITE

@@ -225,11 +225,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF hasOuterJoinRows
             rowSource := outerJoinState:OuterJoinRows
         ELSEIF joinPlan:Cursor != NULL
-            IF joinPlan:OuterCandidates != NULL
-                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-                candidateRows[tableNames[0]] := joinPlan:OuterCandidates
-            ENDIF
-            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, joinPlan:Cursor}
+            rowSource := SqlSelectTwoTableJoinRows{tableNames, joinPlan:Cursor}
         ELSEIF fullCandidate .AND. ;
                TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates

@@ -61,6 +61,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(TRUE, FALSE)];
+        PUBLIC METHOD TwoTablePositions(disabled AS LOGIC, indexed AS LOGIC) AS VOID
+            WithRows(disabled, indexed, { =>
+                SELECT je_one
+                INSERT INTO je_one VALUES (2, 0)
+                INSERT INTO je_one VALUES (3, 0)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                VAR counter := IIF(indexed, "IndexJoins", "HashJoins")
+                VAR before := SqlOptimizationCount(counter)
+                VAR filtered := SqlOptimizationCount("WherePrefilteredJoins")
+                VAR source := " o.id FROM je_one o JOIN je_rows a ON o.id = a.id WHERE o.id >= 2 INTO CURSOR je_result"
+                __SqlSelect("SELECT TOP 1" + source)
+                VerifyTable(1, "Early TOP stops at the first qualifying pair", TRUE, {{2}})
+                Check.Equal(2, (INT)XSharp.RT.Functions.RecNo("je_one"))
+                Check.Equal(2, (INT)XSharp.RT.Functions.RecNo("je_rows"))
+
+                __SqlSelect("SELECT TOP 20" + source)
+                VerifyTable(19, "Exhaustion returns both sources to the top", TRUE)
+                Check.Equal(1, (INT)XSharp.RT.Functions.RecNo("je_one"))
+                Check.Equal(1, (INT)XSharp.RT.Functions.RecNo("je_rows"))
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount(counter) - before)
+                Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("WherePrefilteredJoins") - filtered)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(TRUE, FALSE)];
         PUBLIC METHOD OrderedKeys(disabled AS LOGIC, indexed AS LOGIC) AS VOID
             WithRows(disabled, indexed, { =>
                 FOREACH VAR source IN <STRING>{"JOIN je_rows a ON ", "LEFT JOIN je_rows a ON ", ", je_rows a WHERE "}

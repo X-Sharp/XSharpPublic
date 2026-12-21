@@ -167,6 +167,61 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD JoinLookupStartup(indexed AS LOGIC, emptyOuter AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                FOR VAR n := 4 TO 20
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                IF indexed
+                    INDEX ON id TAG byid
+                    OrdSetFocus(0)
+                ENDIF
+                DbGoTo(3)
+                CREATE CURSOR feed (id I)
+                INSERT INTO feed VALUES (20)
+                INSERT INTO feed VALUES (1)
+                INSERT INTO feed VALUES (21)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                IF emptyOuter
+                    FOR VAR n := 1 TO 3
+                        DbGoTo(n)
+                        DbDelete()
+                    NEXT
+                ENDIF
+                SetDeleted(emptyOuter)
+                DbGoTo(3)
+                VAR outerRdd := RuntimeState.DataSession:CurrentWorkarea
+                VAR sql := "SELECT j.id FROM feed j JOIN faultrows f ON j.id = f.id" + ;
+                    IIF(emptyOuter, "", " WHERE j.id = 1") + " INTO CURSOR joined"
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                VAR indexes := SqlOptimizationCount("IndexJoins")
+                // Even with no visible rows the inner source must be positioned after the outer one.
+                driver:FailWhen := { => Used("joined") .AND. IIF(emptyOuter, outerRdd:EoF, outerRdd:RecNo == 2) }
+                driver:Fault := "top"
+                _TALLY := 77
+                Check.ThrowsAny<RddError>({ => __SqlSelect(sql) })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("joined"))
+                Check.Equal("FEED", Alias())
+                Check.Equal(3, (INT)RecNo())
+                Check.Equal(3, (INT)driver:RecNo)
+
+                __SqlSelect(sql)
+                IF emptyOuter
+                    VerifyTable(0, sql, TRUE)
+                ELSE
+                    VerifyTable(1, sql, TRUE, {{1}})
+                ENDIF
+                Check.Equal(IIF(indexed, 0, 2), SqlOptimizationCount("HashJoins") - hashes)
+                Check.Equal(IIF(indexed, 2, 0), SqlOptimizationCount("IndexJoins") - indexes)
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD JoinCountReadFailure(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

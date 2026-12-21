@@ -355,18 +355,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF adaptive .AND. joinIndex == 0 .AND. runtimeState?:DirectFieldScope != NULL
                 getOuterRecords := { => sourceRecords[1] }
             ENDIF
-            TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
+            VAR lookup := TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
                 IIF(outOfScopeTargets == NULL, whereKeys, NULL), IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
                 rightRecords, rightBitmap, getOuterRecords, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
-                runtimeState, joinBundle:ChildScope, OUT VAR indexLookup, OUT VAR hashLookup)
+                runtimeState, joinBundle:ChildScope)
+            RegisterJoinLookup(lookup, selectCtx)
             nullableInputs := nullableInputs .OR. preserveLeft .OR. preserveRight
-            IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
+            IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. lookup:HasLookup
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                 recordedPrefilteredJoin := TRUE
             ENDIF
 
-            IF indexLookup == NULL .AND. hashLookup == NULL .AND. rightRecords == NULL
+            IF !lookup:HasLookup .AND. rightRecords == NULL
                 rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
             ENDIF
 
@@ -375,8 +376,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlSelectOuterRows{selectCtx:TableList, runtimeState, rows, rightSourceIndex})
                 VAR firstStep := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
                     joinContext:Kind, predicatePlan?:Plan, runtimeState}
-                firstStep:IndexLookup := indexLookup
-                firstStep:HashLookup := hashLookup
+                firstStep:IndexLookup := lookup:IndexLookup
+                firstStep:HashLookup := lookup:HashLookup
                 firstStep:RightRecords := rightRecords
                 input := firstStep
                 LOOP
@@ -390,7 +391,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
                 ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
 
-                VAR matches := indexLookup?:FindMatches() ?? hashLookup?:FindMatches() ?? rightRecords
+                VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? rightRecords
                 FOREACH VAR rightRecord IN matches
                     runtimeState?:SetNullExtended(rightTableName, FALSE)
                     SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
@@ -469,22 +470,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
         LOCAL getRecords := { => IIF(bitmap == NULL, NULL, CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)) } AS Func<IList<LONG>>
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, NULL, state:DirectFieldScope}
-        TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, ;
-            OUT VAR indexLookup, OUT VAR hashLookup, query, NULL, FALSE, prefix)
-        IF indexLookup != NULL
-            RegisterIndexJoin(indexLookup, query, TRUE)
-            step:IndexLookup := indexLookup
-            // Only a partial prefix can justify reconsidering the lookup during execution.
-            IF prefix:HasContinuation .AND. estimate <= count .AND. !indexLookup:PreferHash
-                step:ProbeLimit := count
-                step:RemainingCandidates := (INT64)count * 4
-                step:BuildHash := { => TryCreateJoinHashLookup(input, getRecords()) }
-            ENDIF
-        ELSEIF hashLookup != NULL
-            step:HashLookup := hashLookup
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        ELSE
+        VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
+        VAR lookup := TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, keys, query, NULL, FALSE, prefix)
+        RegisterJoinLookup(lookup, query, TRUE)
+        step:IndexLookup := lookup:IndexLookup
+        step:HashLookup := lookup:HashLookup
+        IF !lookup:HasLookup
             step:RightRecords := CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)
+        ELSEIF step:IndexLookup != NULL .AND. prefix:HasContinuation .AND. estimate <= count .AND. !step:IndexLookup:PreferHash
+            // A partial prefix can justify switching with the same keys later in this step.
+            step:ProbeLimit := count
+            step:RemainingCandidates := (INT64)count * 4
+            step:BuildHash := { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }
         ENDIF
         // MoveNext already obtained the first tuple before calling PrepareRight.
         prefix:MoveNext()
@@ -508,45 +505,31 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         joinIndex AS INT, physicalRecordOrder AS LOGIC, whereKeys AS SqlExpressionContext, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
-        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, ;
-        indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
-        indexLookup := NULL
-        hashLookup := NULL
+        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope) AS SqlJoinLookup
         IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !SqlOptimizationsEnabled() .OR. childScope:HasVolatileExpressions
-            RETURN
+            RETURN SqlJoinLookup{}
         ENDIF
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
-            RETURN
+            RETURN SqlJoinLookup{}
         ENDIF
         VAR onKeys := JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
         IF onKeys == NULL .AND. whereKeys == NULL
-            RETURN
+            RETURN SqlJoinLookup{}
         ENDIF
         VAR outerTables := selectCtx:TableList:GetRange(0, joinIndex + 1)
         VAR rightTableName := selectCtx:TableList[joinIndex + 1]
         IF physicalRecordOrder
             // Preserve exact physical record order in hash buckets for DML statements.
-            LOCAL hashInner := IIF(rightRecords != NULL, rightRecords, ;
-                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
+            VAR hashInner := rightRecords ?? getHashInnerRecords?:Invoke()
             VAR physical := SqlJoinLookupInput{onKeys, whereKeys, selectCtx:TableAliases, ;
                 outerTables, rightTableName, state?:NullExtendedTables}
-            hashLookup := TryCreateJoinHashLookup(physical, hashInner)
-            IF hashLookup != NULL
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-            ENDIF
-            RETURN
+            RETURN SqlJoinLookup{TryCreateJoinHashLookup(physical, hashInner)}
         ENDIF
 
         VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;
             state?:NullExtendedTables, state?:DirectFieldScope}
-        TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
-            OUT indexLookup, OUT hashLookup, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
-        IF indexLookup != NULL
-            RegisterIndexJoin(indexLookup, selectCtx)
-        ELSEIF hashLookup != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        ENDIF
-        RETURN
+        RETURN TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
+            NULL, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
 
     // Only the final join may send rows directly to the consumer.
     PRIVATE STATIC METHOD AddJoinRow(rows AS List<LONG[]>, row AS LONG[], emit AS Action<LONG[]>) AS VOID

@@ -121,7 +121,9 @@ namespace XSharp.Syntax.Shared
             return tree;
         }
 
+        /// <summary>The start rule of the compiler (XSharpLanguageParser buildTree): macroScript for a macro script.</summary>
         private static XSharpParserRuleContext ParseStart(XSharpParser parser, XSharpParseOptions options)
-            => options.Dialect == XSharpDialect.FoxPro ? parser.foxsource() : parser.source();
+            => options.Kind == LanguageService.CodeAnalysis.SourceCodeKind.Script && options.MacroScript ? parser.macroScript()
+                : options.Dialect == XSharpDialect.FoxPro ? parser.foxsource() : parser.source();
     }
 }

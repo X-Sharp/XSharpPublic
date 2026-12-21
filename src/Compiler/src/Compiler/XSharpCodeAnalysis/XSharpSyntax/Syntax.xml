@@ -506,6 +506,22 @@
     <Field Name="Body" Type="StatementBlockSyntax"/>
   </Node>
 
+  <Node Name="MacroScriptSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A macro of the full macro compiler (XSharp.g4 macroScript: ( CbExpr=codeblock | Code=codeblockCode ) EOS EOF), the only member
+        of the compilation unit when the options are a macro script (Kind Script and MacroScript). Codeblock is the codeblock or lambda
+        when it is the whole macro. Otherwise the macro is a codeblock body (codeblockCode): Expressions holds one expression or a comma
+        list. codeblockCode's third form (eos statementBlock) cannot occur: a macro never starts with an EOS token. Eos is the final end
+        of statement.
+      </summary>
+    </TypeComment>
+    <Kind Name="MacroScript"/>
+    <Field Name="Codeblock" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
   <Node Name="FoxMemvarSyntax" Base="XsSyntaxNode">
     <TypeComment>
       <summary>

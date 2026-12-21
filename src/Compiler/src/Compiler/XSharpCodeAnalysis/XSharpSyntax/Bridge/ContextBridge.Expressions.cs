@@ -113,6 +113,21 @@ namespace XSharp.Syntax.Bridge
                         LateMember(ctx, late);
                         return Exit(ctx);
                     }
+                case MemberAccessExpressionSyntax m when m.Name is ParenthesizedExpressionSyntax with:
+                    {
+                        // Left=expression Op=(DOT|COLON|DOTCOLON) LPAREN Right=expression RPAREN #accessMemberWith
+                        if (with.Expressions.Count != 1)
+                        {
+                            throw Gap("accessMemberWith", "expression list");
+                        }
+                        var ctx = Origin(Enter<XP.AccessMemberWithContext>(parent), m, _pos);
+                        ctx.Left = ChildExpr(ctx, m.Expression);
+                        ctx.Op = Match(ctx, m.OperatorToken);
+                        Match(ctx, with.OpenParenToken);
+                        ctx.Right = ChildExpr(ctx, with.Expressions[0]!);
+                        Match(ctx, with.CloseParenToken);
+                        return Exit(ctx);
+                    }
                 case MemberAccessExpressionSyntax m when TypeOf(m.OperatorToken) == XSharpLexer.DOT && HasAliasQualifiedBase(m):
                     {
                         // GLOBAL::A.B.C: ANTLR's nameExpression cannot start with GLOBAL::, so the whole dotted name is a #typeExpression
@@ -1318,7 +1333,7 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>XSharp.g4 <c>codeblockCode: Expr=expression? | eos StmtBlk=statementBlock | ExprList=codeblockExprList</c>.</summary>
-        private XP.CodeblockCodeContext CodeblockCode(ParserRuleContext ctx, ExpressionSyntax node, int at,
+        private XP.CodeblockCodeContext CodeblockCode(ParserRuleContext ctx, GreenNode node, int at,
             CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs, XsGreenToken? eos, StatementBlockSyntax? block)
         {
             var code = Child(Origin(Enter<XP.CodeblockCodeContext>(ctx), node, at), node, at, XsRole.Code);

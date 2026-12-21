@@ -29,6 +29,12 @@ namespace XSharp.Syntax.InternalSyntax
         public CompilationUnitSyntax ParseCompilationUnit()
         {
             var members = _pool.Allocate<MemberDeclarationSyntax>();
+            if (_options.Kind == Microsoft.CodeAnalysis.SourceCodeKind.Script && _options.MacroScript)
+            {
+                // the full macro compiler: the whole input is one macro (XSharp.g4 macroScript)
+                members.Add(ParseMacroScript());
+                return XsSyntaxFactory.CompilationUnit(_pool.ToListAndFree(members), EatEndOfFile());
+            }
             // FoxPro reads the main program (XSharp.g4 foxsource) at the first member that is no file-wide variable
             bool mainProgram = _options.Dialect == XSharpDialect.FoxPro;
             while (true)
@@ -54,6 +60,36 @@ namespace XSharp.Syntax.InternalSyntax
                 members.Add(member);
             }
             return XsSyntaxFactory.CompilationUnit(_pool.ToListAndFree(members), EatEndOfFile());
+        }
+
+        /// <summary>
+        /// XSharp.g4 macroScript: ( CbExpr=codeblock | Code=codeblockCode ) EOS EOF. The macro is parsed as a codeblock body
+        /// (codeblockExprList, <see cref="ParseCodeblockExpressions"/>); when that is one codeblock or lambda and nothing else, it is
+        /// the macro's codeblock, as ANTLR takes the codeblock alternative only for a macro that is one codeblock ({|| 1} + 2 is a
+        /// body). codeblockCode's 'eos statementBlock' cannot match: a macro never starts with an EOS token (a leading line break or
+        /// ';' is trivia), so a statement in a macro is an error, as in ANTLR. An empty macro is an error too (ANTLR misses the EOS
+        /// macroScript needs): its body is a missing name. Tokens left in front of the end are skipped.
+        /// </summary>
+        private MacroScriptSyntax ParseMacroScript()
+        {
+            var expressions = _pool.AllocateSeparated<ExpressionSyntax>();
+            if (IsEndOfStatement)
+            {
+                expressions.Add(CreateMissingName());
+            }
+            else
+            {
+                ParseCodeblockExpressions(expressions);
+            }
+            var list = _pool.ToListAndFree(expressions);
+            ExpressionSyntax? codeblock = null;
+            if (list.Count == 1 && list[0] is CodeblockExpressionSyntax or LambdaExpressionSyntax && IsEndOfStatement)
+            {
+                codeblock = list[0];
+                list = default;
+            }
+            var eos = IsAtEnd ? null : EatEos();
+            return XsSyntaxFactory.MacroScript(codeblock, list, eos);
         }
 
         /// <summary>The line at the cursor is a file-wide variable line (XSharp.g4 filewidevar: MEMVAR, FIELD, PUBLIC; <see cref="IsFileWideVariableAt"/>).</summary>

@@ -725,7 +725,8 @@ namespace XSharp.Syntax.InternalSyntax
         private UnaryExpressionSyntax ParseMacro()
         {
             var op = EatToken();
-            var operand = CurrentKind == XsSyntaxKind.LPAREN ? ParsePrimaryExpression() : XsSyntaxFactory.NameExpression(EatIdentifier());
+            // '&' '(' expression ')': the parentheses only; (b)() is no cast, a call or an index behind it applies to the macro
+            ExpressionSyntax operand = CurrentKind == XsSyntaxKind.LPAREN ? ParseParenthesizedExpression() : XsSyntaxFactory.NameExpression(EatIdentifier());
             return XsSyntaxFactory.UnaryExpression(op, operand);
         }
 
@@ -736,6 +737,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// <see cref="IsAtGenericArgumentsInExpression"/> decides (o:a &lt; b stays a comparison).
         /// </summary>
         private ExpressionSyntax ParseMemberName() => CurrentKind == XsSyntaxKind.AMP ? ParseMacro() : ParseSimpleMemberName();
+
+        /// <summary>
+        /// The member behind '.', ':' or '.:' after an expression: <see cref="ParseMemberName"/>, or '(' expression ')' (XSharp.g4
+        /// #accessMemberWith: o:(cExpr), the expression evaluated with o as the receiver, o:(&amp;cName)()), a
+        /// <see cref="ParenthesizedExpressionSyntax"/>.
+        /// </summary>
+        private ExpressionSyntax ParseMemberNameAfterExpression()
+            => CurrentKind == XsSyntaxKind.LPAREN ? ParseParenthesizedExpression() : ParseMemberName();
 
         /// <summary>
         /// The simpleName behind '.', ':' or '::' (XSharp.g4 simpleName: identifier [genericArgumentList]), also in a boundExpression
@@ -988,7 +997,7 @@ namespace XSharp.Syntax.InternalSyntax
                         {
                             var memberKind = CurrentKind == XsSyntaxKind.DOT ? XsSyntaxKind.DotMemberAccessExpression : XsSyntaxKind.ColonMemberAccessExpression;
                             var op = EatToken();
-                            var name = ParseMemberName();
+                            var name = ParseMemberNameAfterExpression();
                             if (memberKind == XsSyntaxKind.DotMemberAccessExpression && name is GenericNameSyntax genericName && AsName(expression) is { } left)
                             {
                                 // Ns.List<INT>{...}: a qualified generic name (XSharp.g4 name: name '.' simpleName)
@@ -1004,7 +1013,7 @@ namespace XSharp.Syntax.InternalSyntax
                             // the static member access the compiler binds as '.' (XSharpTreeTransformationRT: staticCall); every dialect,
                             // as the grammar. Never a qualified name, so a generic member stays a member access
                             var op = EatToken();
-                            expression = XsSyntaxFactory.MemberAccessExpression(XsSyntaxKind.DotMemberAccessExpression, expression, op, ParseMemberName());
+                            expression = XsSyntaxFactory.MemberAccessExpression(XsSyntaxKind.DotMemberAccessExpression, expression, op, ParseMemberNameAfterExpression());
                             break;
                         }
                     case XsSyntaxKind.QMARK when IsBindingStartAt(1):

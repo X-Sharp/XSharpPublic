@@ -1362,10 +1362,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR outerRdd := SqlWorkarea.TryGetRdd(outerTable)
             VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
-            LOCAL outerEst := IIF(multiTableWhereCandidates != NULL, ;
-                multiTableWhereCandidates:GetEstimatedRowCount(outerTable), IIF(outerRdd != NULL, (LONG)outerRdd:RecCount, 0)) AS LONG
-            LOCAL innerEst := IIF(multiTableWhereCandidates != NULL, ;
-                multiTableWhereCandidates:GetEstimatedRowCount(innerTable), IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)) AS LONG
+            VAR outerBitmap := multiTableWhereCandidates?:GetBitmap(outerTable)
+            VAR innerBitmap := multiTableWhereCandidates?:GetBitmap(innerTable)
+            VAR outerEst := outerBitmap?:CountMatches() ?? IIF(outerRdd != NULL, (LONG)outerRdd:RecCount, 0)
+            VAR innerEst := innerBitmap?:CountMatches() ?? IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)
 
             // For tiny inputs the scan can evaluate every pair before a lookup pays for itself.
             IF outerEst > 0 .AND. innerEst > 0 .AND. outerEst <= MaxNestedLoopPairs / innerEst .AND. ;
@@ -1378,15 +1378,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
-                LOCAL innerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
-                    multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;
-                    candidateInnerBitmap, NULL) AS RecordBitmap
-
                 VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
                     !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression)
                 VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                     SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
-                VAR filteredOuter := multiTableWhereCandidates != NULL .AND. multiTableWhereCandidates:HasSelectiveBitmap(outerTable)
+                VAR filteredOuter := outerBitmap != NULL
                 LOCAL getOuterRecords := NULL AS Func<IList<LONG>>
                 IF outerEst <= innerEst .AND. filteredOuter
                     getOuterRecords := { => multiTableWhereCandidates:GetOrMaterializeRows(outerTable) }
@@ -1404,8 +1400,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF indexLookup != NULL .OR. hashLookup != NULL
                     IF hashLookup != NULL .AND. outerEst > innerEst .AND. scope != NULL .AND. ;
                        CanFilterJoinSources(selectCtx)
-                        VAR outerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
-                            multiTableWhereCandidates:TryGetBitmap(outerRdd:Alias, OUT VAR bitmap), bitmap, NULL)
                         plan:OuterCandidates := TryFilterJoinKeys(scope, ;
                             hashLookup, outerRdd, innerRdd, outerEst, outerBitmap)
                     ENDIF

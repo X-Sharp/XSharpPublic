@@ -212,7 +212,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
                     ENDIF
                 ELSEIF multiTableWhereCandidates != NULL .AND. joinPlan:Cursor == NULL .AND. ;
-                       multiTableWhereCandidates:CandidateBitmaps:Count > 0
+                       multiTableWhereCandidates:HasCandidates
                     candidateRows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
                     IF candidateRows:Count > 0
                         candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
@@ -814,18 +814,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !wherePlan:HasWhereClause .AND. !includeOn
             RETURN NULL
         ENDIF
-        VAR result := SqlMultiTableWhereCandidates{}
-        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery(wherePlan:CandidateClause, aliasScope, ;
-            SqlWorkarea.CollectTableRecordCounts(tableNames), TRUE, stable, ;
-            IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
-        FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
-            VAR candidateTable := tableNames[(INT)tableIdx - 1]
-            IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
-               !candidateBitmap:IsAllMatch()
-                result:CandidateBitmaps[candidateTable] := candidateBitmap
+        VAR bitmaps := JoinBitmaps(wherePlan:CandidateClause, aliasScope, SqlWorkarea.CollectTableRecordCounts(tableNames), ;
+            stable, IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
+        // An independent OR can still supply restrictions when this map is empty.
+        RETURN SqlMultiTableWhereCandidates{bitmaps}
+
+    // SQL owns this plan. Keep public optimizer results intact and prune only after OR composition.
+    PRIVATE STATIC METHOD JoinBitmaps(candidate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        counts AS Dictionary<STRING,LONG>, allowOr AS LOGIC, predicate AS SqlExpressionPlan, ;
+        query := NULL AS FoxSelectContext) AS Dictionary<STRING, RecordBitmap>
+        VAR plan := QueryOptimizer.OptimizeMultiTableQuery(candidate, aliases, counts, TRUE, allowOr, predicate, query)
+        VAR bitmaps := plan:CandidateBitmaps
+        FOREACH VAR entry IN counts
+            IF bitmaps:TryGetValue(entry:Key, OUT VAR bitmap) .AND. bitmap:IsAllMatch()
+                bitmaps:Remove(entry:Key)
             ENDIF
         NEXT
-        RETURN result
+        RETURN bitmaps
 
     // Discarding a pair must not suppress a failure in a surrounding AND, even when the OR is UNKNOWN.
     PRIVATE STATIC METHOD IndependentOr(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS SqlLogicExpressionContext
@@ -881,11 +886,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // Compare with the pairs the ordinary scan would visit after common restrictions.
-        IF candidates:TryGetBitmap(leftName, OUT VAR leftBase)
+        VAR leftBase := candidates:GetBitmap(leftName)
+        IF leftBase != NULL
             leftBitmap:And(leftBase)
             leftCount := leftBase:CountMatches()
         ENDIF
-        IF candidates:TryGetBitmap(rightName, OUT VAR rightBase)
+        VAR rightBase := candidates:GetBitmap(rightName)
+        IF rightBase != NULL
             rightBitmap:And(rightBase)
             rightCount := rightBase:CountMatches()
         ENDIF

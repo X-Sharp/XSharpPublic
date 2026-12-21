@@ -34,6 +34,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CandidateDomains(disabled AS LOGIC) AS VOID
+            WithKeys(disabled, { =>
+                VAR joinSql := "SELECT K.Id FROM candidate_keys k JOIN broad_rows r ON k.Id = r.Id WHERE "
+                // Repeated aliases use the same domain. All-match, empty and selective maps must remain distinct.
+                BroadRangeTests.VerifyRows(joinSql + "R.Id >= 1", {{7}, {66}, {76}, {1024}, {76}})
+                BroadRangeTests.VerifyRows(joinSql + "r.Id < 1", {})
+                BroadRangeTests.VerifyRows(joinSql + "R.Id >= 1 AND (r.Id = 66 OR R.Id = 76)", {{66}, {76}, {76}})
+                BroadRangeTests.VerifyRows(joinSql + "R.Id >= 1 AND (K.Part = 2 OR r.Id = 7)", {{7}, {66}, {76}})
+                BroadRangeTests.VerifyRows(joinSql + "r.Id >= 1", {{7}, {66}, {76}, {1024}, {76}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD CorrelatedMembership(disabled AS LOGIC) AS VOID
             WithKeys(disabled, { =>
                 VAR plans := SqlOptimizationCount("CorrelatedExistsPlans")

@@ -437,48 +437,36 @@ INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
 END CLASS
 
 INTERNAL CLASS SqlMultiTableWhereCandidates
-    INTERNAL CandidateBitmaps AS Dictionary<STRING, RecordBitmap>
+    PRIVATE INITONLY _bitmaps AS Dictionary<STRING, RecordBitmap>
     PRIVATE _materializedRows AS Dictionary<STRING, List<LONG>>
 
-    INTERNAL CONSTRUCTOR()
-        SELF:CandidateBitmaps := Dictionary<STRING, RecordBitmap>{StringComparer.OrdinalIgnoreCase}
-        SELF:_materializedRows := Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
+    INTERNAL CONSTRUCTOR(bitmaps AS Dictionary<STRING, RecordBitmap>)
+        SELF:_bitmaps := bitmaps
         RETURN
 
-    INTERNAL METHOD HasSelectiveBitmap(tableName AS STRING) AS LOGIC
-        RETURN SELF:CandidateBitmaps:ContainsKey(tableName)
+    INTERNAL PROPERTY HasCandidates AS LOGIC GET SELF:_bitmaps:Count > 0
 
-    INTERNAL METHOD TryGetBitmap(tableName AS STRING, bitmap OUT RecordBitmap) AS LOGIC
-        RETURN SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
-
-    INTERNAL METHOD GetEstimatedRowCount(tableName AS STRING) AS LONG
-        IF SELF:CandidateBitmaps:TryGetValue(tableName, OUT VAR bitmap)
-            RETURN bitmap:CountMatches()
-        ENDIF
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        RETURN IIF(rdd != NULL, (LONG)rdd:RecCount, 0)
+    INTERNAL METHOD GetBitmap(tableName AS STRING) AS RecordBitmap
+        RETURN IIF(SELF:_bitmaps:TryGetValue(tableName, OUT VAR bitmap), bitmap, NULL)
 
     INTERNAL METHOD GetOrMaterializeRows(tableName AS STRING) AS List<LONG>
-        IF SELF:_materializedRows:TryGetValue(tableName, OUT VAR cached)
+        IF SELF:_materializedRows != NULL .AND. SELF:_materializedRows:TryGetValue(tableName, OUT VAR cached)
             RETURN cached
         ENDIF
-        IF !SELF:CandidateBitmaps:TryGetValue(tableName, OUT VAR bitmap)
+        VAR bitmap := SELF:GetBitmap(tableName)
+        IF bitmap == NULL
             RETURN NULL
         ENDIF
         VAR rows := SqlEngine.MaterializeCandidateRecordList(tableName, bitmap, 0)
+        SELF:_materializedRows ??= Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
         SELF:_materializedRows[tableName] := rows
         RETURN rows
 
     INTERNAL METHOD MaterializeAllRows(tableNames AS IList<STRING>) AS Dictionary<STRING, List<LONG>>
-        VAR result := Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
-        FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
-            VAR tableName := tableNames[(INT)tableIdx - 1]
-            VAR rows := SELF:GetOrMaterializeRows(tableName)
-            IF rows != NULL
-                result[tableName] := rows
-            ENDIF
+        FOR VAR i := 0 TO tableNames:Count - 1
+            SELF:GetOrMaterializeRows(tableNames[i])
         NEXT
-        RETURN result
+        RETURN SELF:_materializedRows
 END CLASS
 
 INTERNAL SEALED CLASS SqlTwoTableJoinCursor

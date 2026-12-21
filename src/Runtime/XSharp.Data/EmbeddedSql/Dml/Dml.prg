@@ -504,13 +504,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF deferred
                         counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
                     ENDIF
-                    VAR candidates := QueryOptimizer.OptimizeMultiTableQuery(candidate, aliases, counts, TRUE, FALSE, predicate)
+                    VAR candidates := JoinBitmaps(candidate, aliases, counts, FALSE, predicate)
                     IF deferred
-                        sources:SourceBitmap := TryGetJoinSourceBitmap(candidates:CandidateBitmaps, sources:Context:TableList[0], TRUE)
+                        sources:SourceBitmap := TryGetJoinSourceBitmap(candidates, sources:Context:TableList[0], TRUE)
                     ENDIF
-                    IF !candidates:CandidateBitmaps:TryGetValue(joinedTarget:TargetArea, OUT bitmap)
-                        RETURN NULL
-                    ENDIF
+                    RETURN TryGetJoinSourceBitmap(candidates, joinedTarget:TargetArea, TRUE)
                 ENDIF
             FINALLY
                 SetDeleted(savedDeleted)

@@ -1313,6 +1313,9 @@ FUNCTION ComparisonPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
 FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareJoinedRows()
     VAR joinClause := " a INNER JOIN paired_rows b ON a.id = b.id WHERE "
+    // Both sides have small candidate lists. A comma join materializes them before the product.
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{16}, ;
+        " a, paired_rows b WHERE a.id BETWEEN 1 AND 4 AND b.id BETWEEN 5 AND 8")
     FOREACH VAR source IN <STRING>{"a", "b"}
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{28}, ;
             joinClause + i"{source}.rev > 400 AND {source}.grp = 7")

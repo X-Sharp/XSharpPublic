@@ -452,10 +452,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryGetJoinSourceBitmap(whereBitmaps AS Dictionary<STRING, RecordBitmap>, ;
         tableName AS STRING, allowPrefilter AS LOGIC) AS RecordBitmap
-        IF !allowPrefilter .OR. whereBitmaps == NULL
-            RETURN NULL
-        ENDIF
-        IF whereBitmaps:TryGetValue(tableName, OUT VAR bitmap) .AND. !bitmap:IsAllMatch()
+        IF allowPrefilter .AND. whereBitmaps != NULL .AND. whereBitmaps:TryGetValue(tableName, OUT VAR bitmap)
             RETURN bitmap
         ENDIF
         RETURN NULL
@@ -727,27 +724,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR hideDeleted := physicalRecordOrder .AND. adaptive .AND. SetDeleted()
-        LOCAL plan AS QueryOptimizationPlan
+        LOCAL bitmaps AS Dictionary<STRING, RecordBitmap>
         TRY
             IF hideDeleted
                 SetDeleted(FALSE)
             ENDIF
-            plan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                candidate, childScope:AliasScope, tableRecordCounts, TRUE, ;
+            bitmaps := JoinBitmaps(candidate, childScope:AliasScope, tableRecordCounts, ;
                 !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx), NULL, IIF(adaptive, selectCtx, NULL))
         FINALLY
             IF hideDeleted
                 SetDeleted(TRUE)
             ENDIF
         END TRY
-        IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
-            RETURN plan:CandidateBitmaps
-        ENDIF
-        RETURN NULL
+        RETURN IIF(bitmaps:Count > 0, bitmaps, NULL)
 
     PRIVATE STATIC METHOD CollectSingleJoinSourceRecords(tableName AS STRING, ;
         candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
-        IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
+        IF candidateBitmap != NULL
             RETURN MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
         ENDIF
         IF physicalRecordOrder

@@ -70,24 +70,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN TryExtractSingleTableField(isNullExpr:Expr, tableAliases, OUT VAR _, OUT VAR _)
         ENDIF
 
-        // For compare expressions, check if one side is an optimizable target/column and the other is invariant
         IF expression IS SqlCompareExpressionContext VAR compExpr
-            VAR leftInvariant := IsInvariantExpression(compExpr:Left, tableAliases)
-            VAR rightInvariant := IsInvariantExpression(compExpr:Right, tableAliases)
-            IF !(leftInvariant .OR. rightInvariant)
-                RETURN FALSE
-            ENDIF
-            VAR leftOpt := IsOptimizable(compExpr:Left, tableAliases)
-            VAR rightOpt := IsOptimizable(compExpr:Right, tableAliases)
-            IF !(leftOpt .AND. rightOpt)
-                RETURN FALSE
-            ENDIF
-            VAR valueSide := IIF(leftInvariant, compExpr:Right, compExpr:Left)
-            IF TryExtractOptimizableTarget(valueSide, tableAliases, OUT VAR _)
-                RETURN TRUE
-            ENDIF
-            VAR dependencies := GetEffectiveTableDependencies(compExpr, tableAliases)
-            RETURN dependencies:Count == 1
+            RETURN TryExtractSimpleComparison(compExpr, tableAliases, OUT VAR info) .AND. ;
+                CanOptimizeComparison(info, tableAliases)
         ENDIF
 
         IF expression IS SqlBetweenExpressionContext VAR betweenExpr
@@ -155,6 +140,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         // Default to not optimizable
         RETURN FALSE
 
+    // A recognized name or function already qualifies. A single-table dependency
+    // alone does not make an arbitrary expression safe to optimize.
+    PRIVATE STATIC METHOD CanOptimizeComparison(info AS SimpleComparisonInfo, tableAliases AS IDictionary<STRING, STRING>) AS LOGIC
+        RETURN info:Target != NULL .OR. IsOptimizable(info:FieldExpression, tableAliases)
+
     PRIVATE STATIC METHOD MatchesTargetTable(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, targetTable AS STRING) AS LOGIC
         IF String.IsNullOrEmpty(targetTable)
@@ -167,7 +157,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     // The caller must still account for work-area visibility.
     INTERNAL STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlTermCoverage[]) AS RecordBitmap
+        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlTermCoverage[], ;
+        comparison := NULL AS SimpleComparisonInfo) AS RecordBitmap
         partialTerms := NULL
         isExact := FALSE
         IF expression == NULL
@@ -203,6 +194,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
+            IF expression IS SqlCompareExpressionContext VAR compExpr
+                IF (comparison == NULL .AND. !TryExtractSimpleComparison(compExpr, tableAliases, OUT comparison)) .OR. ;
+                   (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(comparison:TableName, targetTable, StringComparison.OrdinalIgnoreCase)) .OR. ;
+                   !CanOptimizeComparison(comparison, tableAliases)
+                    RETURN NULL
+                ENDIF
+                RETURN EvaluateCompareExpression(comparison, recordCount, tableAliases, indexOnly, OUT isExact)
+            ENDIF
+
             IF !MatchesTargetTable(expression, tableAliases, targetTable)
                 RETURN NULL
             ENDIF
@@ -230,13 +230,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 // Leave general NOT to the SQL evaluator. Complementing a candidate bitmap
                 // can exclude valid rows when the inner predicate was only partially evaluated.
                 RETURN NULL
-            ENDIF
-
-            IF expression IS SqlCompareExpressionContext VAR compExpr
-                IF !IsOptimizable(compExpr, tableAliases)
-                    RETURN NULL
-                ENDIF
-                RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases, indexOnly, OUT isExact)
             ENDIF
 
             IF expression IS SqlBetweenExpressionContext VAR betweenExpr

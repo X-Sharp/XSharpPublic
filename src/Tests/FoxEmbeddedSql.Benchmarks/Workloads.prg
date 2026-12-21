@@ -1288,6 +1288,24 @@ FUNCTION MultiRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
         " WHERE id BETWEEN 1501 AND 3050 AND rev <= 2300 AND grp > 98")
     RETURN
 
+FUNCTION ComparisonPlanningBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR cmp_rows (Id I, Name C(1))
+    FOR VAR n := 1 TO 50
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, Chr((DWORD)(97 + (n - 1) % 5)))
+    NEXT
+    INDEX ON UPPER(Name) TAG byname
+    OrdSetFocus(0)
+    PRIVATE pcMinimum := "b"
+    // The expression bounds merge, while the unindexed Id still needs a residual check.
+    VAR query := "SELECT COUNT(*) FROM cmp_rows c WHERE UPPER(m.pcMinimum) <= UPPER(c.Name) " + ;
+        "AND UPPER(c.Name) <= 'D' AND UPPER(c.Name) >= 'A' AND c.Id > 25 INTO CURSOR cmp_out"
+    ReportBenchmark(query, "cmp_out", warmups, iterations, { => VerifyResultCount(15) }, ;
+        TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+    RETURN
+
 FUNCTION JoinedPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareJoinedRows()
     VAR joinClause := " a INNER JOIN paired_rows b ON a.id = b.id WHERE "

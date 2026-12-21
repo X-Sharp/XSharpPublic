@@ -80,13 +80,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD IsExactNumber(number AS REAL8) AS LOGIC
         RETURN number != 0 .AND. Math.Abs(number) < 9007199254740992.0
 
-    PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
+    PRIVATE STATIC METHOD EvaluateCompareExpression(comparison AS SimpleComparisonInfo, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap
         isExact := FALSE
-        IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR comparison)
-            RETURN NULL
-        ENDIF
-
         LOCAL tableName := comparison:TableName AS STRING
         IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT VAR scope)
             RETURN NULL

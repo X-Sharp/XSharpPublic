@@ -23,6 +23,12 @@ INTERNAL ENUM SqlTermCoverage AS BYTE
     MEMBER Exact := 2
 END ENUM
 
+// One slot per original AND leaf. The value is only for the merge attempt.
+INTERNAL STRUCTURE SqlComparisonTerm
+    INTERNAL Info AS SimpleComparisonInfo
+    INTERNAL RangeValue AS OBJECT
+END STRUCTURE
+
 PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
         terms AS List<SqlExpressionContext>) AS VOID
@@ -51,28 +57,25 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         // (Score >= 1500 AND Score <= 1550) or (UPPER(Name) >= 'A' AND UPPER(Name) <= 'C')
         // execute a single O(log N + K) bounded range scan instead of two full-tail O(N) scans.
         VAR rangeGroups := Dictionary<STRING, List<INT>>{StringComparer.OrdinalIgnoreCase}
-        VAR rangeInfos := Dictionary<INT, SimpleComparisonInfo>{}
-        VAR rangeValues := Dictionary<INT, OBJECT>{}
-        FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
-            LOCAL unwrapped := UnwrapParentheses(conjuncts[i]) AS SqlExpressionContext
-            IF unwrapped IS SqlCompareExpressionContext VAR compareExpr
-                IF TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR info) .AND. ;
-                   IsRangeOperator(info:NormalizedOperator) .AND. ;
-                   info:Target != NULL .AND. !info:Target:IsDeletedExpression .AND. ;
-                   (String.IsNullOrEmpty(targetTable) .OR. ;
-                    String.Equals(info:TableName, targetTable, StringComparison.OrdinalIgnoreCase))
-                    IF TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .AND. !isNullVal
-                        LOCAL key := info:TableName + "|" + info:Target:CanonicalExpression AS STRING
-                        IF !rangeGroups:TryGetValue(key, OUT VAR group)
-                            group := List<INT>{}
-                            rangeGroups[key] := group
-                        ENDIF
-                        group:Add(i)
-                        rangeInfos[i] := info
-                        rangeValues[i] := val
-                    ENDIF
-                ENDIF
+        VAR terms := SqlComparisonTerm[]{conjuncts:Count}
+        FOR VAR i := 1 TO conjuncts:Count
+            IF !(conjuncts[i - 1] IS SqlCompareExpressionContext VAR compareExpr) .OR. ;
+               !TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR info)
+                LOOP
             ENDIF
+            terms[i]:Info := info
+            IF !IsRangeOperator(info:NormalizedOperator) .OR. info:Target == NULL .OR. info:Target:IsDeletedExpression .OR. ;
+               (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(info:TableName, targetTable, StringComparison.OrdinalIgnoreCase)) .OR. ;
+               !TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .OR. isNullVal
+                LOOP
+            ENDIF
+            VAR key := info:TableName + "|" + info:Target:CanonicalExpression
+            IF !rangeGroups:TryGetValue(key, OUT VAR group)
+                group := List<INT>{}
+                rangeGroups[key] := group
+            ENDIF
+            group:Add(i)
+            terms[i]:RangeValue := val
         NEXT
 
         VAR coverage := SqlTermCoverage[]{conjuncts:Count}
@@ -85,7 +88,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF indices:Count < 2
                 LOOP
             ENDIF
-            IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT VAR bounds)
+            IF !TryBuildMergedRangeBounds(indices, terms, OUT VAR bounds)
                 LOOP
             ENDIF
             VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount, OUT VAR keyType)
@@ -105,31 +108,35 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             // Even a redundant bound must be safe to omit from the residual check.
             VAR rangeExact := keyType != NULL
             FOREACH VAR idx IN indices
-                rangeExact := rangeExact .AND. IsExactLiteral(keyType, rangeInfos[idx]:InvariantExpression, rangeValues[idx])
+                rangeExact := rangeExact .AND. IsExactLiteral(keyType, terms[idx]:Info:InvariantExpression, terms[idx]:RangeValue)
             NEXT
             FOREACH VAR idx IN indices
-                coverage[idx + 1] := IIF(rangeExact, SqlTermCoverage.Exact, SqlTermCoverage.Candidate)
+                coverage[idx] := IIF(rangeExact, SqlTermCoverage.Exact, SqlTermCoverage.Candidate)
             NEXT
             IF rangeExact
                 exactCount += indices:Count
             ENDIF
         NEXT
 
-        FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
-            IF coverage[i + 1] != SqlTermCoverage.None
+        FOR VAR i := 1 TO conjuncts:Count
+            IF coverage[i] != SqlTermCoverage.None
                 LOOP
             ENDIF
-            VAR expr := conjuncts[i]
-            IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable) .OR. ;
-               (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase))
+            VAR expr := conjuncts[i - 1]
+            VAR info := terms[i]:Info
+            VAR exprTable := info?:TableName
+            IF info == NULL .AND. (expr IS SqlCompareExpressionContext .OR. !TryResolveConjunctTable(expr, tableAliases, OUT exprTable))
                 LOOP
             ENDIF
-            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable, OUT VAR termExact, OUT VAR _)
+            IF !String.IsNullOrEmpty(targetTable) .AND. !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase)
+                LOOP
+            ENDIF
+            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable, OUT VAR termExact, OUT VAR _, info)
             IF bitmap == NULL
                 LOOP
             ENDIF
             IF termExact
-                coverage[i + 1] := SqlTermCoverage.Exact
+                coverage[i] := SqlTermCoverage.Exact
                 exactCount++
             ENDIF
             IF combinedTable == NULL
@@ -171,12 +178,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 tableName := negatedDeletedTarget:TableName
                 RETURN TRUE
             ENDIF
-            IF unwrapped IS SqlCompareExpressionContext VAR cmp
-                IF TryExtractSimpleComparison(cmp, tableAliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsDeletedExpression
-                    tableName := info:TableName
-                    RETURN TRUE
-                ENDIF
-            ENDIF
         ENDIF
         RETURN FALSE
 
@@ -185,17 +186,16 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                op == XTokenType.GT .OR. op == XTokenType.GTE
 
     PRIVATE STATIC METHOD TryBuildMergedRangeBounds(indices AS List<INT>, ;
-        rangeInfos AS Dictionary<INT, SimpleComparisonInfo>, ;
-        rangeValues AS Dictionary<INT, OBJECT>, bounds OUT SqlRangeBounds) AS LOGIC
+        terms AS SqlComparisonTerm[], bounds OUT SqlRangeBounds) AS LOGIC
         bounds := NULL
-        VAR firstInfo := rangeInfos[indices[0]]
+        VAR firstInfo := terms[indices[0]]:Info
         VAR merged := SqlRangeBounds{}
         merged:TableName := firstInfo:TableName
         merged:FieldName := firstInfo:FieldName
         merged:Target := firstInfo:Target
 
         FOREACH VAR idx IN indices
-            IF !MergeRangeBound(merged, rangeInfos[idx]:NormalizedOperator, rangeValues[idx])
+            IF !MergeRangeBound(merged, terms[idx]:Info:NormalizedOperator, terms[idx]:RangeValue)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -379,23 +379,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
         info := NULL
-        LOCAL leftInvariant := IsInvariantExpression(compareExpr:Left, tableAliases) AS LOGIC
-        LOCAL rightInvariant := IsInvariantExpression(compareExpr:Right, tableAliases) AS LOGIC
-
-        LOCAL fieldExpr := NULL AS SqlExpressionContext
-        LOCAL invariantExpr := NULL AS SqlExpressionContext
-        LOCAL fieldOnRight := FALSE AS LOGIC
-
-        IF leftInvariant .AND. !rightInvariant
-            fieldExpr := compareExpr:Right
-            invariantExpr := compareExpr:Left
-            fieldOnRight := TRUE
-        ELSEIF rightInvariant .AND. !leftInvariant
-            fieldExpr := compareExpr:Left
-            invariantExpr := compareExpr:Right
-        ELSE
+        VAR fieldOnRight := IsInvariantExpression(compareExpr:Left, tableAliases)
+        IF fieldOnRight == IsInvariantExpression(compareExpr:Right, tableAliases)
             RETURN FALSE
         ENDIF
+        VAR fieldExpr := IIF(fieldOnRight, compareExpr:Right, compareExpr:Left)
+        VAR invariantExpr := IIF(fieldOnRight, compareExpr:Left, compareExpr:Right)
 
         LOCAL tableName := NULL AS STRING
         LOCAL fieldName := NULL AS STRING

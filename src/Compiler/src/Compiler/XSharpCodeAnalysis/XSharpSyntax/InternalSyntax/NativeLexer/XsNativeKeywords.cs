@@ -35,8 +35,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>The tables of the lexer that <c>XSharpLexer.Create("", "", options)</c> returns.</summary>
         internal static XsNativeKeywords For(CSharpParseOptions options)
         {
-            // Deliberate: XSharpLexer caches KwIds per dialect only (whichever lexer of the dialect came first, macro or not,
-            // fixes the table), and this copies what KwIds returns. The key mirrors that and SymPPIds' key; do not "fix" it.
+            // the same key as the shared KwIds and SymPPIds tables of XSharpLexer: the dialect and the lexer kind
             var key = (options.Dialect, options.MacroScript);
             lock (s_lock)
             {

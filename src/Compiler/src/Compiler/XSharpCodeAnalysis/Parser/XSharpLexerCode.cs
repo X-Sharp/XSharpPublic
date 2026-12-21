@@ -274,14 +274,15 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         bool _newLine = false;
 
         static readonly object kwlock = new();
-        static IDictionary<XSharpDialect, XSharpKeywords> _kwids = null;       // for each dialect its own _kwids
+        // the keywords per dialect and lexer kind: the macro lexer has a short list without entity and statement keywords
+        static IDictionary<(XSharpDialect, bool), XSharpKeywords> _kwids = null;
         // the preprocessor keywords per dialect and lexer kind: the table depends on both (four-letter abbreviations in VO,
         // Harbour and FoxPro, #XTRANS in XPP, none for the macro lexer), and one process (the compiler server, the IDE) lexes several dialects
         static IDictionary<(XSharpDialect, bool), XSharpKeywords> _symPPIds = null;
         XSharpKeywords _symPPIdsOwn = null;                                    // SymPPIds of _symPPIdsOwnKey, for this lexer
         (XSharpDialect, bool) _symPPIdsOwnKey;
-        XSharpKeywords _kwidsOwn = null;                                       // KwIds of _kwidsOwnDialect, for this lexer
-        XSharpDialect _kwidsOwnDialect;
+        XSharpKeywords _kwidsOwn = null;                                       // KwIds of _kwidsOwnKey, for this lexer
+        (XSharpDialect, bool) _kwidsOwnKey;
 
         #endregion
 
@@ -2986,41 +2987,33 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             get
             {
-                // findKeyWord asks for the table once per identifier; keep the shared table of the current dialect
-                // in the lexer, so the lock and the dialect lookup run once per lexer (Options can change the dialect)
-                var dialect = Dialect;
-                if (_kwidsOwn != null && _kwidsOwnDialect == dialect)
+                // findKeyWord asks for the table once per identifier; keep the shared table of the current dialect and
+                // lexer kind in the lexer, so the lock and the lookup run once per lexer (Options can change the dialect)
+                var key = (dialect: Dialect, macroLexer: IsMacroLexer);
+                if (_kwidsOwn != null && _kwidsOwnKey == key)
                     return _kwidsOwn;
-                var ids = SharedKwIds(dialect, IsMacroLexer);
+                var ids = SharedKwIds(key.dialect, key.macroLexer);
                 _kwidsOwn = ids;
-                _kwidsOwnDialect = dialect;
+                _kwidsOwnKey = key;
                 return ids;
             }
         }
 
-        /// <summary>
-        /// The shared keyword table of <paramref name="dialect"/>: cached per dialect only, so the first lexer of the dialect (macro
-        /// lexer or not) fixes the table.
-        /// </summary>
+        /// <summary>The shared keyword table of <paramref name="dialect"/> and the lexer kind.</summary>
         private static XSharpKeywords SharedKwIds(XSharpDialect dialect, bool macroLexer)
         {
-            XSharpKeywords ids = null;
+            var key = (dialect, macroLexer);
             lock (kwlock)
             {
                 if (_kwids == null)
-                    _kwids = new Dictionary<XSharpDialect, XSharpKeywords>();
-                if (_kwids.ContainsKey(dialect))
-                    ids = _kwids[dialect];
-            }
-            if (ids == null)
-            {
-                ids = _getIds(dialect, macroLexer);
-                lock (kwlock)
+                    _kwids = new Dictionary<(XSharpDialect, bool), XSharpKeywords>();
+                if (!_kwids.TryGetValue(key, out var ids))
                 {
-                    _kwids[dialect] = ids;
+                    ids = _getIds(dialect, macroLexer);
+                    _kwids[key] = ids;
                 }
+                return ids;
             }
-            return ids;
         }
 
         /// <summary>The shared preprocessor keyword table of <paramref name="dialect"/> and the lexer kind.</summary>
@@ -3042,9 +3035,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         /// <summary>
         /// The keyword tables (<see cref="KwIds"/>, <see cref="SymPPIds"/>) of the lexer that <see cref="Create"/> returns for
-        /// <paramref name="options"/>, from the same shared tables, without creating a lexer. Like a lexer, the first call for a
-        /// dialect fixes its <see cref="KwIds"/> table (<see cref="SharedKwIds"/>): calling it first with macro script options
-        /// gives every later lexer of that dialect in the process the macro keyword table.
+        /// <paramref name="options"/>, from the same shared tables, without creating a lexer.
         /// </summary>
         internal static XSharpKeywordTables KeywordTables(CSharpParseOptions options)
         {

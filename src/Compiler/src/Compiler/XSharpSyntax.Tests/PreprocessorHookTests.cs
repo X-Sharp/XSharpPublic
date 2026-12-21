@@ -392,6 +392,23 @@ namespace XSharp.Syntax.Tests
             Assert.Same(options, tables.Options);
         }
 
+        /// <summary>
+        /// The macro lexer and the file lexer of one dialect keep their own keyword tables in one process, whichever comes first: the
+        /// macro table is the shorter one, the file table has the entity keywords.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(Dialects))]
+        public void KeywordTables_MacroAndFileLexer_KeepTheirOwnTable(XSharpDialect dialect)
+        {
+            var macro = XSharpLexer.KeywordTables(OptionsFor(dialect, macroScript: true));
+            var file = XSharpLexer.KeywordTables(OptionsFor(dialect, macroScript: false));
+            Assert.True(macro.KwIds.Count < file.KwIds.Count);
+            Assert.True(file.KwIds.ContainsKey("FUNCTION"));
+            Assert.Equal(macro.KwIds.Count, XSharpLexer.KeywordTables(OptionsFor(dialect, macroScript: true)).KwIds.Count);
+        }
+
+        public static IEnumerable<object[]> Dialects() => from d in s_dialects select new object[] { d };
+
         /// <summary>Texts whose identifiers become keywords (positional ones included), DOT cases and a macro.</summary>
         private static readonly string[] s_reclassifyTexts =
         {

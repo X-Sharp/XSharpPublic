@@ -11,16 +11,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Pair := "order_left a JOIN broad_rows b ON a.Grp = b.Bucket " AS STRING
         PRIVATE CONST Chain := Pair + "JOIN order_keys d ON d.Pick = b.Id" AS STRING
 
-        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action) AS VOID
+        PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, compact := FALSE AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR saved := RuntimeState.Optimize
                 TRY
                     SET OPTIMIZE ON
                     SET DELETED OFF
                     // Keep the same matches in the smaller Cartesian reference scan.
+                    VAR small := disabled .OR. compact
                     CREATE CURSOR order_left (Aid I, Grp I, Marker I)
-                    FOR VAR n := 1 TO IIF(disabled, 3, 300)
-                        VAR id := IIF(disabled, 2 + (n - 1) * 100, n)
+                    FOR VAR n := 1 TO IIF(small, 3, 300)
+                        VAR id := IIF(small, 2 + (n - 1) * 100, n)
                         DbAppend()
                         FieldPut(1, id)
                         FieldPut(2, 1 + (id - 1) % 100)
@@ -31,14 +32,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     INSERT INTO order_keys VALUES (102, 1, .NULL.)
                     INSERT INTO order_keys VALUES (2, 2, 20)
                     INSERT INTO order_keys VALUES (2, 3, 30)
-                    FOR VAR n := 4 TO IIF(disabled, 3, 16)
+                    FOR VAR n := 4 TO IIF(small, 3, 16)
                         DbAppend()
                         FieldPut(1, -n)
                         FieldPut(2, n)
                     NEXT
                     DbGoTo(3)
                     CREATE CURSOR broad_rows (Id I, Bucket I)
-                    FOR VAR n := 1 TO IIF(disabled, 102, 3200)
+                    FOR VAR n := 1 TO IIF(compact, 1024, IIF(disabled, 102, 3200))
                         DbAppend()
                         FieldPut(1, n)
                         FieldPut(2, 1 + (n - 1) % 100)
@@ -163,13 +164,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Fact];
         PUBLIC METHOD OrderSensitiveQueries() AS VOID
+            VAR compact := UseCompactSqlFixture(TRUE)
             WithRows(FALSE, { =>
+                // Prove the unguarded query still qualifies for reordering.
+                Verify("SELECT COUNT(*) FROM " + Chain, {{9}})
                 VAR plans := SqlOptimizationCount("JoinReorders")
                 BroadRangeTests.VerifyRows("SELECT TOP 1 a.Aid FROM " + Chain + " ORDER BY a.Aid", {{2}, {2}, {2}})
                 BroadRangeTests.VerifyRows("SELECT DISTINCT b.Id FROM " + Chain + " ORDER BY b.Id", {{2}, {102}})
                 BroadRangeTests.VerifyRows("SELECT b.Id, COUNT(*) FROM " + Chain + " GROUP BY b.Id ORDER BY b.Id", {{2, 6}, {102, 3}})
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM " + Chain + " WHERE SqlVolatileProbe(d.Seq) = 2", {{3}})
-                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM " + Pair + "LEFT JOIN order_keys d ON d.Pick = b.Id", {{9603}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM " + Pair + "LEFT JOIN order_keys d ON d.Pick = b.Id", {{IIF(compact, 36, 9603)}})
                 VAR sql := "SELECT COUNT(*) FROM " + Chain
                 SET DELETED ON
                 BroadRangeTests.VerifyRows(sql, {{9}})
@@ -188,7 +192,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("broad_rows")
                 BroadRangeTests.VerifyRows(sql, {{9}})
                 Check.Equal(plans, SqlOptimizationCount("JoinReorders"))
-            })
+            }, compact)
             RETURN
 
         [Fact];

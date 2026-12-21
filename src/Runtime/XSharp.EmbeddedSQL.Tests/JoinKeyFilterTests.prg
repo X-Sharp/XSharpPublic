@@ -101,14 +101,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD StreamingHashIntersection(disabled AS LOGIC) AS VOID
+            VAR rows := IIF(UseCompactSqlFixture(disabled), 128, 1024)
             BroadRangeTests.WithRows(disabled, { =>
+                VAR hot := rows >> 1
+                DbGoTo(hot)
                 CREATE CURSOR fanout_rows (Id I NULL, Seq I)
                 FOR VAR n := 1 TO 16
                     INSERT INTO fanout_rows VALUES (n, n)
                 NEXT
                 INSERT INTO fanout_rows VALUES (2, 17)
-                INSERT INTO fanout_rows VALUES (1024, 18)
-                INSERT INTO fanout_rows VALUES (1024, 19)
+                INSERT INTO fanout_rows VALUES (m.rows, 18)
+                INSERT INTO fanout_rows VALUES (m.rows, 19)
                 INSERT INTO fanout_rows VALUES (.NULL., 20)
                 CreateStreamingKeys()
                 VAR intersections := SqlOptimizationCount("JoinHashIntersections")
@@ -121,12 +124,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{8, 8, 7}, {7, 7, 4}, {2, 2, 1}, {2, 2, 3}, {2, 17, 1}, {2, 17, 3}})
                 Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("JoinFanoutSkips") - skips)
                 // The 512 records for Twin = 2 exceed the CDX traversal budget.
-                UPDATE broad_rows SET Twin = IIF(Id <= 512, 2, Id)
+                __SqlUpdate(i"UPDATE broad_rows SET Twin = IIF(Id <= {hot}, 2, Id)")
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b, fanout_rows f, probe_keys k " + ;
-                    "WHERE b.Twin = f.Id AND b.Twin = k.Id", {{2048}})
+                    "WHERE b.Twin = f.Id AND b.Twin = k.Id", {{rows * 2}})
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("JoinHashIntersections") - intersections)
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b, fanout_rows f, probe_keys k " + ;
-                    "WHERE (Twin) = f.Id AND (k.Id) = ((Twin))", {{2048}})
+                    "WHERE (Twin) = f.Id AND (k.Id) = ((Twin))", {{rows * 2}})
                 Check.Equal(IIF(disabled, 0, 3), SqlOptimizationCount("JoinHashIntersections") - intersections)
                 Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
                 Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
@@ -136,7 +139,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT COUNT(*) FROM FORCE broad_rows b JOIN prefix_rows p ON b.Extra = p.Flag " + ;
                     "JOIN fanout_rows f ON p.Id = f.Id JOIN probe_keys k ON b.Id = k.Id", {{12}})
                 Check.Equal(intersections, SqlOptimizationCount("JoinHashIntersections"))
-            }, 1024)
+            }, rows)
             RETURN
 
         [Fact];

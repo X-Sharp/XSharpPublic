@@ -2973,6 +2973,9 @@ FUNCTION TestAdaptiveJoin(large AS LOGIC) AS VOID
     END TRY
     RETURN
 
+FUNCTION UseCompactSqlFixture(eligible AS LOGIC) AS LOGIC
+    RETURN eligible .AND. Environment.GetEnvironmentVariable("XSHARP_SQL_STRESS") != "1"
+
 FUNCTION TestAdaptiveJoinSteps() AS VOID
     VAR savedOptimize := RuntimeState.Optimize
     VAR savedDeleted := SetDeleted()
@@ -2996,6 +2999,11 @@ FUNCTION TestAdaptiveJoinSteps() AS VOID
         LOCAL ids := {{1,1,2}, {1,1,3}, {34,34,4}} AS ARRAY
         // Row 65 repeats the first driving key. Only the filtered samples justify hashing.
         VerifyAdaptiveJoin("JOIN aj_right r ON " + keys + " WHERE l.Seq <= 64 AND r.Rid <= 64", 64, TRUE)
+        VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        IF UseCompactSqlFixture(!enabled)
+            // Only 1, 34 and 128 reach the tail. Keep both mixed keys and the filter boundary.
+            SELECT * FROM aj_right WHERE Rid IN (1, 4, 34, 65, 66, 128) INTO CURSOR aj_right READWRITE
+        ENDIF
         VAR adaptive := SqlOptimizationCount("AdaptiveHashJoins")
         VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
         VerifyIndexJoinKeys(sql, pairs, FALSE)
@@ -3022,7 +3030,6 @@ FUNCTION TestAdaptiveJoinSteps() AS VOID
         INDEX ON Rid TAG byrid
         INDEX ON Grp TAG bygrp
         OrdSetFocus(0)
-        VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         VAR buffered := SqlOptimizationCount("BufferedJoinRows")
         adaptive := SqlOptimizationCount("AdaptiveHashJoins")
         VerifyIndexJoinKeys(sql, pairs, FALSE)
@@ -3096,8 +3103,13 @@ FUNCTION TestJoinHashSwitch() AS VOID
         FOR VAR n := 1 TO 256
             INSERT INTO js_feed VALUES (n, 1, n)
         NEXT
+        VAR compact := UseCompactSqlFixture(!EmbeddedSqlRuntimeOptions.OptimizationsEnabled())
         CREATE CURSOR js_right (Nth I, Id I, Bucket I)
         FOR VAR n := 1 TO 257
+            // The reference scan only needs duplicates, misses and the probe boundaries.
+            IF compact .AND. n > 3 .AND. n != 129 .AND. n != 130 .AND. n < 256
+                LOOP
+            ENDIF
             INSERT INTO js_right VALUES (n, IIF(n == 1, 257, n), 1)
         NEXT
         INDEX ON Id TAG byid
@@ -3109,7 +3121,7 @@ FUNCTION TestJoinHashSwitch() AS VOID
         SELECT COUNT(*) AS hits FROM js_seed s JOIN js_feed f ON s.Id = f.Seed ;
             JOIN js_right r ON f.Seed = r.Bucket AND f.Seq = r.Nth INTO CURSOR js_out
         VerifySqlOptimization("JoinHashSwitches", switches)
-        VerifyTable(1, "Limit broad composite probes", TRUE, {{256}})
+        VerifyTable(1, "Limit broad composite probes", TRUE, {{IIF(compact, 6, 256)}})
         // Even after 257 seeks, cached duplicates still pass through the residual predicate.
         INSERT INTO js_feed VALUES (257, 1, 257)
         VerifyJoinHashSwitch({{257,1}}, FALSE)
@@ -3135,7 +3147,7 @@ FUNCTION TestJoinHashSwitch() AS VOID
 
         // Drive from the feed. Its progress predicts 259 probes against 257 filtered records.
         DbSelectArea("js_right")
-        FOR VAR n := 258 TO 1024
+        FOR VAR n := 258 TO IIF(compact, 259, 1024)
             DbAppend()
             FieldPut(1, n)
             FieldPut(2, n)
@@ -3159,7 +3171,7 @@ FUNCTION TestJoinHashSwitch() AS VOID
             JOIN js_feed f ON r.Id = f.Seq INTO CURSOR js_out
         VerifySqlOptimization("HashJoins", hashes)
         Xunit.Assert.Equal(switches, SqlOptimizationCount("JoinHashSwitches"))
-        VerifyTable(1, "Account for the remaining matches of a single driving record", TRUE, {{259}})
+        VerifyTable(1, "Account for the remaining matches of a single driving record", TRUE, {{IIF(compact, 9, 259)}})
 
         // Only the first of five seeds matches. Cap the estimate to avoid hashing all 1,024 rows.
         FOR VAR n := 2 TO 5

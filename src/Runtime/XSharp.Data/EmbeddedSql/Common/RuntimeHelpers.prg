@@ -279,51 +279,6 @@ INTERNAL STATIC CLASS SqlTableFiles
 
 END CLASS
 
-INTERNAL CLASS SqlSuspendedFilterEntry
-    INTERNAL WorkArea AS Workarea
-    INTERNAL SavedFilter AS DbFilterInfo
-
-    INTERNAL CONSTRUCTOR(wa AS Workarea, savedFilter AS DbFilterInfo)
-        SELF:WorkArea := wa
-        SELF:SavedFilter := savedFilter
-        RETURN
-END CLASS
-
-/// <summary>
-/// Temporarily suspends active work-area SET FILTER flags without mutating or
-/// recompiling caller filter expressions/codeblocks, restoring them on Restore().
-/// </summary>
-INTERNAL CLASS SqlFilterSuspensionScope
-    PRIVATE _suspendedFilters AS List<SqlSuspendedFilterEntry>
-
-    PRIVATE CONSTRUCTOR(suspendedFilters AS List<SqlSuspendedFilterEntry>)
-        SELF:_suspendedFilters := suspendedFilters
-        RETURN
-
-    INTERNAL STATIC METHOD Capture() AS SqlFilterSuspensionScope
-        LOCAL suspended := NULL AS List<SqlSuspendedFilterEntry>
-        FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
-            VAR rdd := RuntimeState.Workareas:GetRDD(area)
-            IF rdd IS Workarea VAR wa .AND. wa:SuspendFilter(OUT VAR savedFilter)
-                IF suspended == NULL
-                    suspended := List<SqlSuspendedFilterEntry>{}
-                ENDIF
-                suspended:Add(SqlSuspendedFilterEntry{wa, savedFilter})
-            ENDIF
-        NEXT
-        RETURN SqlFilterSuspensionScope{suspended}
-
-    INTERNAL METHOD Restore() AS VOID
-        IF SELF:_suspendedFilters == NULL
-            RETURN
-        ENDIF
-        FOREACH VAR entry IN SELF:_suspendedFilters
-            entry:WorkArea:RestoreFilter(entry:SavedFilter)
-        NEXT
-        SELF:_suspendedFilters:Clear()
-        RETURN
-END CLASS
-
 INTERNAL CLASS SqlDerivedTableMaterialization
     INTERNAL Query AS FoxSelectContext
     INTERNAL SourceIndex AS INT
@@ -567,26 +522,13 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD CanCopyFilter(source AS Workarea) AS LOGIC
-        IF source:HasActiveFilter .AND. !String.IsNullOrEmpty(source:FilterText)
-            // An explicit alias in the filter would still evaluate against the original area.
-            VAR lexer := XBaseLexer{source:FilterText}
-            LOCAL token AS XToken
-            DO WHILE (token := lexer:NextToken()) != NULL
-                IF token:Type == XTokenType.ALIAS .OR. token:Type == XTokenType.DOT .OR. token:Type == XTokenType.AMP
-                    RETURN FALSE
-                ENDIF
-            ENDDO
-        ENDIF
-        RETURN TRUE
-
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
         snapshot AS LOGIC, allowReaders AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             IF baseRdd != NULL
                 IF allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlDatabaseAdapter.CursorStorage(cursor) != NULL .AND. ;
-                   CanCopyFilter(cursor) .AND. SqlDatabaseAdapter.TryOpenCursorReader(cursor, cloneAlias)
+                   SqlDatabaseAdapter.TryOpenCursorReader(cursor, cloneAlias)
                     RETURN
                 ENDIF
                 IF !baseRdd:Flush()
@@ -595,43 +537,30 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 LOCAL canShare := baseRdd IS Workarea VAR wa .AND. wa:Shared AS LOGIC
                 LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
                 LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), SqlDatabaseAdapter.VfpDriver, baseRdd:Driver) AS STRING
-                LOCAL filterText := "" AS STRING
-                LOCAL copyFilter := TRUE AS LOGIC
-                IF baseRdd IS Workarea VAR filterWa
-                    copyFilter := filterWa:HasActiveFilter
-                ENDIF
-                IF copyFilter
-                    VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
-                    IF filterObj != NULL
-                        filterText := filterObj:ToString()
-                    ENDIF
-                ENDIF
-
+                LOCAL cloneRdd := NULL AS IRdd
                 IF canShare .AND. !String.IsNullOrEmpty(fullPath) .AND. File.Exists(fullPath)
-                    LOCAL opened := FALSE AS LOGIC
                     TRY
-                        opened := DbUseArea(TRUE, driver, fullPath, cloneAlias, TRUE, TRUE) .AND. ;
-                                  SqlWorkarea.TryGetRdd(cloneAlias) != NULL
+                        IF DbUseArea(TRUE, driver, fullPath, cloneAlias, TRUE, TRUE)
+                            cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
+                        ENDIF
                     CATCH AS Exception
-                        opened := FALSE
+                        cloneRdd := NULL
                     END TRY
-                    IF opened
-                        VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")
-                        TRY
-                            SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
-                            IF !String.IsNullOrWhiteSpace(filterText)
-                                SqlWorkarea.SelectAreaFast(cloneRdd:Area)
-                                DbSetFilter(filterText)
-                            ENDIF
-                        CATCH
-                            SqlTableFiles.CloseOwned(cloneRdd)
-                            THROW
-                        END TRY
-                        RETURN
-                    ENDIF
                 ENDIF
-
-                CreateSnapshotFromRdd(baseRdd, cloneAlias, snapshot)
+                VAR copyRows := cloneRdd == NULL
+                IF copyRows
+                    SqlWorkarea.SelectAreaFast(baseRdd:Area)
+                    cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
+                ENDIF
+                TRY
+                    SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
+                    IF copyRows
+                        CopySnapshotRows(baseRdd, cloneRdd, snapshot)
+                    ENDIF
+                CATCH
+                    SqlTableFiles.CloseOwned(cloneRdd)
+                    THROW
+                END TRY
                 RETURN
             ENDIF
 
@@ -648,20 +577,14 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING, physical AS LOGIC) AS VOID
-        LOCAL cloneRdd := NULL AS IRdd
-        VAR areaScope := SqlWorkAreaScope.Capture()
+    PRIVATE STATIC METHOD CopySnapshotRows(baseRdd AS IRdd, cloneRdd AS IRdd, physical AS LOGIC) AS VOID
         LOCAL savedRecNo := (LONG)baseRdd:RecNo AS LONG
         LOCAL wasBof := baseRdd:BoF AS LOGIC
         LOCAL wasEof := baseRdd:EoF AS LOGIC
         TRY
-            SqlWorkarea.SelectAreaFast(baseRdd:Area)
-            VAR sourceStruct := SqlEngine.ReadSqlSchema(baseRdd)
-            cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias)
-            SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
             IF physical
-                // UPDATE FROM evaluates physical rows independently of the caller's filter.
+                // UPDATE FROM needs the original physical record numbers and deletion flags.
                 SqlWorkarea.GoToChecked(baseRdd, 1)
             ELSE
                 SqlWorkarea.GoTopChecked(baseRdd)
@@ -674,7 +597,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 NEXT
                 IF physical
                     IF baseRdd:Deleted .AND. !cloneRdd:Delete()
-                        SqlWorkarea.ThrowRddError("Copy deleted row", cloneAlias)
+                        SqlWorkarea.ThrowRddError("Copy deleted row", cloneRdd:Alias)
                     ENDIF
                     SqlWorkarea.GoToChecked(baseRdd, baseRdd:RecNo + 1u)
                 ELSE
@@ -682,11 +605,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 ENDIF
             ENDDO
             SqlWorkarea.GoTopChecked(cloneRdd)
-        CATCH
-            SqlTableFiles.CloseOwned(cloneRdd)
-            THROW
         FINALLY
-            SqlEngine.RestoreSourcePosition(baseRdd, savedRecNo, wasBof, wasEof, areaScope)
+            SqlEngine.RestoreRecordPosition(baseRdd, savedRecNo, wasBof, wasEof)
         END TRY
         RETURN
 
@@ -708,22 +628,30 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 SqlEngine.RecordCleanupFailure(REF failures, failure)
             END TRY
         NEXT
+        SELF:_entries:Clear()
         TRY
             SELF:_dmlSources?:CloseNewlyOpenedSources()
         CATCH failure AS Exception
             SqlEngine.RecordCleanupFailure(REF failures, failure)
         END TRY
         IF SELF:_positions != NULL
+            VAR restoreOnly := failures == NULL
             FOREACH VAR saved IN SELF:_positions
                 VAR rdd := saved:Item1
-                IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd) .AND. ;
-                    (rdd:RecNo != saved:Item2 .OR. rdd:BoF != saved:Item3 .OR. rdd:EoF != saved:Item4)
-                    SqlEngine.RestoreRecordPosition(rdd, saved:Item2, saved:Item3, saved:Item4)
-                ENDIF
+                TRY
+                    IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd) .AND. ;
+                        (rdd:RecNo != saved:Item2 .OR. rdd:BoF != saved:Item3 .OR. rdd:EoF != saved:Item4)
+                        SqlEngine.RestoreRecordPosition(rdd, saved:Item2, saved:Item3, saved:Item4)
+                    ENDIF
+                CATCH failure AS Exception
+                    SqlEngine.RecordCleanupFailure(REF failures, failure)
+                END TRY
             NEXT
             SELF:_positions:Clear()
+            IF restoreOnly .AND. failures?:Count == 1
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]):Throw()
+            ENDIF
         ENDIF
-        SELF:_entries:Clear()
         SqlEngine.ThrowCleanupFailures(failures)
         RETURN
 END CLASS
@@ -956,7 +884,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Allocate the error list only on the exceptional path.
     INTERNAL STATIC METHOD ReleaseSqlSources(statementFailure AS Exception, sources AS SqlSourceWorkAreaScope, ;
         derived AS SqlDerivedTableScope, area AS SqlWorkAreaScope, restoreArea := TRUE AS LOGIC, ;
-        filters := NULL AS SqlFilterSuspensionScope, opened := NULL AS List<IRdd>, reads := NULL AS IDisposable) AS VOID
+        opened := NULL AS List<IRdd>, reads := NULL AS IDisposable) AS VOID
         LOCAL failures := NULL AS List<Exception>
         IF opened != NULL
             TRY
@@ -972,11 +900,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         TRY
             derived:Dispose()
-        CATCH failure AS Exception
-            RecordCleanupFailure(REF failures, failure)
-        END TRY
-        TRY
-            filters?:Restore()
         CATCH failure AS Exception
             RecordCleanupFailure(REF failures, failure)
         END TRY

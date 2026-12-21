@@ -247,7 +247,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyCount("Id > 32 AND Rev > 32 AND SqlVolatileProbe(Id) > 990", 2)
                 VAR predicate := "Id > 32 AND Rev > 32"
                 DbSetFilter("Id < 40")
-                VerifyCount(predicate, 7)
+                VerifyCount(predicate, 960)
                 DbClearFilter()
                 OrdSetFocus("byid")
                 DbGoTo(512)

@@ -92,19 +92,13 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         IF !CoreDb.UseCursorAgain(TRUE, source, aliasName)
             SqlWorkarea.ThrowRddError("Open SQL source", source:Alias)
         ENDIF
-        IF order > 0 .OR. source:HasActiveFilter
+        IF order > 0
             VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
             TRY
-                IF order > 0
-                    IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
-                        SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
-                    ENDIF
-                    reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
+                IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
+                    SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
                 ENDIF
-                // SetFilter clones the filter state and retains the actual codeblock.
-                IF source:HasActiveFilter .AND. !reader:SetFilter(source:FilterInfo)
-                    SqlWorkarea.ThrowRddError("Set SQL source filter", aliasName)
-                ENDIF
+                reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
                 SqlWorkarea.GoTopChecked(reader)
             CATCH
                 SqlTableFiles.CloseOwned(reader)

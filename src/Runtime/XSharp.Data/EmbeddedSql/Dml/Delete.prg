@@ -23,7 +23,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR filterScope := SqlFilterSuspensionScope.Capture()
         LOCAL sourceContext := deleteContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
@@ -55,7 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, filterScope)
+            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
         END TRY
 
     PRIVATE STATIC METHOD PrepareDeletePlan(whereClause AS SqlExpressionContext, ;

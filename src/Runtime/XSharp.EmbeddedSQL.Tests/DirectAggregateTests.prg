@@ -90,7 +90,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(3, (INT)RecNo())
                 DbSelectArea("broad_rows")
                 DbSetFilter("Id = 2")
-                VerifyJoinCount(sql + "Id", {{2}})
+                VerifyJoinCount(sql + "Id", {{3}})
                 DbClearFilter()
                 OrdSetFocus("byid")
                 VerifyJoinCount(sql + "Id", {{3}})
@@ -313,7 +313,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             BroadRangeTests.WithRows(disabled, { =>
                 VAR sql := "SELECT COUNT(Id), MAX(Id) FROM broad_rows"
                 DbSetFilter("Id <= 3")
-                Verify(sql, {{3, 3}})
+                Verify(sql, {{1024, 1024}})
                 DbClearFilter()
                 OrdSetFocus("byid")
                 Verify(sql, {{1024, 1024}})

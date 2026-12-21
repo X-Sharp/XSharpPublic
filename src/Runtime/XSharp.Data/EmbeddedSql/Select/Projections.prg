@@ -1570,7 +1570,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, NULL, openedTables)
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, openedTables)
         END TRY
 END CLASS
 

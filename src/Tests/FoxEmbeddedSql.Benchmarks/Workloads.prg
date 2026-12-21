@@ -362,6 +362,28 @@ FUNCTION TemporaryCursorCdxBenchmark(rows AS INT, warmups AS INT, iterations AS 
     ENDIF
     RETURN
 
+FUNCTION SqlFiltersBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(2048)
+    FOREACH VAR filtered IN <LOGIC>{FALSE, TRUE}
+        Console.WriteLine(IIF(filtered, "  Alias-qualified filter", "  No filter"))
+        DbSelectArea("exact_rows")
+        IF filtered
+            // Match every row so earlier runtimes perform the same work, including the self-join.
+            DbSetFilter("exact_rows->id > 0")
+        ENDIF
+        TRY
+            ReportExactAggregate(warmups, iterations, "SUM(bucket)", <INT>{1024})
+            MeasureCursorAliases("Indexed self-join", "SELECT COUNT(*) FROM exact_rows a JOIN exact_rows b ON a.id = b.id", ;
+                { => VerifyResultCount(2048) }, warmups, iterations)
+            DbSelectArea("exact_rows")
+            ReportCandidateDml(warmups, iterations, "id = 1024", <INT>{1024}, TRUE)
+        FINALLY
+            DbSelectArea("exact_rows")
+            DbClearFilter()
+        END TRY
+    NEXT
+    RETURN
+
 FUNCTION ExclusiveTableAliasesBenchmark(rows AS INT, warmups AS INT, iterations AS INT) AS VOID
     CreateTemporaryInput(rows)
     SELECT * FROM temp_input INTO TABLE alias_input

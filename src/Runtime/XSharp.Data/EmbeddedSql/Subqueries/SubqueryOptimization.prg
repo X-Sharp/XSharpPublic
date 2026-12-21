@@ -104,9 +104,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF oRdd == NULL
             RETURN
         ENDIF
-        IF wasBof .AND. !wasEof
-            SqlWorkarea.GoTopChecked(oRdd)
-            SqlWorkarea.SkipChecked(oRdd, -1)
+        IF wasBof .AND. wasEof
+            IF oRdd IS Workarea VAR area .AND. area:HasActiveFilter
+                // Finish a filtered GoTop at EOF. SkipFilter restores BOF without
+                // executing the caller's filter or rescanning a hidden table.
+                SqlWorkarea.GoToChecked(oRdd, 0)
+                area:Top := TRUE
+                IF !oRdd:SkipFilter(1)
+                    SqlWorkarea.ThrowRddError("Restore filtered position", oRdd:Alias)
+                ENDIF
+            ELSE
+                SqlWorkarea.GoTopFiltered(oRdd)
+            ENDIF
+        ELSEIF wasBof
+            SqlWorkarea.GoTopFiltered(oRdd)
+            SqlWorkarea.SkipFiltered(oRdd, -1)
         ELSEIF wasEof
             SqlWorkarea.GoBottomChecked(oRdd)
             SqlWorkarea.SkipChecked(oRdd, 1)

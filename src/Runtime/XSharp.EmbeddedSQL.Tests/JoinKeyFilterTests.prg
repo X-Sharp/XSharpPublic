@@ -449,7 +449,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows("SELECT TOP 2 b.Id FROM broad_rows b INNER JOIN probe_keys k " + ;
                     "ON b.Id = k.Id ORDER BY b.Id DESC", {{100}, {8}})
                 DbSetFilter("Id < 10")
-                BroadRangeTests.VerifyRows(sql, {{4}})
+                BroadRangeTests.VerifyRows(sql, {{5}})
                 DbClearFilter()
                 OrdSetFocus("byid")
                 BroadRangeTests.VerifyRows(sql, {{5}})
@@ -457,7 +457,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("probe_keys")
                 DbSetFilter("Seq > 3")
                 DbSelectArea("broad_rows")
-                BroadRangeTests.VerifyRows(sql, {{2}})
+                BroadRangeTests.VerifyRows(sql, {{5}})
                 DbSelectArea("probe_keys")
                 DbClearFilter()
                 DbSelectArea("broad_rows")

@@ -112,7 +112,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 RuntimeState.FloatDelta := 0
                 VAR sql := CountRows + "Twin IN (1, 2)"
                 DbSetFilter("Id <= 12")
-                BroadRangeTests.VerifyRows(sql, {{2}})
+                BroadRangeTests.VerifyRows(sql, {{1014}})
                 DbClearFilter()
                 OrdSetFocus("byid")
                 BroadRangeTests.VerifyRows(sql, {{1014}})

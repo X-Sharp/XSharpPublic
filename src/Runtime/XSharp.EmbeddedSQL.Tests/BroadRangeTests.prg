@@ -248,7 +248,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyCount("MaybeId > 0", 1024, FALSE)
                 VerifyCount("Id > 0 AND SqlVolatileProbe(Id) > 2", 1023, FALSE)
                 DbSetFilter("Id <= 5")
-                VerifyCount("Id > 0", 5, FALSE)
+                VerifyCount("Id > 0", 1025, FALSE)
                 DbClearFilter()
                 OrdSetFocus("byid")
                 VerifyCount("Id > 0", 1025, FALSE)

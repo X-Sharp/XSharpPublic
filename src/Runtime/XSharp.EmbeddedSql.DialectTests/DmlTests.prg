@@ -87,6 +87,59 @@ FUNCTION CheckWrites(path AS STRING, driver AS STRING, minimum AS INT) AS VOID
     Assert.True(DbUnlock())
     RETURN
 
+STATIC FUNCTION VerifyStockFilter() AS VOID
+    Assert.Equal("STOCK", Alias():ToUpperInvariant())
+    Assert.Equal("id = 2", DbFilter())
+    DbGoTop()
+    Assert.Equal(2, (INT)FieldGet(1))
+    DbSkip()
+    Assert.True(Eof())
+    RETURN
+
+FUNCTION CheckWorkAreaFilters(path AS STRING, driver AS STRING) AS VOID
+    CreateWriteTable(path, driver)
+    INSERT INTO stock VALUES (1, 10, "one")
+    INSERT INTO stock VALUES (2, 20, "two")
+    Assert.True(DbSetFilter({|| (INT)FieldGet(1) == 2}, "id = 2"))
+    VerifyStockFilter()
+
+    SELECT id FROM stock WHERE id = 1 INTO CURSOR hiddenrow
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(1, (INT)FieldGet(1))
+    SELECT stock
+    VerifyStockFilter()
+    SELECT a.id FROM stock a JOIN stock b ON a.id = b.id INTO CURSOR pairs
+    Assert.Equal(2, RuntimeState.Tally)
+    SELECT stock
+    VerifyStockFilter()
+
+    UPDATE stock SET qty = 11 WHERE id = 1
+    Assert.Equal(1, RuntimeState.Tally)
+    VerifyStockFilter()
+    Assert.ThrowsAny<Error>({ =>
+        UPDATE stock SET qty = "invalid" WHERE id = 1
+    })
+    Assert.Equal(1, RuntimeState.Tally)
+    VerifyStockFilter()
+
+    INSERT INTO stock SELECT id + 2, qty, label FROM stock WHERE id = 1
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(3, (INT)FieldGet(1))
+    Assert.Equal(11, (INT)FieldGet(2))
+    VerifyStockFilter()
+    DELETE FROM stock WHERE id = 1
+    Assert.Equal(1, RuntimeState.Tally)
+    VerifyStockFilter()
+    DbGoTo(1)
+    Assert.True(Deleted())
+    SELECT id FROM stock WHERE id = 1 INTO CURSOR hiddenrow
+    Assert.Equal(1, RuntimeState.Tally)
+    SetDeleted(TRUE)
+    SELECT id FROM stock WHERE id = 1 INTO CURSOR hiddenrow
+    Assert.Equal(0, RuntimeState.Tally)
+    SetDeleted(FALSE)
+    RETURN
+
 FUNCTION CheckWriteFailures(path AS STRING, driver AS STRING) AS VOID
     CreateWriteTable(path, driver)
     INSERT INTO stock VALUES (1, 42, "original")

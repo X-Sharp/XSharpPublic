@@ -392,6 +392,8 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     PRIVATE METHOD SeekMatches(normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
         TRY
+            // A callback can set a filter after this index was chosen.
+            USING VAR filter := SqlFilterScope{SELF:_innerRdd}
             VAR matches := List<LONG>{}
             // Traverse up to full physical table count because duplicate index entries precede subset filtering.
             IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;

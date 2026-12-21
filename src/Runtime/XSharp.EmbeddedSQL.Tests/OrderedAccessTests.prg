@@ -142,8 +142,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT MIN(Id)" + Filtered, {{1}}, Endpoints, FALSE)
                 OrdSetFocus(0)
                 DbSetFilter("Id >= 5")
-                Verify(sql + " ORDER BY Qty", {{5}, {6}}, Ordered, FALSE)
-                Verify("SELECT MIN(Id)" + Filtered, {{5}}, Endpoints, FALSE)
+                Verify(sql + " ORDER BY Qty", {{1}, {2}}, Ordered, FALSE)
+                Verify("SELECT MIN(Id)" + Filtered, {{1}}, Endpoints, FALSE)
                 DbClearFilter()
                 SET OPTIMIZE OFF
                 Verify(sql + " ORDER BY Qty", {{1}, {2}}, Ordered, FALSE)

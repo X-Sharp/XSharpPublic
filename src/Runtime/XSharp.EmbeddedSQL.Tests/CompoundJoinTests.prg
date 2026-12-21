@@ -255,7 +255,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows r LEFT JOIN join_keys j ON r.Id = j.Id WHERE " + ;
                     predicate, {{72}})
                 DbSetFilter("Id < 10")
-                BroadRangeTests.VerifyRows(sql, {{2}})
+                BroadRangeTests.VerifyRows(sql, {{3}})
                 DbClearFilter()
                 OrdSetFocus("byid")
                 BroadRangeTests.VerifyRows(sql, {{3}})

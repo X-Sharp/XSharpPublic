@@ -138,6 +138,36 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN RuntimeState.DataSession:CurrentWorkarea
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD FilterDuringJoin(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                CREATE CURSOR feed (id I)
+                FOR VAR n := 1 TO 6
+                    INSERT INTO feed VALUES (n)
+                NEXT
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                driver:OnSkip := { =>
+                    VAR saved := Select()
+                    TRY
+                        DbSelectArea("feed")
+                        DbSetFilter("id = 6")
+                    FINALLY
+                        DbSelectArea(saved)
+                    END TRY
+                }
+                VAR before := SqlOptimizationCount("IndexJoins")
+                SELECT f.id FROM faultrows f JOIN feed j ON f.id = j.id INTO CURSOR matches
+                VerifyTable(3, "Filter changed between probes", TRUE, {{1}, {2}, {3}})
+                VerifySqlOptimization("IndexJoins", before)
+                DbSelectArea("feed")
+                Check.Equal("id = 6", DbFilter())
+                DbGoTop()
+                Check.Equal(6, (INT)RecNo())
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD JoinCountReadFailure(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
@@ -519,6 +549,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         INSERT INTO feed VALUES (1)
                         INSERT INTO feed VALUES (2)
                         INSERT INTO feed VALUES (3)
+                        DbSetFilter("id = 3")
+                        DbGoTo(1)
                     ENDIF
                     CREATE CURSOR destrows (id I, qty I)
                     INSERT INTO destrows VALUES (2, 100)
@@ -560,6 +592,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.Equal("DESTROWS", Alias():ToUpperInvariant())
                     Check.Equal(deleting, Deleted())
                     Check.Equal(IIF(deleting, 100, 20), (INT)FieldGet(2))
+                    IF joined
+                        DbSelectArea("feed")
+                        Check.Equal(1, (INT)RecNo())
+                        Check.Equal("id = 3", DbFilter())
+                    ENDIF
                 }, disabled)
             NEXT
             RETURN
@@ -619,7 +656,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
                 INDEX ON id TAG byid
-                DbSetFilter("id > 0")
+                DbSetFilter("id > 1")
                 driver:Fault := "skip"
                 Check.ThrowsAny<RddError>({ =>
                     SELECT id FROM faultrows INTO TABLE failedtable
@@ -629,12 +666,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.False(String.IsNullOrEmpty(driver:FilterText))
                 driver:Fault := "field"
                 PRIVATE savedResult := 42
-                VAR failure := Check.ThrowsAny<RddError>({ =>
+                // The projection reads the field directly, outside filter evaluation.
+                VAR failure := Check.ThrowsAny<IOException>({ =>
                     SELECT id FROM faultrows INTO ARRAY savedResult
                 })
                 Check.Equal("Field read failed", failure:Message)
                 Check.Equal(42, (INT)savedResult)
                 Check.Equal(1, RuntimeState.DataSession:OpenAliases:Count)
+                DbGoTop()
+                Check.Equal(2, (INT)RecNo())
             }, disabled)
             RETURN
 
@@ -1053,8 +1093,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSetFilter("id <= 3")
                 driver:QtyReads := 0
                 SELECT COUNT(qty) FROM faultrows WHERE bucket + 1 <= 16 INTO CURSOR hits
-                VerifyTable(1, "Filtered counts retain field reads", TRUE, {{3}})
-                Check.Equal(3, driver:QtyReads)
+                VerifyTable(1, "An active filter retains field reads for all SQL matches", TRUE, {{512}})
+                Check.Equal(512, driver:QtyReads)
 
                 SELECT faultrows
                 DbClearFilter()

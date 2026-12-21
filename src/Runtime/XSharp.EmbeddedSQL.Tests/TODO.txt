@@ -1,5 +1,4 @@
 [P1][SQL] Support NVL() and EVL() in shared SQL expressions without XSharp.VFP.
-[P1][SQL] Preserve source filter semantics for duplicate SQL readers with alias-bound or opaque filter codeblocks. Consider snapshotting record visibility with RecordBitmap.
 [P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
 [P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
 [P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().

@@ -166,7 +166,7 @@ FUNCTION TestCountStarPlans() AS VOID
         SELECT count_src
         DbSetFilter("Id = 4")
         SELECT COUNT(*) FROM count_src INTO CURSOR count_res
-        VerifyTable(1, "Filtered count", TRUE, {{1}})
+        VerifyTable(1, "COUNT ignores SET FILTER", TRUE, {{4}})
         SELECT count_src
         DbClearFilter()
         OrdSetFocus("bygrp")
@@ -283,7 +283,7 @@ FUNCTION TestIndexMinMax() AS VOID
         OrdSetFocus(0)
         DbSetFilter("Label <> 'A'")
         SELECT MAX(Id) FROM edge_src INTO CURSOR edge_res
-        VerifyTable(1, "Active filter", TRUE, {{5}})
+        VerifyTable(1, "MAX ignores SET FILTER", TRUE, {{9}})
         SELECT edge_src
         DbClearFilter()
         RuntimeState.FloatDelta := 0.01
@@ -699,7 +699,7 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
         OrdSetFocus(0)
         DbSetFilter("Rid >= 12")
         SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
-        VerifyTable(6, "An active filter uses the normal scan", TRUE)
+        VerifyTable(7, "An active filter uses the normal scan", TRUE)
         DbSelectArea("or_right")
         DbClearFilter()
         Xunit.Assert.Equal(independentBefore, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
@@ -1092,9 +1092,9 @@ FUNCTION TestMembershipBitmap() AS VOID
             THROW Exception{"Could not create membership bitmap index"}
         ENDIF
         OrdSetFocus("BMFlag")
-        DbSetFilter("Id >= 2")
+        DbSetFilter("Id >= 3")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
-        VerifyTable(2, "Membership should preserve filter and index traversal", TRUE, {{2}, {4}})
+        VerifyTable(2, "Membership ignores SET FILTER and preserves index traversal", TRUE, {{2}, {4}})
         DbSelectArea("bitmap_outer")
         IF String.IsNullOrWhiteSpace((STRING)DbInfo(DBI_DBFILTER))
             THROW Exception{"Membership scan cleared the source filter"}
@@ -1357,7 +1357,7 @@ FUNCTION TestNegatedBitmapPredicate() AS VOID
     DbSelectArea("negated_rows")
     DbSetFilter({ => (INT)FieldGet(1) != 1 }, "Id != 1")
     TRY
-        VerifyNegatedBitmapQuery({{3}, {5}}, FALSE, 0)
+        VerifyNegatedBitmapQuery({{1}, {3}, {5}}, FALSE, 0)
     FINALLY
         DbSelectArea("negated_rows")
         DbSetFilter(NULL)
@@ -1962,7 +1962,7 @@ FUNCTION TestExactBitmapPlans() AS VOID
         OrdSetFocus(0)
         DbSetFilter("Id >= 3")
         SELECT Id FROM exact_rows WHERE Units = 20 INTO CURSOR exact_result
-        VerifyTable(1, "Active filter controls visibility", TRUE, {{3}})
+        VerifyTable(2, "WHERE controls visibility despite SET FILTER", TRUE, {{2}, {3}})
         Xunit.Assert.Equal(plans, SqlOptimizationCount("ExactBitmapPlans"))
 
         DbSelectArea("exact_rows")
@@ -2345,9 +2345,9 @@ FUNCTION TestIndexOrderFallbacks() AS VOID
         OrdSetFocus(0)
         DbSetFilter("Id > 2")
         SELECT TOP 1 Id FROM top_guard ORDER BY Id INTO CURSOR best
-        VerifyTable(1, "Filtered source", TRUE, {{3}})
+        VerifyTable(1, "Ordered TOP ignores SET FILTER", TRUE, {{1}})
         SELECT Id FROM top_guard ORDER BY Id INTO CURSOR best
-        VerifyTable(3, "Preserve filter", TRUE, {{3}, {4}, {5}})
+        VerifyTable(5, "Ordered scan ignores SET FILTER", TRUE, {{1}, {2}, {3}, {4}, {5}})
         SELECT top_guard
         DbClearFilter()
 
@@ -2813,7 +2813,7 @@ FUNCTION TestIndexJoinKeySelection() AS VOID
         OrdDescend("byrid",, FALSE)
         OrdSetFocus(0)
         DbSetFilter("Rid >= 8")
-        VerifyIndexJoinKeys(sql, {{1,16}, {3,8}, {4,8}}, FALSE, FALSE)
+        VerifyIndexJoinKeys(sql, pairs, FALSE, FALSE)
         DbSelectArea("rank_r")
         DbClearFilter()
         SET DELETED ON
@@ -4197,9 +4197,9 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
         SELECT gj_m
         DbSetFilter("Id > 2")
         SELECT m.Id FROM gj_l l LEFT JOIN gj_m m ON l.Id = m.Id INTO CURSOR oj_res
-        VerifyTable(3, "Filtered right source", TRUE, {{NULL}, {NULL}, {NULL}})
+        VerifyTable(3, "Ignore SET FILTER on the right", TRUE, {{NULL}, {2}, {NULL}})
         SELECT m.Id, l.Id FROM gj_m m FULL JOIN gj_l l ON m.Id = l.Id INTO CURSOR oj_res
-        VerifyTable(3, "Filtered left source", TRUE, {{NULL, 1}, {NULL, 2}, {NULL, 3}})
+        VerifyTable(3, "Ignore SET FILTER on the left", TRUE, {{2, 2}, {NULL, 1}, {NULL, 3}})
         SELECT gj_m
         DbClearFilter()
         SELECT gj_l

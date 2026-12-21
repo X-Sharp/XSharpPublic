@@ -40,6 +40,11 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WorkAreaFilters(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWorkAreaFilters(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
     PUBLIC METHOD WriteFailures(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckWriteFailures(path, driver) })
         RETURN

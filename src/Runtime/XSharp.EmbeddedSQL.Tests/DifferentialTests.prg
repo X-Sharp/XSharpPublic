@@ -148,7 +148,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 OrdScope(0, NIL)
                 OrdSetFocus(0)
                 DbSetFilter("id <= 16")
-                VerifyOrderedResult("SELECT TOP 10 PERCENT id FROM top_rows ORDER BY id", {{1}, {2}})
+                VerifyOrderedResult("SELECT TOP 10 PERCENT id FROM top_rows ORDER BY id", {{1}, {2}, {3}, {4}})
                 DbClearFilter()
                 DbGoTo(1)
                 DbDelete()

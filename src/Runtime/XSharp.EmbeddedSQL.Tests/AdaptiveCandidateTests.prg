@@ -131,7 +131,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(sql, {{3}})
                 OrdSetFocus(0)
                 DbSetFilter("Id < 100")
-                BroadRangeTests.VerifyRows(sql, {{2}})
+                BroadRangeTests.VerifyRows(sql, {{3}})
                 DbClearFilter()
                 DbGoTo(949)
                 DbDelete()

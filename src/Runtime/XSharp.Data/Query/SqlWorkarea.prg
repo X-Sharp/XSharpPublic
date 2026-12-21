@@ -59,6 +59,29 @@ INTERNAL STRUCTURE SqlWorkAreaScope IMPLEMENTS IDisposable
         RETURN
 END STRUCTURE
 
+// Only SQL navigation ignores SET FILTER. A function called by the statement
+// can still use ordinary xBase navigation, even on the same work area.
+INTERNAL STRUCTURE SqlFilterScope IMPLEMENTS IDisposable
+    PRIVATE _filter AS DbFilterInfo
+
+    INTERNAL CONSTRUCTOR(rdd AS IRdd)
+        IF rdd IS Workarea VAR area .AND. area:HasActiveFilter .AND. area:FilterInfo:FilterBlock != NULL
+            // An exclusive CDX can cache an empty filtered view in the BOF and EOF flags.
+            IF area:BoF .AND. area:EoF
+                SqlWorkarea.GoToChecked(rdd, 0)
+            ENDIF
+            SELF:_filter := area:FilterInfo
+            SELF:_filter:Active := FALSE
+        ENDIF
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        IF SELF:_filter != NULL .AND. SELF:_filter:FilterBlock != NULL
+            SELF:_filter:Active := TRUE
+        ENDIF
+        RETURN
+END STRUCTURE
+
 /// <summary>
 /// Low-overhead IRdd resolution, direct navigation/write helpers, and metadata
 /// access shared across XSharp.Data.Query and XSharp.VFP embedded SQL.
@@ -159,18 +182,30 @@ INTERNAL STATIC CLASS SqlWorkarea
         RETURN
 
     INTERNAL STATIC METHOD GoTopChecked(rdd AS IRdd) AS VOID
-        IF !rdd:GoTop()
-            THROW RddError{"GoTop failed on work area: " + rdd:Alias}
-        ENDIF
+        USING VAR filter := SqlFilterScope{rdd}
+        GoTopFiltered(rdd)
         RETURN
 
     INTERNAL STATIC METHOD GoBottomChecked(rdd AS IRdd) AS VOID
+        USING VAR filter := SqlFilterScope{rdd}
         IF !rdd:GoBottom()
             THROW RddError{"GoBottom failed on work area: " + rdd:Alias}
         ENDIF
         RETURN
 
     INTERNAL STATIC METHOD SkipChecked(rdd AS IRdd, count AS INT) AS VOID
+        USING VAR filter := SqlFilterScope{rdd}
+        SkipFiltered(rdd, count)
+        RETURN
+
+    // Position restoration and optimizer-created filters need normal RDD visibility.
+    INTERNAL STATIC METHOD GoTopFiltered(rdd AS IRdd) AS VOID
+        IF !rdd:GoTop()
+            THROW RddError{"GoTop failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD SkipFiltered(rdd AS IRdd, count AS INT) AS VOID
         IF !rdd:Skip(count)
             THROW RddError{"Skip failed on work area: " + rdd:Alias}
         ENDIF

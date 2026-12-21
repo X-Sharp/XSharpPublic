@@ -23,6 +23,7 @@ FUNCTION ProcessInvoices(minimum AS INT) AS VOID
 - INSERT FROM ARRAY treats a flat array as one record and nested arrays as rows. Wrap each value of a single-column SELECT result in its own row before reinserting it. INSERT FROM NAME matches object members to fields. INSERT FROM MEMVAR reads matching variables, preferring field aliases over physical names.
 - INSERT accepts an optional column list. VALUES expressions compile in the caller's dialect. Use `NIL` for a null value in a nullable field. INSERT SELECT reads the source before appending, including when source and target are the same table.
 - UPDATE supports FROM, joins and subqueries. DELETE supports comma-separated sources with an explicit target. For example, `DELETE i FROM invoices i, archive a WHERE i.id = a.id`.
+- SELECT, INSERT SELECT, UPDATE and DELETE ignore `SET FILTER` and honor `SET DELETED`. Programs that relied on a work-area filter may now read or change more rows. Use `WHERE` to restrict them. Ordinary xBase navigation still honors the filter.
 - `RuntimeState.Tally` reports the number of rows selected, inserted by SELECT or FROM ARRAY, updated or deleted. INSERT VALUES, FROM NAME and FROM MEMVAR preserve the previous count.
 - SQL acquires missing record locks on shared tables and releases its own locks. Existing caller locks remain in place. If a later row fails, earlier writes can remain in the table.
 - SQL uses `Set.SqlAnsi` for comparisons. The host dialect retains its own SET ANSI command. Macro expressions use the functions available in the application.

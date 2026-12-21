@@ -104,6 +104,10 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         LOCAL openedByOptimizer := FALSE AS LOGIC
         LOCAL rdd := SqlWorkarea.TryGetRdd(tableName) AS IRdd
         IF rdd != NULL
+            // CDX can treat a filtered BOF + EOF as an empty index. Let the scan restart it.
+            IF rdd IS Workarea VAR area .AND. area:HasActiveFilter .AND. area:BoF .AND. area:EoF
+                RETURN FALSE
+            ENDIF
             SqlWorkarea.SelectAreaFast(rdd:Area)
         ELSE
             IF XSharp.Data.Sql.SqlDatabaseAdapter.OpenSourcesOnly

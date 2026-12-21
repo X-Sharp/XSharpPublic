@@ -257,7 +257,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT MIN(Score) FROM range_rows WHERE Score >= 1", {{2}}, "IndexRangeMinMaxPlans", FALSE)
                 OrdSetFocus(0)
                 DbSetFilter("Id < 8")
-                Verify("SELECT MAX(Score) FROM range_rows WHERE Score >= 1", {{5}}, "IndexRangeMinMaxPlans", FALSE)
+                Verify("SELECT MAX(Score) FROM range_rows WHERE Score >= 1", {{9}}, "IndexRangeMinMaxPlans", FALSE)
                 DbClearFilter()
                 SET OPTIMIZE OFF
                 Verify("SELECT TOP 1 Id FROM range_rows WHERE Score >= 1 ORDER BY Score", {{5}, {7}}, "IndexRangeOrderPlans", FALSE)

@@ -2566,7 +2566,7 @@ STATIC FUNCTION TestJoinedExists() AS VOID
     OrdSetFocus(0)
     DbSetFilter("Allowed = 9")
     SELECT Id FROM ex_target WHERE EXISTS (SELECT 1 FROM ex_source s CROSS JOIN ex_keys k) INTO CURSOR ex_result
-    VerifyTable(0, "Filtered inner source", TRUE)
+    VerifyTable(4, "Joined EXISTS ignores the inner source filter", TRUE)
     DbSelectArea("ex_keys")
     DbSetFilter(NULL)
     TRY
@@ -3166,14 +3166,14 @@ FUNCTION TestCrossJoinFunctionality() AS VOID
         WHERE a.Id = 1 AND b.Id = 2
     VerifyTable(2, "Failed: Duplicate candidate rows were collapsed", TRUE)
 
-    // Existing RDD filters must remain in effect through candidate generation.
+    // Candidate generation must ignore SET FILTER and leave the caller's filter intact.
     DbSelectArea("cross_join_table_b")
     DbSetFilter("Id = 2")
     SELECT a.Name, b.Desc ;
         FROM cross_join_table_a a ;
         CROSS JOIN cross_join_table_b b ;
         WHERE b.Id >= 2
-    VerifyTable(4, "Failed: SELECT ignored an active source-table filter", TRUE)
+    VerifyTable(6, "CROSS JOIN applies WHERE independently of SET FILTER", TRUE)
     DbSelectArea("cross_join_table_b")
     IF String.IsNullOrWhiteSpace((STRING)DbInfo(DBI_DBFILTER))
         THROW Exception{"SELECT cleared the source-table filter"}
@@ -5379,7 +5379,7 @@ FUNCTION TestIndexJoin() AS VOID
         ("index_join_left")->DbSetFilter("LeftName <> 'Left C'")
         SELECT lhs.LeftName FROM index_join_left lhs ;
             JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T.
-        VerifyTable(3, "Filtered outer rows keep fresh probes", TRUE)
+        VerifyTable(4, "An outer filter keeps fresh probes without restricting SQL rows", TRUE)
         Xunit.Assert.Equal(hits, SqlOptimizationCount("IndexJoinCacheHits"))
     FINALLY
         SET DELETED (previousDeleted)

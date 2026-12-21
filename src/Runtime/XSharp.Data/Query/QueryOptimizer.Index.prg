@@ -157,11 +157,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             VAR targetRdd := scope:TargetRdd
             DbSetFilter(NULL)
             DbSetFilter(filterExpr)
-            SqlWorkarea.GoTopChecked(targetRdd)
+            SqlWorkarea.GoTopFiltered(targetRdd)
 
             DO WHILE !targetRdd:EoF
                 result:SetMatchState((LONG)targetRdd:RecNo, RecordBitmap.RecordMatchState.Match)
-                SqlWorkarea.SkipChecked(targetRdd, 1)
+                SqlWorkarea.SkipFiltered(targetRdd, 1)
             ENDDO
 
             RETURN result

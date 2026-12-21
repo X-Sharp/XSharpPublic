@@ -304,7 +304,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("bind_rows")
                 DbClearRelation()
                 DbSetFilter("Id = 1")
-                Verify("SELECT Id FROM bind_rows", {{1}}, 0)
+                Verify("SELECT Id FROM bind_rows", {{2}, {1}}, 0)
                 Verify(sql, {{1,1}}, 0)
                 Verify(nested, {{1}}, 0)
                 DbSelectArea("bind_rows")

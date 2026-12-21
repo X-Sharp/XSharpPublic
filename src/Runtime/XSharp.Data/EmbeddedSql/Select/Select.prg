@@ -557,7 +557,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             areaScope:Restore()
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, NULL, reads)
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, reads)
         END TRY
         RETURN
 

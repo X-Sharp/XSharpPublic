@@ -436,7 +436,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(ExistsSql, {{1}, {2}, {3}, {6}})
                 OrdSetFocus(0)
                 DbSetFilter("Id <> 7")
-                BroadRangeTests.VerifyRows(ExistsSql, {{1}, {3}, {6}})
+                BroadRangeTests.VerifyRows(ExistsSql, {{1}, {2}, {3}, {6}})
                 DbClearFilter()
                 DbGoTo(1018)
                 DbDelete()

@@ -293,6 +293,7 @@ PUBLIC CLASS SqlSafetyTests
         RunInEmbeddedSqlScope({ =>
             CREATE CURSOR collision_src (id I)
             INSERT INTO collision_src VALUES (7)
+            INDEX ON id TAG byid
             VAR paths := List<STRING>{}
             LOCAL extension := ".dbf" AS STRING
             LOCAL occupy := { sender, args =>
@@ -310,9 +311,9 @@ PUBLIC CLASS SqlSafetyTests
                 Check.Equal(7, (INT)rows[1, 1])
                 // Only the array result needs a temporary DBF. Force a snapshot for the second join.
                 Check.Single(paths)
-                DbSetFilter("collision_src->id = 7")
+                OrdScope(0, 7)
                 SELECT a.id FROM collision_src a JOIN collision_src b ON a.id=b.id INTO ARRAY rows
-                DbSetFilter(NULL)
+                OrdScope(0, NIL)
                 Check.Equal(7, (INT)rows[1, 1])
                 Check.Equal(3, paths:Count)
                 SELECT id FROM collision_src INTO CURSOR collision_ro
@@ -760,12 +761,12 @@ PUBLIC CLASS SqlSafetyTests
             Check.Equal(1, CountCursorReaders(source, { =>
                 SELECT a.id, b.amount FROM chain a JOIN chain b ON b.id = a.id + 1 ORDER BY a.id INTO CURSOR pairs
             }))
-            VerifyTable(2, "Both aliases honor the filter", TRUE, {{1, 20}, {2, 30}})
+            VerifyTable(3, "Both aliases ignore SET FILTER", TRUE, {{1, 20}, {2, 30}, {3, 40}})
             Check.True(CountCursorReaders(source, { =>
                 SELECT a.id FROM chain a WHERE EXISTS (SELECT b.id FROM chain b WHERE b.id > a.id) ;
                     ORDER BY a.id INTO CURSOR pairs
             }) > 0)
-            VerifyTable(2, "Filtered correlated query", TRUE, {{1}, {2}})
+            VerifyTable(3, "Correlated query ignores SET FILTER", TRUE, {{1}, {2}, {3}})
             DbSelectArea("chain")
             Check.Equal(2, (INT)RecNo())
             Check.Equal("id < 4", DbFilter())
@@ -908,7 +909,7 @@ PUBLIC CLASS SqlSafetyTests
                 SELECT s.id AS sid, t.id AS tid FROM filter_src s INNER JOIN filter_src t ;
                     ON s.id = t.id ORDER BY s.id INTO CURSOR filtered_rows
             }))
-            VerifyTable(3, "Both aliases honor the source filter", FALSE, {{1, 1}, {2, 2}, {3, 3}})
+            VerifyTable(4, "Both aliases ignore SET FILTER", FALSE, {{1, 1}, {2, 2}, {3, 3}, {4, 4}})
             DbSelectArea("filter_src")
             LOCAL joinRows := { =>
                 SELECT a.id, b.id AS secondid FROM filter_src a CROSS JOIN filter_src b INTO CURSOR filtered_rows
@@ -920,16 +921,18 @@ PUBLIC CLASS SqlSafetyTests
             DbGoTop()
             Check.False(Eof())
             Check.Equal(1, CountCursorReaders(source, joinRows))
-            Check.Equal(4, (INT)RecCount())
+            Check.Equal(16, (INT)RecCount())
             DbSelectArea("filter_src")
             Check.Equal("id > 100", DbFilter())
-            DbGoTop()
-            Check.Equal(1, (INT)FieldGet(1))
+            DbGoBottom()
+            Check.Equal(limit, (INT)FieldGet(1))
             DbSetFilter("filter_src->id > 2")
-            Check.Equal(0, CountCursorReaders(source, joinRows))
-            Check.Equal(4, (INT)RecCount())
+            Check.Equal(1, CountCursorReaders(source, joinRows))
+            Check.Equal(16, (INT)RecCount())
             DbSelectArea("filter_src")
             Check.Equal("filter_src->id > 2", DbFilter())
+            DbGoTop()
+            Check.Equal(3, (INT)FieldGet(1))
             DbSetFilter(NULL)
             INDEX ON id TAG byid
             OrdScope(0, 3)
@@ -955,7 +958,7 @@ PUBLIC CLASS SqlSafetyTests
             INSERT INTO indexed_src VALUES (3, 5)
             INDEX ON grp TAG bygroup
             IF multiCdx
-                // The same tag name in the first CDX orders the filtered rows in reverse.
+                // The same tag name in the first CDX orders the rows differently.
                 VAR idBag := Path.Combine(SetDefault(), "ids.cdx")
                 INDEX ON id TAG bygroup OF (idBag) ADDITIVE
             ELSE
@@ -979,7 +982,8 @@ PUBLIC CLASS SqlSafetyTests
             Check.Equal(1, CountCursorReaders(source, { =>
                 SELECT a.id, b.id AS secondid FROM indexed_src a CROSS JOIN indexed_src b INTO CURSOR indexed_result
             }))
-            VerifyTable(4, "Both aliases honor descending order and filter", TRUE, {{3, 3}, {3, 2}, {2, 3}, {2, 2}})
+            VerifyTable(9, "Both aliases retain descending order and ignore SET FILTER", TRUE, ;
+                {{3, 3}, {3, 2}, {3, 1}, {2, 3}, {2, 2}, {2, 1}, {1, 3}, {1, 2}, {1, 1}})
             Check.Equal(2, (INT)source:RecNo)
             Check.False(File.Exists(Path.ChangeExtension((STRING)source:Info(DBI_FULLPATH, NULL), ".cdx")))
         }, disabled)
@@ -1033,23 +1037,24 @@ PUBLIC CLASS SqlSafetyTests
             } AS Action
             Check.Equal(1, CountCursorReaders(source, joinRows))
             Check.False(File.Exists(Path.ChangeExtension(DBF(), ".fpt")))
-            VerifyTable(2, "Independent memo positions", TRUE, {{"first", "second"}, {"second", NULL}})
+            VerifyTable(3, "Independent memo positions", TRUE, {{"first", "second"}, {"second", NULL}, {NULL, "hidden"}})
             Check.True(CountCursorReaders(source, { =>
                 SELECT a.id FROM memo_src a WHERE EXISTS ;
                     (SELECT b.id FROM memo_src b WHERE b.id > a.id) ORDER BY a.id INTO CURSOR memo_result
             }) > 0)
-            VerifyTable(2, "Filtered memo source without memo projection", TRUE, {{1}, {2}})
+            VerifyTable(3, "Memo source without memo projection ignores SET FILTER", TRUE, {{1}, {2}, {3}})
             DbSelectArea("memo_src")
             Check.Equal(2, (INT)RecNo())
             Check.Equal("second", (STRING)FieldGet(2))
             Check.Equal("id < 4", DbFilter())
-            DbSetFilter("memo_src->id < 4")
+            DbSetFilter("memo_src->id = 4")
+            OrdScope(1, 3)
             Check.Equal(0, CountCursorReaders(source, joinRows))
             Check.False(File.Exists(sourcePath))
             Check.False(File.Exists(Path.ChangeExtension(sourcePath, ".fpt")))
             Check.False(File.Exists(Path.ChangeExtension(sourcePath, ".cdx")))
             Check.NotSame(source:Info(DBI_MEMOSTREAM, NULL), (OBJECT)DbInfo(DBI_MEMOSTREAM))
-            VerifyTable(2, "Alias-bound memo filter uses a snapshot", TRUE, {{"first", "second"}, {"second", NULL}})
+            VerifyTable(2, "Scoped memo source uses a snapshot", TRUE, {{"first", "second"}, {"second", NULL}})
         }, disabled)
         RETURN
 

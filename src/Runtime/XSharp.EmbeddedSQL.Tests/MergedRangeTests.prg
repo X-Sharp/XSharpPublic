@@ -133,7 +133,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbGoBottom()
                 DbSkip(1)
                 DbSetFilter("Id >= 4")
-                VerifyCount(predicate, 3, 0)
+                VerifyCount(predicate, 6, 0)
                 DbClearFilter()
                 OrdSetFocus("byid")
                 VerifyCount(predicate, 6, 0)

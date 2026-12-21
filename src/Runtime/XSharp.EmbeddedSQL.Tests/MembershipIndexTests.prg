@@ -107,7 +107,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(ReadIds + "b.Id IN " + Keys, {{1}, {2}}, 0)
                 OrdSetFocus(0)
                 DbSetFilter("Id >= 2")
-                Verify(ReadIds + "b.Id IN " + Keys, {{2}}, 0)
+                Verify(ReadIds + "b.Id IN " + Keys, {{2}, {1}}, 0)
                 DbClearFilter()
                 DbGoTo(1023)
                 DbDelete()

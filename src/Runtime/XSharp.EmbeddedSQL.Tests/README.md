@@ -81,6 +81,14 @@ Matching Visual FoxPro 9, `DBFVFP` interprets CDX flag `0x04` on structural CDX 
 
 **Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
 
+## SET FILTER and SQL
+
+Across all embedded SQL dialects, `SELECT`, `INSERT ... SELECT`, `UPDATE` and `DELETE` follow Visual FoxPro 9 and ignore work-area filters, including those on both sides of a self-join and inside subqueries. `SET DELETED` still applies.
+
+Earlier X# versions applied `SET FILTER` to some SQL sources. **Move any restriction you rely on into `WHERE` before upgrading.** Otherwise, SQL may read or modify more rows than before.
+
+An active filter can still restrict which optimizations are available. Ordinary xBase navigation honors the filter during SQL callbacks and after the statement, including after an error. Restoring a source that started at BOF can evaluate its filter to find the first visible record.
+
 ## Record position after UPDATE and DELETE
 
 For single-table statements and joins with a target outside `FROM`, SQL
@@ -467,12 +475,9 @@ Close the additional work areas and finish pending memo edits before using `PACK
 
 If a save fails after writing CDX pages, readers report an index read error to avoid using keys that disagree with the DBF. Resolve the write failure, close the readers and run `REINDEX` on the original table before reopening them.
 
-SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source filter, active order and direction. SQL uses a snapshot for alias-bound filters, scoped orders and active conditional or unique tags. It can also copy rows when a table cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
+SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source's active order and direction. SQL uses a snapshot for scoped orders and active conditional or unique tags. It can also copy rows when a table cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 
-Two SQL differences from Visual FoxPro 9.0.7423 are intentional. The following cases were checked with optimizations both on and off.
-
-- With employee IDs 1 through 4 and `SET FILTER TO id < 4`, `SELECT s.id AS sid, t.id AS tid FROM emp s INNER JOIN emp t ON s.id = t.id ORDER BY s.id INTO CURSOR pairs` returns three rows in X# and four in VFP. X# respects the active source filter on both sides.
-- `UPDATE child SET amount = parent.amount FROM emp child INNER JOIN emp parent ON child.prev = parent.id` reads each parent's original amount in X#. For IDs 1 through 4 with parent IDs 0 through 3 and amounts 10, 20, 30 and 40, X# produces 10, 10, 20, 30. VFP produces 10, 10, 10, 10 as earlier updates propagate along the chain.
+Self-referencing UPDATE intentionally differs from Visual FoxPro 9.0.7423 with optimizations both on and off. `UPDATE child SET amount = parent.amount FROM emp child INNER JOIN emp parent ON child.prev = parent.id` reads each parent's original amount in X#. For IDs 1 through 4 with parent IDs 0 through 3 and amounts 10, 20, 30 and 40, X# produces 10, 10, 20, 30. VFP produces 10, 10, 10, 10 as earlier updates propagate along the chain.
 
 ## Default SELECT cursor alias and TOP extensions
 

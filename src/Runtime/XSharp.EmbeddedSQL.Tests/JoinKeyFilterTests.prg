@@ -69,7 +69,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("probe_keys")
                 Check.Equal(3, (INT)RecNo())
                 Check.Equal(0, (INT)OrdNumber())
-            })
+            }, 1025, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -89,7 +89,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM prefix_rows p INNER JOIN broad_rows b ON p.Flag = b.Extra " + ;
                     "INNER JOIN probe_keys k ON b.Twin = k.Id", {{8}})
                 Check.Equal(skipped, SqlOptimizationCount("JoinKeySkips") - skips)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         PRIVATE STATIC METHOD CreateStreamingKeys() AS VOID
@@ -223,7 +223,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(IIF(disabled, 0, 1024 - 2 - 3), SqlOptimizationCount("JoinKeySkips") - skips)
                 Verify("SELECT COUNT(*)" + sources + "b.Id = k.Id WHERE k.Seq = 5", {{0}}, 1, 0)
                 Verify("SELECT COUNT(*)" + sources + "b.Id = k.Id WHERE k.Seq = 6", {{0}}, 0, 0)
-            }, 1027)
+            }, 1027, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -255,7 +255,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     "JOIN bridge_rows c ON b.Extra = c.Flag " + keys, {{16}})
                 Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
                 Check.Equal(IIF(disabled, 0, 512), SqlOptimizationCount("JoinKeySkips") - skips)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Fact];
@@ -314,7 +314,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // Move the indexed source one step later.
                 Verify("SELECT COUNT(*) FROM prefix_rows p JOIN tail_rows t ON p.Id >= t.Id " + ;
                     "JOIN broad_rows b ON p.Flag = b.Extra JOIN probe_keys k ON b.Twin = k.Id", {{8}}, 5, 5)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

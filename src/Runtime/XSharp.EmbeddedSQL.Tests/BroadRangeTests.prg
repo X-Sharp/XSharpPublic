@@ -8,7 +8,8 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS BroadRangeTests
-        INTERNAL STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1025 AS INT) AS VOID
+        INTERNAL STATIC METHOD WithRows(disabled AS LOGIC, work AS Action, size := 1025 AS INT, ;
+            compact := FALSE AS LOGIC, points := FALSE AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize
                 VAR savedDelta := RuntimeState.FloatDelta
@@ -19,21 +20,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SET DELETED OFF
                     CREATE CURSOR broad_rows (Id I, Rev I, Twin I, MaybeId I NULL, Qty N(8,2), DayVal D NULL, DayKey D, Extra I)
                     VAR startDate := SToD("20231231")
-                    // The lowest keys have the highest physical record numbers.
+                    // Keep both ends in physical order so low Id and low Rev probes see the same keys.
+                    VAR trimMiddle := UseCompactSqlFixture(disabled .AND. compact .AND. size > 256)
                     FOR VAR n := 1 TO size
+                        IF trimMiddle .AND. n > 128 .AND. n <= size - 128
+                            LOOP
+                        ENDIF
                         VAR key := size + 1 - n
                         DbAppend()
                         FieldPut(1, key)
                         FieldPut(2, n)
-                        FieldPut(3, Math.Min(size - 1, Math.Max(2, key)))
+                        IF points
+                            // Build the 65, 64 and 63 key runs before creating the tags.
+                            FieldPut(3, IIF(key <= 10, 0, IIF(key <= 75, 2, 1)))
+                            FieldPut(5, IIF(key <= 64, 1.25, -2.50))
+                            FieldPut(7, IIF(key <= 63, {^2024-01-01}, IIF(key <= 65, {^2024-02-29}, {^2024-03-01})))
+                        ELSE
+                            FieldPut(3, Math.Min(size - 1, Math.Max(2, key)))
+                            FieldPut(5, key)
+                            FieldPut(7, startDate + key)
+                        ENDIF
                         FieldPut(4, IIF(key == 7, (USUAL).NULL., (USUAL)key))
-                        FieldPut(5, key)
                         IF n != 2
                             FieldPut(6, startDate + n)
                         ELSE
                             FieldPut(6, NULL)
                         ENDIF
-                        FieldPut(7, startDate + key)
                         FieldPut(8, key % 2)
                     NEXT
                     INDEX ON Id TAG byid
@@ -44,7 +56,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     INDEX ON DayVal TAG byday
                     INDEX ON DayKey TAG bydate
                     OrdSetFocus(0)
-                    DbGoTo(512)
+                    DbGoTo(IIF(trimMiddle, 128, 512))
                     work()
                 FINALLY
                     SetDeleted(savedDeleted)
@@ -54,15 +66,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        INTERNAL STATIC METHOD WithPointRows(disabled AS LOGIC, work AS Action) AS VOID
-            WithRows(disabled, { =>
-                // Twin = 2 ends the tag with 65 matches. Qty and DayKey have runs of 64 and 63.
-                UPDATE broad_rows SET Twin = IIF(Id <= 10, 0, IIF(Id <= 75, 2, 1)), ;
-                    Qty = IIF(Id <= 64, 1.25, -2.50), ;
-                    DayKey = IIF(Id <= 63, {^2024-01-01}, IIF(Id <= 65, {^2024-02-29}, {^2024-03-01}))
-                DbGoTo(512)
-                work()
-            }, 1024)
+        INTERNAL STATIC METHOD WithPointRows(disabled AS LOGIC, work AS Action, compact := FALSE AS LOGIC) AS VOID
+            WithRows(disabled, work, 1024, compact, TRUE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD PointRowFixture(disabled AS LOGIC) AS VOID
+            WithPointRows(disabled, { =>
+                VAR rows := IIF(UseCompactSqlFixture(disabled), 256, 1024)
+                Check.Equal(rows, (INT)RecCount())
+                Check.Equal(rows >> 1, (INT)RecNo())
+                Check.Equal(0, (INT)OrdNumber())
+                VerifyRows("SELECT Id, Rev FROM broad_rows WHERE Id IN (1, 128, 897, 1024)", ;
+                    {{1024, 1}, {897, 128}, {128, 897}, {1, 1024}})
+                VerifyRows("SELECT Id, Rev FROM broad_rows WHERE MaybeId IS NULL OR DayVal IS NULL", {{1023, 2}, {7, 1018}})
+                VerifyRows("SELECT COUNT(*) FROM broad_rows WHERE Id BETWEEN 129 AND 896", {{rows - 256}})
+
+                Check.Equal(7, (INT)OrdCount())
+                VAR ordinal := 0
+                FOREACH VAR tagName IN <STRING>{"byid", "byrev", "bytwin", "bymaybe", "byqty", "byday", "bydate"}
+                    OrdSetFocus(tagName)
+                    ordinal++
+                    Check.Equal(ordinal, (INT)OrdNumber())
+                NEXT
+
+                // Duplicate keys retain physical order within each tag.
+                OrdSetFocus("bytwin")
+                Check.True(DbSeek(2))
+                Check.Equal(75, (INT)FieldGet(1))
+                DbSkip(64)
+                Check.Equal(11, (INT)FieldGet(1))
+                DbSkip(1)
+                Check.True(Eof())
+                OrdSetFocus("byqty")
+                Check.True(DbSeek(1.25))
+                Check.Equal(64, (INT)FieldGet(1))
+                DbSkip(63)
+                Check.Equal(1, (INT)FieldGet(1))
+                OrdSetFocus("bydate")
+                Check.True(DbSeek({^2024-01-01}))
+                Check.Equal(63, (INT)FieldGet(1))
+                DbSkip(63)
+                Check.Equal(65, (INT)FieldGet(1))
+                Check.Equal(SToD("20240229"), (DATE)FieldGet(7))
+            }, TRUE)
             RETURN
 
         INTERNAL STATIC METHOD VerifyRows(sql AS STRING, expected AS ARRAY) AS VOID

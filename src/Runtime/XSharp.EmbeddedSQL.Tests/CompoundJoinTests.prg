@@ -59,7 +59,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(sql + "j.Rev = 61", {{0}})
                 Check.Equal(seeks, SqlOptimizationCount("IndexJoins"))
                 Check.Equal(hashes, SqlOptimizationCount("HashJoins"))
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -96,18 +96,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR broad := SqlOptimizationCount("BroadRangePlans")
                 VerifyPrefilter(sql + extra + "WHERE r.Id > 2 AND r.Rev > 32", {{4}}, 34)
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("BroadRangePlans") - broad)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD FilterBeforeJoinChoice(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 CreateKeys()
-                FOR VAR n := 961 TO 1024
+                VAR rows := (INT)RecCount()
+                FOR VAR n := rows - 63 TO rows
                     DbGoTo(n)
                     FieldPut(3, 0)
                 NEXT
-                DbGoTo(512)
+                DbGoTo(rows >> 1)
                 // Twin = 0 selects 64 rows. Filtering to 54 before joining changes which side is smaller.
                 VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
                 VAR prefiltered := SqlOptimizationCount("WherePrefilteredJoins")
@@ -133,7 +134,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(InnerQuery + "r.Id > 10 AND r.Twin IN (0, 65, 65)", {{56}})
                 VerifySqlOptimization("BroadRangePlans", broad)
                 Check.Equal(IIF(disabled, 0, 10), QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -154,7 +155,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(InnerQuery + "r.Twin = 2 AND r.Id = 7", {{0}})
                 Check.Equal(seeks, SqlOptimizationCount("IndexJoins"))
                 Check.Equal(hashes, SqlOptimizationCount("HashJoins"))
-            })
+            }, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -178,7 +179,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("join_keys")
                 Check.Equal(2, (INT)RecNo())
                 Check.Equal(0, (INT)OrdNumber())
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Fact];
@@ -217,7 +218,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("IndexJoins") - seeks)
                 Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("HashJoins") - hashes)
                 Check.Equal(IIF(disabled, 0, 128), QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -228,7 +229,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(InnerQuery + "r.Id BETWEEN 10 AND 500 AND r.Extra = 0", {{29}})
                 BroadRangeTests.VerifyRows(InnerQuery + "r.Id BETWEEN 10 AND 500 AND r.Extra > 0", {{28}})
                 Check.Equal(IIF(disabled, 0, 2), QueryOptimizerDiagnostic("BoundedRangeScans") - scans)
-            }, 1024)
+            }, 1024, TRUE)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

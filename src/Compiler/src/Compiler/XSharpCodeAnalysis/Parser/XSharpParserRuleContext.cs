@@ -313,7 +313,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             set
             {
                 start = value;
-                XsNode?.SetStart(value);
+                XsNode?.RecordStart(value);
             }
         }
         public override IToken Stop
@@ -322,31 +322,31 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             set
             {
                 stop = value;
-                XsNode?.SetStop(value);
+                XsNode?.RecordStop(value);
             }
         }
 
         public void SetSequencePoint(IToken start, IToken end)
         {
             SequencePointSpan(start, end, ref iBpStart, ref iBPLength);
-            XsNode?.SetSequencePoint(start, end);
+            XsNode?.RecordSequencePoint(start, end);
         }
 
         public void SetSequencePoint(IToken next)
         {
             SequencePointLength(Start, next, ref iBPLength);
-            XsNode?.SetSequencePoint(next);
+            XsNode?.RecordSequencePoint(next);
         }
         public void ClearSequencePoint()
         {
             iBpStart = -1;
             iBPLength = -1;
-            XsNode?.ClearSequencePoint();
+            XsNode?.RecordClearSequencePoint();
         }
         public void SetSequencePoint()
         {
             SequencePointSpan(Start, Stop, ref iBpStart, ref iBPLength);
-            XsNode?.SetSequencePoint();
+            XsNode?.RecordSequencePoint();
         }
 
         /// <summary>The start and length of a sequence point from <paramref name="start"/> to <paramref name="end"/>.</summary>
@@ -459,6 +459,20 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 }
                 SetSequencePoint(this.Start, last);
             }
+        }
+
+        /// <summary>
+        /// The sequence point up to an end of statement given as its context or its side object: what
+        /// <see cref="SetSequencePoint(ParserRuleContext)"/> does with an <c>eos</c> context, or with null.
+        /// </summary>
+        internal void SetSequencePointToEos(IXLowerNode eos)
+        {
+            if (eos == null)
+            {
+                SetSequencePoint((ParserRuleContext)null);
+                return;
+            }
+            SetSequencePoint(this.Start, AdjustLastToken(eos.Start));
         }
 
 #endif

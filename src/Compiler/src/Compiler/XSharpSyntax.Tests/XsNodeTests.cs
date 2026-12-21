@@ -12,6 +12,7 @@ using LanguageService.SyntaxTree.Tree;
 using XSharp.Syntax.Bridge;
 using XSharp.Syntax.Shared;
 using Xunit;
+using Core = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 namespace XSharp.Syntax.Tests
@@ -27,9 +28,9 @@ namespace XSharp.Syntax.Tests
     {
         private const string Source = "CLASS C\r\nPUBLIC METHOD M() AS VOID\r\nEND CLASS\r\n";
 
-        private static XSharpParserRuleContext Bridge(string source)
+        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO")
         {
-            var fe = FrontEnd.Run(source, "xsnode.prg", LexParity.OptionsFor("VO", null, noStdDef: false));
+            var fe = FrontEnd.Run(source, "xsnode.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
             Assert.False(fe.NewError);
             var bridged = CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _);
             Assert.True(bridged != null, reason);
@@ -84,6 +85,261 @@ namespace XSharp.Syntax.Tests
             var member = Assert.IsType<XP.ClsmethodContext>(method.Parent);
             Assert.Equal(XsRole.Member, member.XsNode!.Role);
             Assert.NotSame(method.XsNode, member.XsNode);
+        }
+
+        // ---------------------------------------------------------------- side-object access for the transformation
+
+        private const string BinarySource = "FUNCTION F() AS INT\r\nRETURN 1 + 2\r\n";
+
+        [Fact]
+        public void Node_ReturnsTheChildsSideObject()
+        {
+            var binary = Contexts(Bridge(BinarySource)).OfType<XP.BinaryExpressionContext>().Single();
+            var o = binary.XsOrigin!;
+            var b = o.Red<BinaryExpressionSyntax>();
+            // the primary around the literal: no side object of its own, a carrier
+            var left = o.Context<XP.PrimaryExpressionContext>(b.Left);
+            Assert.Null(left.XsNode);
+            var carrier = o.Node(b.Left);
+            Assert.NotNull(carrier);
+            Assert.Same(left.XsCarrier, carrier);
+            Assert.Same(left, carrier.Context);
+            Assert.False(carrier.IsLinkTarget);
+            Assert.Same(carrier, o.NodeOpt(b.Left));
+            Assert.Same(binary.Right.XsCarrier, o.Node(b.Right));
+            Assert.Null(o.NodeOpt(null));
+            Assert.Equal((XsSyntaxKind)o.Green.RawKind, binary.XsNode!.Kind);
+            Assert.True(binary.XsNode.IsLinkTarget);
+            Assert.Equal((XsSyntaxKind)b.Left.Green.RawKind, carrier.Kind);
+            // a child with a side object of its own: 1 + 2 + 3, the left operand of the outer '+' is the inner binary expression
+            var outer = Contexts(Bridge("FUNCTION F() AS INT\r\nRETURN 1 + 2 + 3\r\n")).OfType<XP.BinaryExpressionContext>().First();
+            var oo = outer.XsOrigin!;
+            var inner = oo.Context<XP.BinaryExpressionContext>(oo.Red<BinaryExpressionSyntax>().Left);
+            Assert.NotNull(inner.XsNode);
+            Assert.Null(inner.XsCarrier);
+            Assert.Same(inner.XsNode, oo.Node(oo.Red<BinaryExpressionSyntax>().Left));
+        }
+
+        [Fact]
+        public void OwnNode_ReturnsTheRolesSideObject()
+        {
+            var method = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            var o = method.XsOrigin!;
+            var modifiers = o.OwnNode(XsRole.Modifiers);
+            Assert.Same(method.Modifiers.XsNode, modifiers);
+            Assert.NotSame(method.XsNode, modifiers);
+            Assert.Same(method.Modifiers.XsNode, o.OwnNodeOpt(XsRole.Modifiers));
+            Assert.Same(method.Parent is XSharpParserRuleContext member ? member.XsNode : null, o.OwnNode(XsRole.Member));
+            Assert.Null(o.OwnNodeOpt(XsRole.FirstCondBlock));
+        }
+
+        [Fact]
+        public void AttributesNode_ReturnsTheAttributesSideObject()
+        {
+            var method = Contexts(Bridge("CLASS C\r\n[Obsolete] PUBLIC METHOD M() AS VOID\r\nEND CLASS\r\n")).OfType<XP.MethodContext>().Single();
+            var o = method.XsOrigin!;
+            var m = o.Red<MethodDeclarationSyntax>();
+            Assert.NotNull(method.Attributes?.XsNode);
+            Assert.Same(method.Attributes!.XsNode, o.AttributesNode(m.AttributeLists));
+            var plain = Contexts(Bridge(Source)).OfType<XP.MethodContext>().Single();
+            Assert.Null(plain.XsOrigin!.AttributesNode(plain.XsOrigin.Red<MethodDeclarationSyntax>().AttributeLists));
+        }
+
+        [Fact]
+        public void Node_ContextWithoutSideObject_IsACarrier()
+        {
+            // the end of statement of RETURN: registered, without a side object of its own
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var o = ret.XsOrigin!;
+            var r = o.Red<ReturnStatementSyntax>();
+            var eos = o.Context<XP.EosContext>(r.Eos);
+            Assert.Null(eos.XsNode);
+            Assert.Same(eos.XsCarrier, o.Node(r.Eos));
+            Assert.False(eos.XsCarrier!.IsLinkTarget);
+            // the carrier reads and writes its context's state
+            IXLowerNode n = eos.XsCarrier;
+            Assert.Same(eos.Start, n.Start);
+            Assert.Same(eos.Stop, n.Stop);
+            n.SetSequencePoint(ret.Start, ret.Stop);
+            Assert.Equal(ret.Start.StartIndex, ((IXParseTree)eos).Position);
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            n.ClearSequencePoint();
+            n.Start = ret.Start;
+            Assert.Same(ret.Start, eos.Start);
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            n.SetSequencePoint();
+            AssertCarrierAnswersAsContext(eos.XsCarrier, eos);
+            // the facts check compares no facts of a carrier
+            Assert.Null(XsFactsCheck.Compare(eos.XsCarrier));
+            Assert.DoesNotContain(eos.XsCarrier, XsFactsCheck.SideObjects(ret));
+            Assert.Contains(eos.XsCarrier, XsFactsCheck.Carriers(ret));
+        }
+
+        /// <summary>The carrier's own answers are its context's (position, sequence point and the other facts).</summary>
+        private static void AssertCarrierAnswersAsContext(XsNode carrier, XSharpParserRuleContext context)
+        {
+            IXNodeFacts c = carrier;
+            IXNodeFacts x = context;
+            Assert.Equal(x.Position, c.Position);
+            Assert.Equal(x.FullWidth, c.FullWidth);
+            Assert.Equal(x.Line, c.Line);
+            Assert.Equal(x.Column, c.Column);
+            Assert.Equal(x.SourceFileName, c.SourceFileName);
+            Assert.Same(x.SourceSymbol, c.SourceSymbol);
+            Assert.Same(x.FirstToken, c.FirstToken);
+            Assert.Same(x.SequencePointNode, c.SequencePointNode);
+            Assert.Equal(x.SourceText, c.SourceText);
+            Assert.Same(context.Start, ((IXLowerNode)carrier).Start);
+            Assert.Same(context.Stop, ((IXLowerNode)carrier).Stop);
+        }
+
+        [Fact]
+        public void Carrier_IsNotTheXNode()
+        {
+            var tree = Compile(BinarySource, XSharpDialect.VO, "xs");
+            var xnodes = XNodes(tree);
+            Assert.DoesNotContain(xnodes, x => x is XsNode { IsLinkTarget: false });
+            // the primary around a literal has a carrier; its generated node links to the context, as before
+            var primary = xnodes.OfType<XP.PrimaryExpressionContext>().FirstOrDefault(p => p.XsCarrier != null);
+            Assert.NotNull(primary);
+            var cs = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)primary!.CsNode;
+            Assert.Same(primary, cs.XNode);
+            Assert.Same(primary, primary.XsCarrier!.LinkTarget());
+            Assert.Same(primary, primary.LinkTarget());
+        }
+
+        [Fact]
+        public void Carrier_KeepsCsNodeInSync()
+        {
+            var tree = Compile(BinarySource, XSharpDialect.VO, "xs");
+            var primary = XNodes(tree).OfType<XP.PrimaryExpressionContext>().First(p => p.XsCarrier != null);
+            var carrier = primary.XsCarrier!;
+            var node = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)primary.CsNode;
+            Assert.Same(primary.CsNode, carrier.CsNode);
+            var other = XNodes(tree).OfType<XsNode>().First(x => x.CsNode is LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode && !ReferenceEquals(x.CsNode, node));
+            var otherNode = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)other.CsNode;
+            var otherXNode = otherNode.XNode;
+            try
+            {
+                // Put on the context: the carrier has the same object, and the node links to the context
+                primary.Put(otherNode);
+                Assert.Same(otherNode, carrier.CsNode);
+                Assert.Same(primary, otherNode.XNode);
+                Assert.Null(XsFactsCheck.Compare(carrier));
+                // Put on the carrier: the context has the same object, and the node still links to the context
+                carrier.Put(node);
+                Assert.Same(node, primary.CsNode);
+                Assert.Same(primary, node.XNode);
+                carrier.PutUnlinked(null);
+                Assert.Null(primary.CsNode);
+                carrier.PutUnlinked(node);
+                Assert.Same(node, primary.CsNode);
+            }
+            finally
+            {
+                otherNode.XNode = otherXNode;
+            }
+        }
+
+        [Fact]
+        public void Node_SideObjectCreatedAfterTheRegistration()
+        {
+            // the calling convention of a signature is registered before the bridge gives it its side object
+            var sig = Contexts(Bridge("FUNCTION F() AS INT STRICT\r\nRETURN 1\r\n")).OfType<XP.SignatureContext>().Single();
+            var cc = sig.CallingConvention;
+            Assert.NotNull(cc.XsNode);
+            var o = sig.XsOrigin!;
+            Assert.Same(cc.XsNode, o.Node(XsSignature.Of(o.Red<FunctionDeclarationSyntax>()).CallingConvention));
+        }
+
+        [Fact]
+        public void SideObjectStart_WritesThrough()
+        {
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var binary = Contexts(ret).OfType<XP.BinaryExpressionContext>().Single();
+            IXLowerNode n = ret.XsNode!;
+            var start = binary.Start;
+            var stop = binary.Stop;
+            Assert.NotSame(start, ret.Start);
+            n.Start = start;
+            Assert.Same(start, ret.Start);
+            Assert.Same(start, n.Start);
+            n.Stop = stop;
+            Assert.Same(stop, ret.Stop);
+            Assert.Same(stop, n.Stop);
+            // the side object's facts see the moved tokens too
+            var facts = (IXNodeFacts)ret.XsNode!;
+            Assert.Same(start, facts.FirstToken);
+            Assert.Equal(start.StartIndex, facts.Position);
+            Assert.Equal(((IXParseTree)ret).FullWidth, facts.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+        }
+
+        [Fact]
+        public void SideObjectSequencePoint_WritesThrough()
+        {
+            var ret = Contexts(Bridge(BinarySource)).OfType<XP.ReturnStmtContext>().Single();
+            var binary = Contexts(ret).OfType<XP.BinaryExpressionContext>().Single();
+            IXLowerNode n = ret.XsNode!;
+            IXParseTree context = ret;
+            IXParseTree side = ret.XsNode!;
+            n.SetSequencePoint(binary.Start, binary.Stop);
+            Assert.Equal(binary.Start.StartIndex, context.Position);
+            Assert.Equal(binary.Stop.StopIndex - binary.Start.StartIndex + 1, context.FullWidth);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+            n.ClearSequencePoint();
+            Assert.Equal(ret.Start.StartIndex, context.Position);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            n.SetSequencePoint(binary.Start);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+            n.ClearSequencePoint();
+            n.SetSequencePoint();
+            Assert.Equal(ret.Start.StartIndex, context.Position);
+            Assert.Equal(context.Position, side.Position);
+            Assert.Equal(context.FullWidth, side.FullWidth);
+            Assert.Null(XsFactsCheck.Compare(ret.XsNode!));
+        }
+
+        [Fact]
+        public void PutList_OnSideObject_SetsTheContext()
+        {
+            var tree = Compile(FunctionSource, XSharpDialect.VO, "xs");
+            var xsnode = XNodes(tree).OfType<XsNode>().First(x => x.CsNode is LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode);
+            var cs = (LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode)xsnode.CsNode;
+            var list = new LanguageService.CodeAnalysis.Syntax.InternalSyntax.SyntaxList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>(cs);
+            xsnode.Context.CsNode = null;
+            xsnode.PutList(list);
+            Assert.NotNull(xsnode.Context.CsNode);
+            Assert.Equal(list, xsnode.Context.GetList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>());
+            Assert.Equal(list, xsnode.GetList<LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpSyntaxNode>());
+            Assert.Null(XsFactsCheck.Compare(xsnode));
+        }
+
+        [Fact]
+        public void FactsCheck_ReportsAStaleCsNode()
+        {
+            var tree = Compile(FunctionSource, XSharpDialect.VO, "xs");
+            var xsnodes = XNodes(tree).OfType<XsNode>().Where(x => x.CsNode != null).Distinct().ToList();
+            var first = xsnodes.First();
+            var other = xsnodes.First(x => !ReferenceEquals(x.CsNode, first.CsNode));
+            Assert.Null(XsFactsCheck.Compare(first));
+            var old = first.Context.CsNode;
+            try
+            {
+                // a result written to the context alone (not through Put): the side object keeps the old one
+                first.Context.CsNode = other.CsNode;
+                Assert.StartsWith("CsNode at line " + first.Context.Start.Line + ": context ", XsFactsCheck.Compare(first));
+            }
+            finally
+            {
+                first.Context.CsNode = old;
+            }
+            Assert.Null(XsFactsCheck.Compare(first));
         }
 
         // ---------------------------------------------------------------- the XNode of the transformed nodes
@@ -1189,6 +1445,395 @@ namespace XSharp.Syntax.Tests
                 .Where(p => p.Name != nameof(IXParseTree.CsNode) && p.GetIndexParameters().Length == 0)
                 .Select(p => p.Name).OrderBy(n => n, System.StringComparer.Ordinal);
             Assert.Equal(expected, XsFactsCheck.FactNames.OrderBy(n => n, System.StringComparer.Ordinal));
+        }
+
+        // ---------------------------------------------------------------- statements: type tests moved to the side objects
+
+        private const string StatementsSource =
+            "FUNCTION F(a AS INT) AS USUAL\r\n" +
+            "LOCAL i AS INT\r\n" +
+            "LOCAL o AS OBJECT\r\n" +
+            "FOR i := 1 TO 3\r\n    EXIT\r\nNEXT\r\n" +
+            "FOR i = 1 TO 3\r\n    LOOP\r\nNEXT\r\n" +
+            "FOR VAR j := 1 TO 3\r\n    NOP\r\nNEXT\r\n" +
+            "FOREACH VAR x IN <INT>{1, 2}\r\n    ? x\r\nNEXT\r\n" +
+            "DO WHILE a > 0\r\n    a--\r\nENDDO\r\n" +
+            "REPEAT\r\n    a++\r\nUNTIL a > 3\r\n" +
+            "BEGIN SCOPE\r\n    ? a\r\nEND SCOPE\r\n" +
+            "BEGIN LOCK o\r\n    RETURN 1\r\nEND LOCK\r\n" +
+            "BEGIN SEQUENCE\r\n    BREAK 1\r\nRECOVER USING u\r\n    ? u\r\nEND SEQUENCE\r\n" +
+            "TRY\r\n    THROW System.Exception{}\r\nCATCH e AS System.Exception\r\n    ? e\r\nFINALLY\r\n    NOP\r\nEND TRY\r\n" +
+            "IF a == 1\r\n    RETURN 1\r\nELSEIF a == 2\r\n    RETURN 2\r\nELSE\r\n    THROW System.Exception{}\r\nENDIF\r\n" +
+            "IF a == 3\r\n    RETURN 3\r\nENDIF\r\n" +
+            "DO CASE\r\nCASE a == 1\r\n    RETURN 1\r\nOTHERWISE\r\n    RETURN 2\r\nENDCASE\r\n" +
+            "DO CASE\r\nCASE a == 1\r\n    NOP\r\nENDCASE\r\n" +
+            "SWITCH a\r\nCASE 1\r\n    RETURN 1\r\nCASE 2\r\n    EXIT\r\nCASE 3\r\n    FOR i := 1 TO 2\r\n        EXIT\r\n    NEXT\r\n" +
+            "CASE 4\r\n    IF a == 4\r\n        EXIT\r\n    ENDIF\r\nCASE 5\r\n    DO CASE\r\n    CASE a == 5\r\n        EXIT\r\n    ENDCASE\r\n" +
+            "CASE 6\r\n    BEGIN SCOPE\r\n        EXIT\r\n    END SCOPE\r\nOTHERWISE\r\n    NOP\r\nEND SWITCH\r\n" +
+            "SWITCH a\r\nCASE 1\r\n    SWITCH i\r\n    CASE 1\r\n        RETURN 1\r\n    OTHERWISE\r\n        RETURN 2\r\n    END SWITCH\r\nCASE 2\r\n    NOP\r\nEND SWITCH\r\n" +
+            "? a\r\n" +
+            "RETURN NIL\r\n";
+
+        private static Core.StatementShape ContextShape(XP.StatementContext s) => s switch
+        {
+            XP.JumpStmtContext => Core.StatementShape.Jump,
+            XP.ReturnStmtContext => Core.StatementShape.Return,
+            XP.ILoopStmtContext => Core.StatementShape.Loop,
+            XP.IBlockStmtContext => Core.StatementShape.Block,
+            XP.IfStmtContext => Core.StatementShape.If,
+            XP.CaseStmtContext => Core.StatementShape.Case,
+            XP.SwitchStmtContext => Core.StatementShape.Switch,
+            _ => Core.StatementShape.Other
+        };
+
+        [Fact]
+        public void ContainsExitStatement_ShapeOf_SameAsContextTest()
+        {
+            var stmts = Contexts(Bridge(StatementsSource)).OfType<XP.StatementContext>().Where(s => s.XsNode != null).ToList();
+            var shapes = new HashSet<Core.StatementShape>();
+            foreach (var s in stmts)
+            {
+                var shape = Core.ShapeOf(s.XsNode!);
+                Assert.True(ContextShape(s) == shape, s.GetType().Name + " is " + shape);
+                shapes.Add(shape);
+                if (shape is Core.StatementShape.Loop or Core.StatementShape.Block)
+                {
+                    // the statement block of ANTLR's IBlockStmtContext
+                    Assert.Same(((XP.IBlockStmtContext)s).Statements, s.XsOrigin!.Node(Core.BodyOf(s.XsOrigin)).Context);
+                }
+            }
+            // every form, the 'other' statements included
+            Assert.Equal(System.Enum.GetValues(typeof(Core.StatementShape)).Length, shapes.Count);
+        }
+
+        [Fact]
+        public void ContainsExitStatement_NeedsBreak_SameAsContextTest()
+        {
+            var blocks = Contexts(Bridge(StatementsSource)).OfType<XP.StatementBlockContext>().Where(b => b.XsOrigin != null).ToList();
+            var exits = new HashSet<bool>();
+            var breaks = new HashSet<bool>();
+            foreach (var block in blocks)
+            {
+                var nodes = Core.BlockStatements(block.XsOrigin!);
+                Assert.Equal(block._Stmts.Select(s => s.XsNode), nodes);
+                var exit = Core.ContainsExitStatement(nodes);
+                Assert.Equal(ContextContainsExit(block._Stmts), exit);
+                exits.Add(exit);
+                foreach (var inSideLoop in new[] { false, true })
+                {
+                    var needs = Core.NeedsBreak(nodes, inSideLoop);
+                    Assert.Equal(ContextNeedsBreak(block._Stmts, inSideLoop), needs);
+                    breaks.Add(needs);
+                }
+            }
+            Assert.Equal(2, exits.Count);
+            Assert.Equal(2, breaks.Count);
+        }
+
+        /// <summary>The context-based <c>ContainsExitStatement</c> of the transformation, as the reference.</summary>
+        private static bool ContextContainsExit(IList<XP.StatementContext> stmts)
+        {
+            foreach (var stmt in stmts)
+            {
+                switch (stmt)
+                {
+                    case XP.JumpStmtContext jmpstmt:
+                        return jmpstmt.Key.Type == XP.EXIT;
+                    case XP.ILoopStmtContext:
+                        continue;
+                    case XP.IBlockStmtContext blockstmt:
+                        return ContextContainsExit(blockstmt.Statements._Stmts);
+                    case XP.IfStmtContext ifstmt:
+                        return ifstmt._IfBlocks.Any(b => ContextContainsExit(b.StmtBlk._Stmts));
+                    case XP.CaseStmtContext docasestmt:
+                        return docasestmt._CaseBlocks.Any(b => ContextContainsExit(b.StmtBlk._Stmts));
+                }
+            }
+            return false;
+        }
+
+        /// <summary>The context-based <c>NeedsBreak</c> of the transformation, as the reference.</summary>
+        private static bool ContextNeedsBreak(IList<XP.StatementContext> stmts, bool inSideLoop = false)
+        {
+            if (stmts.Count == 0)
+                return true;
+            switch (stmts.Last())
+            {
+                case XP.ReturnStmtContext:
+                    return false;
+                case XP.JumpStmtContext jmpstmt:
+                    switch (jmpstmt.Key.Type)
+                    {
+                        case XP.THROW:
+                        case XP.BREAK:
+                            return false;
+                        case XP.EXIT when !inSideLoop:
+                        case XP.LOOP when !inSideLoop:
+                            return false;
+                    }
+                    return true;
+                case XP.IfStmtContext ifstmt:
+                    if (ifstmt._IfBlocks.Any(b => ContextNeedsBreak(b.StmtBlk._Stmts)))
+                        return true;
+                    return ifstmt.ElseStmtBlk == null || ContextNeedsBreak(ifstmt.ElseStmtBlk._Stmts);
+                case XP.CaseStmtContext docasestmt:
+                    if (docasestmt._CaseBlocks.Any(b => ContextNeedsBreak(b.StmtBlk._Stmts)))
+                        return true;
+                    return docasestmt.OtherwiseStmtBlk == null || ContextNeedsBreak(docasestmt.OtherwiseStmtBlk._Stmts);
+                case XP.IBlockStmtContext blockstmt:
+                    return ContextNeedsBreak(blockstmt.Statements._Stmts);
+                case XP.SwitchStmtContext swstmt:
+                    bool hasdefault = false;
+                    foreach (var swBlock in swstmt._SwitchBlock)
+                    {
+                        if (swBlock.StmtBlk._Stmts.Count > 0 && ContextNeedsBreak(swBlock.StmtBlk._Stmts))
+                            return true;
+                        if (swBlock.Key.Type == XP.OTHERWISE)
+                            hasdefault = true;
+                    }
+                    return !hasdefault;
+            }
+            return true;
+        }
+
+        [Fact]
+        public void LowerFor_ForAssignmentIsComparison_SameAsContextTest()
+        {
+            var fors = Contexts(Bridge(StatementsSource)).OfType<XP.ForStmtContext>().Where(f => f.AssignExpr != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var f in fors)
+            {
+                Assert.True(f.AssignExpr is XP.AssignmentExpressionContext or XP.BinaryExpressionContext, f.AssignExpr.GetType().Name);
+                var comparison = Core.ForAssignmentIsComparison(f.XsOrigin!);
+                Assert.Equal(f.AssignExpr is XP.BinaryExpressionContext, comparison);
+                seen.Add(comparison);
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        private const string ReturnSource =
+            "CLASS C\r\n" +
+            "CONSTRUCTOR()\r\nRETURN SELF\r\n" +
+            "METHOD M1() AS USUAL\r\nRETURN 1\r\n" +
+            "METHOD M2() AS USUAL\r\nRETURN \"a\"\r\n" +
+            "METHOD M3() AS USUAL\r\nRETURN (1)\r\n" +
+            "METHOD M4() AS USUAL\r\nRETURN ((2), 3)\r\n" +
+            "METHOD M5(x AS USUAL) AS USUAL\r\nRETURN x\r\n" +
+            "METHOD M6() AS USUAL\r\nRETURN SELF:M1()\r\n" +
+            "METHOD M7() AS USUAL\r\nRETURN (SELF)\r\n" +
+            "METHOD M8() AS USUAL\r\nRETURN (1, SELF)\r\n" +
+            "METHOD M9() AS VOID\r\nSELF:Run({ |o, e|\r\n? o, e\r\nRETURN 4\r\n})\r\nRETURN\r\n" +
+            "METHOD M10() AS USUAL\r\nLOCAL cb := {|a| a + 1 } AS CODEBLOCK\r\nRETURN Eval(cb, 1)\r\n" +
+            "METHOD M11() AS VOID\r\nLOCAL FUNCTION L() AS INT\r\nRETURN 5\r\nEND FUNCTION\r\nRETURN\r\n" +
+            "METHOD Run(o AS USUAL) AS VOID\r\nRETURN\r\n" +
+            "END CLASS\r\n";
+
+        private static List<(XP.ReturnStmtContext Context, XsNode? Expression)> Returns()
+            => Contexts(Bridge(ReturnSource)).OfType<XP.ReturnStmtContext>()
+                .Select(r => (r, r.Expr == null ? null : r.XsOrigin!.NodeOpt(r.XsOrigin.Red<ReturnStatementSyntax>().Expression)))
+                .ToList();
+
+        [Fact]
+        public void LowerReturn_IsSelfPrimary_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, expr) in Returns().Where(r => r.Context.Expr != null))
+            {
+                var self = Core.IsSelfPrimary(expr);
+                Assert.Equal(ret.Expr is XP.PrimaryExpressionContext && ret.Expr.GetChild(0) is XP.SelfExpressionContext, self);
+                seen.Add(self);
+            }
+            Assert.Equal(2, seen.Count);
+            Assert.False(Core.IsSelfPrimary(null));
+        }
+
+        [Fact]
+        public void LowerReturn_ExpressionLiteralToken_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, expr) in Returns().Where(r => r.Context.Expr != null))
+            {
+                var token = Core.ExpressionLiteralToken(expr);
+                Assert.Same(LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.TokenExtensions.GetLiteralToken(ret.Expr), token);
+                seen.Add(token != null);
+            }
+            Assert.Equal(2, seen.Count);
+            Assert.Null(Core.ExpressionLiteralToken(null));
+        }
+
+        [Fact]
+        public void LowerReturn_IsInLambdaOrCodeBlock_SameAsContextTest()
+        {
+            var seen = new HashSet<bool>();
+            foreach (var (ret, _) in Returns())
+            {
+                var inside = Core.IsInLambdaOrCodeBlock(ret.XsNode!);
+                Assert.Equal(ret.IsInLambdaOrCodeBlock(), inside);
+                seen.Add(inside);
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        // ---------------------------------------------------------------- declarations: type tests moved to the side objects
+
+        private const string DeclarationsSource =
+            "FUNCTION F(a AS INT, b AS STRING) AS VOID\r\n? a, b\r\nRETURN\r\n" +
+            "CLASS Base\r\n" +
+            "CONSTRUCTOR(a AS INT)\r\nRETURN\r\n" +
+            "END CLASS\r\n" +
+            "CLASS C INHERIT Base\r\n" +
+            "CONSTRUCTOR()\r\nSUPER(1)\r\n? 1\r\nRETURN\r\n" +
+            "CONSTRUCTOR(x AS INT)\r\nSELF()\r\n" +
+            "CONSTRUCTOR(x AS INT, y AS STRING)\r\n? x\r\nSUPER(x)\r\nRETURN\r\n" +
+            "CONSTRUCTOR(s AS STRING, t AS INT, u AS INT)\r\nSUPER:Init()\r\n" +
+            "DESTRUCTOR()\r\n? 2\r\n" +
+            "METHOD M(a AS INT, b AS INT) AS VOID\r\nRETURN\r\n" +
+            "PROTECTED METHOD N() AS VOID\r\n" +
+            "PROPERTY P AS INT GET 1 SET\r\n" +
+            "PROPERTY Item[i AS INT, j AS INT] AS INT GET i + j\r\n" +
+            "END CLASS\r\n" +
+            "INTERFACE I\r\n" +
+            "PROPERTY P AS INT GET SET\r\n" +
+            "PUBLIC METHOD M(a AS INT) AS VOID\r\n" +
+            "END INTERFACE\r\n" +
+            "STRUCTURE S\r\n" +
+            "PROPERTY P AS INT GET 1 SET\r\n" +
+            "PUBLIC METHOD M() AS VOID\r\nRETURN\r\n" +
+            "END STRUCTURE\r\n";
+
+        [Fact]
+        public void ConstructorParts_IsConstructorChain_SameAsContextTest()
+        {
+            var ctors = Contexts(Bridge(DeclarationsSource)).OfType<XP.ConstructorContext>().Where(c => c.XsOrigin != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var ctor in ctors)
+            {
+                var o = ctor.XsOrigin!;
+                var body = o.Red<ConstructorDeclarationSyntax>().Body;
+                var chain = Core.IsConstructorChain(o, body);
+                Assert.Equal(ctor.Chain != null, chain);
+                if (chain)
+                {
+                    // the chain's carrier is registered by the body's first statement
+                    Assert.Same(ctor.Chain, o.Node(body.Statements[0]).Context);
+                }
+                seen.Add(chain);
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        [Fact]
+        public void MemberParts_StatementCount_SameAsContextCount()
+        {
+            var members = Contexts(Bridge(DeclarationsSource)).Where(c => c.XsOrigin != null).ToList();
+            var counts = new HashSet<int>();
+            foreach (var ctx in members)
+            {
+                var o = ctx.XsOrigin!;
+                var (body, stmts) = ctx switch
+                {
+                    XP.FuncprocContext f => (o.Red<FunctionDeclarationSyntax>().Body, f.StmtBlk),
+                    XP.MethodContext m => (o.Red<MethodDeclarationSyntax>().Body, m.StmtBlk),
+                    XP.ConstructorContext c => (o.Red<ConstructorDeclarationSyntax>().Body, c.StmtBlk),
+                    XP.DestructorContext d => (o.Red<DestructorDeclarationSyntax>().Body, d.StmtBlk),
+                    _ => (null, null),
+                };
+                if (body == null)
+                {
+                    continue;
+                }
+                var count = Core.StatementCount(o, body, ctx is XP.ConstructorContext { Chain: not null } ? 1 : 0);
+                Assert.Equal(stmts?._Stmts?.Count ?? 0, count);
+                counts.Add(count);
+            }
+            Assert.Contains(0, counts);
+            Assert.Contains(2, counts);
+        }
+
+        [Fact]
+        public void LowerEnterParameter_IsFirstOfParameterList_SameAsContextTest()
+        {
+            var parameters = Contexts(Bridge(DeclarationsSource)).OfType<XP.ParameterContext>().Where(p => p.XsOrigin != null).ToList();
+            var seen = new HashSet<bool>();
+            foreach (var par in parameters)
+            {
+                var first = Core.IsFirstOfParameterList(par.XsNode!);
+                // the ANTLR test: the parent is a parameterList with an origin whose first parameter is this one
+                var expected = par.Parent is XP.ParameterListContext { XsOrigin: { } lo } list && list._Params.Count > 0 && list._Params[0] == par;
+                Assert.Equal(expected, first);
+                seen.Add(first);
+            }
+            Assert.Equal(2, seen.Count);
+            // the parameters of an indexed property are in a propertyParameterList
+            Assert.Contains(parameters, p => p.Parent is XP.PropertyParameterListContext);
+        }
+
+        [Fact]
+        public void PutMemberModifiers_IsInType_SameAsContextTest()
+        {
+            var nodes = Contexts(Bridge(DeclarationsSource)).Where(c => c.XsOrigin != null && (c is XP.MemberModifiersContext || c is XP.PropertyContext)).ToList();
+            var inInterface = new HashSet<bool>();
+            var inStructure = new HashSet<bool>();
+            foreach (var ctx in nodes)
+            {
+                var interfaceMember = Core.IsInType(ctx.XsNode!, XsSyntaxKind.InterfaceDeclaration);
+                Assert.True(ctx.isInInterface() == interfaceMember, ctx.GetType().Name + " at " + ctx.Start.Line);
+                inInterface.Add(interfaceMember);
+                var structureMember = Core.IsInType(ctx.XsNode!, XsSyntaxKind.StructureDeclaration);
+                Assert.True(ctx.isInStructure() == structureMember, ctx.GetType().Name + " at " + ctx.Start.Line);
+                inStructure.Add(structureMember);
+            }
+            Assert.Equal(2, inInterface.Count);
+            Assert.Equal(2, inStructure.Count);
+            Assert.Contains(nodes, c => c is XP.MemberModifiersContext);
+            Assert.Contains(nodes, c => c is XP.PropertyContext);
+        }
+
+        private const string XppNamespaceSource =
+            "BEGIN NAMESPACE Outer\r\n" +
+            "BEGIN NAMESPACE Inner\r\n" +
+            "CLASS Foo\r\nEXPORTED:\r\nMETHOD Bar\r\nENDCLASS\r\n" +
+            "METHOD Foo:Bar\r\nRETURN SELF\r\n" +
+            "FUNCTION F() AS INT\r\nRETURN 1\r\n" +
+            "END NAMESPACE\r\n" +
+            "END NAMESPACE\r\n";
+
+        [Fact]
+        public void ExitNamespace_IsXppMethodEntity_SameAsContextTest()
+        {
+            var namespaces = Contexts(Bridge(XppNamespaceSource, "XPP")).OfType<XP.Namespace_Context>().Where(c => c.XsOrigin != null).ToList();
+            Assert.Equal(2, namespaces.Count);
+            var seen = new HashSet<bool>();
+            foreach (var ns in namespaces)
+            {
+                var (_, entities) = Core.NamespaceParts(ns.XsOrigin!);
+                Assert.Equal(ns._Entities.Count, entities.Count);
+                for (int i = 0; i < entities.Count; i++)
+                {
+                    var isMethod = Core.IsXppMethodEntity(entities[i]);
+                    // the ANTLR test in ExitNamespace_ of the XBase++ transformation
+                    Assert.Equal(ns._Entities[i].GetChild(0) is XP.XppmethodContext, isMethod);
+                    Assert.Same(ns._Entities[i], entities[i].Context);
+                    seen.Add(isMethod);
+                }
+            }
+            Assert.Equal(2, seen.Count);
+        }
+
+        [Theory]
+        [InlineData("BEGIN NAMESPACE Outer\r\nBEGIN NAMESPACE Inner.Deep\r\nFUNCTION F() AS INT\r\nRETURN 1\r\nEND NAMESPACE\r\nEND NAMESPACE\r\n")]
+        [InlineData("NAMESPACE Flat\r\nFUNCTION F() AS INT\r\nRETURN 1\r\n")]
+        public void LowerNamespace_FullNameAndFileScoped_SameAsContext(string source)
+        {
+            var namespaces = Contexts(Bridge(source)).OfType<XP.Namespace_Context>().Where(c => c.XsOrigin != null).ToList();
+            Assert.NotEmpty(namespaces);
+            foreach (var ns in namespaces)
+            {
+                var (name, _) = Core.NamespaceParts(ns.XsOrigin!);
+                Assert.Equal(ns.Name.GetText(), name);
+                Assert.Equal(Core.NamespaceFullName(ns, name), Core.NamespaceFullName(ns.XsNode!, name));
+                Assert.Equal(ns.IsFileScopedNamespace, Core.IsFileScopedNamespace(ns.XsOrigin!));
+            }
         }
     }
 }

@@ -71,7 +71,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal bool IsImplemented => Entity != null;
         internal XP.IEntityContext Entity { get; set; } = null;
         internal XP.IEntityContext SetEntity { get; set; } = null;
-        internal XP.DatatypeContext DeclaredType { get; set; } = null;
+        internal IXParseTree DeclaredType { get; set; } = null;
         internal XppClassInfo Parent { get; set; } = null;
         internal bool Inline { get; set; } = false;
         internal bool IsProperty { get; set; } = false;
@@ -80,7 +80,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal string AssignMethod { get; set; } = null;
         internal XSharpParserRuleContext Declaration { get; set; } = null;
         internal IList<IToken> ModifierTokens { get; set; } = null;
-        internal XP.AttributesContext Attributes { get; set; } = null;
+        internal IXParseTree Attributes { get; set; } = null;
 
         internal XppDeclaredMethodInfo(string name, XppClassInfo parent)
         {
@@ -729,7 +729,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 context.Data.HasClipperCallingConvention = false;
             }
-            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StmtBlk, (XSharpParserRuleContext)context);
+            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StatementCount, (XSharpParserRuleContext)context);
             if (ctor != null)
             {
                 context.Put(ctor);
@@ -1078,10 +1078,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // we do not call base.ExitNamespace
             bindXPPClasses();
             _xppClasses = _xppClassstack.Pop();
-            var (name, all) = NamespaceParts(context);
             // do not add the methods. These should be linked to a class
-            var entities = all.Where(e => !(e.GetChild(0) is XP.XppmethodContext)).ToList();
-            _exitNamespace(context, name, entities);
+            if (context.XsOrigin != null)
+            {
+                var (xsName, all) = NamespaceParts(context.XsOrigin);
+                var xsEntities = all.Where(e => !IsXppMethodEntity(e)).ToList();
+                _exitNamespace(context.XsNode, xsName, xsEntities, IsFileScopedNamespace(context.XsOrigin), NamespaceFullName(context.XsNode, xsName));
+                return;
+            }
+            var name = context.Name.GetText();
+            var entities = context._Entities.Where(e => !(e.GetChild(0) is XP.XppmethodContext)).ToList();
+            _exitNamespace(context, name, entities, context.IsFileScopedNamespace, NamespaceFullName(context, name));
         }
         #endregion
         #region Modifiers

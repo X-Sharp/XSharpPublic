@@ -1782,10 +1782,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
 
         /// <summary>
-        /// What a generated C# node links to as its XNode: the side object (<see cref="XsNode"/>) of a bridged context, any other
-        /// parse tree (a context without one, a terminal) itself.
+        /// What a generated C# node links to as its XNode: the side object (<see cref="XsNode"/>) of a bridged context, the context
+        /// of a carrier (<see cref="XsNode.IsLinkTarget"/>), any other parse tree (a context without a side object, a terminal) itself.
         /// </summary>
-        internal static IXParseTree LinkTarget(this IXParseTree t) => (t as XSharpParserRuleContext)?.XsNode ?? t;
+        internal static IXParseTree LinkTarget(this IXParseTree t)
+            => t is XsNode { IsLinkTarget: false } carrier ? carrier.Context : (t as XSharpParserRuleContext)?.XsNode ?? t;
 
         /// <summary>
         /// The context behind an XNode: the context of a side object, a context itself, null for anything else. Type tests and
@@ -1823,11 +1824,36 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             where T : InternalSyntax.CSharpSyntaxNode
         {
             //node.XNode = t;
+            // one box for all holders: the context and its side object hold the same object, as with Put
+            object list = node;
+            t.CsNode = list;
+            var target = t.LinkTarget();
+            if (target != t)
+            {
+                target.CsNode = list;
+            }
+            if (t is XsNode xsnode)
+            {
+                xsnode.Context.CsNode = list;
+            }
+        }
+
+        /// <summary>
+        /// Sets the result of a node without linking the result to it (its XNode stays, unlike <see cref="Put"/>): a node another
+        /// rule made, a shared node, a list, or null for a result moved to another rule. Like <see cref="Put"/> and
+        /// <see cref="PutList"/> it sets the context and its side object both, so neither keeps an old result.
+        /// </summary>
+        internal static void PutUnlinked([NotNull] this IXParseTree t, object node)
+        {
             t.CsNode = node;
             var target = t.LinkTarget();
             if (target != t)
             {
                 target.CsNode = node;
+            }
+            if (t is XsNode xsnode)
+            {
+                xsnode.Context.CsNode = node;
             }
         }
 

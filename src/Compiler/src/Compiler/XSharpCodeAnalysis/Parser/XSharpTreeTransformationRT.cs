@@ -756,7 +756,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
 
 
-        protected override StatementSyntax HandleExpressionStmt(IList<XP.ExpressionContext> expressions)
+        protected override StatementSyntax HandleExpressionStmt(IEnumerable<IXLowerNode> expressions)
         {
             var statements = _pool.Allocate<StatementSyntax>();
             StatementSyntax result;
@@ -832,7 +832,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 RegisterParamAssign(bin.Left.XNode.GetText());
                             }
                         }
-                        if (oldStyleAssign && !_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))
+                        if (oldStyleAssign && !HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
                         {
                             expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_AssignmentOperatorExpected));
                         }
@@ -856,7 +856,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #endregion
 
         #region MemVar and Fields
-        internal ExpressionSyntax GenerateMemVarPut(XSharpParserRuleContext context, ExpressionSyntax memvar, ExpressionSyntax right)
+        internal ExpressionSyntax GenerateMemVarPut(IXParseTree context, ExpressionSyntax memvar, ExpressionSyntax right)
         {
             var arg1 = MakeArgument(memvar);
             arg1.XNode = memvar.XNode;
@@ -1042,7 +1042,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        protected override ExpressionSyntax GenerateInitializer(XP.DatatypeContext datatype, bool isLocal)
+        protected override ExpressionSyntax GenerateInitializer(IXLowerNode datatype, bool isLocal)
         {
             ExpressionSyntax value;
             if (isLocal && (datatype == null || datatype.Get<TypeSyntax>().IsUsualType()))
@@ -1081,7 +1081,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 if (context.DataType.Get<TypeSyntax>().IsUsualType())
                 {
-                    context.DataType.CsNode = ArrayType;
+                    context.DataType.PutUnlinked(ArrayType);
                 }
                 var initializer = GenerateVOArrayInitializer(context.ArraySub);
                 if (context.Expression != null)
@@ -1368,7 +1368,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitMemvardeclStmt([NotNull] XP.MemvardeclStmtContext context)
         {
-            context.CsNode = MemvardeclPart(context).CsNode; // in the case of script LPARAMETERS this is a list
+            context.PutUnlinked(MemvardeclPart(context).CsNode); // in the case of script LPARAMETERS this is a list
         }
 
         public override void ExitMemvardecl([NotNull] XP.MemvardeclContext context)
@@ -1484,12 +1484,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         protected ConstructorDeclarationSyntax createConstructor(
             XP.IMemberWithBodyContext context,
             SyntaxList<SyntaxToken> modifiers,
-            XP.AttributesContext atts,
-            XP.ParameterListContext paramlist,
-            XP.StatementBlockContext stmtblock,
+            IXParseTree atts,
+            IXParseTree paramlist,
+            int statementCount,
             XSharpParserRuleContext errorcontext,
-            XP.ConstructorchainContext chain = null,
-            XP.ArgumentListContext args = null
+            IXLowerNode chain = null,
+            IXParseTree args = null
             )
         {
             var attributes = getAttributes(atts);
@@ -1552,10 +1552,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 modifiers: modifiers,
                 identifier: typeId,
                 parameterList: parameters,
-                initializer: createInitializer(chain),
+                initializer: createInitializer(chain, args),
                 body: body,
                 expressionBody: null,
-                semicolonToken: (stmtblock?._Stmts?.Count > 0) ? null :
+                semicolonToken: (statementCount > 0) ? null :
                 SyntaxFactory.SemicolonToken);
 
         }
@@ -1563,8 +1563,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         protected DestructorDeclarationSyntax createDestructor(
             XP.IMemberWithBodyContext context,
             SyntaxList<SyntaxToken> modifiers,
-            XP.AttributesContext atts,
-            XP.StatementBlockContext stmtblock,
+            IXParseTree atts,
+            IXParseTree stmtblock,
             XSharpParserRuleContext errorcontext,
             bool isInInterface = false,
             IList<object> localFunctions = null)
@@ -1604,12 +1604,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #endregion
 
         #region Helpers
-        protected override TypeSyntax _getParameterType([NotNull] XP.ParameterContext context)
+        protected override TypeSyntax _getParameterType(IXParseTree datatype, IXLowerNode parameter)
         {
-            TypeSyntax type = context.Type?.Get<TypeSyntax>();
+            TypeSyntax type = datatype?.Get<TypeSyntax>();
             if (type == null)
             {
-                if (!_options.HasOption(CompilerOption.UntypedAllowed, context, PragmaOptions))
+                if (!HasOptionAt(CompilerOption.UntypedAllowed, parameter))
                     type = _getMissingType();
                 else if (CurrentMember != null && CurrentMember.Data.HasTypedParameter)
                     type = UsualType;
@@ -1767,8 +1767,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 context.Data.HasClipperCallingConvention = false;
             }
-            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StmtBlk, context,
-                parts.Chain, parts.Chain?.ArgList);
+            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StatementCount, context,
+                parts.Chain, parts.ChainArgList);
             if (ctor != null)
             {
                 context.Put(ctor);
@@ -1821,7 +1821,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // Convert method to constructor
                     var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? MakeList<SyntaxToken>(SyntaxFactory.MakeToken(SyntaxKind.PublicKeyword));
                     var ctor = createConstructor(context,
-                        mods, parts.Attributes, parts.ParamList, parts.StmtBlk, context, null, null);
+                        mods, parts.Attributes, parts.ParamList, parts.StatementCount, context, null, null);
                     if (ctor != null)
                     {
                         if (!context.isInClass() && parts.ClassId != null)
@@ -1908,7 +1908,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerJump(context, context.XsOrigin);
+                LowerJump(context.XsNode);
                 return;
             }
             if (context.Key.Type == XP.BREAK)
@@ -1935,7 +1935,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerQout(context, context.XsOrigin);
+                LowerQout(context.XsNode);
                 return;
             }
             // Simply generate call to Functions.QOut or QQOut
@@ -2342,7 +2342,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             if (context.XsOrigin != null)
             {
-                LowerSeq(context, context.XsOrigin);
+                LowerSeq(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -2399,7 +2399,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(stmts);
         }
 
-        public CatchClauseSyntax generateRecoverBlock(XSharpParserRuleContext context, BlockSyntax block, XP.VaridentifierContext Id)
+        /// <summary>
+        /// The catch clause of a RECOVER block: <paramref name="context"/> is the statement or the block (context or side object),
+        /// <paramref name="Id"/> the variable of RECOVER USING (null when absent).
+        /// </summary>
+        public CatchClauseSyntax generateRecoverBlock(IXLowerNode context, BlockSyntax block, IXParseTree Id)
         {
             var stmts = _pool.Allocate<StatementSyntax>();
             var name = XSharpSpecialNames.RecoverVarName + "_" + context.Position.ToString();
@@ -2462,7 +2466,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 assignstmt2.XGenerated = true;
 
                 ExpressionSyntax assign3;
-                if (_options.HasOption(CompilerOption.CompatibleBeginSequence, context, PragmaOptions))
+                if (HasOptionAt(CompilerOption.CompatibleBeginSequence, context))
                 {
                     assign3 = MakeSimpleAssignment(idName, callRtError);
                 }
@@ -2487,7 +2491,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ifstmt.XGenerated = true;
                 stmts.Add(ifstmt);
             }
-            else if (_options.HasOption(CompilerOption.CompatibleBeginSequence, context, PragmaOptions))
+            else if (HasOptionAt(CompilerOption.CompatibleBeginSequence, context))
             {
                 // A block with just RECOVER
                 // will have the following contents
@@ -2530,7 +2534,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerRecover(context, context.XsOrigin);
+                LowerRecover(context.XsNode);
                 return;
             }
             var catchClause = generateRecoverBlock(context, context.StmtBlock.Get<BlockSyntax>(), context.Id);
@@ -2640,11 +2644,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return result;
         }
 
-        protected override BlockSyntax AddMissingReturnStatement(BlockSyntax body, XP.StatementBlockContext stmtBlock, TypeSyntax returnType, bool warning = true)
+        protected override BlockSyntax AddMissingReturnStatement(BlockSyntax body, IXLowerNode stmtBlock, TypeSyntax returnType, bool warning = true)
         {
             if (CurrentMember != null && !CurrentMember.Data.HasYield)
             {
-                if (_options.HasOption(CompilerOption.AllowMissingReturns, stmtBlock, PragmaOptions) && stmtBlock != null && NeedsReturn(stmtBlock._Stmts))
+                // NeedsReturn reads the statement contexts: the TRY's catch blocks include the default CATCH that LowerTry adds as
+                // generated contexts (S3)
+                if (HasOptionAt(CompilerOption.AllowMissingReturns, stmtBlock) && stmtBlock != null &&
+                    NeedsReturn(((XP.StatementBlockContext)stmtBlock.ContextOf())._Stmts))
                 {
 
                     var result = GetReturnExpression(returnType);
@@ -2670,7 +2677,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerReturn(context, context.XsOrigin);
+                LowerReturn(context.XsNode);
                 return;
             }
             context.SetSequencePoint(context.end);
@@ -3011,7 +3018,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.XsOrigin != null)
             {
-                LowerParameterList(context, context.XsOrigin);
+                LowerParameterList(context.XsNode);
                 return;
             }
             // Visit each of the parameters so we can determine if there

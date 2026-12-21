@@ -47,13 +47,40 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>
+        /// The carriers (<see cref="XsNode.Carrier"/>) of the contexts of a bridged tree, in tree order: they answer the facts from their context; the check
+        /// compares only their result with their context's.
+        /// </summary>
+        public static IEnumerable<XsNode> Carriers(IParseTree? tree)
+        {
+            if (tree == null)
+            {
+                yield break;
+            }
+            var stack = new Stack<IParseTree>();
+            stack.Push(tree);
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                if (current is XSharpParserRuleContext { XsCarrier: { } carrier })
+                {
+                    yield return carrier;
+                }
+                for (int i = current.ChildCount - 1; i >= 0; i--)
+                {
+                    stack.Push(current.GetChild(i));
+                }
+            }
+        }
+
+        /// <summary>
         /// The first fact of <paramref name="node"/> whose tree answer differs from its context's answer, as
         /// <c>"&lt;Fact&gt; at line &lt;n&gt;: context &lt;a&gt; vs tree &lt;b&gt;"</c>; null when every answered fact is the same.
         /// An exception while computing either answer is a difference.
         /// </summary>
         public static string? Compare(XsNode node)
         {
-            foreach (var (name, context, tree) in XsNode.FactTable)
+            // a carrier answers every fact from its context: only its result is compared
+            foreach (var (name, context, tree) in node.IsLinkTarget ? XsNode.FactTable : Array.Empty<(string, Func<IXNodeFacts, object>, Func<XsNode, object>)>())
             {
                 object? treeAnswer;
                 Exception? treeError = null;
@@ -85,8 +112,18 @@ namespace XSharp.Syntax.Bridge
                         + " vs tree " + Describe(treeAnswer, treeError);
                 }
             }
+            // the transformation's result: written through Put or PutList, the context and its side object hold the same object;
+            // a result written to one of them alone leaves the other with an old one (or none), which a parent reads
+            if (!ReferenceEquals(node.CsNode, node.Context.CsNode))
+            {
+                return "CsNode at line " + node.Context.Start?.Line + ": context " + DescribeResult(node.Context.CsNode)
+                    + " vs tree " + DescribeResult(node.CsNode);
+            }
             return null;
         }
+
+        /// <summary>A result of the transformation: its type (a node's text can be long).</summary>
+        private static string DescribeResult(object? result) => result == null ? "null" : result.GetType().Name;
 
         /// <summary>Nodes by their context (a side object and its context are the same node), tokens and other objects by identity, values by Equals.</summary>
         private static bool Same(object? a, object? b)

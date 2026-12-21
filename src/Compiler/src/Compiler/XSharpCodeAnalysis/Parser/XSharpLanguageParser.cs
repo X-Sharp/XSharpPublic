@@ -443,7 +443,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (parserMode == CompilerParserMode.XsFacts && tree == bridged)
                     {
                         // /parser:xs-facts: the facts of every side object, read from the new tree, must equal its context's
-                        foreach (var xsnode in XsFactsCheck.SideObjects(tree))
+                        foreach (var xsnode in XsFactsCheck.SideObjects(tree).Concat(XsFactsCheck.Carriers(tree)))
                         {
                             var difference = XsFactsCheck.Compare(xsnode);
                             if (difference != null)

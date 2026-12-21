@@ -101,13 +101,6 @@ INTERNAL SEALED CLASS SqlOrderedProbe
         RETURN TRUE
 END CLASS
 
-INTERNAL STRUCTURE SqlPointRuns
-    INTERNAL Previous AS LONG
-    INTERNAL Descending AS LOGIC
-    INTERNAL Deferred AS LOGIC
-    INTERNAL LongKeys AS List<OBJECT>
-END STRUCTURE
-
 INTERNAL CLASS SqlFieldEquality
     INTERNAL FieldName AS STRING
     INTERNAL FieldPosition AS INT
@@ -515,7 +508,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         temporaryOrder := IIF(current == 0, order, 0)
-        descending := IsDescendingOrder(rdd, order)
+        descending := SqlCdxProbe.IsDescendingOrder(rdd, order)
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
@@ -1004,100 +997,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:Right := right
         RETURN plan
 
-    // CDX positions are one-based in physical key order, even for descending tags.
-    // Zero denotes an empty range. A missing or inconsistent position requires a scan.
-    PRIVATE STATIC METHOD RangePosition(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, ;
-        descending AS LOGIC, lower AS LOGIC) AS LONG
-        VAR endPosition := IIF(lower, 1, records)
-        IF !IIF(lower, bounds:HasLower, bounds:HasUpper)
-            RETURN endPosition
-        ENDIF
-        VAR fromTop := lower != descending
-        VAR ordinal := bounds:RangeField:Ordinal
-        SqlIndexHelper.PositionIndex(rdd, fromTop, descending, NULL)
-        IF !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
-            RETURN endPosition
-        ENDIF
-        SqlIndexHelper.PositionIndex(rdd, fromTop, descending, bounds)
-        IF rdd:BoF .OR. rdd:EoF .OR. !bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
-            RETURN 0
-        ENDIF
-        // Position walks preceding CDX leaves. Near the end, a very short range
-        // is cheaper to collect directly. Otherwise use the position after the skip.
-        VAR ahead := IIF(lower, Math.Min(64, records >> 10), 0)
-        IF ahead > 0
-            VAR start := rdd:RecNo
-            SqlWorkarea.SkipChecked(rdd, IIF(descending, -ahead, ahead))
-            IF rdd:BoF .OR. rdd:EoF .OR. (bounds:HasUpper .AND. !bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)}))
-                // CDX treats simultaneous BOF and EOF as an empty tag until repositioned by record number.
-                IF rdd:BoF .AND. rdd:EoF
-                    SqlWorkarea.GoToChecked(rdd, start)
-                ENDIF
-                RETURN -1
-            ENDIF
-        ENDIF
-        RuntimeState.LastRddError := NULL
-        VAR raw := rdd:OrderInfo(DBOI_POSITION, DbOrderInfo{})
-        IF RuntimeState.LastRddError IS Exception VAR failure
-            THROW failure
-        ENDIF
-        IF raw IS DWORD VAR position .AND. position > ahead .AND. position <= records .AND. ;
-           (LONG)position - ahead != endPosition
-            RETURN (LONG)position - ahead
-        ENDIF
-        RETURN -1
-
-    INTERNAL STATIC METHOD IsDescendingOrder(rdd AS IRdd, order AS LONG) AS LOGIC
-        RETURN (LOGIC)rdd:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Order := order})
-
-    PRIVATE STATIC METHOD RangeSpan(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, descending AS LOGIC, ;
-        first OUT LONG, last OUT LONG, pending := NULL AS SqlSelectIndexTerm) AS LONG
-        IF pending != NULL .AND. pending:FirstPosition > 0
-            first := pending:FirstPosition
-            last := pending:LastPosition
-            RETURN last - first + 1
-        ENDIF
-        first := RangePosition(rdd, bounds, records, descending, TRUE)
-        last := IIF(first > 0, RangePosition(rdd, bounds, records, descending, FALSE), first)
-        IF last == 0
-            RETURN 0
-        ENDIF
-        RETURN IIF(first > 0 .AND. last >= first, last - first + 1, -1)
-
-    // Count sorted, disjoint intervals under one order. Never publish a partial count.
     PRIVATE STATIC METHOD IndexedRangeCount(rdd AS IRdd, intervals AS List<SqlRangeBounds>, records AS LONG) AS LONG
-        VAR bounds := intervals[0]
-        VAR total := 0
+        VAR total := -1
         IF !RunIndexProbe(rdd, { =>
-            VAR descending := IsDescendingOrder(rdd, bounds:OrderNumber)
-            VAR previous := 0
-            FOREACH VAR range IN intervals
-                range:Compare := bounds:Compare
-                VAR matches := RangeSpan(rdd, range, records, descending, OUT VAR first, OUT VAR last)
-                IF matches < 0 .OR. (matches > 0 .AND. first <= previous)
-                    RETURN FALSE
-                ENDIF
-                IF matches > 0
-                    total += matches
-                    previous := last
-                ENDIF
-            NEXT
-            RETURN TRUE
-        }, bounds:OrderNumber) .OR. rdd:RecCount != records
+            total := SqlCdxProbe.RangeCount(rdd, intervals, records)
+            RETURN total >= 0
+        }, intervals[0]:OrderNumber) .OR. rdd:RecCount != records
             RETURN -1
         ENDIF
         RETURN total
 
-    PRIVATE CONST SmallCandidateLimit := 64 AS INT
+    PRIVATE CONST SmallCandidateLimit := SqlCdxProbe.SmallCandidateLimit AS INT
 
     PRIVATE STATIC METHOD RangeBitmap(rdd AS IRdd, bounds AS SqlRangeBounds, records AS LONG, ;
         aggregation AS SqlSelectAggregationContext, pending := NULL AS SqlSelectIndexTerm) AS RecordBitmap
         LOCAL bitmap := NULL AS RecordBitmap
         VAR matches := -1
         IF !RunIndexProbe(rdd, { =>
-            VAR descending := IsDescendingOrder(rdd, bounds:OrderNumber)
-            VAR resume := pending != NULL .AND. pending:FirstPosition > 0
-            matches := RangeSpan(rdd, bounds, records, descending, OUT VAR first, OUT VAR last, pending)
+            VAR descending := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
+            VAR resume := pending != NULL .AND. pending:Span:First > 0
+            VAR span := IIF(resume, pending:Span, SqlCdxProbe.RangeSpan(rdd, bounds, records, descending))
+            matches := span:Count
             // A deferred equality has already seen another match beyond the probe limit and its extra entry.
             IF pending != NULL .AND. pending:IsPoint
                 IF matches <= SmallCandidateLimit + 1
@@ -1105,35 +1025,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ELSEIF pending != NULL .AND. !resume .AND. matches > SmallCandidateLimit .AND. records - matches > SmallCandidateLimit
                 // Try another range first only if both the matches and their complement are costly.
-                pending:FirstPosition := first
-                pending:LastPosition := last
+                pending:Span := span
                 RETURN TRUE
             ENDIF
             IF matches >= 0 .AND. aggregation != NULL .AND. aggregation:HasCount .AND. ;
                (aggregation:CountOnly .OR. aggregation:MinMaxField?:Ordinal == bounds:RangeField:Ordinal)
                 RETURN TRUE
             ENDIF
-            bitmap := RecordBitmap{}{Length := records}
-            IF matches == 0
-                RETURN TRUE
-            ENDIF
-            VAR field := bounds:RangeField
-            IF matches <= (records >> 1)
-                // Only a validated upper-only range is still at its first key. Lower probes can look ahead.
-                VAR upperPosition := IIF(!resume .AND. !bounds:HasLower .AND. matches > 0, last, 0)
-                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-                RETURN QueryOptimizer.CollectRangeBitmap(bitmap, descending, bounds:LowerValue, bounds:LowerInclusive, ;
-                    bounds:UpperValue, bounds:UpperInclusive, field:FieldTypeStr, field:Ordinal, TRUE, NULL, upperPosition) != NULL
-            ENDIF
-            // The two excluded tails are disjoint. Invert only after both scans succeed.
-            IF (first > 1 .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, NULL, FALSE, ;
-                    bounds:LowerValue, !bounds:LowerInclusive, field:FieldTypeStr, field:Ordinal, TRUE) == NULL) .OR. ;
-               (last < records .AND. QueryOptimizer.CollectRangeBitmap(bitmap, descending, ;
-                    bounds:UpperValue, !bounds:UpperInclusive, NULL, FALSE, field:FieldTypeStr, field:Ordinal, TRUE) == NULL)
-                RETURN FALSE
-            ENDIF
-            bitmap:Not()
-            RETURN TRUE
+            bitmap := SqlCdxProbe.RangeBitmap(bounds, records, descending, span, resume)
+            RETURN bitmap != NULL
         }, bounds:OrderNumber) .OR. rdd:RecCount != records
             RETURN NULL
         ENDIF
@@ -1181,8 +1081,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD SortDeferredRanges(ranges AS List<SqlSelectIndexTerm>, records AS LONG) AS VOID
         // A broad range scans its excluded tails. For equal work prefer the smaller result.
         ranges:Sort({ left, right =>
-            VAR a := left:LastPosition - left:FirstPosition + 1
-            VAR b := right:LastPosition - right:FirstPosition + 1
+            VAR a := left:Span:Count
+            VAR b := right:Span:Count
             VAR cost := Math.Min(a, records - a):CompareTo(Math.Min(b, records - b))
             IF cost != 0
                 RETURN cost
@@ -1230,34 +1130,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.PointScanPlans)
         RETURN bitmap
 
-    // Short runs are already in the bitmap. Collect only the remaining long runs,
-    // or replace the bitmap with the complement of the gaps between sorted keys.
-    PRIVATE STATIC METHOD FinishPointSet(bitmap AS RecordBitmap, keys AS List<OBJECT>, runs AS List<OBJECT>, ;
-        field AS RddFieldInfo, descending AS LOGIC, matches AS LONG) AS LOGIC
-        IF matches > (bitmap:Length >> 1)
-            bitmap:Clear()
-            IF matches < bitmap:Length
-                LOCAL lower := NULL AS OBJECT
-                FOR VAR i := 0 TO keys:Count
-                    VAR upper := IIF(i < keys:Count, keys[i], NULL)
-                    IF QueryOptimizer.CollectRangeBitmap(bitmap, descending, lower, FALSE, upper, FALSE, ;
-                        field:FieldTypeStr, field:Ordinal, TRUE) == NULL
-                        RETURN FALSE
-                    ENDIF
-                    lower := upper
-                NEXT
-            ENDIF
-            bitmap:Not()
-        ELSE
-            FOREACH VAR key IN runs
-                IF QueryOptimizer.CollectRangeBitmap(bitmap, descending, key, TRUE, key, TRUE, ;
-                    field:FieldTypeStr, field:Ordinal, TRUE) == NULL
-                    RETURN FALSE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN bitmap:CountMatches() == matches
-
     // Count-only probes need at most the first few record numbers for a sparse bitmap.
     PRIVATE STATIC METHOD PointResult(records AS LONG, rows AS List<LONG>, matches AS LONG, ;
         aggregation AS SqlSelectAggregationContext) AS RecordBitmap
@@ -1271,50 +1143,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
         NEXT
         RETURN bitmap
-
-    // Keys arrive in ascending SQL order. A long run needs verified, disjoint CDX positions.
-    PRIVATE STATIC METHOD MeasurePointRun(rdd AS IRdd, bounds AS SqlRangeBounds, key AS OBJECT, records AS LONG, ;
-        hits AS LONG, complete AS LOGIC, runs REF SqlPointRuns, stopOnRun := FALSE AS LOGIC) AS LONG
-        IF !complete
-            IF hits <= SmallCandidateLimit
-                RETURN -1
-            ENDIF
-            bounds:HasLower := TRUE
-            bounds:HasUpper := TRUE
-            bounds:LowerInclusive := TRUE
-            bounds:UpperInclusive := TRUE
-            bounds:LowerValue := key
-            bounds:UpperValue := key
-            // The inclusive probe can stop just beyond a complete 65-entry run.
-            IF bounds:ContainsKey(USUAL{rdd:GetValue(bounds:RangeField:Ordinal)})
-                IF stopOnRun
-                    runs:Deferred := TRUE
-                    RETURN -1
-                ENDIF
-                IF runs:LongKeys == NULL
-                    runs:LongKeys := List<OBJECT>{}
-                    runs:Descending := IsDescendingOrder(rdd, bounds:OrderNumber)
-                ENDIF
-                // CDX walks every duplicate to seek the last key. For integers, seek the
-                // exclusive upper bound instead. At Int32.MaxValue the tag ends here.
-                IF key IS INT VAR n .AND. bounds:RangeField:FieldType == DbFieldType.Integer .AND. n < Int32.MaxValue
-                    bounds:UpperInclusive := FALSE
-                    bounds:UpperValue := n + 1
-                ENDIF
-                VAR span := RangeSpan(rdd, bounds, records, runs:Descending, OUT VAR first, OUT VAR last)
-                IF span <= hits .OR. first <= runs:Previous
-                    RETURN -1
-                ENDIF
-                runs:Previous := last
-                runs:LongKeys:Add(key)
-                RETURN span
-            ENDIF
-        ENDIF
-        IF hits > records - runs:Previous
-            RETURN -1
-        ENDIF
-        runs:Previous += hits
-        RETURN hits
 
     PRIVATE STATIC METHOD PointSetBitmap(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
         aggregation AS SqlSelectAggregationContext, candidates AS RecordBitmap, capped OUT LOGIC, ;
@@ -1343,25 +1171,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR matches := 0
         VAR success := RunIndexProbe(rdd, { =>
             TRY
+                LOCAL longKeys := NULL AS List<OBJECT>
                 FOREACH VAR key IN keys
                     hits := 0
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-                    VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SmallCandidateLimit, ;
-                        collect, bounds:FieldName, bounds:RangeField:Ordinal)
-                    VAR count := MeasurePointRun(rdd, bounds, key, records, hits, complete, REF runs, stopOnRun)
+                    VAR complete := SqlCdxProbe.SeekPoint(bounds, key, collect)
+                    VAR count := SqlCdxProbe.MeasurePointRun(rdd, bounds, key, records, hits, complete, REF runs, stopOnRun)
                     IF count < 0
                         RETURN FALSE
                     ENDIF
+                    IF bitmap != NULL .AND. count > hits
+                        longKeys ??= List<OBJECT>{}
+                        longKeys:Add(key)
+                    ENDIF
                     matches += count
                 NEXT
-                IF aggregation != NULL .OR. runs:LongKeys == NULL
+                IF longKeys == NULL
                     RETURN TRUE
                 ENDIF
                 IF candidates != NULL .AND. Math.Min(matches, records - matches) >= remaining
                     scan := TRUE
                     RETURN TRUE
                 ENDIF
-                RETURN FinishPointSet(bitmap, keys, runs:LongKeys, bounds:RangeField, runs:Descending, matches)
+                RETURN SqlCdxProbe.FinishPointSet(bitmap, keys, longKeys, bounds:RangeField, runs:Descending, matches)
             CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
@@ -1377,7 +1208,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF aggregation != NULL
             RETURN PointResult(records, rows, matches, aggregation)
         ENDIF
-        IF runs:LongKeys != NULL .AND. matches > (records >> 1)
+        IF runs:SpanCount > 0 .AND. matches > (records >> 1)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BroadRangePlans)
         ENDIF
         RETURN bitmap
@@ -1415,35 +1246,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN PointResult(records, rows, rows:Count, aggregation)
 
-    // All keys share one budget plus a lookahead entry.
     PRIVATE STATIC METHOD CollectPointRecords(rdd AS IRdd, term AS SqlSelectIndexTerm, rows AS List<LONG>) AS LOGIC
-        VAR bounds := term:Bounds
-        LOCAL collect := { rec => rows:Add(rec) } AS Action<LONG>
-        LOCAL seek := { key =>
-            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-            RETURN SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SmallCandidateLimit - rows:Count, ;
-                collect, bounds:FieldName, bounds:RangeField:Ordinal)
-        } AS Func<OBJECT, LOGIC>
-        RETURN RunIndexProbe(rdd, { =>
-            TRY
-                IF term:Keys == NULL
-                    VAR complete := seek(bounds:LowerValue)
-                    // The inclusive walk advances past the extra match. A new key also ends the run.
-                    RETURN complete .OR. (rows:Count > SmallCandidateLimit .AND. ;
-                        !bounds:ContainsKey(USUAL{rdd:GetValue(bounds:RangeField:Ordinal)}))
-                ENDIF
-                FOREACH VAR key IN term:Keys
-                    IF !seek(key) .OR. rows:Count > SmallCandidateLimit
-                        RETURN FALSE
-                    ENDIF
-                NEXT
-                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
-                RETURN TRUE
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
-                rows:Clear()
-                RETURN FALSE
-            END TRY
-        }, bounds:OrderNumber)
+        RETURN RunIndexProbe(rdd, { => SqlCdxProbe.CollectPointRecords(rdd, term, rows) }, term:Bounds:OrderNumber)
 
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, ;
         terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
@@ -1520,7 +1324,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR defer := term:Intervals == NULL .AND. (rangeCount > 0 .OR. deferred != NULL)
                     bitmap := TermRangeBitmap(rdd, term, records, defer .OR. resume)
                     IF bitmap == NULL
-                        IF !resume .AND. term:FirstPosition > 0 .AND. rdd:RecCount == records
+                        IF !resume .AND. term:Span:First > 0 .AND. rdd:RecCount == records
                             IF pending == NULL
                                 pending := term
                             ELSE

@@ -354,7 +354,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN RunIndexProbe(rdd, { =>
             TRY
-                VAR descending := IsDescendingOrder(rdd, bounds:OrderNumber)
+                VAR descending := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
                 VAR fromTop := (!bounds:HasLower .OR. (bounds:HasUpper .AND. bounds:LowerInclusive)) != descending
                 VAR step := IIF(fromTop, 1, -1)
                 VAR ordinal := bounds:RangeField:Ordinal
@@ -441,7 +441,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(field:FieldTypeStr, normalized), key)
             NEXT
             VAR runs := SqlPointRuns{}
-            VAR reverse := IsDescendingOrder(rdd, bounds:OrderNumber)
+            VAR reverse := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
             LOCAL collect := { rec => rows:Add(rec) } AS Action<LONG>
             FOREACH VAR item IN keys
                 VAR start := rows:Count
@@ -449,7 +449,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(item:Key, Math.Min(SmallCandidateLimit, limit - start), ;
                     collect, field:Name, field:Ordinal, reverse)
                 VAR hits := rows:Count - start
-                VAR count := MeasurePointRun(rdd, bounds, item:Key, records, hits, complete, REF runs)
+                VAR count := SqlCdxProbe.MeasurePointRun(rdd, bounds, item:Key, records, hits, complete, REF runs)
                 IF count > hits
                     // A verified span owns the extra lookahead. Keep the full budget for the next key.
                     rows:RemoveAt(rows:Count - 1)
@@ -459,7 +459,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 counts:Add(item:Value, count)
             NEXT
-            spans := runs:LongKeys?:Count ?? 0
+            spans := runs:SpanCount
             RETURN SqlJoinHashLookup.ValidateRecords(rdd, rows)
         CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
             RETURN FALSE

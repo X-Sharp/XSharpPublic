@@ -47,6 +47,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MultipleLongRuns(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                UPDATE broad_rows SET Twin = IIF(Id <= 66, -1, IIF(Id <= 132, 2147483647, 0))
+                FOREACH VAR reverse IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bytwin",, reverse)
+                    OrdSetFocus(0)
+                    DbGoTo(512)
+                    // Both runs need positions. Only the bitmap consumer needs the keys again.
+                    VAR keys := "Twin IN (2147483647, -1, 7, -1)"
+                    Verify(CountRows + keys, {{132}}, "RangeCountPlans")
+                    Verify(SumIds + keys, {{8778}}, "ExactBitmapPlans")
+                    Verify(CountRows + "Twin IN (2147483647, 0, -1)", {{1024}}, "RangeCountPlans")
+                    Verify(SumIds + "Twin IN (0, 2147483647)", {{522589}}, "BroadRangePlans")
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD PointBitmaps(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithPointRows(disabled, { =>
                 FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}

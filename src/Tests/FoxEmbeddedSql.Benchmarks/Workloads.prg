@@ -1216,6 +1216,10 @@ FUNCTION AdaptivePointsBenchmark(warmups AS INT, iterations AS INT) AS VOID
             ENDIF
         NEXT
     }, FALSE)
+
+    // Multiple long duplicate runs share position validation without materializing either run.
+    UPDATE exact_rows SET grp = 1 WHERE grp <> 0
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{6400}, " WHERE grp IN (1, 7, 0, 1)")
     RETURN
 
 FUNCTION CompoundPredicatesBenchmark(warmups AS INT, iterations AS INT) AS VOID

@@ -21,8 +21,7 @@ INTERNAL CLASS SqlSelectIndexTerm
     INTERNAL Intervals AS List<SqlRangeBounds>
     INTERNAL Probed AS LOGIC
     INTERNAL Covered AS LOGIC
-    INTERNAL FirstPosition AS LONG
-    INTERNAL LastPosition AS LONG
+    INTERNAL Span AS SqlCdxSpan
 
     INTERNAL PROPERTY Priority AS INT GET IIF(SELF:IsPoint, 0, IIF(SELF:Bounds:HasLower .AND. SELF:Bounds:HasUpper, 1, 2))
 END CLASS

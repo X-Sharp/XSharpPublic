@@ -289,7 +289,7 @@ INTERNAL CLASS SqlJoinHashLookup
     INTERNAL METHOD CollectOuterRecords(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
         limit AS LONG, rows AS List<LONG>, probes REF INT, firstOnly := FALSE AS LOGIC) AS LOGIC
         LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
-        VAR reverse := firstOnly .AND. SqlEngine.IsDescendingOrder(rdd, order)
+        VAR reverse := firstOnly .AND. SqlCdxProbe.IsDescendingOrder(rdd, order)
         TRY
             FOREACH VAR key IN SELF:Keys
                 IF !SqlJoinIndexProbe.TryNormalize(rdd, field, order, key[1], OUT VAR normalized)
@@ -943,7 +943,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR field := innerRdd:GetField(fieldPos)
         IF !SupportsIndexOrder(field) .OR. EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
-           IsDescendingOrder(innerRdd, order) .OR. !QueryOptimizer.HasExactFieldKey(innerRdd, order, field)
+           SqlCdxProbe.IsDescendingOrder(innerRdd, order) .OR. !QueryOptimizer.HasExactFieldKey(innerRdd, order, field)
             RETURN NULL
         ENDIF
         RETURN field
@@ -1291,7 +1291,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     { rec => count:Add(rec) }, field:Name, field:Ordinal)
                 // Join probes are not sorted. Rank validation must start afresh for every key.
                 VAR runs := SqlPointRuns{}
-                VAR span := MeasurePointRun(rdd, bounds, key, records, count:Matches, complete, REF runs)
+                VAR span := SqlCdxProbe.MeasurePointRun(rdd, bounds, key, records, count:Matches, complete, REF runs)
                 IF span < 0 .OR. rdd:RecCount != records
                     RETURN FALSE
                 ENDIF

@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         streamable := FALSE
         VAR keys := CollectJoinEquiKeys(onClause, whereKeys, query:TableAliases, leftTables, rightTable)
         FOREACH VAR pair IN keys
-            VAR order := FindJoinOrder(pair, query:TableAliases, rightTable)
+            VAR order := FindJoinOrder(pair)
             IF order <= 0
                 LOOP
             ENDIF
@@ -327,7 +327,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                                 leftTables, rightTableName, current:RightRecords, runtimeState)
                         ENDIF
                         IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
-                            VAR outerTable := ResolveOuterTableFor(pair, selectCtx:TableAliases)
+                            VAR outerTable := pair:OuterTable
                             VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
                             IF outerRdd != NULL .AND. !current:TryFilterHash(source, outerTable)
                                 VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
@@ -545,7 +545,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         TrySelectJoinLookup(onKeys, whereKeys, ;
-            selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
+            childScope:AliasScope, outerTables, rightTableName, leftRowCount, rightEstCount, ;
             rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, ;
             state?:NullExtendedTables, state?:DirectFieldScope, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
         IF indexLookup != NULL
@@ -819,8 +819,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlJoinHashLookup
         compiledRight := NULL
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        VAR complete := FindHashJoinKeys(predicate, aliases, leftTables, rightTables, keyPairs)
-        IF keyPairs:Count == 0 .OR. (requireComplete .AND. !complete)
+        VAR scope := IIF(aliases IS SqlAliasScope VAR scoped, scoped, SqlAliasScope{aliases})
+        VAR complete := FindHashJoinKeys(predicate, scope, leftTables, rightTables, keyPairs)
+        IF (requireComplete .AND. !complete) .OR. !PrepareHashJoinKeys(REF keyPairs, requireComplete)
             RETURN NULL
         ENDIF
 
@@ -828,11 +829,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR compiledLeft := List<SqlExpressionPlan>{keyPairs:Count}
         compiledRight := List<SqlExpressionPlan>{keyPairs:Count}
         FOREACH VAR pair IN keyPairs
-            VAR leftTable := ResolveSourceTable(pair:OuterField:Table, aliases)
-            VAR rightTable := ResolveSourceTable(pair:InnerField:Table, aliases)
-            IF !SqlEqualityKeyFieldsCompatible(leftTable, pair:OuterField:Name, rightTable, pair:InnerField:Name)
-                RETURN NULL
-            ENDIF
             LOCAL lp AS SqlExpressionPlan
             LOCAL rp AS SqlExpressionPlan
             TRY
@@ -918,7 +914,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightRdd := tableRdds[rightLeafIndex + 1]
             LOCAL rightEstCount := (LONG)rightRdd:RecCount AS LONG
             IF leftRows:Count <= rightEstCount
-                VAR indexLookup := TryCreateJoinIndexLookup(onKeys, NULL, selectCtx:TableAliases, ;
+                VAR indexLookup := TryCreateJoinIndexLookup(onKeys, NULL, joinBundle:ChildScope:AliasScope, ;
                     leftTables, rightTableName, NULL, NULL, runtimeState?:NullExtendedTables)
                 IF indexLookup != NULL
                     RegisterIndexJoin(indexLookup, selectCtx)
@@ -955,7 +951,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN rows
         ENDIF
 
-        VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, selectCtx:TableAliases, ;
+        VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
         VAR matchedRightRows := IIF(preserveRight, LOGIC[]{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]

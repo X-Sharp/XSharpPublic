@@ -715,8 +715,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
             VAR lookup := step:HashLookup
             IF lookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair .AND. count <= (lookup:KeyCount >> 1) .AND. ;
                String.Equals(pair:OuterField:Name, key:OuterField:Name, StringComparison.OrdinalIgnoreCase) .AND. ;
-               pair:OuterField:TryResolveQualifier(SELF:_query:TableAliases, OUT VAR owner) .AND. ;
-               String.Equals(owner, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
+               String.Equals(pair:OuterTable, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
                SqlEngine.SqlEqualityKeyFieldsCompatible(step:_rightTable, pair:InnerField:Name, SELF:_rightTable, key:InnerField:Name)
                 target := lookup
             ENDIF

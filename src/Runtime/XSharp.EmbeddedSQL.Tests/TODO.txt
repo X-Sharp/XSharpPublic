@@ -18,7 +18,6 @@
 [P2][OPTIMIZER] Bind fields directly in eligible UPDATE and DELETE predicates and UPDATE assignments.
 [P2][OPTIMIZER] Evaluate bitmap storage for dense deferred DELETE matches.
 [P2][OPTIMIZER] Reduce repeated expression analysis, alias resolution and schema preparation within a statement.
-[P2][OPTIMIZER] Recognize unambiguous unqualified and parenthesized fields as equality join keys.
 [P2][OPTIMIZER] Share an inner scan across compatible correlated aggregate projections.
 [P2][OPTIMIZER] Evaluate compact count-only hash buckets and CDX duplicate-run counts for joins.
 [P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.

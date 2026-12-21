@@ -175,6 +175,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             VAR leftType := SafeOperandType(comparison:Left, aliases, purpose, results)
             VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
+            // A join probe must not bypass a failing floating-point conversion to Decimal.
+            IF aliases:TableAliases:Count > 1 .AND. IsCurrencyFloatPair(leftType, rightType) .AND. ;
+               UnwrapParens(comparison:Left) IS SqlNameExpressionContext .AND. UnwrapParens(comparison:Right) IS SqlNameExpressionContext
+                RETURN FALSE
+            ENDIF
             RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
                 (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType)) .OR. ;
                 (purpose != SqlPredicateUse.EarlyExit .AND. ;

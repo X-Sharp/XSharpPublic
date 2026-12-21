@@ -169,6 +169,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifySqlOptimization("StreamingMultiTableJoins", streams)
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("HashJoins") - hashes)
 
+                // Seq is unique in the first pair but ambiguous in the complete FROM list.
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT p.Id FROM bind_rows p JOIN bind_detail d ON (Seq) = p.Id " + ;
+                        "JOIN bind_meta t ON t.SortKey = d.Id INTO CURSOR bind_out")
+                })
+                Check.Contains("Ambiguous field reference", failure:Message)
+                Check.False(Used("bind_out"))
+                // The inner Id shadows p.Id. Only the WHERE comparison refers to the outer row.
+                SELECT p.Id, (SELECT COUNT(*) FROM bind_detail d JOIN bind_meta t ON ((Id)) = (SortKey) ;
+                    WHERE d.Id > p.Id) AS hits FROM bind_rows p ORDER BY 1 INTO CURSOR bind_out
+                VerifyTable(3, "Local join key in a correlated query", TRUE, {{1,3}, {2,2}, {3,1}})
+
                 // Replacing bind_out buffers the join. All three Qty fields have ordinal 3.
                 CREATE CURSOR bind_out (Id I)
                 streams := SqlOptimizationCount("StreamingMultiTableJoins")
@@ -284,6 +296,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // The ON expression refers to a work area outside this comma group.
                 Verify("SELECT c.Id, t.Id FROM bind_rows p, bind_child c JOIN bind_more t ON p.Id = t.Id " + ;
                     "WHERE p.Id = 1", {{1,1}}, 0)
+                Verify("SELECT p.Id, t.Id FROM bind_rows p, bind_child c LEFT JOIN bind_more t " + ;
+                    "ON ((p.Id)) = (t.Id) ORDER BY 1", {{1,1}, {2,1}}, 0)
                 Verify(sql + " WHERE SqlVolatileProbe(p.Id) = 1", {{1,1}}, 0)
                 Verify("SELECT p.Id, t.Id FROM bind_rows p JOIN (bind_child c JOIN bind_more t ON c.Id = t.Id) ON p.Id = c.Id", ;
                     {{1,1}}, 0)

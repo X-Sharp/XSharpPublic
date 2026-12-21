@@ -428,7 +428,31 @@ FUNCTION TestTrailingTabKeys() AS VOID
                 INTO CURSOR sql_text_result
             VerifyTable(1, "Character joins keep duplicate matches and reject NULL and tab/blank mismatches", TRUE, {{8}})
             VerifySqlOptimization("HashJoins", hashJoinsBefore)
+
+            FOREACH VAR fieldName IN <STRING>{"FixedKey", "VarKey"}
+                VAR predicate := "(l." + fieldName + ") == r." + fieldName
+                hashJoinsBefore := SqlOptimizationCount("HashJoins")
+                SELECT COUNT(*) FROM sql_text_keys l JOIN sql_text_keys r ON &predicate INTO CURSOR sql_text_result
+                VerifyTable(1, predicate, TRUE, {{8}})
+                IF ansiMode == 0 .AND. fieldName == "VarKey"
+                    Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+                ELSE
+                    VerifySqlOptimization("HashJoins", hashJoinsBefore)
+                ENDIF
+            NEXT
         NEXT
+
+        SetFoxCollation("GENERAL")
+        VAR before := SqlOptimizationCount("HashJoins")
+        SELECT COUNT(*) FROM sql_text_keys l JOIN sql_text_keys r ON (l.FixedKey) == r.FixedKey INTO CURSOR sql_text_result
+        VerifyTable(1, "Non-MACHINE collation keeps the comparison on the scan path", TRUE, {{8}})
+        Xunit.Assert.Equal(before, SqlOptimizationCount("HashJoins"))
+
+        VAR streams := SqlOptimizationCount("StreamingMultiTableJoins")
+        SELECT COUNT(*) FROM sql_text_keys l, sql_text_keys r, sql_text_keys t ;
+            WHERE (l.FixedKey) == r.FixedKey INTO CURSOR sql_text_result
+        VerifyTable(1, "An unusable key must not select the multi-table join path", TRUE, {{40}})
+        Xunit.Assert.Equal(streams, SqlOptimizationCount("StreamingMultiTableJoins"))
     FINALLY
         IF Used("sql_text_result")
             USE IN sql_text_result
@@ -4748,10 +4772,18 @@ FUNCTION TestHashJoin() AS VOID
     hashJoinsBefore := SqlOptimizationCount("HashJoins")
     SELECT a.Id FROM hash_fraction_left a JOIN hash_width_right b ;
         ON a.Id = b.Id AND a.TextKey = b.TextKey
-    IF SqlOptimizationCount("HashJoins") != hashJoinsBefore
-        THROW Exception{"Mismatched character key widths should retain the nested-loop fallback"}
-    ENDIF
+    Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins")) // Tiny inputs keep the scan.
     VerifyTable(2, "Mismatched-width character equality should match under VFP SQL SET ANSI semantics", TRUE, {{1.25}, {-2.50}})
+    FOR VAR extra := 1 TO 7
+        INSERT INTO hash_width_right VALUES (1.25, "other")
+    NEXT
+    FOREACH VAR predicate IN <STRING>{"a.Id = b.Id AND a.TextKey = b.TextKey", ;
+            "(b.TextKey) = a.TextKey AND ((a.Id)) == b.Id"}
+        hashJoinsBefore := SqlOptimizationCount("HashJoins")
+        SELECT a.Id FROM hash_fraction_left a JOIN hash_width_right b ON &predicate
+        VerifySqlOptimization("HashJoins", hashJoinsBefore)
+        VerifyTable(2, predicate, TRUE, {{1.25}, {-2.50}})
+    NEXT
     USE IN hash_fraction_left
     USE IN hash_fraction_right
     USE IN hash_width_right
@@ -4773,6 +4805,11 @@ FUNCTION TestHashJoin() AS VOID
     VerifySqlOptimization("HashJoins", hashJoinsBefore)
     VerifyTable(4, "Composite join keys should cover integer, character, and currency fields", TRUE, ;
         {{1, "abc  ", 2.5}, {1, "abc  ", 2.5}, {1, "ABC  ", 2.5}, {1, "abc  ", 4.125}})
+    hashJoinsBefore := SqlOptimizationCount("HashJoins")
+    SELECT COUNT(*) FROM hash_composite_left a JOIN hash_composite_right b ;
+        ON ((a.Amount)) == b.Amount AND b.Code == a.Code AND b.Id == a.Id
+    VerifySqlOptimization("HashJoins", hashJoinsBefore)
+    VerifyTable(1, "Exact composite keys preserve duplicate matches", TRUE, {{4}})
     USE IN hash_composite_left
     USE IN hash_composite_right
 
@@ -4794,6 +4831,11 @@ FUNCTION TestHashJoin() AS VOID
     VerifySqlOptimization("HashJoins", hashJoinsBefore)
     VerifyTable(6, "Composite hash joins should support date, datetime, and logical keys", TRUE, ;
         {{1, TRUE}, {1, TRUE}, {1, TRUE}, {1, TRUE}, {1, FALSE}, {2, FALSE}})
+    hashJoinsBefore := SqlOptimizationCount("HashJoins")
+    SELECT COUNT(*) FROM hash_temporal_left a JOIN hash_temporal_right b ;
+        ON a.Dte == (b.Dte) AND (a.Stamp) == b.Stamp AND a.Active == b.Active
+    VerifySqlOptimization("HashJoins", hashJoinsBefore)
+    VerifyTable(1, "Exact temporal and logical keys exclude NULLs", TRUE, {{8}})
     USE IN hash_temporal_left
     USE IN hash_temporal_right
 
@@ -4850,9 +4892,15 @@ FUNCTION TestHashJoin() AS VOID
         SELECT a.NKey, a.IKey, a.BKey, a.FKey, a.YKey FROM hash_numeric_cross2_left a ;
             JOIN hash_numeric_cross2_right b ON a.NKey = b.NKey AND a.IKey = b.IKey AND ;
                 a.BKey = b.BKey AND a.FKey = b.FKey AND a.YKey = b.YKey
-        Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+        // Only the leading non-nullable equalities can reject a row before the conversion.
+        VerifySqlOptimization("HashJoins", hashJoinsBefore)
         VerifyTable(1, "Joins with mixed Currency and Float preserve matches", TRUE, ;
             {{1.25, 2, 3.5, 4, 5}})
+        hashJoinsBefore := SqlOptimizationCount("HashJoins")
+        SELECT a.NKey FROM hash_numeric_cross2_left a JOIN hash_numeric_cross2_right b ;
+            ON (a.BKey) == b.BKey AND a.NKey = b.NKey
+        Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+        VerifyTable(1, "A leading Currency to Double comparison requires a scan", TRUE, {{1.25}})
     FINALLY
         RuntimeState.FloatDelta := savedFloatDelta
         IF Used("hash_numeric_cross_left")
@@ -4876,12 +4924,18 @@ FUNCTION TestHashJoin() AS VOID
         CREATE CURSOR hash_floatdelta_right (FloatValue F(10,3))
         INSERT INTO hash_floatdelta_left VALUES (1.000)
         INSERT INTO hash_floatdelta_right VALUES (1.005)
+        FOR VAR extra := 10 TO 25
+            INSERT INTO hash_floatdelta_right VALUES (extra)
+        NEXT
         hashJoinsBefore := SqlOptimizationCount("HashJoins")
         SELECT a.FloatValue FROM hash_floatdelta_left a JOIN hash_floatdelta_right b ON a.FloatValue = b.FloatValue
         IF SqlOptimizationCount("HashJoins") != hashJoinsBefore
             THROW Exception{"Approximate FLOAT equality must retain the non-hash fallback"}
         ENDIF
         VerifyTable(1, "FLOATDELTA equality should match the baseline when hash joins are bypassed", TRUE, {{1.0}})
+        SELECT a.FloatValue FROM hash_floatdelta_left a JOIN hash_floatdelta_right b ON (a.FloatValue) == b.FloatValue
+        Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+        VerifyTable(1, "Exact FLOAT comparison also honors FLOATDELTA", TRUE, {{1.0}})
     FINALLY
         RuntimeState.FloatDelta := savedFloatDelta
         IF Used("hash_floatdelta_left")
@@ -5201,7 +5255,8 @@ FUNCTION TestTypedIndexJoin() AS VOID
         INDEX ON DayKey TAG DayKey
         OrdSetFocus(0)
         FOREACH VAR predicate IN <STRING>{"p.Qty = v.Qty", "p.FQty = v.Qty", "p.BQty = v.Qty", ;
-            "p.FQty = v.FQty", "p.BQty = v.BQty", "p.DayKey = v.DayKey"}
+            "p.FQty = v.FQty", "p.BQty = v.BQty", "p.DayKey = v.DayKey", ;
+            "(v.Qty) == p.Qty", "p.FQty == v.FQty", "p.BQty == v.BQty", "((p.DayKey)) == (v.DayKey)"}
             VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
             SELECT p.Id, v.Id FROM key_probes p JOIN key_values v ON &predicate ORDER BY p.Id INTO CURSOR key_result
             VerifyTable(5, predicate, TRUE, {{1,1}, {2,2}, {3,3}, {4,1}, {5,2}})

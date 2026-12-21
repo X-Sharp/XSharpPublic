@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             VAR pair := pairs[0]
-            VAR parent := ResolveOuterTableFor(pair, query:TableAliases)
+            VAR parent := pair:OuterTable
             VAR link := SqlJoinLink{}
             link:Parent := query:TableList:FindIndex({ name => String.Equals(name, parent, StringComparison.OrdinalIgnoreCase) }) + 1
             IF link:Parent <= 0 .OR. link:Parent >= i
@@ -85,7 +85,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF link:ChildField?:FieldType != DbFieldType.Integer .OR. link:ParentField?:FieldType != DbFieldType.Integer
                 RETURN NULL
             ENDIF
-            VAR tag := FindJoinOrder(pair, query:TableAliases, table)
+            VAR tag := FindJoinOrder(pair)
             IF tag > 0
                 IF !CanReorderIndex(rdds[i], tag, link:ChildField)
                     RETURN NULL

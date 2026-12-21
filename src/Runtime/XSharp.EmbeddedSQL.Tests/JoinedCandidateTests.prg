@@ -125,6 +125,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbGoTo(3)
                 Check.Equal(1023, (INT)FieldGet(4))
 
+                filters := SqlOptimizationCount("JoinKeyFilters")
+                UPDATE destrows SET picked = b.Id FROM broad_rows b ;
+                    WHERE ((Twin)) == (wanted) AND b.Rev > cutoff AND destrows.seq IN (1, 2, 3, 5)
+                Check.Equal(2, (INT)_TALLY)
+                Check.Equal(IIF(disabled, 6, 5), (INT)RecNo())
+                VerifySqlOptimization("JoinKeyFilters", filters)
+                DbGoTo(1)
+                Check.Equal(1, (INT)FieldGet(4))
+                DbGoTo(3)
+                Check.Equal(2, (INT)FieldGet(4))
+
                 SET DELETED OFF
                 UPDATE destrows SET picked = b.Rev FROM broad_rows b ;
                     WHERE b.Twin = destrows.wanted AND b.Rev IN (1018, 1024, 1024)

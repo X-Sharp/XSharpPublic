@@ -126,6 +126,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinInterleaved", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinOverflow", { warmup, runs => IndexJoinBenchmark(warmup, runs, 100) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeySelection", { warmup, runs => JoinKeySelectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyRecognition", { warmup, runs => JoinKeyRecognitionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinCounts", { warmup, runs => JoinCountsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveJoin", { warmup, runs => AdaptiveJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiJoinSelection", { warmup, runs => AdaptiveJoinBenchmark(warmup, runs, TRUE) }})
@@ -2054,9 +2055,12 @@ FUNCTION DuplicateSourceDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
         INSERT INTO duplicate_source VALUES (n, 2)
     NEXT
     MeasureDmlPair(warmups, iterations, TRUE)
+    SELECT Id AS TargetId, Qty FROM duplicate_source INTO CURSOR duplicate_keys READWRITE
+    Console.WriteLine("  Unqualified join keys")
+    MeasureDmlPair(warmups, iterations, TRUE, TRUE)
     RETURN
 
-STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC) AS VOID
+STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC, unqualified := FALSE AS LOGIC) AS VOID
     LOCAL count := IIF(multi, 200, 2000) AS INT
     VAR timer := Stopwatch{}
     FOREACH VAR disabled IN <LOGIC>{FALSE, TRUE}
@@ -2066,7 +2070,9 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
         FOR VAR sample := -warmups TO iterations - 1
             DbSelectArea("dense_rows")
             timer:Restart()
-            IF multi
+            IF unqualified
+                UPDATE dense_rows SET Qty = duplicate_keys.Qty FROM duplicate_keys WHERE Id = TargetId
+            ELSEIF multi
                 UPDATE dense_rows SET Qty = duplicate_source.Qty FROM duplicate_source ;
                     WHERE dense_rows.Id = duplicate_source.Id
             ELSE
@@ -2084,7 +2090,9 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
                 THROW Exception{"Expected the first matching value"}
             ENDIF
             timer:Restart()
-            IF multi
+            IF unqualified
+                DELETE dense_rows FROM duplicate_keys WHERE Id = TargetId
+            ELSEIF multi
                 DELETE dense_rows FROM duplicate_source WHERE dense_rows.Id = duplicate_source.Id
             ELSE
                 DELETE FROM dense_rows WHERE Qty = 1

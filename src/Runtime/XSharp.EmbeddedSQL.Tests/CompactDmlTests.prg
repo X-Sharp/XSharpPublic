@@ -68,6 +68,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MixedKeys(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR sql := Joined + "WHERE ((Id)) == (a.LinkId) AND (b.Slot) = (cd_t.Slot)"
+                // The first duplicate has Delta 1. Only the residual requires searching past it.
+                Verify(sql + " AND Qty < Delta", 2, {{9}, {3}, {0}, {0}, {0}, {0}}, FALSE)
+                Verify(sql, 2, {{1}, {3}, {0}, {0}, {0}, {0}})
+                Check.Equal(6, (INT)RecNo())
+
+                // The integer key alone cannot identify the first qualifying tuple.
+                CREATE CURSOR cd_codes (link I, label C(3), delta I)
+                INSERT INTO cd_codes VALUES (1, "ABC", 1)
+                INSERT INTO cd_codes VALUES (1, "AB", 9)
+                CREATE CURSOR cd_pick (id I, code C(2), qty I)
+                INSERT INTO cd_pick VALUES (1, "AB", 0)
+                VAR before := SqlOptimizationCount("CompactDmlRows")
+                UPDATE cd_pick SET qty = delta FROM cd_a a JOIN cd_codes b ON a.LinkId = b.link ;
+                    WHERE (id) = a.LinkId AND code == label
+                Check.Equal(before, SqlOptimizationCount("CompactDmlRows"))
+                Check.Equal(1, (INT)_TALLY)
+                DbGoTop()
+                Check.Equal(9, (INT)FieldGet(3))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD Residuals(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 // Only the first target skips 1. The next physical match is 9, not 7.

@@ -1728,6 +1728,32 @@ FUNCTION JoinKeySelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     measure("a.grp = b.grp AND a.rev = b.rev", 48 * 16)
     RETURN
 
+FUNCTION JoinKeyRecognitionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(200, TRUE)
+    CREATE CURSOR join_keys (MatchId I, ShortName C(8))
+    FOR VAR n := 1 TO 400
+        VAR key := (n - 1) % 200 + 1
+        DbAppend()
+        FieldPut(1, key)
+        FieldPut(2, IIF(n <= 100, "skip", "row " + key:ToString()))
+    NEXT
+    VAR source := " a JOIN join_keys b ON "
+    FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
+        IF indexed
+            DbSelectArea("join_keys")
+            INDEX ON MatchId TAG bymatch
+            OrdSetFocus(0)
+        ENDIF
+        Console.WriteLine(IIF(indexed, "  CDX", "  Hash"))
+        FOREACH VAR predicate IN <STRING>{"a.id = b.MatchId", "(a.id) = (b.MatchId)", "id = MatchId", "a.id == b.MatchId"}
+            ReportExactAggregate(warmups, iterations, "COUNT(*), SUM(a.id)", <INT>{400, 40200}, source + predicate)
+        NEXT
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{400}, " a, join_keys b WHERE (MatchId) == id")
+        // The unequal-width text comparison rejects the first match for half the keys.
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{300}, source + "a.id = b.MatchId AND a.descr = b.ShortName")
+    NEXT
+    RETURN
+
 FUNCTION JoinCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(200)
     SELECT id, bucket FROM exact_rows INTO CURSOR count_rows READWRITE

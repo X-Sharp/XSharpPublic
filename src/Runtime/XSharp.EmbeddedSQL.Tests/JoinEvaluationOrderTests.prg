@@ -85,6 +85,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD CurrencyConversion(disabled AS LOGIC, indexed AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR je_price (id I, price Y)
+                INSERT INTO je_price VALUES (1, $1.00)
+                CREATE CURSOR je_value (sid I, amount B)
+                FOR VAR n := 1 TO 17
+                    DbAppend()
+                    FieldPut(1, n)
+                    FieldPut(2, IIF(n == 1, 1.0, Math.Pow(10.0, 35.0)))
+                NEXT
+                IF indexed
+                    INDEX ON sid TAG bysid
+                    SET ORDER TO 0
+                ENDIF
+                VAR sql := "SELECT id FROM je_price JOIN je_value ON "
+                Check.ThrowsAny<OverflowException>({ => __SqlSelect(sql + "price = amount AND (id) == sid INTO CURSOR je_result") })
+                __SqlSelect(sql + "(id) == sid AND price = amount INTO CURSOR je_result")
+                VerifyTable(1, sql, TRUE, {{1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD MultiSource(disabled AS LOGIC, indexed AS LOGIC) AS VOID
             WithRows(disabled, indexed, { =>
                 VAR grouped := "LEFT JOIN (je_rows a JOIN je_other b ON a.grp >= b.id) ON "
@@ -92,6 +114,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR hashes := SqlOptimizationCount("HashJoins")
                 Verify(grouped + Guarded)
                 VerifySqlOptimization("HashJoins", hashes)
+                // No grp matches qty. Only a leading equality can suppress the overflow.
+                Verify(grouped + Probe + " AND (grp) = ((qty))", TRUE)
+                hashes := SqlOptimizationCount("HashJoins")
+                Verify(grouped + "(grp) = ((qty)) AND " + Probe + " WHERE a.id IS NULL")
+                VerifySqlOptimization("HashJoins", hashes)
+                VAR streams := SqlOptimizationCount("StreamingGroupedJoins")
+                Verify(grouped + "(maybeid) = (o.id) WHERE a.id IS NOT NULL")
+                VerifySqlOptimization("StreamingGroupedJoins", streams)
                 VAR flat := "JOIN je_other b ON o.id = b.id JOIN je_rows a ON "
                 Verify(flat + Reversed, TRUE)
                 Verify(flat + "o.id = a.grp WHERE " + Reversed, TRUE)
@@ -99,6 +129,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // Null extension can turn a normally definite key into UNKNOWN.
                 Verify("LEFT JOIN je_empty e ON o.id = e.id LEFT JOIN je_rows a ON e.id = a.id AND " + Probe, TRUE)
                 Verify("LEFT JOIN (je_rows a LEFT JOIN je_empty e ON a.id = e.id) ON o.id = e.id AND " + Probe, TRUE)
+                Verify("LEFT JOIN je_empty e ON o.id = e.id LEFT JOIN je_rows a ON (e.id) = (grp) AND " + Probe, TRUE)
                 // An empty final source leaves no combination on which to evaluate ON.
                 Verify("JOIN je_rows a ON " + Reversed + " JOIN je_empty e ON a.id = e.id", FALSE, 0)
             })

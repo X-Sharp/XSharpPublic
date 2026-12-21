@@ -92,13 +92,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             FOREACH VAR isDelete IN <LOGIC>{FALSE, TRUE}
                 VAR prefix := IIF(isDelete, "DELETE ed_target", "UPDATE ed_target SET stamp = s.delta") + " FROM ed_feed s WHERE "
                 VAR probe := "CAST(s.delta + 2147483600.0 AS I) > 0"
-                VAR key := "ed_target.id = s.sid"
                 // The second target encounters the first target's duplicate before its own match.
                 // Joined DELETE defers writes until all matches are known.
                 VAR changed := IIF(isDelete, 0, 1)
-                Verify(disabled, optimize, prefix + probe + " AND " + key, isDelete, changed, 2, TRUE)
-                Verify(disabled, optimize, prefix + probe + " AND " + key + " AND s.delta <= 2", isDelete, changed, 2, TRUE)
-                Verify(disabled, optimize, prefix + key + " AND " + probe, isDelete, 2, 0, TRUE)
+                FOREACH VAR key IN <STRING>{"ed_target.id = s.sid", "((sid)) == (id)"}
+                    Verify(disabled, optimize, prefix + probe + " AND " + key, isDelete, changed, 2, TRUE)
+                    Verify(disabled, optimize, prefix + probe + " AND " + key + " AND s.delta <= 2", isDelete, changed, 2, TRUE)
+                    Verify(disabled, optimize, prefix + key + " AND " + probe, isDelete, 2, 0, TRUE)
+                NEXT
             NEXT
             RETURN
 

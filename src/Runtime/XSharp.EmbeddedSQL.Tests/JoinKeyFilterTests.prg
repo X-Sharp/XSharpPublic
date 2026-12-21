@@ -125,6 +125,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b, fanout_rows f, probe_keys k " + ;
                     "WHERE b.Twin = f.Id AND b.Twin = k.Id", {{2048}})
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("JoinHashIntersections") - intersections)
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM FORCE broad_rows b, fanout_rows f, probe_keys k " + ;
+                    "WHERE (Twin) = f.Id AND (k.Id) = ((Twin))", {{2048}})
+                Check.Equal(IIF(disabled, 0, 3), SqlOptimizationCount("JoinHashIntersections") - intersections)
                 Check.Equal(probes, SqlOptimizationCount("JoinKeyProbes"))
                 Check.Equal(fallbacks, SqlOptimizationCount("JoinKeyFallbacks"))
 

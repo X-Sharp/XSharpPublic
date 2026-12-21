@@ -60,6 +60,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount(sql + " AND k.Seq = b.MaybeId", {{3}}, "HashJoins")
                 VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Rev = k.Id", {{0}}, "HashJoins")
 
+                VAR bySeq := "SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON ((Seq)) = (MaybeId)"
+                VerifyJoinCount(bySeq, {{4}}, "HashJoins")
+                VerifyJoinCount(bySeq + " AND (b.Id) == ((k.Id))", {{3}}, "HashJoins")
+                VerifyJoinCount("SELECT CNT(*) FROM broad_rows b, count_keys k WHERE MaybeId == Seq", {{4}}, "HashJoins")
+                // Only the first of the two matches for 8 satisfies the residual.
+                VerifyJoinCount(bySeq + " AND k.Id <= b.Id", {{3}})
+
                 VerifyJoinCount("SELECT COUNT(k.Seq)" + source, {{7}})
                 VerifyJoinCount("SELECT COUNT(DISTINCT b.Id)" + source, {{2}})
                 VerifyJoinCount("SELECT COUNT(*), SUM(k.Id)" + source, {{8, 10}})
@@ -86,6 +93,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount(sql + "Twin", {{1079}}, "IndexJoins") // 65 + 949 + 65, then a miss.
                 // The CDX covers only Twin. Extra rejects every even Id and both runs for key 2.
                 VerifyJoinCount(sql + "Twin AND k.Id = b.Extra", {{474}})
+                VAR byTwin := "SELECT COUNT(*) FROM count_keys k JOIN broad_rows b ON ((Twin)) == (k.Id)"
+                VerifyJoinCount(byTwin, {{1079}}, "IndexJoins")
+                VerifyJoinCount(byTwin + " AND (k.Id) = Extra", {{474}})
                 DbSelectArea("count_keys")
                 Check.Equal(3, (INT)RecNo())
                 DbSelectArea("broad_rows")

@@ -77,8 +77,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {102, 2, 2}, {102, 2, 3}, {202, 2, 2}, {202, 2, 3}} AS ARRAY
                 VAR sql := "SELECT a.Aid, b.Id, d.Seq FROM "
                 Verify(sql + Chain + " ORDER BY b.Id DESC", ties, TRUE)
+                VAR unqualified := "order_left a JOIN broad_rows b ON ((Bucket)) = Grp JOIN order_keys d ON (Id) = (Pick)"
+                Verify(sql + unqualified + " ORDER BY b.Id DESC", ties, TRUE)
                 VAR plans := SqlOptimizationCount("JoinReorders")
                 BroadRangeTests.VerifyRows(sql + "FORCE " + Chain + " ORDER BY b.Id DESC", ties)
+                BroadRangeTests.VerifyRows(sql + "FORCE " + unqualified + " ORDER BY b.Id DESC", ties)
                 Check.Equal(plans, SqlOptimizationCount("JoinReorders"))
                 DbSelectArea("order_left")
                 Check.Equal(2, (INT)RecNo())

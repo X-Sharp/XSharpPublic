@@ -314,8 +314,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR table := query:TableList[small - 1]
         records[small] := CollectSingleJoinSourceRecords(table, IIF(small == 1, left, right), TRUE)
-        VAR lookup := TryCreateJoinHashLookup(query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
-            <STRING>{query:TableList[large - 1]}, table, records[small])
+        VAR input := SqlJoinLookupInput{query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
+            <STRING>{query:TableList[large - 1]}, table}
+        VAR lookup := TryCreateJoinHashLookup(input, records[small])
         IF lookup?:SingleKey != NULL
             records[large] := TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
         ENDIF
@@ -372,8 +373,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF whereClause != NULL .AND. SparseJoinKeys(sourceCount, targetCount)
                 // Finish all reads of the small target key set and source probes before any writes.
-                VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, aliases, <STRING>{target:TargetArea}, ;
-                    table, NULL, NULL, NULL, TRUE, { => CollectSingleJoinSourceRecords(target:TargetArea, candidates, TRUE) }, ;
+                VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, <STRING>{target:TargetArea}, table}
+                VAR lookup := TryCreateJoinHashLookup(input, NULL, TRUE, ;
+                    { => CollectSingleJoinSourceRecords(target:TargetArea, candidates, TRUE) }, ;
                     { keys, pair => DmlSourceRecords(sources, rdd, plan:OuterScope:AliasScope, keys, pair, sourceCount) })
                 IF lookup != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
@@ -409,8 +411,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF sources:Rdds[1] == target:Target
                 RETURN NULL
             ENDIF
-            VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, aliases, outerTables, ;
-                sources:Context:TableList[0], sources:Records)
+            VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, outerTables, sources:Context:TableList[0]}
+            VAR lookup := TryCreateJoinHashLookup(input, sources:Records)
             IF lookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
             ENDIF

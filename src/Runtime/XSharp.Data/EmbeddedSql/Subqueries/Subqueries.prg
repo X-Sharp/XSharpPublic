@@ -68,9 +68,8 @@ END CLASS
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
-        outerScope := NULL AS SqlCorrelationScope, ;
-        mode := SqlSubqueryPreparationMode.ExecuteImmediately AS SqlSubqueryPreparationMode, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
+        outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
@@ -95,31 +94,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             needsRefresh := PrepareSubqueryExpression(child, outerScope, mode, subqueryResults) .OR. needsRefresh })
         RETURN needsRefresh
 
-    PRIVATE STATIC METHOD GetOrCreateSubqueryResult(expression AS SqlSubqueryExpressionContext, ;
-        subqueryResults AS SqlSubqueryResultStore) AS SqlSubqueryResult
-        IF subqueryResults != NULL
-            RETURN subqueryResults:GetOrCreate(expression)
-        ENDIF
-        VAR legacy := SqlSubqueryResult{}
-        legacy:HasRows := expression:HasRows
-        legacy:Value := expression:Value
-        legacy:ResultFieldDefinition := SqlFieldDefinition.FromLegacy(expression:ResultFieldDefinition)
-        legacy:Values := expression:Values
-        legacy:IsPrepared := expression:IsPrepared
-        RETURN legacy
-
-    PRIVATE STATIC METHOD SyncLegacySubqueryNode(expression AS SqlSubqueryExpressionContext, ;
-        result AS SqlSubqueryResult, subqueryResults AS SqlSubqueryResultStore) AS VOID
-        IF subqueryResults != NULL
-            RETURN
-        ENDIF
-        expression:HasRows := result:HasRows
-        expression:Value := result:Value
-        expression:ResultFieldDefinition := result:ResultFieldDefinition?:ToLegacy()
-        expression:Values := result:Values
-        expression:IsPrepared := result:IsPrepared
-        RETURN
-
     PRIVATE STATIC METHOD ShouldSkipSubqueryPreparation(query AS FoxSelectContext, isPrepared AS LOGIC, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         isCorrelated OUT LOGIC, shouldDefer OUT LOGIC) AS LOGIC
@@ -135,12 +109,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN FALSE
 
     PRIVATE STATIC METHOD DeferCorrelatedSubquery(expression AS SqlSubqueryExpressionContext, ;
-        outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
-        IF subqueryResults != NULL
-            PrepareCorrelatedEvaluator(expression, outerScope, result)
-        ENDIF
+        outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS LOGIC
+        PrepareCorrelatedEvaluator(expression, outerScope, result)
         result:IsPrepared := TRUE
-        SyncLegacySubqueryNode(expression, result, subqueryResults)
         RETURN !result:HasDecorrelatedEvaluator .OR. ;
             (result:ScalarEvaluator != NULL .AND. !result:ScalarEvaluator:IsCardinalitySafe)
 
@@ -194,7 +165,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR scalarQuery := expression:Subquery
-        VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ScalarEvaluator != NULL
             IF !result:ScalarEvaluator:IsCardinalitySafe
                 result:ScalarEvaluator:CheckCardinality()
@@ -221,14 +192,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := InferCorrelatedScalarResultFieldDefinition(scalarQuery, outerScope)
             ENDIF
-            RETURN DeferCorrelatedSubquery(expression, outerScope, result, subqueryResults)
+            RETURN DeferCorrelatedSubquery(expression, outerScope, result)
         ENDIF
 
         // A miss already captured the key to store after successful execution.
         IF scalarMemo != NULL .AND. !probeFirst .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR memoValue)
             result:Value := memoValue
             result:IsPrepared := TRUE
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN TRUE
         ENDIF
 
@@ -236,7 +206,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
         IF TryExecuteSimpleSubqueryInMemory(scalarQuery, SqlInMemorySubqueryKind.Scalar, outerScope, scalarCorrelated, result)
             scalarMemo?:StoreValue(memoKeyBuffer, result:Value)
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN scalarCorrelated
         ENDIF
 
@@ -262,7 +231,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             scalarMemo?:StoreValue(memoKeyBuffer, result:Value)
         FINALLY
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             scalarExecution:Dispose()
         END TRY
         RETURN scalarCorrelated
@@ -288,7 +256,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR existsQuery := expression:Subquery
         ValidateNoAggregatesInExistsQuery(existsQuery)
 
-        VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
             RETURN FALSE
         ENDIF
@@ -298,13 +266,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF shouldDefer
             result:HasRows := FALSE
-            RETURN DeferCorrelatedSubquery(expression, outerScope, result, subqueryResults)
+            RETURN DeferCorrelatedSubquery(expression, outerScope, result)
         ENDIF
 
         result:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
         IF TryExecuteSimpleSubqueryInMemory(existsQuery, SqlInMemorySubqueryKind.Exists, outerScope, existsCorrelated, result)
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN existsCorrelated
         ENDIF
 
@@ -319,7 +286,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"EXISTS subquery did not produce a result cursor"}
             ENDIF
         FINALLY
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             existsExecution:Dispose()
         END TRY
         RETURN existsCorrelated
@@ -328,7 +294,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore, shortKind AS STRING) AS LOGIC
         VAR subquery := expression:Subquery
-        VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:InEvaluator != NULL
             RETURN FALSE
         ENDIF
@@ -341,13 +307,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF shouldDefer
             result:Values := List<USUAL>{}
-            RETURN DeferCorrelatedSubquery(expression, outerScope, result, subqueryResults)
+            RETURN DeferCorrelatedSubquery(expression, outerScope, result)
         ENDIF
 
         result:IsPrepared := FALSE
-        result:StaticValues := !isCorrelated .AND. subqueryResults?:StableSelect == TRUE
+        result:StaticValues := !isCorrelated .AND. subqueryResults:StableSelect
         IF TryExecuteSimpleSubqueryInMemory(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result)
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN isCorrelated
         ENDIF
 
@@ -374,7 +339,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             result:Values := values
             result:IsPrepared := TRUE
         FINALLY
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
             execution:Dispose()
         END TRY
         RETURN isCorrelated

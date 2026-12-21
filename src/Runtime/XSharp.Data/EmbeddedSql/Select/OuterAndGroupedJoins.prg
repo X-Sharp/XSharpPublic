@@ -116,7 +116,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         leftTables AS IList<STRING>, rightTable AS STRING, whereKeys AS SqlExpressionContext, ;
         streamable OUT LOGIC, scope := NULL AS SqlAliasScope) AS LOGIC
         streamable := FALSE
-        VAR keys := CollectJoinEquiKeys(onClause, whereKeys, query:TableAliases, leftTables, rightTable)
+        VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable}
+        VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
         FOREACH VAR pair IN keys
             VAR order := FindJoinOrder(pair)
             IF order <= 0
@@ -174,12 +175,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         runtimeState:NullExtendedTables := nullTables
         RETURN runtimeState
-
-    INTERNAL STATIC METHOD PositionJoinSources(tableNames AS IList<STRING>, row AS LONG[], ;
-        outerJoinState AS SqlOuterJoinRuntimeState, count := -1 AS INT) AS VOID
-        VAR tableRdds := SqlWorkarea.ResolveRdds(tableNames)
-        PositionJoinSources(tableNames, tableRdds, row, outerJoinState, count)
-        RETURN
 
     INTERNAL STATIC METHOD PositionJoinSources(tableNames AS IList<STRING>, tableRdds AS IRdd[], ;
         row AS LONG[], outerJoinState AS SqlOuterJoinRuntimeState, count := -1 AS INT) AS VOID
@@ -476,9 +471,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
         LOCAL getRecords := { => IIF(bitmap == NULL, NULL, CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)) } AS Func<IList<LONG>>
-        TrySelectJoinLookup(onClause, whereKeys, query:TableAliases, leftTables, rightTable, ;
-            estimate, count, NULL, bitmap, getRecords, OUT VAR indexLookup, OUT VAR hashLookup, ;
-            NULL, state:DirectFieldScope, query, NULL, FALSE, prefix)
+        VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, NULL, state:DirectFieldScope}
+        TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, ;
+            OUT VAR indexLookup, OUT VAR hashLookup, query, NULL, FALSE, prefix)
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, query, TRUE)
             step:IndexLookup := indexLookup
@@ -486,8 +481,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF prefix:HasContinuation .AND. estimate <= count .AND. !indexLookup:PreferHash
                 step:ProbeLimit := count
                 step:RemainingCandidates := (INT64)count * 4
-                step:BuildHash := { => TryCreateJoinHashLookup(onClause, whereKeys, ;
-                    query:TableAliases, leftTables, rightTable, getRecords(), NULL, state:DirectFieldScope) }
+                step:BuildHash := { => TryCreateJoinHashLookup(input, getRecords()) }
             ENDIF
         ELSEIF hashLookup != NULL
             step:HashLookup := hashLookup
@@ -505,8 +499,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF records:Count == 0
             RETURN NULL
         ENDIF
-        VAR lookup := TryCreateJoinHashLookup(onClause, whereKeys, ;
-            query:TableAliases, leftTables, rightTable, records, state:NullExtendedTables, state:DirectFieldScope)
+        VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, ;
+            state:NullExtendedTables, state:DirectFieldScope}
+        VAR lookup := TryCreateJoinHashLookup(input, records)
         IF lookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
@@ -536,18 +531,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // Preserve exact physical record order in hash buckets for DML statements.
             LOCAL hashInner := IIF(rightRecords != NULL, rightRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
-            hashLookup := TryCreateJoinHashLookup(onKeys, whereKeys, ;
-                selectCtx:TableAliases, outerTables, rightTableName, hashInner, state?:NullExtendedTables)
+            VAR physical := SqlJoinLookupInput{onKeys, whereKeys, selectCtx:TableAliases, ;
+                outerTables, rightTableName, state?:NullExtendedTables}
+            hashLookup := TryCreateJoinHashLookup(physical, hashInner)
             IF hashLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
             ENDIF
             RETURN
         ENDIF
 
-        TrySelectJoinLookup(onKeys, whereKeys, ;
-            childScope:AliasScope, outerTables, rightTableName, leftRowCount, rightEstCount, ;
-            rightRecords, rightBitmap, getHashInnerRecords, OUT indexLookup, OUT hashLookup, ;
-            state?:NullExtendedTables, state?:DirectFieldScope, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
+        VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;
+            state?:NullExtendedTables, state?:DirectFieldScope}
+        TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
+            OUT indexLookup, OUT hashLookup, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
         IF indexLookup != NULL
             RegisterIndexJoin(indexLookup, selectCtx)
         ELSEIF hashLookup != NULL
@@ -673,8 +669,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF node:RightNode:Kind == FoxSelectFromNodeKind.Source
             step:PrepareRight := { current, hasLeft =>
                 IF canSeek .AND. leftCount > 0 .AND. leftCount <= (LONG)rdds[rightIndex + 1]:RecCount
-                    current:IndexLookup := TryCreateJoinIndexLookup(node:OnClause, NULL, query:TableAliases, ;
-                        leftTables, rightTable, NULL, NULL, state:NullExtendedTables)
+                    VAR input := SqlJoinLookupInput{node:OnClause, NULL, query:TableAliases, ;
+                        leftTables, rightTable, state:NullExtendedTables}
+                    current:IndexLookup := TryCreateJoinIndexLookup(input, NULL, NULL)
                 ENDIF
                 IF current:IndexLookup != NULL
                     RegisterIndexJoin(current:IndexLookup, query)
@@ -914,8 +911,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightRdd := tableRdds[rightLeafIndex + 1]
             LOCAL rightEstCount := (LONG)rightRdd:RecCount AS LONG
             IF leftRows:Count <= rightEstCount
-                VAR indexLookup := TryCreateJoinIndexLookup(onKeys, NULL, joinBundle:ChildScope:AliasScope, ;
-                    leftTables, rightTableName, NULL, NULL, runtimeState?:NullExtendedTables)
+                VAR input := SqlJoinLookupInput{onKeys, NULL, joinBundle:ChildScope:AliasScope, ;
+                    leftTables, rightTableName, runtimeState?:NullExtendedTables}
+                VAR indexLookup := TryCreateJoinIndexLookup(input, NULL, NULL)
                 IF indexLookup != NULL
                     RegisterIndexJoin(indexLookup, selectCtx)
                     VAR predicatePlan := joinBundle:Plans[node:JoinIndex]
@@ -1033,29 +1031,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR inScopeLeaves := HashSet<INT>{leftLeaves}
-        FOREACH VAR leaf IN rightLeaves
-            inScopeLeaves:Add(leaf)
-        NEXT
-        LOCAL targets := NULL AS List<KeyValuePair<STRING,LONG>>
-        VAR dependencies := node:OnClause:GetTableDependencies(selectCtx:TableAliases)
-        FOREACH VAR dependency IN dependencies
-            LOCAL sourceIndex := -1 AS INT
-            FOR LOCAL candidateIndex := 0 AS INT TO selectCtx:TableList:Count - 1
-                IF String.Equals((STRING)selectCtx:TableList[candidateIndex], dependency, StringComparison.OrdinalIgnoreCase)
-                    sourceIndex := candidateIndex
-                    EXIT
-                ENDIF
-            NEXT
-            IF sourceIndex >= 0 .AND. !inScopeLeaves:Contains(sourceIndex)
-                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
-                    IF targets == NULL
-                        targets := List<KeyValuePair<STRING,LONG>>{}
-                    ENDIF
-                    targets:Add(KeyValuePair<STRING,LONG>{dependency, recordNumber})
-                ENDIF
-            ENDIF
-        NEXT
-        RETURN targets
+        inScopeLeaves:UnionWith(rightLeaves)
+        RETURN JoinSnapshotTargets(selectCtx, node:OnClause, runtimeState, selectCtx:TableList:Count, inScopeLeaves)
 
     /// Precomputes out-of-scope comma-group sources and their snapshot record
     /// numbers once per join step so inner row loops avoid repeated AST walks.
@@ -1081,24 +1058,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
+        RETURN JoinSnapshotTargets(selectCtx, selectCtx:Joins[joinIndex]:OnClause, runtimeState, scopeStart)
+
+    PRIVATE STATIC METHOD JoinSnapshotTargets(selectCtx AS FoxSelectContext, onClause AS SqlExpressionContext, ;
+        runtimeState AS SqlOuterJoinRuntimeState, limit AS INT, inScopeLeaves := NULL AS HashSet<INT>) AS List<KeyValuePair<STRING,LONG>>
         LOCAL targets := NULL AS List<KeyValuePair<STRING,LONG>>
-        VAR dependencies := selectCtx:Joins[joinIndex]:OnClause:GetTableDependencies(selectCtx:TableAliases)
-        FOREACH VAR dependency IN dependencies
-            LOCAL sourceIndex := -1 AS INT
-            FOR LOCAL candidateIndex := 0 AS INT TO selectCtx:TableList:Count - 1
-                IF String.Equals((STRING)selectCtx:TableList[candidateIndex], dependency, StringComparison.OrdinalIgnoreCase)
-                    sourceIndex := candidateIndex
-                    EXIT
+        FOREACH VAR dependency IN onClause:GetTableDependencies(selectCtx:TableAliases)
+            FOR VAR sourceIndex := 0 TO limit - 1
+                IF !String.Equals(selectCtx:TableList[sourceIndex], dependency, StringComparison.OrdinalIgnoreCase)
+                    LOOP
                 ENDIF
-            NEXT
-            IF sourceIndex >= 0 .AND. sourceIndex < scopeStart
-                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
-                    IF targets == NULL
-                        targets := List<KeyValuePair<STRING,LONG>>{}
-                    ENDIF
+                IF (inScopeLeaves == NULL .OR. !inScopeLeaves:Contains(sourceIndex)) .AND. ;
+                   runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
+                    targets ??= List<KeyValuePair<STRING,LONG>>{}
                     targets:Add(KeyValuePair<STRING,LONG>{dependency, recordNumber})
                 ENDIF
-            ENDIF
+                EXIT
+            NEXT
         NEXT
         RETURN targets
 

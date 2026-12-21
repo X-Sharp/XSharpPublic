@@ -136,6 +136,35 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CommaGroupSnapshots(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR je_a (id I)
+                INSERT INTO je_a VALUES (1)
+                INSERT INTO je_a VALUES (2)
+                CREATE CURSOR je_b (id I)
+                INSERT INTO je_b VALUES (10)
+                INSERT INTO je_b VALUES (20)
+                CREATE CURSOR je_c (id I)
+                INSERT INTO je_c VALUES (100)
+                INSERT INTO je_c VALUES (200)
+                CREATE CURSOR je_d (id I)
+                INSERT INTO je_d VALUES (121)
+                INSERT INTO je_d VALUES (212)
+                // ON reads both earlier groups at entry, while WHERE and projection see the current rows.
+                VAR operand := "je_c c LEFT JOIN je_d d ON A.id + B.id + c.id = d.id"
+                FOREACH VAR source IN <STRING>{operand, "(" + operand + ")"}
+                    DbSelectArea("je_a")
+                    DbGoTo(1)
+                    DbSelectArea("je_b")
+                    DbGoTo(2)
+                    __SqlSelect("SELECT a.id, b.id, c.id, d.id FROM je_a a, je_b b, " + source + ;
+                        " WHERE a.id = 2 AND b.id = 10 ORDER BY c.id INTO CURSOR je_result")
+                    VerifyTable(2, source, TRUE, {{2, 10, 100, 121}, {2, 10, 200, NULL}})
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD PhysicalJoin(disabled AS LOGIC) AS VOID
             WithRows(disabled, TRUE, { =>
                 VAR prefixSql := "UPDATE o SET qty = a.id FROM je_one o JOIN je_rows a ON "

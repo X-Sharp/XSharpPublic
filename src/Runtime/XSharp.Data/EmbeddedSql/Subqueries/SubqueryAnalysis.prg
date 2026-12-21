@@ -315,31 +315,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF subquery == NULL
             RETURN FALSE
         ENDIF
-        FOREACH VAR expr IN subquery:SelectList
-            IF HasUngroupedOuterReference(expr, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        IF HasUngroupedOuterReference(subquery:WhereClause, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery) .OR. ;
-           HasUngroupedOuterReference(subquery:HavingClause, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery) .OR. ;
-           HasUngroupedOuterReference(subquery:TopExpression, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
+        IF AnyBranchExpression(subquery, subquery:WhereClause, { expr, allowAliases => ;
+            HasUngroupedOuterReference(expr, subquery:TableAliases, parentQuery, parentScope, localShadow, allowAliases, subquery) })
             RETURN TRUE
         ENDIF
-        FOREACH VAR groupItem IN subquery:GroupByItems
-            IF HasUngroupedOuterReference(groupItem, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR joinContext IN subquery:Joins
-            IF HasUngroupedOuterReference(joinContext:OnClause, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        FOREACH VAR orderItem IN subquery:OrderByClause
-            IF HasUngroupedOuterReference(orderItem:Expression, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery)
-                RETURN TRUE
-            ENDIF
-        NEXT
         FOREACH VAR branch IN subquery:UnionBranches
             IF HasUngroupedOuterReferenceInQuery(branch, parentQuery, parentScope, localShadow)
                 RETURN TRUE

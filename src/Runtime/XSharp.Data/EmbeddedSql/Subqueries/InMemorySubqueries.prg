@@ -172,13 +172,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
                aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
                 VAR candidate := CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
-                VAR candidateBitmap := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, REF wherePlan, OUT VAR exact, ;
+                VAR selection := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
                     aggContext, aggContext?:OrderedProbe)
-                IF exact .AND. aggContext != NULL
-                    aggContext:ExactBitmap := candidateBitmap
+                wherePlan := selection:Residual
+                IF selection:IsExact .AND. aggContext != NULL
+                    aggContext:ExactBitmap := selection:Bitmap
                 ENDIF
-                IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
-                    innerBitmap := candidateBitmap
+                IF selection:Bitmap != NULL .AND. !selection:Bitmap:IsAllMatch()
+                    innerBitmap := selection:Bitmap
                 ENDIF
             ENDIF
         ENDIF
@@ -301,9 +302,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
-                    plan:InnerBitmap := SelectBitmap(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, REF plan:WherePlan, ;
-                        OUT VAR exact, context, context:OrderedProbe)
-                    IF exact
+                    VAR selection := SelectBitmap(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
+                        plan:WherePlan, context, context:OrderedProbe)
+                    plan:WherePlan := selection:Residual
+                    plan:InnerBitmap := selection:Bitmap
+                    IF selection:IsExact
                         context:ExactBitmap := plan:InnerBitmap
                         direct := TryReadDirectAggregate(query, context, aggGroup)
                     ENDIF

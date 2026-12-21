@@ -5965,8 +5965,7 @@ FUNCTION TestRefactoringRegressions() AS VOID
     USE IN reg_upd_tgt
     USE IN reg_upd_src
 
-    // 5. Subquery + derived-table AST reuse: running the same parsed FoxSelectContext
-    //    twice must succeed without stale AST mutation.
+    // 5. Reuse the parsed query across a failed execution and a change to both sources.
     CREATE CURSOR reg_reuse_a (Id I, GroupId I)
     CREATE CURSOR reg_reuse_b (GroupId I, Val I)
     INSERT INTO reg_reuse_a VALUES (1, 10)
@@ -5980,10 +5979,18 @@ FUNCTION TestRefactoringRegressions() AS VOID
     XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(reusableQuery)
     VerifyTable(2, "First execution of parsed subquery AST should return expected rows", TRUE, { {1, 105}, {2, 205} })
 
-    INSERT INTO reg_reuse_b VALUES (30, 300)
+    INSERT INTO reg_reuse_b VALUES (20, 300)
+    VAR failure := Xunit.Assert.ThrowsAny<Exception>({ => XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(reusableQuery) })
+    Xunit.Assert.Contains("more than one record", failure:Message)
+    Xunit.Assert.False(Used("reg_reuse_out"))
+    VAR membership := (SqlSubqueryExpressionContext)reusableQuery:WhereClause
+    Xunit.Assert.False(membership:IsPrepared)
+    Xunit.Assert.Null(membership:Values)
+
+    UPDATE reg_reuse_b SET GroupId = 30 WHERE Val = 300
     INSERT INTO reg_reuse_a VALUES (3, 30)
     XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(reusableQuery)
-    VerifyTable(3, "Second execution of the same parsed AST should reflect updated data without stale subquery state", TRUE, { {1, 105}, {2, 205}, {3, 305} })
+    VerifyTable(3, "Retry should refresh both membership and scalar results", TRUE, {{1, 105}, {2, 205}, {3, 305}})
 
     USE IN reg_reuse_a
     USE IN reg_reuse_b
@@ -8205,6 +8212,11 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         VerifyTable(4, "Subquery ORDER BY referencing outer column should rank per outer row", TRUE, ;
             {{1, 102}, {2, 103}, {3, 104}, {4, .NULL.}})
 
+        SELECT c.CustId, (SELECT TOP 1 o.Amt AS MinAmt FROM ecs_ord o WHERE o.Cid = c.CustId ;
+            ORDER BY MinAmt DESC, o.OrdId) AS Largest FROM ecs_cust c GROUP BY c.CustId ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Inner ORDER BY alias should shadow the ungrouped outer MinAmt", TRUE, ;
+            {{1, 80}, {2, 120}, {3, 200}, {4, .NULL.}})
+
         SELECT c.CustId FROM ecs_cust c ;
             ORDER BY (SELECT COUNT(*) FROM ecs_ord o WHERE o.Cid = c.CustId) DESC, c.CustId ASC INTO CURSOR ecs_res
         VerifyTable(4, "Outer ORDER BY containing correlated scalar subquery should refresh per row", TRUE, ;
@@ -8350,6 +8362,8 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
             "SELECT c.Grp, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o GROUP BY o.Cid HAVING SUM(o.Amt) > c.MinAmt) AS BadHav FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o INNER JOIN ecs_item i ON o.OrdId = i.Oid AND i.Region = c.Region) AS BadOn FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT TOP 1 o.Amt FROM ecs_ord o ORDER BY ABS(o.Amt - c.MinAmt)) AS BadOrd FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT a.Code FROM ecs_u1 a WHERE a.Cid = c.Grp UNION SELECT b.Code FROM ecs_u2 b WHERE b.Cid = c.CustId) AS BadUnion FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o WHERE o.Cid = CustId) AS BadUnq FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err" ;
         }
             LOCAL groupedRejected := FALSE AS LOGIC

@@ -86,12 +86,10 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
     INTERNAL HasDecorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
-    INTERNAL Probe AS LOGIC
 END CLASS
 
 // The root is the worst retained row. Keep ties outside the heap because
@@ -223,14 +221,14 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL ChildCorrelationScope AS SqlCorrelationScope
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
-    INTERNAL TableNames AS IList<STRING>
+    INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan
     INTERNAL OutputPlan AS SqlSelectOutputPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
-    INTERNAL AggregateMode AS LOGIC
+    INTERNAL PROPERTY AggregateMode AS LOGIC GET SELF:AggregationContext != NULL
     INTERNAL HasRowHaving AS LOGIC
     INTERNAL HavingNeedsSubqueryRefresh AS LOGIC
     INTERNAL HavingCodeBlock AS SqlExpressionPlan
@@ -709,23 +707,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF aggregateMode
                 PrepareGroupCorrelations(aggregationContext, selectCtx, childCorrelationScope)
             ENDIF
+            VAR executionState := SqlSelectExecutionState{}
+            executionState:SelectContext := selectCtx
+            executionState:OuterJoinState := outerJoinState
+            executionState:ChildCorrelationScope := childCorrelationScope
+            executionState:SourceSet := sourceSet
+            executionState:SourceWorkAreaScope := sourceWorkAreaScope
+            executionState:SubqueryResults := subqueryResults
+            executionState:WherePlan := wherePlan
+            executionState:JoinPlan := joinPlan
+            executionState:AggregationContext := aggregationContext
+            executionState:HavingNeedsSubqueryRefresh := havingNeedsRefresh
+
             IF wherePlan:HasWhereClause .AND. !hasVolatileExpressions
-                VAR allowProbe := originalTarget == NULL .AND. subquery == NULL
-                IF aggregateMode
-                    IF !aggregationContext:HasCount .AND. aggregationContext:MinMaxField != NULL
-                        wherePlan:IndexRange := TrySelectRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                            aggregationContext:SourceRdds[1], aggregationContext:MinMaxField, allowProbe, OUT wherePlan:OrderedProbe)
-                        aggregationContext:IndexRange := wherePlan:IndexRange
-                        aggregationContext:OrderedProbe := wherePlan:OrderedProbe
-                    ENDIF
-                ELSE
-                    wherePlan:IndexRange := OrderedRange(selectCtx, aliasScope, wherePlan:ThreeValueWhere, ;
-                        projections, allowProbe, OUT wherePlan:OrderedProbe)
-                ENDIF
-                wherePlan:Probe := wherePlan:OrderedProbe?:IsTrial == TRUE
+                PrepareOrderedRange(executionState, aliasScope, projections, originalTarget == NULL .AND. subquery == NULL)
             ENDIF
-            VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions, aggregationContext, childCorrelationScope)
+            executionState:AccessPlan := PrepareSelectAccessPlan(executionState, aliasScope, multiTableWhereCandidates)
 
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
@@ -741,41 +738,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
 
-            LOCAL havingCodeBlock := NULL AS SqlExpressionPlan
-            LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
-            IF hasRowHaving
-                havingCodeBlock := SqlExpressionExecutor.CompilePredicate( ;
+            executionState:OutputPlan := outputPlan
+            executionState:HasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode
+            IF executionState:HasRowHaving
+                executionState:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate( ;
                     selectCtx:HavingClause, expressionEvaluationContext)
             ENDIF
 
-            VAR executionState := SqlSelectExecutionState{}
-            executionState:SelectContext := selectCtx
-            executionState:OuterJoinState := outerJoinState
-            executionState:ChildCorrelationScope := childCorrelationScope
-            executionState:SourceSet := sourceSet
-            executionState:SourceWorkAreaScope := sourceWorkAreaScope
-            executionState:TableNames := tableNames
-            executionState:SubqueryResults := subqueryResults
-            executionState:WherePlan := wherePlan
-            executionState:JoinPlan := joinPlan
-            executionState:AccessPlan := accessPlan
-            executionState:OutputPlan := outputPlan
-            executionState:AggregationContext := aggregationContext
-            executionState:AggregateMode := aggregateMode
-            executionState:HasRowHaving := hasRowHaving
-            executionState:HavingNeedsSubqueryRefresh := havingNeedsRefresh
-            executionState:HavingCodeBlock := havingCodeBlock
-
-            IF wherePlan:Probe .AND. !IIF(aggregateMode, ;
-                TryReadIndexMinMax(aggregationContext, aggregationContext:Groups[0], wherePlan:OrderedProbe), ;
-                TryAdaptiveTop(executionState, PrepareOrderedAccess(executionState, aliasScope)))
-                wherePlan:Probe := FALSE
-                executionState:AccessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                    hasOuterJoin, outerJoinState, multiTableWhereCandidates, aliasScope, hasVolatileExpressions)
-            ENDIF
-            IF !wherePlan:Probe .OR. aggregateMode
-                ExecuteSelectPlan(executionState, aliasScope, subquery)
-            ENDIF
+            ExecuteSelectPlan(executionState, aliasScope, subquery)
             IF subquery != NULL
                 subquery:Result:IsPrepared := TRUE
                 SWITCH subquery:Kind
@@ -952,8 +922,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             plan:ThreeValueWhere := BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
         ENDIF
         IF plan:ThreeValueWhere == NULL
-            plan:WhereClause := selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases)
-            plan:WhereCodeBlock := MCompile(plan:WhereClause)
+            plan:WhereCodeBlock := MCompile(selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases))
         ENDIF
         RETURN plan
 
@@ -1025,8 +994,30 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
         RETURN TRUE
 
+    PRIVATE STATIC METHOD RunOrderedTrial(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlOrderedOutcome
+        VAR probe := state:WherePlan:OrderedProbe
+        IF probe == NULL .OR. !probe:IsTrial
+            RETURN SqlOrderedOutcome.Scan
+        ENDIF
+        VAR aggregation := state:AggregationContext
+        IF aggregation != NULL
+            IF TryReadIndexMinMax(aggregation, aggregation:Groups[0], probe)
+                RETURN SqlOrderedOutcome.AggregateReady
+            ENDIF
+        ELSEIF TryAdaptiveTop(state, PrepareOrderedAccess(state, aliases, probe))
+            RETURN SqlOrderedOutcome.TopBuffered
+        ENDIF
+
+        // Ordered trials have one source. Reuse its bounds without repeating the trial.
+        state:AccessPlan := PrepareSelectAccessPlan(state, aliases, NULL, TRUE)
+        RETURN SqlOrderedOutcome.Scan
+
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
+        VAR outcome := RunOrderedTrial(state, aliasScope)
+        IF outcome == SqlOrderedOutcome.TopBuffered
+            RETURN
+        ENDIF
         VAR outputPlan := state:OutputPlan
         VAR accessPlan := state:AccessPlan
         LOCAL indexedOrder := NULL AS SqlSelectIndexRows
@@ -1060,13 +1051,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         TRY
-            MaterializeSelectRows(state, subquery)
+            MaterializeSelectRows(state, subquery, outcome == SqlOrderedOutcome.AggregateReady)
         FINALLY
             indexedOrder?:Restore()
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution) AS VOID
+    PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+        aggregateReady := FALSE AS LOGIC) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS IList<STRING>
@@ -1120,7 +1112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
-        LOCAL continueProcessing := !(aggregateMode .AND. wherePlan:Probe) AS LOGIC
+        LOCAL continueProcessing := !aggregateReady AS LOGIC
         LOCAL streamingValues := NULL AS USUAL[]
         LOCAL spare := NULL AS SqlSelectResultRow
         VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists

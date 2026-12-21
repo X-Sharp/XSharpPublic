@@ -261,6 +261,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR partial := SqlOptimizationCount("PartialBitmapPlans")
                 Verify("SELECT COUNT(*), CNT(Id), COUNT(Rev) FROM broad_rows WHERE Id <= 63 AND Extra = 1", {{32, 32, 32}})
                 Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("PartialBitmapPlans") - partial)
+                // Every Id matches the index range. Both scans still need the unindexed predicate.
+                VAR sql := "SELECT COUNT(*) FROM broad_rows WHERE Id > 0 AND Extra = 1"
+                Verify(sql, {{512}})
+                Verify("SELECT (" + sql + ") AS Hits FROM broad_rows b WHERE b.Id = 7", {{512}})
                 Verify("SELECT COUNT(MaybeId), COUNT(DISTINCT Extra), COUNT(*) FROM broad_rows WHERE Extra = 1", {{511, 1, 512}})
                 SqlExpressionEvaluationCount := 0
                 Verify("SELECT COUNT(CountSqlExpression(Id)) FROM broad_rows WHERE Id <= 15 AND Extra = 1", {{8}})

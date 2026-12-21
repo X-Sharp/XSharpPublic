@@ -101,6 +101,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT MIN(Id) FROM broad_rows WHERE Qty = 1.25", {{1}}, "ExactBitmapPlans")
                 Check.Equal(visits, SqlOptimizationCount("AdaptiveMinMaxRows"))
 
+                // On retry the short Id range leaves Twin = 1 to reject IDs 73 through 75.
+                VAR partial := SqlOptimizationCount("PartialBitmapPlans")
+                VAR rangeSql := " FROM broad_rows WHERE Twin = 1 AND Id BETWEEN 73 AND "
+                VerifyRetry("SELECT TOP 2 Id" + rangeSql + "78 ORDER BY Rev DESC", {{76}, {77}}, Ordered)
+                VerifyRetry("SELECT MAX(Rev)" + rangeSql + "78", {{949}}, Endpoints)
+                VerifyRetry("SELECT (SELECT MAX(Rev)" + rangeSql + "75) AS Hi FROM broad_rows b WHERE b.Id = 7", ;
+                    {{NULL}}, Endpoints)
+                Check.Equal(IIF(disabled, 0, 3), SqlOptimizationCount("PartialBitmapPlans") - partial)
+
                 // A residual expression can still fail after the first two matching rows.
                 VAR failure := Check.ThrowsAny<Error>({ =>
                     __SqlSelect(topSql + "Twin = 1 AND (Id > 1000 OR SqlDynamicThrowUdf(Id) > 0)" + tail + " INTO CURSOR broad_out")

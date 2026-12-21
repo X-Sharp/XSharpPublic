@@ -59,8 +59,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             VAR table := query:TableList[i - 1]
-            VAR pairs := CollectJoinEquiKeys(clause:OnClause, query:WhereClause, query:TableAliases, ;
-                query:TableList:GetRange(0, i - 1), table)
+            VAR input := SqlJoinLookupInput{clause:OnClause, query:WhereClause, query:TableAliases, ;
+                query:TableList:GetRange(0, i - 1), table}
+            VAR pairs := CollectJoinEquiKeys(input, OUT VAR _)
             IF pairs:Count != 1
                 RETURN NULL
             ENDIF

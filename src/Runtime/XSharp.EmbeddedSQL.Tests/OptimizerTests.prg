@@ -3590,6 +3590,22 @@ FUNCTION TestCompositeKeyPrefixOptimization() AS VOID
             THROW Exception{"Expected CompositePrefixSeeks on descending composite BETWEEN"}
         ENDIF
 
+        // Both point forms must collect the entire duplicate run, in either index direction.
+        FOREACH VAR source IN <STRING>{"cp_tbl", "cp_desc"}
+            cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+            VAR bounded := QueryOptimizerDiagnostic("BoundedRangeScans")
+            __SqlSelect("SELECT Id FROM " + source + " WHERE Dept BETWEEN 'ENG' AND 'ENG' ORDER BY Id INTO CURSOR cp_res")
+            VerifyTable(2, "Composite point range", TRUE, {{2}, {3}})
+            __SqlSelect("SELECT Id FROM " + source + " WHERE Dept IN ('ENG', 'ENG', 'ZZZ') ORDER BY Id INTO CURSOR cp_res")
+            VerifyTable(2, "Composite IN with duplicate and missing keys", TRUE, {{2}, {3}})
+            __SqlSelect("SELECT Id FROM " + source + " WHERE Dept > 'ENG' AND Dept <= 'ENG' INTO CURSOR cp_res")
+            VerifyTable(0, "Empty composite range", TRUE)
+            IF QueryOptimizerDiagnostic("CompositePrefixSeeks") - cpBefore != IIF(enabled, 4, 0) .OR. ;
+               QueryOptimizerDiagnostic("BoundedRangeScans") - bounded != IIF(enabled, 2, 0)
+                THROW Exception{"Unexpected composite prefix probes for " + source}
+            ENDIF
+        NEXT
+
         // 3. SET ANSI OFF partial equality on composite prefix.
         RuntimeState.SetValue(Set.SqlAnsi, FALSE)
         cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")

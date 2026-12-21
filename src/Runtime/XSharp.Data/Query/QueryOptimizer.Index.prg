@@ -348,45 +348,48 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         VAR keyReader := BuildTagKeyReader(tagMatch)
 
         IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
-            IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)normalizedKey, tagMatch:KeySize, ;
-                    descending, 0, recordCount, ;
-                    { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                    OUT VAR prefixScanned, keyReader)
-                    RETURN NULL
-                ENDIF
-                System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, prefixScanned)
-                RETURN result
-            ENDIF
-            // Collect duplicate run via physical RecNo so bitmaps from different
-            // index orders compose cleanly.
-            LOCAL eqFieldName := IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, comparison:FieldName, "") AS STRING
-            IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, recordCount, ;
-                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                eqFieldName)
-                RETURN NULL
-            ENDIF
-            RETURN result
+            RETURN IIF(CollectEquality(normalizedKey, comparison:FieldName, tagMatch, descending, recordCount, ;
+                keyReader, BitmapCollector(result)), result, NULL)
         ENDIF
 
-        LOCAL hasLower := (opText == XTokenType.GT .OR. opText == XTokenType.GTE) AS LOGIC
-        LOCAL hasUpper := (opText == XTokenType.LT .OR. opText == XTokenType.LTE) AS LOGIC
-        IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-            IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos( ;
-                hasLower, IIF(hasLower, (STRING)normalizedKey, NULL), IIF(hasLower, effectiveInclusive, FALSE), ;
-                hasUpper, IIF(hasUpper, (STRING)normalizedKey, NULL), IIF(hasUpper, effectiveInclusive, FALSE), ;
-                tagMatch:PrefixWidth, tagMatch:KeySize, descending, recordCount, keyReader, ;
-                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT VAR compositeScanned)
-                RETURN NULL
-            ENDIF
-            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, compositeScanned)
-            RETURN result
-        ENDIF
+        VAR lower := opText == XTokenType.GT .OR. opText == XTokenType.GTE
+        RETURN CollectNormalizedRange(result, tagMatch, descending, meta, keyType, keyReader, ;
+            IIF(lower, normalizedKey, NULL), effectiveInclusive, IIF(lower, NULL, normalizedKey), effectiveInclusive)
 
-        RETURN CollectRangeBitmap(result, descending, IIF(hasLower, normalizedKey, NULL), effectiveInclusive, ;
-            IIF(hasUpper, normalizedKey, NULL), effectiveInclusive, meta:FieldType, meta:FieldPosition, ;
-            keyType != NULL .AND. !meta:NullableField, keyReader)
+    // Store physical record numbers so bitmaps from different tag orders compose.
+    PRIVATE STATIC METHOD BitmapCollector(result AS RecordBitmap) AS Action<LONG>
+        RETURN { recNo => result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match) }
+
+    PRIVATE STATIC METHOD CollectEquality(key AS OBJECT, fieldName AS STRING, tag AS SqlIndexTagMatch, ;
+        descending AS LOGIC, records AS LONG, keyReader AS Func<USUAL>, collect AS Action<LONG>) AS LOGIC
+        IF tag:MatchKind != SqlIndexMatchKind.CompositePrefix
+            RETURN SqlIndexHelper.TryCollectEqualitySeekRecNos(key, records, collect, ;
+                IIF(tag:MatchKind == SqlIndexMatchKind.SimpleField, fieldName, ""))
+        ENDIF
+        IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)key, tag:KeySize, descending, 0, records, ;
+            collect, OUT VAR scanned, keyReader)
+            RETURN FALSE
+        ENDIF
+        System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD CollectNormalizedRange(result AS RecordBitmap, tag AS SqlIndexTagMatch, ;
+        descending AS LOGIC, meta AS SqlIndexFieldMetadata, keyType AS STRING, keyReader AS Func<USUAL>, ;
+        lower AS OBJECT, lowerInc AS LOGIC, upper AS OBJECT, upperInc AS LOGIC) AS RecordBitmap
+        IF tag:MatchKind != SqlIndexMatchKind.CompositePrefix
+            RETURN CollectRangeBitmap(result, descending, lower, lowerInc, upper, upperInc, ;
+                meta:FieldType, meta:FieldPosition, keyType != NULL .AND. !meta:NullableField, keyReader)
+        ENDIF
+        IF lower != NULL .AND. upper != NULL
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+        ENDIF
+        IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos(lower != NULL, (STRING)lower, lowerInc, ;
+            upper != NULL, (STRING)upper, upperInc, tag:PrefixWidth, tag:KeySize, descending, result:Length, ;
+            keyReader, BitmapCollector(result), OUT VAR scanned)
+            RETURN NULL
+        ENDIF
+        System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+        RETURN result
 
     INTERNAL STATIC METHOD CollectRangeBitmap(result AS RecordBitmap, descending AS LOGIC, ;
         lowerKey AS OBJECT, lowerInc AS LOGIC, upperKey AS OBJECT, upperInc AS LOGIC, ;
@@ -400,7 +403,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             // A one-sided seek already establishes the boundary. No per-row NULL check remains.
             fieldPos := 0
         ENDIF
-        LOCAL onMatch := { recNo => result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match) } AS Action<LONG>
+        VAR onMatch := BitmapCollector(result)
         LOCAL scanned AS LONG
         IF upperPosition > 0
             IF !SqlIndexHelper.CollectPositionedRange(RuntimeState.DataSession:CurrentWorkarea, IIF(descending, 1, -1), ;
@@ -523,46 +526,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
                     System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
                     RecordTagMatchDiagnostic(tagMatch)
-                    IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                        IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)lowerKey, tagMatch:KeySize, ;
-                            descending, 0, recordCount, ;
-                            { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                            OUT VAR pointScanned, keyReader)
-                            RETURN NULL
-                        ENDIF
-                        System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, pointScanned)
-                        RETURN result
-                    ENDIF
-                    LOCAL eqField := IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, bounds:FieldName, "") AS STRING
-                    IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(lowerKey, recordCount, ;
-                        { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                        eqField)
-                        RETURN NULL
-                    ENDIF
-                    RETURN result
+                    RETURN IIF(CollectEquality(lowerKey, bounds:FieldName, tagMatch, descending, recordCount, ;
+                        keyReader, BitmapCollector(result)), result, NULL)
                 ENDIF
             ENDIF
 
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
             RecordTagMatchDiagnostic(tagMatch)
-            IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                IF bounds:HasLower .AND. bounds:HasUpper
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
-                ENDIF
-                IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos( ;
-                    bounds:HasLower, (STRING)lowerKey, lowerInc, ;
-                    bounds:HasUpper, (STRING)upperKey, upperInc, ;
-                    tagMatch:PrefixWidth, tagMatch:KeySize, descending, recordCount, keyReader, ;
-                    { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                    OUT VAR compositeScanned)
-                    RETURN NULL
-                ENDIF
-                System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, compositeScanned)
-                RETURN result
-            ENDIF
-
-            RETURN CollectRangeBitmap(result, descending, lowerKey, lowerInc, upperKey, upperInc, ;
-                meta:FieldType, meta:FieldPosition, keyType != NULL .AND. !meta:NullableField, keyReader)
+            RETURN CollectNormalizedRange(result, tagMatch, descending, meta, keyType, keyReader, ;
+                lowerKey, lowerInc, upperKey, upperInc)
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
                 THROW
@@ -648,22 +620,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             result:Length := recordCount
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
             VAR keyReader := BuildTagKeyReader(tagMatch)
-            LOCAL eqField := IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, target:FieldName, "") AS STRING
+            VAR collect := BitmapCollector(result)
 
             FOREACH VAR seekKey IN uniqueSeekKeys
                 System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
                 RecordTagMatchDiagnostic(tagMatch)
-                IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                    IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)seekKey, tagMatch:KeySize, ;
-                        descending, 0, recordCount, ;
-                        { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                        OUT VAR prefixScanned, keyReader)
-                        RETURN NULL
-                    ENDIF
-                    System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, prefixScanned)
-                ELSEIF !SqlIndexHelper.TryCollectEqualitySeekRecNos(seekKey, recordCount, ;
-                    { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                    eqField)
+                IF !CollectEquality(seekKey, target:FieldName, tagMatch, descending, recordCount, keyReader, collect)
                     RETURN NULL
                 ENDIF
             NEXT

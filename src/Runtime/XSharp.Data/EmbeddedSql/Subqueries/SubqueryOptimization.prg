@@ -416,7 +416,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{}
-        VAR complete := IIF(term:IsPoint, CollectPointRecords(rdd, term, records, rows, NULL), ;
+        VAR complete := IIF(term:IsPoint, CollectPointRecords(rdd, term, rows), ;
             CollectCorrelationRange(rdd, term:Bounds, rows))
         IF !complete .OR. rows:Count > SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
            !SqlJoinHashLookup.ValidateRecords(rdd, rows)

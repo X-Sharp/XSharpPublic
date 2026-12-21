@@ -1401,39 +1401,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             capped := TRUE
             RETURN NULL
         ENDIF
-        VAR rows := IIF(bounded, List<LONG>{}, NULL)
-        VAR bitmap := IIF(bounded, NULL, RecordBitmap{}{Length := records})
-        VAR success := CollectPointRecords(rdd, term, records, rows, bitmap)
+        VAR rows := List<LONG>{}
+        VAR success := CollectPointRecords(rdd, term, rows)
         IF rdd:RecCount != records
             RETURN NULL
         ENDIF
         IF !success
-            capped := bounded .AND. rows:Count > SmallCandidateLimit
+            capped := rows:Count > SmallCandidateLimit
             IF capped .AND. adaptive
                 RETURN RangeBitmap(rdd, bounds, records, aggregation, term)
             ENDIF
             RETURN NULL
         ENDIF
-        IF bounded
-            RETURN PointResult(records, rows, rows:Count, aggregation)
-        ENDIF
-        RETURN bitmap
+        RETURN PointResult(records, rows, rows:Count, aggregation)
 
-    // A bounded probe can return record numbers directly without a table-sized bitmap.
-    PRIVATE STATIC METHOD CollectPointRecords(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
-        rows AS List<LONG>, bitmap AS RecordBitmap) AS LOGIC
+    // All keys share one budget plus a lookahead entry.
+    PRIVATE STATIC METHOD CollectPointRecords(rdd AS IRdd, term AS SqlSelectIndexTerm, rows AS List<LONG>) AS LOGIC
         VAR bounds := term:Bounds
-        VAR bounded := rows != NULL
-        LOCAL collect := { rec =>
-            IF bounded
-                rows:Add(rec)
-            ELSE
-                bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
-            ENDIF
-        } AS Action<LONG>
+        LOCAL collect := { rec => rows:Add(rec) } AS Action<LONG>
         LOCAL seek := { key =>
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-            RETURN SqlIndexHelper.TryCollectEqualitySeekRecNos(key, IIF(bounded, SmallCandidateLimit - rows:Count, records), ;
+            RETURN SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SmallCandidateLimit - rows:Count, ;
                 collect, bounds:FieldName, bounds:RangeField:Ordinal)
         } AS Func<OBJECT, LOGIC>
         RETURN RunIndexProbe(rdd, { =>
@@ -1445,14 +1433,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         !bounds:ContainsKey(USUAL{rdd:GetValue(bounds:RangeField:Ordinal)}))
                 ENDIF
                 FOREACH VAR key IN term:Keys
-                    IF !seek(key) .OR. (bounded .AND. rows:Count > SmallCandidateLimit)
+                    IF !seek(key) .OR. rows:Count > SmallCandidateLimit
                         RETURN FALSE
                     ENDIF
                 NEXT
                 System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
                 RETURN TRUE
             CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
-                rows?:Clear()
+                rows:Clear()
                 RETURN FALSE
             END TRY
         }, bounds:OrderNumber)

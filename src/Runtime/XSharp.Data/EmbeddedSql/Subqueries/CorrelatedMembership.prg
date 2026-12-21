@@ -36,13 +36,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR allBranches := List<FoxSelectContext>{query:UnionBranches:Count + 1}
-        allBranches:Add(query)
-        allBranches:AddRange(query:UnionBranches)
-
-        VAR evaluators := List<SqlCorrelatedExistsEvaluator>{allBranches:Count}
+        VAR evaluators := List<SqlCorrelatedExistsEvaluator>{query:UnionBranches:Count + 1}
         LOCAL alwaysTrue := FALSE AS LOGIC
-        FOREACH VAR branch IN allBranches
+        FOR VAR branchIndex := 0 TO query:UnionBranches:Count
+            VAR branch := UnionBranchAt(query, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedExistsEvaluator(branch, outerScope)
                 IF branchEval == NULL
@@ -134,12 +131,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR allBranches := List<FoxSelectContext>{subquery:UnionBranches:Count + 1}
-        allBranches:Add(subquery)
-        allBranches:AddRange(subquery:UnionBranches)
-
-        VAR evaluators := List<SqlCorrelatedInEvaluator>{allBranches:Count}
-        FOREACH VAR branch IN allBranches
+        VAR evaluators := List<SqlCorrelatedInEvaluator>{subquery:UnionBranches:Count + 1}
+        FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
+            VAR branch := UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression, branch, outerScope)
                 IF branchEval == NULL

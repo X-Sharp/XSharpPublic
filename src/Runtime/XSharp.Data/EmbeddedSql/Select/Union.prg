@@ -16,14 +16,14 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
+    // The root SELECT is branch zero. Subsequent branches use the same order as UnionAll.
+    PRIVATE STATIC METHOD UnionBranchAt(query AS FoxSelectContext, index AS INT) AS FoxSelectContext
+        RETURN IIF(index == 0, query, query:UnionBranches[index - 1])
+
     PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL branchContexts := List<FoxSelectContext>{selectCtx:UnionBranches:Count + 1} AS List<FoxSelectContext>
-        branchContexts:Add(selectCtx)
-        branchContexts:AddRange(selectCtx:UnionBranches)
-
-        VAR cursors := List<SqlOwnedCursor>{branchContexts:Count}
+        VAR cursors := List<SqlOwnedCursor>{selectCtx:UnionBranches:Count + 1}
         LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
         VAR resultAlias := SelectResultAlias(selectCtx)
 
@@ -37,12 +37,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             lastDistinct == 0 .AND. optimize
         VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
         TRY
-            FOR LOCAL branchIndex := 0 AS INT TO branchContexts:Count - 1
+            FOR LOCAL branchIndex := 0 AS INT TO selectCtx:UnionBranches:Count
                 VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
 
                 // Branch 0's derived tables were already materialized by the
                 // outer ExecuteSelect scope; branches 1..N materialize here.
-                VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias, FALSE, branchIndex > 0)
+                VAR branch := CopySelectBranch(UnionBranchAt(selectCtx, branchIndex), branchAlias, FALSE, branchIndex > 0)
                 IF branchIndex == 0
                     branch:TargetDatabase := selectCtx:TargetDatabase
                 ENDIF

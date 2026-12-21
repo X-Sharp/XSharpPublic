@@ -819,18 +819,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR compiledLeft := List<SqlExpressionPlan>{keyPairs:Count}
         compiledRight := List<SqlExpressionPlan>{keyPairs:Count}
         FOREACH VAR pair IN keyPairs
-            LOCAL lp AS SqlExpressionPlan
-            LOCAL rp AS SqlExpressionPlan
-            TRY
-                lp := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
-                rp := SqlExpressionExecutor.CompileValue(pair:InnerField, evalContext)
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
-                RETURN NULL
-            END TRY
-            IF lp == NULL .OR. rp == NULL
+            IF !SqlExpressionExecutor.TryCompileValue(pair:OuterField, evalContext, OUT VAR lp) .OR. ;
+               !SqlExpressionExecutor.TryCompileValue(pair:InnerField, evalContext, OUT VAR rp)
                 RETURN NULL
             ENDIF
             compiledLeft:Add(lp)

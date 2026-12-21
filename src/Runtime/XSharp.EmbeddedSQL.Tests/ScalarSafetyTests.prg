@@ -34,6 +34,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD UnionCursorResults(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                // Each result comes from a different branch. UNION forces cursor execution for all three kinds.
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                SELECT o.seq, (SELECT a.grp FROM sc_left a WHERE a.id = 0 ;
+                    UNION ALL SELECT b.id FROM sc_right b WHERE b.id = 0 ;
+                    UNION SELECT c.grp FROM sc_left c) AS answer FROM sc_outer o ;
+                    WHERE o.id IN (SELECT a.id FROM sc_left a WHERE a.id = 0 ;
+                        UNION ALL SELECT b.id FROM sc_right b UNION ALL SELECT c.id FROM sc_left c WHERE c.id = 0) ;
+                    AND EXISTS (SELECT a.id FROM sc_left a UNION SELECT b.id FROM sc_right b WHERE b.id = 0) ;
+                    INTO CURSOR sc_result
+                VerifyTable(3, "Mixed subquery results", TRUE, {{1,7}, {2,7}, {4,7}})
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD UnionCursorErrors(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR area := RuntimeState.Workareas:CurrentWorkarea
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT o.seq FROM sc_outer o WHERE 1 = (SELECT a.id FROM sc_left a ;
+                        UNION SELECT b.id FROM sc_right b UNION ALL SELECT c.id FROM sc_left c) INTO CURSOR sc_fail
+                })
+                Check.Contains("more than one record", failure:Message)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                Check.Equal(2, (INT)RecNo())
+                Check.False(Used("sc_fail"))
+
+                failure := Check.ThrowsAny<Error>({ =>
+                    SELECT o.seq FROM sc_outer o WHERE EXISTS (SELECT a.id FROM sc_left a ;
+                        UNION ALL SELECT b.id FROM sc_right b UNION ALL SELECT COUNT(*) FROM sc_left c) INTO CURSOR sc_fail
+                })
+                Check.Contains("Aggregate expressions in EXISTS", failure:Message)
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                Check.False(Used("sc_fail"))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD MemoRefresh(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 INSERT INTO sc_outer VALUES (6, .NULL., 1, 0)

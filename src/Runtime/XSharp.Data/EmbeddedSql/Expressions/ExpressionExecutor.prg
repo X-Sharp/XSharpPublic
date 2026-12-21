@@ -248,6 +248,17 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompileOperand(expression, context)
 
+    // Optional plans can fall back to ordinary execution on expression compilation errors.
+    INTERNAL STATIC METHOD TryCompileValue(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan) AS LOGIC
+        TRY
+            plan := CompileValue(expression, context)
+            RETURN plan != NULL
+        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            plan := NULL
+            RETURN FALSE
+        END TRY
+
     INTERNAL STATIC METHOD CompilePredicate(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompilePredicateNode(expression, context)

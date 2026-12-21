@@ -281,18 +281,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN found
 
     PRIVATE STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
-        IF query:GroupByItems:Count > 0
-            RETURN TRUE
-        ENDIF
-        VAR aggregates := List<SqlAggregateExpressionContext>{}
-        FOREACH VAR expression IN query:SelectList
-            CollectAggregates(expression, aggregates)
-        NEXT
-        CollectAggregates(query:HavingClause, aggregates)
-        FOREACH VAR orderItem IN query:OrderByClause
-            CollectAggregates(orderItem:Expression, aggregates)
-        NEXT
-        RETURN aggregates:Count > 0
+        RETURN query:GroupByItems:Count > 0 .OR. CollectSelectAggregates(query):Count > 0
 
     PRIVATE STATIC METHOD ValidateCorrelatedProjectionGrouping(expression AS SqlExpressionContext, ;
             parentQuery AS FoxSelectContext, parentScope AS SqlCorrelationScope) AS VOID

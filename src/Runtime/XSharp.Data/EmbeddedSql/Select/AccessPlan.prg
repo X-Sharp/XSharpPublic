@@ -680,7 +680,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF !(expression IS SqlCompareExpressionContext VAR comparison) .OR. comparison:Op:Type != XTokenType.EQ .OR. ;
            !QueryOptimizer.TryExtractSimpleComparison(comparison, tableAliases, OUT VAR info) .OR. ;
-           !(info:FieldExpression IS SqlNameExpressionContext) .OR. ;
+           info:Target == NULL .OR. !info:Target:IsSimpleField .OR. ;
            !String.Equals(info:TableName, tableName, StringComparison.OrdinalIgnoreCase) .OR. ;
            !TryGetSqlFieldMetadata(tableName, info:FieldName, OUT VAR fieldType, OUT VAR fieldLength)
             RETURN FALSE

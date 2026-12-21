@@ -306,17 +306,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !String.Equals(pair:InnerTable, innerTable, StringComparison.OrdinalIgnoreCase) .OR. !pair:Compatible
                 RETURN FALSE
             ENDIF
-            LOCAL plan AS SqlExpressionPlan
-            TRY
-                plan := SqlExpressionExecutor.CompileValue(pair:OuterField, context)
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
+            IF !SqlExpressionExecutor.TryCompileValue(pair:OuterField, context, OUT VAR plan)
                 RETURN FALSE
-            END TRY
+            ENDIF
             VAR pos := (INT)innerRdd:FieldIndex(pair:InnerField:Name)
-            IF plan == NULL .OR. pos <= 0
+            IF pos <= 0
                 RETURN FALSE
             ENDIF
             scan:KeyPlans:Add(plan)

@@ -822,16 +822,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF innerFieldPos <= 0
                 RETURN NULL
             ENDIF
-            LOCAL outerPlan AS SqlExpressionPlan
-            TRY
-                outerPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
-                RETURN NULL
-            END TRY
-            IF outerPlan == NULL
+            IF !SqlExpressionExecutor.TryCompileValue(pair:OuterField, outerEvalContext, OUT VAR outerPlan)
                 RETURN NULL
             ENDIF
             outerKeyPlans:Add(outerPlan)

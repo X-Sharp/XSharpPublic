@@ -172,6 +172,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnqualifiedCorrelatedExists", { warmup, runs => UnqualifiedCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionExists", { warmup, runs => CorrelatedUnionExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionIn", { warmup, runs => CorrelatedUnionInBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionSetup", { warmup, runs => CorrelatedUnionSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionScalarMemo", { warmup, runs => CorrelatedUnionScalarMemoBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"InMemoryCorrelatedScalar", { warmup, runs => InMemoryCorrelatedScalarBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"InMemoryCorrelatedIn", { warmup, runs => InMemoryCorrelatedInBenchmark(warmup, runs) }})

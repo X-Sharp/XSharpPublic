@@ -86,16 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR outerField := keyPair:OuterField
             LOCAL outerKeyId := keyPair:OuterTable + "." + outerField:Name AS STRING
             IF seenOuterKeys:Add(outerKeyId)
-                LOCAL outerValuePlan AS SqlExpressionPlan
-                TRY
-                    outerValuePlan := SqlExpressionExecutor.CompileValue(outerField, outerEvalContext)
-                CATCH failure AS Exception
-                    IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                        THROW
-                    ENDIF
-                    RETURN FALSE
-                END TRY
-                IF outerValuePlan == NULL
+                IF !SqlExpressionExecutor.TryCompileValue(outerField, outerEvalContext, OUT VAR outerValuePlan)
                     RETURN FALSE
                 ENDIF
                 stableReferences := stableReferences .AND. outerValuePlan:Kind == SqlExpressionPlanKind.FieldRef
@@ -245,12 +236,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             padCharWidth := mergedField:Width
         ENDIF
 
-        VAR allBranches := List<FoxSelectContext>{subquery:UnionBranches:Count + 1}
-        allBranches:Add(subquery)
-        allBranches:AddRange(subquery:UnionBranches)
-
-        VAR evaluators := List<SqlCorrelatedScalarEvaluator>{allBranches:Count}
-        FOREACH VAR branch IN allBranches
+        VAR evaluators := List<SqlCorrelatedScalarEvaluator>{subquery:UnionBranches:Count + 1}
+        FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
+            VAR branch := UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedScalarEvaluator( ;
                     branch, outerScope, deduplicateValues .OR. branch:IsDistinct)
@@ -345,8 +333,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR item := items[i - 1]
             VAR branch := item:Expression:Subquery
             IF item:Input != NULL
-                context:AggregateInputs[i] := i
-                context:AggregateEvaluators[i] := item:Input
+                context:SetInput(i, item:Input)
             ENDIF
             context:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
                 item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
@@ -463,19 +450,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. countRows .OR. directCount
 
         LOCAL valuePlan := NULL AS SqlExpressionPlan
-        IF valueExpr != NULL
-            TRY
-                valuePlan := SqlExpressionExecutor.CompileValue(valueExpr, ;
-                    SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
-            CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                    THROW
-                ENDIF
-                RETURN NULL
-            END TRY
-            IF valuePlan == NULL
-                RETURN NULL
-            ENDIF
+        IF valueExpr != NULL .AND. !SqlExpressionExecutor.TryCompileValue(valueExpr, ;
+            SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope}, OUT valuePlan)
+            RETURN NULL
         ENDIF
 
         VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}

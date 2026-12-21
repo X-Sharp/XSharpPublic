@@ -53,6 +53,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD UnpreparedSubqueryInResidual() AS VOID
+            IndexRangeTests.WithTypedRows(FALSE, { =>
+                VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
+                aliases["r"] := "range_rows"
+                VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+                counts["range_rows"] := 7
+                // Candidate discovery must leave the scalar subquery for the executor.
+                VAR residual := "r.Id + (SELECT MAX(s.Id) FROM other_rows s) = 4"
+                VAR expr := ParseSqlExpressionForTest(residual)
+                VAR plan := QueryOptimizer.OptimizeMultiTableQuery(expr, aliases, counts, TRUE)
+                Check.Empty(plan:CandidateBitmaps)
+                expr := ParseSqlExpressionForTest(residual + " AND r.Qty = 1.25")
+                plan := QueryOptimizer.OptimizeMultiTableQuery(expr, aliases, counts, TRUE)
+                VAR rows := plan:CandidateBitmaps["range_rows"]
+                Check.Equal(2, rows:CountMatches())
+                Check.Equal(5, rows:NextMatch(1))
+                Check.Equal(6, rows:NextMatch(6))
+                rows := QueryOptimizer.OptimizeQuery(expr, 7, aliases, TRUE, "range_rows")
+                Check.Equal(2, rows:CountMatches())
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ExpressionBounds(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

@@ -204,43 +204,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         result:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
-        IF TryExecuteSimpleSubqueryInMemory(scalarQuery, SqlInMemorySubqueryKind.Scalar, outerScope, scalarCorrelated, result)
-            scalarMemo?:StoreValue(memoKeyBuffer, result:Value)
-            RETURN scalarCorrelated
-        ENDIF
-
-        VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerScope, scalarCorrelated}
-        TRY
-            VAR scalarRdd := scalarExecution:Execute(result, SqlInMemorySubqueryKind.Scalar)
-            IF !result:IsPrepared
-                IF scalarRdd == NULL .OR. scalarRdd:FieldCount != 1
-                    THROW Error{"Scalar subquery must return exactly one column"}
-                ENDIF
-                SqlWorkarea.SelectAreaFast(scalarRdd:Area)
-                result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
-                SqlWorkarea.GoTopChecked(scalarRdd)
-                result:Value := NULL
-                IF !scalarRdd:EoF
-                    result:Value := SqlValue.FromField(scalarRdd:GetValue(1))
-                    SqlWorkarea.SkipChecked(scalarRdd, 1)
-                    IF !scalarRdd:EoF
-                        THROW Error{"Scalar subquery returned more than one record"}
-                    ENDIF
-                ENDIF
-                result:IsPrepared := TRUE
-            ENDIF
-            scalarMemo?:StoreValue(memoKeyBuffer, result:Value)
-        FINALLY
-            scalarExecution:Dispose()
-        END TRY
+        ExecuteSubquery(scalarQuery, SqlInMemorySubqueryKind.Scalar, outerScope, scalarCorrelated, result, memoKeyBuffer)
         RETURN scalarCorrelated
 
     PRIVATE STATIC METHOD ValidateNoAggregatesInExistsQuery(existsQuery AS FoxSelectContext) AS VOID
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
-        FOREACH VAR selectedExpression IN existsQuery:SelectList
-            CollectAggregates(selectedExpression, existsAggregates)
-        NEXT
-        FOREACH VAR branch IN existsQuery:UnionBranches
+        FOR VAR i := 0 TO existsQuery:UnionBranches:Count
+            VAR branch := UnionBranchAt(existsQuery, i)
             FOREACH VAR selectedExpression IN branch:SelectList
                 CollectAggregates(selectedExpression, existsAggregates)
             NEXT
@@ -271,23 +241,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         result:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
-        IF TryExecuteSimpleSubqueryInMemory(existsQuery, SqlInMemorySubqueryKind.Exists, outerScope, existsCorrelated, result)
-            RETURN existsCorrelated
-        ENDIF
-
-        VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerScope, existsCorrelated}
-        TRY
-            VAR existsRdd := existsExecution:Execute(result, SqlInMemorySubqueryKind.Exists)
-            IF existsRdd != NULL
-                SqlWorkarea.GoTopChecked(existsRdd)
-                result:HasRows := !existsRdd:EoF
-                result:IsPrepared := TRUE
-            ELSEIF !result:IsPrepared
-                THROW Error{"EXISTS subquery did not produce a result cursor"}
-            ENDIF
-        FINALLY
-            existsExecution:Dispose()
-        END TRY
+        ExecuteSubquery(existsQuery, SqlInMemorySubqueryKind.Exists, outerScope, existsCorrelated, result)
         RETURN existsCorrelated
 
     PRIVATE STATIC METHOD PrepareValueListSubquery(expression AS SqlSubqueryExpressionContext, ;
@@ -312,36 +266,74 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         result:IsPrepared := FALSE
         result:StaticValues := !isCorrelated .AND. subqueryResults:StableSelect
-        IF TryExecuteSimpleSubqueryInMemory(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result)
-            RETURN isCorrelated
-        ENDIF
-
-        VAR execution := SqlSubqueryCursorExecution{subquery, outerScope, isCorrelated}
-        TRY
-            // Correlated names are lexical references resolved via SqlAliasScope
-            // without mutating the parsed subquery AST.
-            VAR cursorRdd := execution:Execute(result, SqlInMemorySubqueryKind.ValueList)
-            IF result:IsPrepared
-                RETURN isCorrelated
-            ENDIF
-            IF cursorRdd == NULL
-                THROW Error{shortKind + " subquery did not produce a result cursor"}
-            ENDIF
-            IF cursorRdd:FieldCount != 1
-                THROW Error{shortKind + " subquery must return exactly one column"}
-            ENDIF
-            VAR values := List<USUAL>{}
-            SqlWorkarea.GoTopChecked(cursorRdd)
-            DO WHILE !cursorRdd:EoF
-                values:Add(SqlValue.FromField(cursorRdd:GetValue(1)))
-                SqlWorkarea.SkipChecked(cursorRdd, 1)
-            ENDDO
-            result:Values := values
-            result:IsPrepared := TRUE
-        FINALLY
-            execution:Dispose()
-        END TRY
+        ExecuteSubquery(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result, NULL, shortKind)
         RETURN isCorrelated
+
+    PRIVATE STATIC METHOD ExecuteSubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+        outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
+        memoKey := NULL AS USUAL[], shortKind := NULL AS STRING) AS VOID
+        LOCAL execution := NULL AS SqlSubqueryCursorExecution
+        IF !TryExecuteSimpleSubqueryInMemory(query, kind, outerScope, correlated, result)
+            execution := SqlSubqueryCursorExecution{query, outerScope, correlated}
+        ENDIF
+        TRY
+            VAR cursor := execution?:Execute(result, kind)
+            // Both the in-memory scan and a joined SELECT can prepare the result directly.
+            IF !result:IsPrepared
+                SWITCH kind
+                CASE SqlInMemorySubqueryKind.Scalar
+                    ReadScalarSubquery(cursor, result)
+                CASE SqlInMemorySubqueryKind.Exists
+                    IF cursor == NULL
+                        THROW Error{"EXISTS subquery did not produce a result cursor"}
+                    ENDIF
+                    SqlWorkarea.GoTopChecked(cursor)
+                    result:HasRows := !cursor:EoF
+                CASE SqlInMemorySubqueryKind.ValueList
+                    ReadValueListSubquery(cursor, result, shortKind)
+                END SWITCH
+                result:IsPrepared := TRUE
+            ENDIF
+            IF memoKey != NULL
+                result:ScalarMemo:StoreValue(memoKey, result:Value)
+            ENDIF
+        FINALLY
+            execution?:Dispose()
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult) AS VOID
+        IF cursor == NULL .OR. cursor:FieldCount != 1
+            THROW Error{"Scalar subquery must return exactly one column"}
+        ENDIF
+        SqlWorkarea.SelectAreaFast(cursor:Area)
+        result:ResultFieldDefinition := ReadSqlField(cursor, 1)
+        SqlWorkarea.GoTopChecked(cursor)
+        result:Value := NULL
+        IF !cursor:EoF
+            result:Value := SqlValue.FromField(cursor:GetValue(1))
+            SqlWorkarea.SkipChecked(cursor, 1)
+            IF !cursor:EoF
+                THROW Error{"Scalar subquery returned more than one record"}
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD ReadValueListSubquery(cursor AS IRdd, result AS SqlSubqueryResult, shortKind AS STRING) AS VOID
+        IF cursor == NULL
+            THROW Error{shortKind + " subquery did not produce a result cursor"}
+        ENDIF
+        IF cursor:FieldCount != 1
+            THROW Error{shortKind + " subquery must return exactly one column"}
+        ENDIF
+        VAR values := List<USUAL>{}
+        SqlWorkarea.GoTopChecked(cursor)
+        DO WHILE !cursor:EoF
+            values:Add(SqlValue.FromField(cursor:GetValue(1)))
+            SqlWorkarea.SkipChecked(cursor, 1)
+        ENDDO
+        result:Values := values
+        RETURN
 
     /// Determine whether a SELECT projection may produce NULL. LEFT JOIN's
     /// temporary source copies already mark NULL-extended fields nullable, so

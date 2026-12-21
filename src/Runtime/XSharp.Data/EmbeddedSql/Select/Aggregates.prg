@@ -132,6 +132,11 @@ INTERNAL CLASS SqlSelectAggregationContext
         SELF:Groups := List<SqlAggregateGroup>{}
         RETURN
 
+    INTERNAL METHOD SetInput(slot AS INT, evaluator AS SqlExpressionPlan) AS VOID
+        SELF:AggregateInputs[slot] := slot
+        SELF:AggregateEvaluators[slot] := evaluator
+        RETURN
+
     // Keep every expression in the slot map. SUM and AVG already count non-NULL inputs.
     INTERNAL METHOD ShareFieldInputs() AS VOID
         VAR fields := SELF:AggregateEvaluators
@@ -382,8 +387,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
-        evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlSelectAggregationContext
+    PRIVATE STATIC METHOD CollectSelectAggregates(selectCtx AS FoxSelectContext) AS List<SqlAggregateExpressionContext>
         VAR aggregates := List<SqlAggregateExpressionContext>{}
         FOREACH VAR expression IN selectCtx:SelectList
             CollectAggregates(expression, aggregates)
@@ -392,7 +396,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOREACH VAR orderItem IN selectCtx:OrderByClause
             CollectAggregates(orderItem:Expression, aggregates)
         NEXT
+        RETURN aggregates
 
+    PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
+        evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlSelectAggregationContext
+        VAR aggregates := CollectSelectAggregates(selectCtx)
         IF aggregates:Count == 0 .AND. selectCtx:GroupByItems:Count == 0
             RETURN NULL
         ENDIF
@@ -435,8 +443,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 evaluationContext:TableAliases, selectCtx:DerivedTables)
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
-                context:AggregateInputs[i + 1] := i + 1
-                context:AggregateEvaluators[i + 1] := evaluator
+                context:SetInput(i + 1, evaluator)
                 shareInputs := shareInputs .AND. evaluator:Kind == SqlExpressionPlanKind.FieldRef
             ELSEIF !SqlAggregateState.IsCount(functionType)
                 THROW Error{"Only COUNT(*) is supported with '*'"}

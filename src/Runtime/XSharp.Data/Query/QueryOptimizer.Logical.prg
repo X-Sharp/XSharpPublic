@@ -398,7 +398,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN FALSE
             ENDIF
             tableName := fieldDeps[0]
-            fieldName := fieldExpr:ToString()
         ENDIF
 
         LOCAL normalizedOp := compareExpr:Op:Type AS XTokenType

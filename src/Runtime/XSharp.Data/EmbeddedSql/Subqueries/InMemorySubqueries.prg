@@ -97,20 +97,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]
+            VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, aggregates)
             IF kind == SqlInMemorySubqueryKind.ValueList
                 IF aggregates:Count > 0
                     RETURN FALSE
                 ENDIF
-                TRY
-                    valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
-                CATCH failure AS Exception
-                    IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                        THROW
-                    ENDIF
-                    RETURN FALSE
-                END TRY
             ELSE
                 IF aggregates:Count > 0 .AND. ;
                    HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
@@ -125,27 +118,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregates:Count > 0
                     aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
-                    VAR groupEvalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls, TRUE}
-                    TRY
-                        valuePlan := SqlExpressionExecutor.CompileValue(projExpr, groupEvalContext)
-                    CATCH failure AS Exception
-                        IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                            THROW
-                        ENDIF
-                        RETURN FALSE
-                    END TRY
-                ELSE
-                    TRY
-                        valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
-                    CATCH failure AS Exception
-                        IF SqlIndexHelper.IsFatalOrStorageException(failure)
-                            THROW
-                        ENDIF
-                        RETURN FALSE
-                    END TRY
+                    projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
-            IF valuePlan == NULL
+            IF !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
         ENDIF

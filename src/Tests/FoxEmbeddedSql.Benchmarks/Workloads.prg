@@ -2671,6 +2671,21 @@ FUNCTION CorrelatedUnionInBenchmark(warmups AS INT, iterations AS INT) AS VOID
     DbCloseArea("cui_parent")
     RETURN
 
+FUNCTION CorrelatedUnionSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR setup_parent (Id I)
+    INSERT INTO setup_parent VALUES (1)
+    INSERT INTO setup_parent VALUES (2)
+    CREATE CURSOR setup_detail (Id I)
+    INSERT INTO setup_detail VALUES (1)
+    VAR branch := "SELECT d.Id FROM setup_detail d WHERE d.Id = p.Id"
+    VAR query := "SELECT COUNT(*) FROM setup_parent p WHERE p.Id = (" + branch
+    FOR VAR n := 2 TO 8
+        query += " UNION " + branch
+    NEXT
+    ReportBenchmark(query + ") INTO CURSOR setup_result", "setup_result", warmups, iterations, ;
+        { => VerifyResultCount(1) }, FALSE, { disabled => CheckOptimizerCounter("CorrelatedScalarPlans") })
+    RETURN
+
 FUNCTION CorrelatedUnionScalarMemoBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR cusm_parent (Id I, K1 I, K2 I)
     CREATE CURSOR cusm_left (K1 I, Amt I)

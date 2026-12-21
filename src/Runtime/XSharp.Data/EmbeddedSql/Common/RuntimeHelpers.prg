@@ -788,7 +788,10 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         RETURN
 
     // Hash collections must retain the same collation for their whole lifetime.
-    INTERNAL STATIC PROPERTY Instance AS SqlEqualityValueComparer GET IIF(General, generalComparer, ordinalComparer)
+    INTERNAL STATIC PROPERTY Instance AS SqlEqualityValueComparer GET ForCollation(General)
+
+    INTERNAL STATIC METHOD ForCollation(ignoreCase AS LOGIC) AS SqlEqualityValueComparer
+        RETURN IIF(ignoreCase, generalComparer, ordinalComparer)
 
     INTERNAL STATIC PROPERTY General AS LOGIC GET String.Equals(RuntimeState.GetValue<STRING>(Set.CollateFox), ;
         "GENERAL", StringComparison.OrdinalIgnoreCase)

@@ -77,6 +77,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Compare(">", {NULL,NULL,FALSE}, {TRUE,TRUE,NULL}, {FALSE,FALSE,FALSE}, 3)
                 Compare(">=", {TRUE,TRUE,FALSE}, {TRUE,TRUE,NULL}, {TRUE,TRUE,TRUE}, 3)
                 Verify(SelectKeys + "p.Item < SOME (SELECT c.Item FROM qc_values c WHERE p.KeyId = c.KeyId AND c.Item = 2)", {{1}}, 1, 1)
+                // Key 1 now has only 1 and NULL. Key 4 has duplicate ones without NULL.
+                UPDATE qc_values SET Item = 1 WHERE KeyId = 1 AND Item = 2
+                INSERT INTO qc_values VALUES (4, 1)
+                Compare("=", {TRUE,TRUE,NULL}, {NULL,NULL,FALSE}, {TRUE,TRUE,TRUE})
+                FOREACH VAR op IN <STRING>{"<>", "#"}
+                    Compare(op, {NULL,NULL,FALSE}, {TRUE,TRUE,NULL}, {FALSE,FALSE,FALSE})
+                NEXT
+                Compare(">=", {TRUE,TRUE,NULL}, {TRUE,TRUE,NULL}, {TRUE,TRUE,TRUE}, 3)
                 VAR sql := SelectKeys + "NOT (p.Item = ANY" + Choices + ")"
                 Verify(sql, {{4}, {5}})
                 INSERT INTO qc_values VALUES (3, 3)

@@ -143,7 +143,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                !SqlAggregateState.IsCount(item:FunctionToken:Type)
                 RETURN FALSE
             ENDIF
-            IF !item:IsStar
+            IF !item:IsStar .AND. !(requireNonNullable .AND. IsLiteralCount(item))
                 VAR field := EarlyExitField(item:Argument, scope, TRUE)
                 IF field == NULL .OR. (requireNonNullable .AND. !CanCountField(field))
                     RETURN FALSE

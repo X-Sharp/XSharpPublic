@@ -13,18 +13,19 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Correlated fields are checked at binding time. Prepared lists must also
 // validate every value and the current probe for hashing or ordering.
 INTERNAL SEALED CLASS SqlMembershipBucket
-    INTERNAL INITONLY Values AS HashSet<USUAL>
     INTERNAL HasNull AS LOGIC
-    PRIVATE _extremum AS USUAL
+    // Keep the first known value or the extremum for ordered comparisons.
+    PRIVATE _value AS USUAL
+    PRIVATE _values AS HashSet<USUAL>
+    INTERNAL PROPERTY MultipleValues AS IEnumerable<USUAL> GET SELF:_values
+    PRIVATE INITONLY _general AS LOGIC
     PRIVATE INITONLY _order AS XTokenType
     PRIVATE _type AS DWORD
     PRIVATE _width AS INT
 
     INTERNAL CONSTRUCTOR(order := XTokenType.EQ AS XTokenType)
         SELF:_order := order
-        IF order == XTokenType.EQ
-            SELF:Values := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
-        ENDIF
+        SELF:_general := order == XTokenType.EQ .AND. SqlEqualityValueComparer.General
 
     // For x < ANY only the largest value matters. ALL reverses the choice.
     INTERNAL STATIC METHOD ExtremumOperator(op AS XTokenType, isAll AS LOGIC) AS XTokenType
@@ -57,26 +58,46 @@ INTERNAL SEALED CLASS SqlMembershipBucket
                 SELF:_width := -1
             ENDIF
         ENDIF
-        IF SELF:_order == XTokenType.EQ
-            SELF:Values:Add(value)
-        ELSEIF SqlExpressionPlan.IsUnknown(SELF:_extremum) .OR. ;
-               SqlExpressionPlan.CompareValues(value, SELF:_extremum, SELF:_order) == SqlTriState.True
-            SELF:_extremum := value
+        IF SELF:_values != NULL
+            SELF:_values:Add(value)
+        ELSEIF SqlExpressionPlan.IsUnknown(SELF:_value)
+            SELF:_value := value
+        ELSEIF SELF:_order == XTokenType.EQ
+            IF !SELF:MatchesSingleValue(value)
+                SELF:_values := HashSet<USUAL>{SqlEqualityValueComparer.ForCollation(SELF:_general)}
+                SELF:_values:Add(SELF:_value)
+                SELF:_values:Add(value)
+            ENDIF
+        ELSEIF SqlExpressionPlan.CompareValues(value, SELF:_value, SELF:_order) == SqlTriState.True
+            SELF:_value := value
         ENDIF
         RETURN TRUE
 
     INTERNAL METHOD Compare(candidate AS USUAL, op AS XTokenType, isAll AS LOGIC) AS SqlTriState
-        VAR result := SqlExpressionPlan.CompareValues(candidate, SELF:_extremum, op)
+        VAR result := SqlExpressionPlan.CompareValues(candidate, SELF:_value, op)
         IF SELF:HasNull .AND. result == IIF(isAll, SqlTriState.True, SqlTriState.False)
             RETURN SqlTriState.Unknown
         ENDIF
         RETURN result
 
+    PRIVATE METHOD MatchesSingleValue(candidate AS USUAL) AS LOGIC
+        // Comparing two integers directly avoids decimal conversions before promotion.
+        IF UsualType(SELF:_value) == __UsualType.Long .AND. UsualType(candidate) == __UsualType.Long
+            RETURN (INT)SELF:_value == (INT)candidate
+        ENDIF
+        RETURN SqlEqualityValueComparer.ForCollation(SELF:_general):Equals(SELF:_value, candidate)
+
+    INTERNAL METHOD Contains(candidate AS USUAL) AS LOGIC
+        IF SELF:_values != NULL
+            RETURN SELF:_values:Contains(candidate)
+        ENDIF
+        RETURN !SqlExpressionPlan.IsUnknown(SELF:_value) .AND. SELF:MatchesSingleValue(candidate)
+
     INTERNAL METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
         IF SqlExpressionPlan.IsUnknown(candidate)
             RETURN SqlTriState.Unknown
         ENDIF
-        RETURN SqlExpressionPlan.MembershipResult(SELF:Values:Contains(candidate), SELF:HasNull, negated)
+        RETURN SqlExpressionPlan.MembershipResult(SELF:Contains(candidate), SELF:HasNull, negated)
 
     INTERNAL STATIC METHOD TryBuild(values AS IList<USUAL>, order := XTokenType.EQ AS XTokenType) AS SqlMembershipBucket
         VAR bucket := SqlMembershipBucket{order}
@@ -94,7 +115,7 @@ INTERNAL SEALED CLASS SqlMembershipBucket
 
     INTERNAL METHOD Compatible(value AS USUAL) AS LOGIC
         VAR kind := UsualType(value)
-        IF SELF:Values == NULL .AND. SELF:_type != 0
+        IF SELF:_order != XTokenType.EQ .AND. SELF:_type != 0
             IF kind != SELF:_type .OR. (kind != __UsualType.Long .AND. kind != __UsualType.Float .AND. kind != __UsualType.Date)
                 RETURN FALSE
             ENDIF

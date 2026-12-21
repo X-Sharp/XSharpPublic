@@ -315,6 +315,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC RecordCountPlans AS INT
     INTERNAL STATIC RangeCountPlans AS INT
     INTERNAL STATIC SharedAggregateStates AS INT
+    INTERNAL STATIC GroupedCountPlans AS INT
     INTERNAL STATIC BitmapCountPlans AS INT
     INTERNAL STATIC IndexMinMaxPlans AS INT
     INTERNAL STATIC IndexRangeOrderPlans AS INT

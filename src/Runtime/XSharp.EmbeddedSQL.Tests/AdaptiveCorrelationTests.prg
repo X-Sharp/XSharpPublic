@@ -64,6 +64,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, 1024)
             RETURN
 
+        PRIVATE STATIC METHOD VerifyMembership(query AS STRING, expected AS ARRAY) AS VOID
+            VAR before := SqlOptimizationCount("CorrelatedInPlans")
+            BroadRangeTests.VerifyRows(i"SELECT k.Item IN ({query}) AS Hit, k.Item NOT IN ({query}) AS Miss" + Source, expected)
+            Check.Equal(IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), 2, 0), SqlOptimizationCount("CorrelatedInPlans") - before)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MembershipBuckets(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR broad_rows (Twin I NULL, Item I NULL)
+                INSERT INTO broad_rows VALUES (2, 1)
+                INSERT INTO broad_rows VALUES (2, .NULL.)
+                INSERT INTO broad_rows VALUES (2, 1)
+                INSERT INTO broad_rows VALUES (7, .NULL.)
+                INSERT INTO broad_rows VALUES (8, 1)
+                INSERT INTO broad_rows VALUES (.NULL., 7)
+                CREATE CURSOR corr_static (Item I NULL)
+                INSERT INTO corr_static VALUES (8)
+                INSERT INTO corr_static VALUES (8)
+                CreateKeys()
+                INSERT INTO corr_keys VALUES (8, 2, 7)
+                VAR query := "SELECT r.Item FROM broad_rows r WHERE r.Twin = k.Id"
+                VerifyMembership(query, {{TRUE,FALSE}, {NULL,NULL}, {NULL,NULL}, {FALSE,TRUE}, ;
+                    {FALSE,TRUE}, {NULL,NULL}, {FALSE,TRUE}, {NULL,NULL}})
+                // A second distinct value must retain both the first match and the NULL on a miss.
+                INSERT INTO broad_rows VALUES (2, 7)
+                VerifyMembership(query, {{TRUE,FALSE}, {NULL,NULL}, {NULL,NULL}, {FALSE,TRUE}, ;
+                    {FALSE,TRUE}, {NULL,NULL}, {FALSE,TRUE}, {TRUE,FALSE}})
+                // The static branch matches after a NULL-only bucket and makes the empty set nonempty.
+                FOREACH VAR op IN <STRING>{" UNION ", " UNION ALL "}
+                    VerifyMembership(query + op + "SELECT s.Item FROM corr_static s", ;
+                        {{TRUE,FALSE}, {TRUE,FALSE}, {NULL,NULL}, {NULL,NULL}, ;
+                         {FALSE,TRUE}, {NULL,NULL}, {FALSE,TRUE}, {TRUE,FALSE}})
+                NEXT
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD EqualityKeys(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
@@ -161,13 +198,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             CreateKeys()
             RETURN
 
-        PRIVATE STATIC METHOD VerifyScans(sql AS STRING, expected AS ARRAY, plans AS INT, scans := 1 AS INT) AS VOID
+        PRIVATE STATIC METHOD VerifyScans(sql AS STRING, expected AS ARRAY, plans AS INT, scans := 1 AS INT, ;
+                countGroups := 0 AS INT) AS VOID
             VAR before := SqlOptimizationCount("SharedCorrelationScans")
             VAR scalars := SqlOptimizationCount("CorrelatedScalarPlans")
+            VAR grouped := SqlOptimizationCount("GroupedCountPlans")
             BroadRangeTests.VerifyRows(sql, expected)
             VAR active := RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             Check.True(SqlOptimizationCount("SharedCorrelationScans") - before == IIF(active, scans, 0), sql)
             Check.True(SqlOptimizationCount("CorrelatedScalarPlans") - scalars == IIF(active, plans, 0), sql)
+            Check.True(SqlOptimizationCount("GroupedCountPlans") - grouped == IIF(active, countGroups, 0), sql)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -217,6 +257,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SharedLiteralCounts(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET DELETED OFF
+                CREATE CURSOR broad_rows (Id I, Twin I, Flag L)
+                INSERT INTO broad_rows VALUES (0, 2, FALSE)
+                INSERT INTO broad_rows VALUES (1, 2, TRUE)
+                INSERT INTO broad_rows VALUES (8, 7, FALSE)
+                CreateKeys()
+                VAR sql := "SELECT (SELECT CNT((0))" + ByTwin + " AS Hits"
+                VerifyScans(sql + Source, {{2}, {1}, {2}, {0}, {0}, {0}, {0}}, 1, 0)
+                sql += ", (SELECT COUNT(*)" + ByTwin + " AS RowsSeen, (SELECT COUNT(r.Id)" + ByTwin + ;
+                    " AS AllIds, (SELECT COUNT(r.Flag)" + ByTwin + " AS Flags" + Source
+                VerifyScans(sql, {{2,2,2,2}, {1,1,1,1}, {2,2,2,2}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0}, {0,0,0,0}}, 4, 1, 1)
+            }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SharedScanGuards() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -227,6 +284,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR minimum := "(SELECT MIN(r.Id)" + ByTwin + " AS LowId"
                 BroadRangeTests.VerifyRows(prefix + "k.Seq, " + minimum + suffix, {{3,1,1}})
                 BroadRangeTests.VerifyRows(prefix + "(SELECT COUNT(DISTINCT r.Id)" + ByTwin + " AS Kinds" + suffix, {{3,2}})
+                BroadRangeTests.VerifyRows(prefix + "(SELECT COUNT(DISTINCT 1)" + ByTwin + " AS Kinds" + suffix, {{3,1}})
+                BroadRangeTests.VerifyRows(prefix + "(SELECT COUNT(1 + 1)" + ByTwin + " AS Exprs" + suffix, {{3,3}})
                 BroadRangeTests.VerifyRows(prefix + "(SELECT SUM(r.Id + 1)" + ByTwin + " AS Total" + suffix, {{3,8}})
                 VAR secondCount := prefix + "(SELECT COUNT(*) FROM broad_rows r WHERE "
                 BroadRangeTests.VerifyRows(secondCount + "r.Twin = k.Item) AS ByItem" + suffix, {{3,0}})
@@ -561,6 +620,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{512,512,511,2,512,256}, {1,1,1,1,1,0}, {512,512,511,2,512,256}, ;
                      {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {0,0,0,0,0,0}})
                 Check.Equal(IIF(disabled, 0, 2), SqlOptimizationCount("CorrelationSpanCounts") - spans)
+                spans := SqlOptimizationCount("CorrelationSpanCounts")
+                BroadRangeTests.VerifyRows("SELECT (SELECT COUNT((1))" + ByTwin + " AS Hits, " + ;
+                    "(SELECT CNT(DISTINCT 1)" + ByTwin + " AS Kinds" + Source, ;
+                    {{512,1}, {1,1}, {512,1}, {0,0}, {0,0}, {0,0}, {0,0}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelationSpanCounts") - spans)
             }, 1024)
             RETURN
 

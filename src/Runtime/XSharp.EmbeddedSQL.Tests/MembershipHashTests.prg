@@ -104,7 +104,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Verify(Source + "1" + op + "(SELECT k.id FROM mh_keys k WHERE k.id >= p.seq)", {{1}}, 0)
                 NEXT
                 UPDATE mh_keys SET id = .NULL.
-                Verify("SELECT p.id IN " + innerSql + " AS Hit FROM mh_rows p", {{NULL}, {NULL}, {NULL}, {NULL}})
+                Verify("SELECT p.id IN " + innerSql + " AS Hit, p.id NOT IN " + innerSql + " AS Miss FROM mh_rows p", ;
+                    {{NULL,NULL}, {NULL,NULL}, {NULL,NULL}, {NULL,NULL}}, 2)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD PreparedDuplicates(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR mh_keys (id I NULL)
+                FOR VAR n := 1 TO 15
+                    INSERT INTO mh_keys VALUES (16)
+                NEXT
+                VAR items := " (SELECT k.id FROM mh_keys k)"
+                VAR sql := "SELECT p.id IN" + items + " AS Hit, p.id <> ALL" + items + " AS Miss FROM mh_rows p"
+                LOCAL known := {{FALSE,TRUE}, {FALSE,TRUE}, {TRUE,FALSE}, {NULL,NULL}} AS ARRAY
+                Verify(sql, known, 0)
+                INSERT INTO mh_keys VALUES (16)
+                Verify(sql, known, 2)
+                // The third probe changes type after the first two have prepared the lookup.
+                VAR before := SqlOptimizationCount("MembershipHashPlans")
+                _TALLY := 77
+                Check.ThrowsAny<Error>({ => __SqlSelect(Source + "IIF(p.seq = 3, p.label, p.id) IN" + items + " INTO CURSOR mh_result") })
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 1), SqlOptimizationCount("MembershipHashPlans") - before)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("mh_result"))
+                INSERT INTO mh_keys VALUES (.NULL.)
+                Verify(sql, {{NULL,NULL}, {NULL,NULL}, {TRUE,FALSE}, {NULL,NULL}}, 2)
+                // The second distinct value must retain both the first value and the unknown.
+                INSERT INTO mh_keys VALUES (17)
+                INSERT INTO mh_rows VALUES (5, 99, "Y", 0)
+                Verify(sql, {{NULL,NULL}, {TRUE,FALSE}, {TRUE,FALSE}, {NULL,NULL}, {NULL,NULL}}, 2)
+                UPDATE mh_keys SET id = -2147483647
+                INSERT INTO mh_rows VALUES (6, -2147483647, "L", 0)
+                INSERT INTO mh_rows VALUES (7, 2147483647, "H", 0)
+                Verify(Source + "p.id IN" + items, {{6}})
+                INSERT INTO mh_keys VALUES (2147483647)
+                Verify(Source + "p.id IN" + items, {{6}, {7}})
             })
             RETURN
 
@@ -153,6 +189,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql + "daykey IN (SELECT k.stamp FROM mh_values k)", {{1}, {2}})
                 Verify(sql + "amount IN (SELECT k.amount FROM mh_values k)", {{1}, {2}})
                 Verify(sql + "active NOT IN (SELECT k.active FROM mh_values k)", {{2}})
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD PreparedText(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR mh_codes (code V(6))
+                FOR VAR n := 1 TO 16
+                    INSERT INTO mh_codes VALUES ("AB")
+                NEXT
+                VAR sql := Source + "p.label IN (SELECT c.code FROM mh_codes c)"
+                RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+                // The probe ABC needs a prefix comparison even after building the set.
+                Verify(sql, {{1}, {2}, {3}})
+                INSERT INTO mh_codes VALUES ("x")
+                Verify(sql, {{1}, {2}, {3}}, 0)
+                RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+                Verify(sql, {{1}, {3}})
+                VAR collate := RuntimeState.GetValue<STRING>(Set.CollateFox)
+                TRY
+                    RuntimeState.SetValue(Set.CollateFox, "GENERAL")
+                    Verify(sql, {{1}, {3}, {4}}, 0)
+                FINALLY
+                    RuntimeState.SetValue(Set.CollateFox, collate)
+                END TRY
             })
             RETURN
 

@@ -311,8 +311,8 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
 
 FUNCTION GroupedCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(20000)
-    FOREACH VAR key IN <STRING>{"grp", "id"}
-        VAR query := i"SELECT {key}, COUNT(*) AS hits FROM exact_rows GROUP BY {key} ORDER BY 1"
+    LOCAL measure := { key, projection, columns =>
+        VAR query := i"SELECT {key}, {projection} FROM exact_rows GROUP BY {key} ORDER BY 1"
         Console.WriteLine("  " + query)
         ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
             VAR unique := key == "id"
@@ -320,11 +320,22 @@ FUNCTION GroupedCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
             VerifyTopRows(count)
             FOR VAR n := 1 TO count
                 DbGoTo(n)
-                IF (INT)FieldGet(1) != IIF(unique, n, n - 1) .OR. (INT)FieldGet(2) != IIF(unique, 1, 200)
-                    THROW Exception{i"Unexpected grouped count at row {n}"}
+                IF FCount() != columns .OR. (INT)FieldGet(1) != IIF(unique, n, n - 1)
+                    THROW Exception{i"Unexpected group at row {n}"}
                 ENDIF
+                FOR VAR col := 2 TO columns
+                    IF (INT)FieldGet(col) != IIF(unique, 1, 200)
+                        THROW Exception{i"Unexpected grouped count at row {n}, column {col}"}
+                    ENDIF
+                NEXT
             NEXT
         }, FALSE)
+    } AS Action<STRING, STRING, INT>
+    FOREACH VAR key IN <STRING>{"grp", "id"}
+        measure(key, "COUNT(*) AS hits", 2)
+        measure(key, "COUNT(1) AS hits", 2)
+        measure(key, "COUNT(id) AS hits", 2)
+        measure(key, "COUNT(*) AS hits, COUNT(1) AS ones, COUNT(id) AS ids", 4)
     NEXT
     RETURN
 
@@ -697,6 +708,37 @@ FUNCTION CorrelatedInOptimizationBenchmark(warmups AS INT, iterations AS INT) AS
 
     ReportBenchmark(query, "CorrelatedBenchResult", warmups, iterations, ;
         { => VerifyResultCount(200) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedInPlans") })
+
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR member_feed (id I, probe I)
+    FOR VAR n := 1 TO 20000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 2)
+    NEXT
+    CREATE CURSOR member_rows (id I, item I NULL)
+    LOCAL measure := { label, op, expected =>
+        Console.WriteLine(i"  {op} over 20000 keys, {label}")
+        VAR counter := IIF(op == "= ALL", "CorrelatedQuantifiedPlans", "CorrelatedInPlans")
+        ReportBenchmark("SELECT COUNT(*) FROM member_feed p WHERE p.probe " + op + ;
+            " (SELECT c.item FROM member_rows c WHERE c.id = p.id) INTO CURSOR member_out", ;
+            "member_out", warmups, iterations, { => VerifyResultCount(expected) }, FALSE, ;
+            { disabled => CheckOptimizerCounter(counter) })
+    } AS Action<STRING, STRING, INT>
+    INSERT INTO member_rows SELECT id, 0 AS item FROM member_feed
+    measure("one value", "IN", 10000)
+    measure("one value", "= ALL", 10000)
+    INSERT INTO member_rows SELECT id, 0 AS item FROM member_feed
+    measure("duplicate values", "IN", 10000)
+    INSERT INTO member_rows SELECT id, 1 AS item FROM member_feed
+    measure("two distinct values", "IN", 20000)
+    UPDATE member_rows SET item = .NULL.
+    measure("NULL only", "NOT IN", 0)
+    // One large set beside 19,999 groups containing only NULLs and zero.
+    INSERT INTO member_rows SELECT id, 0 AS item FROM member_feed
+    INSERT INTO member_rows SELECT 1 AS id, id AS item FROM member_feed
+    measure("one hot key", "IN", 10001)
     RETURN
 
 FUNCTION MembershipBitmapBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -878,7 +920,8 @@ FUNCTION CorrelationReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
             FOR VAR n := 1 TO 1600
                 DbGoTo(n)
                 IF FCount() != columns .OR. (INT)FieldGet(1) != hits .OR. ;
-                   (columns >= 2 .AND. (INT)FieldGet(2) != 8 * n + 44800) .OR. ;
+                   (columns == 3 .AND. ((INT)FieldGet(2) != hits .OR. (INT)FieldGet(3) != hits)) .OR. ;
+                   ((columns == 2 .OR. columns == 4) .AND. (INT)FieldGet(2) != 8 * n + 44800) .OR. ;
                    (columns == 4 .AND. ((INT)FieldGet(3) != n .OR. (INT)FieldGet(4) != n + 11200))
                     THROW Exception{i"Unexpected correlated aggregate values for group {n}"}
                 ENDIF
@@ -887,12 +930,16 @@ FUNCTION CorrelationReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
     } AS Action<STRING, INT, INT>
     byGroup := " FROM corr_rows c WHERE c.grp = p.id)"
     VAR count := "(SELECT COUNT(*)" + byGroup + " AS hits"
-    VAR pair := count + ", (SELECT SUM(c.id)" + byGroup + " AS total"
+    VAR literal := "(SELECT COUNT(1)" + byGroup + " AS hits"
+    VAR total := ", (SELECT SUM(c.id)" + byGroup + " AS total"
     measure(count, 1, 8)
+    measure(literal, 1, 8)
     measure("(SELECT COUNT(c.id)" + byGroup + " AS hits", 1, 8)
     measure("(SELECT COUNT(*) FROM corr_rows c WHERE c.id = p.id) AS hits", 1, 1)
-    measure(pair, 2, 8)
-    measure(pair + ", (SELECT MIN(c.id)" + byGroup + " AS lo, (SELECT MAX(c.id)" + byGroup + " AS hi", 4, 8)
+    measure(count + ", (SELECT COUNT(c.id)" + byGroup + " AS ids, (SELECT CNT(1)" + byGroup + " AS ones", 3, 8)
+    measure(count + total, 2, 8)
+    measure(literal + total, 2, 8)
+    measure(count + total + ", (SELECT MIN(c.id)" + byGroup + " AS lo, (SELECT MAX(c.id)" + byGroup + " AS hi", 4, 8)
     RETURN
 
 FUNCTION CorrelationRangesBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -939,6 +986,7 @@ FUNCTION CorrelationFilteringBenchmark(warmups AS INT, iterations AS INT) AS VOI
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{16}, hit + "c.grp = 0)")
     VAR byGroup := " FROM corr_rows c WHERE c.grp = p.bucket)"
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 3072 = (SELECT COUNT(*)" + byGroup)
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 3072 = (SELECT COUNT(1)" + byGroup)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 3072 = (SELECT COUNT(c.id)" + byGroup)
     ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{8}, " p WHERE 2304 = (SELECT COUNT(c.maybe)" + byGroup)
     RETURN
@@ -1033,6 +1081,9 @@ STATIC FUNCTION PrepareBitmapRows(rows AS INT, wide := FALSE AS LOGIC) AS VOID
 
 FUNCTION DirectAggregatesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(10000)
+    ReportExactAggregate(warmups, iterations, "COUNT(1)", <INT>{10000})
+    ReportExactAggregate(warmups, iterations, "COUNT(1)", <INT>{9000}, " WHERE id BETWEEN 101 AND 9100")
+    ReportExactAggregate(warmups, iterations, "MIN(id), CNT(1), MAX(id)", <INT>{101, 9000, 9100}, " WHERE id BETWEEN 101 AND 9100")
     ReportExactAggregate(warmups, iterations, "COUNT(bucket)", <INT>{10000})
     ReportExactAggregate(warmups, iterations, "COUNT(*), COUNT(id), CNT(rev)", <INT>{10000, 10000, 10000})
     ReportExactAggregate(warmups, iterations, "COUNT(id), MIN(id), MAX(id)", <INT>{10000, 1, 10000})
@@ -1873,6 +1924,7 @@ FUNCTION JoinCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
         // Two groups of 100 rows each. The residual accepts one triangle per group.
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " a JOIN count_rows b ON a.id = b.id")
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000}, pair)
+        ReportExactAggregate(warmups, iterations, "COUNT(1)", <INT>{20000}, pair)
         ReportExactAggregate(warmups, iterations, "COUNT(a.id), CNT(b.id)", <INT>{20000, 20000}, pair)
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9900}, pair + " AND a.id < b.id")
         // Alternating probes revisit two 5,000-row runs, each larger than the record cache.

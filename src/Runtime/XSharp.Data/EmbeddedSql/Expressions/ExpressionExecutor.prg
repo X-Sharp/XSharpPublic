@@ -1312,10 +1312,10 @@ INTERNAL CLASS SqlExpressionPlan
                 IF membershipOp
                     RETURN bucket:Evaluate(leftValue, isAll)
                 ENDIF
-                IF bucket:Values == NULL
+                operands := bucket:MultipleValues
+                IF operands == NULL
                     RETURN bucket:Compare(leftValue, SELF:Op, isAll)
                 ENDIF
-                operands := bucket:Values
                 hasUnknown := bucket:HasNull
             ELSEIF result != NULL .AND. result:StaticValues .AND. membershipOp
                 VAR lookup := SELF:MembershipLookup(leftValue, result:Values)

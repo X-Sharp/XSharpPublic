@@ -310,7 +310,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 EXIT
             ENDIF
             VAR item := SqlCorrelationAggregate{}{Aggregate := aggregate}
-            IF !aggregate:IsStar
+            IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate)
                 item:Input := BindSelectField(aggregate:Argument, bound:DirectScope)
                 IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:FieldRdd, inner) .OR. ;
                    (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
@@ -337,19 +337,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Do not retry overlapping suffixes of a failed scan.
         nextStart := start + items:Count
-        RETURN BuildSharedAggregates(items, scan, SqlSelectAggregationContext{aggregates}, results)
+        RETURN BuildSharedAggregates(items, scan, inner, SqlSelectAggregationContext{aggregates}, results)
 
-    PRIVATE STATIC METHOD BuildSharedAggregates(items AS List<SqlCorrelationAggregate>, scan AS SqlCorrelationScan, ;
+    PRIVATE STATIC METHOD BuildSharedAggregates(items AS List<SqlCorrelationAggregate>, scan AS SqlCorrelationScan, inner AS IRdd, ;
         context AS SqlSelectAggregationContext, results AS SqlSubqueryResultStore) AS LOGIC
         FOR VAR i := 1 TO items:Count
             VAR item := items[i - 1]
             VAR branch := item:Expression:Subquery
-            context:AggregateEvaluators[i] := item:Input
+            IF item:Input != NULL
+                context:AggregateInputs[i] := i
+                context:AggregateEvaluators[i] := item:Input
+            ENDIF
             context:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
                 item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
         NEXT
         context:ShareFieldInputs()
-        context:GroupedCountOnly := context:Aggregates:TrueForAll({ agg => agg:IsStar })
+        PrepareGroupedCounts(context, inner)
         TRY
             ScanInnerTableForCorrelation(items[0]:Expression:Subquery, scan, ;
                 { key => UpdateGroup(GetAggregateGroup(context, key), context) })
@@ -418,7 +421,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL isAggregate := FALSE AS LOGIC
         LOCAL aggFunction := XTokenType.COUNT AS XTokenType
-        LOCAL aggIsStar := FALSE AS LOGIC
+        LOCAL countRows := FALSE AS LOGIC
         LOCAL aggIsDistinct := FALSE AS LOGIC
         LOCAL valueExpr := projExpr AS SqlExpressionContext
         IF projExpr IS SqlAggregateExpressionContext VAR aggExpr
@@ -427,9 +430,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             isAggregate := TRUE
-            aggIsStar := aggExpr:IsStar
+            // Without a tag, updating a count in the lookup costs a second key comparison per match.
+            countRows := aggExpr:IsStar .OR. (allowProbe .AND. IsLiteralCount(aggExpr) .AND. ;
+                CanBindSubqueryFields(outerScope, subquery) .AND. SqlIndexHelper.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
             aggIsDistinct := aggExpr:IsDistinct
-            valueExpr := IIF(aggIsStar, NULL, aggExpr:Argument)
+            valueExpr := IIF(countRows, NULL, aggExpr:Argument)
         ELSE
             VAR nestedAggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, nestedAggregates)
@@ -454,8 +459,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // WHERE checks scalar cardinality before evaluating even a leading false conjunct.
-        VAR directCount := (aggIsStar .OR. countField) .AND. !aggIsDistinct .AND. scan:Remainder == NULL
-        scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. aggIsStar .OR. directCount
+        VAR directCount := (countRows .OR. countField) .AND. !aggIsDistinct .AND. scan:Remainder == NULL
+        scan:UseOuterFilter := outerScope:OutputQuery != NULL .OR. countRows .OR. directCount
 
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         IF valueExpr != NULL
@@ -489,7 +494,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
             ScanInnerTableForCorrelation(subquery, scan, ;
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
-                    aggFunction, aggIsDistinct, aggIsStar, isCurrency, valuePlan, states) })
+                    aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
                 values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE, aggFunction)
             NEXT
@@ -517,17 +522,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], ;
-        aggFunction AS XTokenType, aggIsDistinct AS LOGIC, aggIsStar AS LOGIC, isCurrency AS LOGIC, ;
+        aggFunction AS XTokenType, aggIsDistinct AS LOGIC, countRows AS LOGIC, isCurrency AS LOGIC, ;
         valuePlan AS SqlExpressionPlan, states AS Dictionary<USUAL[], SqlAggregateState>) AS VOID
         IF !states:TryGetValue(rowValues, OUT VAR state)
             state := SqlAggregateState{aggFunction, aggIsDistinct, isCurrency}
             states:Add((USUAL[])rowValues:Clone(), state)
         ENDIF
         LOCAL val := NIL AS USUAL
-        IF !aggIsStar
+        IF !countRows
             val := valuePlan:Value()
         ENDIF
-        UpdateAggregate(state, val, aggIsStar)
+        UpdateAggregate(state, val, countRows)
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;

@@ -88,7 +88,7 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL Aggregates AS List<SqlAggregateExpressionContext>
     INTERNAL AggregateIndexMap AS Dictionary<SqlAggregateExpressionContext, INT>
     INTERNAL AggregateEvaluators AS SqlExpressionPlan[]
-    // Each input is zero for COUNT(*), its own slot, or an earlier slot for the same field.
+    // Each input is zero for a row count, its own slot, or an earlier slot for the same field.
     INTERNAL AggregateInputs AS INT[]
     INTERNAL InputValues AS USUAL[]
     INTERNAL CurrencyAggregates AS LOGIC[]
@@ -124,7 +124,6 @@ INTERNAL CLASS SqlSelectAggregationContext
         SELF:AggregateInputs := INT[]{aggregates:Count}
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             SELF:AggregateIndexMap[aggregates[i]] := i + 1
-            SELF:AggregateInputs[i + 1] := IIF(aggregates[i]:IsStar, 0, i + 1)
         NEXT
         SELF:GroupExpressions := List<SqlExpressionContext>{}
         SELF:ResolvedGroupExpressions := STRING[]{0}
@@ -140,11 +139,12 @@ INTERNAL CLASS SqlSelectAggregationContext
         FOR VAR i := 1 TO fields:Length
             VAR item := SELF:Aggregates[i - 1]
             VAR kind := item:FunctionToken:Type
-            VAR input := IIF(item:IsStar, 0, used + 1)
+            VAR rowCount := SELF:AggregateInputs[i] == 0
+            VAR input := IIF(rowCount, 0, used + 1)
             VAR slot := used + 1
             FOR VAR j := 1 TO used
                 VAR previous := SELF:Aggregates[j - 1]
-                IF item:IsStar != previous:IsStar .OR. (!item:IsStar .AND. ;
+                IF rowCount != (SELF:AggregateInputs[j] == 0) .OR. (!rowCount .AND. ;
                    (fields[i]:FieldPosition != fields[j]:FieldPosition .OR. !Object.ReferenceEquals(fields[i]:FieldRdd, fields[j]:FieldRdd)))
                     LOOP
                 ENDIF
@@ -366,6 +366,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         PrepareSubqueryExpression(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
         RETURN
 
+    // Keep the original argument for result names and metadata.
+    PRIVATE STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
+        IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
+           !TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+            RETURN FALSE
+        ENDIF
+        // Folding a literal can enable shared field reads or skip an entire scan.
+        IF sources != NULL
+            FOREACH VAR source IN sources
+                IF !IsBuiltinDbf(source)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN TRUE
+
     PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlSelectAggregationContext
         VAR aggregates := List<SqlAggregateExpressionContext>{}
@@ -417,8 +433,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
                 evaluationContext:TableAliases, selectCtx:DerivedTables)
-            IF !aggregate:IsStar
+            IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
+                context:AggregateInputs[i + 1] := i + 1
                 context:AggregateEvaluators[i + 1] := evaluator
                 shareInputs := shareInputs .AND. evaluator:Kind == SqlExpressionPlanKind.FieldRef
             ELSEIF !SqlAggregateState.IsCount(functionType)
@@ -435,11 +452,38 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
             context:LookupKey := USUAL[]{context:GroupExpressions:Count}
-            // Validated stars are COUNT(*) or CNT(*), including those in HAVING and ORDER BY.
-            context:GroupedCountOnly := RuntimeState.Optimize .AND. SqlOptimizationsEnabled() .AND. ;
-                aggregates:Count > 0 .AND. aggregates:TrueForAll({ item => item:IsStar })
+            PrepareGroupedCounts(context, IIF(evaluationContext:DirectFieldScope != NULL .AND. ;
+                context:SourceRdds:Length == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:Joins:Count == 0, ;
+                context:SourceRdds[1], NULL))
         ENDIF
         RETURN context
+
+    // Check the final slots, including HAVING and ORDER BY. A total can have taken over a count.
+    PRIVATE STATIC METHOD PrepareGroupedCounts(context AS SqlSelectAggregationContext, source AS IRdd) AS VOID
+        IF context:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+            RETURN
+        ENDIF
+        FOR VAR slot := 1 TO context:Aggregates:Count
+            IF context:AggregateInputs[slot] == 0
+                LOOP
+            ENDIF
+            VAR item := context:Aggregates[slot - 1]
+            VAR plan := context:AggregateEvaluators[slot]
+            IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
+               plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:NullExtendedTables != NULL .OR. ;
+               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !IsBuiltinDbf(source) .OR. !source:Exclusive .OR. ;
+               DbTransactionManager.CurrentLevel > 0 .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(source)
+                RETURN
+            ENDIF
+            VAR field := source:GetField((INT)plan:FieldPosition)
+            IF field == NULL .OR. !CanCountField(field) .OR. !((field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+               (field:FieldType == DbFieldType.Logic .AND. field:Length == 1))
+                RETURN
+            ENDIF
+        NEXT
+        context:GroupedCountOnly := TRUE
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.GroupedCountPlans)
+        RETURN
 
     PRIVATE STATIC METHOD PrepareDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
         aliases AS IDictionary<STRING,STRING>) AS VOID
@@ -463,7 +507,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             VAR kind := item:FunctionToken:Type
-            IF item:IsStar
+            IF context:AggregateInputs[slot] == 0
                 hasCount := TRUE
                 LOOP
             ENDIF

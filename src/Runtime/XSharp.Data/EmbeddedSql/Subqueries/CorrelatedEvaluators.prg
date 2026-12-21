@@ -123,7 +123,7 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
             FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
                 IF SELF:_branches[i]:TryGetBucket(OUT VAR branchBucket)
                     anyRow := TRUE
-                    IF !candidateUnknown .AND. branchBucket:Values:Contains(candidate)
+                    IF !candidateUnknown .AND. branchBucket:Contains(candidate)
                         RETURN IIF(negated, SqlTriState.False, SqlTriState.True)
                     ENDIF
                     IF branchBucket:HasNull

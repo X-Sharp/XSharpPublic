@@ -864,6 +864,42 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 SELECT SUM(qty), MAX(id + 1), COUNT(qty) FROM faultrows INTO CURSOR totals
                 Check.Equal(6, driver:QtyReads)
                 VerifyTable(1, "Mixed aggregate arguments", TRUE, {{30,4,2}})
+                driver:QtyReads := 0
+                SELECT SUM(qty), MAX(qty), COUNT(1) FROM faultrows INTO CURSOR totals
+                Check.Equal(6, driver:QtyReads)
+                VerifyTable(1, "Custom RDD literal count", TRUE, {{30,20,3}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GroupedCountFieldReads(disabled AS LOGIC) AS VOID
+            WithOptimization(disabled, { =>
+                SET DELETED OFF
+                CREATE TABLE faultrows FREE (id I, qty I)
+                INSERT INTO faultrows VALUES (1, 0)
+                INSERT INTO faultrows VALUES (1, 10)
+                INSERT INTO faultrows VALUES (2, 20)
+                VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(3)
+                driver:QtyReads := 0
+                driver:Fault := "field"
+                driver:FailWhen := { => driver:QtyReads == 2 }
+                VAR grouped := SqlOptimizationCount("GroupedCountPlans")
+                _TALLY := 77
+                LOCAL execute := { =>
+                    SELECT id, COUNT(qty), CNT(1) FROM faultrows GROUP BY id INTO CURSOR totals
+                } AS Action
+                Check.ThrowsAny<IOException>(execute)
+                Check.Equal(1, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("totals"))
+                Check.Same(driver, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(3, (INT)RecNo())
+                driver:QtyReads := 0
+                execute()
+                Check.Equal(3, driver:QtyReads)
+                Check.Equal(grouped, SqlOptimizationCount("GroupedCountPlans"))
+                VerifyTable(2, "Custom RDD grouped field counts", TRUE, {{1,2,2}, {2,1,1}})
             })
             RETURN
 
@@ -2249,6 +2285,26 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(spans + 1, SqlOptimizationCount("CorrelationSpanCounts"))
                 Check.True(driver:ForwardSkips <= 66)
             }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CorrelationLiteralOuterReads() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                CREATE TABLE faultrows FREE (id I, qty I)
+                INSERT INTO faultrows VALUES (1, 10)
+                INSERT INTO faultrows VALUES (2, 20)
+                VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(ReadFaultRdd), FALSE)
+                driver:QtyReads := 0
+                driver:Fault := "field"
+                driver:FailWhen := { => driver:QtyReads == 2 }
+                VAR plans := SqlOptimizationCount("CorrelationIndexPlans")
+                SELECT (SELECT COUNT(1) FROM broad_rows i WHERE i.id = f.qty) AS n ;
+                    FROM faultrows f WHERE f.id = 1 INTO CURSOR hits
+                Check.Equal(0, driver:Hits)
+                Check.Equal(1, driver:QtyReads)
+                Check.Equal(plans, SqlOptimizationCount("CorrelationIndexPlans"))
+                VerifyTable(1, "Only the included outer row supplies a key", TRUE, {{1}})
+            }, 1024)
             RETURN
 
         [Theory, InlineData("seek", FALSE), InlineData("skip", FALSE), InlineData("incomplete", FALSE)];

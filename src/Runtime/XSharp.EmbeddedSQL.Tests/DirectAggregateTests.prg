@@ -12,6 +12,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             VAR records := SqlOptimizationCount("RecordCountPlans")
             VAR bitmaps := SqlOptimizationCount("BitmapCountPlans")
             VAR ranges := SqlOptimizationCount("RangeCountPlans")
+            VAR grouped := SqlOptimizationCount("GroupedCountPlans")
             VAR endpoints := SqlOptimizationCount("IndexMinMaxPlans")
             VAR states := SqlOptimizationCount("SharedAggregateStates")
             BroadRangeTests.VerifyRows(sql, expected)
@@ -19,6 +20,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(SqlOptimizationCount("RecordCountPlans") - records == IIF(active .AND. countPlan == "RecordCountPlans", 1, 0), sql)
             Check.True(SqlOptimizationCount("BitmapCountPlans") - bitmaps == IIF(active .AND. countPlan == "BitmapCountPlans", 1, 0), sql)
             Check.True(SqlOptimizationCount("RangeCountPlans") - ranges == IIF(active .AND. countPlan == "RangeCountPlans", 1, 0), sql)
+            Check.True(SqlOptimizationCount("GroupedCountPlans") - grouped == IIF(active .AND. countPlan == "GroupedCountPlans", 1, 0), sql)
             Check.True(SqlOptimizationCount("IndexMinMaxPlans") - endpoints == IIF(active .AND. extrema, 1, 0), sql)
             Check.True(SqlOptimizationCount("SharedAggregateStates") - states == IIF(active, saved, 0), sql)
             RETURN
@@ -58,6 +60,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO count_keys VALUES (2, 8)
                 DbSelectArea("broad_rows")
                 VerifyJoinCount("SELECT COUNT(*), CNT(*)" + source, {{8, 8}}, "HashJoins")
+                VerifyJoinCount("SELECT COUNT(1), CNT((-2)), COUNT(k.Id)" + source, {{8, 8, 8}}, "HashJoins")
                 VerifyJoinCount("SELECT CNT(*) FROM broad_rows b, count_keys k WHERE k.Id = b.Id", {{8}}, "HashJoins")
                 VerifyJoinCount(sql + " AND k.Seq = b.MaybeId", {{3}}, "HashJoins")
                 VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Rev = k.Id", {{0}}, "HashJoins")
@@ -80,6 +83,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount("SELECT COUNT(k.Seq)" + source, {{7}})
                 VerifyJoinCount("SELECT COUNT(*), COUNT(k.Seq)" + source, {{8, 7}})
                 VerifyJoinCount("SELECT COUNT(k.Id + 1)" + source, {{8}})
+                VerifyJoinCount("SELECT COUNT(DISTINCT 1)" + source, {{1}})
                 VerifyJoinCount("SELECT COUNT(DISTINCT b.Id)" + source, {{2}})
                 VerifyJoinCount("SELECT COUNT(*), SUM(k.Id)" + source, {{8, 10}})
                 VerifyJoinCount("SELECT b.Id, COUNT(*)" + source + " GROUP BY b.Id ORDER BY b.Id", {{1, 6}, {2, 2}})
@@ -105,6 +109,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount(sql + "Twin", {{1079}}, "IndexJoins", 1) // 65 + 949 + 65, then a miss.
                 VAR source := " FROM count_keys k JOIN broad_rows b ON k.Id = b.Twin"
                 VerifyJoinCount("SELECT COUNT(b.Id), CNT(k.Id), COUNT(*)" + source, {{1079, 1079, 1079}}, "IndexJoins", 1)
+                VerifyJoinCount("SELECT CNT(0)" + source, {{1079}}, "IndexJoins", 1)
                 VerifyJoinCount("SELECT COUNT(b.MaybeId)" + source, {{1079}})
                 VerifyJoinCount(sql + "Twin WHERE b.Id <= 12", {{4}})
                 // The CDX covers only Twin. Extra rejects every even Id and both runs for key 2.
@@ -195,6 +200,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD FieldCounts(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 Verify("SELECT COUNT(Extra) FROM broad_rows", {{1024}}, "RecordCountPlans")
+                Verify("SELECT COUNT(1), CNT(ALL 0), COUNT(*), COUNT(((+3))), COUNT(-2147483647) FROM broad_rows", ;
+                    {{1024, 1024, 1024, 1024, 1024}}, "RecordCountPlans", FALSE, 4)
+                Verify("SELECT COUNT(1) FROM broad_rows WHERE Twin = 2", {{2}}, "BitmapCountPlans")
+                Verify("SELECT CNT(-1), MIN(Id), MAX(Id) FROM broad_rows WHERE Id > 65", {{959, 66, 1024}}, "RangeCountPlans", TRUE)
+                Verify("SELECT (SELECT COUNT(1) FROM broad_rows WHERE Id > 65) AS Hits FROM broad_rows b WHERE b.Id = 7", ;
+                    {{959}}, "RangeCountPlans")
+                Verify("SELECT COUNT(1), CNT(.NULL.) FROM broad_rows", {{1024, 0}})
+                Verify("SELECT COUNT(DISTINCT 1) FROM broad_rows", {{1}})
+                Verify("SELECT COUNT(1.0) FROM broad_rows", {{1024}})
                 Verify("SELECT COUNT(*), CNT(*), COUNT(Id), CNT(b.Id), COUNT(b.Rev) FROM broad_rows b", ;
                     {{1024, 1024, 1024, 1024, 1024}}, "RecordCountPlans", FALSE, 2)
                 Verify("SELECT CNT(Id), COUNT(*), COUNT(Qty) FROM broad_rows WHERE Twin = 2", ;
@@ -267,6 +281,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Verify("SELECT COUNT(Label), CNT(Flag), COUNT(Amount), COUNT(Stamp) FROM broad_rows", ;
                         {{2, 2, 2, 2}}, "RecordCountPlans")
                     Verify("SELECT COUNT(Note), COUNT(*) FROM broad_rows", {{2, 2}})
+                    Verify("SELECT Flag, CNT(Flag) FROM broad_rows GROUP BY Flag ORDER BY Flag", ;
+                        {{FALSE, 1}, {TRUE, 1}}, "GroupedCountPlans")
+                    Verify("SELECT COUNT(Label) FROM broad_rows GROUP BY Flag", {{1}, {1}})
                     SELECT COUNT(*) AS Hits, CNT(*) AS RowsSeen, SUM(Amount) AS Total, SUM(Amount) AS Repeated, ;
                         AVG(Amount) AS Mean FROM broad_rows INTO CURSOR broad_out
                     VerifyFieldType("broad_out", "Total", "Y:0", "Currency after a repeated count")
@@ -318,6 +335,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             BroadRangeTests.WithRows(disabled, { =>
                 VAR sql := "SELECT COUNT(Id), MIN(MaybeId), MAX(DayVal), COUNT(*) FROM broad_rows"
                 Verify(sql, {{0, NULL, NULL, 0}}, "RecordCountPlans", TRUE)
+                Verify("SELECT COUNT(1) FROM broad_rows", {{0}}, "RecordCountPlans")
+                Verify("SELECT COUNT(DISTINCT 1) FROM broad_rows", {{0}})
                 INSERT INTO broad_rows (Id, MaybeId, DayVal) VALUES (7, .NULL., .NULL.)
                 Verify(sql, {{1, NULL, NULL, 1}}, "RecordCountPlans", TRUE)
                 Verify("SELECT COUNT(MaybeId), MAX(DayVal), COUNT(*) FROM broad_rows", {{0, NULL, 1}})
@@ -332,7 +351,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR source := " FROM broad_rows GROUP BY MaybeId"
                 VAR sql := "SELECT MaybeId, COUNT(*) AS Hits, CNT(*) AS RowsSeen, COUNT(*) + 1 AS NextHit" + ;
                     source + " ORDER BY Hits DESC"
-                BroadRangeTests.VerifyRows(sql, {})
+                Verify(sql, {}, "GroupedCountPlans", FALSE, 2)
                 INSERT INTO broad_rows (Id, MaybeId) VALUES (1, 9)
                 INSERT INTO broad_rows (Id, MaybeId) VALUES (2, .NULL.)
                 INSERT INTO broad_rows (Id, MaybeId) VALUES (3, 7)
@@ -341,6 +360,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO broad_rows (Id, MaybeId) VALUES (6, .NULL.)
                 BroadRangeTests.VerifyRows(sql, {{NULL, 3, 3, 4}, {7, 2, 2, 3}, {9, 1, 1, 2}})
                 BroadRangeTests.VerifyRows("SELECT MaybeId" + source + " HAVING CNT(*) > 1 ORDER BY COUNT(*)", {{7}, {NULL}})
+                VAR counts := "SELECT MaybeId, COUNT(1) AS Hits, CNT((Id)) AS Ids" + source
+                Verify(counts + " HAVING COUNT(+0) > 1 ORDER BY COUNT(Rev)", {{7, 2, 2}, {NULL, 3, 3}}, "GroupedCountPlans", FALSE, 1)
+                Verify(counts + " HAVING COUNT(MaybeId) > 0 ORDER BY Hits", {{9, 1, 1}, {7, 2, 2}})
+                // SUM takes over the Id slot, so the shared state still needs the actual field values.
+                Verify(counts + " ORDER BY SUM(Id)", {{9, 1, 1}, {7, 2, 2}, {NULL, 3, 3}}, "", FALSE, 1)
+                Verify("SELECT COUNT(DISTINCT 1)" + source, {{1}, {1}, {1}})
+                Verify("SELECT COUNT(Id + 1)" + source + " ORDER BY 1", {{1}, {2}, {3}})
+                Check.ThrowsAny<System.OverflowException>({ => __SqlSelect("SELECT COUNT(1), COUNT(CAST(Id + 2147483646 AS I))" + ;
+                    source + " INTO CURSOR broad_out") })
+                Check.False(Used("broad_out"))
+                __SqlSelect(counts + " ORDER BY Hits INTO CURSOR broad_out")
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 2, "N", 10, 0, FALSE)
+                VerifySchemaColumn(schema, 3, "N", 10, 0, FALSE)
+                VerifyTable(3, counts, TRUE, {{9, 1, 1}, {7, 2, 2}, {NULL, 3, 3}})
+                DbSelectArea("broad_rows")
+                SET OPTIMIZE OFF
+                Verify(counts + " ORDER BY Hits", {{9, 1, 1}, {7, 2, 2}, {NULL, 3, 3}})
             }, 0)
             RETURN
 
@@ -356,6 +393,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR source := " FROM broad_rows b LEFT JOIN count_keys k ON b.Id = k.Id GROUP BY b.Id"
                 VAR sql := "SELECT b.Id, COUNT(*)" + source
                 BroadRangeTests.VerifyRows(sql + " ORDER BY b.Id", {{1, 3}, {2, 1}, {3, 1}})
+                // k.Id is nonnullable in the table but NULL for the unmatched left row.
+                Verify("SELECT b.Id, COUNT(1), CNT(k.Id)" + source + " ORDER BY b.Id", {{1, 3, 3}, {2, 1, 1}, {3, 1, 0}})
                 BroadRangeTests.VerifyRows("SELECT b.Id, COUNT(*), COUNT(k.Seq), COUNT(DISTINCT k.Seq)" + ;
                     source + " ORDER BY b.Id", {{1, 3, 2, 1}, {2, 1, 1, 1}, {3, 1, 0, 0}})
                 BroadRangeTests.VerifyRows(sql + " HAVING SUM(k.Seq) > 10 ORDER BY SUM(k.Seq) DESC", {{2, 1}, {1, 3}})
@@ -436,6 +475,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql, {{1024, 1024}}, "RecordCountPlans", TRUE)
                 SET OPTIMIZE OFF
                 Verify(sql, {{1024, 1024}})
+                Verify("SELECT COUNT(1) FROM broad_rows", {{1024}})
             }, 1024)
             RETURN
 
@@ -452,6 +492,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.True(DbUseArea(TRUE, "DBFVFP", path, "broad_rows", TRUE, FALSE))
                     Verify("SELECT COUNT(Id), CNT(b.Id), SUM(Id), SUM(b.Id) FROM broad_rows b", {{1, 1, 7, 7}})
                     Verify("SELECT COUNT(*), CNT(*) FROM broad_rows", {{1, 1}})
+                    Verify("SELECT Id, COUNT(Id) FROM broad_rows GROUP BY Id", {{7, 1}})
                     CREATE CURSOR count_keys (Id I)
                     FOR VAR n := 1 TO 17
                         DbAppend()

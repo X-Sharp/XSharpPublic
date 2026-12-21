@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using Antlr4.Runtime;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
@@ -42,6 +43,7 @@ namespace XSharp.Syntax.Bridge
         private XP.ExpressionContext Done<T>(XP.PrimaryExpressionContext outer, T inner) where T : ParserRuleContext
         {
             Exit(inner);
+            PlainWrapper(outer);
             return Exit(outer);
         }
 
@@ -308,6 +310,7 @@ namespace XSharp.Syntax.Bridge
                         ctx.Expr = Expr(ctx, q.Left);
                         ctx.Op = Match(ctx, q.DotToken);
                         ctx.Name = SimpleName(ctx, q.Right);
+                        BareParent(ctx, XsBareParent.AccessMember);
                         return Exit(ctx);
                     }
                 case IdentifierNameSyntax idn:
@@ -525,7 +528,7 @@ namespace XSharp.Syntax.Bridge
                         return Done(outer, inner);
                     }
             }
-            if (IsIdentifierToken(type))
+            if (IsNameToken(type, _options.Dialect))
             {
                 int at = _pos;
                 var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
@@ -556,6 +559,23 @@ namespace XSharp.Syntax.Bridge
             throw Gap(node, "name token " + type + " '" + token?.Text + "'");
         }
 
+        /// <summary>Does <see cref="NamePrimary"/> build a <c>nameExpression</c> for a name token (not SELF, SUPER, ARGLIST or a type keyword)?</summary>
+        private static bool IsNameToken(int type, XSharpDialect dialect)
+            => type != XSharpLexer.SELF && type != XSharpLexer.SUPER && type != XSharpLexer.ARGLIST && IsIdentifierToken(type, dialect);
+
+        /// <summary>
+        /// Does <see cref="Expr"/> build a <c>nameExpression</c> for <paramref name="expr"/> (a name, a generic name)? The same decisions
+        /// as Expr and <see cref="NamePrimary"/>.
+        /// </summary>
+        internal static bool IsNameExpression(ExpressionSyntax expr, XSharpDialect dialect) => expr switch
+        {
+            NameExpressionSyntax n => IsNameToken(TypeOf(n.Identifier), dialect),
+            IdentifierNameSyntax idn => IsNameToken(TypeOf(idn.Identifier), dialect),
+            PredefinedTypeSyntax p => IsNameToken(TypeOf(p.Keyword), dialect),
+            GenericNameSyntax => true,
+            _ => false,
+        };
+
         // ---------------------------------------------------------------- calls
 
         /// <summary>XSharp.g4 <c>Key=(DEFAULT|NULL) LPAREN Type=datatype? RPAREN #defaultExpression</c>.</summary>
@@ -578,6 +598,140 @@ namespace XSharp.Syntax.Bridge
             Match(inner, inv.CloseParenToken);
             return Done(outer, inner);
         }
+
+        /// <summary>
+        /// Does <see cref="Invocation"/> build a <c>methodCall</c> for <paramref name="inv"/>, not a rule of its own (DEFAULT, TYPEOF,
+        /// SIZEOF, IIF, CHECKED, a VO cast or conversion, an intrinsic, an xBase function)? The same decisions as Invocation.
+        /// </summary>
+        internal static bool IsMethodCall(InvocationExpressionSyntax inv)
+        {
+            if (inv.Expression is LiteralExpressionSyntax literal && TypeOf(literal.Token) == XSharpLexer.NULL)
+            {
+                return false;
+            }
+            if (inv.Expression is NameExpressionSyntax callee)
+            {
+                int type = TypeOf(callee.Identifier);
+                var args = inv.Arguments;
+                switch (type)
+                {
+                    case XSharpLexer.TYPEOF:
+                    case XSharpLexer.SIZEOF:
+                    case XSharpLexer.DEFAULT:
+                    case XSharpLexer.IIF:
+                    case XSharpLexer.IF:
+                    case XSharpLexer.BIT_AND:
+                    case XSharpLexer.BIT_OR:
+                    case XSharpLexer.BIT_XOR:
+                    case XSharpLexer.BIT_NOT:
+                    case XSharpLexer.ARRAY:
+                    case XSharpLexer.DATE:
+                    case XSharpLexer.DATETIME:
+                        return false;
+                    case XSharpLexer.CHECKED:
+                    case XSharpLexer.UNCHECKED:
+                        if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
+                        {
+                            return false;
+                        }
+                        break;
+                    case XSharpLexer.CASTCLASS:
+                        if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax ct &&
+                            (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
+                        {
+                            return false;
+                        }
+                        break;
+                    case XSharpLexer.PTR:
+                        if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                            !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                        {
+                            return false;
+                        }
+                        break;
+                }
+                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out _))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The VO cast form <see cref="Invocation"/> builds for <paramref name="inv"/>: a <c>voCastExpression</c> (<c>TYPE(_CAST, x)</c>,
+        /// <c>__CASTCLASS(TYPE, x)</c>, <c>DATE(_CAST, x)</c>), a <c>voConversionExpression</c> (<c>TYPE(x)</c>) or none (a method call or
+        /// another rule of its own). The same decisions as Invocation.
+        /// </summary>
+        internal static XCastForm CastFormOf(InvocationExpressionSyntax inv)
+        {
+            if (inv.Expression is not NameExpressionSyntax callee || IsMethodCall(inv))
+            {
+                return XCastForm.None;
+            }
+            int type = TypeOf(callee.Identifier);
+            var args = inv.Arguments;
+            bool cast;
+            switch (type)
+            {
+                case XSharpLexer.TYPEOF:
+                case XSharpLexer.SIZEOF:
+                case XSharpLexer.DEFAULT:
+                case XSharpLexer.IIF:
+                case XSharpLexer.IF:
+                case XSharpLexer.BIT_AND:
+                case XSharpLexer.BIT_OR:
+                case XSharpLexer.BIT_XOR:
+                case XSharpLexer.BIT_NOT:
+                    return XCastForm.None;
+                case XSharpLexer.CHECKED:
+                case XSharpLexer.UNCHECKED:
+                    if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
+                    {
+                        // checkedExpression
+                        return XCastForm.None;
+                    }
+                    break;
+                case XSharpLexer.CASTCLASS:
+                    if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax ct &&
+                        (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
+                    {
+                        return XCastForm.VoCast;
+                    }
+                    break;
+                case XSharpLexer.PTR:
+                    if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                        !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                    {
+                        // voCastPtrExpression
+                        return XCastForm.None;
+                    }
+                    break;
+                case XSharpLexer.ARRAY:
+                case XSharpLexer.DATE:
+                case XSharpLexer.DATETIME:
+                    // TYPE(_CAST, x) or an xFunctionExpression
+                    return IsConversionArgs(args, out cast) && cast ? XCastForm.VoCast : XCastForm.None;
+            }
+            if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out cast))
+            {
+                return cast ? XCastForm.VoCast : XCastForm.VoConversion;
+            }
+            return XCastForm.None;
+        }
+
+        /// <summary>
+        /// Does <see cref="Expr"/> build an <c>accessMember</c> for <paramref name="m"/>, not an <c>accessMemberLate</c> (<c>a:&amp;b</c>), an
+        /// <c>accessMemberWith</c> (<c>a:(b)</c>) or a <c>typeExpression</c> (<c>GLOBAL::A.B</c>)? The same decisions as Expr.
+        /// </summary>
+        internal static bool IsAccessMember(MemberAccessExpressionSyntax m)
+            => !(m.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP)
+            && m.Name is not ParenthesizedExpressionSyntax
+            && !(TypeOf(m.OperatorToken) == XSharpLexer.DOT && HasAliasQualifiedBase(m));
+
+        /// <summary>Does <see cref="Expr"/> build an <c>accessMember</c> for <paramref name="im"/>, not an <c>accessMemberLate</c>?</summary>
+        internal static bool IsAccessMember(ImplicitMemberAccessExpressionSyntax im)
+            => !(im.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP);
 
         private XP.ExpressionContext Invocation(ParserRuleContext parent, InvocationExpressionSyntax inv)
         {
@@ -746,8 +900,11 @@ namespace XSharp.Syntax.Bridge
             return Exit(call);
         }
 
-        /// <summary><c>Type{obj, @func()}</c>: two plain arguments, the second the address of a parameterless call of a name.</summary>
-        private static bool IsDelegateCtor(ObjectCreationExpressionSyntax oc, out InvocationExpressionSyntax func)
+        /// <summary>
+        /// <c>Type{obj, @func()}</c>: two plain arguments, the second the address of a parameterless call of a name. Builds a
+        /// <c>delegateCtorCall</c>, else the node is a <c>ctorCall</c>.
+        /// </summary>
+        internal static bool IsDelegateCtor(ObjectCreationExpressionSyntax oc, out InvocationExpressionSyntax func)
         {
             func = null!;
             var args = oc.Arguments;
@@ -1452,7 +1609,7 @@ namespace XSharp.Syntax.Bridge
             int at = _pos;
             if (expr is NameExpressionSyntax n && (s_nativeType.Contains(TypeOf(n.Identifier)) || s_xbaseType.Contains(TypeOf(n.Identifier))))
             {
-                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
                 var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 if (s_nativeType.Contains(TypeOf(n.Identifier)))
                 {
@@ -1475,7 +1632,7 @@ namespace XSharp.Syntax.Bridge
                     ranks.Insert(0, r);
                     e = r.Expression;
                 }
-                var ctx = Origin(Enter<XP.ArrayDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.ArrayDatatypeContext>(parent), expr, at);
                 var inner = TypeFromExpr(ctx, e);
                 if (inner is not XP.SimpleDatatypeContext simple)
                 {
@@ -1507,7 +1664,7 @@ namespace XSharp.Syntax.Bridge
             }
             if (expr is NameExpressionSyntax or MemberAccessExpressionSyntax)
             {
-                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var ctx = DatatypeOrigin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
                 var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 tn.Name = NameFromExpr(tn, expr);
                 ctx.TypeName = Exit(tn);

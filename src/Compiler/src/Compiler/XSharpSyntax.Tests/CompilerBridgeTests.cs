@@ -165,9 +165,6 @@ namespace XSharp.Syntax.Tests
         [InlineData("CUSTOMER->NAME")]
         [InlineData("&cVar")]
         [InlineData("{|| M->x := 1}")]
-        [InlineData("{||\r\nLOCAL x := 1 AS INT\r\nRETURN x\r\n}")]
-        [InlineData("{|a| \r\n ? a\r\n RETURN a + 1\r\n}")]
-        [InlineData("{|a| \r\n QOut(a)\r\n RETURN a + 1\r\n}")]
         public void MacroScript_BridgedTreeEqualsAntlr(string macro)
         {
             var fe = FrontEnd.Run(macro, "macro.prg", ParserMacroScriptTests.MacroOptions());
@@ -177,6 +174,20 @@ namespace XSharp.Syntax.Tests
             Assert.True(bridged != null, reason);
             Assert.IsType<XSharpParser.MacroScriptContext>(bridged);
             Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
+        /// <summary>A codeblock with a statement block in a macro: the macro lexer has no statement keywords, so both parsers report
+        /// a syntax error and the bridge does not take it.</summary>
+        [Theory]
+        [InlineData("{||\r\nLOCAL x := 1 AS INT\r\nRETURN x\r\n}")]
+        [InlineData("{|a| \r\n ? a\r\n RETURN a + 1\r\n}")]
+        [InlineData("{|a| \r\n QOut(a)\r\n RETURN a + 1\r\n}")]
+        public void MacroScript_StatementBlock_ErrorWithBothParsers(string macro)
+        {
+            var fe = FrontEnd.Run(macro, "macro.prg", ParserMacroScriptTests.MacroOptions());
+            Assert.True(fe.AntlrError);
+            Assert.True(fe.NewError);
+            Assert.Null(TryParse(fe, out _));
         }
 
         [Fact]
@@ -342,6 +353,7 @@ namespace XSharp.Syntax.Tests
         [Theory]
         [InlineData("xs", "Xs")]
         [InlineData("XS-Verify", "XsVerify")]
+        [InlineData(" xs-facts ", "XsFacts")]
         [InlineData("antlr", "Antlr")]
         [InlineData("other", "Antlr")]
         [InlineData("", "Antlr")]
@@ -355,6 +367,8 @@ namespace XSharp.Syntax.Tests
         [InlineData("", null, "xs")]
         [InlineData("", "antlr", "antlr")]
         [InlineData("", "XS-Verify", "xs-verify")]
+        [InlineData("xs-facts", "antlr", "xs-facts")]
+        [InlineData("", "XS-Facts", "xs-facts")]
         [InlineData("antlr", "xs", "antlr")]
         [InlineData("xs", "antlr", "xs")]
         [InlineData("other", "antlr", "antlr")]
@@ -371,6 +385,7 @@ namespace XSharp.Syntax.Tests
         [InlineData(" ANTLR ", "antlr")]
         [InlineData("xs", "xs")]
         [InlineData("xs-verify", "xs")]
+        [InlineData("xs-facts", "xs")]
         [InlineData("foo", "xs")]
         public void ResolveMacro_FromEnvironment(string? environment, string expected)
         {

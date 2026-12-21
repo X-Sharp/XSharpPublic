@@ -130,7 +130,7 @@ namespace XSharp.Build
             set { _store[nameof(StandardDefs)] = value; }
             get { return (string)_store[nameof(StandardDefs)]; }
         }
-        /// <summary>MSBuild property XSharpParser: the compiler's recognizer (/parser:antlr|xs|xs-verify, compiler bridge); empty: the compiler's default.</summary>
+        /// <summary>MSBuild property XSharpParser: the compiler's recognizer (/parser:antlr|xs|xs-verify|xs-facts, compiler bridge); empty: the compiler's default.</summary>
         public string Parser
         {
             set { _store[nameof(Parser)] = value; }

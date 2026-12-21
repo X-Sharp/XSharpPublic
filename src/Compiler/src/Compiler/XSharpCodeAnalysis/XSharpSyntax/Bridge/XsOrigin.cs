@@ -20,6 +20,12 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// still lowered from the context.
         /// </summary>
         internal global::XSharp.Syntax.Bridge.XsOrigin? XsOrigin;
+
+        /// <summary>
+        /// The side object of this context (<see cref="global::XSharp.Syntax.Bridge.XsNode"/>), created with its
+        /// <see cref="XsOrigin"/>; null when the bridge gave the context no origin.
+        /// </summary>
+        internal global::XSharp.Syntax.Bridge.XsNode? XsNode { get; set; }
     }
 }
 
@@ -57,6 +63,24 @@ namespace XSharp.Syntax.Bridge
                 throw new InvalidOperationException("two contexts for one node occurrence: " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
             }
             _contexts.Add(key, context);
+            if (!_firstKeys.ContainsKey(context))
+            {
+                _firstKeys.Add(context, key);
+            }
+            context.XsNode?.Register(node, ordinal, role);
+        }
+
+        /// <summary>The key of the first registration of each context.</summary>
+        private readonly Dictionary<XSharpParserRuleContext, (GreenNode Node, int Ordinal, XsRole Role)> _firstKeys =
+            new Dictionary<XSharpParserRuleContext, (GreenNode, int, XsRole)>();
+
+        /// <summary>Gives a side object created after its context was registered (a calling convention of a signature) the key of that registration.</summary>
+        internal void RegisterEarlier(XsNode xsnode)
+        {
+            if (_firstKeys.TryGetValue(xsnode.Context, out var key))
+            {
+                xsnode.Register(key.Node, key.Ordinal, key.Role);
+            }
         }
 
         internal XSharpParserRuleContext Context(GreenNode node, int ordinal, XsRole role)
@@ -246,6 +270,25 @@ namespace XSharp.Syntax.Bridge
         /// node of its own, and possibly empty.
         /// </summary>
         IsIn,
+
+        /// <summary>
+        /// The <c>nameDot</c> of a name prefix (<c>CLASS A.B.C</c>, an explicit interface): the name with its closing dot. Only the
+        /// role of the side object (<see cref="XsNode.Role"/>); the context is registered with <see cref="Name"/>.
+        /// </summary>
+        NameDot,
+
+        /// <summary>
+        /// The <c>xppaccessors</c> (ACCESS, ASSIGN) of an XBase++ method or property: a token set of the declaration without a node of
+        /// its own. Only the role of the side object; the context is not registered.
+        /// </summary>
+        Accessors,
+
+        /// <summary>
+        /// A <c>datatype</c> (a type, also one written as an expression: the type of a constructor call, a type argument of TYPEOF):
+        /// tells it apart from the expression contexts of the same node kinds (a name, a member access). Only the role of the side
+        /// object; the context is registered with <see cref="Node"/>.
+        /// </summary>
+        Datatype,
     }
 
     /// <summary>
@@ -270,6 +313,9 @@ namespace XSharp.Syntax.Bridge
         }
 
         internal GreenNode Green { get; }
+
+        /// <summary>The table of the contexts of the tree the node belongs to.</summary>
+        internal XsLowerTable Table => _table;
 
         /// <summary>The stream ordinal of the node's first token.</summary>
         internal int Ordinal { get; }
@@ -310,6 +356,22 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>The stream token the node starts with; the token itself for a context that is built from a token.</summary>
         internal IToken FirstToken => _table.Token(Ordinal);
+
+        /// <summary>The stream ordinal after the node's last token (<see cref="Ordinal"/> for a node without stream tokens).</summary>
+        internal int End
+        {
+            get
+            {
+                if (_offsets == null)
+                {
+                    Build(skip: true);
+                }
+                return _end;
+            }
+        }
+
+        /// <summary>The stream token at <paramref name="ordinal"/>, EOF behind the last one.</summary>
+        internal IToken StreamToken(int ordinal) => _table.Token(ordinal);
 
         /// <summary>
         /// The context of a child node that the bridge may have built no context for: an empty UDC statement whose end of

@@ -53,7 +53,7 @@ namespace XSharp.Syntax.Tests
 
         /// <summary>Do the transformed nodes come from bridged contexts (contexts with a link to the new tree)?</summary>
         private static bool FromBridge(SyntaxTree tree)
-            => tree.GetRoot().DescendantNodesAndSelf().Any(n => n.XNode is XSharpParserRuleContext { XsOrigin: not null });
+            => tree.GetRoot().DescendantNodesAndSelf().Any(n => n.XNode.ContextOf() is { XsOrigin: not null });
 
         [Theory]
         [InlineData("1 + 2")]
@@ -72,17 +72,19 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(Transformed(macro, XSharpDialect.Vulcan, "antlr"), Transformed(macro, XSharpDialect.Vulcan, "xs"));
         }
 
-        /// <summary>A codeblock whose body is a statement block over several lines: the same tree under VO; under Vulcan (no
-        /// statement keywords in a macro lexer) an error with both parsers, or none with both: both lexers share the keyword table
-        /// that is cached per dialect, so the first lexer of the dialect in the process (macro lexer or not) decides.</summary>
+        /// <summary>A codeblock whose body is a statement block over several lines: the macro lexer has no statement keywords, so
+        /// both parsers report an error (each its own syntax error).</summary>
         [Theory]
         [InlineData("{||\r\nLOCAL x := 1 AS INT\r\nRETURN x\r\n}")]
         [InlineData("{|a| \r\n ? a\r\n RETURN a + 1\r\n}")]
         [InlineData("{|a| \r\n QOut(a)\r\n RETURN a + 1\r\n}")]
-        public void MultiLineCodeblock_SameTreeInVo_ErrorInVulcan(string macro)
+        public void MultiLineCodeblock_ErrorWithBothParsers(string macro)
         {
-            Assert.Equal(Transformed(macro, XSharpDialect.VO, "antlr"), Transformed(macro, XSharpDialect.VO, "xs"));
-            Assert.Equal(HasErrors(macro, XSharpDialect.Vulcan, "antlr"), HasErrors(macro, XSharpDialect.Vulcan, "xs"));
+            foreach (var dialect in new[] { XSharpDialect.VO, XSharpDialect.Vulcan })
+            {
+                Assert.True(HasErrors(macro, dialect, "antlr"));
+                Assert.True(HasErrors(macro, dialect, "xs"));
+            }
         }
 
         [Theory]

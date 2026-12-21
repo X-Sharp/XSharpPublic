@@ -477,7 +477,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var parts = FoxmemvarParts(memvar);
                         var varname = GetAmpBasedName(parts.Amp, parts.Id.Id);
                         var exp = GenerateMemVarDecl(memvar, varname, true);
-                        exp.XNode = memvar;
+                        exp.XNode = memvar.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, memvar, true));
 
                         var val = GenerateGetClipperParam(GenerateLiteral(i), context);
@@ -496,7 +496,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var parts = FoxmemvarParts(memvar);
                         var varname = GetAmpBasedName(parts.Amp, parts.Id.Id);
                         var exp = GenerateMemVarDecl(memvar, varname, token.Type == XP.PRIVATE);
-                        exp.XNode = memvar;
+                        exp.XNode = memvar.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, memvar));
                         ExpressionSyntax initializer = null;
                         if (parts.Expression != null)
@@ -511,7 +511,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         if (initializer != null)
                         {
                             exp = GenerateMemVarPut(memvar, varname, initializer);
-                            exp.XNode = memvar;
+                            exp.XNode = memvar.LinkTarget();
                             stmts.Add(GenerateExpressionStatement(exp, memvar));
                         }
                     }
@@ -567,7 +567,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         // declare the public and initialize it with a FoxPro array
                         var varname = GetAmpBasedName(dimParts.Amp, dimParts.Id.Id);
                         var exp = GenerateMemVarDecl(dimvar, varname, false);
-                        exp.XNode = dimvar;
+                        exp.XNode = dimvar.LinkTarget();
                         stmts.Add(GenerateExpressionStatement(exp, dimvar));
                         dimstmts = processDimensionVar(context, dimvar, isDynamic: true);
                         foreach (var stmt in dimstmts)
@@ -636,7 +636,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     var s = GenerateEmptyStatement();
                     s = s.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_DynamicVariablesNotAllowed));
-                    s.XNode = dimVar;
+                    s.XNode = dimVar.LinkTarget();
                     stmts.Add(s);
                     return stmts;
                 }
@@ -648,7 +648,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (!fieldInfo.IsCreated)
                     {
                         var decl = GenerateLocalDecl(name, FoxarrayType, GenerateLiteralNull());
-                        decl.XNode = context;
+                        decl.XNode = context.LinkTarget();
                         stmts.Add(decl);
                         fieldInfo.IsCreated = true;
                     }
@@ -679,7 +679,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     args = MakeArgumentList(arg1, arg2);
                 }
                 mcall = GenerateMethodCall(XSharpQualifiedFunctionNames.FoxRedim, args);
-                mcall.XNode = dimVar;
+                mcall.XNode = dimVar.LinkTarget();
                 ExpressionSyntax lhs;
                 if (fieldInfo != null && !fieldInfo.IsLocal)
                 {
@@ -691,7 +691,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 var ass = MakeSimpleAssignment(lhs, mcall);
                 var stmt = GenerateExpressionStatement(ass, context);
-                stmt.XNode = dimVar;
+                stmt.XNode = dimVar.LinkTarget();
                 stmts.Add(stmt);
             }
             else
@@ -713,10 +713,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     args = MakeArgumentList(arg1, arg2);
                 }
                 var mcall = GenerateMethodCall(XSharpQualifiedFunctionNames.FoxRedim, args);
-                mcall.XNode = dimVar;
+                mcall.XNode = dimVar.LinkTarget();
                 var ass = MakeSimpleAssignment(expr, mcall);
                 var stmt = GenerateExpressionStatement(ass, context);
-                stmt.XNode = dimVar;
+                stmt.XNode = dimVar.LinkTarget();
                 stmts.Add(stmt);
 
             }
@@ -838,13 +838,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (parts.Fld != null)
                 {
                     var fielddecl = createField(varCtx, varName, varType, parts.Modifiers, parts.Attributes, null);
-                    fielddecl.XNode = context;
+                    fielddecl.XNode = context.LinkTarget();
                     list.Add(fielddecl);
                 }
                 else
                 {
                     var propdecl = createProperty(varCtx, varName, varType, parts.Modifiers, parts.Attributes, null);
-                    propdecl.XNode = context;
+                    propdecl.XNode = context.LinkTarget();
                     list.Add(propdecl);
                 }
             }
@@ -951,7 +951,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else  // method and access
                 {
                     returntype = _getMissingType();
-                    returntype.XNode = context;
+                    returntype.XNode = context.LinkTarget();
                 }
             }
             else
@@ -1166,7 +1166,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                     modifiers: modifiers,
                                     declaration: decl,
                                     semicolonToken: SyntaxFactory.SemicolonToken);
-            fdecl.XNode = context;
+            fdecl.XNode = context.LinkTarget();
             return fdecl;
         }
 
@@ -1185,7 +1185,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     null,
                     null,
                     SyntaxFactory.SemicolonToken);
-            getAccessor.XNode = context;
+            getAccessor.XNode = context.LinkTarget();
             getAccessor.XGenerated = true;
             accessors.Add(getAccessor);
             var setAccessor = _syntaxFactory.AccessorDeclaration(SyntaxKind.SetAccessorDeclaration,
@@ -1194,7 +1194,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     null,
                     null,
                     SyntaxFactory.SemicolonToken);
-            setAccessor.XNode = context;
+            setAccessor.XNode = context.LinkTarget();
             setAccessor.XGenerated = true;
             accessors.Add(setAccessor);
             var id = SyntaxFactory.MakeIdentifier(fldName);
@@ -1210,7 +1210,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                    expressionBody: null,
                    initializer: eqvalue,
                    semicolonToken: SyntaxFactory.SemicolonToken);
-            prop.XNode = context;
+            prop.XNode = context.LinkTarget();
             return prop;
         }
 
@@ -1274,7 +1274,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var arg2 = MakeArgument(prop);
                     var mcall = GenerateThisMethodCall(XSharpSpecialNames.AddObject, MakeArgumentList(arg1, arg2));
                     var stmt = GenerateExpressionStatement(mcall, fac);
-                    stmt.XNode = addobject;
+                    stmt.XNode = addobject.LinkTarget();
                     stmts.Add(stmt);
 
                 }

@@ -97,8 +97,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     iterExpr = left.Get<ExpressionSyntax>();
                     initExpr = right.Get<ExpressionSyntax>();
                     assignExpr = assign.Get<ExpressionSyntax>();
-                    iterExpr.XNode = left;
-                    initExpr.XNode = right;
+                    iterExpr.XNode = left.LinkTarget();
+                    initExpr.XNode = right.LinkTarget();
                 }
                 else // must be a binary expression then
                 {
@@ -113,8 +113,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     initExpr = right.Get<ExpressionSyntax>();
                     assignExpr = MakeSimpleAssignment(iterExpr, initExpr);
                     assignExpr.XGenerated = true;
-                    iterExpr.XNode = left;
-                    initExpr.XNode = right;
+                    iterExpr.XNode = left.LinkTarget();
+                    initExpr.XNode = right.LinkTarget();
                 }
             }
             else
@@ -122,12 +122,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 forIter = o.Context<XP.IdentifierContext>(((XS.NameExpressionSyntax)f.Variable).Identifier);
                 var expr = o.Context<XP.ExpressionContext>(f.InitialValue);
                 iterExpr = _syntaxFactory.IdentifierName(forIter.Get<SyntaxToken>());
-                iterExpr.XNode = forIter;
+                iterExpr.XNode = forIter.LinkTarget();
                 initExpr = expr.Get<ExpressionSyntax>();
                 assignExpr = MakeSimpleAssignment(iterExpr, initExpr);
-                assignExpr.XNode = expr;
+                assignExpr.XNode = expr.LinkTarget();
                 assignExpr.XGenerated = true;
-                initExpr.XNode = expr;
+                initExpr.XNode = expr.LinkTarget();
                 expr.SetSequencePoint();
                 forIter.SetSequencePoint();
             }
@@ -156,8 +156,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         SyntaxFactory.MakeToken(SyntaxKind.MinusEqualsToken),
                         step.Get<ExpressionSyntax>());
                     incrExpr.XGenerated = true;
-                    whileExpr.XNode = finalExpr;
-                    incrExpr.XNode = step;
+                    whileExpr.XNode = finalExpr.LinkTarget();
+                    incrExpr.XNode = step.LinkTarget();
                     finalExpr.SetSequencePoint();
                     step.SetSequencePoint();
                     break;
@@ -171,8 +171,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 iterExpr,
                                 SyntaxFactory.MakeToken(SyntaxKind.PlusEqualsToken),
                                 step.Get<ExpressionSyntax>());
-                    whileExpr.XNode = finalExpr;
-                    incrExpr.XNode = step;
+                    whileExpr.XNode = finalExpr.LinkTarget();
+                    incrExpr.XNode = step.LinkTarget();
                     incrExpr.XGenerated = true;
                     finalExpr.SetSequencePoint();
                     step.SetSequencePoint();
@@ -199,8 +199,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 SyntaxFactory.MakeToken(SyntaxKind.PlusEqualsToken),
                                 step.Get<ExpressionSyntax>());
                     incrExpr.XGenerated = true;
-                    whileExpr.XNode = finalExpr;
-                    incrExpr.XNode = step;
+                    whileExpr.XNode = finalExpr.LinkTarget();
+                    incrExpr.XNode = step.LinkTarget();
                     incrExpr.XGenerated = true;
                     finalExpr.SetSequencePoint();
                     step.SetSequencePoint();
@@ -214,7 +214,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     o.ContextOpt<XP.DatatypeContext>(f.Type)?.Get<TypeSyntax>() ?? _impliedType,
                     MakeSeparatedList(GenerateVariable(
                         forIter.Get<SyntaxToken>(), initExpr)));
-                decl.XNode = forIter;
+                decl.XNode = forIter.LinkTarget();
                 forIter.SetSequencePoint();
             }
             else
@@ -818,7 +818,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var brk = _syntaxFactory.BreakStatement(attributeLists: default, SyntaxFactory.MakeToken(SyntaxKind.BreakKeyword),
                         SyntaxFactory.SemicolonToken);
                     brk.XGenerated = true;
-                    brk.XNode = blockStmts[blockStmts.Count - 1];
+                    brk.XNode = blockStmts[blockStmts.Count - 1].LinkTarget();
                     stmts.Add(brk);
                 }
             }

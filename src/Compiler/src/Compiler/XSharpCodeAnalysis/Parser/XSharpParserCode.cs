@@ -22,6 +22,7 @@ using static LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 #if !VSPARSER
 using CoreInternalSyntax = Microsoft.CodeAnalysis.Syntax.InternalSyntax;
+using XsNode = XSharp.Syntax.Bridge.XsNode;
 
 #endif
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
@@ -1780,13 +1781,32 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             return ctordecl.Modifiers.Any((int)SyntaxKind.StaticKeyword);
         }
 
+        /// <summary>
+        /// What a generated C# node links to as its XNode: the side object (<see cref="XsNode"/>) of a bridged context, any other
+        /// parse tree (a context without one, a terminal) itself.
+        /// </summary>
+        internal static IXParseTree LinkTarget(this IXParseTree t) => (t as XSharpParserRuleContext)?.XsNode ?? t;
+
+        /// <summary>
+        /// The context behind an XNode: the context of a side object, a context itself, null for anything else. Type tests and
+        /// comparisons of an XNode against a context type go through this.
+        /// </summary>
+        internal static XSharpParserRuleContext ContextOf(this IXParseTree t) => (t as XsNode)?.Context ?? t as XSharpParserRuleContext;
+
         internal static void Put<T>([NotNull] this IXParseTree t, T node)
             where T : InternalSyntax.CSharpSyntaxNode
         {
             if (node != null)
             {
-                node.XNode = t;
+                // the node links to the side object of a bridged context; the context and its side object both hold the node
+                var target = t.LinkTarget();
+                node.XNode = target;
                 t.CsNode = node;
+                target.CsNode = node;
+                if (t is XsNode xsnode)
+                {
+                    xsnode.Context.CsNode = node;
+                }
             }
         }
 
@@ -1804,6 +1824,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             //node.XNode = t;
             t.CsNode = node;
+            var target = t.LinkTarget();
+            if (target != t)
+            {
+                target.CsNode = node;
+            }
         }
 
         internal static CoreInternalSyntax.SyntaxList<T> GetList<T>([NotNull] this IXParseTree t)

@@ -97,6 +97,7 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(("xs", "native"), ParseBoth("/dialect:VO"));
             Assert.Equal(("antlr", "antlr"), ParseBoth("/dialect:VO", "/parser:antlr"));
             Assert.Equal(("xs-verify", "native"), ParseBoth("/dialect:VO", "/parser:xs-verify"));
+            Assert.Equal(("xs-facts", "native"), ParseBoth("/dialect:VO", "/parser:xs-facts"));
             Assert.Equal(("antlr", "native"), ParseBoth("/dialect:VO", "/parser:antlr", "/lexer:native"));
         }
 

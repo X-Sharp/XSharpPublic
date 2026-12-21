@@ -33,13 +33,13 @@ namespace XSharp.Syntax.Bridge
             int at = _pos;
             if (prefix is QualifiedNameSyntax q)
             {
-                var ctx = Child(Origin(Enter<XP.QualifiedNameDotContext>(parent), prefix, at), prefix, at, XsRole.Name);
+                var ctx = Child(SideRole(Origin(Enter<XP.QualifiedNameDotContext>(parent), prefix, at), XsRole.NameDot), prefix, at, XsRole.Name);
                 ctx.Left = NameDot(ctx, q.Left, q.DotToken);
                 ctx.Right = SimpleName(ctx, q.Right);
                 Match(ctx, dot);
                 return Exit(ctx);
             }
-            var simple = Child(Origin(Enter<XP.SimpleOrAliasedNameDotContext>(parent), prefix, at), prefix, at, XsRole.Name);
+            var simple = Child(SideRole(Origin(Enter<XP.SimpleOrAliasedNameDotContext>(parent), prefix, at), XsRole.NameDot), prefix, at, XsRole.Name);
             simple.Name = AliasedName(simple, prefix);
             Match(simple, dot);
             return Exit(simple);

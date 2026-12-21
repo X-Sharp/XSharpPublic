@@ -1458,7 +1458,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
             var stmt = _syntaxFactory.ExpressionStatement(attributeLists: default, expr, SyntaxFactory.SemicolonToken);
             stmt.XGenerated = markAsGenerated;
-            stmt.XNode = context;
+            stmt.XNode = context.LinkTarget();
             return stmt;
         }
 
@@ -2261,7 +2261,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(getMods);
             _pool.Free(setMods);
             _pool.Free(outerMods);
-            prop.XNode = xnode;
+            prop.XNode = xnode.LinkTarget();
             return prop;
         }
 
@@ -2388,7 +2388,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 local.Modifiers,
                                 local.Declaration,
                                 local.SemicolonToken);
-                            if (stmt.XNode is XSharpParserRuleContext xnode)
+                            if (stmt.XNode.ContextOf() is XSharpParserRuleContext xnode)
                             {
                                 xnode.Put(decl);
                             }
@@ -2398,7 +2398,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         {
 
                             var globstmt = _syntaxFactory.GlobalStatement(stmt);
-                            if (stmt.XNode is XSharpParserRuleContext xnode)
+                            if (stmt.XNode.ContextOf() is XSharpParserRuleContext xnode)
                             {
                                 xnode.Put(globstmt);
                             }
@@ -2417,7 +2417,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                     attributeLists: default,
                                     ((ExpressionStatementSyntax)stmt).Expression,
                                     SyntaxFactory.MissingToken(SyntaxKind.SemicolonToken)));
-                            if (stmt != null && stmt.XNode is XSharpParserRuleContext xnode)
+                            if (stmt != null && stmt.XNode.ContextOf() is XSharpParserRuleContext xnode)
                             {
                                 xnode.Put(globstmt);
                             }
@@ -2433,7 +2433,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 ((ExpressionStatementSyntax)s).Expression,
                                 SyntaxFactory.MissingToken(SyntaxKind.SemicolonToken))
                             );
-                        if (node != null && node.XNode is XSharpParserRuleContext xnode)
+                        if (node != null && node.XNode.ContextOf() is XSharpParserRuleContext xnode)
                         {
                             xnode.Put(globstmt);
                         }
@@ -2679,7 +2679,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     Start = warning.Token
                 };
-                pragma.XNode = context;
+                pragma.XNode = context.LinkTarget();
                 context.CsNode = pragma;
                 warningDirectives.Add(pragma);
             }
@@ -2716,7 +2716,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     Start = nullable.Token
                 };
-                pragma.XNode = context;
+                pragma.XNode = context.LinkTarget();
                 context.CsNode = pragma;
                 nullableDirectives.Add(pragma);
             }
@@ -3891,7 +3891,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     modifiers: mods,
                     declaration: vardecl,
                     semicolonToken: SyntaxFactory.SemicolonToken);
-                fielddecl.XNode = context;
+                fielddecl.XNode = context.LinkTarget();
                 var currentClass = ClassEntities.Peek();
                 currentClass.Members.Add(fielddecl);
             }
@@ -4266,7 +4266,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
                 value.XGenerated = true;
-                value.XNode = datatype;
+                value.XNode = datatype.LinkTarget();
                 return value;
             }
             return null;
@@ -4890,7 +4890,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else  // method and access
                 {
                     returnType = _getMissingType();
-                    returnType.XNode = context;
+                    returnType.XNode = context.LinkTarget();
                 }
             }
             else
@@ -7218,7 +7218,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var varname = GenerateSimpleName(XSharpSpecialNames.ArrayName);
             StatementSyntax stmt;
             stmt = GenerateLocalDecl(XSharpSpecialNames.ArrayName, returnType, dims);
-            stmt.XNode = sub.Parent as XSharpParserRuleContext;
+            stmt.XNode = (sub.Parent as XSharpParserRuleContext).LinkTarget();
             stmt.XGenerated = true;
             stmts.Add(stmt);
             if (singleDim)
@@ -7226,7 +7226,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var zerobasedArray = _options.HasOption(CompilerOption.ArrayZero, sub, PragmaOptions);
                 // create for loop
                 stmt = GenerateLocalDecl(XSharpSpecialNames.LocalPrefix, IntType);
-                stmt.XNode = sub.Parent as XSharpParserRuleContext;
+                stmt.XNode = (sub.Parent as XSharpParserRuleContext).LinkTarget();
                 stmt.XGenerated = true;
                 stmts.Add(stmt);
                 var name = GenerateSimpleName(XSharpSpecialNames.LocalPrefix);
@@ -7293,12 +7293,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var args = MakeArgumentList(MakeArgument(varname));
                 stmt = GenerateExpressionStatement(GenerateMethodCall(
                     XSharpQualifiedFunctionNames.StringArrayInit, args, true), sub);
-                stmt.XNode = sub.Parent as XSharpParserRuleContext;
+                stmt.XNode = (sub.Parent as XSharpParserRuleContext).LinkTarget();
                 stmts.Add(stmt);
 
             }
             stmt = GenerateReturn(varname, true);
-            stmt.XNode = sub.Parent as XSharpParserRuleContext;
+            stmt.XNode = (sub.Parent as XSharpParserRuleContext).LinkTarget();
             stmts.Add(stmt);
             var body = MakeBlock(stmts);
             _pool.Free(stmts);
@@ -7317,7 +7317,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     body: body,
                     expressionBody: null,
                     semicolonToken: SyntaxFactory.SemicolonToken);
-            funcdecl.XNode = sub.Parent as XSharpParserRuleContext;
+            funcdecl.XNode = (sub.Parent as XSharpParserRuleContext).LinkTarget();
             GlobalClassEntities.Members.Add(funcdecl);
             var expr = GenerateMethodCall(funcname);
             arrayType = returnType;                     // remove the sizes
@@ -7387,7 +7387,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         _syntaxFactory.VariableDeclaration(varType,
                             MakeSeparatedList(GenerateVariable(SyntaxFactory.Identifier(staticName), simpleInit ? initExpr : null))),
                         SyntaxFactory.SemicolonToken);
-                field.XNode = context;
+                field.XNode = context.LinkTarget();
                 currentclass.Members.Add(field);
                 if (initExpr != null && !simpleInit)
                 {
@@ -7399,7 +7399,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                         GenerateVariable(SyntaxFactory.Identifier(initName),
                                         GenerateLiteral(true)))),
                             SyntaxFactory.SemicolonToken);
-                    field.XNode = context;
+                    field.XNode = context.LinkTarget();
                     currentclass.Members.Add(field);
                     field = _syntaxFactory.FieldDeclaration(
                             default,
@@ -7408,7 +7408,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 MakeSeparatedList(GenerateVariable(SyntaxFactory.Identifier(lockName),
                                         CreateObject(ObjectType, EmptyArgumentList())))),
                             SyntaxFactory.SemicolonToken);
-                    field.XNode = context;
+                    field.XNode = context.LinkTarget();
                     currentclass.Members.Add(field);
                 }
             }
@@ -7432,7 +7432,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             vardecl.XVoIsDim = isDim;
             vardecl.XVoIsDecl = varType.XVoIsDecl;
-            vardecl.XNode = context;
+            vardecl.XNode = context.LinkTarget();
             var name = context.Id.GetText();
             var memvar = CurrentMember?.Data.GetField(name);
             if (memvar != null && !memvar.IsLocal)
@@ -8596,13 +8596,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (expr is BinaryExpressionSyntax bin)
                     {
                         bool nestedAssign = false;
-                        var xNode1 = bin.XNode as XP.BinaryExpressionContext;
+                        var xNode1 = bin.XNode.ContextOf() as XP.BinaryExpressionContext;
                         var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
                         if (bin.Left is BinaryExpressionSyntax binLeft)
                         {
                             if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
                             {
-                                nestedAssign = binLeft.XNode is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
+                                nestedAssign = binLeft.XNode.ContextOf() is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
                             }
                         }
                         if (oldStyleAssign || nestedAssign)
@@ -8629,7 +8629,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         }
                     }
                     stmt = GenerateExpressionStatement(expr, exprCtx);
-                    stmt.XNode = exprCtx;
+                    stmt.XNode = exprCtx.LinkTarget();
                     statements.Add(stmt);
                 }
             }
@@ -9369,7 +9369,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             var arg = argList.Arguments[0];
             var exp = arg.Expression;
-            var lit = exp.XNode.GetLiteralToken();
+            var lit = exp.XNode.ContextOf().GetLiteralToken();
             bool resolvelater = false;
             if (lit != null && (lit.Type == XP.INT_CONST || lit.Type == XP.HEX_CONST || lit.Type == XP.BIN_CONST))
             {
@@ -10400,7 +10400,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 bool alwaysByRef = _options.Dialect.AddressOfIsAlwaysByRef();
                 if (alwaysByRef)
                 {
-                    var xnode = pues.XNode as XP.PrefixExpressionContext;
+                    var xnode = pues.XNode.ContextOf() as XP.PrefixExpressionContext;
                     if (xnode.Op.Type == XP.ADDROF)
                     {
                         expr = pues.Operand;
@@ -10843,7 +10843,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (e.Length == 0)
                 {
                     var subexpr = GenerateLiteral("").WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExpressionExpected));
-                    subexpr.XNode = context;
+                    subexpr.XNode = context.LinkTarget();
                     exprSyntax.Add(subexpr);
                     continue;
                 }
@@ -10883,7 +10883,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (res == null)
                 {
                     res = GenerateLiteral("");
-                    res.XNode = context;
+                    res.XNode = context.LinkTarget();
                     if (parseErrors.Count == 0)
                     {
                         res = res.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExpressionExpected));

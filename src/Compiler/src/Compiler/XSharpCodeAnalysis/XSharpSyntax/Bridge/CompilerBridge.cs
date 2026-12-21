@@ -23,6 +23,8 @@ namespace XSharp.Syntax.Bridge
         Xs,
         /// <summary>As <see cref="Xs"/>, but ANTLR parses every file too, its tree is used, and a difference is reported.</summary>
         XsVerify,
+        /// <summary>As <see cref="Xs"/>; after the tree transformation the facts of every side object are compared with its context's (<see cref="XsFactsCheck"/>).</summary>
+        XsFacts,
     }
 
     /// <summary>
@@ -34,7 +36,7 @@ namespace XSharp.Syntax.Bridge
     internal static class CompilerBridge
     {
         /// <summary>
-        /// The mode as "antlr", "xs" or "xs-verify", resolved once where the compiler parses its command line and stored in the
+        /// The mode as "antlr", "xs", "xs-verify" or "xs-facts", resolved once where the compiler parses its command line and stored in the
         /// parse options: the <c>/parser:</c> value, else <c>XSHARP_PARSER</c>, else "xs". An unknown value counts as not given.
         /// </summary>
         public static string Resolve(string? parserOption, Func<string, string?> environment)
@@ -54,11 +56,82 @@ namespace XSharp.Syntax.Bridge
         public static string ResolveMacro(Func<string, string?> environment)
             => Known(environment("XSHARP_MACRO_PARSER")) == "antlr" ? "antlr" : "xs";
 
+        /// <summary>
+        /// Appends <c>file|text</c> to the fallback log (<paramref name="logPath"/>, XSHARP_PARSER_LOG; nothing when empty): one line per
+        /// file that falls back to ANTLR (the reason) or whose bridged tree differs (<c>differs: ...</c>). Opened, appended and closed per
+        /// line with sharing, retried on IOException, so compilations running in parallel can write the same file.
+        /// </summary>
+        public static void LogFallback(string? logPath, string? file, string? text)
+        {
+            if (string.IsNullOrEmpty(logPath))
+            {
+                return;
+            }
+            var line = (file ?? string.Empty) + "|" + (text ?? string.Empty).Replace("\r", " ").Replace("\n", " ") + "\r\n";
+            var bytes = new System.Text.UTF8Encoding(false).GetBytes(line);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    // two handles opened for appending at the same time can seek to the same end and overwrite each other's line
+                    // (also across processes): a machine-wide mutex per log file serializes the writes
+                    using var mutex = new System.Threading.Mutex(false, "XSharpParserLog_" + StableHash(logPath).ToString("x"));
+                    // a writer that died while holding the mutex abandons it: the wait then throws, but the caller owns the mutex
+                    bool acquired;
+                    try
+                    {
+                        acquired = mutex.WaitOne(5000);
+                    }
+                    catch (System.Threading.AbandonedMutexException)
+                    {
+                        acquired = true;
+                    }
+                    if (!acquired)
+                    {
+                        // a writer that holds the mutex for seconds is stuck: skip the line instead of blocking the compilation
+                        return;
+                    }
+                    try
+                    {
+                        using var stream = new System.IO.FileStream(logPath, System.IO.FileMode.Append, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);
+                        stream.Write(bytes, 0, bytes.Length);
+                    }
+                    finally
+                    {
+                        mutex.ReleaseMutex();
+                    }
+                    return;
+                }
+                catch (Exception e) when ((e is System.IO.IOException || e is UnauthorizedAccessException) && attempt < 50)
+                {
+                    System.Threading.Thread.Sleep(20);
+                }
+                catch (Exception)
+                {
+                    return;
+                }
+            }
+        }
+
+        /// <summary>FNV-1a of the lower-case path: the same in every process (string.GetHashCode is not).</summary>
+        private static uint StableHash(string path)
+        {
+            uint hash = 2166136261;
+            foreach (var c in path.ToLowerInvariant())
+            {
+                hash = (hash ^ c) * 16777619;
+            }
+            return hash;
+        }
+
         private static string Known(string? value)
         {
             var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
-            return normalized == "antlr" || normalized == "xs" || normalized == "xs-verify" ? normalized : string.Empty;
+            return normalized == "antlr" || normalized == "xs" || normalized == "xs-verify" || normalized == "xs-facts" ? normalized : string.Empty;
         }
+
+        /// <summary>True for the modes that compile the bridged tree (<see cref="CompilerParserMode.Xs"/> and <see cref="CompilerParserMode.XsFacts"/>).</summary>
+        public static bool UsesBridgedTree(CompilerParserMode mode) => mode == CompilerParserMode.Xs || mode == CompilerParserMode.XsFacts;
 
         /// <summary>
         /// The mode stored in the options. Empty (options not made by the command line: the macro compiler, the debugger's
@@ -72,6 +145,8 @@ namespace XSharp.Syntax.Bridge
                     return CompilerParserMode.Xs;
                 case "xs-verify":
                     return CompilerParserMode.XsVerify;
+                case "xs-facts":
+                    return CompilerParserMode.XsFacts;
                 default:
                     return CompilerParserMode.Antlr;
             }
@@ -237,6 +312,9 @@ namespace XSharp.Syntax.Bridge
                     reason = "not bridged: " + bridge.NotBridged[0].Kind + " (" + bridge.NotBridged[0].Reason + ")";
                     return null;
                 }
+                // the facts are read during binding and emit, in parallel: what they read is computed now, on this thread
+                ContextBridge.LinkEnclosing(result);
+                XsNode.ComputeSpans(XsFactsCheck.SideObjects(result), options, pragmaOptions);
                 return result;
             }
             catch (NotBridgedException e)

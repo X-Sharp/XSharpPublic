@@ -41,9 +41,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         else
                         {
                             var node = member.Green as CSharpSyntaxNode;
-                            if (node.XNode is XP.EntityContext)
+                            if (node.XNode.ContextOf() is XP.EntityContext)
                             {
-                                ProcessType(node.XNode as XP.EntityContext, partialClasses, compilationunit.Usings);
+                                ProcessType(node.XNode.ContextOf() as XP.EntityContext, partialClasses, compilationunit.Usings);
                             }
                         }
                     }
@@ -378,9 +378,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else
                 {
                     var node = member.Green as CSharpSyntaxNode;
-                    if (node.XNode is XP.EntityContext)
+                    if (node.XNode.ContextOf() is XP.EntityContext)
                     {
-                        ProcessType(node.XNode as XP.EntityContext, partialClasses, usings);
+                        ProcessType(node.XNode.ContextOf() as XP.EntityContext, partialClasses, usings);
                     }
                 }
             }

@@ -55,7 +55,16 @@ namespace XSharp.Syntax.Bridge
             }
             if (i < members.Count && members[i] is FoxMainProgramSyntax main)
             {
-                src.StmtBlk = StatementBlock(src, main.Body);
+                // the transformation makes the main program a function: its member has no declaration in the new tree
+                _inFoxMainProgram = true;
+                try
+                {
+                    src.StmtBlk = StatementBlock(src, main.Body);
+                }
+                finally
+                {
+                    _inFoxMainProgram = false;
+                }
                 i++;
             }
             else
@@ -748,7 +757,7 @@ namespace XSharp.Syntax.Bridge
                         var ctx = Origin(Enter<XP.XppclspropertyContext>(parent), pd, at);
                         var m = Child(Origin(Enter<XP.XppdeclarepropertyContext>(ctx), pd, at), pd, at);
                         m.Attributes = Attributes(m, pd.AttributeLists);
-                        m.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(m, pd.Accessors), pd, at);
+                        m.Accessors = SideRole(Origin(TokenSet<XP.XppaccessorsContext>(m, pd.Accessors), pd, at), XsRole.Accessors);
                         if (pd.Modifiers.Count > 0)
                         {
                             m.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(m, pd.Modifiers), pd, at), pd, at, XsRole.Modifiers);
@@ -780,7 +789,7 @@ namespace XSharp.Syntax.Bridge
                         m.I = Match(m, im.InlineKeyword);
                         if (im.Accessors.Count > 0)
                         {
-                            m.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(m, im.Accessors), im, at);
+                            m.Accessors = SideRole(Origin(TokenSet<XP.XppaccessorsContext>(m, im.Accessors), im, at), XsRole.Accessors);
                         }
                         if (im.Modifiers.Count > 0)
                         {
@@ -949,7 +958,7 @@ namespace XSharp.Syntax.Bridge
             ctx.Attributes = Attributes(ctx, m.AttributeLists);
             if (m.Accessors.Count > 0)
             {
-                ctx.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors), m, at);
+                ctx.Accessors = SideRole(Origin(TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors), m, at), XsRole.Accessors);
             }
             if (m.Modifiers.Count > 0)
             {

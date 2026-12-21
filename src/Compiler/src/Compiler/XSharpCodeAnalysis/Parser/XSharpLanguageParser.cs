@@ -23,6 +23,7 @@ using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 using CompilerBridge = global::XSharp.Syntax.Bridge.CompilerBridge;
 using CompilerParserMode = global::XSharp.Syntax.Bridge.CompilerParserMode;
+using XsFactsCheck = global::XSharp.Syntax.Bridge.XsFactsCheck;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
@@ -280,20 +281,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 bridged = CompilerBridge.TryParse(((BufferedTokenStream)_preprocessorTokenStream).GetTokens(), _options, pragmaoptions, out var fallbackReason,
                     out newParserErrors);
-                if (parserMode == CompilerParserMode.Xs && newParserErrors != null)
+                if (CompilerBridge.UsesBridgedTree(parserMode) && newParserErrors != null)
                 {
                     parseErrors.AddRange(newParserErrors);
                 }
-                else if (bridged == null && (_options.Verbose || parserMode == CompilerParserMode.XsVerify))
+                else if (bridged == null)
                 {
-                    (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
+                    if (_options.Verbose || parserMode == CompilerParserMode.XsVerify)
+                    {
+                        (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
+                    }
+                    if (newParserErrors == null)
+                    {
+                        // a file with syntax errors is reported, not a fallback
+                        CompilerBridge.LogFallback(_options.ParserLog, _fileName, fallbackReason);
+                    }
                 }
             }
-            if (parserMode == CompilerParserMode.Xs && newParserErrors != null)
+            if (CompilerBridge.UsesBridgedTree(parserMode) && newParserErrors != null)
             {
                 // the syntax errors are in parseErrors; there is no tree to analyse or to transform
             }
-            else if (bridged != null && parserMode == CompilerParserMode.Xs)
+            else if (bridged != null && CompilerBridge.UsesBridgedTree(parserMode))
             {
                 tree = bridged;
             }
@@ -344,6 +353,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (difference != null)
                     {
                         (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: the bridged tree differs from ANTLR's: {1}", _fileName, difference);
+                        CompilerBridge.LogFallback(_options.ParserLog, _fileName, "differs: " + difference);
                     }
                 }
             }// _options.ParseLevel != Lex
@@ -367,7 +377,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 System.IO.File.WriteAllText(file, strTree);
             }
             var walker = new ParseTreeWalker();
-            if (_options.ParseLevel == ParseLevel.Complete && !(parserMode == CompilerParserMode.Xs && newParserErrors != null))
+            if (_options.ParseLevel == ParseLevel.Complete && !(CompilerBridge.UsesBridgedTree(parserMode) && newParserErrors != null))
             {
                 // check for parser errors, such as missing tokens
                 // This adds items to the parseErrors list for missing
@@ -430,6 +440,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         parseErrors.Add(new ParseErrorData(_fileName, ErrorCode.ERR_Internal, e.Message, e.StackTrace));
                     }
+                    if (parserMode == CompilerParserMode.XsFacts && tree == bridged)
+                    {
+                        // /parser:xs-facts: the facts of every side object, read from the new tree, must equal its context's
+                        foreach (var xsnode in XsFactsCheck.SideObjects(tree))
+                        {
+                            var difference = XsFactsCheck.Compare(xsnode);
+                            if (difference != null)
+                            {
+                                (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: fact differs: {1}", _fileName, difference);
+                                CompilerBridge.LogFallback(_options.ParserLog, _fileName, "fact differs: " + difference);
+                            }
+                        }
+                    }
                     if (parseErrors.Count > 0 && pp != null)
                     {
                         eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors, pp.IncludedFiles));
@@ -447,7 +470,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         treeTransform.GlobalEntities.Usings,
                         treeTransform.GlobalEntities.Attributes,
                         treeTransform.GlobalEntities.Members, eof);
-                result.XNode = tree;
+                result.XNode = tree.LinkTarget();
                 tree.CsNode = result;
                 result.XTokens = _lexerTokenStream;
                 result.XPPTokens = _preprocessorTokenStream;
@@ -587,7 +610,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         {
                             var incNode = SyntaxFactory.BadToken(null, inc.ToString(), null);
                             incNode = incNode.WithAdditionalDiagnostics(diag);
-                            incNode.XNode = e.Node;
+                            incNode.XNode = e.Node.LinkTarget();
                             builder.Add(incNode);
                         }
                         else

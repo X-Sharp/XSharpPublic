@@ -216,6 +216,98 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ENDIF
         ReportResultRows(warmups, iterations, query + " ORDER BY 1", IIF(threshold == 0, 20000, threshold), 1, 1)
     NEXT
+
+    // rev decreases with each group. Ascending order evicts a row on every offer after the first ten.
+    FOREACH VAR ordering IN <STRING>{"2", "2 DESC", "MIN(grp)"}
+        VAR query := "SELECT TOP 10 id, SUM(rev) AS total FROM exact_rows GROUP BY id ORDER BY " + ordering
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+            VAR ties := ordering == "MIN(grp)"
+            VAR count := IIF(ties, 200, 10)
+            VerifyTopRows(count)
+            FOR VAR n := 1 TO count
+                DbGoTo(n)
+                VAR expected := IIF(ties, 1 + (n - 1) * 100, IIF(ordering == "2", 20001 - n, n))
+                IF (INT)FieldGet(1) != expected .OR. (INT)FieldGet(2) != 20001 - expected
+                    THROW Exception{i"Unexpected grouped TOP row {n}"}
+                ENDIF
+            NEXT
+        }, FALSE)
+    NEXT
+    // The fixed-width text key must produce the same implicit MACHINE order as the numeric key.
+    FOREACH VAR key IN <STRING>{"rev", "STR(rev, 5)"}
+        VAR query := "SELECT grp, MAX(rev) AS high FROM exact_rows GROUP BY grp, " + key
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+            VerifyTopRows(20000)
+            FOR VAR g := 0 TO 99
+                FOR VAR n := 1 TO 200
+                    DbGoTo(g * 200 + n)
+                    IF (INT)FieldGet(1) != g .OR. (INT)FieldGet(2) != n * 100 - g
+                        THROW Exception{"Unexpected implicit group order"}
+                    ENDIF
+                NEXT
+            NEXT
+        }, FALSE)
+    NEXT
+    RETURN
+
+FUNCTION GroupedCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(20000)
+    FOREACH VAR key IN <STRING>{"grp", "id"}
+        VAR query := i"SELECT {key}, COUNT(*) AS hits FROM exact_rows GROUP BY {key} ORDER BY 1"
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
+            VAR unique := key == "id"
+            VAR count := IIF(unique, 20000, 100)
+            VerifyTopRows(count)
+            FOR VAR n := 1 TO count
+                DbGoTo(n)
+                IF (INT)FieldGet(1) != IIF(unique, n, n - 1) .OR. (INT)FieldGet(2) != IIF(unique, 1, 200)
+                    THROW Exception{i"Unexpected grouped count at row {n}"}
+                ENDIF
+            NEXT
+        }, FALSE)
+    NEXT
+    RETURN
+
+// Keep forced collections out of timed samples. HAVING rejects all but one group.
+STATIC GLOBAL groupProbeCalls AS INT
+STATIC GLOBAL groupProbeBytes := INT64[]{3} AS INT64[]
+
+FUNCTION SqlGroupMemoryProbe(id AS INT) AS INT
+    groupProbeCalls++
+    IF groupProbeCalls == 1 .OR. groupProbeCalls == 10000 .OR. groupProbeCalls == 20000
+        VAR slot := IIF(groupProbeCalls == 1, 1, IIF(groupProbeCalls == 10000, 2, 3))
+        groupProbeBytes[slot] := GC.GetTotalMemory(TRUE)
+    ENDIF
+    RETURN id
+
+FUNCTION GroupedRetentionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    PrepareBitmapRows(20000)
+    VAR first := List<REAL8>{iterations}
+    VAR middle := List<REAL8>{iterations}
+    VAR last := List<REAL8>{iterations}
+    FOR VAR sample := -warmups TO iterations - 1
+        groupProbeCalls := 0
+        VAR before := GC.GetTotalMemory(TRUE)
+        __SqlSelect("SELECT id, SUM(rev), MAX(bucket), MIN(grp) FROM exact_rows GROUP BY id " + ;
+            "HAVING SqlGroupMemoryProbe(id) = 20000 INTO CURSOR exact_out")
+        DbSelectArea("exact_out")
+        VerifyTopRows(1)
+        DbGoTop()
+        IF groupProbeCalls != 20000 .OR. (INT)FieldGet(1) != 20000
+            THROW Exception{"Unexpected grouped retention sample"}
+        ENDIF
+        DbCloseArea()
+        IF sample >= 0
+            first:Add((REAL8)(groupProbeBytes[1] - before))
+            middle:Add((REAL8)(groupProbeBytes[2] - before))
+            last:Add((REAL8)(groupProbeBytes[3] - before))
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Median live heap increase in bytes at groups 1, 10000, 20000: " + ;
+        i"{SampleMedian(first):F0}, {SampleMedian(middle):F0}, {SampleMedian(last):F0}")
     RETURN
 
 STATIC FUNCTION CreateTemporaryInput(rows AS INT, payload := NULL AS STRING) AS VOID

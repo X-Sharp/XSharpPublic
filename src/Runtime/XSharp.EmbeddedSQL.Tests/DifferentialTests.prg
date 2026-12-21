@@ -204,6 +204,103 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyOrderedResult("SELECT w.grp, COUNT(*) AS hits FROM top_rows t LEFT JOIN weights w ON t.grp = w.grp " + ;
                     "GROUP BY w.grp ORDER BY (SELECT m.points FROM weights m WHERE m.grp = w.grp) DESC", ;
                     {{3,2}, {1,2}, {2,1}, {.NULL.,253}})
+
+                VAR ranked := "SELECT TOP 1 t.grp, (SELECT w.points FROM weights w WHERE w.grp = t.grp) AS pts " + ;
+                    "FROM top_rows t WHERE t.grp <= 3 GROUP BY t.grp ORDER BY t.grp DESC"
+                VerifyOrderedResult(ranked, {{3,9}})
+                // The last group cannot win, but its projection must still read the matching source row.
+                INSERT INTO weights VALUES (1, 7)
+                DbSelectArea("top_rows")
+                VAR before := Position()
+                _TALLY := 77
+                VAR failure := XunitAssert.ThrowsAny<Error>({ => __SqlSelect(ranked + " INTO CURSOR best") })
+                XunitAssert.Contains("more than one record", failure:Message)
+                XunitAssert.False(Used("best"))
+                XunitAssert.Equal(77, (INT)_TALLY)
+                XunitAssert.Equal(before, Position())
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GroupedTopReuse(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (grp I, score I NULL, extra I)
+                INSERT INTO top_rows VALUES (1, 30, 9)
+                INSERT INTO top_rows VALUES (2, 15, 8)
+                INSERT INTO top_rows VALUES (3, 10, 7)
+                INSERT INTO top_rows VALUES (4, 20, 8)
+                INSERT INTO top_rows VALUES (5, 40, 4)
+                INSERT INTO top_rows VALUES (6, 20, 8)
+                INSERT INTO top_rows VALUES (7, .NULL., 2)
+                INSERT INTO top_rows VALUES (8, .NULL., 3)
+                INSERT INTO top_rows VALUES (2, 5, 1)
+                DbGoTo(4)
+                VAR grouped := " grp, SUM(score) AS total FROM top_rows GROUP BY grp"
+                VAR ordered := grouped + " HAVING SUM(score) > 0 ORDER BY 2, MAX(extra) DESC"
+                // Groups 4 and 6 reuse an evicted row and a rejected row. Both tie after group 2.
+                VerifyOrderedResult("SELECT TOP 2" + ordered, {{3,10}, {2,20}, {4,20}, {6,20}})
+                IF !disabled
+                    XunitAssert.Equal(6, Metric("LastCandidates"))
+                    XunitAssert.Equal(4, Metric("LastPeak"))
+                    XunitAssert.Equal(2, Metric("LastDiscarded"))
+                ENDIF
+                VerifyOrderedResult("SELECT TOP 25 PERCENT" + ordered, {{3,10}, {2,20}, {4,20}, {6,20}})
+                // A new cutoff drops all the old ties. Only the hidden key separates the NULLs.
+                VerifyOrderedResult("SELECT TOP 2" + grouped + " ORDER BY 2, MAX(extra) DESC", {{8,.NULL.}, {7,.NULL.}})
+                VerifyOrderedResult("SELECT DISTINCT TOP 2 SUM(score) AS total FROM top_rows GROUP BY grp ORDER BY 1", ;
+                    {{.NULL.}, {10}})
+                VerifyOrderedResult("SELECT TOP 1 grp FROM top_rows GROUP BY grp ORDER BY COUNT(*)", ;
+                    {{1}, {3}, {4}, {5}, {6}, {7}, {8}})
+
+                // Only a group beyond the cutoff can supply the type of the winning NULL.
+                SELECT TOP 1 grp, SqlDynamicIntUdf(grp) AS dyn FROM top_rows GROUP BY grp ORDER BY grp INTO CURSOR best
+                VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
+                VerifyTable(1, "Grouped dynamic projection", TRUE, {{1,.NULL.}})
+
+                Calls := List<INT>{}
+                TRY
+                    VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                        SELECT TOP 1 CAST(SqlParityProbe(grp) AS I) AS seen FROM top_rows ;
+                            GROUP BY grp ORDER BY grp, SqlTopSortProbe(grp) INTO CURSOR best
+                    })
+                    XunitAssert.Contains("Sort error on row 5", failure:Message)
+                    XunitAssert.Equal("1,2,3,4,5", String.Join(",", Calls))
+                    XunitAssert.False(Used("best"))
+                FINALLY
+                    Calls := NULL
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ImplicitGroupKeys(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR savedCollation := SetFoxCollation("MACHINE")
+                TRY
+                    CREATE CURSOR top_rows (grp I NULL, label C(4) NULL, dayval D, amt I)
+                    INSERT INTO top_rows VALUES (1, "B", {^2024-01-01}, 1)
+                    INSERT INTO top_rows VALUES (1, "A", {^2024-01-02}, 2)
+                    INSERT INTO top_rows VALUES (.NULL., "B", {^2024-01-01}, 3)
+                    INSERT INTO top_rows VALUES (1, "A", {^2024-01-01}, 4)
+                    INSERT INTO top_rows VALUES (1, .NULL., {^2024-01-01}, 5)
+                    INSERT INTO top_rows VALUES (1, "A", {^2024-01-01}, 6)
+                    VerifyOrderedResult("SELECT grp, dayval, SUM(amt) AS total FROM top_rows GROUP BY grp, dayval", ;
+                        {{.NULL.,{^2024-01-01},3}, {1,{^2024-01-01},16}, {1,{^2024-01-02},2}})
+                    // The middle key needs byte ordering without changing the projected text or adjacent keys.
+                    SELECT grp, label AS descr, dayval, SUM(amt) AS total FROM top_rows ;
+                        GROUP BY grp, label, dayval INTO CURSOR best
+                    VerifySchemaColumn(DbStruct(), 2, "C", 4, 0, TRUE)
+                    VerifyTable(5, "Mixed implicit group keys", TRUE, ;
+                        {{.NULL.,"B",{^2024-01-01},3}, {1,.NULL.,{^2024-01-01},5}, ;
+                         {1,"A",{^2024-01-01},10}, {1,"A",{^2024-01-02},2}, {1,"B",{^2024-01-01},1}})
+                    DbSelectArea("top_rows")
+                    VerifyOrderedResult("SELECT SUM(amt) AS total FROM top_rows GROUP BY DTOT(dayval)", {{19}, {2}})
+                    INSERT INTO top_rows VALUES (1, "a", {^2024-01-01}, 8)
+                    SetFoxCollation("GENERAL")
+                    VerifyOrderedResult("SELECT SUM(amt) AS total FROM top_rows GROUP BY label ORDER BY 1", {{4}, {5}, {20}})
+                FINALLY
+                    SetFoxCollation(savedCollation)
+                END TRY
             }, disabled)
             RETURN
 

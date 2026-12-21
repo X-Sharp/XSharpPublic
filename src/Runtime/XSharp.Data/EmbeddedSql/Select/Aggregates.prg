@@ -59,10 +59,14 @@ INTERNAL CLASS SqlAggregateGroup
     PUBLIC PROPERTY SourceRecordNumbers AS LONG[] AUTO
 
     INTERNAL CONSTRUCTOR(keyValues AS USUAL[], aggregates AS IList<SqlAggregateExpressionContext>, ;
-        currencyAggregates AS LOGIC[], sequence AS LONG)
+        currencyAggregates AS LOGIC[], sequence AS LONG, countRowsOnly := FALSE AS LOGIC)
         SELF:KeyValues := keyValues
         SELF:Sequence := sequence
         SELF:InputCount := 0
+        IF countRowsOnly
+            SELF:CountRowsOnly := TRUE
+            RETURN
+        ENDIF
         SELF:States := SqlAggregateState[]{aggregates:Count}
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             SELF:States[i + 1] := SqlAggregateState{aggregates[i]:FunctionToken:Type, aggregates[i]:IsDistinct, currencyAggregates[i + 1]}
@@ -99,6 +103,7 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL CorrelatedOrder AS LOGIC[]
     INTERNAL CorrelatedHaving AS LOGIC
     INTERNAL NeedsSourcePositions AS LOGIC
+    INTERNAL GroupedCountOnly AS LOGIC
     INTERNAL HasCount AS LOGIC
     INTERNAL PROPERTY CountOnly AS LOGIC GET SELF:HasCount .AND. SELF:Endpoints == NULL
     INTERNAL PROPERTY CanReadDirect AS LOGIC GET SELF:HasCount .OR. SELF:Endpoints != NULL
@@ -430,6 +435,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
             context:LookupKey := USUAL[]{context:GroupExpressions:Count}
+            // Validated stars are COUNT(*) or CNT(*), including those in HAVING and ORDER BY.
+            context:GroupedCountOnly := RuntimeState.Optimize .AND. SqlOptimizationsEnabled() .AND. ;
+                aggregates:Count > 0 .AND. aggregates:TrueForAll({ item => item:IsStar })
         ENDIF
         RETURN context
 
@@ -762,7 +770,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
         NEXT
         IF !context:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
-            group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, (LONG)context:Groups:Count}
+            group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, ;
+                (LONG)context:Groups:Count, context:GroupedCountOnly}
             context:GroupsByKey[keyValues] := group
             context:Groups:Add(group)
             context:LookupKey := USUAL[]{keyValues:Length}
@@ -792,6 +801,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:TopRows
         VAR subqueryResults := state:SubqueryResults
+        // Accumulation is complete. Only the ordered group list is needed for projection.
+        context:GroupsByKey := NULL
+        context:LookupKey := NULL
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
         VAR nullExtendedTables := state:OuterJoinState?:NullExtendedTables ?? state:ChildCorrelationScope:NullExtendedTables
@@ -842,7 +854,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             encoding := RuntimeState.WinEncoding
         ENDIF
         VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
-        FOREACH VAR group IN context:Groups
+        LOCAL spare := NULL AS SqlSelectResultRow
+        FOR VAR index := 0 TO context:Groups:Count - 1
+            VAR group := context:Groups[index]
+            context:Groups[index] := NULL
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL
@@ -854,7 +869,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
 
-            LOCAL resultValues := USUAL[]{selectCount} AS USUAL[]
+            VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
                 IF context:CorrelatedSelect[selectIndex + 1]
                     RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
@@ -868,7 +883,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             LOCAL sortValues := NULL AS USUAL[]
             IF orderCount > 0
-                sortValues := USUAL[]{orderCount}
+                sortValues := spare?:SortValues ?? USUAL[]{orderCount}
             ENDIF
             FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
                 IF orderOrdinals[orderIndex + 1] > 0
@@ -883,29 +898,35 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
-            VAR projectedRow := SqlSelectResultRow{resultValues, sortValues, group:Sequence}
+            VAR projectedRow := spare
+            IF projectedRow == NULL
+                projectedRow := SqlSelectResultRow{resultValues, sortValues, group:Sequence}
+            ELSE
+                projectedRow:Sequence := group:Sequence
+            ENDIF
             IF topRows != NULL
-                topRows:Add(projectedRow)
+                spare := state:OutputPlan:Collect(projectedRow)
             ELSE
                 resultRows:Add(projectedRow)
             ENDIF
         NEXT
+        groupScope:CurrentGroup := NULL
+        context:Groups := NULL
         IF implicitOrder
             resultRows:Sort(SqlSelectResultRowComparer{NULL})
         ENDIF
         RETURN resultRows
 
     PRIVATE STATIC METHOD BuildMachineGroupSortKeys(groupKeys AS USUAL[], encoding AS Encoding) AS USUAL[]
-        VAR sortKeys := USUAL[]{groupKeys:Length}
+        LOCAL sortKeys := NULL AS USUAL[]
         FOR LOCAL i := 1 AS INT TO groupKeys:Length
             VAR value := groupKeys[i]
             IF !value:IsNull .AND. (value:IsString .OR. UsualType(value) == __UsualType.Memo)
+                sortKeys ??= (USUAL[])groupKeys:Clone()
                 sortKeys[i] := __Binary{encoding:GetBytes(value:ToString():TrimEnd(c' '))}
-            ELSE
-                sortKeys[i] := value
             ENDIF
         NEXT
-        RETURN sortKeys
+        RETURN sortKeys ?? groupKeys
 
 END CLASS
 

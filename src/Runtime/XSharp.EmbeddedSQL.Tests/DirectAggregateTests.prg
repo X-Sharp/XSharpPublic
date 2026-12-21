@@ -257,6 +257,45 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GroupedRowCounts(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR source := " FROM broad_rows GROUP BY MaybeId"
+                VAR sql := "SELECT MaybeId, COUNT(*) AS Hits, CNT(*) AS RowsSeen, COUNT(*) + 1 AS NextHit" + ;
+                    source + " ORDER BY Hits DESC"
+                BroadRangeTests.VerifyRows(sql, {})
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (1, 9)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (2, .NULL.)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (3, 7)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (4, .NULL.)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (5, 7)
+                INSERT INTO broad_rows (Id, MaybeId) VALUES (6, .NULL.)
+                BroadRangeTests.VerifyRows(sql, {{NULL, 3, 3, 4}, {7, 2, 2, 3}, {9, 1, 1, 2}})
+                BroadRangeTests.VerifyRows("SELECT MaybeId" + source + " HAVING CNT(*) > 1 ORDER BY COUNT(*)", {{7}, {NULL}})
+            }, 0)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD GroupedCountGuards(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CREATE CURSOR count_keys (Id I, Seq I NULL)
+                INSERT INTO count_keys VALUES (1, 7)
+                INSERT INTO count_keys VALUES (1, 7)
+                INSERT INTO count_keys VALUES (1, .NULL.)
+                INSERT INTO count_keys VALUES (2, 40)
+                DbSelectArea("broad_rows")
+                VAR source := " FROM broad_rows b LEFT JOIN count_keys k ON b.Id = k.Id GROUP BY b.Id"
+                VAR sql := "SELECT b.Id, COUNT(*)" + source
+                BroadRangeTests.VerifyRows(sql + " ORDER BY b.Id", {{1, 3}, {2, 1}, {3, 1}})
+                BroadRangeTests.VerifyRows("SELECT b.Id, COUNT(*), COUNT(k.Seq), COUNT(DISTINCT k.Seq)" + ;
+                    source + " ORDER BY b.Id", {{1, 3, 2, 1}, {2, 1, 1, 1}, {3, 1, 0, 0}})
+                BroadRangeTests.VerifyRows(sql + " HAVING SUM(k.Seq) > 10 ORDER BY SUM(k.Seq) DESC", {{2, 1}, {1, 3}})
+                VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql + " HAVING SUM(*) > 0 INTO CURSOR broad_out") })
+                Check.Contains("Only COUNT(*)", failure:Message)
+                Check.False(Used("broad_out"))
+            }, 3)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD RepeatedAggregates(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 Verify("SELECT COUNT(DISTINCT b.Twin), COUNT(DISTINCT Twin), SUM(Twin), SUM(DISTINCT b.Twin), " + ;

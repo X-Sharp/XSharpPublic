@@ -54,7 +54,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
         outputPlan:WriteRdd := SqlDatabaseAdapter.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
         outputPlan:CursorCreated := TRUE
-        outputPlan:ColumnFieldTypes := BuildColumnFieldTypes(outputPlan:FieldList)
         RETURN
 
     PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
@@ -85,7 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
             FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
-                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, pendingRow)
+                AppendSelectResult(outputPlan:WriteRdd, outputPlan:FieldList, pendingRow)
                 outputPlan:WrittenRowCount++
             NEXT
             outputPlan:PendingDynamicRows:Clear()
@@ -94,17 +93,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD EmitStreamingSelectRow(outputPlan AS SqlSelectOutputPlan, ;
         rowValues AS USUAL[], restoreArea AS DWORD, ;
-        writeRdd REF IRdd, columnFieldTypes REF STRING[]) AS VOID
+        writeRdd REF IRdd) AS VOID
         IF writeRdd != NULL
-            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
+            AppendSelectResult(writeRdd, outputPlan:FieldList, rowValues)
             outputPlan:WrittenRowCount++
             RETURN
         ENDIF
         IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
             FlushPendingDynamicRows(outputPlan)
             writeRdd := outputPlan:WriteRdd
-            columnFieldTypes := outputPlan:ColumnFieldTypes
-            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
+            AppendSelectResult(writeRdd, outputPlan:FieldList, rowValues)
             outputPlan:WrittenRowCount++
             IF restoreArea > 0
                 SqlWorkarea.SelectAreaFast(restoreArea)
@@ -223,30 +221,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SetSqlTally(outputPlan:WrittenRowCount)
         RETURN
 
-    INTERNAL STATIC METHOD BuildColumnFieldTypes(fieldList AS SqlFieldDefinition[]) AS STRING[]
-        LOCAL count := fieldList:Length AS INT
-        VAR types := STRING[]{count}
-        FOR LOCAL i := 1 AS INT TO count
-            types[i] := fieldList[i]:TypeCode
-        NEXT
-        RETURN types
-
-    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, columnFieldTypes AS STRING[], sourceValues AS USUAL[]) AS VOID
+    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, fieldList AS SqlFieldDefinition[], sourceValues AS USUAL[]) AS VOID
         SqlWorkarea.AppendChecked(resultRdd, TRUE)
         FOR LOCAL i := 1 AS INT TO sourceValues:Length
             // Explicitly set the null bit; append defaults vary by field type and RDD.
+            VAR fieldType := fieldList[i]:FieldType
             VAR val := sourceValues[i]
             IF IsNil(val) .OR. val:IsNull
                 SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
-            ELSEIF columnFieldTypes[i] == "C" .OR. columnFieldTypes[i] == "V" .OR. columnFieldTypes[i] == "M"
+            ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
                 SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
-            ELSEIF columnFieldTypes[i] == "Y" .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
+            ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
                 SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
                     System.Globalization.CultureInfo.InvariantCulture))
-            ELSEIF columnFieldTypes[i] == "T" .AND. UsualType(val) == __UsualType.Date
+            ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
                 VAR d := (DATE)val
                 SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
-            ELSEIF columnFieldTypes[i] == "N" .AND. UsualType(val) == __UsualType.String .AND. ;
+            ELSEIF fieldType == DbFieldType.Number .AND. UsualType(val) == __UsualType.String .AND. ;
                    Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
                        System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
                 SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
@@ -258,7 +249,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
         VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
-        AppendSelectResult(resultRdd, BuildColumnFieldTypes(ReadLegacySchema(fieldList)), sourceValues)
+        AppendSelectResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
         RETURN
 
 END CLASS

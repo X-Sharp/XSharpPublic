@@ -225,14 +225,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
-            VAR columnTypes := SqlEngine.BuildColumnFieldTypes(fieldList)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
             SqlWorkarea.GoTopChecked(cursorRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS INT TO colCount
                     rowValues[columnIndex] := SqlValue.FromField(cursorRdd:GetValue(columnIndex))
                 NEXT
-                SqlEngine.AppendSelectResult(targetRdd, columnTypes, rowValues)
+                SqlEngine.AppendSelectResult(targetRdd, fieldList, rowValues)
                 IF rowIndex < rowCount
                     SqlWorkarea.SkipChecked(cursorRdd, 1)
                 ENDIF

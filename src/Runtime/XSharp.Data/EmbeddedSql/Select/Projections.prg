@@ -49,34 +49,37 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN structure
 
     PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        fieldList OUT SqlFieldDefinition[], subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        aliasScope := NULL AS IDictionary<STRING,STRING>, ;
-        childCorrelationScope := NULL AS SqlCorrelationScope, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS List<SqlSelectProjection>
+        fieldList OUT SqlFieldDefinition[], subqueryResults AS SqlSubqueryResultStore, ;
+        effectiveAliases AS SqlAliasScope, projectionRefresh AS LOGIC[], ;
+        nullExtendedTables AS Dictionary<STRING,LOGIC>) AS List<SqlSelectProjection>
         IF selectCtx:SelectList:Count == 0
             THROW Error{"No columns specified in SELECT list"}
         ENDIF
 
-        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
-            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}
-        VAR projections := ExpandSelectWildcards(selectCtx, tableNames, schemaCache)
+        VAR projections := ExpandSelectWildcards(selectCtx, tableNames, schemaCache, projectionRefresh)
 
         LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
         LOCAL aliases := List<STRING>{projections:Count} AS List<STRING>
-        VAR longAliases := List<STRING>{projections:Count}
+        LOCAL longAliases := NULL AS List<STRING>
         FOREACH VAR projection IN projections
             expressions:Add(projection:Expression)
-            aliases:Add(projection:Alias)
             LOCAL longAlias := projection:Alias AS STRING
             IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
-               !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias)
+               !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias) .AND. ;
+               !String.Equals(projection:FieldDefinition:Alias, projection:FieldDefinition:Alias:Trim(), StringComparison.Ordinal)
+                // Wildcard expressions already use the field alias. Only explicit aliases trim whitespace.
                 longAlias := projection:FieldDefinition:Alias
+                longAliases ??= List<STRING>{aliases}
             ENDIF
-            longAliases:Add(longAlias)
+            aliases:Add(projection:Alias)
+            longAliases?:Add(longAlias)
         NEXT
-        VAR outputNames := ResolveSelectProjectionNames(expressions, aliases)
-        VAR longOutputNames := ResolveSelectProjectionNames(expressions, longAliases, 0)
+        VAR longOutputNames := ResolveSelectProjectionNames(expressions, longAliases ?? aliases, 0)
+        VAR outputNames := longOutputNames
+        IF longAliases != NULL .OR. longOutputNames:Exists({ name => name:Length > 10 })
+            outputNames := ResolveSelectProjectionNames(expressions, aliases)
+        ENDIF
         fieldList := SqlFieldDefinition[]{projections:Count}
 
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
@@ -87,13 +90,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
             IF !expressionFacts:ContainsSubquery
                 projection:ResolvedExpression := expression:ToResolvedString(effectiveAliases)
-            ELSE
-                projection:HasCorrelatedSubquery := ExpressionNeedsSubqueryRefresh(expression, childCorrelationScope, subqueryResults)
             ENDIF
 
             LOCAL fieldInfo := projection:FieldDefinition AS SqlFieldDefinition
+            LOCAL sourceTable := NULL AS STRING
             IF fieldInfo == NULL
-                fieldInfo := ResolveSourceFieldDefinition(expression, selectCtx, tableNames, schemaCache, effectiveAliases)
+                fieldInfo := ResolveSourceFieldDefinition(expression, schemaCache, effectiveAliases, OUT sourceTable)
             ENDIF
             IF fieldInfo == NULL
                 fieldInfo := InferScalarProjectionFieldDefinition(expression, effectiveAliases, ;
@@ -101,7 +103,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             projection:FieldDefinition := fieldInfo
 
-            LOCAL projectionNullable := IsSelectProjectionNullable(expression, selectCtx, schemaCache, effectiveAliases, nullExtendedTables) AS LOGIC
+            LOCAL projectionNullable AS LOGIC
+            IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext
+                projectionNullable := nullExtendedTables?:ContainsKey(sourceTable) == TRUE .OR. fieldInfo:Flags:HasFlag(DBFFieldFlags.Nullable)
+            ELSE
+                projectionNullable := IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)
+            ENDIF
             projection:IsNullable := projectionNullable
             IF fieldInfo == NULL
                 VAR unwrapped := UnwrapParens(expression)
@@ -116,31 +123,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN projections
 
-    PRIVATE STATIC METHOD ExpressionNeedsSubqueryRefresh(expression AS SqlExpressionContext, ;
-        outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:Subquery != NULL
-            IF ExpressionNeedsSubqueryRefresh(subqueryExpression:ValueExpression, outerScope, subqueryResults)
-                RETURN TRUE
-            ENDIF
-            IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
-                IF subqueryResults != NULL .AND. subqueryResults:TryGet(subqueryExpression, OUT VAR result) .AND. ;
-                   result:HasDecorrelatedEvaluator .AND. ;
-                   (result:ScalarEvaluator == NULL .OR. result:ScalarEvaluator:IsCardinalitySafe)
-                    RETURN FALSE
-                ENDIF
-                RETURN TRUE
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        LOCAL needs := FALSE AS LOGIC
-        expression:ForEachChild({ child => needs := needs .OR. ExpressionNeedsSubqueryRefresh(child, outerScope, subqueryResults) })
-        RETURN needs
-
     PRIVATE STATIC METHOD ExpandSelectWildcards(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS List<SqlSelectProjection>
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, projectionRefresh := NULL AS LOGIC[]) AS List<SqlSelectProjection>
         VAR projections := List<SqlSelectProjection>{}
         // Expand wildcards in place so output ordering matches the SELECT list.
         FOR LOCAL itemIndex := 0 AS INT TO selectCtx:SelectList:Count - 1
@@ -183,14 +167,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF selectCtx:FieldSelectionList != NULL .AND. itemIndex < selectCtx:FieldSelectionList:Count
                     projectionAlias := selectCtx:FieldSelectionList[itemIndex]:Alias
                 ENDIF
-                projections:Add(SqlSelectProjection{selection, projectionAlias, NULL})
+                projections:Add(SqlSelectProjection{selection, projectionAlias, NULL}{ ;
+                    HasCorrelatedSubquery := projectionRefresh != NULL .AND. projectionRefresh[itemIndex + 1]})
             ENDIF
         NEXT
         RETURN projections
 
     PRIVATE STATIC METHOD ResolveSourceFieldDefinition(expression AS SqlExpressionContext, ;
-        selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, aliases AS IDictionary<STRING,STRING>) AS SqlFieldDefinition
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, aliases AS SqlAliasScope, table OUT STRING) AS SqlFieldDefinition
+        table := NULL
         // Prefer physical source metadata for direct fields and MIN/MAX fields.
         LOCAL targetName := NULL AS SqlNameExpressionContext
         IF expression IS SqlNameExpressionContext VAR nameExpression
@@ -204,45 +189,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        IF targetName:IsMemoryVariable(aliases)
-            RETURN NULL
-        ENDIF
-        IF aliases IS SqlAliasScope VAR scopedAliases
-            IF scopedAliases:TryResolveField(targetName, OUT VAR scopedTable, OUT VAR _, FALSE)
-                VAR scopedRdd := SqlWorkarea.TryGetRdd(scopedTable)
-                IF scopedRdd != NULL
-                    VAR scopedPos := scopedRdd:FieldIndex(targetName:Name)
-                    IF scopedPos > 0
-                        RETURN GetCachedTableStruct(scopedTable, schemaCache)[scopedPos]
-                    ENDIF
-                ENDIF
+        IF aliases:TryResolveField(targetName, OUT VAR resolved, OUT VAR _, FALSE)
+            VAR rdd := SqlWorkarea.TryGetRdd(resolved)
+            VAR pos := IIF(rdd != NULL, rdd:FieldIndex(targetName:Name), 0)
+            IF pos > 0
+                table := resolved
+                RETURN GetTableStructField(resolved, pos, schemaCache)
             ENDIF
-            RETURN NULL
-        ENDIF
-
-        IF !String.IsNullOrEmpty(targetName:Table)
-            LOCAL sourceTable := ResolveSourceTable(targetName:Table, aliases) AS STRING
-            VAR sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
-            IF sourceRdd != NULL
-                VAR fieldPosition := sourceRdd:FieldIndex(targetName:Name)
-                IF fieldPosition > 0
-                    RETURN GetCachedTableStruct(sourceTable, schemaCache)[fieldPosition]
-                ENDIF
-            ENDIF
-            RETURN NULL
-        ENDIF
-
-        IF !String.IsNullOrEmpty(targetName:Name)
-            FOR LOCAL tableIndex := 1 AS DWORD TO tableNames:Count
-                LOCAL currentTable := tableNames[(INT)tableIndex - 1] AS STRING
-                VAR currentRdd := SqlWorkarea.TryGetRdd(currentTable)
-                IF currentRdd != NULL
-                    VAR fieldPosition := currentRdd:FieldIndex(targetName:Name)
-                    IF fieldPosition > 0
-                        RETURN GetCachedTableStruct(currentTable, schemaCache)[fieldPosition]
-                    ENDIF
-                ENDIF
-            NEXT
         ENDIF
         RETURN NULL
 
@@ -288,13 +241,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
-        aliases := NULL AS IDictionary<STRING,STRING>, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
             RETURN TRUE
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
-            RETURN IsSelectFieldNullable(nameExpression, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectFieldNullable(nameExpression, aliases, nullExtendedTables)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
             IF subqueryExpression:IsExists()
                 RETURN FALSE
@@ -303,23 +254,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlIsNullExpressionContext
             RETURN FALSE
         ELSEIF expression IS SqlLikeExpressionContext VAR likeExpression
-            RETURN IsSelectProjectionNullable(likeExpression:ValueExpression, selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(likeExpression:PatternExpression, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(likeExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
+                   IsSelectProjectionNullable(likeExpression:PatternExpression, aliases, nullExtendedTables)
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpression
-            RETURN IsSelectProjectionNullable(betweenExpression:ValueExpression, selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(betweenExpression:LowerExpression, selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(betweenExpression:UpperExpression, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(betweenExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
+                   IsSelectProjectionNullable(betweenExpression:LowerExpression, aliases, nullExtendedTables) .OR. ;
+                   IsSelectProjectionNullable(betweenExpression:UpperExpression, aliases, nullExtendedTables)
         ELSEIF expression IS SqlCastExpressionContext VAR castExpression
             IF castExpression:Nullable:HasValue
                 RETURN castExpression:Nullable:Value
             ENDIF
-            RETURN IsSelectProjectionNullable(castExpression:Expr, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(castExpression:Expr, aliases, nullExtendedTables)
         ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
-            IF IsSelectProjectionNullable(inListExpression:ValueExpression, selectCtx, schemaCache, aliases, nullExtendedTables)
+            IF IsSelectProjectionNullable(inListExpression:ValueExpression, aliases, nullExtendedTables)
                 RETURN TRUE
             ENDIF
             FOREACH VAR item IN inListExpression:Items
-                IF IsSelectProjectionNullable(item, selectCtx, schemaCache, aliases, nullExtendedTables)
+                IF IsSelectProjectionNullable(item, aliases, nullExtendedTables)
                     RETURN TRUE
                 ENDIF
             NEXT
@@ -328,17 +279,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN aggregateExpression:FunctionToken:Type != XTokenType.COUNT .AND. ;
                    aggregateExpression:FunctionToken:Type != XTokenType.CNT
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN IsSelectProjectionNullable(parenExpression:Expr, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(parenExpression:Expr, aliases, nullExtendedTables)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN IsSelectProjectionNullable(prefixExpression:Expr, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(prefixExpression:Expr, aliases, nullExtendedTables)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN IsSelectProjectionNullable(binaryExpression:Left, selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(binaryExpression:Right, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(binaryExpression:Left, aliases, nullExtendedTables) .OR. ;
+                   IsSelectProjectionNullable(binaryExpression:Right, aliases, nullExtendedTables)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN IsFunctionCallNullable(functionCall, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsFunctionCallNullable(functionCall, aliases, nullExtendedTables)
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
-                IF IsSelectProjectionNullable(child, selectCtx, schemaCache, aliases, nullExtendedTables)
+                IF IsSelectProjectionNullable(child, aliases, nullExtendedTables)
                     RETURN TRUE
                 ENDIF
             NEXT
@@ -353,101 +304,44 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // rules retain conservative nullable metadata.
         RETURN TRUE
 
-    PRIVATE STATIC METHOD IsTableOuterJoinNullable(selectCtx AS FoxSelectContext, resolvedTable AS STRING) AS LOGIC
-        IF selectCtx == NULL .OR. String.IsNullOrEmpty(resolvedTable) .OR. selectCtx:Joins:Count == 0
-            RETURN FALSE
-        ENDIF
-        LOCAL nullableSources := ComputeNullableJoinSources(selectCtx) AS LOGIC[]
-        FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
-            IF nullableSources[sourceIndex + 1] .AND. ;
-               String.Equals((STRING)selectCtx:TableList[sourceIndex], resolvedTable, StringComparison.OrdinalIgnoreCase)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD IsSelectFieldNullable(expression AS SqlNameExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
-        aliases := NULL AS IDictionary<STRING,STRING>, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
-        LOCAL effectiveAliases := IIF(aliases != NULL, aliases, ;
-            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
-        IF expression:IsMemoryVariable(effectiveAliases)
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
+        IF expression:IsMemoryVariable(aliases)
             IF XSharp.MemVar.TryGet(expression:Name, OUT VAR memVal)
                 RETURN IsNil(memVal) .OR. memVal:IsNull
             ENDIF
             RETURN TRUE
         ENDIF
-        IF effectiveAliases IS SqlAliasScope VAR scopedAliases
-            IF scopedAliases:TryResolveField(expression, OUT VAR resolvedTable, OUT VAR _, FALSE)
-                IF IsTableOuterJoinNullable(selectCtx, resolvedTable) .OR. ;
-                   (nullExtendedTables != NULL .AND. nullExtendedTables:ContainsKey(resolvedTable))
-                    RETURN TRUE
-                ENDIF
-                VAR resolvedRdd := SqlWorkarea.TryGetRdd(resolvedTable)
-                IF resolvedRdd != NULL
-                    VAR fieldPos := resolvedRdd:FieldIndex(expression:Name)
-                    IF fieldPos > 0
-                        VAR fieldInfo := resolvedRdd:GetField(fieldPos)
-                        RETURN fieldInfo != NULL .AND. ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0
-                    ENDIF
-                ENDIF
-            ENDIF
+        // The join state already includes all locally nullable and inherited sources.
+        IF !aliases:TryResolveField(expression, OUT VAR table, OUT VAR _, FALSE) .OR. ;
+           nullExtendedTables?:ContainsKey(table) == TRUE
             RETURN TRUE
         ENDIF
-        LOCAL sourceTable := expression:Table AS STRING
-        IF !String.IsNullOrEmpty(sourceTable)
-            LOCAL resolvedTable := ResolveSourceTable(sourceTable, effectiveAliases) AS STRING
-            IF IsTableOuterJoinNullable(selectCtx, resolvedTable) .OR. ;
-               (nullExtendedTables != NULL .AND. nullExtendedTables:ContainsKey(resolvedTable))
-                RETURN TRUE
-            ENDIF
-            VAR resolvedRdd := SqlWorkarea.TryGetRdd(resolvedTable)
-            IF resolvedRdd != NULL
-                VAR fieldPos := resolvedRdd:FieldIndex(expression:Name)
-                IF fieldPos > 0
-                    VAR fieldInfo := resolvedRdd:GetField(fieldPos)
-                    RETURN fieldInfo != NULL .AND. ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0
-                ENDIF
-            ENDIF
+        VAR rdd := SqlWorkarea.TryGetRdd(table)
+        VAR pos := IIF(rdd != NULL, rdd:FieldIndex(expression:Name), 0)
+        IF pos <= 0
             RETURN TRUE
         ENDIF
-
-        LOCAL foundField := FALSE AS LOGIC
-        LOCAL nullable := TRUE AS LOGIC
-        FOREACH VAR tableName IN selectCtx:TableList
-            LOCAL currentTable := (STRING)tableName AS STRING
-            VAR currentRdd := SqlWorkarea.TryGetRdd(currentTable)
-            IF currentRdd != NULL
-                VAR fieldPos := currentRdd:FieldIndex(expression:Name)
-                IF fieldPos > 0
-                    IF foundField
-                        // Ambiguous names are rejected by normal resolution;
-                        // stay conservative if metadata is requested first.
-                        RETURN TRUE
-                    ENDIF
-                    IF IsTableOuterJoinNullable(selectCtx, currentTable)
-                        nullable := TRUE
-                    ELSE
-                        VAR fieldInfo := currentRdd:GetField(fieldPos)
-                        nullable := fieldInfo != NULL .AND. ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0
-                    ENDIF
-                    foundField := TRUE
-                ENDIF
-            ENDIF
-        NEXT
-        RETURN IIF(foundField, nullable, TRUE)
+        VAR field := rdd:GetField(pos)
+        RETURN field != NULL .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable)
 
     PRIVATE STATIC METHOD GetTableStructField(tableName AS STRING, fieldPosition AS LONG, ;
         schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
-        IF schemaCache != NULL
-            RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
+        IF schemaCache == NULL
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            RETURN IIF(rdd != NULL, ReadSqlField(rdd, fieldPosition), NULL)
         ENDIF
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF rdd == NULL
-            RETURN NULL
+        // Wildcards populate the whole schema before individual fields are requested.
+        IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
+            VAR rdd := SqlWorkarea.GetRddRequired(tableName, "schema inspection")
+            IF !IsBuiltinDbf(rdd) .OR. !IsStableDbfSource(rdd, FALSE)
+                RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
+            ENDIF
+            fields := SqlFieldDefinition[]{rdd:FieldCount}
+            schemaCache[tableName] := fields
         ENDIF
-        RETURN ReadSqlField(rdd, fieldPosition)
+        fields[fieldPosition] ??= ReadSqlField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
+        RETURN fields[fieldPosition]
 
     // Resolve fixed numeric operands once, before the aggregate scan. Dynamic
     // expressions keep their existing fallback until a type can be inferred.
@@ -660,21 +554,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD AnyArgumentNullable(args AS IList<SqlExpressionContext>, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
-        aliases AS IDictionary<STRING,STRING>, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF args == NULL
             RETURN FALSE
         ENDIF
         FOREACH VAR arg IN args
-            IF IsSelectProjectionNullable(arg, selectCtx, schemaCache, aliases, nullExtendedTables)
+            IF IsSelectProjectionNullable(arg, aliases, nullExtendedTables)
                 RETURN TRUE
             ENDIF
         NEXT
         RETURN FALSE
 
     PRIVATE STATIC METHOD IsFunctionCallNullable(functionCall AS SqlFunctionCallExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
-        aliases AS IDictionary<STRING,STRING>, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF functionCall:FunctionToken == NULL
             RETURN TRUE
         ENDIF
@@ -694,23 +586,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE XTokenType.FN_TYPE
             RETURN FALSE
         CASE XTokenType.INLIST
-            RETURN AnyArgumentNullable(args, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN AnyArgumentNullable(args, aliases, nullExtendedTables)
         CASE XTokenType.FN_NVL
             IF argCount == 2
-                RETURN IsSelectProjectionNullable(args[0], selectCtx, schemaCache, aliases, nullExtendedTables) .AND. ;
-                       IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables)
+                RETURN IsSelectProjectionNullable(args[0], aliases, nullExtendedTables) .AND. ;
+                       IsSelectProjectionNullable(args[1], aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
         CASE XTokenType.FN_EVL
             IF argCount == 2
-                RETURN IsSelectProjectionNullable(args[0], selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                       IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables)
+                RETURN IsSelectProjectionNullable(args[0], aliases, nullExtendedTables) .OR. ;
+                       IsSelectProjectionNullable(args[1], aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
         CASE XTokenType.FN_IIF
             IF argCount == 3
-                RETURN IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
-                       IsSelectProjectionNullable(args[2], selectCtx, schemaCache, aliases, nullExtendedTables)
+                RETURN IsSelectProjectionNullable(args[1], aliases, nullExtendedTables) .OR. ;
+                       IsSelectProjectionNullable(args[2], aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
         CASE XTokenType.FN_ICASE
@@ -719,15 +611,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN TRUE
             ENDIF
             FOR LOCAL i := 1 AS INT TO argCount - 1 STEP 2
-                IF IsSelectProjectionNullable(args[i], selectCtx, schemaCache, aliases, nullExtendedTables)
+                IF IsSelectProjectionNullable(args[i], aliases, nullExtendedTables)
                     RETURN TRUE
                 ENDIF
             NEXT
-            RETURN IsSelectProjectionNullable(args[argCount - 1], selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN IsSelectProjectionNullable(args[argCount - 1], aliases, nullExtendedTables)
         END SWITCH
 
         IF TemporalProjectionType(functionCall) != NULL .OR. IsKnownNullPropagatingFunction(tokenType)
-            RETURN AnyArgumentNullable(args, selectCtx, schemaCache, aliases, nullExtendedTables)
+            RETURN AnyArgumentNullable(args, aliases, nullExtendedTables)
         ENDIF
         RETURN TRUE
 

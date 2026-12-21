@@ -38,15 +38,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR sources := PrepareDmlSources(sourceContext, targetInfo, "DELETE", "DEL", deleteContext:WhereClause, ;
                 derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions)
 
-            VAR deletePlan := PrepareDeletePlan(deleteContext:WhereClause, aliases, hasVolatileExpressions)
+            VAR deletePlan := SqlDmlPlan{aliases, hasVolatileExpressions, deleteContext:WhereClause}
+            PrepareDmlWhere(deleteContext:WhereClause, deletePlan, ;
+                DmlEvaluationContext(deletePlan, IIF(sources == NULL, targetInfo:Target, NULL)))
             CheckWriteTarget(targetInfo:Target)
-            LOCAL deletedCount AS LONG
-            IF sources == NULL
-                deletedCount := ApplySingleTableDelete(deleteContext:WhereClause, targetInfo:TargetArea, aliases, deletePlan)
-            ELSE
-                deletedCount := ApplyMultiSourceDelete(deleteContext:WhereClause, targetInfo, sources, aliases, deletePlan)
-            ENDIF
-
+            VAR deletedCount := ApplyDeleteRows(deleteContext:WhereClause, targetInfo, sources, aliases, deletePlan)
             SetSqlTally(deletedCount)
             RETURN TRUE
         CATCH failure AS Exception
@@ -57,18 +53,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
         END TRY
 
-    PRIVATE STATIC METHOD PrepareDeletePlan(whereClause AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS SqlDmlPlan
-        VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR outerScope := SqlCorrelationScope.Create(aliases)
-        outerScope:HasVolatileExpressions := hasVolatileExpressions
-        VAR plan := SqlDmlPlan{subqueryResults, outerScope}
-        PrepareDmlWhere(whereClause, plan, SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults})
-        RETURN plan
-
-    PRIVATE STATIC METHOD ApplySingleTableDelete(whereClause AS SqlExpressionContext, targetArea AS STRING, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
-        VAR targetRdd := SqlWorkarea.GetRddRequired(targetArea, "DELETE target")
+    PRIVATE STATIC METHOD ApplyDeleteRows(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
+        sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
+        VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "DELETE target")
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
@@ -76,67 +63,68 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN 0
         ENDIF
 
-        VAR candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
-        LOCAL matchingRecords := IIF(plan:HasCorrelatedSubquery, List<LONG>{}, NULL) AS List<LONG>
+        LOCAL candidates AS RecordBitmap
+        IF sources == NULL
+            candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
+        ELSE
+            candidates := JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, recordCount)
+            IF sources:Count == 0 .AND. candidates == NULL
+                PositionDmlTarget(targetRdd, recordCount)
+                RETURN 0
+            ENDIF
+            respectDeleted := SetDeleted()
+        ENDIF
+
+        // Self-joins and correlated subqueries must see the rows as they were before deletion.
+        VAR defer := sources != NULL .OR. plan:HasCorrelatedSubquery
+        VAR matches := IIF(defer, List<LONG>{}, NULL)
+        LOCAL dense := NULL AS RecordBitmap
+        // At one match per word, a bitmap fits in the space already used by the list.
+        VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled(), ;
+            System.Math.Max(256, ((recordCount - 1) >> 5) + 1), System.Int32.MaxValue)
         LOCAL deletedCount := 0 AS LONG
         LOCAL recordNumber := 0 AS LONG
         DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
-            IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
-                IF matchingRecords != NULL
-                    matchingRecords:Add(recordNumber)
-                ELSE
-                    DeleteSqlRecord(targetRdd, recordNumber)
-                    deletedCount++
-                ENDIF
+            VAR matched := IIF(sources == NULL, EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan), ;
+                MatchDmlSource(sources, targetRdd, recordNumber, whereClause, plan))
+            IF !matched
+                LOOP
+            ENDIF
+            deletedCount++
+            IF !defer
+                DeleteSqlRecord(targetRdd, recordNumber)
+                LOOP
+            ENDIF
+            IF matches != NULL .AND. matches:Count == matches:Capacity .AND. matches:Count >= threshold
+                dense := RecordBitmap{}{Length := recordCount}
+                FOREACH VAR rec IN matches
+                    dense:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
+                NEXT
+                matches := NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DeferredDeleteBitmaps)
+            ENDIF
+            IF dense != NULL
+                dense:SetMatchState(recordNumber, RecordBitmap.RecordMatchState.Match)
+            ELSE
+                matches:Add(recordNumber)
             ENDIF
         ENDDO
 
-        IF matchingRecords != NULL
-            deletedCount := ApplyDeferredDeletions(targetRdd, matchingRecords)
+        IF dense != NULL
+            LOCAL rec := 0 AS LONG
+            FOR VAR i := 1 TO deletedCount
+                rec := dense:NextMatch(rec + 1)
+                DeleteSqlRecord(targetRdd, rec)
+            NEXT
+        ELSEIF matches != NULL
+            FOREACH VAR rec IN matches
+                DeleteSqlRecord(targetRdd, rec)
+            NEXT
         ENDIF
         IF recordNumber > 0
             PositionDmlTarget(targetRdd, recordNumber)
         ENDIF
         RETURN deletedCount
-
-    PRIVATE STATIC METHOD ApplyMultiSourceDelete(whereClause AS SqlExpressionContext, ;
-        targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, ;
-        plan AS SqlDmlPlan) AS LONG
-        VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "DELETE target")
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL targetRowCount := (LONG)targetRdd:RecCount AS LONG
-        IF targetRowCount <= 0
-            RETURN 0
-        ENDIF
-        VAR targetCandidates := JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, targetRowCount)
-        IF sources:Count == 0 .AND. targetCandidates == NULL
-            PositionDmlTarget(targetRdd, targetRowCount)
-            RETURN 0
-        ENDIF
-
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-
-        // Defer deletions until matching completes so self-joins and correlated subqueries
-        // observe a consistent pre-delete snapshot under SET DELETED ON.
-        VAR matchedTargets := List<LONG>{}
-        LOCAL targetRecord := 0 AS LONG
-        DO WHILE NextVisibleTarget(targetRdd, targetCandidates, targetRowCount, respectDeleted, REF targetRecord)
-            IF MatchDmlSource(sources, targetRdd, targetRecord, whereClause, plan)
-                matchedTargets:Add(targetRecord)
-            ENDIF
-        ENDDO
-
-        VAR deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets)
-        IF targetRecord > 0
-            PositionDmlTarget(targetRdd, targetRecord)
-        ENDIF
-        RETURN deletedCount
-
-    PRIVATE STATIC METHOD ApplyDeferredDeletions(targetRdd AS IRdd, matchedRecords AS IList<LONG>) AS LONG
-        FOREACH VAR matchedRecord IN matchedRecords
-            DeleteSqlRecord(targetRdd, matchedRecord)
-        NEXT
-        RETURN matchedRecords:Count
 
     PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS VOID
         PositionDmlTarget(targetRdd, recordNumber)

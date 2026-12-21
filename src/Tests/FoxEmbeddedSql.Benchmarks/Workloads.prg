@@ -22,6 +22,47 @@ STATIC FUNCTION VerifySourceAndSchemaSetup() AS VOID
     ENDIF
     RETURN
 
+FUNCTION StatementSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    VAR fields := "col1 I"
+    FOR VAR n := 2 TO 64
+        fields += i", col{n} I"
+    NEXT
+    __SqlCreateCursor("CREATE CURSOR setup_wide (" + fields + ")")
+    CREATE CURSOR setup_keys (id I, grp I)
+    VAR target := " INTO CURSOR setup_out"
+    LOCAL measure := { query, columns, lastName =>
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + target, "setup_out", warmups, iterations, { =>
+            IF _TALLY != 0 .OR. RecCount() != 0 .OR. FCount() != columns .OR. !String.Equals(FieldName((DWORD)columns), lastName, StringComparison.OrdinalIgnoreCase)
+                THROW Exception{"Unexpected empty result schema for " + query}
+            ENDIF
+        }, FALSE)
+    } AS Action<STRING, INT, STRING>
+    measure("SELECT col64 FROM setup_wide", 1, "COL64")
+    measure("SELECT w.*, k.* FROM setup_wide w JOIN setup_keys k ON w.col1 = k.id", 66, "GRP")
+    measure("SELECT w.*, (SELECT k.grp FROM setup_keys k WHERE k.id = w.col1) AS hit FROM setup_wide w", 65, "HIT")
+
+    // Both probes match the eight odd IDs. Only the two-group probe can reuse scalar results.
+    FOR VAR n := 1 TO 16
+        INSERT INTO setup_keys VALUES (n, 1 + (n - 1) % 2)
+        IF n % 2 == 1
+            INSERT INTO setup_wide (col1) VALUES (n)
+        ENDIF
+    NEXT
+    FOREACH VAR key IN <STRING>{"grp", "id"}
+        VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        VAR query := "SELECT COUNT(*) FROM setup_keys k WHERE 2 = " + ;
+            i"(SELECT COUNT(*) + 1 FROM setup_wide w WHERE w.col1 = k.{key})"
+        Console.WriteLine("  " + query)
+        ReportBenchmark(query + target, "setup_out", warmups, iterations, { => VerifyResultCount(8) }, FALSE, ;
+            { disabled => CheckOptimizerCounter("CorrelatedScalarCachePlans") })
+        IF SqlOptimizationCount("CorrelatedScalarCacheHits") - hits != IIF(key == "grp", 14, 0) * (warmups + iterations)
+            THROW Exception{"Unexpected scalar cache hits for " + query}
+        ENDIF
+    NEXT
+    RETURN
+
 FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR stream_bench (Id I, Label C(16))
     FOR LOCAL rowIndex := 1 AS INT TO 20000
@@ -821,6 +862,37 @@ FUNCTION CorrelationReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ReportBenchmark("SELECT COUNT(*) FROM corr_keys p WHERE p.id " + comparison + " (SELECT c.id" + ;
             byGroup + target, "corr_out", warmups, iterations, { => VerifyResultCount(4) }, FALSE)
     NEXT
+
+    // No tags. Each parent matches eight interleaved rows by group or one by id.
+    SELECT id FROM exact_rows INTO CURSOR corr_feed READWRITE
+    CREATE CURSOR corr_rows (id I, grp I)
+    FOR VAR n := 1 TO 12800
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, (n - 1) % 1600 + 1)
+    NEXT
+    LOCAL measure := { projection, columns, hits =>
+        Console.WriteLine("  " + projection)
+        ReportBenchmark("SELECT " + projection + " FROM corr_feed p" + target, "corr_out", warmups, iterations, { =>
+            VerifyTopRows(1600)
+            FOR VAR n := 1 TO 1600
+                DbGoTo(n)
+                IF FCount() != columns .OR. (INT)FieldGet(1) != hits .OR. ;
+                   (columns >= 2 .AND. (INT)FieldGet(2) != 8 * n + 44800) .OR. ;
+                   (columns == 4 .AND. ((INT)FieldGet(3) != n .OR. (INT)FieldGet(4) != n + 11200))
+                    THROW Exception{i"Unexpected correlated aggregate values for group {n}"}
+                ENDIF
+            NEXT
+        }, FALSE, { disabled => CheckOptimizerCounter("CorrelatedScalarPlans") })
+    } AS Action<STRING, INT, INT>
+    byGroup := " FROM corr_rows c WHERE c.grp = p.id)"
+    VAR count := "(SELECT COUNT(*)" + byGroup + " AS hits"
+    VAR pair := count + ", (SELECT SUM(c.id)" + byGroup + " AS total"
+    measure(count, 1, 8)
+    measure("(SELECT COUNT(c.id)" + byGroup + " AS hits", 1, 8)
+    measure("(SELECT COUNT(*) FROM corr_rows c WHERE c.id = p.id) AS hits", 1, 1)
+    measure(pair, 2, 8)
+    measure(pair + ", (SELECT MIN(c.id)" + byGroup + " AS lo, (SELECT MAX(c.id)" + byGroup + " AS hi", 4, 8)
     RETURN
 
 FUNCTION CorrelationRangesBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -1781,19 +1853,31 @@ FUNCTION JoinKeyRecognitionBenchmark(warmups AS INT, iterations AS INT) AS VOID
 FUNCTION JoinCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     PrepareBitmapRows(200)
     SELECT id, bucket FROM exact_rows INTO CURSOR count_rows READWRITE
+    CREATE CURSOR count_runs (id I, bucket I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 2)
+    NEXT
     VAR pair := " a JOIN count_rows b ON a.bucket = b.bucket"
     FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
         IF indexed
-            DbSelectArea("count_rows")
-            INDEX ON id TAG byid
-            INDEX ON bucket TAG bybucket
-            OrdSetFocus(0)
+            FOREACH VAR tableName IN <STRING>{"count_rows", "count_runs"}
+                DbSelectArea(tableName)
+                INDEX ON id TAG byid
+                INDEX ON bucket TAG bybucket
+                OrdSetFocus(0)
+            NEXT
         ENDIF
         Console.WriteLine(IIF(indexed, "  CDX", "  Hash"))
         // Two groups of 100 rows each. The residual accepts one triangle per group.
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " a JOIN count_rows b ON a.id = b.id")
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{20000}, pair)
+        ReportExactAggregate(warmups, iterations, "COUNT(a.id), CNT(b.id)", <INT>{20000, 20000}, pair)
         ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{9900}, pair + " AND a.id < b.id")
+        // Alternating probes revisit two 5,000-row runs, each larger than the record cache.
+        ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{1000000}, " a JOIN count_runs b ON a.bucket = b.bucket")
+        ReportExactAggregate(warmups, iterations, "COUNT(b.id)", <INT>{198}, " a JOIN count_runs b ON a.grp = b.id")
     NEXT
     RETURN
 

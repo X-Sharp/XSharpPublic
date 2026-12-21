@@ -28,13 +28,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE STATIC METHOD Verify(sql AS STRING, expected AS ARRAY, bindings AS INT) AS VOID
             VAR before := SqlOptimizationCount("DirectFieldBindings")
             __SqlSelect(sql + " INTO CURSOR bind_out")
+            VerifyBindings(sql, before, bindings)
+            Check.Equal((INT)expected:Count, (INT)_TALLY)
+            VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyDml(sql AS STRING, affected AS INT, bindings AS INT, deleting := FALSE AS LOGIC) AS VOID
+            VAR before := SqlOptimizationCount("DirectFieldBindings")
+            IF deleting
+                __SqlDelete(sql)
+            ELSE
+                __SqlUpdate(sql)
+            ENDIF
+            VerifyBindings(sql, before, bindings)
+            Check.Equal(affected, (INT)_TALLY)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyBindings(sql AS STRING, before AS INT, bindings AS INT) AS VOID
             VAR actual := SqlOptimizationCount("DirectFieldBindings") - before
             IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
                 bindings := 0
             ENDIF
             Check.True(actual == bindings, i"{sql} expected {bindings} field bindings, got {actual}")
-            Check.Equal((INT)expected:Count, (INT)_TALLY)
-            VerifyTable((DWORD)expected:Count, sql, TRUE, expected)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -253,6 +268,54 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DmlFields(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                CREATE CURSOR bind_move (Id I, Src N(8,2) NULL, Dst I NULL, Seen I NULL)
+                INSERT INTO bind_move VALUES (1, -3.75, 8, 7)
+                INSERT INTO bind_move VALUES (2, .NULL., 9, 10)
+                INSERT INTO bind_move VALUES (3, 17, 11, 12)
+                // The second assignment reads the converted value staged by the first.
+                VerifyDml("UPDATE p SET Dst = ((p.Src)), Seen = Dst FROM bind_move p WHERE (p.Id) BETWEEN 1 AND 2", 2, 3)
+                Check.Equal(3, (INT)RecNo())
+                VerifyTable(3, "Sequential assignments", FALSE, {{1,-3.75,-3,-3}, {2,NULL,NULL,NULL}, {3,17,11,12}})
+                SET DELETED ON
+                VerifyDml("DELETE p FROM bind_move p WHERE p.Dst IS NULL OR (p.Seen) == -3", 2, 2, TRUE)
+                Check.Equal(3, (INT)RecNo())
+                FOR VAR n := 1 TO 3
+                    DbGoTo(n)
+                    Check.Equal(n < 3, Deleted())
+                NEXT
+                VerifyDml("UPDATE bind_move SET Dst = Id WHERE Dst IS NULL", 0, 2)
+                DbGoTo(2)
+                Check.True(IsNull(FieldGet(3)))
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE bind_rows SET Id = Qty WHERE Qty IS NULL") })
+                Check.Equal(1581u, failure:SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                DbSelectArea("bind_rows")
+                Check.Equal(2, (INT)FieldGet(1))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DmlFallbacks(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                PRIVATE Id := 77
+                VerifyDml("UPDATE bind_rows SET Qty = m.Id", 2, 0)
+                Check.Equal(77, (INT)FieldGet(3))
+                VerifyDml("UPDATE bind_rows SET Qty = SqlVolatileProbe(Id) WHERE Id = 1", 1, 0)
+                VerifyDml("DELETE FROM bind_rows WHERE Id = 2 AND SqlVolatileProbe(Id) = 1", 0, 0, TRUE)
+                DbSetFilter("Id = 1")
+                VerifyDml("UPDATE bind_rows SET Qty = Id WHERE Id = 2", 1, 0)
+                DbClearFilter()
+                VerifyTable(2, "Unbound assignments", FALSE, {{2,"alpha",2}, {1,"beta",1}})
+                SET OPTIMIZE OFF
+                VerifyDml("UPDATE bind_rows SET Qty = Id WHERE Id = 1", 1, 0)
+                VerifyDml("DELETE FROM bind_rows WHERE Id = 2", 1, 0, TRUE)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD SubqueryGuards(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 AddJoinRows()
@@ -260,12 +323,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR values := "p.Id IN (SELECT d.Id FROM bind_detail d WHERE d.Seq > 20)"
                 Verify(sql + "SqlVolatileProbe(p.Id) > 0 AND " + values, {{2}, {3}}, 0)
                 Verify(sql + "p.Id IN (SELECT d.Id FROM bind_detail d WHERE SqlVolatileProbe(d.Seq) > 20)", {{2}, {3}}, 0)
-                VAR before := SqlOptimizationCount("DirectFieldBindings")
-                UPDATE bind_rows SET Qty = (SELECT MAX(d.Seq) FROM bind_detail d WHERE d.Id = bind_rows.Id)
-                Check.Equal(3, (INT)_TALLY)
-                DELETE FROM bind_rows WHERE Id IN (SELECT d.Id FROM bind_detail d WHERE d.Seq = 22)
-                Check.Equal(1, (INT)_TALLY)
-                Check.Equal(before, SqlOptimizationCount("DirectFieldBindings"))
+                VerifyDml("UPDATE bind_rows SET Qty = d.Seq FROM bind_detail d WHERE bind_rows.Id = d.Id", 3, 0)
+                VerifyDml("UPDATE bind_rows SET Label = Label, Qty = " + ;
+                    "(SELECT MAX(d.Seq) FROM bind_detail d WHERE d.Id = bind_rows.Id) WHERE Id > 0", 3, 0)
+                VerifyDml("DELETE FROM bind_rows WHERE Id IN (SELECT d.Id FROM bind_detail d WHERE d.Seq = 22)", 1, 0, TRUE)
 
                 // A custom driver can override field access.
                 CREATE TABLE bind_custom FREE (Id I)
@@ -273,6 +334,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR path := DBF()
                 DbCloseArea()
                 Check.True(CoreDb.UseArea(TRUE, TYPEOF(ReadFaultRdd), path, "bind_custom", FALSE, FALSE))
+                VerifyDml("UPDATE bind_custom SET Id = Id WHERE Id = 1", 1, 0)
                 Verify(sql + "p.Id IN (SELECT Id FROM bind_custom)", {{1}}, 0)
                 PRIVATE Id := 1
                 CREATE CURSOR m (Id I)
@@ -337,6 +399,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR path := DBF()
                 DbCloseArea()
                 Check.True(DbUseArea(TRUE, "DBFVFP", path, "bind_disk", TRUE, FALSE))
+                VerifyDml("UPDATE bind_disk SET Id = Id WHERE Id = 1", 1, 0)
                 Verify("SELECT Id FROM bind_disk", {{1}}, 1)
                 CREATE CURSOR bind_ids (Id I)
                 INSERT INTO bind_ids VALUES (1)
@@ -346,6 +409,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("bind_disk")
                 Check.True(MakeTransactable())
                 BEGIN TRANSACTION
+                VerifyDml("UPDATE bind_rows SET Qty = Id WHERE Id = 0", 0, 0)
                 UPDATE bind_disk SET Id = 2
                 Verify("SELECT Id FROM bind_disk", {{2}}, 0)
                 Verify(sql, {{"alpha"}}, 0)

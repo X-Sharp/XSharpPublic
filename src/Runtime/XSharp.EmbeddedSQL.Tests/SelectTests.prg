@@ -601,6 +601,17 @@ FUNCTION TestMixedWildcardProjection() AS VOID
         VerifyTable(2, "Duplicate wildcard names should preserve both projected values", TRUE, ;
             {{1, "one", 1}, {2, "two", 2}})
 
+        // Both scalar subqueries need a refresh, even though the wildcard shifts the second one.
+        SELECT (SELECT COUNT(*) FROM wildcard_projection_details d WHERE d.Id > p.Id) AS Id, p.*, ;
+               (SELECT d.Detail FROM wildcard_projection_details d WHERE d.Id < p.Id) AS Id_A ;
+            FROM wildcard_projection_source p ORDER BY p.Id INTO CURSOR MixedWildcardCursor
+        Xunit.Assert.Equal("ID_B", FieldName(1))
+        Xunit.Assert.Equal("ID_C", FieldName(2))
+        Xunit.Assert.Equal("ID_A", FieldName(4))
+        VerifySchemaColumn(DbStruct(), 4, "C", 8, 0, TRUE)
+        VerifyTable(2, "Correlated projections reserve the explicit suffix across a wildcard", TRUE, ;
+            {{1, 1, "one", NULL}, {0, 2, "two", "first"}})
+
         SELECT * FROM wildcard_projection_source a ;
             INNER JOIN wildcard_projection_details b ON a.Id = b.Id ;
             INTO CURSOR JoinedWildcardCursor
@@ -635,6 +646,14 @@ FUNCTION TestMixedWildcardProjection() AS VOID
             FROM wildcard_projection_source p ORDER BY p.Id DESC INTO CURSOR MixedWildcardTop
         VerifyTable(1, "TOP should apply after ORDER BY to mixed wildcard projections", TRUE, ;
             {{12, 2, "two", "two       !"}})
+
+        INSERT INTO wildcard_projection_details VALUES (1, "again")
+        VAR failure := Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT p.*, (SELECT d.Detail FROM wildcard_projection_details d WHERE d.Id < p.Id) AS PriorDetail ;
+                FROM wildcard_projection_source p INTO CURSOR MixedWildcardCursor
+        })
+        Xunit.Assert.Contains("more than one record", failure:Message)
+        Xunit.Assert.False(Used("MixedWildcardCursor"))
     FINALLY
         IF Used("MixedWildcardCursor")
             USE IN MixedWildcardCursor
@@ -5139,6 +5158,17 @@ FUNCTION TestSelectNullability() AS VOID
             "The second optional source should be nullable in a chained LEFT JOIN")
         USE IN SelectNullChainResult
 
+        SELECT l.*, r.*, t.Id AS ThirdId FROM select_null_left l ;
+            LEFT JOIN (select_null_right r RIGHT JOIN select_null_third t ON r.Id = t.Id) ON l.Id = t.Id ;
+            ORDER BY l.Id INTO CURSOR SelectNullJoinResult
+        VAR joined := DbStruct()
+        VerifySchemaColumn(joined, 1, "I", 4, 0, FALSE)
+        FOR VAR col := 2 TO 5
+            VerifySchemaColumn(joined, col, "I", 4, 0, TRUE)
+        NEXT
+        VerifyTable(2, "The outer LEFT JOIN can extend both sides of the nested RIGHT JOIN", TRUE, ;
+            {{1, NULL, 1, 100, 1}, {2, 20, NULL, NULL, NULL}})
+
         SELECT COUNT(*) AS RowCount, COUNT(r.Id) AS MatchCount, SUM(r.Id) AS TotalId, ;
                AVG(r.Id) AS AverageId, MIN(r.Id) AS MinimumId, MAX(r.Id) AS MaximumId ;
             FROM select_null_left l LEFT JOIN select_null_right r ON l.Id = r.Id ;
@@ -7647,6 +7677,15 @@ FUNCTION TestSelectProjectionNaming() AS VOID
         Xunit.Assert.Equal("VERYLONG_A", FieldName(3))
         DbCloseArea("naming_res")
 
+        // The base names fit in ten characters. Their generated suffixes do not.
+        SELECT Id AS LongChoice, Amount AS LongChoice, Name AS LongChoi_A FROM naming_src INTO CURSOR naming_res
+        Xunit.Assert.Equal("LONGCHOICE_A", FieldName(1))
+        Xunit.Assert.Equal("LONGCHOICE_B", FieldName(2))
+        Xunit.Assert.Equal(1, (INT)FieldPos("LONGCHOI_B"))
+        Xunit.Assert.Equal(2, (INT)FieldPos("LONGCHOI_C"))
+        Xunit.Assert.Equal(3, (INT)FieldPos("LONGCHOI_A"))
+        DbCloseArea("naming_res")
+
         // 7. ORDER BY EXP_1 and derived table referencing EXP_1.
         SELECT Id + 10 FROM naming_src ORDER BY Exp_1 DESC INTO CURSOR naming_res
         VerifyTable(2, "ORDER BY Exp_1 should sort by unnamed expression", TRUE, {{12}, {11}})
@@ -7853,8 +7892,9 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
 
         // 5. Dynamic / first-row UDF inference — streaming with leading NULL row & mixed types.
         SELECT Id, SqlDynamicIntUdf(Id) AS DynInt, SqlDynamicStringUdf(Id) AS DynStr, ;
-            SqlDynamicDateUdf(Id) AS DynDate, SqlDynamicDateTimeUdf(Id) AS DynDt, ;
-            SqlDynamicCurrencyUdf(Id) AS DynCurr, SqlDynamicDecimalUdf(Id) AS DynDec, ;
+            SqlDynamicDateUdf(Id) AS DynDate, IIF(Id = 3, OrderDate, SqlDynamicDateTimeUdf(Id)) AS DynDt, ;
+            IIF(Id = 3, Price, SqlDynamicCurrencyUdf(Id)) AS DynCurr, ;
+            IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id)) AS DynDec, ;
             SqlDynamicLogicUdf(Id) AS DynLog ;
             FROM infer_src INTO CURSOR infer_res
         VAR dynSchema := DbStruct()
@@ -7879,6 +7919,10 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         DbSkip()
         Xunit.Assert.Equal(3, (INT)FieldGet(1))
         Xunit.Assert.Equal(300, (INT)FieldGet(2))
+        // Once the schema is fixed, later rows still need date, currency and numeric conversions.
+        Xunit.Assert.Equal(System.DateTime{2025, 4, 5}, (System.DateTime)FieldGet(5))
+        Xunit.Assert.Equal((CURRENCY)30.00m, (CURRENCY)FieldGet(6))
+        Xunit.Assert.Equal((REAL8)42.125, (REAL8)FieldGet(7))
         DbCloseArea("infer_res")
 
         // 6. Dynamic UDF returning >254-char string promotes to Memo without truncation.

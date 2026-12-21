@@ -139,6 +139,58 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD SharedCurrencyOverflow(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                SET DELETED OFF
+                CREATE CURSOR ce_money (id I, amt Y NULL)
+                INSERT INTO ce_money VALUES (1, $1.0001)
+                INSERT INTO ce_money VALUES (1, $2.0002)
+                INSERT INTO ce_money VALUES (1, .NULL.)
+                FOR VAR n := 1 TO 2
+                    DbAppend()
+                    FieldPut(1, 2)
+                    FieldPut(2, (CURRENCY)600000000000000m)
+                NEXT
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(*) FROM ce_money a WHERE a.id = o.id) AS hits, ;
+                        (SELECT SUM(a.amt) FROM ce_money a WHERE a.id = o.id) AS total, ;
+                        (SELECT AVG(a.amt) FROM ce_money a WHERE a.id = o.id) AS mean ;
+                        FROM ce_rows o INTO CURSOR ce_result
+                } AS Action
+                // Key 2 overflows during preparation but no outer row needs it yet.
+                VAR scans := SqlOptimizationCount("SharedCorrelationScans")
+                execute()
+                VerifyTable(1, "Unused currency overflow", TRUE, {{3,$3.0003,$1.5002}})
+                Check.Equal(scans, SqlOptimizationCount("SharedCorrelationScans"))
+
+                INSERT INTO ce_rows VALUES (2, 0)
+                DbSelectArea("ce_money")
+                DbGoTo(2)
+                VAR area := RuntimeState.Workareas:CurrentWorkarea
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<OverflowException>(execute)
+                Check.Contains("Currency value is out of range.", failure:Message)
+                Check.Equal(scans, SqlOptimizationCount("SharedCorrelationScans"))
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(2, (INT)RecNo())
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                Check.False(Used("ce_result"))
+
+                UPDATE ce_money SET amt = .NULL. WHERE id = 2
+                VAR plans := SqlOptimizationCount("CorrelatedScalarPlans")
+                VAR enabled := optimize .AND. !disabled
+                execute()
+                Check.Equal(IIF(enabled, 1, 0), SqlOptimizationCount("SharedCorrelationScans") - scans)
+                Check.Equal(IIF(enabled, 3, 0), SqlOptimizationCount("CorrelatedScalarPlans") - plans)
+                Check.Equal("Y:0", (STRING)DbStruct()[2][2])
+                Check.Equal("Y:0", (STRING)DbStruct()[3][2])
+                VerifyTable(2, "Currency retry and rounding", TRUE, {{3,$3.0003,$1.5002}, {2,NULL,NULL}})
+            })
+            RETURN
+
         [Theory, InlineData(FALSE, "c.id = p.id"), InlineData(TRUE, "c.id = p.id"), ;
             InlineData(FALSE, "(c.id) == p.id"), InlineData(TRUE, "(c.id) == p.id")];
         PUBLIC METHOD CurrencyConversion(disabled AS LOGIC, key AS STRING) AS VOID

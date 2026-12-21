@@ -17,6 +17,14 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL SEALED CLASS SqlCorrelationAggregate
+    INTERNAL Expression AS SqlSubqueryExpressionContext
+    INTERNAL Aggregate AS SqlAggregateExpressionContext
+    INTERNAL Input AS SqlExpressionPlan
+    INTERNAL Definition AS SqlFieldDefinition
+    INTERNAL Evaluator AS SqlCorrelatedScalarEvaluator
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     // A NULL-key shortcut must not hide a conversion error in another comparison.
     PRIVATE STATIC METHOD CanMemoizeCorrelationKey(pair AS SqlEqualityKeyFieldPair, ;
@@ -31,10 +39,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR field := InferDerivedTableFieldDefinition(derivedQuery, pair:InnerField:Name)
         RETURN field != NULL .AND. SqlEqualityKeyTypesCompatible(outerType, outerLength, field:TypeCode, field:Width)
 
+    // Only explicit SQL aliases are independent of live field lookup and work-area names.
+    PRIVATE STATIC METHOD HasDynamicMemoReference(expression AS SqlExpressionContext, ;
+        branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field
+            RETURN String.IsNullOrEmpty(field:Table) .OR. ;
+                (!branch:TableAliases:ContainsKey(field:Table) .AND. !outerScope:OwnAliases:ContainsKey(field:Table))
+        ENDIF
+        IF expression IS SqlWildcardExpressionContext .OR. expression IS SqlSubqueryExpressionContext
+            RETURN TRUE
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasDynamicMemoReference(child, branch, outerScope) })
+        RETURN found
+
     PRIVATE STATIC METHOD TryCollectMemoBranchKeys(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, seenOuterKeys AS HashSet<STRING>, ;
         outerValuePlans AS List<SqlExpressionPlan>, outerEvalContext AS SqlExpressionEvaluationContext, ;
-        residualWhere OUT SqlExpressionContext) AS LOGIC
+        stableReferences REF LOGIC, residualWhere OUT SqlExpressionContext) AS LOGIC
         residualWhere := NULL
         IF branch:SelectList:Count != 1 .OR. branch:TableList:Count == 0
             RETURN FALSE
@@ -46,10 +71,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF HasSingleBranchExternalReference(branch, outerScope, residualWhere)
             RETURN FALSE
         ELSEIF correlationKeys:Count == 0
+            stableReferences := FALSE
             RETURN TRUE
         ENDIF
 
         outerEvalContext:DirectFieldScope := IIF(CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
+        stableReferences := stableReferences .AND. outerEvalContext:DirectFieldScope != NULL .AND. ;
+            branch:DerivedTables:Count == 0 .AND. !AnyBranchExpression(branch, branch:WhereClause, ;
+                { expr, allowAliases => HasDynamicMemoReference(expr, branch, outerScope) })
         FOREACH VAR keyPair IN correlationKeys
             IF !CanMemoizeCorrelationKey(keyPair, branch:DerivedTables)
                 RETURN FALSE
@@ -69,6 +98,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF outerValuePlan == NULL
                     RETURN FALSE
                 ENDIF
+                stableReferences := stableReferences .AND. outerValuePlan:Kind == SqlExpressionPlanKind.FieldRef
                 outerValuePlans:Add(outerValuePlan)
             ENDIF
         NEXT
@@ -84,11 +114,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR outerValuePlans := List<SqlExpressionPlan>{}
         VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
 
-        IF !TryCollectMemoBranchKeys(subquery, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, OUT VAR remainder)
+        VAR stableReferences := TRUE
+        IF !TryCollectMemoBranchKeys(subquery, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, ;
+            REF stableReferences, OUT VAR remainder)
             RETURN NULL
         ENDIF
         FOREACH VAR branch IN subquery:UnionBranches
-            IF !TryCollectMemoBranchKeys(branch, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, OUT VAR _)
+            IF !TryCollectMemoBranchKeys(branch, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, ;
+                REF stableReferences, OUT VAR _)
                 RETURN NULL
             ENDIF
         NEXT
@@ -96,6 +129,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR memo := SqlCorrelatedScalarMemo{outerValuePlans, subquery:UnionBranches:Count > 0}
+        memo:ValidatedScope := IIF(stableReferences, outerScope, NULL)
         memo:CanShortcutNull := TryGetNullKeyValue(subquery, outerScope, remainder, OUT memo:NullKeyValue)
         RETURN memo
 
@@ -234,9 +268,132 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, padCharWidth}
 
-    PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedScalarEvaluator(subquery AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, deduplicateValues AS LOGIC, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedScalarEvaluator
-        IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
+    // Only adjacent, independently valid scalar aggregates over the same physical
+    // sources can share a scan. Keep indexed probes and their candidate cache intact.
+    PRIVATE STATIC METHOD TryPrepareSharedAggregates(query AS FoxSelectContext, start AS INT, scope AS SqlCorrelationScope, ;
+        results AS SqlSubqueryResultStore, nextStart OUT INT) AS LOGIC
+        nextStart := start + 1
+        IF query:UnionBranches:Count != 0
+            RETURN FALSE
+        ENDIF
+        VAR outer := SqlWorkarea.TryGetRdd(query:TableList[0])
+        LOCAL inner := NULL AS IRdd
+        VAR scan := SqlCorrelationScan{}
+        VAR items := List<SqlCorrelationAggregate>{}
+        VAR aggregates := List<SqlAggregateExpressionContext>{}
+        FOR VAR i := start TO query:SelectList:Count - 1
+            IF !(UnwrapParens(query:SelectList[i]) IS SqlSubqueryExpressionContext VAR expression) .OR. ;
+               !expression:IsScalar() .OR. results:TryGet(expression, OUT VAR _)
+                EXIT
+            ENDIF
+            VAR branch := expression:Subquery
+            VAR source := ScalarBranchSource(branch)
+            IF source == NULL .OR. branch:IsDistinct .OR. branch:UnionBranches:Count > 0 .OR. ;
+               !(UnwrapParens(branch:SelectList[0]) IS SqlAggregateExpressionContext VAR aggregate) .OR. ;
+               aggregate:IsDistinct .OR. !SqlAggregateState.IsSupported(aggregate:FunctionToken:Type) .OR. ;
+               (aggregate:IsStar .AND. !SqlAggregateState.IsCount(aggregate:FunctionToken:Type))
+                EXIT
+            ENDIF
+            IF inner == NULL
+                IF !IsBuiltinDbf(source) .OR. !IsBuiltinDbf(outer) .OR. !StableCorrelationSources(outer, source) .OR. ;
+                   SqlIndexHelper.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. IsAggregateSelect(query)
+                    RETURN FALSE
+                ENDIF
+                inner := source
+            ELSEIF !Object.ReferenceEquals(source, inner)
+                EXIT
+            ENDIF
+            IF !HasStableQueryExpressions(branch) .OR. !HasExternalSubqueryReference(branch, scope) .OR. ;
+               HasExternalSubqueryDependency(aggregate, branch:TableAliases, scope, NULL, FALSE, branch) .OR. ;
+               !TryBindCorrelation(branch, scope, FALSE, OUT VAR bound) .OR. bound:Remainder != NULL .OR. ;
+               bound:DirectScope == NULL .OR. !SameCorrelationKeys(scan, bound, outer)
+                EXIT
+            ENDIF
+            VAR item := SqlCorrelationAggregate{}{Aggregate := aggregate}
+            IF !aggregate:IsStar
+                item:Input := BindSelectField(aggregate:Argument, bound:DirectScope)
+                IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:FieldRdd, inner) .OR. ;
+                   (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
+                    !IsNumericSqlFieldType(inner:GetField((INT)item:Input:FieldPosition):FieldTypeStr))
+                    EXIT
+                ENDIF
+            ENDIF
+            // A later invalid projection belongs to normal preparation, in source order.
+            TRY
+                ValidateSubqueryReferences(branch, scope)
+                item:Definition := InferCorrelatedScalarResultFieldDefinition(branch, scope)
+            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+                EXIT
+            END TRY
+            IF items:Count == 0
+                scan := bound
+            ENDIF
+            item:Expression := expression
+            items:Add(item)
+            aggregates:Add(aggregate)
+        NEXT
+        IF items:Count < 2
+            RETURN FALSE
+        ENDIF
+        // Do not retry overlapping suffixes of a failed scan.
+        nextStart := start + items:Count
+        RETURN BuildSharedAggregates(items, scan, SqlSelectAggregationContext{aggregates}, results)
+
+    PRIVATE STATIC METHOD BuildSharedAggregates(items AS List<SqlCorrelationAggregate>, scan AS SqlCorrelationScan, ;
+        context AS SqlSelectAggregationContext, results AS SqlSubqueryResultStore) AS LOGIC
+        FOR VAR i := 1 TO items:Count
+            VAR item := items[i - 1]
+            VAR branch := item:Expression:Subquery
+            context:AggregateEvaluators[i] := item:Input
+            context:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
+                item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
+        NEXT
+        context:ShareFieldInputs()
+        context:GroupedCountOnly := context:Aggregates:TrueForAll({ agg => agg:IsStar })
+        TRY
+            ScanInnerTableForCorrelation(items[0]:Expression:Subquery, scan, ;
+                { key => UpdateGroup(GetAggregateGroup(context, key), context) })
+            FOREACH VAR item IN items
+                VAR slot := context:AggregateIndexMap[item:Aggregate]
+                VAR kind := item:Aggregate:FunctionToken:Type
+                VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
+                FOREACH VAR group IN context:Groups
+                    values:Add(group:KeyValues, GetAggregateValueBySlot(slot, group, kind))
+                NEXT
+                LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
+                item:Evaluator := SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, NULL, missing, TRUE, TRUE}
+            NEXT
+        CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)
+            // Individual preparation delays errors for keys the outer query never visits.
+            RETURN FALSE
+        END TRY
+
+        FOREACH VAR item IN items
+            VAR result := results:GetOrCreate(item:Expression)
+            result:ResultFieldDefinition := item:Definition
+            result:ScalarEvaluator := item:Evaluator
+            result:IsPrepared := TRUE
+        NEXT
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.SharedCorrelationScans)
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelatedScalarPlans, items:Count)
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD SameCorrelationKeys(first AS SqlCorrelationScan, nextScan AS SqlCorrelationScan, outer AS IRdd) AS LOGIC
+        IF first:KeyPlans != NULL .AND. first:KeyPlans:Count != nextScan:KeyPlans:Count
+            RETURN FALSE
+        ENDIF
+        FOR VAR i := 0 TO nextScan:KeyPlans:Count - 1
+            VAR key := nextScan:KeyPlans[i]
+            IF key:Kind != SqlExpressionPlanKind.FieldRef .OR. !Object.ReferenceEquals(key:FieldRdd, outer) .OR. ;
+               (first:KeyPlans != NULL .AND. (first:Positions[i + 1] != nextScan:Positions[i + 1] .OR. ;
+                first:KeyPlans[i]:FieldPosition != key:FieldPosition))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD ScalarBranchSource(subquery AS FoxSelectContext) AS IRdd
+        IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:GroupByItems:Count != 0 .OR. subquery:HavingClause != NULL .OR. ;
            subquery:OrderByClause:Count != 0 .OR. ;
@@ -244,12 +401,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR innerTable := (STRING)subquery:TableList[0]
-        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
-        IF innerRdd == NULL
+        RETURN SqlWorkarea.TryGetRdd(subquery:TableList[0])
+
+    PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedScalarEvaluator(subquery AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope, deduplicateValues AS LOGIC, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedScalarEvaluator
+        VAR innerRdd := ScalarBranchSource(subquery)
+        IF outerScope == NULL .OR. innerRdd == NULL
             RETURN NULL
         ENDIF
-
+        VAR innerTable := (STRING)subquery:TableList[0]
         VAR projExpr := UnwrapParens(subquery:SelectList[0])
         IF projExpr == NULL .OR. ;
            HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
@@ -317,13 +477,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
         LOCAL defaultValue := SqlValue.NullValue AS USUAL
 
-        IF isAggregate
-            IF SqlAggregateState.IsCount(aggFunction)
-                defaultValue := 0
-            ENDIF
-            IF directCount
-                scan:Counts := values
-            ENDIF
+        IF isAggregate .AND. SqlAggregateState.IsCount(aggFunction)
+            defaultValue := 0
+        ENDIF
+        IF directCount
+            // A successful CDX count fills this same map and bypasses the row callback.
+            scan:Counts := values
+            ScanInnerTableForCorrelation(subquery, scan, { row => AccumulateCorrelationCount(row, values, valuePlan) })
+        ELSEIF isAggregate
             VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}
             VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
             ScanInnerTableForCorrelation(subquery, scan, ;
@@ -339,6 +500,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
         RETURN SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, multiRowKeys, defaultValue, isCardinalitySafe, isAggregate}
+
+    PRIVATE STATIC METHOD AccumulateCorrelationCount(key AS USUAL[], counts AS Dictionary<USUAL[], USUAL>, ;
+        field AS SqlExpressionPlan) AS VOID
+        IF field != NULL
+            VAR value := field:Value()
+            IF IsNil(value) .OR. value:IsNull
+                RETURN
+            ENDIF
+        ENDIF
+        IF counts:TryGetValue(key, OUT VAR count)
+            counts[key] := (LONG)count + 1
+        ELSE
+            counts:Add((USUAL[])key:Clone(), 1)
+        ENDIF
+        RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], ;
         aggFunction AS XTokenType, aggIsDistinct AS LOGIC, aggIsStar AS LOGIC, isCurrency AS LOGIC, ;

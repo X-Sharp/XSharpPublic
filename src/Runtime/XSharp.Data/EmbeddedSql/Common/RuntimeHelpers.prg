@@ -23,11 +23,12 @@ INTERNAL SEALED CLASS SqlFieldDefinition
     INTERNAL INITONLY Alias AS STRING
     INTERNAL INITONLY Flags AS DBFFieldFlags
     INTERNAL PROPERTY TypeCode AS STRING GET IIF(String.IsNullOrEmpty(SELF:Descriptor), "", SELF:Descriptor:Substring(0, 1):ToUpperInvariant())
-    INTERNAL PROPERTY FieldType AS DbFieldType GET IIF(String.IsNullOrEmpty(SELF:TypeCode), DbFieldType.Unknown, (DbFieldType)(BYTE)SELF:TypeCode[0])
+    INTERNAL INITONLY FieldType AS DbFieldType
 
     INTERNAL CONSTRUCTOR(name AS STRING, descriptor AS STRING, width AS INT, decimals AS INT, alias AS STRING, flags AS LONG)
         SELF:Name := name
         SELF:Descriptor := descriptor
+        SELF:FieldType := IIF(String.IsNullOrEmpty(descriptor), DbFieldType.Unknown, (DbFieldType)(BYTE)Char.ToUpperInvariant(descriptor[0]))
         SELF:Width := width
         SELF:Decimals := decimals
         SELF:Alias := alias

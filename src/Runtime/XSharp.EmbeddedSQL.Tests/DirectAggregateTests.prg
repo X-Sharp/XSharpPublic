@@ -23,12 +23,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(SqlOptimizationCount("SharedAggregateStates") - states == IIF(active, saved, 0), sql)
             RETURN
 
-        PRIVATE STATIC METHOD VerifyJoinCount(sql AS STRING, expected AS ARRAY, plan := "" AS STRING) AS VOID
+        PRIVATE STATIC METHOD VerifyJoinCount(sql AS STRING, expected AS ARRAY, plan := "" AS STRING, spans := 0 AS INT) AS VOID
             VAR counts := SqlOptimizationCount("JoinCountPlans")
+            VAR ranked := SqlOptimizationCount("JoinSpanCounts")
             VAR joins := IIF(plan == "", 0, SqlOptimizationCount(plan))
             BroadRangeTests.VerifyRows(sql, expected)
             VAR active := RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             Check.True(SqlOptimizationCount("JoinCountPlans") - counts == IIF(active .AND. plan != "", 1, 0), sql)
+            Check.True(SqlOptimizationCount("JoinSpanCounts") - ranked == IIF(active, spans, 0), sql)
             IF plan != ""
                 VerifySqlOptimization(plan, joins)
             ENDIF
@@ -60,6 +62,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount(sql + " AND k.Seq = b.MaybeId", {{3}}, "HashJoins")
                 VerifyJoinCount("SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON b.Rev = k.Id", {{0}}, "HashJoins")
 
+                VAR leftBuilds := SqlOptimizationCount("LeftBuildHashJoins")
+                VerifyJoinCount("SELECT COUNT(b.Id), CNT(k.Id), COUNT(*)" + source + " AND k.Seq = b.MaybeId", ;
+                    {{3, 3, 3}}, "HashJoins")
+                VerifySqlOptimization("LeftBuildHashJoins", leftBuilds)
+                leftBuilds := SqlOptimizationCount("LeftBuildHashJoins")
+                VerifyJoinCount("SELECT COUNT(k.Id) FROM count_keys k JOIN broad_rows b ON k.Id == b.Id", {{8}}, "HashJoins")
+                Check.Equal(leftBuilds, SqlOptimizationCount("LeftBuildHashJoins"))
+
                 VAR bySeq := "SELECT COUNT(*) FROM broad_rows b JOIN count_keys k ON ((Seq)) = (MaybeId)"
                 VerifyJoinCount(bySeq, {{4}}, "HashJoins")
                 VerifyJoinCount(bySeq + " AND (b.Id) == ((k.Id))", {{3}}, "HashJoins")
@@ -68,6 +78,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyJoinCount(bySeq + " AND k.Id <= b.Id", {{3}})
 
                 VerifyJoinCount("SELECT COUNT(k.Seq)" + source, {{7}})
+                VerifyJoinCount("SELECT COUNT(*), COUNT(k.Seq)" + source, {{8, 7}})
+                VerifyJoinCount("SELECT COUNT(k.Id + 1)" + source, {{8}})
                 VerifyJoinCount("SELECT COUNT(DISTINCT b.Id)" + source, {{2}})
                 VerifyJoinCount("SELECT COUNT(*), SUM(k.Id)" + source, {{8, 10}})
                 VerifyJoinCount("SELECT b.Id, COUNT(*)" + source + " GROUP BY b.Id ORDER BY b.Id", {{1, 6}, {2, 2}})
@@ -90,11 +102,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbSelectArea("broad_rows")
                 VAR sql := "SELECT COUNT(*) FROM count_keys k JOIN broad_rows b ON k.Id = b."
                 VerifyJoinCount(sql + "Id", {{3}}, "IndexJoins")
-                VerifyJoinCount(sql + "Twin", {{1079}}, "IndexJoins") // 65 + 949 + 65, then a miss.
+                VerifyJoinCount(sql + "Twin", {{1079}}, "IndexJoins", 1) // 65 + 949 + 65, then a miss.
+                VAR source := " FROM count_keys k JOIN broad_rows b ON k.Id = b.Twin"
+                VerifyJoinCount("SELECT COUNT(b.Id), CNT(k.Id), COUNT(*)" + source, {{1079, 1079, 1079}}, "IndexJoins", 1)
+                VerifyJoinCount("SELECT COUNT(b.MaybeId)" + source, {{1079}})
+                VerifyJoinCount(sql + "Twin WHERE b.Id <= 12", {{4}})
                 // The CDX covers only Twin. Extra rejects every even Id and both runs for key 2.
                 VerifyJoinCount(sql + "Twin AND k.Id = b.Extra", {{474}})
                 VAR byTwin := "SELECT COUNT(*) FROM count_keys k JOIN broad_rows b ON ((Twin)) == (k.Id)"
-                VerifyJoinCount(byTwin, {{1079}}, "IndexJoins")
+                VerifyJoinCount(byTwin, {{1079}}, "IndexJoins", 1)
                 VerifyJoinCount(byTwin + " AND (k.Id) = Extra", {{474}})
                 DbSelectArea("count_keys")
                 Check.Equal(3, (INT)RecNo())
@@ -128,7 +144,51 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 END TRY
                 SET OPTIMIZE OFF
                 VerifyJoinCount(sql + "Id", {{3}})
+                VerifyJoinCount(sql + "Twin", {{1079}})
             })
+            RETURN
+
+        PRIVATE STATIC METHOD AddJoinRun(key AS INT, length AS INT) AS VOID
+            FOR VAR n := 1 TO length
+                DbAppend()
+                FieldPut(1, key)
+            NEXT
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD JoinCountRuns() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                // Unsorted probes repeat the 66 and 4097 runs, then miss on an absent key and NULL.
+                FOREACH VAR key IN <INT>{System.Int32.MaxValue, 0, 9, -7, System.Int32.MinValue, 9, System.Int32.MaxValue}
+                    DbAppend()
+                    FieldPut(4, key)
+                NEXT
+                DbAppend()
+                FieldPut(4, -6)
+                DbAppend()
+                FieldPut(4, NULL)
+                DbGoTo(3)
+                CREATE CURSOR count_runs (Id I)
+                AddJoinRun(System.Int32.MinValue, 4096)
+                AddJoinRun(-7, 64)
+                AddJoinRun(0, 65)
+                AddJoinRun(9, 66)
+                AddJoinRun(System.Int32.MaxValue, 4097)
+                VAR sql := "SELECT COUNT(k.Id) FROM broad_rows b JOIN count_runs k ON b.MaybeId = k.Id"
+                DbSelectArea("broad_rows")
+                VerifyJoinCount(sql, {{12551}}, "HashJoins")
+                DbSelectArea("count_runs")
+                INDEX ON Id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(4000)
+                DbSelectArea("broad_rows")
+                VAR hits := SqlOptimizationCount("IndexJoinCacheHits")
+                VerifyJoinCount(sql, {{12551}}, "IndexJoins", 3)
+                Check.Equal(hits + 2, SqlOptimizationCount("IndexJoinCacheHits"))
+                DbSelectArea("count_runs")
+                Check.Equal(4000, (INT)RecNo())
+                Check.Equal(0, (INT)IndexOrd())
+            }, 0)
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

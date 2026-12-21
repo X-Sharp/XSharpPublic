@@ -118,6 +118,7 @@ INTERNAL CLASS SqlSelectAggregationContext
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
         SELF:Aggregates := aggregates
+        SELF:CurrencyAggregates := LOGIC[]{aggregates:Count}
         SELF:AggregateIndexMap := Dictionary<SqlAggregateExpressionContext, INT>{}
         SELF:AggregateEvaluators := SqlExpressionPlan[]{aggregates:Count}
         SELF:AggregateInputs := INT[]{aggregates:Count}
@@ -384,7 +385,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR context := SqlSelectAggregationContext{aggregates}
-        context:CurrencyAggregates := LOGIC[]{aggregates:Count}
         context:SourceRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         FOREACH VAR groupItem IN selectCtx:GroupByItems
             VAR resolvedGroupItem := ResolveGroupItem(groupItem, selectCtx)
@@ -769,15 +769,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
         NEXT
+        AccumulateGroupRow(GetAggregateGroup(context, keyValues), context, tableNames, outerJoinState)
+        RETURN
+
+    PRIVATE STATIC METHOD GetAggregateGroup(context AS SqlSelectAggregationContext, keyValues AS USUAL[]) AS SqlAggregateGroup
         IF !context:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
+            // A correlated scan owns its scratch buffer. GROUP BY can transfer its key instead.
+            IF context:LookupKey == NULL
+                keyValues := (USUAL[])keyValues:Clone()
+            ELSE
+                context:LookupKey := USUAL[]{keyValues:Length}
+            ENDIF
             group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, ;
                 (LONG)context:Groups:Count, context:GroupedCountOnly}
-            context:GroupsByKey[keyValues] := group
+            context:GroupsByKey:Add(keyValues, group)
             context:Groups:Add(group)
-            context:LookupKey := USUAL[]{keyValues:Length}
         ENDIF
-        AccumulateGroupRow(group, context, tableNames, outerJoinState)
-        RETURN
+        RETURN group
 
     PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
         tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID

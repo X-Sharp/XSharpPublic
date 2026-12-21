@@ -25,14 +25,16 @@ INTERNAL CLASS SqlDmlPlan
     INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL SubqueryResults AS SqlSubqueryResultStore
-    INTERNAL OuterScope AS SqlCorrelationScope
+    INTERNAL INITONLY SubqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
+    INTERNAL INITONLY OuterScope AS SqlCorrelationScope
+    INTERNAL INITONLY HasWhereSubquery AS LOGIC
 
-    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
-        SELF:SubqueryResults := subqueryResults
-        SELF:OuterScope := outerScope
-        outerScope:IsDml := TRUE
-        RETURN
+    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC, ;
+        whereClause AS SqlExpressionContext, nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
+        SELF:OuterScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
+        SELF:OuterScope:IsDml := TRUE
+        SELF:OuterScope:HasVolatileExpressions := hasVolatileExpressions
+        SELF:HasWhereSubquery := whereClause != NULL .AND. SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
 END CLASS
 
 INTERNAL CLASS SqlDmlSources
@@ -439,12 +441,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN joined
 
+    // Only the target is checked after write callbacks. A secondary alias may have been reopened.
+    PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
+        VAR scope := plan:OuterScope
+        VAR context := SqlExpressionEvaluationContext{scope:AliasScope, NULL, plan:SubqueryResults, NULL, scope:NullExtendedTables}
+        IF target != NULL .AND. !plan:HasWhereSubquery .AND. CanOptimizeSubqueries(scope) .AND. ;
+           DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
+           target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
+           target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
+            context:DirectFieldScope := scope:AliasScope
+        ENDIF
+        RETURN context
+
     PRIVATE STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasSetSubquery := FALSE AS LOGIC) AS VOID
         IF whereClause == NULL
             RETURN
         ENDIF
-        IF SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
+        IF plan:HasWhereSubquery
             IF hasSetSubquery
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
             ENDIF

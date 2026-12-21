@@ -19,15 +19,15 @@ INTERNAL CLASS SqlUpdateAssignment
     INTERNAL Expression AS SqlExpressionContext
     INTERNAL Evaluator AS CODEBLOCK
     INTERNAL ValuePlan AS SqlExpressionPlan
-    INTERNAL HasSubquery AS LOGIC
     INTERNAL NeedsSubqueryRefresh AS LOGIC
 END CLASS
 
 INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
     INTERNAL Assignments := List<SqlUpdateAssignment>{} AS List<SqlUpdateAssignment>
 
-    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
-        SUPER(subqueryResults, outerScope)
+    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC, ;
+        whereClause AS SqlExpressionContext, nullExtendedTables AS Dictionary<STRING,LOGIC>)
+        SUPER(aliases, hasVolatileExpressions, whereClause, nullExtendedTables)
         RETURN
 END CLASS
 
@@ -51,8 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR sources := PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
                 derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
 
-            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, ;
-                hasVolatileExpressions, sources?:OuterState?:NullExtendedTables)
+            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
             CheckWriteTarget(targetInfo:Target)
             LOCAL updatedCount AS LONG
             IF sources == NULL
@@ -97,38 +96,46 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
-        targetArea AS STRING, aliases AS Dictionary<STRING,STRING>, ;
-        hasVolatileExpressions AS LOGIC, nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlUpdatePlan
-        VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR outerScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
-        outerScope:HasVolatileExpressions := hasVolatileExpressions
-        VAR evaluationContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
-        VAR plan := SqlUpdatePlan{subqueryResults, outerScope}
+        targetInfo AS SqlDmlTargetInfo, aliases AS Dictionary<STRING,STRING>, ;
+        hasVolatileExpressions AS LOGIC, sources AS SqlDmlSources) AS SqlUpdatePlan
+        VAR nullExtendedTables := sources?:OuterState?:NullExtendedTables
+        VAR plan := SqlUpdatePlan{aliases, hasVolatileExpressions, updateContext:WhereClause, nullExtendedTables}
+        VAR evaluationContext := DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
+        // A subquery in a later assignment also prevents binding earlier operands.
+        VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
+        FOR VAR i := 1 TO facts:Length
+            facts[i] := SqlExpressionAnalysis.Analyze(updateContext:ValueList[i - 1])
+            setSubqueryCount += facts[i]:SubqueryCount
+        NEXT
+        IF setSubqueryCount > 0
+            evaluationContext:DirectFieldScope := NULL
+        ENDIF
 
-        DbSelectArea(targetArea)
+        DbSelectArea(targetInfo:TargetArea)
         FOR LOCAL assignmentIndex := 0 AS INT TO updateContext:ColumnList:Count - 1
             VAR expression := updateContext:ValueList[assignmentIndex]
-            VAR analysis := SqlExpressionAnalysis.Analyze(expression)
+            VAR analysis := facts[assignmentIndex + 1]
             VAR assignment := SqlUpdateAssignment{}
             assignment:ColumnName := updateContext:ColumnList[assignmentIndex]
             assignment:Expression := expression
-            assignment:HasSubquery := analysis:ContainsSubquery
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
                 THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
-            IF assignment:HasSubquery
-                SqlEngine.ValidateNestedSubqueries(expression, outerScope)
-                setSubqueryCount += analysis:SubqueryCount
-                assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, outerScope, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+            IF analysis:ContainsSubquery
+                SqlEngine.ValidateNestedSubqueries(expression, plan:OuterScope)
+                assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, plan:OuterScope, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
             ENDIF
-            IF assignment:HasSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
+            IF analysis:ContainsSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
-            ELSE
-                VAR assignmentText := expression:ToResolvedString(outerScope:AliasScope)
+            ELSEIF evaluationContext:DirectFieldScope != NULL
+                assignment:ValuePlan := BindSelectField(expression, evaluationContext:DirectFieldScope)
+            ENDIF
+            IF assignment:ValuePlan == NULL
+                VAR assignmentText := expression:ToResolvedString(plan:OuterScope:AliasScope)
                 assignment:Evaluator := MCompile(assignmentText)
                 IF assignment:Evaluator == NULL
                     THROW Error{"Could not compile UPDATE assignment: " + assignmentText}

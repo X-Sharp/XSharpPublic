@@ -196,6 +196,45 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        PRIVATE STATIC METHOD RunWithShortJoinSource(execute AS Action) AS VOID
+            // Twin = 1 occupies records 1..949. The lower rank probe also reads
+            // the first key in the tag, Twin = 0, in the last ten records.
+            VAR stream := (FileStream)DbInfo(DBI_FILESTREAM)
+            VAR tail := BYTE[]{11 * RecSize()}
+            VAR offset := stream:Length - tail:Length
+            Check.True(stream:SafeReadAt(offset, tail, tail:Length))
+            TRY
+                stream:SetLength(offset)
+                execute()
+            FINALLY
+                Check.True(stream:SafeWriteAt(offset, tail, tail:Length))
+            END TRY
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD JoinSpanReadFailure() AS VOID
+            BroadRangeTests.WithPointRows(FALSE, { =>
+                CREATE CURSOR feed (id I)
+                INSERT INTO feed VALUES (1)
+                DbSelectArea("broad_rows")
+                VAR sql := "SELECT COUNT(*) FROM feed f JOIN broad_rows b ON f.id = b.twin"
+                VAR spans := SqlOptimizationCount("JoinSpanCounts")
+                _TALLY := 77
+                RunWithShortJoinSource({ =>
+                    VAR failure := Check.ThrowsAny<RddError>({ => __SqlSelect(sql + " INTO CURSOR broad_out") })
+                    Check.Equal((DWORD)Gencode.EG_READ, failure:GenCode)
+                })
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("broad_out"))
+                Check.Equal("BROAD_ROWS", Alias())
+                Check.Equal(512, (INT)RecNo())
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(spans, SqlOptimizationCount("JoinSpanCounts"))
+                BroadRangeTests.VerifyRows(sql, {{949}})
+                Check.Equal(spans + 1, SqlOptimizationCount("JoinSpanCounts"))
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD InsertSelectTargetPosition(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

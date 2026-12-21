@@ -1,4 +1,5 @@
-﻿USING XSharp.TestSupport
+﻿USING System
+USING XSharp.TestSupport
 USING XSharp.VFP
 USING Xunit
 USING Check := Xunit.Assert
@@ -79,6 +80,92 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VAR changed := n >= 33 .AND. n <= 992
                     Check.Equal(1025 - n + IIF(changed, 1, 0), (INT)FieldGet(1))
                     Check.Equal(changed, Deleted())
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(256, 256, 0), InlineData(257, 257, 1)];
+        [InlineData(8192, 257, 1), InlineData(8193, 512, 0), InlineData(8193, 513, 1)];
+        PUBLIC METHOD DeferredDeleteBoundary(size AS INT, hits AS INT, promotions AS INT) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR dmlfeed (cutoff I)
+                INSERT INTO dmlfeed VALUES (hits)
+                CREATE CURSOR dmlrows (id I)
+                FOR VAR n := 1 TO size
+                    DbAppend()
+                    FieldPut(1, n)
+                NEXT
+                // At 8193 records the first 256 matches are too sparse. Wait for the next resize.
+                VAR before := SqlOptimizationCount("DeferredDeleteBitmaps")
+                DELETE dmlrows FROM dmlfeed f WHERE dmlrows.id <= f.cutoff
+                Check.Equal(promotions, SqlOptimizationCount("DeferredDeleteBitmaps") - before)
+                Check.Equal(hits, (INT)_TALLY)
+                Check.Equal(size, (INT)RecNo())
+                FOR VAR n := 1 TO size
+                    DbGoTo(n)
+                    Check.Equal(n <= hits, Deleted())
+                NEXT
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD CreateDeleteFeed() AS VOID
+            CREATE CURSOR dmlfeed (grp I)
+            INSERT INTO dmlfeed VALUES (1)
+            INSERT INTO dmlfeed VALUES (1)
+            DbSelectArea("broad_rows")
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD DeferredDeleteReplay(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                CreateDeleteFeed()
+                RuntimeState.Optimize := optimize
+                DbGoTo(512)
+                DbDelete()
+                SET DELETED ON
+                VAR before := SqlOptimizationCount("DeferredDeleteBitmaps")
+                // Even physical records match twice. Record 512 is already deleted and 961 is a miss.
+                DELETE broad_rows FROM dmlfeed f WHERE broad_rows.Extra = f.grp AND broad_rows.Rev <= 961
+                VerifyTarget(479, 961)
+                DELETE FROM broad_rows WHERE NOT EXISTS (SELECT f.grp FROM dmlfeed f WHERE f.grp = broad_rows.Extra)
+                VerifyTarget(512, 1024)
+                Check.Equal(IIF(disabled .OR. !optimize, 0, 2), SqlOptimizationCount("DeferredDeleteBitmaps") - before)
+                FOR VAR n := 1 TO 1024
+                    DbGoTo(n)
+                    Check.Equal(n <= 961 .OR. n % 2 == 1, Deleted())
+                NEXT
+            }, 1024)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DeferredDeleteFailure() AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                CreateDeleteFeed()
+                VAR before := SqlOptimizationCount("DeferredDeleteBitmaps")
+                _TALLY := 77
+                Check.ThrowsAny<OverflowException>({ => __SqlDelete("DELETE FROM broad_rows WHERE " + ;
+                    "EXISTS (SELECT f.grp FROM dmlfeed f WHERE f.grp = broad_rows.Extra) AND CAST(Rev + 2147483048.0 AS I) > 0") })
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal(600, (INT)RecNo())
+                Check.Equal(before + 1, SqlOptimizationCount("DeferredDeleteBitmaps"))
+                FOR VAR n := 1 TO 1024
+                    DbGoTo(n)
+                    Check.False(Deleted())
+                NEXT
+
+                // Replay must stop on the second physical match without retrying the failed write.
+                Check.True(MakeTransactable())
+                BEGIN TRANSACTION
+                USING VAR fault := TransactionFault{"stage.record", "", 1, 1}
+                _TALLY := 77
+                Check.ThrowsAny<Exception>({ => __SqlDelete("DELETE broad_rows FROM dmlfeed f WHERE broad_rows.Extra = f.grp") })
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal(4, (INT)RecNo())
+                Check.Equal(before + 2, SqlOptimizationCount("DeferredDeleteBitmaps"))
+                END TRANSACTION
+                FOR VAR n := 1 TO 1024
+                    DbGoTo(n)
+                    Check.Equal(n == 2, Deleted())
                 NEXT
             }, 1024)
             RETURN

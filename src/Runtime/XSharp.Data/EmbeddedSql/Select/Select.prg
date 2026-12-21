@@ -174,7 +174,6 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
     INTERNAL WriteAlias AS STRING
     INTERNAL WriteRdd AS IRdd
-    INTERNAL ColumnFieldTypes AS STRING[]
     INTERNAL SelfReplacing AS LOGIC
     INTERNAL OriginalTarget AS IRdd
     INTERNAL ExistingResultArea AS DWORD
@@ -211,7 +210,7 @@ INTERNAL CLASS SqlSelectOutputPlan
 
     INTERNAL METHOD WriteOrderedRows(count AS INT) AS VOID
         FOR VAR i := 0 TO count - 1
-            SqlEngine.AppendSelectResult(SELF:WriteRdd, SELF:ColumnFieldTypes, SELF:OrderedRows[i]:Values)
+            SqlEngine.AppendSelectResult(SELF:WriteRdd, SELF:FieldList, SELF:OrderedRows[i]:Values)
             SELF:WrittenRowCount++
         NEXT
         RETURN
@@ -241,11 +240,13 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC CorrelatedExistsPlans AS INT
     INTERNAL STATIC CorrelatedScalarPlans AS INT
+    INTERNAL STATIC SharedCorrelationScans AS INT
     INTERNAL STATIC CorrelationIndexPlans AS INT
     INTERNAL STATIC CorrelationIndexProbes AS INT
     INTERNAL STATIC CorrelationIndexRows AS INT
     INTERNAL STATIC CorrelationBitmapProbes AS INT
     INTERNAL STATIC JoinCountPlans AS INT
+    INTERNAL STATIC JoinSpanCounts AS INT
     INTERNAL STATIC CorrelationIndexFallbacks AS INT
     INTERNAL STATIC CorrelationOuterSelections AS INT
     INTERNAL STATIC CorrelationCandidateReuses AS INT
@@ -258,6 +259,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
     INTERNAL STATIC CompactDmlRows AS INT
+    INTERNAL STATIC DeferredDeleteBitmaps AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC IndexJoinCacheHits AS INT
@@ -647,13 +649,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 tableNames:Count == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:GroupByItems:Count == 0 .AND. ;
                 selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)
             VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := CanOptimizeSubqueries(childCorrelationScope)}
-            FOREACH VAR projectionExpression IN selectCtx:SelectList
-                PrepareSubqueryExpression(projectionExpression, childCorrelationScope, ;
+            LOCAL projectionRefresh := NULL AS LOGIC[]
+            VAR nextShared := 0
+            FOR VAR i := 0 TO selectCtx:SelectList:Count - 1
+                IF childCorrelationScope:CanProbeCorrelation .AND. subqueryResults:StableSelect .AND. ;
+                   i >= nextShared .AND. i + 1 < selectCtx:SelectList:Count .AND. ;
+                   UnwrapParens(selectCtx:SelectList[i]) IS SqlSubqueryExpressionContext .AND. ;
+                   UnwrapParens(selectCtx:SelectList[i + 1]) IS SqlSubqueryExpressionContext .AND. ;
+                   TryPrepareSharedAggregates(selectCtx, i, childCorrelationScope, subqueryResults, OUT nextShared)
+                    i := nextShared - 1
+                    LOOP
+                ENDIF
+                IF PrepareSubqueryExpression(selectCtx:SelectList[i], childCorrelationScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    projectionRefresh ??= LOGIC[]{selectCtx:SelectList:Count}
+                    projectionRefresh[i + 1] := TRUE
+                ENDIF
             NEXT
 
             LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
-                subqueryResults, aliasScope, childCorrelationScope, nullExtendedTables) AS List<SqlSelectProjection>
+                subqueryResults, aliasScope, projectionRefresh, nullExtendedTables) AS List<SqlSelectProjection>
             IF resolvedLongFieldNames != NULL
                 resolvedLongFieldNames:Clear()
                 FOREACH VAR projection IN projections
@@ -687,7 +702,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // The prepared join source already owns and evaluates its ON predicates.
             VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
                 PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
-                    wherePlan, multiTableWhereCandidates, childCorrelationScope))
+                    wherePlan, multiTableWhereCandidates, childCorrelationScope, subquery == NULL))
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             IF aggregateMode
@@ -1060,7 +1075,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
         LOCAL writeRdd := outputPlan:WriteRdd AS IRdd
-        LOCAL columnFieldTypes := outputPlan:ColumnFieldTypes AS STRING[]
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
         LOCAL hasWhereClause := state:AccessPlan:RequiresWhereEvaluation AS LOGIC
@@ -1113,7 +1127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
             List<USUAL>{}, NULL) AS List<USUAL>
 
-        VAR countCursor := IIF(aggregateMode .AND. subquery == NULL .AND. state:JoinPlan:CountMatches, state:JoinPlan:Cursor, NULL)
+        VAR countCursor := IIF(state:JoinPlan:Cursor?:CountOnly == TRUE, state:JoinPlan:Cursor, NULL)
         IF countCursor != NULL
             aggregationContext:Groups[0]:CountRowsOnly := TRUE
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinCountPlans)
@@ -1178,7 +1192,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF countCursor != NULL
-                aggregationContext:Groups[0]:InputCount += countCursor:ConsumeMatches()
+                aggregationContext:Groups[0]:InputCount += countCursor:MatchCount
                 LOOP
             ELSEIF aggregateMode
                 AccumulateSelectAggregationRow(aggregationContext, tableNames, outerJoinState)
@@ -1258,7 +1272,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     spare := NULL
                 ENDIF
             ELSEIF tieRow == NULL
-                EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
+                EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd)
             ENDIF
 
             recordCount++
@@ -1298,7 +1312,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     LOOP
                 ENDIF
                 IF maxRecords <= 0 .OR. recordCount < maxRecords
-                    EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
+                    EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd)
                 ENDIF
                 recordCount++
             NEXT

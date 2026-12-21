@@ -201,6 +201,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN FALSE
         ENDIF
+        VAR scalarMemo := result:ScalarMemo
+        LOCAL memoKeyBuffer := NULL AS USUAL[]
+        VAR probeFirst := scalarMemo != NULL .AND. mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. ;
+            result:IsPrepared .AND. outerScope != NULL .AND. scalarMemo:ValidatedScope == outerScope
+        IF probeFirst .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR cachedValue)
+            result:Value := cachedValue
+            RETURN TRUE
+        ENDIF
         IF ShouldSkipSubqueryPreparation(scalarQuery, result:IsPrepared, outerScope, mode, ;
             OUT VAR scalarCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
@@ -216,9 +224,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN DeferCorrelatedSubquery(expression, outerScope, result, subqueryResults)
         ENDIF
 
-        VAR scalarMemo := result:ScalarMemo
-        LOCAL memoKeyBuffer := NULL AS USUAL[]
-        IF scalarMemo != NULL .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR memoValue)
+        // A miss already captured the key to store after successful execution.
+        IF scalarMemo != NULL .AND. !probeFirst .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR memoValue)
             result:Value := memoValue
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)

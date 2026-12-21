@@ -44,6 +44,7 @@ INTERNAL CLASS SqlCorrelatedKeyProbe
 END CLASS
 
 INTERNAL CLASS SqlCorrelatedScalarMemo
+    INTERNAL ValidatedScope AS SqlCorrelationScope
     INTERNAL CanShortcutNull AS LOGIC
     INTERNAL NullKeyValue AS USUAL
     PRIVATE _values AS Dictionary<USUAL[],USUAL>

@@ -137,7 +137,13 @@ INTERNAL CLASS SqlExpressionFacts
 END CLASS
 
 INTERNAL STATIC CLASS SqlExpressionAnalysis
+    PRIVATE STATIC INITONLY Empty := SqlExpressionFacts{} AS SqlExpressionFacts
+
     INTERNAL STATIC METHOD Analyze(expression AS SqlExpressionContext) AS SqlExpressionFacts
+        IF expression == NULL .OR. expression IS SqlNameExpressionContext .OR. ;
+           (expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type != XTokenType.NULL)
+            RETURN Empty
+        ENDIF
         VAR facts := SqlExpressionFacts{}
         Visit(expression, facts, FALSE)
         RETURN facts

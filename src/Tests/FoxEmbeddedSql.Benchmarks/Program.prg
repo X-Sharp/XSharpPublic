@@ -45,8 +45,10 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ResidualScan", { warmup, runs => ResidualScanBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RepeatedSelect", { warmup, runs => RepeatedSelectBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DenseDml", { warmup, runs => DenseDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DmlExecution", { warmup, runs => DmlExecutionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DuplicateSourceDml", { warmup, runs => DuplicateSourceDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StatementSetup", { warmup, runs => StatementSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectFields", { warmup, runs => DirectFieldsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectJoinFields", { warmup, runs => DirectJoinFieldsBenchmark(warmup, runs) }})
@@ -1183,6 +1185,56 @@ STATIC FUNCTION CandidateStatement(sql AS STRING, deleting AS LOGIC) AS Action
         RETURN { => __SqlDelete(sql) }
     ENDIF
     RETURN { => __SqlUpdate(sql) }
+
+FUNCTION DmlExecutionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR dml_keys (grp I)
+    FOR VAR n := 0 TO 99
+        DbAppend()
+        FieldPut(1, n)
+    NEXT
+    CREATE CURSOR dml_rows (id I, grp I, qty I, active L)
+    FOR VAR n := 1 TO 20000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 100)
+        FieldPut(4, n % 100 < 50)
+    NEXT
+    DbGoTop()
+    LOCAL measure := { sql, pct, deleting =>
+        Console.WriteLine("  " + sql)
+        VAR elapsed := MeasureStatement(CandidateStatement(sql, deleting), NULL, warmups, iterations, FALSE, { =>
+            IF _TALLY != pct * 200 .OR. RecNo() != 20000
+                THROW Exception{"Unexpected DML tally or target position"}
+            ENDIF
+            FOR VAR n := 1 TO 20000
+                DbGoTo(n)
+                VAR matched := n % 100 < pct
+                IF Deleted() != (deleting .AND. matched) .OR. (INT)FieldGet(3) != IIF(!deleting .AND. matched, n, 0)
+                    THROW Exception{i"Unexpected DML result at row {n}"}
+                ENDIF
+                IF matched
+                    IF deleting
+                        RECALL
+                    ELSE
+                        FieldPut(3, 0)
+                    ENDIF
+                ENDIF
+            NEXT
+            DbGoTop()
+        }, NULL)
+        Console.WriteLine(i"  Median {elapsed:F3} ms")
+    } AS Action<STRING, INT, LOGIC>
+    measure("UPDATE dml_rows SET qty = id", 100, FALSE)
+    measure("UPDATE dml_rows SET qty = id WHERE active", 50, FALSE)
+    measure("DELETE FROM dml_rows WHERE grp < 1", 1, TRUE)
+    FOREACH VAR pct IN <INT>{1, 90}
+        VAR hashes := SqlOptimizationCount("HashJoins")
+        measure(i"DELETE dml_rows FROM dml_keys k WHERE dml_rows.grp = k.grp AND k.grp < {pct}", pct, TRUE)
+        VerifySqlOptimization("HashJoins", hashes)
+    NEXT
+    RETURN
 
 FUNCTION MaterializeSubqueriesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON

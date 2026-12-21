@@ -97,7 +97,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
             TRY
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
-                VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
                 IF streamAll
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
@@ -107,15 +106,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         SqlWorkarea.GoTopChecked(source)
                         DO WHILE !source:EoF
                             ReadNextUnionRow(source, values)
-                            AppendSelectResult(resultRdd, columnTypes, values)
+                            AppendSelectResult(resultRdd, mergedStruct, values)
                             rowCount++
                         ENDDO
                     NEXT
                 ELSEIF selectCtx:OrderByClause:Count > 0
-                    WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
+                    WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
                 ELSE
                     FOREACH VAR row IN unionRows
-                        AppendSelectResult(resultRdd, columnTypes, row)
+                        AppendSelectResult(resultRdd, mergedStruct, row)
                     NEXT
                 ENDIF
 
@@ -149,7 +148,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS SqlFieldDefinition[], ;
-        columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
+        unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
         longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
@@ -174,7 +173,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN left:CompareTo(right)
         })
         FOREACH VAR orderedRow IN orderedRows
-            AppendSelectResult(resultRdd, columnTypes, unionRows[orderedRow])
+            AppendSelectResult(resultRdd, firstStruct, unionRows[orderedRow])
         NEXT
         RETURN
 

@@ -488,23 +488,20 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _outerCandidates AS IList<LONG>
     PRIVATE _outerCandidateIndex AS INT
     PRIVATE _currentMatches AS List<LONG>
+    INTERNAL INITONLY CountOnly AS LOGIC
+    INTERNAL MatchCount AS LONG
     PRIVATE _matchIndex AS INT
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
 
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS IList<LONG>, ;
-        hashLookup AS SqlJoinHashLookup, indexLookup AS SqlJoinIndexLookup)
+        hashLookup AS SqlJoinHashLookup, indexLookup AS SqlJoinIndexLookup, countOnly AS LOGIC)
+        SELF:CountOnly := countOnly
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "join outer table")
         SELF:_hashLookup := hashLookup
         SELF:_indexLookup := indexLookup
         SELF:_outerCandidates := outerCandidates
         RETURN
-
-    // The first pair has already passed ON and WHERE. Leave cached lists intact.
-    INTERNAL METHOD ConsumeMatches() AS LONG
-        VAR count := SELF:_currentMatches:Count - SELF:_matchIndex + 1
-        SELF:_matchIndex := SELF:_currentMatches:Count
-        RETURN count
 
     INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
@@ -540,6 +537,16 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
+            IF SELF:CountOnly
+                VAR count := IIF(SELF:_indexLookup != NULL, SELF:_indexLookup:FindCount(), SELF:_hashLookup:FindCount())
+                IF count == NULL .OR. count:Matches == 0
+                    LOOP
+                ENDIF
+                outerRecNo := SELF:_currentOuterRecNo
+                innerRecNo := count:First
+                SELF:MatchCount := count:Matches
+                RETURN TRUE
+            ENDIF
             SELF:_currentMatches := IIF(SELF:_indexLookup != NULL, SELF:_indexLookup:FindMatches(), SELF:_hashLookup:FindMatches())
             SELF:_matchIndex := 0
         ENDDO

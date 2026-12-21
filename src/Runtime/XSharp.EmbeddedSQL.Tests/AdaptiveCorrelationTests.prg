@@ -148,6 +148,125 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.False(Used("broad_out"))
             RETURN
 
+        PRIVATE STATIC METHOD CreateScanRows() AS VOID
+            SET DELETED OFF
+            CREATE CURSOR broad_rows (Id I, Twin I NULL, MaybeId I NULL, Qty N(8,2) NULL)
+            INSERT INTO broad_rows VALUES (1, 2, 1, 1.25)
+            INSERT INTO broad_rows VALUES (1, 2, 3, 2.25)
+            INSERT INTO broad_rows VALUES (3, 2, .NULL., .NULL.)
+            INSERT INTO broad_rows VALUES (8, 7, .NULL., .NULL.)
+            INSERT INTO broad_rows VALUES (7, 8, 8, 8.50)
+            INSERT INTO broad_rows VALUES (7, .NULL., 99, 99)
+            DbGoTo(2)
+            CreateKeys()
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyScans(sql AS STRING, expected AS ARRAY, plans AS INT, scans := 1 AS INT) AS VOID
+            VAR before := SqlOptimizationCount("SharedCorrelationScans")
+            VAR scalars := SqlOptimizationCount("CorrelatedScalarPlans")
+            BroadRangeTests.VerifyRows(sql, expected)
+            VAR active := RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+            Check.True(SqlOptimizationCount("SharedCorrelationScans") - before == IIF(active, scans, 0), sql)
+            Check.True(SqlOptimizationCount("CorrelatedScalarPlans") - scalars == IIF(active, plans, 0), sql)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SharedScans(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateScanRows()
+                VAR sql := "SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits, (SELECT CNT(r.MaybeId)" + ByTwin + ;
+                    " AS Known, (SELECT SUM(s.MaybeId) FROM broad_rows s WHERE k.Id == s.Twin) AS Total," + ;
+                    " (SELECT AVG(r.Qty)" + ByTwin + " AS Mean, (SELECT MIN(r.MaybeId)" + ByTwin + ;
+                    " AS LowId, (SELECT MAX(r.MaybeId)" + ByTwin + " AS HighId" + Source
+                VerifyScans(sql, {{3,2,4,1.75,1,3}, {1,0,NULL,NULL,NULL,NULL}, {3,2,4,1.75,1,3}, ;
+                    {0,0,NULL,NULL,NULL,NULL}, {0,0,NULL,NULL,NULL,NULL}, {1,1,8,8.5,8,8}, {0,0,NULL,NULL,NULL,NULL}}, 6)
+                // No output row is available to infer types from.
+                __SqlSelect(sql + " WHERE k.Seq = 0 INTO CURSOR broad_out")
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "N", 10, 0, TRUE)
+                VerifySchemaColumn(schema, 3, "I", 4, 0, TRUE)
+                VerifySchemaColumn(schema, 4, "N", 16, 2, TRUE)
+                VerifyTable(0, sql, TRUE)
+                DbSelectArea("broad_rows")
+                // A plain field separates two independently shareable groups.
+                VAR byPair := " FROM broad_rows r WHERE r.Twin = k.Id AND r.Id = k.Item)"
+                VerifyScans("SELECT (SELECT COUNT(*)" + byPair + " AS Hits, (SELECT SUM(r.MaybeId)" + byPair + ;
+                    " AS Total, k.Seq, (SELECT CNT(*)" + ByTwin + " AS Twins, (SELECT MAX(r.Id)" + ByTwin + ;
+                    " AS HighId" + Source + " WHERE k.Seq <= 3", {{2,4,1,3,3}, {1,NULL,2,1,8}, {0,NULL,3,3,3}}, 4, 2)
+                DbSelectArea("corr_keys")
+                Check.Equal(3, (INT)RecNo())
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SharedCounts(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateScanRows()
+                // Most inner keys have no outer probe.
+                FOR VAR n := 1 TO 1024
+                    DbAppend()
+                    FieldPut(2, n + 3000)
+                NEXT
+                DbGoTo(2)
+                VAR sql := "SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits"
+                VerifyScans(sql + Source, {{3}, {1}, {3}, {0}, {0}, {1}, {0}}, 1, 0)
+                sql += ", (SELECT CNT(r.Id)" + ByTwin + " AS AllIds, (SELECT COUNT(r.MaybeId)" + ByTwin + " AS Known" + Source
+                VerifyScans(sql, {{3,3,2}, {1,1,0}, {3,3,2}, {0,0,0}, {0,0,0}, {1,1,1}, {0,0,0}}, 3)
+                Check.True(DbZap())
+                VerifyScans(sql + " WHERE k.Seq = 1", {{0,0,0}}, 3)
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SharedScanGuards() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateScanRows()
+                VAR before := SqlOptimizationCount("SharedCorrelationScans")
+                VAR prefix := "SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits, "
+                VAR suffix := Source + " WHERE k.Seq = 1"
+                VAR minimum := "(SELECT MIN(r.Id)" + ByTwin + " AS LowId"
+                BroadRangeTests.VerifyRows(prefix + "k.Seq, " + minimum + suffix, {{3,1,1}})
+                BroadRangeTests.VerifyRows(prefix + "(SELECT COUNT(DISTINCT r.Id)" + ByTwin + " AS Kinds" + suffix, {{3,2}})
+                BroadRangeTests.VerifyRows(prefix + "(SELECT SUM(r.Id + 1)" + ByTwin + " AS Total" + suffix, {{3,8}})
+                VAR secondCount := prefix + "(SELECT COUNT(*) FROM broad_rows r WHERE "
+                BroadRangeTests.VerifyRows(secondCount + "r.Twin = k.Item) AS ByItem" + suffix, {{3,0}})
+                BroadRangeTests.VerifyRows(secondCount + "r.Id = k.Id) AS ById" + suffix, {{3,0}})
+                BroadRangeTests.VerifyRows(secondCount + "r.Twin = k.Id AND r.Id = 3) AS Third" + suffix, {{3,1}})
+                BroadRangeTests.VerifyRows(secondCount + "r.Twin = k.Id UNION SELECT COUNT(*)" + ByTwin + " AS Merged" + suffix, {{3,3}})
+                BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(*) FROM broad_rows r WHERE r.Twin = k.Id AND r.Id = k.Item) AS Hits," + ;
+                    " (SELECT SUM(r.MaybeId) FROM broad_rows r WHERE r.Id = k.Item AND r.Twin = k.Id) AS Total" + suffix, {{2,4}})
+                // The explicit outer alias shadows the inner table's physical name.
+                VAR shadow := " FROM broad_rows r WHERE r.Twin = broad_rows.Id)"
+                BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(*)" + shadow + " AS Hits, (SELECT SUM(broad_rows.Id)" + ;
+                    shadow + " AS Total FROM corr_keys broad_rows WHERE broad_rows.Seq = 1", {{3,6}})
+                VAR sql := prefix + minimum + suffix
+                BroadRangeTests.VerifyRows(sql + " AND SqlVolatileProbe(k.Seq) = 1", {{3,1}})
+                CREATE CURSOR corr_other (Id I, Twin I NULL)
+                INSERT INTO corr_other VALUES (9, 2)
+                DbSelectArea("broad_rows")
+                BroadRangeTests.VerifyRows(prefix + "(SELECT MIN(r.Id) FROM corr_other r WHERE r.Twin = k.Id) AS LowId" + suffix, {{3,9}})
+                BroadRangeTests.VerifyRows(prefix + minimum + Source + ", corr_other t WHERE k.Seq = 1", {{3,1}})
+                DbSetFilter("Id > 1")
+                BroadRangeTests.VerifyRows(sql, {{3,1}})
+                DbClearFilter()
+                DbDelete()
+                SET DELETED ON
+                BroadRangeTests.VerifyRows(sql, {{2,1}})
+                SET DELETED OFF
+                Check.True(MakeTransactable())
+                BEGIN TRANSACTION
+                TRY
+                    BroadRangeTests.VerifyRows(sql, {{3,1}})
+                FINALLY
+                    ROLLBACK
+                END TRY
+                INDEX ON Twin TAG bytwin
+                OrdSetFocus(0)
+                BroadRangeTests.VerifyRows(sql, {{3,1}})
+                Check.Equal(before, SqlOptimizationCount("SharedCorrelationScans"))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ReuseIsolation(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

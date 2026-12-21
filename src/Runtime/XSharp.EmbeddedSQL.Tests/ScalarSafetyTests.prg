@@ -34,6 +34,67 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MemoRefresh(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                INSERT INTO sc_outer VALUES (6, .NULL., 1, 0)
+                INSERT INTO sc_outer VALUES (7, .NULL., 1, 0)
+                INSERT INTO sc_outer VALUES (8, 2, 1, 0)
+                VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+                VAR executions := SqlOptimizationCount("ScalarExecutions")
+                // A NULL first component can still match the second branch.
+                SELECT o.seq, (SELECT SUM(a.grp) FROM sc_left a WHERE a.id = o.id GROUP BY a.id ;
+                    UNION SELECT SUM(b.id) FROM sc_right b WHERE b.id = o.grp GROUP BY b.id) AS amount ;
+                    FROM sc_outer o INTO CURSOR sc_result
+                VerifyTable(8, "Repeated and changed UNION keys", TRUE, ;
+                    {{1,7}, {2,7}, {3,NULL}, {4,7}, {5,NULL}, {6,1}, {7,1}, {8,1}})
+                Check.Equal(IIF(disabled, 0, 3), SqlOptimizationCount("CorrelatedScalarCacheHits") - hits)
+                Check.Equal(IIF(disabled, 8, 5), SqlOptimizationCount("ScalarExecutions") - executions)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MemoAliasChange(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                PRIVATE wanted := 7
+                VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+                VAR executions := SqlOptimizationCount("ScalarExecutions")
+                // SPACE has dynamic width. The first result opens m, so the next row must
+                // validate m.wanted again even though it repeats the first key.
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT SPACE(o.seq) AS filler FROM sc_outer o WHERE 7 = ;
+                        (SELECT a.grp FROM sc_left a WHERE a.id = o.id AND a.grp = m.wanted GROUP BY a.grp) INTO CURSOR m
+                })
+                Check.Contains("Unknown table alias in subquery", failure:Message)
+                Check.Equal(1, SqlOptimizationCount("ScalarExecutions") - executions)
+                Check.Equal(hits, SqlOptimizationCount("CorrelatedScalarCacheHits"))
+                Check.False(Used("m"))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MemoMissAfterHit(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                INSERT INTO sc_left VALUES (2, 8)
+                INSERT INTO sc_left VALUES (2, 9)
+                DbSelectArea("sc_outer")
+                DbGoTo(2)
+                VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+                VAR executions := SqlOptimizationCount("ScalarExecutions")
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT o.seq FROM sc_outer o WHERE 7 = ;
+                        (SELECT a.grp FROM sc_left a WHERE a.id = o.id GROUP BY a.grp) INTO CURSOR sc_fail
+                })
+                Check.Contains("more than one record", failure:Message)
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - hits)
+                Check.Equal(IIF(disabled, 3, 2), SqlOptimizationCount("ScalarExecutions") - executions)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal(2, (INT)RecNo())
+                Check.False(Used("sc_fail"))
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD JoinedScalar(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 VAR plans := SqlOptimizationCount("CorrelatedScalarCachePlans")

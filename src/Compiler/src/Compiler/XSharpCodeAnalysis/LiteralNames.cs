@@ -87,6 +87,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string AxitMethod = "AXIT";
         internal const string DoDefault = "DODEFAULT";
         internal const string VarType = "VARTYPE";
+        internal const string Parameters = "PARAMETERS";
     }
     internal static class XSharpSpecialNames
     {
@@ -139,6 +140,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string ParenExprSuffix = "$ParenExpr$";
         internal const string XppStaticClassPrefix = "Xs$XppStaticClasses";
         internal const string ThisForm = "Xs$ThisForm";
+
+        internal const string ExitTryLabel = "Xs$ExitTry";
         internal const string FindForm = "FindForm";
         internal const string This = "Xs$This";
         internal const string FunctionsClass = "Functions";

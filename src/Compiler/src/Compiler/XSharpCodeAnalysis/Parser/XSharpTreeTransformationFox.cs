@@ -293,9 +293,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private HashSet<XP.TryStmtContext> _tryStmtsExited;
         private string ExitTryLabel(XP.TryStmtContext context)
         {
-            return "Xs$ExitTry" + UniqueNameSuffix(context);
+            return XSharpSpecialNames.ExitTryLabel + UniqueNameSuffix(context);
         }
-        private XP.TryStmtContext FindTryForExit(XP.JumpStmtContext context)
+        private XP.TryStmtContext FindTryForExit([NotNull] XP.JumpStmtContext context)
         {
             // Walk up to the nearest loop or TRY. Stop at a codeblock / lambda, and at a FINALLY block.
             Antlr4.Runtime.RuleContext child = context;
@@ -383,12 +383,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var tempName = XSharpSpecialNames.LocalPrefix + "Catch" + UniqueNameSuffix(context);
             var decl = _syntaxFactory.CatchDeclaration(
                 SyntaxFactory.OpenParenToken,
-                GenerateQualifiedName("System.Exception"),
+                GenerateQualifiedName(SystemQualifiedNames.Exception),
                 SyntaxFactory.Identifier(tempName),
                 SyntaxFactory.CloseParenToken);
             var assign = GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), GenerateSimpleName(tempName)), context);
-            var stmts = new List<StatementSyntax>();
-            stmts.Add(assign);
+            var stmts = new List<StatementSyntax>
+            {
+                assign
+            };
             foreach (var stmt in clause.Block.Statements)
             {
                 stmts.Add(stmt);

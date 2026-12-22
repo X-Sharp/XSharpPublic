@@ -7132,7 +7132,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    type = GenerateQualifiedName("System.Exception");
+                    type = GenerateQualifiedName(SystemQualifiedNames.Exception);
                 }
                 decl = _syntaxFactory.CatchDeclaration(
                     SyntaxFactory.OpenParenToken,
@@ -9574,7 +9574,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 // Foxpro date format: {^yyyy-mm-dd}, {^yyyy/mm/dd} or {^yyyy.mm.dd}
                 dateliteral = dateliteral.Substring(2, dateliteral.Length - 3);
-                args = dateliteral.Trim().Split(new char[] { '-', '/', '.' });
+                args = dateliteral.Trim().Split(['-', '/', '.']);
                 if (args.Length == 3)
                 {
                     if (int.TryParse(args[0], out var year) &&
@@ -9636,11 +9636,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     return;
                 case XP.DATE_CONST:
                     elements = DecodeDateConst(context.Token.Text);
+                    DateTime dt = default;
                     if (elements != null && elements.Length == 3)
                     {
                         try
                         {
-                            var _ = new DateTime(elements[0], elements[1], elements[2], 0, 0, 0);
+                            dt = new DateTime(elements[0], elements[1], elements[2], 0, 0, 0);
                         }
                         catch (Exception e)
                         {
@@ -9649,9 +9650,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             context.Put(result);
                             return;
                         }
-                        var arg0 = MakeArgument(GenerateLiteral(elements[0]));
-                        var arg1 = MakeArgument(GenerateLiteral(elements[1]));
-                        var arg2 = MakeArgument(GenerateLiteral(elements[2]));
+                        var arg0 = MakeArgument(GenerateLiteral(dt.Year));
+                        var arg1 = MakeArgument(GenerateLiteral(dt.Month));
+                        var arg2 = MakeArgument(GenerateLiteral(dt.Day));
                         var dateTimeType = GenerateQualifiedName(SystemQualifiedNames.DateTime);
                         var expr = CreateObject(dateTimeType, MakeArgumentList(arg0, arg1, arg2));
                         context.Put(expr);

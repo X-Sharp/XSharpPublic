@@ -53,11 +53,11 @@ INTERNAL STATIC CLASS SqlTableFiles
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD CloseSources(opened AS List<IRdd>, statementFailure := NULL AS Exception) AS VOID
+    INTERNAL STATIC METHOD CloseSources(opened AS List<SqlOwnedCursor>, statementFailure := NULL AS Exception) AS VOID
         LOCAL failures := NULL AS List<Exception>
         FOR LOCAL i := opened:Count - 1 AS INT DOWNTO 0
             TRY
-                CloseOwned(opened[i])
+                opened[i]:Close()
             CATCH failure AS Exception
                 SqlEngine.RecordCleanupFailure(REF failures, failure)
             END TRY

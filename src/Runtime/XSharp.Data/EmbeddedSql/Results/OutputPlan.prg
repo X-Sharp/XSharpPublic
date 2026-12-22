@@ -45,16 +45,18 @@ END CLASS
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
     INTERNAL WriteAlias AS STRING
-    INTERNAL WriteRdd AS IRdd
+    INTERNAL WriteCursor AS SqlOwnedCursor
+    INTERNAL PROPERTY WriteRdd AS IRdd GET SELF:WriteCursor:Rdd
     INTERNAL SelfReplacing AS LOGIC
-    INTERNAL OriginalTarget AS IRdd
+    INTERNAL OriginalCursor AS SqlOwnedCursor
+    INTERNAL PROPERTY OriginalTarget AS IRdd GET SELF:OriginalCursor:Rdd
     INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS SqlFieldDefinition[]
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL HasDynamicProjections AS LOGIC
     INTERNAL UnresolvedDynamicCount AS INT
     INTERNAL PendingDynamicRows AS List<USUAL[]>
-    INTERNAL CursorCreated AS LOGIC
+    INTERNAL PROPERTY CursorCreated AS LOGIC GET SELF:WriteRdd != NULL
     INTERNAL DistinctComparer AS SqlEqualityKeyComparer
     INTERNAL PROPERTY IsDistinct AS LOGIC GET SELF:DistinctComparer != NULL
     INTERNAL MaxRecords AS LONG
@@ -123,7 +125,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
         VAR plan := state:OutputPlan
         plan:ResultTable := SelectResultAlias(state:SelectContext)
-        plan:OriginalTarget := SqlWorkarea.TryGetRdd(plan:ResultTable)
+        plan:OriginalCursor := SqlOwnedCursor{SqlWorkarea.TryGetRdd(plan:ResultTable)}
         plan:SelfReplacing := IsSourceTableName(state:TableNames, plan:ResultTable)
         plan:WriteAlias := IIF(plan:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), plan:ResultTable)
         RETURN
@@ -133,13 +135,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // VFP closes the target once replacement has started.
             LOCAL errors := NULL AS List<Exception>
             TRY
-                SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
+                outputPlan:WriteCursor:Close()
             CATCH cleanup AS Exception
                 RecordCleanupFailure(REF errors, cleanup)
             END TRY
             IF outputPlan:SelfReplacing
                 TRY
-                    SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
+                    outputPlan:OriginalCursor:Close()
                 CATCH cleanup AS Exception
                     RecordCleanupFailure(REF errors, cleanup)
                 END TRY

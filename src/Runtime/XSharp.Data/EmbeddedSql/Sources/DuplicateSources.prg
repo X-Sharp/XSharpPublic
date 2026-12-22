@@ -15,7 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSourceWorkAreaEntry
     INTERNAL Binding AS SqlSourceBinding
-    INTERNAL Clone AS IRdd
+    INTERNAL Clone AS SqlOwnedCursor
 END CLASS
 
 /// <summary>
@@ -120,14 +120,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
             currentTarget, tableName)
         entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, target}
-        entry:Clone := SqlWorkarea.TryGetRdd(cloneAlias)
+        entry:Clone := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
         SELF:_entries:Add(entry)
 
         entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
-        IF entry:Clone != NULL .AND. entry:Clone:Area > 0
-            claimedAreas:Add(entry:Clone:Area)
-        ENDIF
+        claimedAreas:Add(entry:Clone:Rdd:Area)
         RETURN
 
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
@@ -160,13 +158,14 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
                     cloneRdd := SqlCursor.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
                 ENDIF
+                VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY
                     SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
                     IF copyRows
                         CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF
                 CATCH
-                    SqlTableFiles.CloseOwned(cloneRdd)
+                    clone:Close()
                     THROW
                 END TRY
                 RETURN
@@ -222,7 +221,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             VAR entry := SELF:_entries[entryIndex]
             entry:Binding:Restore(SELF:_owner)
             TRY
-                SqlTableFiles.CloseOwned(entry:Clone)
+                entry:Clone:Close()
             CATCH failure AS Exception
                 SqlEngine.RecordCleanupFailure(REF failures, failure)
             END TRY

@@ -15,24 +15,27 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Ownership follows the RDD instance. A callback can reuse the same alias or area.
+// A callback can switch data sessions or reuse the same alias or area.
+// Remember the exact work area at acquisition, including automatically opened tables.
 INTERNAL STRUCTURE SqlOwnedCursor
     PRIVATE _session AS DataSession
-    PRIVATE _rdd AS IRdd
+    INTERNAL INITONLY Rdd AS IRdd
 
     INTERNAL CONSTRUCTOR(rdd AS IRdd)
         SELF:_session := RuntimeState.DataSession
-        SELF:_rdd := rdd
+        SELF:Rdd := rdd
+
+    INTERNAL PROPERTY InCurrentSession AS LOGIC GET Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession)
 
     INTERNAL METHOD GetRddRequired() AS IRdd
-        IF !Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession) .OR. SELF:_rdd == NULL .OR. ;
-           SELF:_rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:_rdd, RuntimeState.Workareas:GetRDD(SELF:_rdd:Area))
+        IF !SELF:InCurrentSession .OR. SELF:Rdd == NULL .OR. ;
+           SELF:Rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:Rdd, RuntimeState.Workareas:GetRDD(SELF:Rdd:Area))
             THROW Error{"SQL temporary cursor changed during execution"}
         ENDIF
-        RETURN SELF:_rdd
+        RETURN SELF:Rdd
 
     INTERNAL METHOD Close() AS VOID
-        IF SELF:_rdd == NULL
+        IF SELF:Rdd == NULL
             RETURN
         ENDIF
         VAR previous := RuntimeState.DataSession
@@ -40,7 +43,7 @@ INTERNAL STRUCTURE SqlOwnedCursor
             IF !Object.ReferenceEquals(previous, SELF:_session)
                 RuntimeState.SetDataSession(SELF:_session)
             ENDIF
-            SqlTableFiles.CloseOwned(SELF:_rdd)
+            SqlTableFiles.CloseOwned(SELF:Rdd)
         FINALLY
             IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
                 RuntimeState.SetDataSession(previous)
@@ -77,6 +80,7 @@ INTERNAL STATIC CLASS SqlCursor
         ENDIF
         IF order > 0
             VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
+            VAR owned := SqlOwnedCursor{reader}
             TRY
                 IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
                     SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
@@ -84,7 +88,7 @@ INTERNAL STATIC CLASS SqlCursor
                 reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
                 SqlWorkarea.GoTopChecked(reader)
             CATCH
-                SqlTableFiles.CloseOwned(reader)
+                owned:Close()
                 THROW
             END TRY
         ENDIF

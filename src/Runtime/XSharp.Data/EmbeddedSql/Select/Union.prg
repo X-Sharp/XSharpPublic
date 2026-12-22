@@ -27,13 +27,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
         VAR resultAlias := SelectResultAlias(selectCtx)
 
-        VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        VAR original := SqlOwnedCursor{SqlWorkarea.TryGetRdd(resultAlias)}
         VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
         LOCAL seen := NULL AS HashSet<USUAL[]>
         LOCAL equality := NULL AS SqlEqualityValueComparer
         VAR optimize := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         // Finish reading all branches before closing an existing destination.
-        VAR streamAll := existingRdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
+        VAR streamAll := original:Rdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
             lastDistinct == 0 .AND. optimize
         VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
         TRY
@@ -87,14 +87,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             // Preserve existing work-area identity when replacing an open cursor.
             LOCAL existingResultArea := 0 AS DWORD
-            CheckResultTarget(resultAlias, existingRdd)
-            IF existingRdd != NULL
-                existingResultArea := existingRdd:Area
-                SqlTableFiles.CloseOwned(existingRdd)
+            CheckResultTarget(resultAlias, original)
+            IF original:Rdd != NULL
+                existingResultArea := original:Rdd:Area
+                original:Close()
                 SelectVacatedArea(existingResultArea)
             ENDIF
 
             VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
+            VAR result := SqlOwnedCursor{resultRdd}
             TRY
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
@@ -122,7 +123,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlWorkarea.GoTopChecked(resultRdd)
                 SetSqlTally(rowCount)
             CATCH
-                SqlTableFiles.CloseOwned(resultRdd)
+                result:Close()
                 THROW
             END TRY
         FINALLY

@@ -186,7 +186,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{context}
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{context}
-        VAR openedTables := List<IRdd>{}
+        VAR openedTables := List<SqlOwnedCursor>{}
         LOCAL statementFailure := NULL AS Exception
         TRY
             derivedScope:Materialize("CVDT", TRUE)

@@ -7,7 +7,6 @@
 USING System
 USING System.Collections.Generic
 USING XSharp.Data.Query
-USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -16,7 +15,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Allocate the error list only on the exceptional path.
     INTERNAL STATIC METHOD ReleaseSqlSources(statementFailure AS Exception, sources AS SqlSourceWorkAreaScope, ;
         derived AS SqlDerivedTableScope, area AS SqlWorkAreaScope, restoreArea := TRUE AS LOGIC, ;
-        opened := NULL AS List<IRdd>, reads := NULL AS IDisposable) AS VOID
+        opened := NULL AS List<SqlOwnedCursor>, reads := NULL AS IDisposable) AS VOID
         LOCAL failures := NULL AS List<Exception>
         IF opened != NULL
             TRY

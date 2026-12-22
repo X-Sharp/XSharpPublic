@@ -75,6 +75,62 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [ThreadStatic];
+        INTERNAL STATIC SwitchSession AS Action
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD SessionChangedOnSecondRow(disabled AS LOGIC, replaceSource AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE bind_auto FREE (id I)
+                INSERT INTO bind_auto VALUES (1)
+                INSERT INTO bind_auto VALUES (2)
+                DbCloseArea()
+                CREATE CURSOR bind_caller (id I)
+                VAR owner := RuntimeState.DataSession
+                VAR caller := owner:CurrentWorkarea
+                VAR observer := DataSession{"SQL callback"}
+                VAR target := IIF(replaceSource, "bind_auto", "bind_result")
+                VAR sql := "SELECT id FROM bind_auto WHERE SqlBindingRow(id) > 0 INTO CURSOR " + target
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                VAR expected := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                TRY
+                    RuntimeState.SetDataSession(observer)
+                    CREATE CURSOR bind_other (id I)
+                    INSERT INTO bind_other VALUES (77)
+                    VAR observerRdd := observer:CurrentWorkarea
+                    RuntimeState.SetDataSession(owner)
+                    VAR failure := InvalidOperationException{"SQL callback changed sessions"}
+                    SwitchSession := { =>
+                        // Both sessions now have the same alias in the same slot.
+                        VAR slot := owner:FindAlias(target)
+                        RuntimeState.SetDataSession(observer)
+                        Check.True(observer:MoveArea(observerRdd, slot, target))
+                        THROW failure
+                    }
+                    _TALLY := 87
+                    Check.Same(failure, Check.ThrowsAny<InvalidOperationException>({ => FoxEmbeddedSQL.ExecuteSelect(query) }))
+                    Check.Same(owner, RuntimeState.DataSession)
+                    Check.Same(caller, owner:CurrentWorkarea)
+                    Check.Equal(87, (INT)_TALLY)
+                    Check.Equal(1, owner:OpenAliases:Count)
+                    Check.Same(observerRdd, observer:GetRDD(observer:FindAlias(target)))
+                    Check.Equal(77, (INT)observerRdd:GetValue(1))
+                    VerifySources(expected, query)
+
+                    SwitchSession := NULL
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(2, sql, TRUE, {{1}, {2}})
+                    Check.Equal(1, owner:OpenAliases:Count)
+                    Check.Same(observerRdd, observer:GetRDD(observer:FindAlias(target)))
+                    VerifySources(expected, query)
+                FINALLY
+                    SwitchSession := NULL
+                    RuntimeState.SetDataSession(owner)
+                    DataSession.Close(observer)
+                END TRY
+            }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD WildcardViewAcquisitionFailure() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -110,3 +166,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
     END CLASS
 END NAMESPACE
+
+FUNCTION SqlBindingRow(id AS INT) AS INT
+    IF id == 2
+        XSharp.EmbeddedSQL.Tests.SourceBindingTests.SwitchSession?:Invoke()
+    ENDIF
+    RETURN id

@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL openedTables := List<IRdd>{} AS List<IRdd>
+        LOCAL openedTables := List<SqlOwnedCursor>{} AS List<SqlOwnedCursor>
         TRY
             IF !OpenScalarInferenceTables(query, openedTables)
                 RETURN NULL
@@ -58,7 +58,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     PRIVATE STATIC METHOD OpenScalarInferenceTables(query AS FoxSelectContext, ;
-        openedTables AS IList<IRdd>) AS LOGIC
+        openedTables AS IList<SqlOwnedCursor>) AS LOGIC
         IF query == NULL
             RETURN TRUE
         ENDIF

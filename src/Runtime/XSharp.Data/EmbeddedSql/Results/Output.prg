@@ -27,8 +27,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlWorkarea.SelectAreaFast(area)
         RETURN
 
-    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS IRdd) AS VOID
-        IF !Object.ReferenceEquals(expected, SqlWorkarea.TryGetRdd(aliasName))
+    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS SqlOwnedCursor) AS VOID
+        IF !expected:InCurrentSession .OR. !Object.ReferenceEquals(expected:Rdd, SqlWorkarea.TryGetRdd(aliasName))
             THROW Error{"SELECT destination changed during execution: " + aliasName}
         ENDIF
         RETURN
@@ -42,18 +42,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
         // stage into a temporary alias and swap only after reading completes.
         VAR existingRdd := outputPlan:OriginalTarget
-        CheckResultTarget(outputPlan:ResultTable, existingRdd)
+        CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
         IF existingRdd != NULL
             outputPlan:ExistingResultArea := existingRdd:Area
             IF !outputPlan:SelfReplacing
-                SqlTableFiles.CloseOwned(existingRdd)
+                outputPlan:OriginalCursor:Close()
                 SelectVacatedArea(outputPlan:ExistingResultArea)
             ENDIF
         ENDIF
 
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        outputPlan:WriteRdd := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
-        outputPlan:CursorCreated := TRUE
+        VAR cursor := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
+        outputPlan:WriteCursor := SqlOwnedCursor{cursor}
         RETURN
 
     PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
@@ -137,13 +137,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FinishSelectRows(state, outputPlan)
         IF outputPlan:SelfReplacing
             // The source set can own and close the original during disposal.
-            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalTarget)
+            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
         ENDIF
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()
 
         VAR resultRdd := outputPlan:WriteRdd
-        CheckResultTarget(outputPlan:WriteAlias, resultRdd)
+        CheckResultTarget(outputPlan:WriteAlias, outputPlan:WriteCursor)
         IF outputPlan:SelfReplacing
             SqlCursor.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
                 outputPlan:ExistingResultArea, outputPlan:OriginalTarget)

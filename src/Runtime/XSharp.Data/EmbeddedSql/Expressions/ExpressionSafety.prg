@@ -100,7 +100,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
             VAR field := SqlFieldBinding.EarlyExitField(list:ValueExpression, aliases)
-            IF !SupportsIndexOrder(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
+            IF !SqlKeySemantics.SupportsOrderedKey(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
                 RETURN FALSE
             ENDIF
             FOREACH VAR item IN list:Items
@@ -112,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
             VAR field := SqlFieldBinding.EarlyExitField(bounds:ValueExpression, aliases)
-            RETURN SupportsIndexOrder(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
+            RETURN SqlKeySemantics.SupportsOrderedKey(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
                 QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
             RETURN SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;

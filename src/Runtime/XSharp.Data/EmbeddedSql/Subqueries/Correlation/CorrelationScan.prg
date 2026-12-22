@@ -172,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
-        IF !SupportsIndexOrder(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
+        IF !SqlKeySemantics.SupportsOrderedKey(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
             RETURN NULL
         ENDIF
         VAR field := innerRdd:GetField(scan:Positions[scan:Positions:Length])

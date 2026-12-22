@@ -7,10 +7,17 @@
 USING System
 USING XSharp.Data.Query
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlKeySemantics
+    // Field representation only. Each caller still checks null handling, visibility and tag coverage.
+    INTERNAL STATIC METHOD SupportsOrderedKey(field AS RddFieldInfo) AS LOGIC
+        RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
+            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+
     INTERNAL STATIC METHOD TryGetFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
         fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
         fieldType := NULL

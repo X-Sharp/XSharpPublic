@@ -234,7 +234,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR op := inExpression:Op:Type
             IF op != XTokenType.EQ .AND. op != XTokenType.NEQ .AND. op != XTokenType.POUND
                 VAR field := innerRdd:GetField(valueFieldPos)
-                IF !SupportsIndexOrder(probe) .OR. !SupportsIndexOrder(field) .OR. probe:FieldType != field:FieldType
+                IF !SqlKeySemantics.SupportsOrderedKey(probe) .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. probe:FieldType != field:FieldType
                     RETURN NULL
                 ENDIF
                 order := SqlMembershipBucket.ExtremumOperator(op, inExpression:LeadingToken:Type == XTokenType.ALL)

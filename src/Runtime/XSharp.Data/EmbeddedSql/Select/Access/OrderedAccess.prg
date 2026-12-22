@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
-        IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !SqlSourceStability.IsStableDbfSource(rdd) .OR. ;
+        IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableDbfSource(rdd) .OR. ;
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
@@ -279,16 +279,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             Probe := probe, Bounds := bounds, Bitmap := bitmap, ;
             VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }
 
-    PRIVATE STATIC METHOD SupportsIndexOrder(field AS RddFieldInfo) AS LOGIC
-        RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
-            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
-            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
-
     PRIVATE STATIC METHOD TryFindFieldOrder(rdd AS IRdd, field AS RddFieldInfo, bounds AS SqlRangeBounds, ;
         temporaryOrder OUT LONG, descending OUT LOGIC) AS LOGIC
         temporaryOrder := 0
         descending := FALSE
-        IF !SupportsIndexOrder(field)
+        IF !SqlKeySemantics.SupportsOrderedKey(field)
             RETURN FALSE
         ENDIF
         VAR order := IIF(bounds != NULL, bounds:OrderNumber, SqlIndexHelper.FindSimpleFieldOrder(rdd:Alias, field:Name, TRUE))

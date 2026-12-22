@@ -69,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 hasCount := TRUE
                 LOOP
             ENDIF
-            IF !SupportsIndexOrder(field)
+            IF !SqlKeySemantics.SupportsOrderedKey(field)
                 RETURN
             ENDIF
             endpoints ??= List<SqlAggregateEndpoints>{}

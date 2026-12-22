@@ -155,7 +155,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR field := SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)
-        IF !SupportsIndexOrder(field) .OR. field:FieldType != SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
+        IF !SqlKeySemantics.SupportsOrderedKey(field) .OR. field:FieldType != SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
             RETURN NULL
         ENDIF
         VAR order := QueryOptimizer.FindExactFieldOrder(outerRdd:Alias, field:Name, field)

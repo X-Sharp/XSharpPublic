@@ -132,7 +132,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR field := innerRdd:GetField(fieldPos)
-        IF !SupportsIndexOrder(field) .OR. SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
+        IF !SqlKeySemantics.SupportsOrderedKey(field) .OR. SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
            SqlCdxProbe.IsDescendingOrder(innerRdd, order) .OR. !QueryOptimizer.HasExactFieldKey(innerRdd, order, field)
             RETURN NULL
         ENDIF

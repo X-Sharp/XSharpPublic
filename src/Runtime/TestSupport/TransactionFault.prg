@@ -6,7 +6,7 @@ USING XSharp.RDD.Enums
 USING Xunit
 USING XunitAssert := Xunit.Assert
 
-#include "..\..\Common\FoxProSql.xh"
+#include "FoxProSql.xh"
 
 BEGIN NAMESPACE XSharp.TestSupport
 

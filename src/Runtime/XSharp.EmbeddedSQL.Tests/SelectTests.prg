@@ -11,7 +11,7 @@ USING XSharp.Data.Query
 USING XSharp.VFP
 
 #undef FOXPROSQL_XH
-#include "..\..\Common\FoxProSql.xh"
+#include "FoxProSql.xh"
 
 GLOBAL SqlExpressionEvaluationCount := 0 AS INT
 

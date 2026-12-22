@@ -12,6 +12,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL ENUM SqlBranchPass
     MEMBER Analysis
     MEMBER Validation
+    MEMBER ViewExpansion
 END ENUM
 
 // Visit one SELECT branch. Each caller owns recursion into subqueries, derived
@@ -33,11 +34,14 @@ INTERNAL STATIC CLASS SqlBranchExpressions
            (pass == SqlBranchPass.Analysis .AND. matches(branch:TopExpression, FALSE))
             RETURN TRUE
         ENDIF
-        FOREACH VAR item IN branch:GroupByItems
-            IF matches(item, TRUE)
-                RETURN TRUE
-            ENDIF
-        NEXT
+        // SELECT does not prepare subquery results for TOP or GROUP BY keys.
+        IF pass != SqlBranchPass.ViewExpansion
+            FOREACH VAR item IN branch:GroupByItems
+                IF matches(item, TRUE)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
         // Validation checks ORDER BY before ON. Preserve the first reported error.
         IF pass == SqlBranchPass.Validation .AND. AnyOrderBy(branch, matches)
             RETURN TRUE

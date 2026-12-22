@@ -51,9 +51,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !viewStack:Add(sourceName)
                 THROW Error{"Circular view reference detected: " + sourceName}
             ENDIF
-            LOCAL viewContext := ParseSqlSelectDefinition(viewSql) AS FoxSelectContext
-            ExpandDatabaseViews(viewContext, viewStack)
-            viewStack:Remove(sourceName)
+            LOCAL viewContext AS FoxSelectContext
+            TRY
+                viewContext := ParseSqlSelectDefinition(viewSql)
+                ExpandDatabaseViews(viewContext, viewStack)
+            FINALLY
+                viewStack:Remove(sourceName)
+            END TRY
             selectCtx:TableList[tableIndex] := viewAlias
             selectCtx:TableAliases[viewAlias] := viewAlias
             selectCtx:DerivedTables[viewAlias] := viewContext
@@ -62,14 +66,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 selectCtx:Joins[tableIndex - 1]:TableName := viewAlias
             ENDIF
         NEXT
-        FOREACH VAR expression IN selectCtx:SelectList
+        SqlBranchExpressions.Any(selectCtx, selectCtx:WhereClause, { expression, allowAlias =>
             ExpandDatabaseViewsInExpression(expression, viewStack)
-        NEXT
-        ExpandDatabaseViewsInExpression(selectCtx:WhereClause, viewStack)
-        ExpandDatabaseViewsInExpression(selectCtx:HavingClause, viewStack)
-        FOREACH VAR joinContext IN selectCtx:Joins
-            ExpandDatabaseViewsInExpression(joinContext:OnClause, viewStack)
-        NEXT
+            RETURN FALSE
+        }, FALSE, SqlBranchPass.ViewExpansion)
         IF selectCtx:UnionBranches != NULL
             FOREACH VAR branch IN selectCtx:UnionBranches
                 ExpandDatabaseViews(branch, viewStack)

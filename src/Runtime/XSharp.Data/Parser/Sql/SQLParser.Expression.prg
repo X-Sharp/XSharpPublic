@@ -9,7 +9,6 @@ USING System
 USING System.Linq
 USING System.Collections.Generic
 USING System.Text
-USING XSharp.Data.Query
 using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -529,7 +528,7 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected closing parenthesis for function " + ;
                 functionToken:Text, "SQLParser"}
         ENDIF
-        VAR arity := SqlFunctionClassification.SqlScalarArity(functionToken:Type)
+        VAR arity := SqlFunctionMetadata.SqlScalarArity(functionToken:Type)
         IF functionToken:Type == XTokenType.INLIST
             IF functionCall:Exprs:Count < arity
                 THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}

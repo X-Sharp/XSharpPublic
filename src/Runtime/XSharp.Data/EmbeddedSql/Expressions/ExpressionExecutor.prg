@@ -196,7 +196,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF SqlFunctionClassification.IsSqlScalar(functionCall)
+            IF SqlFunctionMetadata.IsSqlScalar(functionCall)
                 facts:ContainsNullSensitiveOperation := TRUE
                 facts:RequiresSqlValuePlan := TRUE
             ENDIF
@@ -709,7 +709,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                IF !SqlFunctionClassification.IsSqlScalar(functionCall)
+                IF !SqlFunctionMetadata.IsSqlScalar(functionCall)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

@@ -428,7 +428,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !SqlFunctionClassification.IsPureFunction(fnCall)
                 RETURN FALSE
             ENDIF
-            useSql := useSql .OR. SqlFunctionClassification.IsSqlScalar(fnCall)
+            useSql := useSql .OR. SqlFunctionMetadata.IsSqlScalar(fnCall)
             IF fnCall:Exprs != NULL
                 FOREACH VAR arg IN fnCall:Exprs
                     IF !IsInvariantExpression(arg, tableAliases, REF useSql)

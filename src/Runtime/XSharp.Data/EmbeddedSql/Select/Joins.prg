@@ -602,7 +602,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
         VAR rdd := SqlWorkarea.TryGetRdd(table)
-        RETURN IsBuiltinDbf(rdd) .AND. !IsMemoryVariableAlias(rdd) .AND. IsStableDbfSource(rdd, FALSE)
+        RETURN SqlSourceStability.IsBuiltinDbf(rdd) .AND. !SqlSourceStability.IsMemoryVariableAlias(rdd) .AND. SqlSourceStability.IsStableDbfSource(rdd, FALSE)
 
     // Only the hash key may omit a comparison. The predicate still checks every candidate.
     PRIVATE STATIC METHOD PrepareHashJoinKeys(keys REF List<SqlEqualityKeyFieldPair>, requireComplete := FALSE AS LOGIC) AS LOGIC
@@ -1221,7 +1221,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF scope == NULL .OR. scope:Parent != NULL .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
            query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
            !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
-           !IsBuiltinDbf(outerRdd) .OR. !IsBuiltinDbf(innerRdd) .OR. ;
+           !SqlSourceStability.IsBuiltinDbf(outerRdd) .OR. !SqlSourceStability.IsBuiltinDbf(innerRdd) .OR. ;
            (INT64)outerRdd:RecCount * (INT64)innerRdd:RecCount > Int32.MaxValue
             RETURN FALSE
         ENDIF

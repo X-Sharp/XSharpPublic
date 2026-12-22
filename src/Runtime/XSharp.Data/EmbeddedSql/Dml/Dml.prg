@@ -121,7 +121,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanOptimizeDmlSources(query AS FoxSelectContext, target AS IRdd, ;
         aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
         IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
-           !IsStableProbeSource(target) .OR. ;
+           !SqlSourceStability.IsStableProbeSource(target) .OR. ;
            !StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
             RETURN FALSE
         ENDIF
@@ -489,7 +489,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
                 SetDeleted(FALSE)
                 IF joinedTarget == NULL
-                    bitmap := SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
+                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
                 ELSE
                     VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
                     counts[joinedTarget:TargetArea] := recordCount

@@ -257,7 +257,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
-        IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !IsStableDbfSource(rdd) .OR. ;
+        IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !SqlSourceStability.IsStableDbfSource(rdd) .OR. ;
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
@@ -387,7 +387,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
-           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan) .OR. IsMemoryVariableAlias(rdd)
+           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan) .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount
@@ -781,7 +781,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOREACH VAR tableName IN query:TableList
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableProbeSource(rdd)
+            IF !SqlSourceStability.IsStableProbeSource(rdd)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -851,6 +851,56 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN NULL
 
+    PRIVATE STATIC METHOD TryBuildIndependentOrBitmaps(disjunction AS SqlLogicExpressionContext, ;
+        aliases AS SqlAliasScope, leftTable AS STRING, rightTable AS STRING, leftCount AS LONG, rightCount AS LONG, ;
+        requireExact AS LOGIC, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
+        leftBitmap := NULL
+        rightBitmap := NULL
+        // A single-table OR has already been considered by the ordinary bitmap plan.
+        VAR first := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Left, aliases)
+        VAR second := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Right, aliases)
+        IF first:Count == 1 .AND. second:Count == 1
+            IF String.Equals(first[0], second[0], StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+        ELSE
+            requireExact := TRUE
+        ENDIF
+        IF requireExact .AND. !RuntimeState.Optimize
+            RETURN FALSE
+        ENDIF
+        VAR arms := List<SqlExpressionContext>{}
+        QueryOptimizer.FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
+        FOREACH VAR arm IN arms
+            VAR dependencies := SqlAliasScope.GetEffectiveTableDependencies(arm, aliases)
+            IF dependencies:Count != 1
+                RETURN FALSE
+            ENDIF
+            VAR table := dependencies[0]
+            VAR left := String.Equals(table, leftTable, StringComparison.OrdinalIgnoreCase)
+            IF !left .AND. !String.Equals(table, rightTable, StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+            // IS NULL can be exact from metadata alone, even for a memo whose value could fail to load.
+            IF requireExact .AND. (arm IS SqlIsNullExpressionContext .OR. arm IS SqlLogicExpressionContext) .AND. ;
+               !IsSafeEarlyExitPredicate(arm, aliases)
+                RETURN FALSE
+            ENDIF
+            VAR bitmap := QueryOptimizer.TryEvaluateExpression(arm, IIF(left, leftCount, rightCount), aliases, TRUE, table, OUT VAR exact, OUT VAR _)
+            IF bitmap == NULL .OR. (requireExact .AND. !exact)
+                RETURN FALSE
+            ENDIF
+            VAR combined := IIF(left, leftBitmap, rightBitmap)
+            IF combined != NULL
+                combined:Or(bitmap)
+            ELSEIF left
+                leftBitmap := bitmap
+            ELSE
+                rightBitmap := bitmap
+            ENDIF
+        NEXT
+        RETURN leftBitmap != NULL .AND. rightBitmap != NULL
+
     PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS IDictionary<STRING,STRING>, plan AS SqlSelectWherePlan, candidates AS SqlMultiTableWhereCandidates, ;
         rowSource OUT ISqlSelectRowSource) AS LOGIC
@@ -879,7 +929,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR leftCount := (LONG)leftRdd:RecCount
         VAR rightCount := (LONG)rightRdd:RecCount
         VAR restricted := !Object.ReferenceEquals(disjunction, SqlExpressionContext.Unwrap(selectCtx:WhereClause))
-        IF !QueryOptimizer.TryBuildIndependentOrBitmaps(disjunction, scope, leftName, rightName, leftCount, rightCount, ;
+        IF !TryBuildIndependentOrBitmaps(disjunction, scope, leftName, rightName, leftCount, rightCount, ;
             restricted, OUT VAR leftBitmap, OUT VAR rightBitmap)
             RETURN FALSE
         ENDIF
@@ -955,32 +1005,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOREACH VAR tableName IN tableNames
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableFieldSource(rdd, FALSE)
+            IF !SqlSourceStability.IsStableFieldSource(rdd, FALSE)
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
-
-    // The macro compiler interprets a physical M->field as a memory variable.
-    PRIVATE STATIC METHOD IsMemoryVariableAlias(rdd AS IRdd) AS LOGIC
-        RETURN String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
-
-    // Custom drivers can observe individual field reads and record positioning.
-    PRIVATE STATIC METHOD IsBuiltinDbf(rdd AS IRdd) AS LOGIC
-        RETURN rdd != NULL .AND. (rdd:Driver == "DBFVFP" .OR. rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBF") .AND. ;
-            RegisteredRDD.Find(rdd:Driver)?:RddType == rdd:GetType()
-
-    PRIVATE STATIC METHOD IsStableProbeSource(rdd AS IRdd) AS LOGIC
-        RETURN IsStableFieldSource(rdd) .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
-
-    PRIVATE STATIC METHOD IsStableFieldSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
-        RETURN IsStableDbfSource(rdd, requireExclusive) .AND. !IsMemoryVariableAlias(rdd)
-
-    PRIVATE STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
-        RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
-            !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
-            rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .AND. ;
-            !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))
 
     // Only the root conjunction has a one-to-one mapping to the compiled AND leaves.
     PRIVATE STATIC METHOD RemoveExactTerms(plan AS SqlExpressionPlan, terms AS SqlTermCoverage[], pos REF INT) AS SqlExpressionPlan
@@ -1000,38 +1029,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:Right := right
         RETURN plan
 
-    PRIVATE STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
-        IF candidate == NULL
-            RETURN NULL
-        ENDIF
-        RETURN IIF(predicate != NULL, AdaptiveCandidates(candidate, predicate, aliases, rdd, records), NULL) ?? ;
-            QueryOptimizer.OptimizeQuery(candidate, records, aliases, TRUE, table)
-
-    INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
-        sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
-        IF rdd == NULL .OR. !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !IsStableFieldSource(rdd) .OR. ;
-           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
-            RETURN NULL
-        ENDIF
-        VAR terms := QueryOptimizer.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
-        IF !SqlBitmapAccess.BindCandidateTerms(terms)
-            RETURN NULL
-        ENDIF
-        IF terms:Count == 1
-            VAR term := terms[0]
-            IF term:IsPoint
-                RETURN SqlBitmapAccess.PointBitmap(rdd, term, records, TRUE, OUT VAR _, FALSE, OUT VAR _, TRUE)
-            ENDIF
-            RETURN SqlBitmapAccess.RangeBitmap(rdd, term:Bounds, records, FALSE, OUT VAR _)
-        ENDIF
-        RETURN SqlBitmapAccess.CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
-
     PRIVATE STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
-            aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. IsStableDbfSource(rdd) .AND. ;
+            aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableDbfSource(rdd) .AND. ;
             SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !HasVolatileOutput(query, plan) .AND. ;
             !HasVolatileTop(query, plan)
 
@@ -1039,7 +1040,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;
         aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
         points := NULL AS SqlSelectIndexTerm, plan := NULL AS SqlSelectWherePlan) AS SqlSelectBitmapResult
-        IF candidate == NULL .OR. IsMemoryVariableAlias(rdd)
+        IF candidate == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
         VAR fullPredicate := candidate == query:WhereClause

@@ -30,7 +30,7 @@ INTERNAL STRUCTURE SqlComparisonTerm
 END STRUCTURE
 
 PUBLIC PARTIAL CLASS QueryOptimizer
-    PRIVATE STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
+    INTERNAL STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
         terms AS List<SqlExpressionContext>) AS VOID
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == operatorType

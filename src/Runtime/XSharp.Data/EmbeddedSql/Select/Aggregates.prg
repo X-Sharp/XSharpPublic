@@ -380,7 +380,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Folding a literal can enable shared field reads or skip an entire scan.
         IF sources != NULL
             FOREACH VAR source IN sources
-                IF !IsBuiltinDbf(source)
+                IF !SqlSourceStability.IsBuiltinDbf(source)
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -478,7 +478,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR plan := context:AggregateEvaluators[slot]
             IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
                plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:NullExtendedTables != NULL .OR. ;
-               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !IsBuiltinDbf(source) .OR. !source:Exclusive .OR. ;
+               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !SqlSourceStability.IsBuiltinDbf(source) .OR. !source:Exclusive .OR. ;
                DbTransactionManager.CurrentLevel > 0 .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(source)
                 RETURN
             ENDIF
@@ -523,7 +523,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
-            IF field == NULL .OR. IsMemoryVariableAlias(context:SourceRdds[1])
+            IF field == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(context:SourceRdds[1])
                 RETURN
             ENDIF
             IF isCount
@@ -566,7 +566,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
         group AS SqlAggregateGroup, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
         VAR rdd := context:SourceRdds[1]
-        IF !context:CanReadDirect .OR. !IsStableDbfSource(rdd)
+        IF !context:CanReadDirect .OR. !SqlSourceStability.IsStableDbfSource(rdd)
             RETURN FALSE
         ENDIF
         VAR matches := -1

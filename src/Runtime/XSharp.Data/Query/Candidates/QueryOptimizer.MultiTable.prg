@@ -57,7 +57,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 ENDIF
                 LOCAL candidateBitmap := NULL AS RecordBitmap
                 IF predicate != NULL .OR. joinQuery != NULL
-                    candidateBitmap := SqlEngine.AdaptiveCandidates(query, predicate, tableAliases, ;
+                    candidateBitmap := SqlBitmapAccess.AdaptiveCandidates(query, predicate, tableAliases, ;
                         SqlWorkarea.TryGetRdd(entry:Key), recordCount, entry:Value)
                 ENDIF
                 candidateBitmap ??= TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key, OUT VAR _, OUT VAR _)
@@ -79,56 +79,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
         ENDIF
         RETURN plan
-
-    INTERNAL STATIC METHOD TryBuildIndependentOrBitmaps(disjunction AS SqlLogicExpressionContext, ;
-        aliases AS SqlAliasScope, leftTable AS STRING, rightTable AS STRING, leftCount AS LONG, rightCount AS LONG, ;
-        requireExact AS LOGIC, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
-        leftBitmap := NULL
-        rightBitmap := NULL
-        // A single-table OR has already been considered by the ordinary bitmap plan.
-        VAR first := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Left, aliases)
-        VAR second := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Right, aliases)
-        IF first:Count == 1 .AND. second:Count == 1
-            IF String.Equals(first[0], second[0], StringComparison.OrdinalIgnoreCase)
-                RETURN FALSE
-            ENDIF
-        ELSE
-            requireExact := TRUE
-        ENDIF
-        IF requireExact .AND. !RuntimeState.Optimize
-            RETURN FALSE
-        ENDIF
-        VAR arms := List<SqlExpressionContext>{}
-        FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
-        FOREACH VAR arm IN arms
-            VAR dependencies := SqlAliasScope.GetEffectiveTableDependencies(arm, aliases)
-            IF dependencies:Count != 1
-                RETURN FALSE
-            ENDIF
-            VAR table := dependencies[0]
-            VAR left := String.Equals(table, leftTable, StringComparison.OrdinalIgnoreCase)
-            IF !left .AND. !String.Equals(table, rightTable, StringComparison.OrdinalIgnoreCase)
-                RETURN FALSE
-            ENDIF
-            // IS NULL can be exact from metadata alone, even for a memo whose value could fail to load.
-            IF requireExact .AND. (arm IS SqlIsNullExpressionContext .OR. arm IS SqlLogicExpressionContext) .AND. ;
-               !SqlEngine.IsSafeEarlyExitPredicate(arm, aliases)
-                RETURN FALSE
-            ENDIF
-            VAR bitmap := TryEvaluateExpression(arm, IIF(left, leftCount, rightCount), aliases, TRUE, table, OUT VAR exact, OUT VAR _)
-            IF bitmap == NULL .OR. (requireExact .AND. !exact)
-                RETURN FALSE
-            ENDIF
-            VAR combined := IIF(left, leftBitmap, rightBitmap)
-            IF combined != NULL
-                combined:Or(bitmap)
-            ELSEIF left
-                leftBitmap := bitmap
-            ELSE
-                rightBitmap := bitmap
-            ENDIF
-        NEXT
-        RETURN leftBitmap != NULL .AND. rightBitmap != NULL
 
     PRIVATE STATIC METHOD AddDisjunctionCandidates(disjunction AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;

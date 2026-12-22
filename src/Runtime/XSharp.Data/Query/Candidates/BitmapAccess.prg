@@ -15,6 +15,34 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS SqlBitmapAccess
+    INTERNAL STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
+        IF candidate == NULL
+            RETURN NULL
+        ENDIF
+        RETURN IIF(predicate != NULL, AdaptiveCandidates(candidate, predicate, aliases, rdd, records), NULL) ?? ;
+            QueryOptimizer.OptimizeQuery(candidate, records, aliases, TRUE, table)
+
+    INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
+        sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
+        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
+           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+            RETURN NULL
+        ENDIF
+        VAR terms := QueryOptimizer.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
+        IF !BindCandidateTerms(terms)
+            RETURN NULL
+        ENDIF
+        IF terms:Count == 1
+            VAR term := terms[0]
+            IF term:IsPoint
+                RETURN PointBitmap(rdd, term, records, TRUE, OUT VAR _, FALSE, OUT VAR _, TRUE)
+            ENDIF
+            RETURN RangeBitmap(rdd, term:Bounds, records, FALSE, OUT VAR _)
+        ENDIF
+        RETURN CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
+
     // Consumers that need the full candidate set must be able to finish every term.
     INTERNAL STATIC METHOD BindCandidateTerms(terms AS List<SqlSelectIndexTerm>) AS LOGIC
         IF terms == NULL .OR. terms:Count == 0

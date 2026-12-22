@@ -206,7 +206,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD CanBindSubquerySource(rdd AS IRdd) AS LOGIC
-        RETURN IsBuiltinDbf(rdd) .AND. IsStableFieldSource(rdd)
+        RETURN SqlSourceStability.IsBuiltinDbf(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd)
 
     // Bind all evaluator kinds to the same inner field order. IN reads its value first.
     PRIVATE STATIC METHOD TryBindCorrelation(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
@@ -261,8 +261,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD StableCorrelationSources(outerRdd AS IRdd, innerRdd AS IRdd) AS LOGIC
         IF Object.ReferenceEquals(outerRdd, innerRdd) .OR. SetDeleted() .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
-           !IsStableDbfSource(outerRdd) .OR. !IsStableDbfSource(innerRdd) .OR. ;
-           IsMemoryVariableAlias(outerRdd) .OR. IsMemoryVariableAlias(innerRdd) .OR. ;
+           !SqlSourceStability.IsStableDbfSource(outerRdd) .OR. !SqlSourceStability.IsStableDbfSource(innerRdd) .OR. ;
+           SqlSourceStability.IsMemoryVariableAlias(outerRdd) .OR. SqlSourceStability.IsMemoryVariableAlias(innerRdd) .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
             RETURN FALSE
         ENDIF
@@ -271,7 +271,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
         RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
-            DbTransactionManager.CurrentLevel == 0 .AND. IsStableDbfSource(rdd) .AND. ;
+            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableDbfSource(rdd) .AND. ;
             SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd) .AND. rdd:RecCount == scope:OuterCount
 
     PRIVATE STATIC METHOD CollectCorrelationRange(rdd AS IRdd, bounds AS SqlRangeBounds, rows AS List<LONG>) AS LOGIC
@@ -496,7 +496,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
                 VAR candidate := CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
-                VAR candidateBitmap := SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
+                VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
                     innerAliases, innerRdd, recordCount, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     bitmap := candidateBitmap

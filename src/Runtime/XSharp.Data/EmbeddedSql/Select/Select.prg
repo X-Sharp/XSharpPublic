@@ -670,55 +670,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
         RETURN predicate:Evaluate() == SqlTriState.True
 
-    // Fixed TOP buffers rows until finalization. A failed trial can therefore discard them safely.
-    PRIVATE STATIC METHOD TryAdaptiveTop(state AS SqlSelectExecutionState, rows AS SqlSelectIndexRows) AS LOGIC
-        IF rows == NULL .OR. state:OutputPlan:HasDynamicProjections
-            RETURN FALSE
-        ENDIF
-        VAR scan := state:AccessPlan:RowSource
-        state:AccessPlan:RowSource := rows
-        state:OutputPlan:BufferRows := TRUE
-        VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
-        VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
-            TRY
-                MaterializeSelectRows(state, NULL)
-                RETURN !rows:Abandoned
-            FINALLY
-                rows:Restore()
-            END TRY
-        })
-        IF !success
-            state:AccessPlan:RowSource := scan
-            state:OutputPlan:OrderedRows:Clear()
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
-            RETURN FALSE
-        ENDIF
-        IF rows:Bitmap != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
-        ELSE
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopPlans)
-        ENDIF
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
-        RETURN TRUE
-
-    PRIVATE STATIC METHOD RunOrderedTrial(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlOrderedOutcome
-        VAR probe := state:WherePlan:OrderedProbe
-        IF probe == NULL .OR. !probe:IsTrial
-            RETURN SqlOrderedOutcome.Scan
-        ENDIF
-        VAR aggregation := state:AggregationContext
-        IF aggregation != NULL
-            IF TryReadIndexMinMax(aggregation, aggregation:Groups[0], probe)
-                RETURN SqlOrderedOutcome.AggregateReady
-            ENDIF
-        ELSEIF TryAdaptiveTop(state, PrepareOrderedAccess(state, aliases, probe))
-            RETURN SqlOrderedOutcome.TopBuffered
-        ENDIF
-
-        // Ordered trials have one source. Reuse its bounds without repeating the trial.
-        state:AccessPlan := PrepareSelectAccessPlan(state, aliases, NULL, TRUE)
-        RETURN SqlOrderedOutcome.Scan
-
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
         VAR outcome := RunOrderedTrial(state, aliasScope)

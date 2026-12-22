@@ -12,10 +12,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ExpandDatabaseViews(selectCtx AS FoxSelectContext, viewStack AS HashSet<STRING>) AS VOID
-        IF SqlDatabaseAdapter.OpenSourcesOnly
-            RETURN
-        ENDIF
-        LOCAL database := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
+        VAR database := SqlCommandPolicy.ActiveDatabase
         IF database == NULL .OR. selectCtx == NULL
             RETURN
         ENDIF

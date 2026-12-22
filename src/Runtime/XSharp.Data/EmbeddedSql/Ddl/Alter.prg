@@ -54,7 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF DbTransactionManager.IsRddTransactable(oRdd)
                 DbTransactionManager.ThrowIfInTransaction("ALTER TABLE")
             ENDIF
-            IF SqlDatabaseAdapter.OpenSourcesOnly
+            IF SqlCommandPolicy.RequiresFreeTables
                 CheckSchemaTarget(oRdd, TRUE, TRUE)
             ENDIF
             LOCAL column := table:ColumnInfo AS FoxColumnContext

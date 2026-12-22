@@ -172,7 +172,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 RETURN
             ENDIF
 
-            IF SqlDatabaseAdapter.OpenSourcesOnly
+            IF SqlCommandPolicy.RequiresOpenAliases
                 THROW Error{"SELECT source is not open: " + tableName}
             ENDIF
             SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)

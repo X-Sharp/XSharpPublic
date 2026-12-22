@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF String.IsNullOrEmpty(trimmed)
                 THROW Error{"DROP TABLE requires a table name"}
             ENDIF
-            IF SqlDatabaseAdapter.OpenSourcesOnly
+            IF SqlCommandPolicy.RequiresFreeTables
                 VAR path := CheckSchemaTarget(SqlWorkarea.TryGetRdd(trimmed), FALSE, TRUE)
                 SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL, path, trimmed)
                 DropTableFiles(path, NULL)

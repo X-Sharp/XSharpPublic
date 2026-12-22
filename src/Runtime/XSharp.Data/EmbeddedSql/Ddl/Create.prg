@@ -175,7 +175,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext, driver AS SqlTableDriver) AS LOGIC
         IF oTable != NULL
-            SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered()
+            SqlCommandPolicy.EnsureRuleEvaluatorRegistered()
             VAR fields := List<SqlFieldDefinition>{oTable:Columns:Count}
             // Build long-name list for DBC registration alongside the struct array
             VAR aLongNames := List<STRING>{}
@@ -207,7 +207,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 VAR previous := SqlWorkarea.TryGetRdd(cAlias)
                 IF previous != NULL
-                    IF SqlDatabaseAdapter.OpenSourcesOnly
+                    IF SqlCommandPolicy.RequiresFreeTables
                         VAR previousPath := CheckSchemaTarget(previous, TRUE, FALSE)
                         DbTableFileSwap.CheckRegistration(previousPath, NULL)
                     ENDIF
@@ -283,14 +283,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         DbSchemaChange.CheckPending(path)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
-        IF SqlDatabaseAdapter.OpenSourcesOnly
+        IF SqlCommandPolicy.RequiresFreeTables
             IF !String.IsNullOrEmpty(table:LongName)
                 THROW Error{"NAME requires a database table"}
             ENDIF
             table:Free := TRUE
             CheckNewTable(path, aliasName)
         ENDIF
-        VAR database := IIF(SqlDatabaseAdapter.OpenSourcesOnly, NULL, DbcManager.ActiveDatabase)
+        VAR database := SqlCommandPolicy.ActiveDatabase
         IF database != NULL .AND. !table:Free
             DbTransactionManager.ThrowIfInTransaction("CREATE TABLE")
         ENDIF
@@ -348,7 +348,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             CloseMutationArea(stageAlias, swap:NewFile)
 
-            IF !SqlDatabaseAdapter.OpenSourcesOnly
+            IF !SqlCommandPolicy.RequiresFreeTables
                 VAR previous := SqlWorkarea.TryGetRdd(aliasName)
                 IF previous != NULL
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)

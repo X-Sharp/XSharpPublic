@@ -22,7 +22,7 @@ USING XSharp.Data.Sql
 FUNCTION __SqlSelectCommon(command AS STRING) AS VOID
     VAR area := SqlWorkAreaScope.Capture()
     VAR tally := RuntimeState.Tally
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     TRY
         SqlEngine.SelectDestination(command, area, SqlEngine.CopySelectCursorToArray)
     CATCH
@@ -34,77 +34,63 @@ FUNCTION __SqlSelectCommon(command AS STRING) AS VOID
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlUpdateCommon(command AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.ExecuteUpdate(command)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDeleteCommon(command AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.ExecuteDelete(command)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertValuesCommon(target AS STRING, fields AS STRING[], values AS USUAL[]) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.InsertValues(SqlEngine.ResolveName(target), fields, values)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertSelectCommon(target AS STRING, fields AS STRING[], query AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     LOCAL tally := -1 AS LONG
     RETURN SqlEngine.InsertSelect(SqlEngine.ResolveName(target), fields, query, REF tally)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertMemVarCommon(target AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.InsertNamedRow(SqlEngine.ResolveName(target), NULL, TRUE)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertFromObjectCommon(target AS STRING, source AS OBJECT) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.InsertNamedRow(SqlEngine.ResolveName(target), source, FALSE)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertFromArrayCommon(target AS STRING, source AS ARRAY) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     LOCAL tally := -1 AS LONG
     RETURN SqlEngine.InsertArray(SqlEngine.ResolveName(target), source, REF tally)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateCursorCommon(command AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, TRUE, NULL))
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateTableCommon(command AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
-    VAR driver := SqlTableDriver.Resolve(RuntimeState.DefaultRDD)
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
+    VAR driver := SqlTableDriver.Resolve(SqlCommandPolicy.OutputDriver)
     RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, FALSE, NULL), driver)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTableCommon(command AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.SqlAlterTable(SqlEngine.ParseSqlAlter(command))
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDropTableCommon(target AS STRING) AS LOGIC
-    USING VAR mode := SqlOpenAliasScope.Enter()
+    USING VAR mode := SqlCommandPolicy.EnterCommon()
     RETURN SqlEngine.DropTable(SqlEngine.ResolveName(target), FALSE)
 
 BEGIN NAMESPACE XSharp.Data.Sql
-
-INTERNAL STRUCTURE SqlOpenAliasScope IMPLEMENTS IDisposable
-    PRIVATE previous AS LOGIC
-
-    INTERNAL STATIC METHOD Enter() AS SqlOpenAliasScope
-        VAR scope := SqlOpenAliasScope{}
-        scope:previous := SqlDatabaseAdapter.OpenSourcesOnly
-        SqlDatabaseAdapter.OpenSourcesOnly := TRUE
-        RETURN scope
-
-    PUBLIC METHOD Dispose() AS VOID
-        SqlDatabaseAdapter.OpenSourcesOnly := SELF:previous
-        RETURN
-END STRUCTURE
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ResolveName(nameSource AS STRING) AS STRING

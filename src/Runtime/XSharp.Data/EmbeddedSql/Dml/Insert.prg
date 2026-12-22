@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF targetRdd == NULL
                 RETURN FALSE
             ENDIF
-            VAR columns := BindInsertColumns(targetRdd, fields, SqlDatabaseAdapter.OpenSourcesOnly)
+            VAR columns := BindInsertColumns(targetRdd, fields, SqlCommandPolicy.GuardWrites)
             VAR count := columns:Length
             IF valuesList:Count != count
                 VAR tooFew := valuesList:Count < count
@@ -58,7 +58,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"Invalid SELECT clause in INSERT command: " + sSelect}
             ENDIF
 
-            IF SqlDatabaseAdapter.OpenSourcesOnly .AND. (!String.IsNullOrEmpty(selectContext:TargetArray) .OR. ;
+            IF SqlCommandPolicy.GuardWrites .AND. (!String.IsNullOrEmpty(selectContext:TargetArray) .OR. ;
                     !String.IsNullOrEmpty(selectContext:TargetCursor) .OR. !String.IsNullOrEmpty(selectContext:TargetTable))
                 THROW Error{"INSERT SELECT cannot specify another destination"}
             ENDIF
@@ -323,7 +323,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL writeFailure := NULL AS Exception
         TRY
             assignments()
-            IF SqlDatabaseAdapter.OpenSourcesOnly .AND. !rdd:GoCold()
+            IF SqlCommandPolicy.GuardWrites .AND. !rdd:GoCold()
                 SqlWorkarea.ThrowRddError("INSERT", rdd:Alias)
             ENDIF
         CATCH failure AS Exception

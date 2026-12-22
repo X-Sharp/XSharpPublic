@@ -19,13 +19,13 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STATIC CLASS SqlWriteTarget
     INTERNAL STATIC METHOD Open(name AS STRING, commandName AS STRING) AS IRdd
         IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual)
-            IF SqlDatabaseAdapter.OpenSourcesOnly
+            IF SqlCommandPolicy.RequiresOpenAliases
                 THROW Error{"Missing " + commandName + " target"}
             ENDIF
             RETURN NULL
         ENDIF
         VAR target := SqlWorkarea.GetRddRequired(actual, commandName)
-        IF SqlDatabaseAdapter.OpenSourcesOnly
+        IF SqlCommandPolicy.GuardWrites
             SqlTableDriver.Resolve(target:Driver)
             IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
                 THROW Error{"Read-only SQL target: " + name}
@@ -37,7 +37,7 @@ INTERNAL STATIC CLASS SqlWriteTarget
     // release other locks that belong to the caller.
     INTERNAL STATIC METHOD WriteRecord(rdd AS IRdd, assignments AS System.Action) AS VOID
         VAR rules := rdd ASTYPE IDbWriteRules
-        IF rules == NULL .AND. !SqlDatabaseAdapter.OpenSourcesOnly
+        IF rules == NULL .AND. !SqlCommandPolicy.GuardWrites
             // Preserve FoxPro's procedural callbacks for legacy drivers.
             DbAutoLock()
             TRY

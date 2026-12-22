@@ -87,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         CheckRuleFields(expression, RuntimeState.Workareas:CurrentWorkarea)
         VAR predicate := SqlEngine.CompileCheckPredicate(expression)
-        SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered(TRUE)
+        SqlCommandPolicy.EnsureRuleEvaluatorRegistered(TRUE)
         RETURN predicate
 
     PRIVATE STATIC METHOD CompileCreateRules(rdd AS IRdd, table AS FoxCreateTableContext) AS VOID

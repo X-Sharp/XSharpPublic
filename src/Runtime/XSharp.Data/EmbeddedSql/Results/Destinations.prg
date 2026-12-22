@@ -23,14 +23,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD SelectDestination(command AS STRING, area AS SqlWorkAreaScope, ;
         copyArray AS Action<STRING, STRING>) AS VOID
-        VAR defaultDriver := IIF(SqlDatabaseAdapter.OpenSourcesOnly, RuntimeState.DefaultRDD, SqlDatabaseAdapter.VfpDriver)
+        VAR defaultDriver := SqlCommandPolicy.OutputDriver
         VAR context := ParseSqlSelect(command)
         IF !String.IsNullOrEmpty(context:TargetArray)
             ExecuteSelectIntoTemporaryCursor(context, "SQLARRAY", ;
                 "SELECT INTO ARRAY did not produce a result cursor", TRUE, area, ;
                 { cursorAlias => copyArray(cursorAlias, context:TargetArray) })
         ELSEIF !String.IsNullOrEmpty(context:TargetTable)
-            IF SqlDatabaseAdapter.OpenSourcesOnly .AND. (!String.IsNullOrEmpty(context:TargetDatabase) .OR. ;
+            IF SqlCommandPolicy.RequiresFreeTables .AND. (!String.IsNullOrEmpty(context:TargetDatabase) .OR. ;
                 !String.IsNullOrEmpty(context:TargetTableLongName))
                 THROW Error{"SELECT INTO TABLE requires a free table"}
             ENDIF
@@ -151,7 +151,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)
 
             LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS DbcTable
-            IF SqlDatabaseAdapter.OpenSourcesOnly .OR. SetSafety()
+            IF SqlCommandPolicy.ProtectDestination
                 IF File.Exists(tablePath)
                     THROW Error{"File exists: " + tablePath}
                 ENDIF
@@ -216,7 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !RuntimeState.Workareas:CloseArea(targetRdd:Area)
                 THROW Error{"Could not close the staged SELECT destination"}
             ENDIF
-            IF !SqlDatabaseAdapter.OpenSourcesOnly
+            IF !SqlCommandPolicy.RequiresFreeTables
                 FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
                     VAR rdd := RuntimeState.Workareas:GetRDD(area)
                     IF rdd == NULL

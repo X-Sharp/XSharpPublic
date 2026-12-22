@@ -36,7 +36,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Shared SQL has no SAFETY switch. Never replace a persistent destination,
     // including an unrelated memo or structural index with the same base name.
     PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING) AS VOID
-        IF !SqlDatabaseAdapter.OpenSourcesOnly
+        IF !SqlCommandPolicy.RequiresFreeTables
             VAR existing := DbTableFileSwap.FindOpenTable(path)
             IF SqlDatabaseAdapter.CursorStorage(existing) != NULL
                 CheckSingleOpenArea(existing, path)
@@ -153,7 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             }
         ENDIF
         temporaryPath := IIF(temporary, (STRING)rdd:Info(DBI_FULLPATH, NULL), "")
-        IF temporary .AND. !SqlDatabaseAdapter.OpenSourcesOnly
+        IF temporary .AND. !SqlCommandPolicy.RequiresFreeTables
             CheckSingleOpenArea(rdd, temporaryPath)
         ENDIF
         capturedRules := recordRules

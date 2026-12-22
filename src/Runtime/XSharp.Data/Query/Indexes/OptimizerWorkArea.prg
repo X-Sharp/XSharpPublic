@@ -35,22 +35,15 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
             ENDIF
             SqlWorkarea.SelectAreaFast(rdd:Area)
         ELSE
-            IF XSharp.Data.Sql.SqlDatabaseAdapter.OpenSourcesOnly
+            IF XSharp.Data.Sql.SqlCommandPolicy.RequiresOpenAliases
                 RETURN FALSE
             ENDIF
-            LOCAL openPath := tableName AS STRING
-            VAR activeDbc := DbcManager.ActiveDatabase
-            IF activeDbc != NULL_OBJECT
-                VAR dbcTable := activeDbc:FindTable(tableName)
-                IF dbcTable != NULL_OBJECT
-                    openPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, tableName)
-                ENDIF
-            ENDIF
+            VAR openPath := XSharp.Data.Sql.SqlDatabaseAdapter.ActiveTablePath(tableName)
             IF DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsPathTransactable(openPath)
                 savedScope:Restore()
                 RETURN FALSE
             ENDIF
-            IF !DbUseArea(TRUE, "DBFVFP", openPath, tableName, TRUE, TRUE)
+            IF !DbUseArea(TRUE, XSharp.Data.Sql.SqlDatabaseAdapter.VfpDriver, openPath, tableName, TRUE, TRUE)
                 savedScope:Restore()
                 RETURN FALSE
             ENDIF

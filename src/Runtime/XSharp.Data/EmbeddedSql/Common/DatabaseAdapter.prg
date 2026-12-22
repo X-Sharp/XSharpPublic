@@ -26,15 +26,6 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STATIC CLASS SqlDatabaseAdapter
     INTERNAL CONST VfpDriver := "DBFVFP" AS STRING
 
-    [System.ThreadStatic];
-    INTERNAL STATIC OpenSourcesOnly AS LOGIC
-
-    INTERNAL STATIC METHOD EnsureRuleEvaluatorRegistered(declaringCheck := FALSE AS LOGIC) AS VOID
-        IF (!OpenSourcesOnly .OR. declaringCheck) .AND. DbRuleEvaluation.CompilePredicate == NULL
-            DbRuleEvaluation.CompilePredicate := SqlEngine.CompileCheckPredicate
-        ENDIF
-        RETURN
-
     INTERNAL STATIC METHOD ToRddFields(fields AS IEnumerable<SqlFieldDefinition>) AS RddFieldInfo[]
         VAR list := List<RddFieldInfo>{}
         LOCAL nullableCount := 0 AS INT
@@ -64,7 +55,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
     INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS RddFieldInfo[], driver AS SqlTableDriver, ;
         openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT, isTemporary := FALSE AS LOGIC) AS LOGIC
-        EnsureRuleEvaluatorRegistered()
+        SqlCommandPolicy.EnsureRuleEvaluatorRegistered()
         RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage, isTemporary)
 
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
@@ -319,6 +310,17 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN targetDbc
 
+    // Optimizer probes must never open a database to resolve a logical table.
+    INTERNAL STATIC METHOD ActiveTablePath(tableName AS STRING) AS STRING
+        VAR database := DbcManager.ActiveDatabase
+        IF database != NULL
+            VAR table := database:FindTable(tableName)
+            IF table != NULL
+                RETURN DbcManager.ResolveTablePath(database, table, tableName)
+            ENDIF
+        ENDIF
+        RETURN tableName
+
     INTERNAL STATIC METHOD ResolveSourceSpec(tableSpec AS STRING, openPath OUT STRING, targetAlias OUT STRING) AS VOID
         LOCAL trimmed := AllTrim(tableSpec) AS STRING
         openPath := trimmed
@@ -344,13 +346,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             targetAlias := DeriveAliasFromSpec(tblPart)
         ELSEIF !IsFilePathSpec(trimmed)
             // 2. Active DBC logical table name (handles OBJECTNAME != filename and DBC-directory paths)
-            VAR activeDbc := DbcManager.ActiveDatabase
-            IF activeDbc != NULL_OBJECT
-                VAR dbcTable := activeDbc:FindTable(trimmed)
-                IF dbcTable != NULL_OBJECT
-                    openPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, trimmed)
-                ENDIF
-            ENDIF
+            openPath := ActiveTablePath(trimmed)
         ELSE
             // 3. Explicit path or .dbf filename
             openPath := SqlTableFiles.ResolveTablePath(trimmed)
@@ -366,7 +362,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC, changingSchema := FALSE AS LOGIC) AS LOGIC
         opened := FALSE
-        EnsureRuleEvaluatorRegistered()
+        SqlCommandPolicy.EnsureRuleEvaluatorRegistered()
         resolvedAlias := AllTrim(tableSpec)
         IF String.IsNullOrEmpty(resolvedAlias)
             RETURN FALSE
@@ -375,7 +371,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             RETURN DbSelectArea(resolvedAlias)
         ENDIF
 
-        IF OpenSourcesOnly
+        IF SqlCommandPolicy.RequiresOpenAliases
             THROW Error{"SQL work area is not open: " + resolvedAlias}
         ENDIF
 

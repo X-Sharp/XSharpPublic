@@ -342,13 +342,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         PrepareGroupedCounts(context, inner)
         TRY
             ScanInnerTableForCorrelation(items[0]:Expression:Subquery, scan, ;
-                { key => UpdateGroup(GetAggregateGroup(context, key), context) })
+                { key => context:GetGroup(key):AddRow(context) })
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
                 VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
                 FOREACH VAR group IN context:Groups
-                    values:Add(group:KeyValues, GetAggregateValueBySlot(slot, group, kind))
+                    values:Add(group:KeyValues, group:Value(slot, kind))
                 NEXT
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
                 item:Evaluator := SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, NULL, missing, TRUE, TRUE}
@@ -473,7 +473,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
-                values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE, aggFunction)
+                values[entry:Key] := entry:Value:Result(TRUE, aggFunction)
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;
@@ -509,7 +509,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !countRows
             val := valuePlan:Value()
         ENDIF
-        UpdateAggregate(state, val, countRows)
+        state:Add(val, countRows)
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;

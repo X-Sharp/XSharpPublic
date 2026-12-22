@@ -59,7 +59,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
 
         IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
-            IF SqlEngine.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT VAR matchedGroupIndex)
+            IF aggCtx:TryMatchExpression(expression, context:TableAliases, OUT VAR matchedGroupIndex)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.GroupKey
                 plan:GroupScope := groupScope

@@ -86,7 +86,7 @@ INTERNAL CLASS SqlExpressionPlan
         ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef
-            RETURN SqlEngine.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup, SELF:Op)
+            RETURN SELF:GroupScope:CurrentGroup:Value(SELF:SlotIndex, SELF:Op)
         ENDIF
         IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
             VAR scalarValue := SELF:GetScalarValue()

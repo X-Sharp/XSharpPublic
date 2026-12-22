@@ -359,7 +359,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN plan:CanStopEarly
         CASE SqlInMemorySubqueryKind.Scalar
             IF aggGroup != NULL
-                UpdateGroup(aggGroup, plan:AggregationContext)
+                aggGroup:AddRow(plan:AggregationContext)
                 RETURN FALSE
             ENDIF
             VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())

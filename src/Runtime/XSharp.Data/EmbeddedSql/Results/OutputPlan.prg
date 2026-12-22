@@ -75,6 +75,21 @@ INTERNAL CLASS SqlSelectOutputPlan
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
         RETURN Math.Min(total, Math.Max(0, count))
 
+    INTERNAL METHOD PrepareDistinct(aggregateMode AS LOGIC, distinctRows OUT HashSet<USUAL[]>, ;
+        distinctValues OUT SqlDistinctValues) AS VOID
+        // Full sorts retain every projection anyway. Pending dynamic rows also own their arrays.
+        distinctRows := NULL
+        distinctValues := NULL
+        IF SELF:IsDistinct
+            IF !aggregateMode .AND. SELF:Projections:Count == 1 .AND. !SELF:HasDynamicProjections .AND. ;
+               (!SELF:BufferRows .OR. SELF:TopRows != NULL)
+                distinctValues := SqlDistinctValues{SELF:DistinctComparer:ElementComparer}
+            ELSE
+                distinctRows := HashSet<USUAL[]>{SELF:DistinctComparer}
+            ENDIF
+        ENDIF
+        RETURN
+
     INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
         IF SELF:TopRows != NULL
             RETURN SELF:TopRows:Add(row)

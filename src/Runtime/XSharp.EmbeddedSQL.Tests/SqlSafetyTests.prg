@@ -1259,6 +1259,29 @@ PUBLIC CLASS SqlSafetyTests
         }, FALSE)
         RETURN
 
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD NestedCommandPolicy(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE policy_closed FREE (id I)
+            INSERT INTO policy_closed VALUES (17)
+            DbCloseArea()
+            CREATE CURSOR policy_open (id I)
+            INSERT INTO policy_open VALUES (1)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            __SqlSelectCommon("SELECT SqlCheckNestedPolicy(id) AS observed FROM policy_open INTO CURSOR policy_result")
+            Check.Equal(1, (INT)FieldGet(1))
+            Check.False(Used("policy_closed"))
+            Check.False(Used("policy_nested"))
+            Check.Equal(2, RuntimeState.Workareas:OpenAliases:Count)
+            DbCloseArea()
+            DbSelectArea("policy_open")
+            Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+            SELECT id FROM policy_closed INTO CURSOR policy_result
+            Check.Equal(17, (INT)FieldGet(1))
+            Check.False(Used("policy_closed"))
+        }, disabled)
+        RETURN
+
     [Fact];
     PUBLIC METHOD CatalogIdentity() AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -1344,3 +1367,11 @@ FUNCTION SqlSwitchWriteArea(id AS INT) AS INT
 FUNCTION SqlMoveWriteRow(id AS INT) AS INT
     DbGoTo(2)
     RETURN id + 10
+
+// A failed nested common command must restore the enclosing command's open-alias policy.
+FUNCTION SqlCheckNestedPolicy(id AS INT) AS INT
+    VAR area := RuntimeState.Workareas:CurrentWorkarea
+    Check.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM policy_closed INTO CURSOR policy_nested") })
+    Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
+    Check.ThrowsAny<Exception>({ => __SqlSelect("SELECT id FROM policy_closed INTO CURSOR policy_nested") })
+    RETURN id

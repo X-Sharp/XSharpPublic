@@ -16,6 +16,46 @@ PUBLIC CLASS SelectTests
         })
         RETURN
 
+    [Fact];
+    PUBLIC METHOD SelectFailureRestoresState() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            CREATE TABLE items FREE (id I)
+            INSERT INTO items VALUES (1)
+            INSERT INTO items VALUES (2)
+            CREATE CURSOR caller (id I)
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            VAR areas := RuntimeState.Workareas:OpenAliases:Count
+            RuntimeState.Tally := 37
+
+            // The derived cursor has already changed the selected area and tally.
+            VAR failure := Assert.ThrowsAny<Exception>({ =>
+                SELECT d.id FROM (SELECT id FROM items) d WHERE d.id = (SELECT id FROM items) INTO CURSOR recovered
+            })
+            Assert.Contains("more than one record", failure:Message)
+            Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.Equal(areas, RuntimeState.Workareas:OpenAliases:Count)
+            Assert.Equal(37, RuntimeState.Tally)
+            Assert.False(Used("recovered"))
+
+            SELECT d.id FROM (SELECT id FROM items) d WHERE d.id = (SELECT id FROM items WHERE id = 2) INTO CURSOR recovered
+            Assert.Equal("RECOVERED", Alias():ToUpperInvariant())
+            Assert.Equal(2, (INT)FieldGet(1))
+            Assert.Equal(1, RuntimeState.Tally)
+            DbSelectArea("items")
+            DbCloseArea()
+            DbSelectArea("caller")
+            VAR closed := Assert.ThrowsAny<Exception>({ =>
+                SELECT id FROM items INTO CURSOR unwanted
+            })
+            Assert.Contains("not open", closed:Message)
+            Assert.False(Used("items"))
+            Assert.False(Used("unwanted"))
+            Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.Equal(areas, RuntimeState.Workareas:OpenAliases:Count)
+            Assert.Equal(1, RuntimeState.Tally)
+        })
+        RETURN
+
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
     PUBLIC METHOD ImplicitResultOverTable(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path =>

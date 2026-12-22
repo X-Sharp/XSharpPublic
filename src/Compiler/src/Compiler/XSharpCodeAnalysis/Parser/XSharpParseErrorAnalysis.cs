@@ -680,8 +680,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.Ellipsis != null)
             {
-                var parlist = context.Parent as XSharpParser.ParameterListContext;
-                if (parlist._Params.Last() != context)
+                // the parameters of a property or indexer are in a PropertyParameterList
+                var parameters = context.Parent is XSharpParser.PropertyParameterListContext propParams
+                    ? propParams._Params
+                    : ((XSharpParser.ParameterListContext)context.Parent)._Params;
+                if (parameters.Last() != context)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_VarargsLast));
                 }

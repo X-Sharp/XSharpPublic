@@ -945,33 +945,4 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         RETURN TRUE
 END CLASS
 
-INTERNAL CLASS SqlSelectSourceSet
-    INTERNAL TableNames AS IList<STRING>
-    PRIVATE _openedAreas AS List<IRdd>
-
-    INTERNAL CONSTRUCTOR()
-        SELF:TableNames := List<STRING>{}
-        SELF:_openedAreas := List<IRdd>{}
-        RETURN
-
-    INTERNAL METHOD OpenSource(tableName AS STRING) AS VOID
-        IF Used(tableName)
-            DbSelectArea(tableName)
-            SELF:TableNames:Add(tableName)
-            RETURN
-        ENDIF
-        IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias, OUT VAR owned)
-            THROW Error{"Could not open table: " + tableName}
-        ENDIF
-        IF owned
-            SELF:_openedAreas:Add(SqlWorkarea.GetRddRequired(openedAlias, "SELECT source"))
-        ENDIF
-        SELF:TableNames:Add(openedAlias)
-        RETURN
-
-    INTERNAL METHOD CloseNewlyOpenedSources(statementFailure := NULL AS Exception) AS VOID
-        SqlTableFiles.CloseSources(SELF:_openedAreas, statementFailure)
-        RETURN
-END CLASS
-
 END NAMESPACE

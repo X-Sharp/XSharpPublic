@@ -1586,18 +1586,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlSelectAccessFallbackReason.VolatilePredicate
         ENDIF
         RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
-
-    PRIVATE STATIC METHOD PrepareSelectSources(tableList AS IList<STRING>) AS SqlSelectSourceSet
-        VAR sources := SqlSelectSourceSet{}
-        TRY
-            FOREACH VAR tableName IN tableList
-                sources:OpenSource(tableName)
-            NEXT
-            RETURN sources
-        CATCH failure AS Exception
-            sources:CloseNewlyOpenedSources(failure)
-            THROW
-        END TRY
 END CLASS
 
 END NAMESPACE

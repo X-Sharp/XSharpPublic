@@ -163,24 +163,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF nameExpression:IsMemoryVariable(parentScope?:AliasScope)
                 RETURN FALSE
             ENDIF
-            LOCAL resolvedReference := NULL AS STRING
+            LOCAL outerReference AS LOGIC
             IF !String.IsNullOrEmpty(nameExpression:Table)
-                IF !innerAliases:ContainsKey(nameExpression:Table) .AND. ;
-                   (localShadow == NULL .OR. !localShadow:ContainsAliasKey(nameExpression:Table)) .AND. ;
-                   parentQuery:TableAliases:ContainsKey(nameExpression:Table)
-                    resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
-                ENDIF
-            ELSEIF (!allowInnerSelectAliases .OR. !IsInnerSelectAlias(nameExpression:Name, innerQuery)) .AND. ;
-                   !SqlAliasScope.HasField(innerAliases, nameExpression:Name) .AND. ;
-                   (localShadow == NULL .OR. !localShadow:HasField(nameExpression:Name)) .AND. ;
-                   SqlAliasScope.HasField(parentQuery:TableAliases, nameExpression:Name)
-                resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
+                outerReference := !innerAliases:ContainsKey(nameExpression:Table) .AND. ;
+                    (localShadow == NULL .OR. !localShadow:ContainsAliasKey(nameExpression:Table)) .AND. ;
+                    parentQuery:TableAliases:ContainsKey(nameExpression:Table)
+            ELSE
+                outerReference := (!allowInnerSelectAliases .OR. !IsInnerSelectAlias(nameExpression:Name, innerQuery)) .AND. ;
+                    !SqlAliasScope.HasField(innerAliases, nameExpression:Name) .AND. ;
+                    (localShadow == NULL .OR. !localShadow:HasField(nameExpression:Name)) .AND. ;
+                    SqlAliasScope.HasField(parentQuery:TableAliases, nameExpression:Name)
             ENDIF
-            IF resolvedReference != NULL
+            IF outerReference
                 FOREACH VAR groupItem IN parentQuery:GroupByItems
                     VAR resolvedGroupExpression := ResolveGroupItem(groupItem, parentQuery)
-                    VAR resolvedGroup := resolvedGroupExpression:ToResolvedString(parentQuery:TableAliases)
-                    IF resolvedReference:Equals(resolvedGroup, StringComparison.OrdinalIgnoreCase)
+                    IF SqlGroupExpression.Matches(nameExpression, resolvedGroupExpression, parentQuery:TableAliases)
                         RETURN FALSE
                     ENDIF
                 NEXT

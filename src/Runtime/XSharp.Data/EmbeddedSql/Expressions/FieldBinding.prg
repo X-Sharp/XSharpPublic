@@ -67,21 +67,6 @@ INTERNAL STATIC CLASS SqlFieldBinding
         NEXT
         RETURN FALSE
 
-    INTERNAL STATIC METHOD TryResolveNameTable(nameExpr AS SqlNameExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
-        tableName := NULL
-        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(tableAliases)
-            RETURN FALSE
-        ENDIF
-        IF tableAliases IS SqlAliasScope VAR aliasScope
-            RETURN aliasScope:TryResolveField(nameExpr, OUT tableName, OUT VAR _, FALSE)
-        ENDIF
-        IF !String.IsNullOrEmpty(nameExpr:Table)
-            tableName := ResolveSourceTable(nameExpr:Table, tableAliases)
-            RETURN !String.IsNullOrEmpty(tableName)
-        ENDIF
-        RETURN SqlAliasScope.FindFieldSource(tableAliases, nameExpr:Name, OUT tableName) != NULL
-
     INTERNAL STATIC METHOD TryResolveDirectField(nameExpr AS SqlNameExpressionContext, ;
         context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldRdd OUT IRdd, fieldPos OUT DWORD) AS LOGIC
         tableName := NULL

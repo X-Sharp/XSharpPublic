@@ -90,29 +90,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 NEXT
             ENDIF
 
-            VAR groupExpressions := aggCtx:GroupExpressions
-            LOCAL hasResolvedName := SqlFieldBinding.TryResolveNameTable(nameExpr, context:TableAliases, OUT VAR resolvedNameTable) AS LOGIC
-            FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
-                IF groupExpressions[i] IS SqlNameExpressionContext VAR groupName
-                    IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase)
-                        LOCAL sameTable AS LOGIC
-                        IF hasResolvedName .AND. SqlFieldBinding.TryResolveNameTable(groupName, context:TableAliases, OUT VAR resolvedGroupTable)
-                            sameTable := String.Equals(resolvedNameTable, resolvedGroupTable, StringComparison.OrdinalIgnoreCase)
-                        ELSE
-                            sameTable := String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
-                                nameExpr:Table:Equals(groupName:Table, StringComparison.OrdinalIgnoreCase)
-                        ENDIF
-                        IF sameTable
-                            plan := SqlExpressionPlan{}
-                            plan:Kind := SqlExpressionPlanKind.GroupKey
-                            plan:GroupScope := groupScope
-                            plan:SlotIndex := i + 1
-                            RETURN TRUE
-                        ENDIF
-                    ENDIF
-                ENDIF
-            NEXT
-
             IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
                 THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
             ENDIF

@@ -26,7 +26,6 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL InputValues AS USUAL[]
     INTERNAL CurrencyAggregates AS LOGIC[]
     INTERNAL GroupExpressions AS List<SqlExpressionContext>
-    INTERNAL ResolvedGroupExpressions AS STRING[]
     INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
     INTERNAL LookupKey AS USUAL[]
     INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
@@ -59,7 +58,6 @@ INTERNAL CLASS SqlSelectAggregationContext
             SELF:AggregateIndexMap[aggregates[i]] := i + 1
         NEXT
         SELF:GroupExpressions := List<SqlExpressionContext>{}
-        SELF:ResolvedGroupExpressions := STRING[]{0}
         SELF:GroupCodeBlocks := List<SqlExpressionPlan>{}
         SELF:GroupsByKey := Dictionary<USUAL[],SqlAggregateGroup>{SqlEqualityKeyComparer{}}
         SELF:Groups := List<SqlAggregateGroup>{}
@@ -134,12 +132,8 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL METHOD TryMatchExpression(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, groupIndex OUT INT) AS LOGIC
         groupIndex := -1
-        IF SELF:GroupExpressions:Count == 0
-            RETURN FALSE
-        ENDIF
-        VAR resolved := expression:ToResolvedString(tableAliases)
         FOR LOCAL i := 0 AS INT TO SELF:GroupExpressions:Count - 1
-            IF resolved:Equals(SELF:ResolvedGroupExpressions[i + 1], StringComparison.OrdinalIgnoreCase)
+            IF SqlGroupExpression.Matches(expression, SELF:GroupExpressions[i], tableAliases)
                 groupIndex := i
                 RETURN TRUE
             ENDIF

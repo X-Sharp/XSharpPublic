@@ -116,11 +116,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             context:GroupCodeBlocks:Add(SqlExpressionExecutor.CompileValue(resolvedGroupItem, evaluationContext))
         NEXT
 
-        context:ResolvedGroupExpressions := STRING[]{context:GroupExpressions:Count}
-        FOR LOCAL i := 0 AS INT TO context:GroupExpressions:Count - 1
-            context:ResolvedGroupExpressions[i + 1] := context:GroupExpressions[i]:ToResolvedString(evaluationContext:TableAliases)
-        NEXT
-
         VAR shareInputs := evaluationContext:DirectFieldScope != NULL .AND. aggregates:Count > 1
         IF shareInputs
             FOREACH VAR source IN context:SourceRdds

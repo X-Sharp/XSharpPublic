@@ -16,18 +16,12 @@ FUNCTION CreateObject(cClassName, _args ) AS OBJECT CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/newobject/*" />
 [FoxProFunction("NEWOBJECT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION NewObject(cClassName, cModule, cInApplication, eParameter1, eParameter2) AS OBJECT CLIPPER
+    // In VFP cModule is the class library (.vcx / .prg) and cInApplication the .app / .exe that contains it.
+    // In X# these are compiled into assemblies, so the class is found by its name, like CREATEOBJECT() does.
+    // The files do not have to exist, and cInApplication is not used.
     VAR nCount := PCount()
-
-    IF nCount >= 2
-        IF IsString(cModule) .AND. !Empty(cModule)
-            THROW NotImplementedException{"NEWOBJECT with cModule (.vcx/.app) is not supported"}
-        ENDIF
-    ENDIF
-
-    IF nCount >= 3
-        IF IsString(cInApplication) .AND. !Empty(cInApplication)
-            THROW NotImplementedException{"NEWOBJECT with cInApplication (.vcx/.app) is not supported"}
-        ENDIF
+    IF nCount >= 2 .AND. IsString(cClassName) .AND. IsString(cModule)
+        cClassName := __FindClassInLibrary(cClassName, cModule)
     ENDIF
 
     // Init params start after cClassName, skipping cModule/cInApp if present
@@ -47,6 +41,22 @@ FUNCTION NewObject(cClassName, cModule, cInApplication, eParameter1, eParameter2
     NEXT
 
     RETURN CreateInstance(uArgs)
+END FUNCTION
+
+/// <summary>
+/// When several libraries have a class with the same name, prefer the class in the namespace that has the name
+/// of the library: for listener.vcx this is listener.ClassName. Spaces in the file name become underscores,
+/// otherwise the name is returned unchanged.
+/// </summary>
+INTERNAL FUNCTION __FindClassInLibrary(cClassName AS STRING, cLibrary AS STRING) AS STRING
+    VAR cNameSpace := JustStem(cLibrary):Trim():Replace(' ', '_')
+    IF ! String.IsNullOrEmpty(cNameSpace) .AND. ! String.IsNullOrWhiteSpace(cClassName)
+        VAR cFullName := cNameSpace + "." + cClassName
+        IF FindClass(cFullName) != NULL
+            RETURN cFullName
+        ENDIF
+    ENDIF
+    RETURN cClassName
 END FUNCTION
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/createobjectex/*" />

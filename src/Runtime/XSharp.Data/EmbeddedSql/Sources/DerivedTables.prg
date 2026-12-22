@@ -8,20 +8,12 @@ USING System
 USING System.Collections.Generic
 USING XSharp.Data.Query
 USING XSharp.Parsers
-USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlDerivedTableMaterialization
-    INTERNAL Query AS FoxSelectContext
-    INTERNAL SourceIndex AS INT
-    INTERNAL Alias AS STRING
-    INTERNAL CursorName AS STRING
+    INTERNAL Binding AS SqlSourceBinding
     INTERNAL Cursor AS SqlOwnedCursor
-    INTERNAL OriginalTableName AS STRING
-    INTERNAL OriginalAliasTarget AS STRING
-    INTERNAL OriginalJoinTableName AS STRING
-    INTERNAL OriginalTargetCursor AS STRING
 END CLASS
 
 /// <summary>
@@ -56,38 +48,27 @@ INTERNAL CLASS SqlDerivedTableScope
             ENDIF
 
             VAR entry := SqlDerivedTableMaterialization{}
-            entry:Query := derivedQuery
-            entry:SourceIndex := sourceIndex
-            entry:Alias := sourceAlias
-            entry:CursorName := SqlTemporaryNames.NewAlias(aliasPrefix)
-            entry:OriginalTableName := sourceAlias
-            entry:OriginalAliasTarget := SELF:_owner:TableAliases[sourceAlias]
-            entry:OriginalTargetCursor := derivedQuery:TargetCursor
-            IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups
-                entry:OriginalJoinTableName := SELF:_owner:Joins[sourceIndex - 1]:TableName
-            ENDIF
+            VAR cursorName := SqlTemporaryNames.NewAlias(aliasPrefix)
+            entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, SELF:_owner:TableAliases[sourceAlias]}
+            VAR originalTarget := derivedQuery:TargetCursor
             SELF:_entries:Add(entry)
 
             IF prepareQuery != NULL
                 prepareQuery(derivedQuery)
             ENDIF
             TRY
-                derivedQuery:TargetCursor := entry:CursorName
+                derivedQuery:TargetCursor := cursorName
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DerivedTableExecutions)
                 SqlEngine.ExecuteSelect(derivedQuery)
             FINALLY
-                derivedQuery:TargetCursor := entry:OriginalTargetCursor
+                derivedQuery:TargetCursor := originalTarget
             END TRY
-            VAR derivedRdd := SqlWorkarea.TryGetRdd(entry:CursorName)
+            VAR derivedRdd := SqlWorkarea.TryGetRdd(cursorName)
             IF derivedRdd == NULL
                 THROW Error{missingCursorError}
             ENDIF
             entry:Cursor := SqlOwnedCursor{derivedRdd}
-            SELF:_owner:TableList[sourceIndex] := entry:CursorName
-            SELF:_owner:TableAliases[sourceAlias] := entry:CursorName
-            IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups
-                SELF:_owner:Joins[sourceIndex - 1]:TableName := entry:CursorName
-            ENDIF
+            entry:Binding:Apply(SELF:_owner, cursorName)
         NEXT
 
         IF validateStructure .AND. SELF:_entries:Count != SELF:_owner:DerivedTables:Count
@@ -99,13 +80,7 @@ INTERNAL CLASS SqlDerivedTableScope
         LOCAL failures := NULL AS List<Exception>
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
-            IF SELF:_owner != NULL
-                SELF:_owner:TableList[entry:SourceIndex] := entry:OriginalTableName
-                SELF:_owner:TableAliases[entry:Alias] := entry:OriginalAliasTarget
-                IF entry:SourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups
-                    SELF:_owner:Joins[entry:SourceIndex - 1]:TableName := entry:OriginalJoinTableName
-                ENDIF
-            ENDIF
+            entry:Binding:Restore(SELF:_owner)
             TRY
                 entry:Cursor:Close()
             CATCH failure AS Exception

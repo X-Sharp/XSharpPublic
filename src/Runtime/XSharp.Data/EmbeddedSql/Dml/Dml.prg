@@ -72,13 +72,6 @@ END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD GetDmlSourceAlias(sourceContext AS FoxSelectContext, sourceIndex AS INT) AS STRING
-        IF sourceContext:SourceAliases != NULL .AND. sourceIndex < sourceContext:SourceAliases:Count .AND. ;
-           !String.IsNullOrEmpty(sourceContext:SourceAliases[sourceIndex])
-            RETURN sourceContext:SourceAliases[sourceIndex]
-        ENDIF
-        RETURN (STRING)sourceContext:TableList[sourceIndex]
-
     PRIVATE STATIC METHOD ResolveDmlTarget(targetName AS STRING, sourceContext AS FoxSelectContext, ;
         commandName AS STRING, validateOuterJoinRules AS LOGIC) AS SqlDmlTargetInfo
         VAR info := SqlDmlTargetInfo{}
@@ -93,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF sourceContext:TableList:Count != 1
                 THROW Error{commandName + " without an explicit target requires exactly one source"}
             ENDIF
-            VAR singleAlias := GetDmlSourceAlias(sourceContext, 0)
+            VAR singleAlias := SqlSourceBinding.SourceAlias(sourceContext, 0)
             IF sourceContext:DerivedTables:ContainsKey(singleAlias)
                 THROW Error{"VFP " + commandName + " cannot target a derived table result"}
             ENDIF
@@ -111,7 +104,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         info:TargetArea := targetSourceName
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
-            IF String.Equals(GetDmlSourceAlias(sourceContext, sourceIndex), info:TargetAlias, StringComparison.OrdinalIgnoreCase)
+            IF String.Equals(SqlSourceBinding.SourceAlias(sourceContext, sourceIndex), info:TargetAlias, StringComparison.OrdinalIgnoreCase)
                 info:TargetSourceIndex := sourceIndex
                 EXIT
             ENDIF

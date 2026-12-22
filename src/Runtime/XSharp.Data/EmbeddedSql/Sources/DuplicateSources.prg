@@ -6,21 +6,15 @@
 
 USING System
 USING System.Collections.Generic
+USING System.IO
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
-USING System.IO
-USING XSharp.RDD.Support
-USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSourceWorkAreaEntry
-    INTERNAL SourceIndex AS INT
-    INTERNAL SourceAlias AS STRING
-    INTERNAL OriginalTableName AS STRING
-    INTERNAL OriginalAliasTarget AS STRING
-    INTERNAL OriginalJoinTableName AS STRING
+    INTERNAL Binding AS SqlSourceBinding
     INTERNAL Clone AS IRdd
 END CLASS
 
@@ -60,7 +54,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         LOCAL tableCount := SELF:_owner:TableList:Count AS INT
         VAR seenSourceAliases := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOR LOCAL i := 0 AS INT TO tableCount - 1
-            VAR sourceAlias := SELF:GetSourceAlias(i)
+            VAR sourceAlias := SqlSourceBinding.SourceAlias(SELF:_owner, i)
             IF !seenSourceAliases:Add(sourceAlias)
                 THROW Error{"Duplicate source alias in FROM clause: " + sourceAlias}
             ENDIF
@@ -92,13 +86,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         NEXT
         RETURN
 
-    PRIVATE METHOD GetSourceAlias(sourceIndex AS INT) AS STRING
-        IF SELF:_owner:SourceAliases != NULL .AND. sourceIndex < SELF:_owner:SourceAliases:Count .AND. ;
-           !String.IsNullOrEmpty(SELF:_owner:SourceAliases[sourceIndex])
-            RETURN SELF:_owner:SourceAliases[sourceIndex]
-        ENDIF
-        RETURN (STRING)SELF:_owner:TableList[sourceIndex]
-
     PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
         claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC, ;
         allowReaders := FALSE AS LOGIC, updateStorage := NULL AS OBJECT) AS VOID
@@ -106,7 +93,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
             RETURN
         ENDIF
-        VAR sourceAlias := SELF:GetSourceAlias(sourceIndex)
+        VAR sourceAlias := SqlSourceBinding.SourceAlias(SELF:_owner, sourceIndex)
         VAR existingRdd := SqlWorkarea.TryGetRdd(tableName)
         LOCAL requiresAliasRewrite := existingRdd == NULL .AND. ;
             (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
@@ -130,23 +117,13 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         OpenAgainWorkArea(tableName, existingRdd, cloneAlias, snapshot, allowReaders)
 
         VAR entry := SqlSourceWorkAreaEntry{}
-        entry:SourceIndex := sourceIndex
-        entry:SourceAlias := sourceAlias
-        entry:OriginalTableName := tableName
-        entry:OriginalAliasTarget := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
+        VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
             currentTarget, tableName)
-        IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. sourceIndex - 1 < SELF:_owner:Joins:Count
-            entry:OriginalJoinTableName := SELF:_owner:Joins[sourceIndex - 1]:TableName
-        ENDIF
+        entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, target}
         entry:Clone := SqlWorkarea.TryGetRdd(cloneAlias)
         SELF:_entries:Add(entry)
 
-        SELF:_owner:TableList[sourceIndex] := cloneAlias
-        SELF:_owner:TableAliases[sourceAlias] := cloneAlias
-        IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. sourceIndex - 1 < SELF:_owner:Joins:Count
-            SELF:_owner:Joins[sourceIndex - 1]:TableName := cloneAlias
-        ENDIF
-
+        entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
         IF entry:Clone != NULL .AND. entry:Clone:Area > 0
             claimedAreas:Add(entry:Clone:Area)
@@ -245,14 +222,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         LOCAL failures := NULL AS List<Exception>
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
-            IF SELF:_owner != NULL
-                SELF:_owner:TableList[entry:SourceIndex] := entry:OriginalTableName
-                SELF:_owner:TableAliases[entry:SourceAlias] := entry:OriginalAliasTarget
-                IF entry:SourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. ;
-                   entry:SourceIndex - 1 < SELF:_owner:Joins:Count
-                    SELF:_owner:Joins[entry:SourceIndex - 1]:TableName := entry:OriginalJoinTableName
-                ENDIF
-            ENDIF
+            entry:Binding:Restore(SELF:_owner)
             TRY
                 SqlTableFiles.CloseOwned(entry:Clone)
             CATCH failure AS Exception

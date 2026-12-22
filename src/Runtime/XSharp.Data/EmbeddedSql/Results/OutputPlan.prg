@@ -112,15 +112,45 @@ INTERNAL CLASS SqlSelectOutputPlan
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
-        writeAlias AS STRING, selfReplacing AS LOGIC, ;
+    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS IList<STRING>, candidate AS STRING) AS LOGIC
+        FOR LOCAL i := 1 AS DWORD TO tableNames:Count
+            IF String.Equals(tableNames[(INT)i - 1], candidate, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
+        VAR plan := state:OutputPlan
+        plan:ResultTable := SelectResultAlias(state:SelectContext)
+        plan:OriginalTarget := SqlWorkarea.TryGetRdd(plan:ResultTable)
+        plan:SelfReplacing := IsSourceTableName(state:TableNames, plan:ResultTable)
+        plan:WriteAlias := IIF(plan:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), plan:ResultTable)
+        RETURN
+
+    PRIVATE STATIC METHOD CloseFailedOutput(outputPlan AS SqlSelectOutputPlan, failure AS Exception) AS VOID
+        IF outputPlan != NULL .AND. outputPlan:CursorCreated
+            // VFP closes the target once replacement has started.
+            LOCAL errors := NULL AS List<Exception>
+            TRY
+                SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
+            CATCH cleanup AS Exception
+                RecordCleanupFailure(REF errors, cleanup)
+            END TRY
+            IF outputPlan:SelfReplacing
+                TRY
+                    SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
+                CATCH cleanup AS Exception
+                    RecordCleanupFailure(REF errors, cleanup)
+                END TRY
+            ENDIF
+            ThrowCleanupFailures(errors, failure)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, plan AS SqlSelectOutputPlan, ;
         fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
-        expressionContext AS SqlExpressionEvaluationContext, ;
-        orderNeedsRefresh := NULL AS LOGIC[]) AS SqlSelectOutputPlan
-        VAR plan := SqlSelectOutputPlan{}
-        plan:ResultTable := resultTable
-        plan:WriteAlias := writeAlias
-        plan:SelfReplacing := selfReplacing
+        expressionContext AS SqlExpressionEvaluationContext, orderNeedsRefresh AS LOGIC[]) AS VOID
         plan:FieldList := fieldList
         plan:Projections := projections
         LOCAL dynamicCount := 0 AS INT
@@ -159,7 +189,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
         ENDIF
-        RETURN plan
+        RETURN
 END CLASS
 
 END NAMESPACE

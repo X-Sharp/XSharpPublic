@@ -20,33 +20,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
-        IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
-            RETURN
-        ENDIF
-        VAR emptyContext := SqlExpressionEvaluationContext{NULL}
-        FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
-            IF bufferingExpr == NULL
-                LOOP
-            ENDIF
-            IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
-            ENDIF
-            VAR aggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(bufferingExpr, aggregates)
-            IF aggregates:Count > 0
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
-            ENDIF
-            VAR plan := SqlExpressionExecutor.CompileValue(bufferingExpr, emptyContext)
-            VAR value := plan:Value()
-            IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
-                THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
-            ENDIF
-            IF (LOGIC)value
-                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
-            ENDIF
-        NEXT
-        RETURN
 
     INTERNAL STATIC METHOD SelectDestination(command AS STRING, area AS SqlWorkAreaScope, ;
         copyArray AS Action<STRING, STRING>) AS VOID

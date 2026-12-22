@@ -38,37 +38,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !parser:ParseUpdateStatement(OUT VAR updateContext)
             THROW Error{"Could not parse UPDATE command: " + parser:Error} { SubCode := 10u }
         ENDIF
-        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
-        LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
-        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
+        RETURN ExecuteDml(updateContext, NULL)
 
-        VAR previousTally := RuntimeState.Tally
-        LOCAL statementFailure := NULL AS Exception
-        TRY
-            VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
-            VAR sources := PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
-
-            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
-            CheckWriteTarget(targetInfo:Target)
-            LOCAL updatedCount AS LONG
-            IF sources == NULL
-                updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
-            ELSE
-                updatedCount := ApplyUpdateRows(updateContext, targetInfo, sources, aliases, updatePlan)
-            ENDIF
-
-            SetSqlTally(updatedCount)
-            RETURN TRUE
-        CATCH failure AS Exception
-            RuntimeState.Tally := previousTally
-            statementFailure := failure
-            THROW
-        FINALLY
-            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
-        END TRY
+    PRIVATE STATIC METHOD ExecuteUpdatePlan(updateContext AS FoxUpdateContext, targetInfo AS SqlDmlTargetInfo, ;
+        sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
+        VAR plan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
+        SqlWriteTarget.Check(targetInfo:Target)
+        IF sources == NULL
+            RETURN ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, plan)
+        ENDIF
+        RETURN ApplyUpdateRows(updateContext, targetInfo, sources, aliases, plan)
 
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
         targetSourceIndex AS INT) AS VOID
@@ -164,13 +143,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL recordNumber := 0 AS LONG
         DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
             IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
-                PositionDmlTarget(targetRdd, recordNumber)
+                SqlWriteTarget.Position(targetRdd, recordNumber)
                 ApplyUpdateAssignments(targetRdd, plan)
                 updatedCount++
             ENDIF
         ENDDO
         IF recordNumber > 0
-            PositionDmlTarget(targetRdd, recordNumber)
+            SqlWriteTarget.Position(targetRdd, recordNumber)
         ENDIF
         RETURN updatedCount
 
@@ -190,7 +169,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             DO WHILE NextVisibleTarget(targetRdd, candidates, targetRowCount, respectDeleted, REF targetRecord)
                 IF MatchDmlSource(sources, targetRdd, targetRecord, updateContext:WhereClause, plan)
-                    PositionDmlTarget(targetRdd, targetRecord)
+                    SqlWriteTarget.Position(targetRdd, targetRecord)
                     ApplyUpdateAssignments(targetRdd, plan)
                     updatedCount++
                 ENDIF
@@ -202,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan) AS VOID
         VAR record := (LONG)targetRdd:RecNo
-        WriteDmlRecord(targetRdd, { =>
+        SqlWriteTarget.WriteRecord(targetRdd, { =>
             FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
@@ -214,10 +193,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSE
                     value := assignment:Evaluator:Eval()
                 ENDIF
-                CheckWriteTarget(targetRdd, record)
+                SqlWriteTarget.Check(targetRdd, record)
                 VAR converted := SingleAssignmentValue(assignment:Field, value)
                 __FieldSet(assignment:ColumnName, SqlValue.FromField(converted))
-                CheckWriteTarget(targetRdd, record)
+                SqlWriteTarget.Check(targetRdd, record)
             NEXT
         })
         RETURN

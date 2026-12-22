@@ -21,37 +21,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
             THROW Error{"Could not parse DELETE command: " + parser:Error}
         ENDIF
-        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL sourceContext := deleteContext:FromContext AS FoxSelectContext
-        LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
-        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
+        RETURN ExecuteDml(NULL, deleteContext)
 
-        VAR previousTally := RuntimeState.Tally
-        LOCAL statementFailure := NULL AS Exception
-        TRY
-            IF deleteContext:JoinList:Count != 0
-                THROW Error{"DELETE requires comma-separated sources"}
-            ENDIF
-
-            VAR targetInfo := ResolveDmlTarget(deleteContext:TableName, sourceContext, "DELETE", FALSE)
-            VAR sources := PrepareDmlSources(sourceContext, targetInfo, "DELETE", "DEL", deleteContext:WhereClause, ;
-                derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions)
-
-            VAR deletePlan := SqlDmlPlan{aliases, hasVolatileExpressions, deleteContext:WhereClause}
-            PrepareDmlWhere(deleteContext:WhereClause, deletePlan, ;
-                DmlEvaluationContext(deletePlan, IIF(sources == NULL, targetInfo:Target, NULL)))
-            CheckWriteTarget(targetInfo:Target)
-            VAR deletedCount := ApplyDeleteRows(deleteContext:WhereClause, targetInfo, sources, aliases, deletePlan)
-            SetSqlTally(deletedCount)
-            RETURN TRUE
-        CATCH failure AS Exception
-            RuntimeState.Tally := previousTally
-            statementFailure := failure
-            THROW
-        FINALLY
-            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
-        END TRY
+    PRIVATE STATIC METHOD ExecuteDeletePlan(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
+        sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
+        VAR plan := SqlDmlPlan{aliases, hasVolatileExpressions, whereClause}
+        PrepareDmlWhere(whereClause, plan, DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL)))
+        SqlWriteTarget.Check(targetInfo:Target)
+        RETURN ApplyDeleteRows(whereClause, targetInfo, sources, aliases, plan)
 
     PRIVATE STATIC METHOD ApplyDeleteRows(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
@@ -69,7 +46,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             candidates := JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, recordCount)
             IF sources:Count == 0 .AND. candidates == NULL
-                PositionDmlTarget(targetRdd, recordCount)
+                SqlWriteTarget.Position(targetRdd, recordCount)
                 RETURN 0
             ENDIF
             respectDeleted := SetDeleted()
@@ -122,13 +99,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         ENDIF
         IF recordNumber > 0
-            PositionDmlTarget(targetRdd, recordNumber)
+            SqlWriteTarget.Position(targetRdd, recordNumber)
         ENDIF
         RETURN deletedCount
 
     PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS VOID
-        PositionDmlTarget(targetRdd, recordNumber)
-        WriteDmlRecord(targetRdd, NULL)
+        SqlWriteTarget.Position(targetRdd, recordNumber)
+        SqlWriteTarget.WriteRecord(targetRdd, NULL)
         RETURN
 
 END CLASS

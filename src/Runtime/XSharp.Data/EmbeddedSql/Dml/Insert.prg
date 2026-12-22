@@ -22,7 +22,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
-            VAR targetRdd := OpenWriteTarget(sTable, "INSERT")
+            VAR targetRdd := SqlWriteTarget.Open(sTable, "INSERT")
             IF targetRdd == NULL
                 RETURN FALSE
             ENDIF
@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             // Resolve names before evaluating the source, then run SELECT in the caller's area.
             USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-            VAR targetRdd := OpenWriteTarget(sTable, "INSERT")
+            VAR targetRdd := SqlWriteTarget.Open(sTable, "INSERT")
             IF targetRdd == NULL
                 THROW Error{"Could not open INSERT target: " + sTable}
             ENDIF
@@ -213,7 +213,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN failure
 
     INTERNAL STATIC METHOD AppendSingleRow(rdd AS IRdd, values AS Dictionary<INT,USUAL>) AS VOID
-        CheckWriteTarget(rdd)
+        SqlWriteTarget.Check(rdd)
         LOCAL supplied := { pos => values:ContainsKey(pos) } AS Predicate<INT>
         IF rdd IS IVfpValidatedAppend VAR staged
             RuntimeState.LastRddError := NULL
@@ -287,7 +287,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD PositionRejectedInsert(rdd AS IRdd, failure AS Exception) AS VOID
         TRY
-            CheckWriteTarget(rdd)
+            SqlWriteTarget.Check(rdd)
             SqlWorkarea.GoToChecked(rdd, 0)
         CATCH cleanup AS Exception
             THROW AggregateException{"INSERT rejection and positioning failed", failure, cleanup}
@@ -312,7 +312,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action, ;
             singleRow := FALSE AS LOGIC) AS VOID
-        CheckWriteTarget(rdd)
+        SqlWriteTarget.Check(rdd)
         IF rdd IS IDbWriteRules VAR rules
             RuntimeState.LastRddError := NULL
             FinishInsert(rdd, rules:AppendValues(assignments), singleRow)
@@ -331,7 +331,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW
         FINALLY
             IF rdd:Shared
-                UnlockWrittenRecord(rdd, appended, writeFailure)
+                SqlWriteTarget.Unlock(rdd, appended, writeFailure)
             ENDIF
         END TRY
         RETURN
@@ -387,7 +387,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN String.Empty
 
     INTERNAL STATIC METHOD AppendArrayRow(rdd AS IRdd, values AS OBJECT[], count AS INT) AS VOID
-        CheckWriteTarget(rdd)
+        SqlWriteTarget.Check(rdd)
         LOCAL supplied := { pos => pos <= count } AS Predicate<INT>
         IF rdd IS IVfpValidatedAppend VAR staged
             // FROM ARRAY checks NULL after AUTOINC reservation, in field order.

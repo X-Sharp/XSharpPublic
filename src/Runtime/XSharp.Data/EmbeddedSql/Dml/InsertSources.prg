@@ -22,7 +22,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
-            VAR target := OpenWriteTarget(sTable, "INSERT")
+            VAR target := SqlWriteTarget.Open(sTable, "INSERT")
             IF target == NULL
                 RETURN FALSE
             ENDIF
@@ -57,7 +57,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR targetRdd := OpenWriteTarget(sTable, "INSERT")
+        VAR targetRdd := SqlWriteTarget.Open(sTable, "INSERT")
         IF targetRdd == NULL
             RETURN FALSE
         ENDIF

@@ -1,0 +1,122 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL STATIC CLASS SqlWriteTarget
+    INTERNAL STATIC METHOD Open(name AS STRING, commandName AS STRING) AS IRdd
+        IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual)
+            IF SqlDatabaseAdapter.OpenSourcesOnly
+                THROW Error{"Missing " + commandName + " target"}
+            ENDIF
+            RETURN NULL
+        ENDIF
+        VAR target := SqlWorkarea.GetRddRequired(actual, commandName)
+        IF SqlDatabaseAdapter.OpenSourcesOnly
+            SqlTableDriver.Resolve(target:Driver)
+            IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
+                THROW Error{"Read-only SQL target: " + name}
+            ENDIF
+        ENDIF
+        RETURN target
+
+    // SQL acquires only the current row. An exclusive record lock would
+    // release other locks that belong to the caller.
+    INTERNAL STATIC METHOD WriteRecord(rdd AS IRdd, assignments AS System.Action) AS VOID
+        VAR rules := rdd ASTYPE IDbWriteRules
+        IF rules == NULL .AND. !SqlDatabaseAdapter.OpenSourcesOnly
+            // Preserve FoxPro's procedural callbacks for legacy drivers.
+            DbAutoLock()
+            TRY
+                IF assignments != NULL
+                    assignments()
+                ELSEIF !DbDelete()
+                    SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+                ENDIF
+            FINALLY
+                DbAutoUnLock()
+            END TRY
+            RETURN
+        ENDIF
+        VAR record := rdd:RecNo
+        VAR acquire := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) .AND. ;
+            !(LOGIC)rdd:Info(DBI_ISFLOCK, NULL)
+        RuntimeState.LastRddError := NULL
+        IF acquire
+            VAR info := DbLockInfo{}
+            info:Method := DbLockInfo.LockMethod.Multiple
+            info:RecId := record
+            IF !rdd:Lock(REF info)
+                VAR failure := Error{"Record is in use by another user: " + rdd:Alias}
+                failure:SubCode := 130u
+                failure:Gencode := Gencode.EG_LOCK
+                THROW failure
+            ENDIF
+        ENDIF
+        LOCAL writeFailure := NULL AS Exception
+        TRY
+            IF assignments == NULL
+                IF !rdd:Delete() .OR. !rdd:GoCold()
+                    SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+                ENDIF
+            ELSEIF rules == NULL
+                assignments()
+                IF !rdd:GoCold()
+                    SqlWorkarea.ThrowRddError("UPDATE", rdd:Alias)
+                ENDIF
+            ELSEIF !rules:EditRecord(assignments)
+                SqlWorkarea.ThrowRddError("UPDATE", rdd:Alias)
+            ENDIF
+        CATCH failure AS Exception
+            writeFailure := failure
+            THROW
+        FINALLY
+            IF acquire
+                Unlock(rdd, record, writeFailure)
+            ENDIF
+        END TRY
+        RETURN
+
+    INTERNAL STATIC METHOD Unlock(rdd AS IRdd, record AS DWORD, writeFailure AS Exception) AS VOID
+        TRY
+            IF !rdd:UnLock(record)
+                SqlWorkarea.ThrowRddError("Unlock DML target", rdd:Alias)
+            ENDIF
+        CATCH cleanup AS Exception
+            IF writeFailure != NULL
+                THROW AggregateException{"DML write and unlock failed", writeFailure, cleanup}
+            ENDIF
+            THROW
+        END TRY
+        RETURN
+
+    INTERNAL STATIC METHOD Check(rdd AS IRdd, expectedRecord := 0 AS LONG) AS VOID
+        IF rdd:Area == 0 .OR. !Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd) .OR. ;
+            (expectedRecord > 0 .AND. rdd:RecNo != expectedRecord)
+            THROW Error{"SQL write target changed during evaluation"}
+        ENDIF
+        SqlWorkarea.SelectAreaFast(rdd:Area)
+        RETURN
+
+    INTERNAL STATIC METHOD Position(targetRdd AS IRdd, targetRecord AS LONG) AS VOID
+        Check(targetRdd)
+        IF (LONG)targetRdd:RecNo != targetRecord
+            SqlWorkarea.GoToChecked(targetRdd, (DWORD)targetRecord)
+        ENDIF
+        RETURN
+END CLASS
+
+END NAMESPACE

@@ -166,6 +166,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD OuterJoinSteps(disabled AS LOGIC, indexed AS LOGIC) AS VOID
+            WithRows(disabled, indexed, { =>
+                INSERT INTO je_one VALUES (3, 0)
+                INSERT INTO je_other VALUES (1)
+                // A materialized full join feeds a second step with duplicates and null-extended inputs.
+                VAR sql := "SELECT o.id AS lhs, r.id AS rhs, t.id AS lastid, COUNT(*) AS hits " + ;
+                    "FROM je_one o FULL JOIN je_rows r ON o.id=r.id LEFT JOIN je_other t ON r.id=t.id " + ;
+                    "GROUP BY 1,2,3 ORDER BY 2,1 INTO CURSOR je_result"
+                __SqlSelect(sql)
+                VerifyTable(3, sql, TRUE, {{3, NULL, NULL, 1}, {1, 1, 1, 2}, {NULL, 2, NULL, 19}})
+                sql := "SELECT o.id, r.id AS matched, t.id AS extra FROM je_one o " + ;
+                    "LEFT JOIN je_rows r ON o.id=r.id LEFT JOIN je_other t ON r.id=t.id " + ;
+                    "ORDER BY 1 INTO CURSOR je_result"
+                __SqlSelect(sql)
+                VerifyTable(3, sql, TRUE, {{1, 1, 1}, {1, 1, 1}, {3, NULL, NULL}})
+                sql := "SELECT o.id, r.id AS matched FROM je_empty e JOIN je_one o ON e.id=o.id " + ;
+                    "RIGHT JOIN je_other r ON o.id=r.id INTO CURSOR je_result"
+                __SqlSelect(sql)
+                VerifyTable(2, sql, TRUE, {{NULL, 1}, {NULL, 1}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD CommaGroupSnapshots(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

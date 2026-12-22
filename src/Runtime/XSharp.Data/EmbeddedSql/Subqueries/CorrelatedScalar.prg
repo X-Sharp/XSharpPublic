@@ -33,11 +33,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN pair:Compatible
         ENDIF
         IF derivedTables == NULL .OR. !derivedTables:TryGetValue(pair:InnerTable, OUT VAR derivedQuery) .OR. ;
-           !TryGetSqlFieldMetadata(pair:OuterTable, pair:OuterField:Name, OUT VAR outerType, OUT VAR outerLength)
+           !SqlKeySemantics.TryGetFieldMetadata(pair:OuterTable, pair:OuterField:Name, OUT VAR outerType, OUT VAR outerLength)
             RETURN FALSE
         ENDIF
         VAR field := InferDerivedTableFieldDefinition(derivedQuery, pair:InnerField:Name)
-        RETURN field != NULL .AND. SqlEqualityKeyTypesCompatible(outerType, outerLength, field:TypeCode, field:Width)
+        RETURN field != NULL .AND. SqlKeySemantics.TypesCompatible(outerType, outerLength, field:TypeCode, field:Width)
 
     // Only explicit SQL aliases are independent of live field lookup and work-area names.
     PRIVATE STATIC METHOD HasDynamicMemoReference(expression AS SqlExpressionContext, ;
@@ -302,7 +302,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 item:Input := SqlFieldBinding.BindSelectField(aggregate:Argument, bound:DirectScope)
                 IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:FieldRdd, inner) .OR. ;
                    (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
-                    !IsNumericSqlFieldType(inner:GetField((INT)item:Input:FieldPosition):FieldTypeStr))
+                    !SqlKeySemantics.IsNumeric(inner:GetField((INT)item:Input:FieldPosition):FieldTypeStr))
                     EXIT
                 ENDIF
             ENDIF

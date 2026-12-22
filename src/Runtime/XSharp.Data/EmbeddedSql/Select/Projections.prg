@@ -870,7 +870,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE XTokenType.FN_ABS
             IF argCount == 1
                 VAR numDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
-                IF numDef != NULL .AND. IsNumericSqlFieldType(FieldTypeCode(numDef))
+                IF numDef != NULL .AND. SqlKeySemantics.IsNumeric(FieldTypeCode(numDef))
                     RETURN SqlFieldDefinition{NULL, FieldTypeCode(numDef), numDef:Width, numDef:Decimals, NULL, defaultFlags}
                 ENDIF
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
@@ -1050,8 +1050,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR leftType := FieldTypeCode(leftDefinition)
         VAR rightType := FieldTypeCode(rightDefinition)
         VAR opType := expression:Op:Type
-        LOCAL leftNumeric := IsNumericSqlFieldType(leftType) AS LOGIC
-        LOCAL rightNumeric := IsNumericSqlFieldType(rightType) AS LOGIC
+        LOCAL leftNumeric := SqlKeySemantics.IsNumeric(leftType) AS LOGIC
+        LOCAL rightNumeric := SqlKeySemantics.IsNumeric(rightType) AS LOGIC
         IF leftNumeric .AND. rightNumeric
             IF (leftType == "Y" .AND. rightType == "Y" .AND. (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS)) .OR. ;
                ((leftType == "Y" .OR. rightType == "Y") .AND. opType == XTokenType.MULT) .OR. ;
@@ -1178,8 +1178,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
 
-        LOCAL firstNumeric := IsNumericSqlFieldType(firstCode) AS LOGIC
-        LOCAL secondNumeric := IsNumericSqlFieldType(secondCode) AS LOGIC
+        LOCAL firstNumeric := SqlKeySemantics.IsNumeric(firstCode) AS LOGIC
+        LOCAL secondNumeric := SqlKeySemantics.IsNumeric(secondCode) AS LOGIC
         IF firstNumeric .AND. secondNumeric
             IF firstCode == "I" .AND. secondCode == "I"
                 merged := SqlFieldDefinition{firstField:Name, "I", 4, 0, firstField:Name, mergedFlags}

@@ -164,7 +164,7 @@ INTERNAL CLASS SqlSelectAggregationContext
                     VAR reuse := SqlAggregateState.IsTotal(previousKind) .AND. ;
                         (SqlAggregateState.IsTotal(kind) .OR. SqlAggregateState.IsCount(kind))
                     IF !(promote .OR. reuse) .OR. ;
-                       !SqlEngine.IsNumericSqlFieldType(fields[i]:FieldRdd:GetField((INT)fields[i]:FieldPosition)?:FieldTypeStr)
+                       !SqlKeySemantics.IsNumeric(fields[i]:FieldRdd:GetField((INT)fields[i]:FieldPosition)?:FieldTypeStr)
                         LOOP
                     ENDIF
                     IF promote
@@ -892,7 +892,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
-            selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. IsMachineSqlCollation() AS LOGIC
+            selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
         LOCAL encoding := NULL AS Encoding
         IF implicitOrder
             encoding := RuntimeState.WinEncoding

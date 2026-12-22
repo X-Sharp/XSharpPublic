@@ -50,7 +50,7 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         IF leftVal:IsString .AND. rightVal:IsString
             IF SqlEqualityValueComparer.General
                 RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
-            ELSEIF SqlEngine.IsMachineSqlCollation()
+            ELSEIF SqlKeySemantics.IsMachineCollation()
                 RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
             ENDIF
         ENDIF
@@ -235,35 +235,6 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL HasRowHaving AS LOGIC
     INTERNAL HavingNeedsSubqueryRefresh AS LOGIC
     INTERNAL HavingCodeBlock AS SqlExpressionPlan
-END CLASS
-
-INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
-    INTERNAL INITONLY ElementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
-
-    PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
-        IF left == right
-            RETURN TRUE
-        ENDIF
-        IF left == NULL .OR. right == NULL .OR. left:Length != right:Length
-            RETURN FALSE
-        ENDIF
-        FOR LOCAL i := 1 AS INT TO left:Length
-            IF !SELF:ElementComparer:Equals(left[i], right[i])
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
-    PUBLIC METHOD GetHashCode(values AS USUAL[]) AS INT
-        IF values == NULL
-            RETURN 0
-        ENDIF
-        LOCAL hash := 17 AS LONG
-        FOR LOCAL i := 1 AS INT TO values:Length
-            LOCAL componentHash := SELF:ElementComparer:GetHashCode(values[i]) AS INT
-            hash := (hash * 31 + componentHash) % 2147483647
-        NEXT
-        RETURN (INT)hash
 END CLASS
 
 // A scalar set leaves the projection buffer free for the next row or TOP candidate.

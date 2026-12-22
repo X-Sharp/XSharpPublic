@@ -79,12 +79,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR leftType := SafeOperandType(comparison:Left, aliases, purpose, results)
             VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
             // A join probe must not bypass a failing floating-point conversion to Decimal.
-            IF aliases:TableAliases:Count > 1 .AND. IsCurrencyFloatPair(leftType, rightType) .AND. ;
+            IF aliases:TableAliases:Count > 1 .AND. SqlKeySemantics.IsCurrencyFloatPair(leftType, rightType) .AND. ;
                SqlExpressionContext.Unwrap(comparison:Left) IS SqlNameExpressionContext .AND. SqlExpressionContext.Unwrap(comparison:Right) IS SqlNameExpressionContext
                 RETURN FALSE
             ENDIF
-            RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
-                (leftType == rightType .AND. IsSqlEqualityKeyFieldType(leftType)) .OR. ;
+            RETURN (SqlKeySemantics.IsNumeric(leftType) .AND. SqlKeySemantics.IsNumeric(rightType)) .OR. ;
+                (leftType == rightType .AND. SqlKeySemantics.SupportsEquality(leftType)) .OR. ;
                 (purpose != SqlPredicateUse.EarlyExit .AND. ;
                  ((leftType == "D" .AND. rightType == "T") .OR. (leftType == "T" .AND. rightType == "D")))
         ELSEIF purpose == SqlPredicateUse.EarlyExit
@@ -130,7 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF result:Values == NULL
             RETURN FALSE
         ENDIF
-        VAR numeric := IsNumericSqlFieldType(fieldType)
+        VAR numeric := SqlKeySemantics.IsNumeric(fieldType)
         FOREACH VAR value IN result:Values
             IF SqlExpressionPlan.IsUnknown(value)
                 LOOP

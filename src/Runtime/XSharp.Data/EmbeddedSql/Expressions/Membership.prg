@@ -139,7 +139,7 @@ INTERNAL SEALED CLASS SqlMembershipBucket
             RETURN kind == __UsualType.Date .OR. kind == __UsualType.DateTime
         CASE __UsualType.String
             // SET ANSI OFF compares only up to the shorter string.
-            RETURN kind == SELF:_type .AND. SqlEngine.IsMachineSqlCollation() .AND. ;
+            RETURN kind == SELF:_type .AND. SqlKeySemantics.IsMachineCollation() .AND. ;
                 (RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .OR. value:ToString():Length == SELF:_width)
         END SWITCH
         RETURN SELF:_type == 0 .AND. SELF:HasNull

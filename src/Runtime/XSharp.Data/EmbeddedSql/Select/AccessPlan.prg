@@ -678,7 +678,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !QueryOptimizer.TryExtractSimpleComparison(comparison, tableAliases, OUT VAR info) .OR. ;
            info:Target == NULL .OR. !info:Target:IsSimpleField .OR. ;
            !String.Equals(info:TableName, tableName, StringComparison.OrdinalIgnoreCase) .OR. ;
-           !TryGetSqlFieldMetadata(tableName, info:FieldName, OUT VAR fieldType, OUT VAR fieldLength)
+           !SqlKeySemantics.TryGetFieldMetadata(tableName, info:FieldName, OUT VAR fieldType, OUT VAR fieldLength)
             RETURN FALSE
         ENDIF
 
@@ -699,7 +699,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Reuse QueryOptimizer's binary-CDX seek validation (with exact-length ANSI guard for C).
         IF fieldType == "C"
             IF !(value IS STRING VAR keyText) .OR. keyText:Length != fieldLength .OR. ;
-               !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .OR. !IsMachineSqlCollation()
+               !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .OR. !SqlKeySemantics.IsMachineCollation()
                 RETURN FALSE
             ENDIF
         ENDIF

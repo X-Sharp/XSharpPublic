@@ -151,7 +151,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    !Used(branchTable) .OR. ;
                    !branchScope:TryResolveField(branchField, OUT VAR resolvedBranchTable, OUT VAR _, FALSE) .OR. ;
                    !resolvedBranchTable:Equals(branchTable, StringComparison.OrdinalIgnoreCase) .OR. ;
-                   !SqlEqualityKeyFieldsCompatible(resolvedOuterTable, outerValue:Name, branchTable, branchField:Name)
+                   !SqlKeySemantics.FieldsCompatible(resolvedOuterTable, outerValue:Name, branchTable, branchField:Name)
                     RETURN NULL
                 ENDIF
                 VAR tempResult := SqlSubqueryResult{}
@@ -203,7 +203,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !Used(resolvedOuterTable)
             RETURN NULL
         ENDIF
-        IF !SqlEqualityKeyFieldsCompatible(resolvedOuterTable, outerValue:Name, innerTable, innerValue:Name)
+        IF !SqlKeySemantics.FieldsCompatible(resolvedOuterTable, outerValue:Name, innerTable, innerValue:Name)
             RETURN NULL
         ENDIF
         IF subquery:GroupByItems:Count > 0

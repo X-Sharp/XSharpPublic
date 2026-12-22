@@ -193,8 +193,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
             (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ .OR. IsRangeOperator(cmp:Op:Type)) .AND. ;
-            ((SqlExpressionContext.Unwrap(cmp:Left) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Right)) .OR. ;
-             (SqlExpressionContext.Unwrap(cmp:Right) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Left)))
+            ((SqlExpressionContext.Unwrap(cmp:Left) IS SqlNameExpressionContext .AND. SqlExpressionAnalysis.IsIndexLiteral(cmp:Right)) .OR. ;
+             (SqlExpressionContext.Unwrap(cmp:Right) IS SqlNameExpressionContext .AND. SqlExpressionAnalysis.IsIndexLiteral(cmp:Left)))
 
 END CLASS
 

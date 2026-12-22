@@ -223,7 +223,7 @@ INTERNAL STATIC CLASS SqlCdxProbe
             NEXT
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
             RETURN TRUE
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             rows:Clear()
             RETURN FALSE
         END TRY

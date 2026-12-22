@@ -20,7 +20,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Only the target is checked after write callbacks. A secondary alias may have been reopened.
     PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
         VAR scope := plan:OuterScope
-        VAR context := SqlExpressionEvaluationContext{scope:AliasScope, NULL, plan:SubqueryResults, NULL, scope:NullExtendedTables}
+        VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
         IF target != NULL .AND. !plan:HasWhereSubquery .AND. CanOptimizeSubqueries(scope) .AND. ;
            DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
            target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;

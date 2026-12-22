@@ -361,7 +361,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             value := (OBJECT)evaluated
             RETURN TRUE
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN FALSE

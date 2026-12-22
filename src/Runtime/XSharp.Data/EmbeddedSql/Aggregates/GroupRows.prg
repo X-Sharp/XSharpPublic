@@ -64,7 +64,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Precompile HAVING, SELECT, and ORDER BY plans once per query using
         // group-key and aggregate-slot readers (zero per-group MCompile calls).
         VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables, TRUE}
+        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, subqueryResults, groupScope, nullExtendedTables, TRUE}
 
         LOCAL havingPlan := NULL AS SqlExpressionPlan
         IF selectCtx:HavingClause != NULL

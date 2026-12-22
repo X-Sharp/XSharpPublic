@@ -163,7 +163,7 @@ INTERNAL CLASS SqlJoinIndexLookup
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinCacheHits)
                     RETURN cached
                 ENDIF
-            CATCH ex AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(ex)
+            CATCH ex AS Exception WHEN !SqlErrors.IsFatalOrStorageException(ex)
                 normalizedKey := NULL
             END TRY
         ENDIF
@@ -201,7 +201,7 @@ INTERNAL CLASS SqlJoinIndexLookup
             ENDIF
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN NULL
@@ -295,7 +295,7 @@ INTERNAL CLASS SqlJoinIndexLookup
                     count:Matches := span
                 ENDIF
                 RETURN TRUE
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
         }, order)

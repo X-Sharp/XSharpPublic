@@ -137,7 +137,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 childCorrelationScope, SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
         NEXT
 
-        VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, TRUE}
+        VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, subqueryResults, NULL, nullExtendedTables, TRUE}
 
         state:ChildCorrelationScope := childCorrelationScope
         state:SubqueryResults := subqueryResults

@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWorkarea.SkipChecked(rdd, step)
                 ENDDO
                 RETURN TRUE
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
         }, bounds:OrderNumber)
@@ -162,7 +162,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             spans := runs:SpanCount
             RETURN SqlJoinHashLookup.ValidateRecords(rdd, rows)
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
         END TRY
 
@@ -268,7 +268,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
-                    SqlExpressionEvaluationContext{innerAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
+                    SqlExpressionEvaluationContext{innerAliases}{DirectFieldScope := scan:DirectScope})
                 VAR candidate := CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
                 VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
                     innerAliases, innerRdd, recordCount, innerTable)

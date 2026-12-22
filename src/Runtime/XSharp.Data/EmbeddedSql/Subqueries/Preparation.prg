@@ -115,7 +115,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
         RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException .OR. ;
-            (failure IS Error VAR err .AND. !SqlIndexHelper.IsFatalOrStorageException(err) .AND. ;
+            (failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err) .AND. ;
              (err:SubCode == 2159u .OR. err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV))
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;

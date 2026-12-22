@@ -104,8 +104,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
             FOREACH VAR item IN list:Items
-                IF !QueryOptimizer.IsBoundLiteral(field, item) .AND. ;
-                   (purpose == SqlPredicateUse.Prefix .OR. !IsNullLiteralExpression(item))
+                IF !SqlKeySemantics.IsBoundLiteral(field, item) .AND. ;
+                   (purpose == SqlPredicateUse.Prefix .OR. !SqlExpressionAnalysis.IsNullLiteralExpression(item))
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -113,7 +113,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
             VAR field := SqlFieldBinding.EarlyExitField(bounds:ValueExpression, aliases)
             RETURN SqlKeySemantics.SupportsOrderedKey(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
-                QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
+                SqlKeySemantics.IsBoundLiteral(field, bounds:LowerExpression) .AND. SqlKeySemantics.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
             RETURN SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
                 SafeOperandType(pattern:PatternExpression, aliases, purpose) == "C"
@@ -172,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                name:IsMemoryVariable(aliases)
             RETURN InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlPrefixExpressionContext .AND. ;
-               QueryOptimizer.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
+               SqlExpressionAnalysis.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
             RETURN "N"
         ELSEIF purpose == SqlPredicateUse.Candidate .AND. expression IS SqlBinaryExpressionContext VAR addition .AND. ;
                addition:Op:Type == XTokenType.PLUS .AND. ;

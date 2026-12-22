@@ -72,7 +72,7 @@ INTERNAL CLASS SqlJoinIndexProbe
                 ENDIF
             NEXT
         CATCH failure AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+            IF SqlErrors.IsFatalOrStorageException(failure)
                 THROW
             ENDIF
             RETURN FALSE
@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             RETURN focus:TryActivate(rdd, tagOrder, TRUE) .AND. SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
         CATCH failure AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+            IF SqlErrors.IsFatalOrStorageException(failure)
                 readFailure := failure
                 THROW
             ENDIF
@@ -271,7 +271,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(input:TableAliases))
                 ENDIF
             CATCH failure AS Exception
-                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                IF SqlErrors.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
                 LOOP

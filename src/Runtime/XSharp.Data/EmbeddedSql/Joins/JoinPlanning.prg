@@ -47,7 +47,7 @@ INTERNAL STRUCTURE SqlJoinLookupInput
         SELF:DirectScope := directScope
 
     INTERNAL METHOD OuterContext() AS SqlExpressionEvaluationContext
-        VAR context := SqlExpressionEvaluationContext{SELF:TableAliases, NULL, NULL, NULL, SELF:NullExtendedTables}
+        VAR context := SqlExpressionEvaluationContext{SELF:TableAliases, NULL, NULL, SELF:NullExtendedTables}
         context:DirectFieldScope := SELF:DirectScope
         RETURN context
 END STRUCTURE

@@ -154,7 +154,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL merged := NULL AS SqlFieldDefinition
         LOCAL sawNull := FALSE AS LOGIC
         FOREACH VAR branch IN branches
-            IF IsNullLiteralExpression(branch)
+            IF SqlExpressionAnalysis.IsNullLiteralExpression(branch)
                 sawNull := TRUE
                 LOOP
             ENDIF
@@ -247,7 +247,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Fixed-width character functions
         CASE XTokenType.FN_LEFT
         CASE XTokenType.FN_RIGHT
-            IF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR sliceWidth) .AND. ;
+            IF argCount == 2 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR sliceWidth) .AND. ;
                sliceWidth > 0 .AND. sliceWidth <= 254
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
@@ -259,22 +259,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE XTokenType.FN_PADR
         CASE XTokenType.FN_PADL
         CASE XTokenType.FN_PADC
-            IF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR padWidth) .AND. ;
+            IF (argCount == 2 .OR. argCount == 3) .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR padWidth) .AND. ;
                padWidth > 0 .AND. padWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", padWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE XTokenType.FN_SPACE
-            IF argCount == 1 .AND. TryExtractIntLiteral(args[0], OUT VAR spaceWidth) .AND. ;
+            IF argCount == 1 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[0], OUT VAR spaceWidth) .AND. ;
                spaceWidth > 0 .AND. spaceWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", spaceWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE XTokenType.FN_SUBSTR
-            IF argCount == 3 .AND. TryExtractIntLiteral(args[2], OUT VAR subWidth) .AND. ;
+            IF argCount == 3 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[2], OUT VAR subWidth) .AND. ;
                subWidth > 0 .AND. subWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", subWidth, 0, NULL, defaultFlags}
-            ELSEIF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR startPos) .AND. startPos >= 1
+            ELSEIF argCount == 2 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR startPos) .AND. startPos >= 1
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
                     LOCAL remain := Math.Max(1, (INT)srcDef:Width - startPos + 1) AS INT
@@ -283,7 +283,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN NULL
         CASE XTokenType.FN_REPLICATE
-            IF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR repCount) .AND. repCount > 0
+            IF argCount == 2 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR repCount) .AND. repCount > 0
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
                     LOCAL totalWidth := (INT)srcDef:Width * repCount AS INT
@@ -309,14 +309,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE XTokenType.FN_DTOC
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
-            ELSEIF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR dtocMode) .AND. dtocMode == 1
+            ELSEIF argCount == 2 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR dtocMode) .AND. dtocMode == 1
                 RETURN SqlFieldDefinition{NULL, "C", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE XTokenType.FN_STR
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
-            ELSEIF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR strWidth) .AND. ;
+            ELSEIF (argCount == 2 .OR. argCount == 3) .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR strWidth) .AND. ;
                    strWidth > 0 .AND. strWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", strWidth, 0, NULL, defaultFlags}
             ENDIF
@@ -373,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, defaultFlags}
                 ENDIF
                 LOCAL decimals := 4 AS INT
-                IF TryExtractIntLiteral(args[1], OUT VAR roundDec)
+                IF SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR roundDec)
                     decimals := Math.Min(10, Math.Max(0, roundDec))
                 ENDIF
                 LOCAL width := IIF(numDef != NULL .AND. FieldTypeCode(numDef) == "N", (INT)numDef:Width + 1, 20) AS INT

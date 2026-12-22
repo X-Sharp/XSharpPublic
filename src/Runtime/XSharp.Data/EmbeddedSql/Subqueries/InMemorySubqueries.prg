@@ -86,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // A projection can change which records qualify on the next scan.
         VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
             kind == SqlInMemorySubqueryKind.Exists)
-        VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls, TRUE}
+        VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, inheritedNulls, TRUE}
         IF stable .AND. CanBindSubqueryFields(owner, query)
             evalContext:DirectFieldScope := aliasScope
         ENDIF
@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregates:Count > 0
                     aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
-                    projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls, TRUE}
+                    projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
             IF !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
@@ -132,7 +132,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 wherePlan := SqlExpressionExecutor.CompilePredicate(query:WhereClause, evalContext)
             CATCH failure AS Exception
-                IF kind == SqlInMemorySubqueryKind.Exists .OR. SqlIndexHelper.IsFatalOrStorageException(failure)
+                IF kind == SqlInMemorySubqueryKind.Exists .OR. SqlErrors.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
                 RETURN FALSE

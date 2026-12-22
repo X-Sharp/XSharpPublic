@@ -163,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN NULL
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN NULL
@@ -275,7 +275,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
 
-        IF !QueryOptimizer.IsIndexLiteral(info:InvariantExpression)
+        IF !SqlExpressionAnalysis.IsIndexLiteral(info:InvariantExpression)
             RETURN FALSE
         ENDIF
         VAR value := QueryOptimizer.TryEvaluateIndexInvariant(info:InvariantExpression)
@@ -335,7 +335,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN SqlIndexHelper.TryBuildEqualityBitmap((OBJECT)equality:Value, recordCount, refine)
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF

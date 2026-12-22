@@ -171,38 +171,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD IsNullLiteralExpression(expression AS SqlExpressionContext) AS LOGIC
-        VAR unwrapped := SqlExpressionContext.Unwrap(expression)
-        RETURN unwrapped IS SqlLiteralExpressionContext VAR literal .AND. ;
-               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NULL
-
-    PRIVATE STATIC METHOD TryExtractIntLiteral(expression AS SqlExpressionContext, value OUT INT) AS LOGIC
-        value := 0
-        VAR unwrapped := SqlExpressionContext.Unwrap(expression)
-        LOCAL negative := FALSE AS LOGIC
-        IF unwrapped IS SqlPrefixExpressionContext VAR prefix
-            IF prefix:Op:Type == XTokenType.MINUS
-                negative := TRUE
-                unwrapped := SqlExpressionContext.Unwrap(prefix:Expr)
-            ELSEIF prefix:Op:Type == XTokenType.PLUS
-                unwrapped := SqlExpressionContext.Unwrap(prefix:Expr)
-            ELSE
-                RETURN FALSE
-            ENDIF
-        ENDIF
-        IF !(unwrapped IS SqlLiteralExpressionContext VAR literal) .OR. ;
-           literal:Token == NULL .OR. literal:Token:Type != XTokenType.NUMERIC_CONST
-            RETURN FALSE
-        ENDIF
-        IF !Int32.TryParse(literal:Token:Text:Trim(), System.Globalization.NumberStyles.Integer, ;
-            System.Globalization.CultureInfo.InvariantCulture, OUT value)
-            RETURN FALSE
-        ENDIF
-        IF negative
-            value := -value
-        ENDIF
-        RETURN TRUE
-
     INTERNAL STATIC METHOD InferFieldDefinitionFromRuntimeValue(val AS USUAL, ;
         flags := (LONG)DBFFieldFlags.Nullable AS LONG) AS SqlFieldDefinition
         IF IsNil(val) .OR. val:IsNull
@@ -307,8 +275,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
-        LOCAL leftIsNull := IsNullLiteralExpression(expression:Left) AS LOGIC
-        LOCAL rightIsNull := IsNullLiteralExpression(expression:Right) AS LOGIC
+        LOCAL leftIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Left) AS LOGIC
+        LOCAL rightIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Right) AS LOGIC
         VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache))
         VAR rightDefinition := IIF(rightIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults, schemaCache))
         IF leftIsNull .AND. rightDefinition != NULL

@@ -10,6 +10,26 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS ComparisonBindingTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SignedAndComputedBounds(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR bound_rows (id I)
+                INSERT INTO bound_rows VALUES (-2)
+                INSERT INTO bound_rows VALUES (-1)
+                INSERT INTO bound_rows VALUES (0)
+                INSERT INTO bound_rows VALUES (1)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                SELECT id FROM bound_rows WHERE id >= (-(1)) AND id < (+1) ORDER BY id INTO CURSOR bound_answer
+                VerifyTable(2, "Signed bounds", TRUE, {{-1}, {0}})
+                PRIVATE limitValue := 1
+                SELECT id FROM bound_rows WHERE id >= -(1+1) AND id < -m.limitValue INTO CURSOR bound_answer
+                VerifyTable(1, "Computed bounds", TRUE, {{-2}})
+                SELECT COUNT(*) AS hits FROM bound_rows WHERE id >= (1) AND id < -1 INTO CURSOR bound_answer
+                VerifyTable(1, "Empty signed range", TRUE, {{0}})
+            }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD UnindexedBounds() AS VOID
             IndexRangeTests.WithTypedRows(FALSE, { =>

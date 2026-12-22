@@ -252,7 +252,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
                     RETURN TRUE
                 ENDIF
                 RETURN SqlCdxProbe.FinishPointSet(bitmap, keys, longKeys, bounds:RangeField, runs:Descending, matches)
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
         }, bounds:OrderNumber)

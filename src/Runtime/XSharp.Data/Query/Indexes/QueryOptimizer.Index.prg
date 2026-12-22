@@ -5,6 +5,7 @@
 //
 
 USING System
+USING XSharp.Data.Sql
 USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Parsers
@@ -17,17 +18,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
-    INTERNAL STATIC METHOD IsIndexLiteral(expression AS SqlExpressionContext) AS LOGIC
-        RETURN IndexLiteral(expression, TRUE) != NULL
-
-    INTERNAL STATIC METHOD IndexLiteral(expression AS SqlExpressionContext, allowSign AS LOGIC) AS SqlLiteralExpressionContext
-        expression := SqlExpressionContext.Unwrap(expression)
-        IF allowSign .AND. expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
-           (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
-            expression := SqlExpressionContext.Unwrap(prefix:Expr)
-        ENDIF
-        RETURN expression ASTYPE SqlLiteralExpressionContext
-
     PRIVATE STATIC METHOD HasExactKey(tag AS SqlIndexTagMatch, fieldType AS STRING, length AS INT, nullable AS LOGIC) AS LOGIC
         IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
             RETURN FALSE
@@ -59,7 +49,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF fieldType == NULL
             RETURN FALSE
         ENDIF
-        VAR literal := IndexLiteral(expression, fieldType != "D")
+        VAR literal := SqlExpressionAnalysis.IndexLiteral(expression, fieldType != "D")
         IF literal == NULL
             RETURN FALSE
         ENDIF
@@ -100,7 +90,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                         RETURN bitmap
                     ENDIF
                 CATCH ex AS Exception
-                    IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                    IF SqlErrors.IsFatalOrStorageException(ex)
                         THROW
                     ENDIF
                 END TRY
@@ -223,7 +213,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF
@@ -280,7 +270,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             isExact := TRUE
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF
@@ -541,7 +531,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN CollectNormalizedRange(result, tagMatch, descending, meta, keyType, keyReader, ;
                 lowerKey, lowerInc, upperKey, upperInc)
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF
@@ -641,7 +631,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             isExact := literalsOnly .AND. keyType != NULL
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF
@@ -734,7 +724,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 readFailure := ex
                 THROW
             ENDIF

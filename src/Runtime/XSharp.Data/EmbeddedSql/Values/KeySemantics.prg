@@ -6,6 +6,7 @@
 
 USING System
 USING XSharp.Data.Query
+USING XSharp.Parsers
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
@@ -17,6 +18,11 @@ INTERNAL STATIC CLASS SqlKeySemantics
         RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
             (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
             (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+
+    INTERNAL STATIC METHOD IsBoundLiteral(field AS RddFieldInfo, expression AS SqlExpressionContext) AS LOGIC
+        VAR dateField := field:FieldType == DbFieldType.Date
+        VAR literal := SqlExpressionAnalysis.IndexLiteral(expression, !dateField)
+        RETURN literal != NULL .AND. literal:Token:Type == IIF(dateField, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
 
     INTERNAL STATIC METHOD TryGetFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
         fieldType OUT STRING, fieldLength OUT INT) AS LOGIC

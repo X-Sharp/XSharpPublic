@@ -5,6 +5,7 @@
 //
 
 USING System
+USING XSharp.Data.Sql
 USING System.Collections.Generic
 USING System.Text
 USING XSharp
@@ -215,21 +216,6 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             ENDIF
         NEXT
         RETURN FALSE
-
-    INTERNAL STATIC METHOD IsFatalOrStorageException(ex AS Exception) AS LOGIC
-        IF ex == NULL
-            RETURN FALSE
-        ENDIF
-        IF ex IS AggregateException VAR failures
-            FOREACH VAR failure IN failures:InnerExceptions
-                IF IsFatalOrStorageException(failure)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN ex IS RddError .OR. ex IS System.IO.IOException .OR. ;
-               ex IS UnauthorizedAccessException .OR. ex IS OutOfMemoryException .OR. ;
-               ex IS StackOverflowException .OR. ex IS System.Threading.ThreadAbortException
 
     INTERNAL STATIC METHOD SupportsBinaryKeyOptimization(oRdd AS IRdd) AS LOGIC
         RETURN oRdd IS IDbIndexCapabilities VAR caps .AND. caps:SupportsBinaryKeyOptimization
@@ -444,7 +430,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             NEXT
             RETURN bestMatch
         CATCH ex AS Exception
-            IF IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN NULL
@@ -497,7 +483,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             LOCAL count := (LONG)keyCount AS LONG
             RETURN count >= 0 .AND. count <= recordCount
         CATCH ex AS Exception
-            IF IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN FALSE
@@ -538,7 +524,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             NEXT
             RETURN 0
         CATCH ex AS Exception
-            IF IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN 0
@@ -589,7 +575,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             ENDIF
             RETURN (LONG)keyCount == recordCount
         CATCH ex AS Exception
-            IF IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN FALSE

@@ -172,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR nullExtendedTables := state?:NullExtendedTables
         VAR aliasScope := state?:DirectFieldScope ?? childScope:AliasScope
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, selectPlan}
+        VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, subqueryResults, NULL, nullExtendedTables, selectPlan}
         evaluationContext:DirectFieldScope := state?:DirectFieldScope
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR onClause := selectCtx:Joins[joinIndex]:OnClause
@@ -215,7 +215,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR evalContext := SqlExpressionEvaluationContext{aliases, NULL, NULL, NULL, runtimeState?:NullExtendedTables}
+        VAR evalContext := SqlExpressionEvaluationContext{aliases, NULL, NULL, runtimeState?:NullExtendedTables}
         VAR compiledLeft := List<SqlExpressionPlan>{keyPairs:Count}
         compiledRight := List<SqlExpressionPlan>{keyPairs:Count}
         FOREACH VAR pair IN keyPairs

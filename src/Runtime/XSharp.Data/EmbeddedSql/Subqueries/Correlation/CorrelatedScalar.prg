@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR seenOuterKeys := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         VAR outerValuePlans := List<SqlExpressionPlan>{}
-        VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
 
         VAR stableReferences := TRUE
         IF !TryCollectMemoBranchKeys(subquery, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, ;
@@ -310,7 +310,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 ValidateSubqueryReferences(branch, scope)
                 item:Definition := InferCorrelatedScalarResultFieldDefinition(branch, scope)
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 EXIT
             END TRY
             IF items:Count == 0
@@ -451,7 +451,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         IF valueExpr != NULL .AND. !SqlExpressionExecutor.TryCompileValue(valueExpr, ;
-            SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope}, OUT valuePlan)
+            SqlExpressionEvaluationContext{subquery:TableAliases}{DirectFieldScope := scan:DirectScope}, OUT valuePlan)
             RETURN NULL
         ENDIF
 

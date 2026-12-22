@@ -34,7 +34,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
-        VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
         IF CanBindSubqueryFields(outerScope, query)
             context:DirectFieldScope := outerScope:AliasScope
             scan:DirectScope := innerScope

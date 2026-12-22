@@ -26,7 +26,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         TRY
             plan := CompileValue(expression, context)
             RETURN plan != NULL
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             plan := NULL
             RETURN FALSE
         END TRY
@@ -165,10 +165,10 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         IF facts:ContainsNullSensitiveOperation .OR. facts:ContainsSubquery
             RETURN CompilePredicateNode(expression, context)
         ENDIF
-        LOCAL source := context:ResolveExpressionSource(expression) AS STRING
+        LOCAL source := expression:ToResolvedString(context:TableAliases) AS STRING
         VAR operand := SqlExpressionPlan{}
         operand:Kind := SqlExpressionPlanKind.Value
-        operand:IsLiteral := context:ReuseValues .AND. QueryOptimizer.IsIndexLiteral(expression)
+        operand:IsLiteral := context:ReuseValues .AND. SqlExpressionAnalysis.IsIndexLiteral(expression)
         operand:ValueBlock := MCompile(source)
         IF operand:ValueBlock == NULL
             THROW Error{"Could not compile SQL expression operand: " + source}

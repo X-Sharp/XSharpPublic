@@ -68,7 +68,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Keep the original argument for result names and metadata.
     PRIVATE STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
         IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
-           !TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+           !SqlExpressionAnalysis.TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN FALSE
         ENDIF
         // Folding a literal can enable shared field reads or skip an entire scan.

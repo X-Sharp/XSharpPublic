@@ -49,7 +49,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
         IF expression IS SqlNameExpressionContext
-            RETURN GetEffectiveTableDependencies(expression, tableAliases):Count == 1
+            RETURN SqlAliasScope.GetEffectiveTableDependencies(expression, tableAliases):Count == 1
         ENDIF
 
         // For parenthesized expressions, check the inner expression
@@ -119,7 +119,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF leftOpt .AND. rightOpt
                 // A single RecordBitmap indexes one table's record numbers. Combining
                 // predicates is safe only when both sides share that same table domain.
-                VAR dependencies := GetEffectiveTableDependencies(logicExpr, tableAliases)
+                VAR dependencies := SqlAliasScope.GetEffectiveTableDependencies(logicExpr, tableAliases)
                 RETURN dependencies:Count == 1
             ENDIF
             RETURN FALSE
@@ -175,7 +175,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
                     RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT partialTerms)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
-                    IF GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
+                    IF SqlAliasScope.GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
                        !MatchesTargetTable(logicExpr, tableAliases, targetTable)
                         RETURN NULL
                     ENDIF

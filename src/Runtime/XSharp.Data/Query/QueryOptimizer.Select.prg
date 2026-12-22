@@ -31,7 +31,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, negated := FALSE AS LOGIC) AS SqlSelectIndexTerm
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
         VAR term := SqlSelectIndexTerm{}{Bounds := bounds, IsPoint := TRUE}
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF !(expression IS SqlCompareExpressionContext)
             term:Keys := HashSet<OBJECT>{}
         ENDIF
@@ -67,7 +67,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     // binds to the same field and contributes exact literal keys.
     PRIVATE STATIC METHOD AddPointKeys(term AS SqlSelectIndexTerm, expression AS SqlExpressionContext, ;
         predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, negated := FALSE AS LOGIC) AS LOGIC
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         VAR bounds := term:Bounds
         IF expression IS SqlLogicExpressionContext VAR pair
             RETURN pair:Op:Type == XTokenType.OR .AND. (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
@@ -83,7 +83,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
         FOR VAR i := 0 TO list:Items:Count - 1
-            VAR item := UnwrapParentheses(list:Items[i])
+            VAR item := SqlExpressionContext.Unwrap(list:Items[i])
             IF item IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
                 IF negated
                     RETURN FALSE
@@ -132,7 +132,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, ;
         ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>, ;
         allowPrepared := FALSE AS LOGIC) AS LOGIC
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             RETURN predicate != NULL .AND. predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
                 AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms, allowPrepared) .AND. ;
@@ -183,7 +183,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD AddIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, intervals AS List<SqlRangeBounds>) AS LOGIC
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.OR
             RETURN predicate:Kind == SqlExpressionPlanKind.OrOp .AND. ;
                 AddIntervals(pair:Left, predicate:Left, aliases, rdd, intervals) .AND. ;

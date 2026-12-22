@@ -318,12 +318,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
         VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, FALSE)
-        VAR field := EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
+        VAR field := SqlFieldBinding.EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
         IF field == NULL .OR. !ResolveOrderedProjections(projections, aliases)
             RETURN NULL
         ENDIF
         VAR topLimit := IIF(allowProbe .AND. query:DerivedTables:Count == 0 .AND. ;
-            UnwrapParens(query:TopExpression) IS SqlLiteralExpressionContext VAR literal .AND. ;
+            SqlExpressionContext.Unwrap(query:TopExpression) IS SqlLiteralExpressionContext VAR literal .AND. ;
             literal:Token:Type == XTokenType.NUMERIC_CONST .AND. Int32.TryParse(literal:Token:Text, OUT VAR limit), limit, 0)
         RETURN TrySelectRange(query, aliases, predicate, SqlWorkarea.TryGetRdd(query:TableList[0]), field, ;
             topLimit > 0 .AND. topLimit <= 256, OUT probe, topLimit)
@@ -373,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ResolveOrderedProjections(projections AS List<SqlSelectProjection>, ;
         aliases AS SqlAliasScope, positions := NULL AS INT[]) AS LOGIC
         FOR VAR i := 1 TO projections:Count
-            VAR projected := EarlyExitField(projections[i - 1]:Expression, aliases)
+            VAR projected := SqlFieldBinding.EarlyExitField(projections[i - 1]:Expression, aliases)
             IF projected == NULL
                 RETURN FALSE
             ENDIF
@@ -386,7 +386,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD OrderedField(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, index AS INT) AS RddFieldInfo
         VAR output := state:OutputPlan
         VAR ordinal := output:OrderProjectionIndices[index + 1]
-        RETURN EarlyExitField(IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, ;
+        RETURN SqlFieldBinding.EarlyExitField(IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, ;
             state:SelectContext:OrderByClause[index]:Expression), aliases)
 
     // A small percentage with a known denominator can use either fixed TOP strategy.
@@ -510,9 +510,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         aliases AS IDictionary<STRING,STRING>) AS RecordBitmap
-        LOCAL expression := UnwrapParens(selectCtx:WhereClause) AS SqlExpressionContext
+        LOCAL expression := SqlExpressionContext.Unwrap(selectCtx:WhereClause) AS SqlExpressionContext
         IF !(expression IS SqlLogicExpressionContext VAR disjunction) .OR. disjunction:Op:Type != XTokenType.OR .OR. ;
-           !(UnwrapParens(disjunction:Left) IS SqlCompareExpressionContext) .OR. ;
+           !(SqlExpressionContext.Unwrap(disjunction:Left) IS SqlCompareExpressionContext) .OR. ;
            ContainsPotentiallyVolatileExpression(disjunction:Right)
             RETURN NULL
         ENDIF
@@ -591,7 +591,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)
             RETURN FALSE
         ENDIF
-        LOCAL expression := UnwrapParens(selectCtx:WhereClause) AS SqlExpressionContext
+        LOCAL expression := SqlExpressionContext.Unwrap(selectCtx:WhereClause) AS SqlExpressionContext
         IF !(expression IS SqlPrefixExpressionContext VAR negation) .OR. negation:Op:Type != XTokenType.NOT
             RETURN FALSE
         ENDIF
@@ -669,7 +669,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CollectFieldEqualities(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableName AS STRING, equalities AS List<SqlFieldEquality>) AS LOGIC
-        expression := UnwrapParens(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR conjunction .AND. conjunction:Op:Type == XTokenType.AND
             RETURN CollectFieldEqualities(conjunction:Left, tableAliases, tableName, equalities) .AND. ;
                    CollectFieldEqualities(conjunction:Right, tableAliases, tableName, equalities)
@@ -845,7 +845,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Discarding a pair must not suppress a failure in a surrounding AND, even when the OR is UNKNOWN.
     PRIVATE STATIC METHOD IndependentOr(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS SqlLogicExpressionContext
-        IF !(UnwrapParens(expression) IS SqlLogicExpressionContext VAR pair)
+        IF !(SqlExpressionContext.Unwrap(expression) IS SqlLogicExpressionContext VAR pair)
             RETURN NULL
         ENDIF
         IF pair:Op:Type == XTokenType.OR
@@ -890,7 +890,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR leftCount := (LONG)leftRdd:RecCount
         VAR rightCount := (LONG)rightRdd:RecCount
-        VAR restricted := !Object.ReferenceEquals(disjunction, UnwrapParens(selectCtx:WhereClause))
+        VAR restricted := !Object.ReferenceEquals(disjunction, SqlExpressionContext.Unwrap(selectCtx:WhereClause))
         IF !QueryOptimizer.TryBuildIndependentOrBitmaps(disjunction, scope, leftName, rightName, leftCount, rightCount, ;
             restricted, OUT VAR leftBitmap, OUT VAR rightBitmap)
             RETURN FALSE
@@ -953,20 +953,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         RETURN !HasVolatileOutput(selectCtx, plan)
-
-    INTERNAL STATIC METHOD BindSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
-        logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
-        VAR pos := BindSelectFieldPosition(expression, aliases, OUT VAR rdd, logicalOnly)
-        RETURN IIF(pos > 0, SqlExpressionPlan.ForField(rdd, (DWORD)pos), NULL)
-
-    PRIVATE STATIC METHOD BindSelectFieldPosition(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
-        rdd OUT IRdd, logicalOnly := FALSE AS LOGIC) AS INT
-        VAR field := ResolveSelectField(expression, aliases, OUT rdd, TRUE)
-        IF field == NULL .OR. (logicalOnly .AND. field:FieldType != DbFieldType.Logic)
-            RETURN 0
-        ENDIF
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DirectFieldBindings)
-        RETURN (INT)field:Ordinal
 
     PRIVATE STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS SqlAliasScope, plan := NULL AS SqlSelectWherePlan) AS LOGIC

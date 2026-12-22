@@ -56,18 +56,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDDO
         RETURN FALSE
 
-    PRIVATE STATIC METHOD FieldExistsInAliases(aliases AS IDictionary<STRING,STRING>, fieldName AS STRING) AS LOGIC
-        IF aliases == NULL .OR. String.IsNullOrEmpty(fieldName)
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR candidate IN aliases:Values
-            VAR rdd := SqlWorkarea.TryGetRdd(candidate)
-            IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD IsInnerSelectAlias(fieldName AS STRING, query AS FoxSelectContext) AS LOGIC
         IF query == NULL .OR. query:FieldSelectionList == NULL .OR. String.IsNullOrEmpty(fieldName)
             RETURN FALSE
@@ -341,9 +329,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
                 ENDIF
             ELSEIF (!allowInnerSelectAliases .OR. !IsInnerSelectAlias(nameExpression:Name, innerQuery)) .AND. ;
-                   !FieldExistsInAliases(innerAliases, nameExpression:Name) .AND. ;
+                   !SqlAliasScope.HasField(innerAliases, nameExpression:Name) .AND. ;
                    (localShadow == NULL .OR. !localShadow:HasField(nameExpression:Name)) .AND. ;
-                   FieldExistsInAliases(parentQuery:TableAliases, nameExpression:Name)
+                   SqlAliasScope.HasField(parentQuery:TableAliases, nameExpression:Name)
                 resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
             ENDIF
             IF resolvedReference != NULL
@@ -427,7 +415,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF allowInnerSelectAliases .AND. IsInnerSelectAlias(nameExpression:Name, innerQuery)
                 RETURN FALSE
             ENDIF
-            IF FieldExistsInAliases(aliases, nameExpression:Name) .OR. ;
+            IF SqlAliasScope.HasField(aliases, nameExpression:Name) .OR. ;
                (localShadow != NULL .AND. localShadow:HasField(nameExpression:Name))
                 RETURN FALSE
             ENDIF

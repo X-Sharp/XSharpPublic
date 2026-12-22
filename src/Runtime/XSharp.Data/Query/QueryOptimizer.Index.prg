@@ -21,10 +21,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN IndexLiteral(expression, TRUE) != NULL
 
     INTERNAL STATIC METHOD IndexLiteral(expression AS SqlExpressionContext, allowSign AS LOGIC) AS SqlLiteralExpressionContext
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF allowSign .AND. expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
            (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
-            expression := UnwrapParentheses(prefix:Expr)
+            expression := SqlExpressionContext.Unwrap(prefix:Expr)
         ENDIF
         RETURN expression ASTYPE SqlLiteralExpressionContext
 
@@ -555,7 +555,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         VAR literalsOnly := TRUE
         VAR rawValues := OBJECT[]{inExpr:Items:Count}
         FOR VAR i := 1 TO rawValues:Length
-            VAR unwrapped := UnwrapParentheses(inExpr:Items[i - 1])
+            VAR unwrapped := SqlExpressionContext.Unwrap(inExpr:Items[i - 1])
             IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
                 RETURN NULL
             ENDIF

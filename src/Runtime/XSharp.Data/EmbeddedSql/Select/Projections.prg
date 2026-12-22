@@ -111,7 +111,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             projection:IsNullable := projectionNullable
             IF fieldInfo == NULL
-                VAR unwrapped := UnwrapParens(expression)
+                VAR unwrapped := SqlExpressionContext.Unwrap(expression)
                 LOCAL isFixedNumericAggregate := unwrapped IS SqlAggregateExpressionContext VAR agg .AND. ;
                     (agg:FunctionToken:Type == XTokenType.COUNT .OR. agg:FunctionToken:Type == XTokenType.CNT .OR. ;
                      agg:FunctionToken:Type == XTokenType.SUM .OR. agg:FunctionToken:Type == XTokenType.AVG) AS LOGIC
@@ -199,12 +199,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD UnwrapParens(expression AS SqlExpressionContext) AS SqlExpressionContext
-        DO WHILE expression IS SqlParenExpressionContext VAR paren
-            expression := paren:Expr
-        ENDDO
-        RETURN expression
-
     PRIVATE STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
         fieldInfo AS SqlFieldDefinition, projectionNullable AS LOGIC) AS SqlFieldDefinition
         LOCAL outputAlias := IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
@@ -219,7 +213,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL defaultFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-        VAR unwrapped := UnwrapParens(projection:Expression)
+        VAR unwrapped := SqlExpressionContext.Unwrap(projection:Expression)
         IF unwrapped IS SqlAggregateExpressionContext VAR topAggregate
             VAR aggregateType := topAggregate:FunctionToken:Type
             IF aggregateType == XTokenType.COUNT .OR. aggregateType == XTokenType.CNT
@@ -347,7 +341,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // expressions keep their existing fallback until a type can be inferred.
     PRIVATE STATIC METHOD AggregateOperand(argument AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
-        VAR operand := UnwrapParens(argument)
+        VAR operand := SqlExpressionContext.Unwrap(argument)
         IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. operand IS SqlLiteralExpressionContext
             RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, NULL, schemaCache)
         ENDIF
@@ -379,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                derivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
                 // During parent SELECT execution the materialized derived
                 // source is open and carries the authoritative expanded schema.
-                LOCAL derivedSource := ResolveSourceTable(nameExpression:Table, aliases) AS STRING
+                LOCAL derivedSource := SqlFieldBinding.ResolveSourceTable(nameExpression:Table, aliases) AS STRING
                 VAR derivedRdd := SqlWorkarea.TryGetRdd(derivedSource)
                 IF derivedRdd != NULL
                     VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
@@ -395,26 +389,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN NULL
             ENDIF
-            LOCAL sourceTable := nameExpression:Table AS STRING
-            LOCAL sourceRdd := NULL AS IRdd
-            IF aliases IS SqlAliasScope VAR scopedAliases
-                IF scopedAliases:TryResolveField(nameExpression, OUT sourceTable, OUT VAR _, FALSE)
-                    sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
-                ENDIF
-            ELSEIF String.IsNullOrEmpty(sourceTable)
-                FOREACH VAR tableAlias IN aliases
-                    VAR candidateTable := tableAlias:Value
-                    VAR candidateRdd := SqlWorkarea.TryGetRdd(candidateTable)
-                    IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(nameExpression:Name) > 0
-                        sourceTable := candidateTable
-                        sourceRdd := candidateRdd
-                        EXIT
-                    ENDIF
-                NEXT
-            ELSE
-                sourceTable := ResolveSourceTable(sourceTable, aliases)
-                sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
-            ENDIF
+            VAR sourceRdd := SqlFieldBinding.ResolveFieldSource(nameExpression, aliases, OUT VAR sourceTable)
             IF sourceRdd != NULL
                 VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
                 IF fieldPosition > 0
@@ -522,20 +497,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN NULL
 
     PRIVATE STATIC METHOD IsNullLiteralExpression(expression AS SqlExpressionContext) AS LOGIC
-        VAR unwrapped := UnwrapParens(expression)
+        VAR unwrapped := SqlExpressionContext.Unwrap(expression)
         RETURN unwrapped IS SqlLiteralExpressionContext VAR literal .AND. ;
                literal:Token != NULL .AND. literal:Token:Type == XTokenType.NULL
 
     PRIVATE STATIC METHOD TryExtractIntLiteral(expression AS SqlExpressionContext, value OUT INT) AS LOGIC
         value := 0
-        VAR unwrapped := UnwrapParens(expression)
+        VAR unwrapped := SqlExpressionContext.Unwrap(expression)
         LOCAL negative := FALSE AS LOGIC
         IF unwrapped IS SqlPrefixExpressionContext VAR prefix
             IF prefix:Op:Type == XTokenType.MINUS
                 negative := TRUE
-                unwrapped := UnwrapParens(prefix:Expr)
+                unwrapped := SqlExpressionContext.Unwrap(prefix:Expr)
             ELSEIF prefix:Op:Type == XTokenType.PLUS
-                unwrapped := UnwrapParens(prefix:Expr)
+                unwrapped := SqlExpressionContext.Unwrap(prefix:Expr)
             ELSE
                 RETURN FALSE
             ENDIF
@@ -1088,10 +1063,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL leftDecimals := (INT)leftDefinition:Decimals AS INT
             LOCAL rightDecimals := (INT)rightDefinition:Decimals AS INT
             IF leftType == "I"
-                leftWidth := IIF(UnwrapParens(expression:Left) IS SqlAggregateExpressionContext, 10, 11)
+                leftWidth := IIF(SqlExpressionContext.Unwrap(expression:Left) IS SqlAggregateExpressionContext, 10, 11)
             ENDIF
             IF rightType == "I"
-                rightWidth := IIF(UnwrapParens(expression:Right) IS SqlAggregateExpressionContext, 10, 11)
+                rightWidth := IIF(SqlExpressionContext.Unwrap(expression:Right) IS SqlAggregateExpressionContext, 10, 11)
             ENDIF
             LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
             LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
@@ -1299,7 +1274,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 baseName := SanitizeProjectionName(functionName, maxNameLength)
                 RETURN TRUE
             ENDIF
-            VAR unwrappedArg := UnwrapParens(aggregate:Argument)
+            VAR unwrappedArg := SqlExpressionContext.Unwrap(aggregate:Argument)
             IF unwrappedArg IS SqlNameExpressionContext VAR aggregateName .AND. ;
                !String.IsNullOrWhiteSpace(aggregateName:Name)
                 baseName := SanitizeProjectionName(functionName + "_" + aggregateName:Name, maxNameLength)

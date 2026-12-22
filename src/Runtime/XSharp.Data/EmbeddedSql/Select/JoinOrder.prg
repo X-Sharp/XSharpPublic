@@ -80,8 +80,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                 NEXT
             ENDIF
-            link:ParentField := EarlyExitField(pair:OuterField, scope, TRUE)
-            link:ChildField := EarlyExitField(pair:InnerField, scope, TRUE)
+            link:ParentField := SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)
+            link:ChildField := SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)
             // Ascending exact integer CDX duplicates follow physical record order.
             IF link:ChildField?:FieldType != DbFieldType.Integer .OR. link:ParentField?:FieldType != DbFieldType.Integer
                 RETURN NULL
@@ -140,12 +140,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD JoinCountsOnly(query AS FoxSelectContext, scope AS SqlAliasScope, requireNonNullable := FALSE AS LOGIC) AS LOGIC
         FOREACH VAR expr IN query:SelectList
-            IF !(UnwrapParens(expr) IS SqlAggregateExpressionContext VAR item) .OR. item:IsDistinct .OR. ;
+            IF !(SqlExpressionContext.Unwrap(expr) IS SqlAggregateExpressionContext VAR item) .OR. item:IsDistinct .OR. ;
                !SqlAggregateState.IsCount(item:FunctionToken:Type)
                 RETURN FALSE
             ENDIF
             IF !item:IsStar .AND. !(requireNonNullable .AND. IsLiteralCount(item))
-                VAR field := EarlyExitField(item:Argument, scope, TRUE)
+                VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
                 IF field == NULL .OR. (requireNonNullable .AND. !CanCountField(field))
                     RETURN FALSE
                 ENDIF

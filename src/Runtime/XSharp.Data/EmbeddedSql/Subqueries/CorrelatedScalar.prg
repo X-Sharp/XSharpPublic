@@ -145,7 +145,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !CanSkipPredicate(remainder, aliases) .OR. !HasSafeJoinPredicates(query, aliases, query:TableList:Count > 2)
             RETURN FALSE
         ENDIF
-        VAR projection := UnwrapParens(query:SelectList[0])
+        VAR projection := SqlExpressionContext.Unwrap(query:SelectList[0])
         IF projection IS SqlAggregateExpressionContext VAR agg
             VAR fn := agg:FunctionToken:Type
             IF SqlAggregateState.IsCount(fn)
@@ -270,14 +270,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR items := List<SqlCorrelationAggregate>{}
         VAR aggregates := List<SqlAggregateExpressionContext>{}
         FOR VAR i := start TO query:SelectList:Count - 1
-            IF !(UnwrapParens(query:SelectList[i]) IS SqlSubqueryExpressionContext VAR expression) .OR. ;
+            IF !(SqlExpressionContext.Unwrap(query:SelectList[i]) IS SqlSubqueryExpressionContext VAR expression) .OR. ;
                !expression:IsScalar() .OR. results:TryGet(expression, OUT VAR _)
                 EXIT
             ENDIF
             VAR branch := expression:Subquery
             VAR source := ScalarBranchSource(branch)
             IF source == NULL .OR. branch:IsDistinct .OR. branch:UnionBranches:Count > 0 .OR. ;
-               !(UnwrapParens(branch:SelectList[0]) IS SqlAggregateExpressionContext VAR aggregate) .OR. ;
+               !(SqlExpressionContext.Unwrap(branch:SelectList[0]) IS SqlAggregateExpressionContext VAR aggregate) .OR. ;
                aggregate:IsDistinct .OR. !SqlAggregateState.IsSupported(aggregate:FunctionToken:Type) .OR. ;
                (aggregate:IsStar .AND. !SqlAggregateState.IsCount(aggregate:FunctionToken:Type))
                 EXIT
@@ -299,7 +299,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR item := SqlCorrelationAggregate{}{Aggregate := aggregate}
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate)
-                item:Input := BindSelectField(aggregate:Argument, bound:DirectScope)
+                item:Input := SqlFieldBinding.BindSelectField(aggregate:Argument, bound:DirectScope)
                 IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:FieldRdd, inner) .OR. ;
                    (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
                     !IsNumericSqlFieldType(inner:GetField((INT)item:Input:FieldPosition):FieldTypeStr))
@@ -400,7 +400,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR innerTable := (STRING)subquery:TableList[0]
-        VAR projExpr := UnwrapParens(subquery:SelectList[0])
+        VAR projExpr := SqlExpressionContext.Unwrap(subquery:SelectList[0])
         IF projExpr == NULL .OR. ;
            HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
@@ -437,7 +437,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR countField := FALSE
         IF allowProbe .AND. valueExpr != NULL
-            VAR field := EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE)
+            VAR field := SqlFieldBinding.EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE)
             allowProbe := field != NULL
             countField := allowProbe .AND. isAggregate .AND. SqlAggregateState.IsCount(aggFunction) .AND. CanCountField(field)
         ENDIF

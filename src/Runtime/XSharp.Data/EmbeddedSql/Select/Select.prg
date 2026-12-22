@@ -422,8 +422,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOR VAR i := 0 TO selectCtx:SelectList:Count - 1
                 IF childCorrelationScope:CanProbeCorrelation .AND. subqueryResults:StableSelect .AND. ;
                    i >= nextShared .AND. i + 1 < selectCtx:SelectList:Count .AND. ;
-                   UnwrapParens(selectCtx:SelectList[i]) IS SqlSubqueryExpressionContext .AND. ;
-                   UnwrapParens(selectCtx:SelectList[i + 1]) IS SqlSubqueryExpressionContext .AND. ;
+                   SqlExpressionContext.Unwrap(selectCtx:SelectList[i]) IS SqlSubqueryExpressionContext .AND. ;
+                   SqlExpressionContext.Unwrap(selectCtx:SelectList[i + 1]) IS SqlSubqueryExpressionContext .AND. ;
                    TryPrepareSharedAggregates(selectCtx, i, childCorrelationScope, subqueryResults, OUT nextShared)
                     i := nextShared - 1
                     LOOP
@@ -688,7 +688,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
                 selectCtx:WhereClause, expressionContext)
         ELSEIF expressionContext:DirectFieldScope != NULL
-            plan:ThreeValueWhere := BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
+            plan:ThreeValueWhere := SqlFieldBinding.BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
         ENDIF
         IF plan:ThreeValueWhere == NULL
             plan:WhereCodeBlock := MCompile(selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases))

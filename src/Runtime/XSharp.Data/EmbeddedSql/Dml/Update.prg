@@ -132,7 +132,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF analysis:ContainsSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSEIF evaluationContext:DirectFieldScope != NULL
-                assignment:ValuePlan := BindSelectField(expression, evaluationContext:DirectFieldScope)
+                assignment:ValuePlan := SqlFieldBinding.BindSelectField(expression, evaluationContext:DirectFieldScope)
             ENDIF
             IF assignment:ValuePlan == NULL
                 VAR assignmentText := expression:ToResolvedString(plan:OuterScope:AliasScope)

@@ -743,8 +743,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         extended := FALSE
         IF expression IS SqlCompareExpressionContext VAR comparison .AND. ;
            (comparison:Op:Type == XTokenType.EQ .OR. comparison:Op:Type == XTokenType.EEQ)
-            leftField := UnwrapParens(comparison:Left) ASTYPE SqlNameExpressionContext
-            rightField := UnwrapParens(comparison:Right) ASTYPE SqlNameExpressionContext
+            leftField := SqlExpressionContext.Unwrap(comparison:Left) ASTYPE SqlNameExpressionContext
+            rightField := SqlExpressionContext.Unwrap(comparison:Right) ASTYPE SqlNameExpressionContext
             extended := comparison:Op:Type == XTokenType.EEQ .OR. comparison:Left != leftField .OR. comparison:Right != rightField
             RETURN leftField != NULL .AND. rightField != NULL
         ENDIF
@@ -753,7 +753,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Collect all usable keys even if a residual prevents first-match compaction.
     PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS LOGIC
-        expression := UnwrapParens(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
             VAR leftOnly := FindHashJoinKeys(logicExpr:Left, scope, leftTables, rightTables, keys)
             RETURN FindHashJoinKeys(logicExpr:Right, scope, leftTables, rightTables, keys) .AND. leftOnly
@@ -948,7 +948,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR field := innerRdd:GetField(fieldPos)
-        IF !SupportsIndexOrder(field) .OR. EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
+        IF !SupportsIndexOrder(field) .OR. SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)?:FieldType != field:FieldType .OR. ;
            SqlCdxProbe.IsDescendingOrder(innerRdd, order) .OR. !QueryOptimizer.HasExactFieldKey(innerRdd, order, field)
             RETURN NULL
         ENDIF
@@ -1081,7 +1081,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 outerKeyPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
                 IF input:DirectScope != NULL
-                    innerFieldPos := BindSelectFieldPosition(pair:InnerField, input:DirectScope, OUT VAR _)
+                    innerFieldPos := SqlFieldBinding.BindSelectFieldPosition(pair:InnerField, input:DirectScope, OUT VAR _)
                 ENDIF
                 IF innerFieldPos == 0
                     innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(input:TableAliases))
@@ -1261,8 +1261,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
             RETURN NULL
         ENDIF
-        VAR field := EarlyExitField(pair:OuterField, scope, TRUE)
-        IF !SupportsIndexOrder(field) .OR. field:FieldType != EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
+        VAR field := SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)
+        IF !SupportsIndexOrder(field) .OR. field:FieldType != SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
             RETURN NULL
         ENDIF
         VAR order := QueryOptimizer.FindExactFieldOrder(outerRdd:Alias, field:Name, field)
@@ -1332,8 +1332,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         FOREACH VAR pair IN keys
-            VAR first := EarlyExitField(pair:OuterField, scope, TRUE)
-            VAR second := EarlyExitField(pair:InnerField, scope, TRUE)
+            VAR first := SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)
+            VAR second := SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)
             IF first == NULL .OR. first:FieldType != DbFieldType.Integer .OR. first:Length != 4 .OR. ;
                second == NULL .OR. second:FieldType != DbFieldType.Integer .OR. second:Length != 4
                 RETURN FALSE

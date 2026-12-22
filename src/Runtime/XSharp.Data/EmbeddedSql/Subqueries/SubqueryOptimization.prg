@@ -58,7 +58,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN !query:IsDistinct .AND. !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
         ENDIF
         RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
-            UnwrapParens(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
+            SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
 
     PRIVATE STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         plan AS SqlSelectOutputPlan) AS LOGIC
@@ -66,7 +66,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         // Bypass the output DBF only for fields that need no conversion on write.
-        VAR field := EarlyExitField(query:SelectList[0], aliases, TRUE)
+        VAR field := SqlFieldBinding.EarlyExitField(query:SelectList[0], aliases, TRUE)
         VAR column := plan:FieldList[1]
         IF field == NULL .OR. field:FieldType != column:FieldType .OR. ;
            field:Length != column:Width .OR. field:Decimals != column:Decimals
@@ -149,7 +149,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                 ENDIF
             ELSE
-                VAR tableName := ResolveSourceTable(field:Table, aliases)
+                VAR tableName := SqlFieldBinding.ResolveSourceTable(field:Table, aliases)
                 VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
                 IF tableRdd == NULL .OR. tableRdd:FieldIndex(field:Name) == 0
                     THROW Error{"EXISTS projection column not found: " + field:Name}
@@ -170,12 +170,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         FOREACH VAR groupItem IN query:GroupByItems
-            VAR unwrapped := UnwrapParens(groupItem)
+            VAR unwrapped := SqlExpressionContext.Unwrap(groupItem)
             IF !(unwrapped IS SqlNameExpressionContext VAR field) .OR. field:IsMemoryVariable(query:TableAliases)
                 RETURN FALSE
             ENDIF
             IF !String.IsNullOrEmpty(field:Table)
-                VAR resolved := ResolveSourceTable(field:Table, query:TableAliases)
+                VAR resolved := SqlFieldBinding.ResolveSourceTable(field:Table, query:TableAliases)
                 IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
                     RETURN FALSE
                 ENDIF
@@ -311,15 +311,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Only a definite FALSE in the leading conjunct can exclude an outer row.
     // The full WHERE still runs in its original order.
     PRIVATE STATIC METHOD CorrelationOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd, records AS LONG) AS List<LONG>
-        VAR leading := UnwrapParens(scope:OuterPredicate)
+        VAR leading := SqlExpressionContext.Unwrap(scope:OuterPredicate)
         IF leading == NULL
             RETURN IIF(scope:OuterRecords != NULL .AND. CanReuseOuterRecords(scope, rdd), scope:OuterRecords, NULL)
         ENDIF
         scope:OuterPredicate := NULL
         LOCAL adjacent := NULL AS SqlExpressionContext
         DO WHILE leading IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
-            adjacent := UnwrapParens(pair:Right)
-            leading := UnwrapParens(pair:Left)
+            adjacent := SqlExpressionContext.Unwrap(pair:Right)
+            leading := SqlExpressionContext.Unwrap(pair:Left)
         ENDDO
         IF !SupportsCdxProbes(rdd, records) .OR. !CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
@@ -397,7 +397,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !SupportsCdxProbes(innerRdd, records)
             RETURN NULL
         ENDIF
-        VAR outerField := ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
+        VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
         IF !SupportsIndexOrder(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
             RETURN NULL
         ENDIF
@@ -709,7 +709,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN TRUE
             ENDIF
             IF !String.IsNullOrEmpty(field:Table)
-                VAR resolved := ResolveSourceTable(field:Table, innerAliases)
+                VAR resolved := SqlFieldBinding.ResolveSourceTable(field:Table, innerAliases)
                 RETURN String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
                        innerRdd:FieldIndex(field:Name) > 0
             ENDIF

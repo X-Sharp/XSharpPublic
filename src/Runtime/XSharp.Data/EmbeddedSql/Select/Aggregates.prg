@@ -502,7 +502,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
         FOREACH VAR expression IN query:SelectList
-            IF !(UnwrapParens(expression) IS SqlAggregateExpressionContext)
+            IF !(SqlExpressionContext.Unwrap(expression) IS SqlAggregateExpressionContext)
                 RETURN
             ENDIF
         NEXT
@@ -522,7 +522,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !isCount .AND. kind != XTokenType.MIN .AND. kind != XTokenType.MAX
                 RETURN
             ENDIF
-            VAR field := EarlyExitField(item:Argument, scope, TRUE)
+            VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
             IF field == NULL .OR. IsMemoryVariableAlias(context:SourceRdds[1])
                 RETURN
             ENDIF
@@ -762,23 +762,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            groupField:IsMemoryVariable(aliases)
             RETURN
         ENDIF
-        LOCAL sourceRdd := NULL AS IRdd
-        IF aliases IS SqlAliasScope VAR aliasScope
-            IF aliasScope:TryResolveField(groupField, OUT VAR scopedTable, OUT VAR _, FALSE)
-                sourceRdd := SqlWorkarea.TryGetRdd(scopedTable)
-            ENDIF
-        ELSEIF !String.IsNullOrEmpty(groupField:Table)
-            VAR sourceTable := ResolveSourceTable(groupField:Table, aliases)
-            sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
-        ELSEIF aliases != NULL
-            FOREACH VAR tableAlias IN aliases
-                VAR candidateRdd := SqlWorkarea.TryGetRdd(tableAlias:Value)
-                IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(groupField:Name) > 0
-                    sourceRdd := candidateRdd
-                    EXIT
-                ENDIF
-            NEXT
-        ENDIF
+        VAR sourceRdd := SqlFieldBinding.ResolveFieldSource(groupField, aliases, OUT VAR _)
         IF sourceRdd != NULL
             VAR fieldPosition := sourceRdd:FieldIndex(groupField:Name)
             IF fieldPosition > 0
@@ -882,8 +866,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
             VAR selExpr := selectCtx:SelectList[selectIndex]
-            IF UnwrapParens(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
-                    agg:FunctionToken:Type == XTokenType.AVG .AND. UnwrapParens(agg:Argument) IS SqlNameExpressionContext
+            IF SqlExpressionContext.Unwrap(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
+                    agg:FunctionToken:Type == XTokenType.AVG .AND. SqlExpressionContext.Unwrap(agg:Argument) IS SqlNameExpressionContext
                 VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
                 integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
             ENDIF

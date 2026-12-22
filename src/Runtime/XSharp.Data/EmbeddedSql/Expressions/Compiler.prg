@@ -35,56 +35,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompilePredicateNode(expression, context)
 
-    PRIVATE STATIC METHOD IsSourceTableColumn(nameExpr AS SqlNameExpressionContext, ;
-        selectCtx AS FoxSelectContext, context AS SqlExpressionEvaluationContext) AS LOGIC
-        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(context:TableAliases)
-            RETURN FALSE
-        ENDIF
-        IF context:TableAliases IS SqlAliasScope VAR aliasScope
-            IF aliasScope:TryResolveField(nameExpr, OUT VAR _, OUT VAR scopeDepth, FALSE)
-                RETURN scopeDepth == 0
-            ENDIF
-            RETURN !String.IsNullOrEmpty(nameExpr:Table) .AND. ;
-                   nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
-        ENDIF
-        IF !String.IsNullOrEmpty(nameExpr:Table)
-            RETURN nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
-        ENDIF
-        IF selectCtx == NULL .OR. selectCtx:TableList == NULL
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR tableName IN selectCtx:TableList
-            VAR rdd := SqlWorkarea.TryGetRdd((STRING)tableName)
-            IF rdd != NULL .AND. rdd:FieldIndex(nameExpr:Name) > 0
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD TryResolveNameTable(nameExpr AS SqlNameExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
-        tableName := NULL
-        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(tableAliases)
-            RETURN FALSE
-        ENDIF
-        IF tableAliases IS SqlAliasScope VAR aliasScope
-            RETURN aliasScope:TryResolveField(nameExpr, OUT tableName, OUT VAR _, FALSE)
-        ENDIF
-        IF !String.IsNullOrEmpty(nameExpr:Table)
-            tableName := SqlEngine.ResolveSourceTable(nameExpr:Table, tableAliases)
-            RETURN !String.IsNullOrEmpty(tableName)
-        ENDIF
-        IF tableAliases != NULL
-            FOREACH VAR candidate IN tableAliases:Values
-                VAR rdd := SqlWorkarea.TryGetRdd(candidate)
-                IF rdd != NULL .AND. rdd:FieldIndex(nameExpr:Name) > 0
-                    tableName := candidate
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
-
     PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan, ;
         resolvingAliases := NULL AS HashSet<STRING>) AS LOGIC
@@ -141,12 +91,12 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
 
             VAR groupExpressions := aggCtx:GroupExpressions
-            LOCAL hasResolvedName := TryResolveNameTable(nameExpr, context:TableAliases, OUT VAR resolvedNameTable) AS LOGIC
+            LOCAL hasResolvedName := SqlFieldBinding.TryResolveNameTable(nameExpr, context:TableAliases, OUT VAR resolvedNameTable) AS LOGIC
             FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
                 IF groupExpressions[i] IS SqlNameExpressionContext VAR groupName
                     IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase)
                         LOCAL sameTable AS LOGIC
-                        IF hasResolvedName .AND. TryResolveNameTable(groupName, context:TableAliases, OUT VAR resolvedGroupTable)
+                        IF hasResolvedName .AND. SqlFieldBinding.TryResolveNameTable(groupName, context:TableAliases, OUT VAR resolvedGroupTable)
                             sameTable := String.Equals(resolvedNameTable, resolvedGroupTable, StringComparison.OrdinalIgnoreCase)
                         ELSE
                             sameTable := String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
@@ -163,7 +113,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 ENDIF
             NEXT
 
-            IF IsSourceTableColumn(nameExpr, selectCtx, context)
+            IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
                 THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
             ENDIF
         ENDIF
@@ -182,83 +132,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. ContainsGroupSlotReference(child, groupScope) })
         RETURN found
 
-    PRIVATE STATIC METHOD TryResolveDirectField(nameExpr AS SqlNameExpressionContext, ;
-        context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldRdd OUT IRdd, fieldPos OUT DWORD) AS LOGIC
-        tableName := NULL
-        fieldRdd := NULL
-        fieldPos := 0
-        IF context:CheckTarget != NULL .AND. nameExpr != NULL .AND. !nameExpr:IsMemoryVariable(context:TableAliases)
-            VAR target := context:CheckTarget
-            IF String.IsNullOrEmpty(nameExpr:Table) .OR. String.Equals(nameExpr:Table, target:Alias, StringComparison.OrdinalIgnoreCase)
-                fieldPos := (DWORD)target:FieldIndex(nameExpr:Name)
-                IF fieldPos > 0
-                    fieldRdd := target
-                    tableName := target:Alias
-                    RETURN TRUE
-                ENDIF
-            ENDIF
-        ENDIF
-        IF nameExpr == NULL .OR. context:NullExtendedTables == NULL .OR. ;
-           context:NullExtendedTables:Count == 0 .OR. nameExpr:IsMemoryVariable(context:TableAliases)
-            RETURN FALSE
-        ENDIF
-        IF context:TableAliases IS SqlAliasScope VAR aliasScope
-            IF aliasScope:TryResolveField(nameExpr, OUT VAR scopedTable, OUT VAR _, FALSE) .AND. ;
-               context:NullExtendedTables:ContainsKey(scopedTable)
-                VAR scopedRdd := SqlWorkarea.TryGetRdd(scopedTable)
-                IF scopedRdd != NULL
-                    VAR scopedPos := scopedRdd:FieldIndex(nameExpr:Name)
-                    IF scopedPos > 0
-                        tableName := scopedTable
-                        fieldRdd := scopedRdd
-                        fieldPos := (DWORD)scopedPos
-                        RETURN TRUE
-                    ENDIF
-                ENDIF
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        IF !String.IsNullOrEmpty(nameExpr:Table)
-            VAR resolved := SqlEngine.ResolveSourceTable(nameExpr:Table, context:TableAliases)
-            IF !String.IsNullOrEmpty(resolved) .AND. context:NullExtendedTables:ContainsKey(resolved)
-                VAR rdd := SqlWorkarea.TryGetRdd(resolved)
-                IF rdd != NULL
-                    VAR pos := rdd:FieldIndex(nameExpr:Name)
-                    IF pos > 0
-                        tableName := resolved
-                        fieldRdd := rdd
-                        fieldPos := (DWORD)pos
-                        RETURN TRUE
-                    ENDIF
-                ENDIF
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        // For unqualified names, only bind to a nullable table if no non-nullable source owns the column.
-        IF context:TableAliases != NULL
-            FOREACH VAR candidate IN context:TableAliases:Values
-                IF !context:NullExtendedTables:ContainsKey(candidate)
-                    VAR candidateRdd := SqlWorkarea.TryGetRdd(candidate)
-                    IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(nameExpr:Name) > 0
-                        RETURN FALSE
-                    ENDIF
-                ENDIF
-            NEXT
-        ENDIF
-        FOREACH VAR nullableTable IN context:NullExtendedTables:Keys
-            VAR rdd := SqlWorkarea.TryGetRdd(nullableTable)
-            IF rdd != NULL
-                VAR pos := rdd:FieldIndex(nameExpr:Name)
-                IF pos > 0
-                    tableName := nullableTable
-                    fieldRdd := rdd
-                    fieldPos := (DWORD)pos
-                    RETURN TRUE
-                ENDIF
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD ExpressionReferencesNullExtendedTable(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS LOGIC
         IF expression == NULL .OR. context:NullExtendedTables == NULL .OR. context:NullExtendedTables:Count == 0 .OR. ;
@@ -266,7 +139,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN FALSE
         ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpr
-            RETURN TryResolveDirectField(nameExpr, context, OUT VAR _, OUT VAR _, OUT VAR _)
+            RETURN SqlFieldBinding.TryResolveDirectField(nameExpr, context, OUT VAR _, OUT VAR _, OUT VAR _)
         ENDIF
         LOCAL found := FALSE AS LOGIC
         expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
@@ -293,13 +166,13 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
         ENDIF
         IF context:DirectFieldScope != NULL
-            VAR fieldPlan := SqlEngine.BindSelectField(expression, context:DirectFieldScope)
+            VAR fieldPlan := SqlFieldBinding.BindSelectField(expression, context:DirectFieldScope)
             IF fieldPlan != NULL
                 RETURN fieldPlan
             ENDIF
         ELSEIF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
             IF expression IS SqlNameExpressionContext VAR nameExpr
-                IF TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
+                IF SqlFieldBinding.TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
                     VAR fieldNode := SqlExpressionPlan.ForField(fieldRdd, fieldPos)
                     fieldNode:FieldTable := fieldTable
                     fieldNode:NullExtendedTables := context:NullExtendedTables

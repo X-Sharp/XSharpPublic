@@ -86,8 +86,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         leftBitmap := NULL
         rightBitmap := NULL
         // A single-table OR has already been considered by the ordinary bitmap plan.
-        VAR first := GetEffectiveTableDependencies(disjunction:Left, aliases)
-        VAR second := GetEffectiveTableDependencies(disjunction:Right, aliases)
+        VAR first := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Left, aliases)
+        VAR second := SqlAliasScope.GetEffectiveTableDependencies(disjunction:Right, aliases)
         IF first:Count == 1 .AND. second:Count == 1
             IF String.Equals(first[0], second[0], StringComparison.OrdinalIgnoreCase)
                 RETURN FALSE
@@ -101,7 +101,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         VAR arms := List<SqlExpressionContext>{}
         FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
         FOREACH VAR arm IN arms
-            VAR dependencies := GetEffectiveTableDependencies(arm, aliases)
+            VAR dependencies := SqlAliasScope.GetEffectiveTableDependencies(arm, aliases)
             IF dependencies:Count != 1
                 RETURN FALSE
             ENDIF
@@ -191,7 +191,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         disjunctions := NULL AS List<SqlExpressionContext>, fromJoin := FALSE AS LOGIC) AS VOID
 
         // Parentheses do not change which table domains a safe candidate can constrain.
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
             // Always split AND trees so interleaved single-table conjuncts on the same
@@ -207,7 +207,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         IF disjunctions != NULL .AND. expression IS SqlLogicExpressionContext VAR disjunction .AND. ;
-           disjunction:Op:Type == XTokenType.OR .AND. GetEffectiveTableDependencies(disjunction, tableAliases):Count > 1
+           disjunction:Op:Type == XTokenType.OR .AND. SqlAliasScope.GetEffectiveTableDependencies(disjunction, tableAliases):Count > 1
             disjunctions:Add(disjunction)
             RETURN
         ENDIF
@@ -216,7 +216,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN
         ENDIF
 
-        VAR dependencies := GetEffectiveTableDependencies(expression, tableAliases)
+        VAR dependencies := SqlAliasScope.GetEffectiveTableDependencies(expression, tableAliases)
         IF dependencies:Count != 1
             RETURN
         ENDIF
@@ -231,7 +231,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD HasJoinRestriction(query AS FoxSelectContext) AS LOGIC
         FOREACH VAR joinContext IN query:Joins
-            IF joinContext:OnClause != NULL .AND. IsJoinRestriction(UnwrapParentheses(joinContext:OnClause))
+            IF joinContext:OnClause != NULL .AND. IsJoinRestriction(SqlExpressionContext.Unwrap(joinContext:OnClause))
                 RETURN TRUE
             ENDIF
         NEXT
@@ -239,37 +239,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD IsJoinRestriction(expression AS SqlExpressionContext) AS LOGIC
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
-            RETURN IsJoinRestriction(UnwrapParentheses(pair:Left)) .OR. IsJoinRestriction(UnwrapParentheses(pair:Right))
+            RETURN IsJoinRestriction(SqlExpressionContext.Unwrap(pair:Left)) .OR. IsJoinRestriction(SqlExpressionContext.Unwrap(pair:Right))
         ENDIF
         RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
             (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ .OR. IsRangeOperator(cmp:Op:Type)) .AND. ;
-            ((UnwrapParentheses(cmp:Left) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Right)) .OR. ;
-             (UnwrapParentheses(cmp:Right) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Left)))
-
-    PRIVATE STATIC METHOD GetEffectiveTableDependencies(expression AS SqlExpressionContext, ;
-        tableAliases AS IDictionary<STRING, STRING>) AS IList<STRING>
-        VAR result := List<STRING>{}
-        CollectEffectiveTableDependencies(expression, tableAliases, result)
-        RETURN result
-
-    PRIVATE STATIC METHOD CollectEffectiveTableDependencies(expression AS SqlExpressionContext, ;
-        tableAliases AS IDictionary<STRING, STRING>, result AS List<STRING>) AS VOID
-        IF expression == NULL
-            RETURN
-        ENDIF
-        IF expression IS SqlNameExpressionContext VAR nameExpr
-            IF nameExpr:IsMemoryVariable(tableAliases)
-                RETURN
-            ENDIF
-            FOREACH VAR dep IN nameExpr:GetTableDependencies(tableAliases)
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-            RETURN
-        ENDIF
-        expression:ForEachChild({ child => CollectEffectiveTableDependencies(child, tableAliases, result) })
-        RETURN
+            ((SqlExpressionContext.Unwrap(cmp:Left) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Right)) .OR. ;
+             (SqlExpressionContext.Unwrap(cmp:Right) IS SqlNameExpressionContext .AND. IsIndexLiteral(cmp:Left)))
 
 END CLASS
 

@@ -21,12 +21,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         tableAliases AS IDictionary<STRING, STRING>, tableName OUT STRING, fieldName OUT STRING) AS LOGIC
         tableName := NULL
         fieldName := NULL
-        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        LOCAL unwrapped := SqlExpressionContext.Unwrap(expression) AS SqlExpressionContext
         IF !(unwrapped IS SqlNameExpressionContext VAR nameExpr) .OR. ;
            nameExpr:IsMemoryVariable(tableAliases) .OR. String.IsNullOrEmpty(nameExpr:Name)
             RETURN FALSE
         ENDIF
-        VAR deps := GetEffectiveTableDependencies(nameExpr, tableAliases)
+        VAR deps := SqlAliasScope.GetEffectiveTableDependencies(nameExpr, tableAliases)
         IF deps:Count != 1 .OR. String.IsNullOrEmpty(deps[0])
             RETURN FALSE
         ENDIF
@@ -56,7 +56,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryExtractDeletedTarget(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
-        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        LOCAL unwrapped := SqlExpressionContext.Unwrap(expression) AS SqlExpressionContext
         IF !(unwrapped IS SqlFunctionCallExpressionContext VAR fnCall) .OR. fnCall:FunctionToken == NULL
             RETURN FALSE
         ENDIF
@@ -76,7 +76,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD TryExtractPositiveIntLiteral(expression AS SqlExpressionContext, value OUT INT) AS LOGIC
         value := 0
-        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        LOCAL unwrapped := SqlExpressionContext.Unwrap(expression) AS SqlExpressionContext
         IF !(unwrapped IS SqlLiteralExpressionContext VAR literal) .OR. ;
            literal:Token == NULL .OR. literal:Token:Type != XTokenType.NUMERIC_CONST
             RETURN FALSE
@@ -87,7 +87,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryExtractOptimizableTarget(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
-        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        LOCAL unwrapped := SqlExpressionContext.Unwrap(expression) AS SqlExpressionContext
         IF unwrapped == NULL
             RETURN FALSE
         ENDIF

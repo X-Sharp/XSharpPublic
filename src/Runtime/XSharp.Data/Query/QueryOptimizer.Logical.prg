@@ -32,7 +32,7 @@ END STRUCTURE
 PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
         terms AS List<SqlExpressionContext>) AS VOID
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == operatorType
             FlattenLogicalTerms(logicExpr:Left, operatorType, terms)
             FlattenLogicalTerms(logicExpr:Right, operatorType, terms)
@@ -161,13 +161,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryResolveConjunctTable(expr AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableName OUT STRING) AS LOGIC
         tableName := NULL
-        VAR deps := GetEffectiveTableDependencies(expr, tableAliases)
+        VAR deps := SqlAliasScope.GetEffectiveTableDependencies(expr, tableAliases)
         IF deps:Count == 1
             tableName := deps[0]
             RETURN TRUE
         ENDIF
         IF deps:Count == 0
-            LOCAL unwrapped := UnwrapParentheses(expr) AS SqlExpressionContext
+            LOCAL unwrapped := SqlExpressionContext.Unwrap(expr) AS SqlExpressionContext
             IF TryExtractDeletedTarget(unwrapped, tableAliases, OUT VAR deletedTarget)
                 tableName := deletedTarget:TableName
                 RETURN TRUE
@@ -299,7 +299,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD AddSelectBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
         predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, keys := NULL AS HashSet<OBJECT>) AS LOGIC
-        expression := UnwrapParentheses(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
                 AddSelectBounds(bounds, pair:Left, predicate:Left, aliases) .AND. ;
@@ -391,9 +391,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF TryExtractOptimizableTarget(fieldExpr, tableAliases, OUT VAR target)
             tableName := target:TableName
             fieldName := IIF(target:IsSimpleField, target:FieldName, target:CanonicalExpression)
-            fieldExpr := UnwrapParentheses(fieldExpr)
+            fieldExpr := SqlExpressionContext.Unwrap(fieldExpr)
         ELSE
-            LOCAL fieldDeps := GetEffectiveTableDependencies(fieldExpr, tableAliases) AS IList<STRING>
+            LOCAL fieldDeps := SqlAliasScope.GetEffectiveTableDependencies(fieldExpr, tableAliases) AS IList<STRING>
             IF fieldDeps:Count != 1 .OR. String.IsNullOrEmpty(fieldDeps[0])
                 RETURN FALSE
             ENDIF

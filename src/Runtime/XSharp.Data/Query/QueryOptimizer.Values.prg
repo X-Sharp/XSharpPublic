@@ -256,12 +256,6 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END SWITCH
         RETURN normalizedKey
 
-    PRIVATE STATIC METHOD UnwrapParentheses(expression AS SqlExpressionContext) AS SqlExpressionContext
-        DO WHILE expression IS SqlParenExpressionContext VAR paren
-            expression := paren:Expr
-        ENDDO
-        RETURN expression
-
     INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
         IF TryEvaluateIndexInvariant(expression, NULL, OUT VAR value, OUT VAR isNullValue) .AND. !isNullValue
             RETURN value
@@ -291,7 +285,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryEvaluateLiteralFast(expression AS SqlExpressionContext, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
         value := NULL
         isNullValue := FALSE
-        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        LOCAL unwrapped := SqlExpressionContext.Unwrap(expression) AS SqlExpressionContext
         IF unwrapped IS SqlLiteralExpressionContext VAR literal .AND. literal:Token != NULL
             VAR tok := literal:Token
             SWITCH tok:Type

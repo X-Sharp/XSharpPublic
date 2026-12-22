@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // predicates or moving them across a join, also prove what can be skipped.
     PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         results := NULL AS SqlSubqueryResultStore, singleTable := FALSE AS LOGIC) AS SqlExpressionContext
-        VAR predicate := UnwrapParens(expression)
+        VAR predicate := SqlExpressionContext.Unwrap(expression)
         IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. !(predicate IS SqlSubqueryExpressionContext)
             RETURN expression
         ENDIF
@@ -50,7 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // UNKNOWN AND expr still evaluates expr. Only a definite FALSE in a leading
     // conjunction can suppress an error later in the predicate.
     PRIVATE STATIC METHOD CandidatePrefix(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS SqlExpressionContext
-        IF UnwrapParens(expression) IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+        IF SqlExpressionContext.Unwrap(expression) IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             VAR left := CandidatePrefix(pair:Left, aliases)
             IF left != pair:Left
                 RETURN left
@@ -67,7 +67,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanSkipPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         purpose := SqlPredicateUse.Candidate AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS LOGIC
-        expression := UnwrapParens(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression == NULL
             RETURN TRUE
         ELSEIF expression IS SqlLogicExpressionContext VAR pair
@@ -80,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
             // A join probe must not bypass a failing floating-point conversion to Decimal.
             IF aliases:TableAliases:Count > 1 .AND. IsCurrencyFloatPair(leftType, rightType) .AND. ;
-               UnwrapParens(comparison:Left) IS SqlNameExpressionContext .AND. UnwrapParens(comparison:Right) IS SqlNameExpressionContext
+               SqlExpressionContext.Unwrap(comparison:Left) IS SqlNameExpressionContext .AND. SqlExpressionContext.Unwrap(comparison:Right) IS SqlNameExpressionContext
                 RETURN FALSE
             ENDIF
             RETURN (IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)) .OR. ;
@@ -99,7 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 result:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
                 CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
-            VAR field := EarlyExitField(list:ValueExpression, aliases)
+            VAR field := SqlFieldBinding.EarlyExitField(list:ValueExpression, aliases)
             IF !SupportsIndexOrder(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
                 RETURN FALSE
             ENDIF
@@ -111,7 +111,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             RETURN TRUE
         ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
-            VAR field := EarlyExitField(bounds:ValueExpression, aliases)
+            VAR field := SqlFieldBinding.EarlyExitField(bounds:ValueExpression, aliases)
             RETURN SupportsIndexOrder(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
                 QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
@@ -160,7 +160,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD SafeOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS STRING
-        expression := UnwrapParens(expression)
+        expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext VAR literal
             IF literal:Token:Type == XTokenType.NUMERIC_CONST
                 RETURN "N"
@@ -176,8 +176,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN "N"
         ELSEIF purpose == SqlPredicateUse.Candidate .AND. expression IS SqlBinaryExpressionContext VAR addition .AND. ;
                addition:Op:Type == XTokenType.PLUS .AND. ;
-               EarlyExitField(addition:Left, aliases)?:FieldType == DbFieldType.Integer .AND. ;
-               EarlyExitField(addition:Right, aliases)?:FieldType == DbFieldType.Integer
+               SqlFieldBinding.EarlyExitField(addition:Left, aliases)?:FieldType == DbFieldType.Integer .AND. ;
+               SqlFieldBinding.EarlyExitField(addition:Right, aliases)?:FieldType == DbFieldType.Integer
             // Adding two DBF integers widens to Int64 on overflow.
             RETURN "N"
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlFunctionCallExpressionContext VAR fn
@@ -202,31 +202,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN result:ResultFieldDefinition?:TypeCode
         ENDIF
-        VAR field := EarlyExitField(expression, aliases)
+        VAR field := SqlFieldBinding.EarlyExitField(expression, aliases)
         IF field == NULL .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
             RETURN NULL
         ENDIF
         RETURN field:FieldTypeStr
-
-    PRIVATE STATIC METHOD EarlyExitField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
-        localOnly := FALSE AS LOGIC) AS RddFieldInfo
-        RETURN ResolveSelectField(expression, aliases, OUT VAR _, localOnly)
-
-    PRIVATE STATIC METHOD ResolveSelectField(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
-        rdd OUT IRdd, localOnly AS LOGIC) AS RddFieldInfo
-        rdd := NULL
-        IF !(UnwrapParens(expression) IS SqlNameExpressionContext VAR name) .OR. ;
-           !aliases:TryResolveField(name, OUT VAR tableName, OUT VAR depth, FALSE) .OR. (localOnly .AND. depth != 0)
-            RETURN NULL
-        ENDIF
-        rdd := SqlWorkarea.TryGetRdd(tableName)
-        VAR pos := IIF(rdd != NULL, rdd:FieldIndex(name:Name), 0)
-        VAR field := IIF(pos > 0, rdd:GetField(pos), NULL)
-        // A later memo read can fail even in a simple field projection or IS NULL test.
-        IF field == NULL .OR. field:IsMemo .OR. field:FieldType == DbFieldType.Blob .OR. field:FieldType == DbFieldType.Unknown
-            RETURN NULL
-        ENDIF
-        RETURN field
 
     PRIVATE STATIC METHOD AnyBranchExpression(branch AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
         matches AS Func<SqlExpressionContext, LOGIC, LOGIC>, skipProjection := FALSE AS LOGIC) AS LOGIC

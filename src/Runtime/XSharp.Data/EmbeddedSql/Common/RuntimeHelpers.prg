@@ -282,20 +282,6 @@ END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    /// <summary>
-    /// Resolves a table alias to its backing work-area name without overwriting
-    /// the original identifier when the alias map does not contain it.
-    /// </summary>
-    INTERNAL STATIC METHOD ResolveSourceTable(aliasOrTable AS STRING, ;
-        aliases AS IDictionary<STRING,STRING>) AS STRING
-        IF String.IsNullOrEmpty(aliasOrTable) .OR. aliases == NULL
-            RETURN aliasOrTable
-        ENDIF
-        IF aliases:TryGetValue(aliasOrTable, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
-            RETURN resolved
-        ENDIF
-        RETURN aliasOrTable
-
     INTERNAL STATIC METHOD SetSqlTally(count AS LONG) AS VOID
         RuntimeState.Tally := count
         RETURN

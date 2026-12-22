@@ -89,7 +89,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             FOREACH VAR item IN query:SelectList
-                IF UnwrapParens(item) IS SqlNameExpressionContext VAR field .AND. !groupColumns:Contains(field:Name)
+                IF SqlExpressionContext.Unwrap(item) IS SqlNameExpressionContext VAR field .AND. !groupColumns:Contains(field:Name)
                     RETURN NULL
                 ENDIF
             NEXT
@@ -124,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR outerValueExpr := UnwrapParens(inExpression:ValueExpression)
+        VAR outerValueExpr := SqlExpressionContext.Unwrap(inExpression:ValueExpression)
         IF !(outerValueExpr IS SqlNameExpressionContext VAR outerValue) .OR. ;
            !outerScope:AliasScope:TryResolveField(outerValue, OUT VAR resolvedOuterTable, OUT VAR _, FALSE) .OR. ;
            !Used(resolvedOuterTable)
@@ -144,7 +144,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branch:SelectList:Count != 1 .OR. branch:TableList:Count != 1
                     RETURN NULL
                 ENDIF
-                VAR branchValueExpr := UnwrapParens(branch:SelectList[0])
+                VAR branchValueExpr := SqlExpressionContext.Unwrap(branch:SelectList[0])
                 VAR branchTable := (STRING)branch:TableList[0]
                 VAR branchScope := SqlAliasScope{branch:TableAliases}
                 IF !(branchValueExpr IS SqlNameExpressionContext VAR branchField) .OR. ;
@@ -183,8 +183,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR outerValueExpr := UnwrapParens(inExpression:ValueExpression)
-        VAR innerValueExpr := UnwrapParens(subquery:SelectList[0])
+        VAR outerValueExpr := SqlExpressionContext.Unwrap(inExpression:ValueExpression)
+        VAR innerValueExpr := SqlExpressionContext.Unwrap(subquery:SelectList[0])
         IF !(outerValueExpr IS SqlNameExpressionContext VAR outerValue) .OR. ;
            !(innerValueExpr IS SqlNameExpressionContext VAR innerValue)
             RETURN NULL
@@ -227,7 +227,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR order := XTokenType.EQ
         IF inExpression:IsQuantified()
             // Only reorder comparisons when all values have compatible, stable SQL semantics.
-            VAR probe := ResolveSelectField(outerValue, outerScope:AliasScope, OUT VAR outerRdd, TRUE)
+            VAR probe := SqlFieldBinding.ResolveSelectField(outerValue, outerScope:AliasScope, OUT VAR outerRdd, TRUE)
             IF scan:OuterField == NULL .OR. probe == NULL .OR. !StableCorrelationSources(outerRdd, innerRdd)
                 RETURN NULL
             ENDIF

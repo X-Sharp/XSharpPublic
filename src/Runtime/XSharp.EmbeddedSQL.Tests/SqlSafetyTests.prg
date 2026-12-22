@@ -1320,6 +1320,9 @@ PUBLIC CLASS SqlSafetyTests
     [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
     PUBLIC METHOD CallerLocks(driver AS STRING) AS VOID
         RunInEmbeddedSqlScope({ =>
+            // Install the stock delegates. The test scope normally uses forwarding callbacks.
+            RuntimeState.AutoLock := __FoxAutoLock
+            RuntimeState.AutoUnLock := __FoxAutoUnLock
             Check.True(DbCreate("owned.dbf", {{"id","N",8,0}}, driver, TRUE, "owned"))
             INSERT INTO owned VALUES (1)
             DbCloseArea()
@@ -1333,6 +1336,55 @@ PUBLIC CLASS SqlSafetyTests
                 UPDATE owned SET id="bad"
             }):SubCode)
             Check.Equal(1, (INT)FieldGet(1))
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            UPDATE owned SET id=id+10
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(1, (INT)ALen(DbRLockList()))
+            Check.Equal(1, (INT)DbRLockList()[1])
+            GO 2
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.True(DbRLock(2))
+            Check.Equal(2, (INT)ALen(DbRLockList()))
+            DELETE FROM owned WHERE id=11
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, (INT)ALen(DbRLockList()))
+            Check.True(DbUnlock())
+            CREATE CURSOR unrelated (id I)
+            INSERT INTO unrelated VALUES (88)
+            Check.ThrowsAny<Exception>({ =>
+                UPDATE owned SET id=SqlFailAfterAreaSwitch(id) WHERE id=12
+            })
+            Check.Equal("UNRELATED", Alias())
+            Check.Equal(88, (INT)FieldGet(1))
+            SELECT owned
+            Check.Equal(0, (INT)ALen(DbRLockList()))
+            Check.True(FLock())
+            UPDATE owned SET id=3 WHERE id=12
+            DELETE FROM owned WHERE id=3
+            Check.True((LOGIC)RuntimeState.Workareas:CurrentWorkarea:Info(DBI_ISFLOCK, NULL))
+        }, FALSE)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD LegacyLockCallbacks() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            Check.True(DbCreate("legacy.dbf", {{"id","N",8,0}}, "DBF", TRUE, "legacy"))
+            INSERT INTO legacy VALUES (1)
+            LOCAL calls := "" AS STRING
+            RuntimeState.AutoLock := { => calls += "L" }
+            RuntimeState.AutoUnLock := { => calls += "U" }
+            UPDATE legacy SET id=2
+            Check.ThrowsAny<Error>({ =>
+                UPDATE legacy SET id="bad"
+            })
+            DELETE FROM legacy WHERE id=2
+            Check.Equal("LULULU", calls)
+            RuntimeState.AutoLock := NULL
+            RuntimeState.AutoUnLock := NULL
+            INSERT INTO legacy VALUES (3)
+            UPDATE legacy SET id=4 WHERE id=3
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal("LULULU", calls)
         }, FALSE)
         RETURN
 
@@ -1363,6 +1415,10 @@ END NAMESPACE
 FUNCTION SqlSwitchWriteArea(id AS INT) AS INT
     DbSelectArea("unrelated")
     RETURN id + 10
+
+FUNCTION SqlFailAfterAreaSwitch(id AS INT) AS INT
+    DbSelectArea("unrelated")
+    THROW InvalidOperationException{"SQL callback failure"}
 
 FUNCTION SqlMoveWriteRow(id AS INT) AS INT
     DbGoTo(2)

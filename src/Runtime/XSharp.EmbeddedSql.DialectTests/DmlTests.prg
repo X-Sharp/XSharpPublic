@@ -80,6 +80,9 @@ FUNCTION CheckWrites(path AS STRING, driver AS STRING, minimum AS INT) AS VOID
     Assert.True(DbUnlock())
     Assert.True(FLock())
     UPDATE stock SET qty = 22 WHERE id = 2
+    DELETE FROM stock WHERE id = 2
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.True((LOGIC)RuntimeState.Workareas:CurrentWorkarea:Info(XSharp.RDD.Enums.DbInfo.DBI_ISFLOCK, NULL))
     INSERT INTO &dest. VALUES (8, 8, "eight")
     INSERT INTO stock (id, qty, qty) VALUES (9, "ignored", 9)
     Assert.Equal(9, (INT)FieldGet(2))

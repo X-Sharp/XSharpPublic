@@ -33,6 +33,13 @@ INTERNAL SEALED CLASS SqlTableDriver
         RETURN
 
     INTERNAL STATIC METHOD Resolve(name AS STRING) AS SqlTableDriver
+        VAR driver := TryResolve(name)
+        IF driver == NULL
+            THROW Error{"Unsupported SQL target driver: " + name}
+        ENDIF
+        RETURN driver
+
+    INTERNAL STATIC METHOD TryResolve(name AS STRING) AS SqlTableDriver
         SWITCH name:ToUpperInvariant()
         CASE "CAVODBF"
         CASE "DBF"
@@ -44,7 +51,7 @@ INTERNAL SEALED CLASS SqlTableDriver
         CASE SqlDatabaseAdapter.VfpDriver
             RETURN Vfp
         OTHERWISE
-            THROW Error{"Unsupported SQL target driver: " + name}
+            RETURN NULL
         END SWITCH
 
     INTERNAL METHOD PrepareFields(fields AS IEnumerable<SqlFieldDefinition>, copying AS LOGIC) AS RddFieldInfo[]

@@ -37,15 +37,13 @@ INTERNAL STATIC CLASS SqlWriteTarget
     // release other locks that belong to the caller.
     INTERNAL STATIC METHOD WriteRecord(rdd AS IRdd, assignments AS System.Action) AS VOID
         VAR rules := rdd ASTYPE IDbWriteRules
-        IF rules == NULL .AND. !SqlCommandPolicy.GuardWrites
-            // Preserve FoxPro's procedural callbacks for legacy drivers.
+        VAR legacy := rules == NULL .AND. !SqlCommandPolicy.GuardWrites
+        // The stock FoxPro callbacks release caller locks on shared DBFs.
+        // Leave custom callbacks and drivers in control of their own locking.
+        IF legacy .AND. (!SqlCommandPolicy.StockLocks .OR. SqlTableDriver.TryResolve(rdd:Driver) == NULL)
             DbAutoLock()
             TRY
-                IF assignments != NULL
-                    assignments()
-                ELSEIF !DbDelete()
-                    SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
-                ENDIF
+                WriteLegacy(rdd, assignments)
             FINALLY
                 DbAutoUnLock()
             END TRY
@@ -68,7 +66,9 @@ INTERNAL STATIC CLASS SqlWriteTarget
         ENDIF
         LOCAL writeFailure := NULL AS Exception
         TRY
-            IF assignments == NULL
+            IF legacy
+                WriteLegacy(rdd, assignments)
+            ELSEIF assignments == NULL
                 IF !rdd:Delete() .OR. !rdd:GoCold()
                     SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
                 ENDIF
@@ -88,6 +88,14 @@ INTERNAL STATIC CLASS SqlWriteTarget
                 Unlock(rdd, record, writeFailure)
             ENDIF
         END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD WriteLegacy(rdd AS IRdd, assignments AS System.Action) AS VOID
+        IF assignments != NULL
+            assignments()
+        ELSEIF !DbDelete()
+            SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+        ENDIF
         RETURN
 
     INTERNAL STATIC METHOD Unlock(rdd AS IRdd, record AS DWORD, writeFailure AS Exception) AS VOID

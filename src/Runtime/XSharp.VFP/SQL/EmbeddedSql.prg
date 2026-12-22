@@ -73,6 +73,7 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
     VAR previous := _TALLY
     TRY
+        USING VAR policy := SqlCommandPolicy.EnterFoxDml(__FoxAutoLock, __FoxAutoUnLock)
         VAR result := SqlEngine.ExecuteUpdate(sCommand)
         _TALLY := RuntimeState.Tally
         RETURN result
@@ -85,6 +86,7 @@ FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
     VAR previous := _TALLY
     TRY
+        USING VAR policy := SqlCommandPolicy.EnterFoxDml(__FoxAutoLock, __FoxAutoUnLock)
         VAR result := SqlEngine.ExecuteDelete(sCommand)
         _TALLY := RuntimeState.Tally
         RETURN result

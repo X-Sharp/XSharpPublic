@@ -255,17 +255,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN inheritedNullable .AND. targetFound
         ENDIF
 
-        LOCAL leftNullable := inheritedNullable AS LOGIC
-        LOCAL rightNullable := inheritedNullable AS LOGIC
-        IF node:JoinKind == FoxSelectJoinKind.Left
-            rightNullable := TRUE
-        ELSEIF node:JoinKind == FoxSelectJoinKind.Right
-            leftNullable := TRUE
-        ELSEIF node:JoinKind == FoxSelectJoinKind.Full
-            leftNullable := TRUE
-            rightNullable := TRUE
-        ENDIF
-
+        NullableJoinInputs(node:JoinKind, inheritedNullable, OUT VAR leftNullable, OUT VAR rightNullable)
         LOCAL nullableLeft := IsUpdateTargetNullable(node:LeftNode, targetSourceIndex, ;
             leftNullable, OUT VAR leftFound, OUT VAR leftFull) AS LOGIC
         LOCAL nullableRight := IsUpdateTargetNullable(node:RightNode, targetSourceIndex, ;

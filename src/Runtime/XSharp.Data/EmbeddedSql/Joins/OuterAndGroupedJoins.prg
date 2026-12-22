@@ -553,53 +553,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ComputeNullableJoinSources(source AS FoxSelectContext) AS LOGIC[]
-        LOCAL nullableSources := LOGIC[]{source:TableList:Count} AS LOGIC[]
-        IF source:HasNestedJoinGroups
-            MarkNullableJoinSources(source:FromRoot, FALSE, nullableSources)
-        ELSE
-            FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
-                VAR joinKind := source:Joins[joinIndex]:Kind
-                IF joinKind == FoxSelectJoinKind.Left
-                    nullableSources[joinIndex + 2] := TRUE
-                ELSEIF joinKind == FoxSelectJoinKind.Right
-                    FOR LOCAL sourceIndex := 0 AS INT TO joinIndex
-                        nullableSources[sourceIndex + 1] := TRUE
-                    NEXT
-                ELSEIF joinKind == FoxSelectJoinKind.Full
-                    FOR LOCAL sourceIndex := 0 AS INT TO joinIndex + 1
-                        nullableSources[sourceIndex + 1] := TRUE
-                    NEXT
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN nullableSources
-
-    PRIVATE STATIC METHOD MarkNullableJoinSources(node AS FoxSelectFromNode, inheritedNullable AS LOGIC, ;
-        nullableSources AS LOGIC[]) AS VOID
-        IF node == NULL
-            RETURN
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            IF inheritedNullable
-                nullableSources[node:LeafIndex + 1] := TRUE
-            ENDIF
-            RETURN
-        ENDIF
-        LOCAL leftNullable := inheritedNullable AS LOGIC
-        LOCAL rightNullable := inheritedNullable AS LOGIC
-        IF node:JoinKind == FoxSelectJoinKind.Left
-            rightNullable := TRUE
-        ELSEIF node:JoinKind == FoxSelectJoinKind.Right
-            leftNullable := TRUE
-        ELSEIF node:JoinKind == FoxSelectJoinKind.Full
-            leftNullable := TRUE
-            rightNullable := TRUE
-        ENDIF
-        MarkNullableJoinSources(node:LeftNode, leftNullable, nullableSources)
-        MarkNullableJoinSources(node:RightNode, rightNullable, nullableSources)
-        RETURN
-
     PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
         emit AS Action<LONG[]>) AS List<LONG[]>

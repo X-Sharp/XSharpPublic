@@ -368,16 +368,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitCatchBlock([NotNull] XP.CatchBlockContext context)
         {
             base.ExitCatchBlock(context);
-            // VFP: CATCH TO x stores the exception in the variable x. When x already exists (a LOCAL, PRIVATE,
-            // PUBLIC or parameter of this procedure), catch (Exception x) would declare a second x and report
-            // ERR_LocalIllegallyOverrides. Then generate catch (Exception <temp>) { x := <temp>; ... } instead,
-            // so x keeps the exception after the CATCH block, like in VFP.
-            // Not done with a WHEN filter, which may refer to x before the assignment.
-            if (context.Id == null || context.Type != null || context.whenexpr != null)
+            // VFP: CATCH TO x stores a VFP Exception object in the variable x. This object has the .NET exception as
+            // InnerException. CATCH x AS <type> and CATCH x (without TO) are not VFP syntax and use the .NET exception.
+            // Generate
+            //    catch (Exception <temp>) { x := __VfpException(<temp>); ... }
+            // When x already exists (a LOCAL, PRIVATE, PUBLIC or parameter of this procedure), then x keeps the exception
+            // after the CATCH block, like in VFP. Otherwise x is declared as a local in the CATCH block.
+            // With a WHEN filter x must have its value before the filter expression is evaluated. Generate
+            //    catch (Exception <temp>) when (__VfpCatchWhen(x := __VfpException(<temp>), <expression>)) { ... }
+            // and when x does not exist, then x is declared with a pattern: __VfpException(<temp>) is <VFP Exception> x
+            if (context.Id == null || context.Type != null)
                 return;
+            var hasTo = context.TO() != null;
+            var hasWhen = context.whenexpr != null;
             // the name without the M. prefix; locals are registered as written in their declaration (with or without M.)
             var name = context.Id.Id.GetText();
-            if (findVar(name) == null && findVar("M." + name) == null)
+            var field = findVar(name) ?? findVar("M." + name);
+            var exists = field != null;
+            if (exists && field.IsUnknown)
+            {
+                // x.Member (/fox3) in the CATCH block registered x as an unknown alias or variable. When undeclared
+                // variables are allowed then the assignment creates a memory variable, otherwise declare a local.
+                exists = _options.HasOption(CompilerOption.MemVars, context, PragmaOptions) &&
+                    _options.HasOption(CompilerOption.UndeclaredMemVars, context, PragmaOptions);
+            }
+            if (!hasTo && (!exists || hasWhen))
                 return;
             var clause = context.Get<CatchClauseSyntax>();
             var tempName = XSharpSpecialNames.LocalPrefix + "Catch" + UniqueNameSuffix(context);
@@ -386,16 +401,49 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 GenerateQualifiedName(SystemQualifiedNames.Exception),
                 SyntaxFactory.Identifier(tempName),
                 SyntaxFactory.CloseParenToken);
-            var assign = GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), GenerateSimpleName(tempName)), context);
-            var stmts = new List<StatementSyntax>
+            ExpressionSyntax value = GenerateSimpleName(tempName);
+            if (hasTo)
             {
-                assign
-            };
+                value = GenerateMethodCall(XSharpQualifiedFunctionNames.VfpException, MakeArgumentList(MakeArgument(value)), true);
+            }
+            var filter = clause.Filter;
+            var stmts = new List<StatementSyntax>();
+            if (hasWhen)
+            {
+                ExpressionSyntax store;
+                if (exists)
+                {
+                    store = MakeSimpleAssignment(GenerateSimpleName(name), value);
+                }
+                else
+                {
+                    store = _syntaxFactory.IsPatternExpression(
+                        value,
+                        SyntaxFactory.MakeToken(SyntaxKind.IsKeyword),
+                        _syntaxFactory.DeclarationPattern(
+                            GenerateQualifiedName(XSharpQualifiedTypeNames.VfpException),
+                            _syntaxFactory.SingleVariableDesignation(context.Id.Get<SyntaxToken>())));
+                }
+                filter = _syntaxFactory.CatchFilterClause(
+                    filter.WhenKeyword,
+                    SyntaxFactory.OpenParenToken,
+                    GenerateMethodCall(XSharpQualifiedFunctionNames.VfpCatchWhen,
+                        MakeArgumentList(MakeArgument(store), MakeArgument(context.whenexpr.Get<ExpressionSyntax>())), true),
+                    SyntaxFactory.CloseParenToken);
+            }
+            else if (exists)
+            {
+                stmts.Add(GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), value), context));
+            }
+            else
+            {
+                stmts.Add(GenerateLocalDecl(name, _impliedType, value));
+            }
             foreach (var stmt in clause.Block.Statements)
             {
                 stmts.Add(stmt);
             }
-            context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, clause.Filter, MakeBlock(stmts)));
+            context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, filter, MakeBlock(stmts)));
         }
 
         protected override void VisitLocalvar([NotNull] XP.LocalvarContext context)

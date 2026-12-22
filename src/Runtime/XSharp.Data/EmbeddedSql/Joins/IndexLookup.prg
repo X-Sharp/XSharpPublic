@@ -170,22 +170,19 @@ INTERNAL CLASS SqlJoinIndexLookup
         RETURN NULL
 
     INTERNAL METHOD ReadMatches(outerKey AS USUAL, normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
-        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
-        LOCAL savedOrder := 0 AS LONG
-        LOCAL switchedOrder := FALSE AS LOGIC
+        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
+        VAR focus := SqlOrderScope{}
+        LOCAL readFailure := NULL AS Exception
         TRY
-            savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF savedOrder != SELF:_tagOrder
-                DbSetOrder(SELF:_tagOrder)
-                switchedOrder := TRUE
-            ENDIF
+            // A lookup chosen during planning must use its validated tag.
+            focus:Activate(SELF:_innerRdd, SELF:_tagOrder, TRUE)
             VAR matches := IIF(normalizedKey != NULL, SELF:SeekMatches(normalizedKey, key), NULL)
             RETURN matches ?? SELF:ScanMatches(outerKey)
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
         FINALLY
-            IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
-                DbSetOrder(savedOrder)
-            ENDIF
-            areaScope:Restore()
+            focus:Restore(readFailure)
         END TRY
 
     PRIVATE METHOD SeekMatches(normalizedKey AS OBJECT, key AS INT64) AS List<LONG>

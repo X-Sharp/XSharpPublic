@@ -100,28 +100,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END SWITCH
 
     PRIVATE STATIC METHOD VerifyJoinTagCoverage(tableName AS STRING, tagOrder AS LONG, recordCount AS LONG) AS LOGIC
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR _)
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF rdd == NULL
             RETURN FALSE
         ENDIF
-        LOCAL savedOrder := 0 AS LONG
-        LOCAL switchedOrder := FALSE AS LOGIC
+        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
+        VAR focus := SqlOrderScope{}
+        LOCAL readFailure := NULL AS Exception
         TRY
-            savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF savedOrder != tagOrder
-                DbSetOrder(tagOrder)
-                switchedOrder := TRUE
-            ENDIF
-            RETURN SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+            RETURN focus:TryActivate(rdd, tagOrder, TRUE) .AND. SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
         CATCH failure AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                readFailure := failure
                 THROW
             ENDIF
             RETURN FALSE
         FINALLY
-            IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
-                DbSetOrder(savedOrder)
-            ENDIF
-            areaScope:Restore()
+            focus:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair) AS LONG

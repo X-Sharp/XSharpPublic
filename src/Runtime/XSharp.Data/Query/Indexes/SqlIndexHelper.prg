@@ -455,8 +455,13 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
     // The calling optimizer scope restores the previous order after the seek.
     INTERNAL STATIC METHOD TryActivateCoveredOrder(tagMatch AS SqlIndexTagMatch, savedOrder AS LONG, ;
         recordCount AS LONG) AS LOGIC
-        IF tagMatch:OrderNumber != savedOrder
-            DbSetOrder(tagMatch:OrderNumber)
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        IF tagMatch:OrderNumber == savedOrder
+            IF SqlWorkarea.CurrentOrder(rdd) != savedOrder
+                RETURN FALSE
+            ENDIF
+        ELSEIF !SqlWorkarea.TrySetOrder(rdd, tagMatch:OrderNumber, TRUE)
+            RETURN FALSE
         ENDIF
         RETURN HasValidKeyCoverage(tagMatch, recordCount)
 

@@ -132,7 +132,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
 
-            LOCAL savedRecord := area:RecNo AS DWORD
+            VAR saved := SqlRecordPosition{area}
+            VAR wasFound := area:Found
+            LOCAL readFailure := NULL AS Exception
             TRY
                 LOCAL innerBitmap := NULL AS RecordBitmap
                 LOCAL hasNullableField := FALSE AS LOGIC
@@ -180,8 +182,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // With nullable operands the complement also includes UNKNOWN rows.
                 isExact := !hasNullableField
                 RETURN TRUE
+            CATCH failure AS Exception
+                readFailure := failure
+                THROW
             FINALLY
-                SqlWorkarea.GoToChecked(area, savedRecord)
+                VAR focus := SqlOrderScope{}
+                focus:RestoreProbe(saved, wasFound, readFailure)
             END TRY
         FINALLY
             areaScope:Restore()
@@ -241,11 +247,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF equality:FieldType == "C" .AND. !SqlIndexHelper.IsMachineTagCollation(orderNumber)
             RETURN NULL
         ENDIF
-        LOCAL savedRecord := area:RecNo AS DWORD
+        VAR saved := SqlRecordPosition{area}
+        VAR wasFound := area:Found
+        VAR focus := SqlOrderScope{}
+        LOCAL readFailure := NULL AS Exception
         LOCAL savedDeleted := SetDeleted() AS LOGIC
         TRY
             SetDeleted(FALSE)
-            DbSetOrder(orderNumber)
+            IF !focus:TryActivate(area, orderNumber, TRUE)
+                RETURN NULL
+            ENDIF
             LOCAL recordCount := (LONG)area:RecCount AS LONG
             IF !SqlIndexHelper.HasCompleteKeyCoverage(orderNumber, recordCount)
                 RETURN NULL
@@ -258,13 +269,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlIndexHelper.TryBuildEqualityBitmap((OBJECT)equality:Value, recordCount, refine)
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
             SetDeleted(savedDeleted)
-            DbSetOrder(0)
-            SqlWorkarea.GoToChecked(area, savedRecord)
+            focus:RestoreProbe(saved, wasFound, readFailure)
         END TRY
 
     INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;

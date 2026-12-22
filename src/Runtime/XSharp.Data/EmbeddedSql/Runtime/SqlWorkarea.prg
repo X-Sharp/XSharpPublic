@@ -82,6 +82,59 @@ INTERNAL STRUCTURE SqlFilterScope IMPLEMENTS IDisposable
         RETURN
 END STRUCTURE
 
+// Capture the original focus before calling a driver. A failed switch can still change it.
+INTERNAL STRUCTURE SqlOrderScope
+    PRIVATE _rdd AS IRdd
+    PRIVATE _savedOrder AS LONG
+    PRIVATE _notify AS LOGIC
+
+    INTERNAL METHOD TryActivate(rdd AS IRdd, order AS LONG, notify AS LOGIC) AS LOGIC
+        VAR current := SqlWorkarea.CurrentOrder(rdd)
+        IF current == order
+            RETURN TRUE
+        ENDIF
+        SELF:_rdd := rdd
+        SELF:_savedOrder := current
+        SELF:_notify := notify
+        RETURN SqlWorkarea.TrySetOrder(rdd, order, notify)
+
+    INTERNAL METHOD Activate(rdd AS IRdd, order AS LONG, notify AS LOGIC) AS VOID
+        IF !SELF:TryActivate(rdd, order, notify)
+            THROW RddError{"Set index order failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Restore(readFailure := NULL AS Exception) AS VOID
+        TRY
+            IF SELF:_rdd != NULL .AND. SqlWorkarea.CurrentOrder(SELF:_rdd) != SELF:_savedOrder
+                SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_savedOrder, SELF:_notify)
+            ENDIF
+        CATCH failure AS Exception WHEN readFailure != NULL
+            THROW AggregateException{readFailure, failure}
+        END TRY
+        RETURN
+
+    INTERNAL METHOD RestoreProbe(saved AS SqlRecordPosition, wasFound AS LOGIC, readFailure AS Exception) AS VOID
+        LOCAL failures := NULL AS List<Exception>
+        TRY
+            SELF:Restore()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        TRY
+            saved:RestoreIfChanged()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        TRY
+            saved:Rdd:Found := wasFound
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        SqlCleanup.ThrowFailures(failures, readFailure, TRUE)
+        RETURN
+END STRUCTURE
+
 /// <summary>
 /// Low-overhead IRdd resolution, direct navigation/write helpers, and metadata
 /// access shared across XSharp.Data.Query and XSharp.VFP embedded SQL.
@@ -174,10 +227,38 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN FALSE
 
-    INTERNAL STATIC METHOD SetOrderChecked(rdd AS IRdd, number AS LONG) AS VOID
+    INTERNAL STATIC METHOD CurrentOrder(rdd AS IRdd) AS LONG
         RuntimeState.LastRddError := NULL
-        IF !rdd:OrderListFocus(DbOrderInfo{}{Order := number})
+        VAR number := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        IF RuntimeState.LastRddError != NULL
+            ThrowRddError("Get index order", rdd:Alias)
+        ENDIF
+        RETURN number
+
+    // Procedural switches raise OrderChanged. Direct probes must stay silent.
+    INTERNAL STATIC METHOD TrySetOrder(rdd AS IRdd, number AS LONG, notify AS LOGIC) AS LOGIC
+        RuntimeState.LastRddError := NULL
+        LOCAL focused AS LOGIC
+        IF notify
+            USING VAR selected := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
+            IF !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd)
+                THROW RddError{"Index work area changed: " + rdd:Alias}
+            ENDIF
+            focused := DbSetOrder(number)
+            IF !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd)
+                THROW RddError{"Index work area changed: " + rdd:Alias}
+            ENDIF
+        ELSE
+            focused := rdd:OrderListFocus(DbOrderInfo{}{Order := number})
+        ENDIF
+        IF RuntimeState.LastRddError != NULL
             ThrowRddError("Set index order", rdd:Alias)
+        ENDIF
+        RETURN focused .AND. CurrentOrder(rdd) == number
+
+    INTERNAL STATIC METHOD SetOrderChecked(rdd AS IRdd, number AS LONG, notify := FALSE AS LOGIC) AS VOID
+        IF !TrySetOrder(rdd, number, notify)
+            THROW RddError{"Set index order failed on work area: " + rdd:Alias}
         ENDIF
         RETURN
 
@@ -277,28 +358,18 @@ INTERNAL STATIC CLASS SqlWorkarea
         USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
         VAR saved := SqlRecordPosition{rdd}
         VAR wasFound := rdd:Found
+        VAR focus := SqlOrderScope{}
         LOCAL readFailure := NULL AS Exception
         TRY
             IF order != 0
-                SetOrderChecked(rdd, order)
+                focus:Activate(rdd, order, FALSE)
             ENDIF
             RETURN work()
         CATCH failure AS Exception
             readFailure := failure
             THROW
         FINALLY
-            TRY
-                TRY
-                    IF order != 0
-                        SetOrderChecked(rdd, 0)
-                    ENDIF
-                FINALLY
-                    saved:RestoreIfChanged()
-                    rdd:Found := wasFound
-                END TRY
-            CATCH cleanup AS Exception WHEN readFailure != NULL
-                THROW AggregateException{readFailure, cleanup}
-            END TRY
+            focus:RestoreProbe(saved, wasFound, readFailure)
         END TRY
 
     INTERNAL STATIC METHOD PositionVisibleRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC

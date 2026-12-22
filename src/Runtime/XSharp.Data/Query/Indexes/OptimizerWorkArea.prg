@@ -56,7 +56,7 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
                 captured:_position := SqlRecordPosition{rdd}
                 captured:_found := rdd:Found
             ENDIF
-            captured:SavedOrder := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+            captured:SavedOrder := SqlWorkarea.CurrentOrder(rdd)
             IF rdd IS Workarea VAR workarea
                 workarea:SuspendFilter(OUT VAR savedFilter)
                 captured:_filter := savedFilter
@@ -124,8 +124,8 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
             ENDIF
         ENDIF
         TRY
-            IF SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != SELF:SavedOrder
-                DbSetOrder(SELF:SavedOrder)
+            IF SqlWorkarea.CurrentOrder(rdd) != SELF:SavedOrder
+                SqlWorkarea.SetOrderChecked(rdd, SELF:SavedOrder, TRUE)
             ENDIF
         CATCH failure AS Exception
             SqlCleanup.RecordFailure(REF failures, failure)
@@ -133,8 +133,10 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         TRY
             IF SELF:_filter != NULL .AND. rdd IS Workarea VAR workarea
                 workarea:RestoreFilter(SELF:_filter)
-            ELSE
+            ELSEIF Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd)
                 DbSetFilter(NULL)
+            ELSEIF !rdd:ClearFilter()
+                SqlWorkarea.ThrowRddError("Restore optimizer filter", rdd:Alias)
             ENDIF
         CATCH failure AS Exception
             SqlCleanup.RecordFailure(REF failures, failure)

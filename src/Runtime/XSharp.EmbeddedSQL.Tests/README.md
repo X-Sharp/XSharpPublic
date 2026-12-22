@@ -1,5 +1,7 @@
 # Embedded SQL compatibility notes
 
+For engine internals, source layout and contributor guidance, see the [embedded SQL architecture guide](../XSharp.Data/EmbeddedSql/README.md).
+
 For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work-area requirements](../XSharp.EmbeddedSql.DialectTests/README.md).
 
 ## Verifying SQL compatibility

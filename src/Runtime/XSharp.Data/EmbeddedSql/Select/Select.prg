@@ -490,15 +490,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             ExecuteSelectPlan(executionState, aliasScope, subquery)
             IF subquery != NULL
-                subquery:Result:IsPrepared := TRUE
-                SWITCH subquery:Kind
-                CASE SqlInMemorySubqueryKind.Exists
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
-                CASE SqlInMemorySubqueryKind.Scalar
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedScalarExecutions)
-                CASE SqlInMemorySubqueryKind.ValueList
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedValueListExecutions)
-                END SWITCH
+                subquery:Complete()
             ELSE
                 FinalizeSelectExecution(executionState)
             ENDIF

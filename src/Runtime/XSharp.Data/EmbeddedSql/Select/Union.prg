@@ -28,6 +28,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR resultAlias := SelectResultAlias(selectCtx)
 
         VAR original := SqlOwnedCursor{SqlWorkarea.TryGetRdd(resultAlias)}
+        VAR result := SqlOwnedCursor{}
+        LOCAL statementFailure := NULL AS Exception
+        LOCAL failures := NULL AS List<Exception>
         VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
         LOCAL seen := NULL AS HashSet<USUAL[]>
         LOCAL equality := NULL AS SqlEqualityValueComparer
@@ -95,41 +98,43 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
-            VAR result := SqlOwnedCursor{resultRdd}
-            TRY
-                ApplyCursorFieldNames(resultRdd, mergedStruct)
-                LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
-                IF streamAll
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
-                    VAR values := USUAL[]{mergedStruct:Length}
-                    FOREACH VAR cursor IN cursors
-                        VAR source := cursor:GetRddRequired()
-                        SqlWorkarea.GoTopChecked(source)
-                        DO WHILE !source:EoF
-                            ReadNextUnionRow(source, values)
-                            AppendSelectResult(resultRdd, mergedStruct, values)
-                            rowCount++
-                        ENDDO
-                    NEXT
-                ELSEIF selectCtx:OrderByClause:Count > 0
-                    WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
-                ELSE
-                    FOREACH VAR row IN unionRows
-                        AppendSelectResult(resultRdd, mergedStruct, row)
-                    NEXT
-                ENDIF
+            result := SqlOwnedCursor{resultRdd}
+            ApplyCursorFieldNames(resultRdd, mergedStruct)
+            LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
+            IF streamAll
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
+                VAR values := USUAL[]{mergedStruct:Length}
+                FOREACH VAR cursor IN cursors
+                    VAR source := cursor:GetRddRequired()
+                    SqlWorkarea.GoTopChecked(source)
+                    DO WHILE !source:EoF
+                        ReadNextUnionRow(source, values)
+                        AppendSelectResult(resultRdd, mergedStruct, values)
+                        rowCount++
+                    ENDDO
+                NEXT
+            ELSEIF selectCtx:OrderByClause:Count > 0
+                WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
+            ELSE
+                FOREACH VAR row IN unionRows
+                    AppendSelectResult(resultRdd, mergedStruct, row)
+                NEXT
+            ENDIF
 
-                SqlWorkarea.SelectAreaFast(resultRdd:Area)
-                SqlWorkarea.GoTopChecked(resultRdd)
-                SetSqlTally(rowCount)
-            CATCH
-                result:Close()
-                THROW
-            END TRY
+            SqlWorkarea.SelectAreaFast(resultRdd:Area)
+            SqlWorkarea.GoTopChecked(resultRdd)
+            SetSqlTally(rowCount)
+        CATCH failure AS Exception
+            statementFailure := failure
+            result:TryClose(REF failures)
+            THROW
         FINALLY
-            FOR LOCAL i := cursors:Count - 1 AS INT DOWNTO 0
-                cursors[i]:Close()
-            NEXT
+            SqlTableFiles.CloseSources(cursors, REF failures)
+            IF statementFailure == NULL .AND. failures != NULL
+                // A failed branch close prevents publishing the result.
+                result:TryClose(REF failures)
+            ENDIF
+            SqlCleanup.ThrowFailures(failures, statementFailure, TRUE)
         END TRY
         RETURN
 

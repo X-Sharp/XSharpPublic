@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING System
 USING XSharp.Parsers
 USING XSharp.Internal
 USING XSharp.RDD
@@ -49,6 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL resultAlias := "" AS STRING
         VAR sourceCursor := SqlOwnedCursor{}
+        LOCAL statementFailure := NULL AS Exception
         // Preserve both previous counters until a result count or insert count applies.
         tally := -1
         VAR previousTally := RuntimeState.Tally
@@ -133,13 +135,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
             ENDIF
             RETURN TRUE
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
             IF tally >= 0
                 SetSqlTally(tally)
             ELSE
                 RuntimeState.Tally := previousTally
             ENDIF
-            sourceCursor:Close()
+            sourceCursor:Close(statementFailure)
         END TRY
 
     // SELECT restores source positions, but navigation can clear FOUND(). The target

@@ -26,7 +26,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL openedTables := List<SqlOwnedCursor>{} AS List<SqlOwnedCursor>
+        VAR openedTables := List<SqlOwnedCursor>{}
+        LOCAL statementFailure := NULL AS Exception
         TRY
             IF !OpenScalarInferenceTables(query, openedTables)
                 RETURN NULL
@@ -49,9 +50,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
             RETURN merged
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
             TRY
-                SqlTableFiles.CloseSources(openedTables)
+                SqlTableFiles.CloseSources(openedTables, statementFailure)
             FINALLY
                 areaScope:Restore()
             END TRY

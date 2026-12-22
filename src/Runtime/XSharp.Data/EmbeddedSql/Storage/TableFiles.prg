@@ -55,15 +55,15 @@ INTERNAL STATIC CLASS SqlTableFiles
 
     INTERNAL STATIC METHOD CloseSources(opened AS List<SqlOwnedCursor>, statementFailure := NULL AS Exception) AS VOID
         LOCAL failures := NULL AS List<Exception>
+        CloseSources(opened, REF failures)
+        SqlCleanup.ThrowFailures(failures, statementFailure)
+        RETURN
+
+    INTERNAL STATIC METHOD CloseSources(opened AS List<SqlOwnedCursor>, failures REF List<Exception>) AS VOID
         FOR LOCAL i := opened:Count - 1 AS INT DOWNTO 0
-            TRY
-                opened[i]:Close()
-            CATCH failure AS Exception
-                SqlEngine.RecordCleanupFailure(REF failures, failure)
-            END TRY
+            opened[i]:TryClose(REF failures)
         NEXT
         opened:Clear()
-        SqlEngine.ThrowCleanupFailures(failures, statementFailure)
         RETURN
 
     INTERNAL STATIC METHOD ResolveFilePath(fileName AS STRING, defaultExtension AS STRING) AS STRING

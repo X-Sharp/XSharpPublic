@@ -37,6 +37,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL swap := NULL AS SqlTableFileSwap
         LOCAL stageAlias := "" AS STRING
         LOCAL targetOpening := FALSE AS LOGIC
+        LOCAL statementFailure := NULL AS Exception
         LOCAL alternatePath := "" AS STRING
         VAR closedAreas := List<System.Action>{}
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
@@ -149,22 +150,35 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
             SetSqlTally(rowCount)
         CATCH failure AS Exception
+            statementFailure := failure
             TRY
+                // Recovery owns stage cleanup, including retries and pending transaction checks.
                 RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
                     targetOpening, NULL, areaScope, closedAreas)
-            FINALLY
-                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT .AND. !DbTransactionManager.DecisionPending
-                    XSharp.RDD.DbcManager.Close(targetDbc:Name)
-                ENDIF
+            CATCH recovery AS Exception
+                statementFailure := recovery
+                THROW
             END TRY
             THROW
         FINALLY
-            IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
-                SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
+            LOCAL failures := NULL AS List<Exception>
+            IF statementFailure != NULL .AND. openedTargetDbc .AND. targetDbc != NULL_OBJECT .AND. !DbTransactionManager.DecisionPending
+                TRY
+                    IF !DbcManager.Close(targetDbc:Name)
+                        SqlWorkarea.ThrowRddError("Close SELECT INTO TABLE database", targetDbc:Name)
+                    ENDIF
+                CATCH cleanup AS Exception
+                    SqlCleanup.RecordFailure(REF failures, cleanup)
+                END TRY
             ENDIF
             IF switchedDbc .OR. openedTargetDbc
-                XSharp.RDD.DbcManager.Activate(previousDbc)
+                TRY
+                    DbcManager.Activate(previousDbc)
+                CATCH cleanup AS Exception
+                    SqlCleanup.RecordFailure(REF failures, cleanup)
+                END TRY
             ENDIF
+            SqlCleanup.ThrowFailures(failures, statementFailure, TRUE)
         END TRY
         RETURN
 

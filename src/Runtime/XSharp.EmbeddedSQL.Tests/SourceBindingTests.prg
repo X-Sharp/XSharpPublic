@@ -1,4 +1,6 @@
 ﻿USING System
+USING System.Collections.Generic
+USING System.IO
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.TestSupport
@@ -9,6 +11,17 @@ USING Check := Xunit.Assert
 #include "FoxProSql.xh"
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    INTERNAL SEALED CLASS SqlCloseFaultSession INHERIT DataSession
+        INTERNAL BeforeClose AS Action<DWORD>
+
+        INTERNAL CONSTRUCTOR()
+            SUPER("SQL cleanup")
+
+        PROTECTED OVERRIDE METHOD CanClose(area AS DWORD) AS LOGIC
+            SELF:BeforeClose?:Invoke(area)
+            RETURN SUPER:CanClose(area)
+    END CLASS
+
     PUBLIC CLASS SourceBindingTests
         PRIVATE STATIC METHOD VerifySources(expected AS FoxSelectContext, actual AS FoxSelectContext) AS VOID
             Check.Equal(expected:TargetCursor, actual:TargetCursor)
@@ -127,6 +140,74 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SwitchSession := NULL
                     RuntimeState.SetDataSession(owner)
                     DataSession.Close(observer)
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD UnionBranchCloseFailure(disabled AS LOGIC, failOutput AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR session := SqlCloseFaultSession{}
+                VAR previous := RuntimeState.SetDataSession(session)
+                TRY
+                    CREATE CURSOR close_src (id I)
+                    INSERT INTO close_src VALUES (1)
+                    VAR caller := session:CurrentWorkarea
+                    VAR sql := "SELECT id FROM close_src UNION ALL SELECT id FROM close_src " + ;
+                        "UNION ALL SELECT id FROM close_src INTO CURSOR close_result"
+                    VAR branches := List<IRdd>{}
+                    VAR primary := IOException{"Result creation failed"}
+                    VAR last := IOException{"Last close failed"}
+                    VAR middle := IOException{"Middle close failed"}
+                    LOCAL observe := { sender, args =>
+                        IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
+                            IF !String.Equals(sender:Alias, "close_result", StringComparison.OrdinalIgnoreCase)
+                                branches:Add(sender)
+                            ELSEIF failOutput
+                                THROW primary
+                            ENDIF
+                        ENDIF
+                    } AS XSharp.DbNotifyEventHandler
+                    session:BeforeClose := { area =>
+                        IF branches:Count == 3
+                            IF area == branches[2]:Area
+                                THROW last
+                            ELSEIF failOutput .AND. area == branches[1]:Area
+                                THROW middle
+                            ENDIF
+                        ENDIF
+                    }
+                    CoreDb.Notify += observe
+                    TRY
+                        _TALLY := 87
+                        VAR caught := Check.ThrowsAny<Exception>({ => __SqlSelect(sql) })
+                        IF failOutput
+                            VAR errors := Check.IsType<AggregateException>(caught):InnerExceptions
+                            Check.Equal(3, errors:Count)
+                            Check.Same(primary, errors[0])
+                            Check.Same(last, errors[1])
+                            Check.Same(middle, errors[2])
+                        ELSE
+                            Check.Same(last, caught)
+                        ENDIF
+                    FINALLY
+                        CoreDb.Notify -= observe
+                        session:BeforeClose := NULL
+                    END TRY
+                    Check.Equal(87, (INT)_TALLY)
+                    Check.Same(caller, session:CurrentWorkarea)
+                    Check.False(Used("close_result"))
+                    Check.Null(session:GetRDD(branches[0]:Area))
+                    Check.Equal(IIF(failOutput, 3, 2), session:OpenAliases:Count)
+                    FOR VAR i := IIF(failOutput, 1, 2) TO 2
+                        Check.True(session:CloseArea(branches[i]:Area))
+                    NEXT
+                    __SqlSelect(sql)
+                    VerifyTable(3, sql, TRUE, {{1}, {1}, {1}})
+                    Check.Equal(1, session:OpenAliases:Count)
+                FINALLY
+                    RuntimeState.SetDataSession(previous)
+                    DataSession.Close(session)
                 END TRY
             }, disabled)
             RETURN

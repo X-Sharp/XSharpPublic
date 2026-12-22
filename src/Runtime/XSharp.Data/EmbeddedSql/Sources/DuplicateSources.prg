@@ -164,8 +164,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                     IF copyRows
                         CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF
-                CATCH
-                    clone:Close()
+                CATCH failure AS Exception
+                    clone:Close(failure)
                     THROW
                 END TRY
                 RETURN
@@ -220,20 +220,16 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
             entry:Binding:Restore(SELF:_owner)
-            TRY
-                entry:Clone:Close()
-            CATCH failure AS Exception
-                SqlEngine.RecordCleanupFailure(REF failures, failure)
-            END TRY
+            entry:Clone:TryClose(REF failures)
         NEXT
         SELF:_entries:Clear()
         TRY
             SELF:_dmlSources?:CloseNewlyOpenedSources()
         CATCH failure AS Exception
-            SqlEngine.RecordCleanupFailure(REF failures, failure)
+            SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
+        VAR restoreOnly := failures == NULL
         IF SELF:_positions != NULL
-            VAR restoreOnly := failures == NULL
             FOREACH VAR saved IN SELF:_positions
                 VAR rdd := saved:Rdd
                 TRY
@@ -241,15 +237,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                         saved:RestoreIfChanged()
                     ENDIF
                 CATCH failure AS Exception
-                    SqlEngine.RecordCleanupFailure(REF failures, failure)
+                    SqlCleanup.RecordFailure(REF failures, failure)
                 END TRY
             NEXT
             SELF:_positions:Clear()
-            IF restoreOnly .AND. failures?:Count == 1
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]):Throw()
-            ENDIF
         ENDIF
-        SqlEngine.ThrowCleanupFailures(failures)
+        SqlCleanup.ThrowFailures(failures, NULL, restoreOnly)
         RETURN
 END CLASS
 

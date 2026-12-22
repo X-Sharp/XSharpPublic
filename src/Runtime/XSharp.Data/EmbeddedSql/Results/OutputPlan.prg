@@ -134,19 +134,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outputPlan != NULL .AND. outputPlan:CursorCreated
             // VFP closes the target once replacement has started.
             LOCAL errors := NULL AS List<Exception>
-            TRY
-                outputPlan:WriteCursor:Close()
-            CATCH cleanup AS Exception
-                RecordCleanupFailure(REF errors, cleanup)
-            END TRY
+            outputPlan:WriteCursor:TryClose(REF errors)
             IF outputPlan:SelfReplacing
-                TRY
-                    outputPlan:OriginalCursor:Close()
-                CATCH cleanup AS Exception
-                    RecordCleanupFailure(REF errors, cleanup)
-                END TRY
+                outputPlan:OriginalCursor:TryClose(REF errors)
             ENDIF
-            ThrowCleanupFailures(errors, failure)
+            SqlCleanup.ThrowFailures(errors, failure)
         ENDIF
         RETURN
 

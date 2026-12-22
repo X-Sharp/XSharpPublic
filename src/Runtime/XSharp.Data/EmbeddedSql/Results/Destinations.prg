@@ -51,6 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
         LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
         VAR sourceCursor := SqlOwnedCursor{}
+        LOCAL statementFailure := NULL AS Exception
         TRY
             selectCtx:TargetCursor := tempCursor
             SqlEngine.ExecuteSelect(selectCtx, NULL, NULL, resolvedLongFieldNames)
@@ -61,10 +62,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sourceCursor := SqlOwnedCursor{cursorRdd}
             USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
             consumer(tempCursor)
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
             selectCtx:TargetCursor := originalTargetCursor
             TRY
-                sourceCursor:Close()
+                sourceCursor:Close(statementFailure)
             FINALLY
                 IF restoreWorkArea
                     areaScope:Restore()

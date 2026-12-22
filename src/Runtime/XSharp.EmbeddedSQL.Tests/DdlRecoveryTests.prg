@@ -414,6 +414,66 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SelectStageCleanup(transient AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE stage_db
+                CLOSE DATABASES ALL
+                CREATE DATABASE caller_db
+                VAR previous := DbcManager.ActiveDatabase
+                CREATE CURSOR srcrows (id I)
+                INSERT INTO srcrows VALUES (9)
+                VAR caller := RuntimeState.Workareas:CurrentWorkarea
+                VAR failure := IOException{"SELECT install failed"}
+                VAR cleanup := IOException{"Stage removal blocked"}
+                LOCAL stage := NULL AS STRING
+                LOCAL attempts := 0 AS INT
+                TRY
+                    Install({ op, fileName =>
+                        IF fileName:EndsWith(".dbf", StringComparison.OrdinalIgnoreCase)
+                            IF op == "install"
+                                THROW failure
+                            ELSEIF op == "stage.cleanup"
+                                stage := fileName
+                                attempts++
+                                IF !transient .OR. attempts == 1
+                                    THROW cleanup
+                                ENDIF
+                            ENDIF
+                        ENDIF
+                    })
+                    _TALLY := 87
+                    VAR caught := XunitAssert.ThrowsAny<Exception>({ =>
+                        SELECT id FROM srcrows INTO TABLE newdest DATABASE stage_db
+                    })
+                    IF transient
+                        XunitAssert.Same(failure, caught)
+                    ELSE
+                        VAR aggregate := XunitAssert.IsType<AggregateException>(caught)
+                        XunitAssert.Same(failure, aggregate:InnerExceptions[0])
+                        XunitAssert.Contains(cleanup, aggregate:Flatten():InnerExceptions)
+                    ENDIF
+                    XunitAssert.Equal(2, attempts)
+                    // A second, unguarded delete must not bypass the failed recovery.
+                    XunitAssert.Equal(!transient, File.Exists(stage))
+                    XunitAssert.False(File.Exists(Path.Combine(SetDefault(), "newdest.dbf")))
+                    XunitAssert.Equal(87, (INT)_TALLY)
+                    XunitAssert.Same(previous, DbcManager.ActiveDatabase)
+                    XunitAssert.Null(DbcManager.FindDatabaseByName("stage_db"))
+                    XunitAssert.Same(caller, RuntimeState.Workareas:CurrentWorkarea)
+                    XunitAssert.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                FINALLY
+                    Install(NULL)
+                    IF File.Exists(stage)
+                        File.Delete(stage)
+                    ENDIF
+                END TRY
+                SELECT id FROM srcrows INTO TABLE newdest DATABASE stage_db
+                XunitAssert.Equal(9, (INT)FieldGet(1))
+                XunitAssert.Same(previous, DbcManager.ActiveDatabase)
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD DurableSchemaInsideTransaction() AS VOID
             RunInEmbeddedSqlScope({ =>

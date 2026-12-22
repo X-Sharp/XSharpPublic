@@ -119,8 +119,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             SqlWorkarea.SelectAreaFast(result:Area)
             SqlWorkarea.GoTopChecked(result)
-        CATCH
-            owned:Close()
+        CATCH failure AS Exception
+            owned:Close(failure)
             THROW
         END TRY
         RETURN

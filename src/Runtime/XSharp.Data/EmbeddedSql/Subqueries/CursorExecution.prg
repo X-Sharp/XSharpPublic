@@ -61,10 +61,10 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         END SWITCH
         RETURN
 
-    INTERNAL METHOD Dispose() AS VOID
+    INTERNAL METHOD Dispose(statementFailure AS Exception) AS VOID
         SELF:Query:TargetCursor := SELF:_previousTarget
         TRY
-            SELF:_cursor:Close()
+            SELF:_cursor:Close(statementFailure)
         FINALLY
             SELF:_areaScope:Restore()
         END TRY
@@ -76,6 +76,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         memoKey := NULL AS USUAL[], shortKind := NULL AS STRING) AS VOID
         LOCAL execution := NULL AS SqlSubqueryCursorExecution
+        LOCAL statementFailure := NULL AS Exception
         IF !TryExecuteSimpleSubqueryInMemory(query, kind, outerScope, correlated, result)
             execution := SqlSubqueryCursorExecution{query, outerScope, correlated}
         ENDIF
@@ -100,8 +101,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF memoKey != NULL
                 result:ScalarMemo:StoreValue(memoKey, result:Value)
             ENDIF
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
-            execution?:Dispose()
+            execution?:Dispose(statementFailure)
         END TRY
         RETURN
 

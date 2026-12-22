@@ -34,6 +34,20 @@ INTERNAL STRUCTURE SqlOwnedCursor
         ENDIF
         RETURN SELF:Rdd
 
+    INTERNAL METHOD TryClose(failures REF List<Exception>) AS VOID
+        TRY
+            SELF:Close()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        RETURN
+
+    INTERNAL METHOD Close(statementFailure AS Exception) AS VOID
+        LOCAL failures := NULL AS List<Exception>
+        SELF:TryClose(REF failures)
+        SqlCleanup.ThrowFailures(failures, statementFailure, TRUE)
+        RETURN
+
     INTERNAL METHOD Close() AS VOID
         IF SELF:Rdd == NULL
             RETURN
@@ -87,8 +101,8 @@ INTERNAL STATIC CLASS SqlCursor
                 ENDIF
                 reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
                 SqlWorkarea.GoTopChecked(reader)
-            CATCH
-                owned:Close()
+            CATCH failure AS Exception
+                owned:Close(failure)
                 THROW
             END TRY
         ENDIF

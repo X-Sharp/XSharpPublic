@@ -48,7 +48,7 @@ INTERNAL SEALED CLASS SqlTableDriver
         END SWITCH
 
     INTERNAL METHOD PrepareFields(fields AS IEnumerable<SqlFieldDefinition>, copying AS LOGIC) AS RddFieldInfo[]
-        VAR columns := SqlDatabaseAdapter.ToRddFields(fields)
+        VAR columns := SqlFieldDefinition.ToRddFields(fields)
         IF SELF == Vfp
             RETURN columns
         ENDIF

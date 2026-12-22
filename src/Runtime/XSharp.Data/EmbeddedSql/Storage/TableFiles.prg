@@ -8,52 +8,26 @@ USING System
 USING System.Collections.Generic
 USING System.IO
 USING XSharp.Data.Query
-USING XSharp.Parsers
+USING XSharp.Internal
 USING XSharp.RDD
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Ownership follows the RDD instance. A callback can reuse the same alias or area.
-INTERNAL STRUCTURE SqlOwnedCursor
-    PRIVATE _session AS DataSession
-    PRIVATE _rdd AS IRdd
-
-    INTERNAL CONSTRUCTOR(rdd AS IRdd)
-        SELF:_session := RuntimeState.DataSession
-        SELF:_rdd := rdd
-
-    INTERNAL METHOD GetRddRequired() AS IRdd
-        IF !Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession) .OR. SELF:_rdd == NULL .OR. ;
-           SELF:_rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:_rdd, RuntimeState.Workareas:GetRDD(SELF:_rdd:Area))
-            THROW Error{"SQL temporary cursor changed during execution"}
-        ENDIF
-        RETURN SELF:_rdd
-
-    INTERNAL METHOD Close() AS VOID
-        IF SELF:_rdd == NULL
-            RETURN
-        ENDIF
-        VAR previous := RuntimeState.DataSession
-        TRY
-            IF !Object.ReferenceEquals(previous, SELF:_session)
-                RuntimeState.SetDataSession(SELF:_session)
-            ENDIF
-            SqlTableFiles.CloseOwned(SELF:_rdd)
-        FINALLY
-            IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
-                RuntimeState.SetDataSession(previous)
-            ENDIF
-        END TRY
-        RETURN
-END STRUCTURE
-
 /// <summary>
 /// Centralized file resolution and temporary DBF/FPT/CDX cleanup helpers
 /// shared across all embedded SQL commands.
 /// </summary>
 INTERNAL STATIC CLASS SqlTableFiles
+    INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS IEnumerable<SqlFieldDefinition>, ;
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT, isTemporary := FALSE AS LOGIC) AS LOGIC
+        RETURN CreateTableFile(filePath, SqlFieldDefinition.ToRddFields(fields), SqlTableDriver.Vfp, openInNewArea, aliasName, keepOpen, codePage, isTemporary)
+
+    INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS RddFieldInfo[], driver AS SqlTableDriver, ;
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT, isTemporary := FALSE AS LOGIC) AS LOGIC
+        SqlCommandPolicy.EnsureRuleEvaluatorRegistered()
+        RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage, isTemporary)
     PRIVATE STATIC INITONLY SidecarExtensions := <STRING>{".DBF", ".FPT", ".CDX"} AS STRING[]
 
     INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath AS STRING) AS VOID
@@ -111,14 +85,6 @@ INTERNAL STATIC CLASS SqlTableFiles
 
     INTERNAL STATIC METHOD ResolveDatabasePath(databaseName AS STRING) AS STRING
         RETURN ResolveFilePath(databaseName, ".DBC")
-
-END CLASS
-
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-
-    INTERNAL STATIC METHOD SetSqlTally(count AS LONG) AS VOID
-        RuntimeState.Tally := count
-        RETURN
 
 END CLASS
 

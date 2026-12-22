@@ -51,8 +51,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             SqlEngine.ApplyCursorFieldNames(targetRdd, targetFields)
             VAR predicate := SqlEngine.CompileDeclaredCheck(column:RuleExpression)
-            VAR message := SqlDatabaseAdapter.CompileRuleValue(targetRdd, column:RuleText)
-            VAR initial := SqlDatabaseAdapter.CompileRuleValue(targetRdd, column:DefaultValue)
+            VAR message := CompileRuleValue(targetRdd, column:RuleText)
+            VAR initial := CompileRuleValue(targetRdd, column:DefaultValue)
             LOCAL targetCount := targetRdd:FieldCount AS INT
             VAR sourcePosMap := INT[]{targetCount}
             VAR targetFieldInfos := RddFieldInfo[]{targetCount}

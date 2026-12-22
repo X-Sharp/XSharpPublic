@@ -94,7 +94,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SelectVacatedArea(existingResultArea)
             ENDIF
 
-            VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
+            VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
             TRY
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG

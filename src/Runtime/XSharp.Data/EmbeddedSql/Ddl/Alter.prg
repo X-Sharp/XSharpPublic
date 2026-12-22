@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR tableLevel := table:Mode == FoxAlterMode.AlterTable .OR. table:Key != NULL
             VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
             VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
-            VAR oldFields := SqlDatabaseAdapter.CaptureFieldSnapshot(oRdd)
+            VAR oldFields := SqlFieldDefinition.CaptureFieldSnapshot(oRdd)
             VAR newStruct := BuildAlteredTableStructure(table, SqlEngine.ReadSqlSchema(oRdd), index)
             VAR change := SqlSchemaChange{table, newStruct}
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
@@ -224,7 +224,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN newStruct
 
     PRIVATE STATIC METHOD ValidateAlterTableLinkedDbc(oRdd AS IRdd) AS STRING
-        LOCAL linkedDbc := SqlDatabaseAdapter.GetLinkedCatalogPath(oRdd) AS STRING
+        LOCAL linkedDbc := SqlTableCatalog.GetLinkedCatalogPath(oRdd) AS STRING
         IF !String.IsNullOrEmpty(linkedDbc)
             LOCAL activeDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF activeDbc == NULL_OBJECT .OR. ;
@@ -244,7 +244,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR table := change:Command
         VAR newStruct := change:Fields
         VAR key := change:Key
-        IF !SqlDatabaseAdapter.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE, codePage)
+        IF !SqlTableFiles.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE, codePage)
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
         CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
@@ -297,7 +297,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             TRY
                 VAR reopened := SqlWorkarea.GetRddRequired(targetAlias, "altered table")
-                SqlDatabaseAdapter.WriteRelativeBacklink(reopened, linkedDbc)
+                SqlTableCatalog.WriteRelativeBacklink(reopened, linkedDbc)
             FINALLY
                 CloseMutationArea(targetAlias, oldFile)
             END TRY
@@ -341,7 +341,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         SqlTableFileSwap.Check("alter.open", oldFile)
         VAR oRdd := SqlWorkarea.GetRddRequired(targetAlias, "reopened altered table")
-        SqlDatabaseAdapter.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
+        SqlFieldDefinition.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
             IIF(table:Mode == FoxAlterMode.AddColumn, column:Name, NULL), ;
             IIF(table:Mode == FoxAlterMode.AddColumn, column:Caption, NULL), ;
             IIF(table:Mode == FoxAlterMode.AddColumn, change:WriteProperties, NULL))

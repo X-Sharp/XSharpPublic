@@ -33,12 +33,19 @@ END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
+    PRIVATE STATIC METHOD InstallNewTable(swap AS SqlTableFileSwap, database AS DbcDatabase, ;
+        path AS STRING, aliasName AS STRING, alternatePath := NULL AS STRING) AS VOID
+        swap:Prepare(database, alternatePath)
+        CheckNewTable(path, aliasName)
+        swap:InstallStagedFiles()
+        RETURN
+
     // Shared SQL has no SAFETY switch. Never replace a persistent destination,
     // including an unrelated memo or structural index with the same base name.
     PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING) AS VOID
         IF !SqlCommandPolicy.RequiresFreeTables
             VAR existing := DbTableFileSwap.FindOpenTable(path)
-            IF SqlDatabaseAdapter.CursorStorage(existing) != NULL
+            IF SqlCursor.GetStorage(existing) != NULL
                 CheckSingleOpenArea(existing, path)
             ENDIF
             RETURN
@@ -77,7 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Closing a work area loses its locks. Validate ownership before suspending it.
     PRIVATE STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING
         IF rdd == NULL .OR. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase) .OR. ;
-            (LOGIC)rdd:Info(DBI_ISREADONLY, NULL) .OR. !String.IsNullOrEmpty(SqlDatabaseAdapter.GetLinkedCatalogPath(rdd))
+            (LOGIC)rdd:Info(DBI_ISREADONLY, NULL) .OR. !String.IsNullOrEmpty(SqlTableCatalog.GetLinkedCatalogPath(rdd))
             THROW Error{"Expected a writable, open, free DBFVFP work area"}
         ENDIF
         VAR temporary := (LOGIC)rdd:Info(DBI_ISTEMPORARY, NULL)

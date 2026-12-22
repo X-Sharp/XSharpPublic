@@ -66,6 +66,15 @@ INTERNAL SEALED CLASS SqlSchemaChange
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD CompileRuleValue(rdd AS IRdd, expression AS STRING) AS ICodeblock
+        IF String.IsNullOrWhiteSpace(expression)
+            RETURN NULL
+        ENDIF
+        VAR block := rdd:Compile(expression)
+        IF block == NULL
+            THROW Error{"Invalid DEFAULT or ERROR expression: " + expression}
+        ENDIF
+        RETURN block
     PRIVATE STATIC METHOD CheckRuleFields(expression AS SqlExpressionContext, rdd AS IRdd) AS VOID
         IF expression IS SqlNameExpressionContext VAR field .AND. String.IsNullOrEmpty(field:Table) .AND. ;
            rdd:FieldIndex(field:Name) == 0
@@ -92,15 +101,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CompileCreateRules(rdd AS IRdd, table AS FoxCreateTableContext) AS VOID
         FOREACH VAR column IN table:Columns
-            SqlDatabaseAdapter.CompileRuleValue(rdd, column:DefaultValue)
-            SqlDatabaseAdapter.CompileRuleValue(rdd, column:RuleText)
+            CompileRuleValue(rdd, column:DefaultValue)
+            CompileRuleValue(rdd, column:RuleText)
             IF !String.IsNullOrEmpty(column:RuleExpression)
                 CompileDeclaredCheck(column:RuleExpression)
             ENDIF
         NEXT
         IF table:RuleExpression != NULL
             CompileDeclaredCheck(table:RuleExpression:ToString())
-            SqlDatabaseAdapter.CompileRuleValue(rdd, table:RuleText)
+            CompileRuleValue(rdd, table:RuleText)
         ENDIF
         RETURN
 

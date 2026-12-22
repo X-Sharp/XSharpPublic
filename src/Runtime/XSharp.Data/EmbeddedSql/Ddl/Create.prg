@@ -214,7 +214,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
                 ownsAlias := TRUE
-                IF !SqlDatabaseAdapter.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE, IIF(oTable:HasCodePage, oTable:CodePage, -1))
+                IF !SqlTableFiles.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE, IIF(oTable:HasCodePage, oTable:CodePage, -1))
                     SqlWorkarea.ThrowRddError("CREATE CURSOR", cAlias)
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
@@ -318,7 +318,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF primary != NULL
             recordProperties := DbcManager.BuildTableCatalogProperties(primary:Tag, recordProperties)
         ENDIF
-        SqlDatabaseAdapter.ThrowIfTargetInTransaction("CREATE TABLE", IIF(table:Free, NULL, database), path, aliasName)
+        SqlTableCatalog.ThrowIfTargetInTransaction("CREATE TABLE", IIF(table:Free, NULL, database), path, aliasName)
         DbTableFileSwap.CheckRegistration(path, NULL)
         aliasName := SqlDatabaseAdapter.DestinationAlias(aliasName, path)
         VAR relations := ResolveCreateRelations(database, keys, tableName)
@@ -334,7 +334,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL oldTemporaryPath := "" AS STRING
         LOCAL opening := FALSE AS LOGIC
         TRY
-            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
+            IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
                 SqlWorkarea.ThrowRddError("CREATE TABLE", table:Name)
             ENDIF
             VAR staged := SqlWorkarea.GetRddRequired(stageAlias, "staged table")
@@ -354,9 +354,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
             ENDIF
-            swap:Prepare(IIF(table:Free, NULL, database))
-            CheckNewTable(path, aliasName)
-            swap:InstallStagedFiles()
+            InstallNewTable(swap, IIF(table:Free, NULL, database), path, aliasName)
             opening := TRUE
             LOCAL openResult := { =>
                 OpenCreatedTable(table, path, aliasName, driver)

@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             commandName + " derived table did not produce a result cursor")
 
         LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
-        VAR updateStorage := IIF(update != NULL, SqlDatabaseAdapter.CursorStorage(targetInfo:Target), NULL)
+        VAR updateStorage := IIF(update != NULL, SqlCursor.GetStorage(targetInfo:Target), NULL)
         sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, FALSE, targetInfo:TargetSourceIndex, updateStorage)
 
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1

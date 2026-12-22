@@ -64,6 +64,88 @@ INTERNAL SEALED CLASS SqlFieldDefinition
 
     INTERNAL METHOD ToLegacy() AS ARRAY
         RETURN {SELF:Name, SELF:Descriptor, SELF:Width, SELF:Decimals, SELF:Alias, (LONG)SELF:Flags}
+
+    INTERNAL STATIC METHOD ToRddFields(fields AS IEnumerable<SqlFieldDefinition>) AS RddFieldInfo[]
+        VAR list := List<RddFieldInfo>{}
+        LOCAL nullableCount := 0 AS INT
+        LOCAL hasNullFlags := FALSE AS LOGIC
+        FOREACH VAR field IN fields
+            VAR rddField := RddFieldInfo{field:Name, field:Descriptor, field:Width, field:Decimals}
+            rddField:Flags := field:Flags
+            IF !String.IsNullOrEmpty(field:Alias)
+                rddField:Alias := field:Alias
+            ENDIF
+            IF rddField:IsNullable .OR. rddField:NeedsNullColumn
+                nullableCount++
+            ENDIF
+            IF rddField:FieldType == DbFieldType.NullFlags
+                hasNullFlags := TRUE
+            ENDIF
+            list:Add(rddField)
+        NEXT
+        IF nullableCount > 0 .AND. !hasNullFlags
+            list:Add(RddFieldInfo{"_NullFlags", "0", (nullableCount + 7) / 8, 0})
+        ENDIF
+        RETURN list:ToArray()
+
+    INTERNAL STATIC METHOD CaptureFieldSnapshot(rdd AS IRdd) AS RddFieldInfo[]
+        IF rdd == NULL
+            RETURN NULL
+        ENDIF
+        LOCAL count := rdd:FieldCount AS INT
+        VAR fields := RddFieldInfo[]{count}
+        FOR LOCAL index := 1 AS INT TO count
+            fields[index] := rdd:GetField(index)
+        NEXT
+        RETURN fields
+
+    INTERNAL STATIC METHOD ApplyRestoredFieldMetadata(targetRdd AS IRdd, oldFields AS RddFieldInfo[], ;
+        wasTemporary AS LOGIC, addedColumnName := NULL AS STRING, addedColumnCaption := NULL AS STRING, ;
+        addedColumnProperties := NULL AS DatabasePropertyCollection, ;
+        alteredColumnName := NULL AS STRING, alteredColumnCaption := NULL AS STRING, ;
+        alteredColumnProperties := NULL AS DatabasePropertyCollection) AS VOID
+        IF targetRdd == NULL
+            RETURN
+        ENDIF
+        FOR LOCAL pos := 1 AS INT TO targetRdd:FieldCount
+            VAR field := targetRdd:GetField(pos)
+            IF field == NULL
+                LOOP
+            ENDIF
+            LOCAL oldField := NULL AS RddFieldInfo
+            IF oldFields != NULL
+                FOREACH VAR candidate IN oldFields
+                    IF candidate != NULL .AND. String.Equals(candidate:Name, field:Name, StringComparison.OrdinalIgnoreCase)
+                        oldField := candidate
+                        EXIT
+                    ENDIF
+                NEXT
+            ENDIF
+            IF oldField != NULL
+                field:Caption := oldField:Caption
+                IF wasTemporary .AND. oldField:HasProperties
+                    field:Properties := oldField:Properties
+                ENDIF
+            ENDIF
+            IF !String.IsNullOrEmpty(addedColumnName) .AND. ;
+               String.Equals(field:Name, addedColumnName, StringComparison.OrdinalIgnoreCase)
+                IF !String.IsNullOrEmpty(addedColumnCaption)
+                    field:Caption := addedColumnCaption
+                ENDIF
+                IF wasTemporary .AND. addedColumnProperties != NULL
+                    field:Properties := addedColumnProperties
+                ENDIF
+            ELSEIF !String.IsNullOrEmpty(alteredColumnName) .AND. ;
+                   String.Equals(field:Name, alteredColumnName, StringComparison.OrdinalIgnoreCase)
+                IF !String.IsNullOrEmpty(alteredColumnCaption)
+                    field:Caption := alteredColumnCaption
+                ENDIF
+                IF wasTemporary .AND. alteredColumnProperties != NULL
+                    field:Properties := alteredColumnProperties
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine

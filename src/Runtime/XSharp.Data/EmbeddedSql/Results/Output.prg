@@ -52,7 +52,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        outputPlan:WriteRdd := SqlDatabaseAdapter.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
+        outputPlan:WriteRdd := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
         outputPlan:CursorCreated := TRUE
         RETURN
 
@@ -145,7 +145,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR resultRdd := outputPlan:WriteRdd
         CheckResultTarget(outputPlan:WriteAlias, resultRdd)
         IF outputPlan:SelfReplacing
-            SqlDatabaseAdapter.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
+            SqlCursor.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
                 outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
         ENDIF
 

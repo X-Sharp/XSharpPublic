@@ -98,7 +98,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         LOCAL requiresAliasRewrite := existingRdd == NULL .AND. ;
             (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
         // A separate USE AGAIN alias can still read the rows being updated.
-        VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlDatabaseAdapter.CursorStorage(existingRdd))
+        VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlCursor.GetStorage(existingRdd))
         LOCAL collides := snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
@@ -135,8 +135,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             IF baseRdd != NULL
-                IF allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlDatabaseAdapter.CursorStorage(cursor) != NULL .AND. ;
-                   SqlDatabaseAdapter.TryOpenCursorReader(cursor, cloneAlias)
+                IF allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlCursor.GetStorage(cursor) != NULL .AND. ;
+                   SqlCursor.TryOpenCursorReader(cursor, cloneAlias)
                     RETURN
                 ENDIF
                 IF !baseRdd:Flush()
@@ -158,7 +158,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 VAR copyRows := cloneRdd == NULL
                 IF copyRows
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
+                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
                 ENDIF
                 TRY
                     SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)

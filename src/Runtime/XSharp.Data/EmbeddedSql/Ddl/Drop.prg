@@ -28,7 +28,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF SqlCommandPolicy.RequiresFreeTables
                 VAR path := CheckSchemaTarget(SqlWorkarea.TryGetRdd(trimmed), FALSE, TRUE)
-                SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL, path, trimmed)
+                SqlTableCatalog.ThrowIfTargetInTransaction("DROP TABLE", NULL, path, trimmed)
                 DropTableFiles(path, NULL)
                 RETURN TRUE
             ENDIF
@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !File.Exists(freePath)
                 THROW CreateKeyError(1u, "Could not drop table: " + sTable)
             ENDIF
-            SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
+            SqlTableCatalog.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
             DropTableFiles(freePath, NULL)
             RETURN TRUE
         FINALLY

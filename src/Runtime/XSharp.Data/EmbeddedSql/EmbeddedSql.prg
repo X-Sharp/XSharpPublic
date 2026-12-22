@@ -93,6 +93,10 @@ FUNCTION __SqlDropTableCommon(target AS STRING) AS LOGIC
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    INTERNAL STATIC METHOD SetSqlTally(count AS LONG) AS VOID
+        RuntimeState.Tally := count
+        RETURN
+
     INTERNAL STATIC METHOD ResolveName(nameSource AS STRING) AS STRING
         VAR parser := SQLParser.FromCommand(nameSource)
         IF !parser:ParseCommandName(OUT VAR name)
@@ -110,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
         TRY
             IF !context:TargetCursorReadWrite
-                SqlDatabaseAdapter.MakeCursorReadOnly(result)
+                SqlCursor.MakeCursorReadOnly(result)
             ENDIF
             SqlWorkarea.SelectAreaFast(result:Area)
             SqlWorkarea.GoTopChecked(result)

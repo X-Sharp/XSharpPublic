@@ -76,8 +76,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
             RETURN FALSE
         ENDIF
-        VAR storage := SqlDatabaseAdapter.CursorStorage(outerRdd)
-        RETURN storage == NULL .OR. !Object.ReferenceEquals(storage, SqlDatabaseAdapter.CursorStorage(innerRdd))
+        VAR storage := SqlCursor.GetStorage(outerRdd)
+        RETURN storage == NULL .OR. !Object.ReferenceEquals(storage, SqlCursor.GetStorage(innerRdd))
 
     PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC

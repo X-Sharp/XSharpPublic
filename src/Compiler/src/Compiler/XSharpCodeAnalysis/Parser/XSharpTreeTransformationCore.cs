@@ -9260,6 +9260,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(context.LiteralArray.Get<ExpressionSyntax>());
         }
 
+        /// <summary>
+        /// Count the double quotes in the first characters of an interpolated string that were doubled in the source.
+        /// The lexer keeps only one of the two. A quote after a backslash in an extended string is not doubled.
+        /// </summary>
+        private static int CountDoubledQuotes(string text, int length, bool extended)
+        {
+            int count = 0;
+            bool afterBackSlash = false;
+            for (int i = 0; i < length; i++)
+            {
+                if (text[i] == '"' && !afterBackSlash)
+                {
+                    count++;
+                }
+                afterBackSlash = extended && !afterBackSlash && text[i] == '\\';
+            }
+            return count;
+        }
+
         protected ExpressionSyntax CreateInterPolatedStringExpression(IToken token, XSharpParserRuleContext context)
         {
             string text = token.Text;
@@ -9302,6 +9321,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
 
             var expressions = new List<string>();
+            var expressionStarts = new List<int>();
             var sbMask = new StringBuilder();
             var sbExpr = new StringBuilder();
             StringBuilder sbCurrent = sbMask;
@@ -9336,6 +9356,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 if (nestLevel == 1)
                                 {
                                     sbCurrent = sbExpr;
+                                    expressionStarts.Add(i + 1);
                                     sbMask.Append("{" + expressions.Count.ToString() + "}");
                                     continue;
                                 }
@@ -9443,8 +9464,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             string sMask = sbMask.ToString();
             ExpressionSyntax res;
             bool allowDot = _options.HasOption(CompilerOption.AllowDotForInstanceMembers, context, PragmaOptions);
-            foreach (var e in expressions)
+            // The location of an expression inside the string is only known when the text of the token matches the source.
+            // That is not the case for a string with a line continuation, for example. Then we use the start of the string.
+            int prefixLength = extended ? 3 : 2;
+            bool matchesSource = token.StopIndex - token.StartIndex ==
+                prefixLength + text.Length + CountDoubledQuotes(text, text.Length, extended);
+            for (int index = 0; index < expressions.Count; index++)
             {
+                var e = expressions[index];
                 if (e.Length == 0)
                 {
                     var subexpr = GenerateLiteral("").WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExpressionExpected));
@@ -9480,6 +9507,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var xToken = (XSharpToken)token;
                 var newToken = new XSharpToken(token);
                 newToken.Text = expr;
+                if (matchesSource)
+                {
+                    int start = expressionStarts[index];
+                    int offset = prefixLength + start + CountDoubledQuotes(text, start, extended);
+                    newToken.StartIndex += offset;
+                    newToken.Column += offset;
+                }
                 res = ParseSubExpression(expr, out var extra, newToken, parseErrors);
                 if (parseErrors.Count > 0)
                 {
@@ -10666,8 +10700,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             // adjust line numbers in generated tokens
             // this is needed because otherwise pragma options checks that use the line number will not work correctly
+            // the columns are adjusted to report errors at the location of the expression in the source
             foreach (XSharpToken token in tokenStream.GetTokens())
             {
+                if (token.Line == 1)
+                {
+                    token.Column += starttoken.Column;
+                }
                 token.Line += starttoken.Line - 1;
             }
             var parser = new XSharpParser(tokenStream);

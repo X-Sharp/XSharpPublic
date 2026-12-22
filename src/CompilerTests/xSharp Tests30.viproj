@@ -150961,6 +150961,131 @@ AppConfig = Release,22222222-2222-2222-2222-222222222222
   Optimize=0
 ENDApplication = C975 - Failed to emit module problem with incorrect code and LOCAL PROCEDURE [#2031]
 
+ApplicationGroup = A95A4D23-3574-40FD-B873-22D28ACCA212
+; ************** APPLICATION D009 - Compiler crash with PCount() inside an interpolated string *************
+Application = D009 - Compiler crash with PCount() inside an interpolated string
+GalleryName =
+GalleryPage =
+GalleryDefaultName =
+Target = 0
+Platform = AnyCPU
+Language = XSharp
+Runtime = CLR4
+NetVersion =
+Dialect = VO
+Folder = %ProjectPath%\Applications\D009\
+PrgSubFolder = \Prg
+ResourcesSubFolder =
+Description =
+NameSpace =
+Assembly = D009
+Extension =
+ApplicationIcon =
+OutputFolder =
+Frameworks = 1
+GUID = 3FFE5976-3407-4290-8991-CA4FFA3F03BB
+IncludeInProjectBuild = 1
+IncludeInProjectSearch = 1
+IncludeInProjectExport = 1
+EmitAssemblyProperties = 0
+EmitNetVersion = 0
+IncludePath =
+StdDefsFile =
+AppToRun =
+SignAssembly = 0
+KeyFile =
+
+[ExportOptions]
+ExportResources = 0
+ExportImages = 0
+[D009 - Compiler crash with PCount() inside an interpolated string FileGroups]
+[D009 - Compiler crash with PCount() inside an interpolated string Files]
+File = %AppPath%\Prg\D009.prg
+FileGUID = C26B1B43-1ACD-428D-BEED-5D59A159E9D3
+FileType = Code
+CopyToBin = 0
+[D009 - Compiler crash with PCount() inside an interpolated string References]
+ReferenceGAC = CLR4,System,1,0,4.0.0.0
+ReferenceGAC = CLR4,System.Core,1,0,4.0.0.0
+ReferenceGAC = CLR4,XSharp.Core,1,0,3.0.0.0
+ReferenceGAC = CLR4,XSharp.RT,1,0,3.0.0.0
+[D009 - Compiler crash with PCount() inside an interpolated string Resources]
+[D009 - Compiler crash with PCount() inside an interpolated string Native Resources]
+[D009 - Compiler crash with PCount() inside an interpolated string License files]
+[D009 - Compiler crash with PCount() inside an interpolated string General Options]
+Switches=
+IgnoreWarnings=
+ZeroArrays=0
+CaseSensitive=0
+ImplicitNamespace=0
+VO1=0
+VO2=0
+VO3=0
+VO4=0
+VO5=0
+VO6=0
+VO7=0
+VO8=0
+VO9=0
+VO10=0
+VO11=0
+VO12=0
+VO13=0
+VO14=0
+VO15=0
+VO16=0
+VO17=0
+FOX1=0
+FOX2=0
+FOX3=0
+XPP1=0
+LateBound=0
+Unsafe=0
+Undeclared=0
+EnforceSelf=0
+EnforceOverride=0
+UseNativeVersion=0
+MemVar=0
+IgnoreStdDefs=0
+Ovf=0
+FOvf=0
+ModernSyntax=0
+NamedArgs=0
+InitLocals=0
+AllowOldStyleAssignments=0
+AllowDotOption=0
+ResponseOnly=0
+[D009 - Compiler crash with PCount() inside an interpolated string Configurations]
+AppConfig = Debug,11111111-1111-1111-1111-111111111111
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=1
+  DebugInit=1
+  DefineDebug=1
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+AppConfig = Release,22222222-2222-2222-2222-222222222222
+  Switches=
+  SwitchesCF=
+  CommandLine=
+  CommandLineCF=
+  Debug=0
+  DebugInit=0
+  DefineDebug=0
+  DefineTrace=0
+  SyntaxOnly=0
+  WarningsErrors=0
+  ForceConsole=0
+  ForceX86=0
+  Optimize=0
+ENDApplication = D009 - Compiler crash with PCount() inside an interpolated string
+
 ApplicationGroup = 61836030-A334-4343-8288-FCFDE6361FD6
 ; ************** APPLICATION C976 - Problems with the /fox3 option - thisform implementation *************
 Application = C976 - Problems with the /fox3 option - thisform implementation

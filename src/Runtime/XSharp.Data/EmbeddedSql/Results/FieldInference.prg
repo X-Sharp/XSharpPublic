@@ -99,13 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, "N", Math.Min(20, Math.Max(1, numericWidth)), numericDecimals, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.STRING_CONST
-                VAR stringText := token:Text
-                IF stringText:Length >= 2 .AND. ;
-                   ((stringText:StartsWith("'") .AND. stringText:EndsWith("'")) .OR. ;
-                    (stringText:StartsWith(Chr(34)) .AND. stringText:EndsWith(Chr(34))))
-                    stringText := stringText:Substring(1, stringText:Length - 2)
-                ENDIF
-                stringText := stringText:Replace("''", "'"):Replace(Chr(34) + Chr(34), Chr(34))
+                VAR stringText := literalExpression:DecodeString() ?? token:Text
                 RETURN SqlFieldDefinition{NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.TRUE_CONST

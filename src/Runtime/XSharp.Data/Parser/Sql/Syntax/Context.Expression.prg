@@ -146,22 +146,38 @@ CLASS SqlLiteralExpressionContext INHERIT SqlExpressionContext
             sb:Append(".NULL.")
             RETURN
         ENDIF
-        IF Token:Type == XTokenType.STRING_CONST .AND. Token:Text != NULL .AND. Token:Text:Length >= 2
-            VAR raw := Token:Text
-            IF (raw:StartsWith("'") .AND. raw:EndsWith("'") .AND. raw:IndexOf("''", 1, raw:Length - 2) >= 0) .OR. ;
-               (raw:StartsWith(e"\"") .AND. raw:EndsWith(e"\"") .AND. raw:IndexOf(e"\"\"", 1, raw:Length - 2) >= 0)
+        IF Token:Type == XTokenType.STRING_CONST
+            VAR decoded := SELF:DecodeString(TRUE)
+            IF decoded != NULL
                 sb:Append(Token:Leadingws)
-                VAR unescaped := raw:Substring(1, raw:Length - 2)
-                IF raw:StartsWith("'")
-                    unescaped := unescaped:Replace("''", "'")
-                ELSE
-                    unescaped := unescaped:Replace(e"\"\"", e"\"")
-                ENDIF
-                AppendLiteralValue(sb, unescaped)
+                AppendLiteralValue(sb, decoded)
                 RETURN
             ENDIF
         ENDIF
         RenderToken(sb, Token)
+
+    // Double quotes have already been promoted to STRING_CONST in expression position.
+    // Only the opening delimiter can be escaped by doubling it.
+    INTERNAL METHOD DecodeString(forRendering := FALSE AS LOGIC) AS STRING
+        VAR raw := SELF:Token:Text
+        IF raw == NULL .OR. raw:Length < 2
+            RETURN NULL
+        ENDIF
+        VAR national := (raw[0] == c'N' .OR. raw[0] == c'n') .AND. raw[1] == c'\''
+        VAR start := IIF(national, 2, 1)
+        VAR quote := raw[start - 1]
+        IF raw:Length <= start .OR. (quote != c'\'' .AND. quote != c'"') .OR. raw[raw:Length - 1] != quote
+            RETURN NULL
+        ENDIF
+        VAR length := raw:Length - start - 1
+        VAR escaped := IIF(quote == c'\'', "''", e"\"\"")
+        VAR doubled := raw:IndexOf(escaped, start, length, StringComparison.Ordinal) >= 0
+        // The macro compiler can consume ordinary literals directly.
+        IF forRendering .AND. !national .AND. !doubled
+            RETURN NULL
+        ENDIF
+        VAR inner := raw:Substring(start, length)
+        RETURN IIF(doubled, inner:Replace(escaped, IIF(quote == c'\'', "'", e"\"")), inner)
 END CLASS
 
 /// A comparison-chain operator is syntax, not an opaque macro expression.

@@ -52,13 +52,11 @@ INTERNAL STATIC CLASS SqlFieldBinding
             IF aliasScope:TryResolveField(nameExpr, OUT VAR _, OUT VAR scopeDepth, FALSE)
                 RETURN scopeDepth == 0
             ENDIF
-            RETURN !String.IsNullOrEmpty(nameExpr:Table) .AND. ;
-                   nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
-            RETURN nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
+            RETURN SqlAliasScope.TryResolveQualifier(nameExpr:Table, context:TableAliases, OUT VAR _)
         ENDIF
-        IF selectCtx == NULL .OR. selectCtx:TableList == NULL
+        IF context:TableAliases IS SqlAliasScope .OR. selectCtx == NULL .OR. selectCtx:TableList == NULL
             RETURN FALSE
         ENDIF
         FOREACH VAR tableName IN selectCtx:TableList

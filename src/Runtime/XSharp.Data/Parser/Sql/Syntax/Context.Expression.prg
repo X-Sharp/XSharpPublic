@@ -8,7 +8,6 @@ USING System
 USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
-USING XSharp.Data.Query
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 
@@ -219,73 +218,24 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ENDIF
 
     METHOD IsMemoryVariable(tableAliases AS IDictionary<STRING,STRING>) AS LOGIC
-        RETURN !String.IsNullOrEmpty(SELF:Table) .AND. ;
-               String.Equals(SELF:Table, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
-               (tableAliases == NULL .OR. !tableAliases:ContainsKey(SELF:Table))
+        RETURN SqlAliasScope.IsMemoryVariable(SELF:Table, tableAliases)
 
     METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
-        tableName := NULL
-        IF String.IsNullOrEmpty(SELF:Table)
-            RETURN FALSE
-        ENDIF
-        IF tableAliases IS SqlAliasScope VAR aliasScope .AND. ;
-           aliasScope:TryResolveQualifiedTable(SELF:Table, OUT tableName, OUT VAR _)
-            RETURN TRUE
-        ENDIF
-        IF tableAliases != NULL
-            IF tableAliases:TryGetValue(SELF:Table, OUT tableName)
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR candidate IN tableAliases:Values
-                IF String.Equals(candidate, SELF:Table, StringComparison.OrdinalIgnoreCase)
-                    tableName := candidate
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        IF SqlWorkarea.TryGetRdd(SELF:Table) != NULL
-            tableName := SELF:Table
-            RETURN TRUE
-        ENDIF
-        RETURN FALSE
+        RETURN SqlAliasScope.TryResolveQualifier(SELF:Table, tableAliases, OUT tableName)
 
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF !String.IsNullOrEmpty(Table) .AND. !SELF:IsMemoryVariable(tableAliases) .AND. ;
-           !SELF:TryResolveQualifier(tableAliases, OUT VAR _)
-            SELF:RenderString(sb)
-            RETURN
+        IF !SqlAliasScope.TryResolveName(SELF, tableAliases, OUT VAR tableName) .AND. !String.IsNullOrEmpty(Table)
+            IF !SELF:IsMemoryVariable(tableAliases)
+                SELF:RenderString(sb)
+                RETURN
+            ENDIF
+            tableName := Table
         ENDIF
         IF Tokens != NULL .AND. Tokens:Count > 0
             sb:Append(Tokens[0]:Leadingws)
         ENDIF
-        IF !String.IsNullOrEmpty(Table)
-            // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
-            LOCAL tableName AS STRING
-            IF !SELF:TryResolveQualifier(tableAliases, OUT tableName)
-                tableName := Table
-            ENDIF
+        IF !String.IsNullOrEmpty(tableName)
             sb:Append(tableName):Append("->")
-        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
-            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, TRUE)
-                sb:Append(scopedTable):Append("->")
-            ENDIF
-        ELSE
-            // For unqualified fields, we need to resolve them based on available tables
-            VAR matchingTables := List<STRING>{}
-            IF tableAliases != NULL
-                FOREACH VAR table IN tableAliases:Values
-                    IF FieldInTable(table, Name)
-                        matchingTables:Add(table)
-                    ENDIF
-                NEXT
-            ENDIF
-
-            IF matchingTables:Count == 1
-                sb:Append(matchingTables[0]):Append("->")
-            ELSEIF matchingTables:Count > 1
-                // Field exists in multiple tables - raise an error
-                THROW Error{ei"Ambiguous field reference '{Name}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
-            ENDIF
         ENDIF
         // The macro compiler recognizes these operators and literals even after ->.
         IF !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
@@ -296,36 +246,10 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
-        // If we have a table qualifier, add that table to dependencies
-        IF !String.IsNullOrEmpty(Table)
-            IF SELF:TryResolveQualifier(tableAliases, OUT VAR tableName)
-                result:Add(tableName)
-            ENDIF
-        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
-            VAR ambiguousTables := List<STRING>{}
-            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, FALSE, ambiguousTables)
-                result:Add(scopedTable)
-            ELSEIF ambiguousTables:Count > 0
-                result:AddRange(ambiguousTables)
-            ENDIF
-        ELSEIF tableAliases != NULL
-            // For unqualified fields, find which tables contain this field
-            VAR matchingTables := List<STRING>{}
-            FOREACH VAR table IN tableAliases:Values
-                IF FieldInTable(table, Name)
-                    matchingTables:Add(table)
-                ENDIF
-            NEXT
-
-            // Add all matching tables to dependencies
-            result:AddRange(matchingTables)
+        IF SqlAliasScope.TryResolveName(SELF, tableAliases, OUT VAR tableName, result)
+            result:Add(tableName)
         ENDIF
         RETURN result
-
-    /// Helper method to check if a field exists in a table
-    PRIVATE STATIC METHOD FieldInTable(tableName AS STRING, fieldName AS STRING) AS LOGIC
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        RETURN rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
 END CLASS
 
 /// Aggregate call represented in the expression tree so SELECT, HAVING, and

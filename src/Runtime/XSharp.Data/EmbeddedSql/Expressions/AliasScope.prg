@@ -14,7 +14,7 @@ BEGIN NAMESPACE XSharp.Parsers
 
 /// Lexical alias scope chain for SQL name resolution (innermost scope first).
 /// Implements IDictionary<STRING,STRING> so existing expression walkers forward
-/// the scope chain unchanged while SqlNameExpressionContext applies shadowing.
+/// the scope chain unchanged while preserving lexical shadowing.
 PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
     PRIVATE STATIC INITONLY EmptyAliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase} AS IDictionary<STRING,STRING>
 
@@ -25,6 +25,55 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         SELF:TableAliases := IIF(tableAliases != NULL, tableAliases, EmptyAliases)
         SELF:Parent := parent
         RETURN
+
+    INTERNAL STATIC METHOD IsMemoryVariable(qualifier AS STRING, aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        RETURN String.Equals(qualifier, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
+               (aliases == NULL .OR. !aliases:ContainsKey(qualifier))
+
+    // Rendering and dependency discovery may refer to another open work area.
+    // Direct bindings and correlation checks use the lexical scope alone.
+    INTERNAL STATIC METHOD TryResolveQualifier(qualifier AS STRING, aliases AS IDictionary<STRING,STRING>, ;
+        tableName OUT STRING) AS LOGIC
+        tableName := NULL
+        IF String.IsNullOrEmpty(qualifier)
+            RETURN FALSE
+        ENDIF
+        IF aliases != NULL
+            IF aliases:TryGetValue(qualifier, OUT tableName)
+                RETURN TRUE
+            ENDIF
+            // SqlAliasScope.TryGetValue has already searched the underlying names.
+            IF !(aliases IS SqlAliasScope) .AND. TryMatchTable(aliases, qualifier, OUT tableName)
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        IF SqlWorkarea.TryGetRdd(qualifier) == NULL
+            RETURN FALSE
+        ENDIF
+        tableName := qualifier
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryMatchTable(aliases AS IDictionary<STRING,STRING>, qualifier AS STRING, ;
+        tableName OUT STRING) AS LOGIC
+        FOREACH VAR candidate IN aliases:Values
+            IF String.Equals(candidate, qualifier, StringComparison.OrdinalIgnoreCase)
+                tableName := candidate
+                RETURN TRUE
+            ENDIF
+        NEXT
+        tableName := NULL
+        RETURN FALSE
+
+    // Dependency discovery collects ambiguous matches. Rendering reports them as errors.
+    INTERNAL STATIC METHOD TryResolveName(name AS SqlNameExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        tableName OUT STRING, ambiguousTables := NULL AS IList<STRING>) AS LOGIC
+        IF !String.IsNullOrEmpty(name:Table)
+            RETURN TryResolveQualifier(name:Table, aliases, OUT tableName)
+        ENDIF
+        IF aliases IS SqlAliasScope VAR scope
+            RETURN scope:TryResolveUnqualifiedTable(name:Name, OUT tableName, OUT VAR _, ambiguousTables == NULL, ambiguousTables)
+        ENDIF
+        RETURN MatchFields(aliases, name:Name, FALSE, ambiguousTables == NULL, ambiguousTables, OUT tableName) == 1
 
     PUBLIC METHOD TryResolveQualifiedTable(qualifier AS STRING, tableName OUT STRING, scopeDepth OUT INT) AS LOGIC
         tableName := NULL
@@ -45,13 +94,10 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         depth := 0
         current := SELF
         DO WHILE current != NULL
-            FOREACH VAR candidate IN current:TableAliases:Values
-                IF candidate:Equals(qualifier, StringComparison.OrdinalIgnoreCase)
-                    tableName := candidate
-                    scopeDepth := depth
-                    RETURN TRUE
-                ENDIF
-            NEXT
+            IF TryMatchTable(current:TableAliases, qualifier, OUT tableName)
+                scopeDepth := depth
+                RETURN TRUE
+            ENDIF
             current := current:Parent
             depth++
         ENDDO
@@ -67,45 +113,53 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         LOCAL depth := 0 AS INT
         LOCAL current := SELF AS SqlAliasScope
         DO WHILE current != NULL
-            IF current:TableAliases:Count > 0
-                VAR matchingTables := List<STRING>{}
-                VAR seenTables := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
-                FOREACH VAR candidate IN current:TableAliases:Values
-                    IF String.IsNullOrEmpty(candidate) .OR. !seenTables:Add(candidate)
-                        LOOP
-                    ENDIF
-                    VAR rdd := SqlWorkarea.TryGetRdd(candidate)
-                    IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
-                        matchingTables:Add(candidate)
-                    ENDIF
-                NEXT
-                IF matchingTables:Count == 1
-                    tableName := matchingTables[0]
-                    scopeDepth := depth
-                    RETURN TRUE
-                ELSEIF matchingTables:Count > 1
-                    IF throwOnAmbiguous
-                        THROW Error{ei"Ambiguous field reference '{fieldName}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
-                    ENDIF
-                    IF matchingTablesOut != NULL
-                        FOREACH VAR matchTable IN matchingTables
-                            matchingTablesOut:Add(matchTable)
-                        NEXT
-                    ENDIF
-                    scopeDepth := depth
-                    RETURN FALSE
-                ENDIF
+            VAR matches := MatchFields(current:TableAliases, fieldName, TRUE, throwOnAmbiguous, matchingTablesOut, OUT tableName)
+            IF matches > 0
+                scopeDepth := depth
+                RETURN matches == 1
             ENDIF
             current := current:Parent
             depth++
         ENDDO
         RETURN FALSE
 
+    PRIVATE STATIC METHOD MatchFields(aliases AS IDictionary<STRING,STRING>, fieldName AS STRING, scoped AS LOGIC, ;
+        throwOnAmbiguous AS LOGIC, matchingTablesOut AS IList<STRING>, tableName OUT STRING) AS INT
+        tableName := NULL
+        IF aliases == NULL .OR. aliases:Count == 0
+            RETURN 0
+        ENDIF
+        // A lexical scope counts each work area once. Plain alias maps keep every entry.
+        LOCAL seen := IIF(scoped, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}, NULL) AS HashSet<STRING>
+        VAR matchingTables := List<STRING>{}
+        FOREACH VAR candidate IN aliases:Values
+            IF String.IsNullOrEmpty(candidate) .OR. (seen != NULL .AND. !seen:Add(candidate))
+                LOOP
+            ENDIF
+            VAR rdd := SqlWorkarea.TryGetRdd(candidate)
+            IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
+                matchingTables:Add(candidate)
+            ENDIF
+        NEXT
+        IF matchingTables:Count == 1
+            tableName := matchingTables[0]
+        ELSEIF matchingTables:Count > 1
+            IF throwOnAmbiguous
+                THROW Error{ei"Ambiguous field reference '{fieldName}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
+            ENDIF
+            IF matchingTablesOut != NULL
+                FOREACH VAR matchTable IN matchingTables
+                    matchingTablesOut:Add(matchTable)
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN matchingTables:Count
+
     PUBLIC METHOD TryResolveField(nameExpr AS SqlNameExpressionContext, tableName OUT STRING, scopeDepth OUT INT, ;
         throwOnAmbiguous := TRUE AS LOGIC) AS LOGIC
         tableName := NULL
         scopeDepth := -1
-        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(SELF)
+        IF nameExpr == NULL .OR. IsMemoryVariable(nameExpr:Table, SELF)
             RETURN FALSE
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)

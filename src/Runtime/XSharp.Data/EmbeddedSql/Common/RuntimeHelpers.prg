@@ -350,36 +350,4 @@ INTERNAL CLASS SqlCorrelationScope
         RETURN IIF(inherited:Count > 0, inherited, NULL)
 END CLASS
 
-/// <summary>
-/// Runtime-only outer-join and work-area snapshot state kept outside parsed
-/// FoxSelectContext ASTs so parsed query trees remain immutable across runs.
-/// </summary>
-INTERNAL CLASS SqlOuterJoinRuntimeState
-    INTERNAL OuterJoinRows AS ISqlSelectRowSource
-    INTERNAL DirectFieldScope AS SqlAliasScope
-    INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
-    INTERNAL WorkAreaRecordSnapshot AS Dictionary<STRING,LONG>
-
-    INTERNAL METHOD SetNullExtended(tableName AS STRING, isNull AS LOGIC) AS VOID
-        IF SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
-           SELF:NullExtendedTables:ContainsKey(tableName)
-            SELF:NullExtendedTables[tableName] := isNull
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD IsNullExtended(tableName AS STRING) AS LOGIC
-        RETURN SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
-               SELF:NullExtendedTables:TryGetValue(tableName, OUT VAR isNull) .AND. isNull
-
-    INTERNAL METHOD ResetNullState(tables AS IList<STRING>) AS VOID
-        IF SELF:NullExtendedTables == NULL .OR. SELF:NullExtendedTables:Count == 0
-            RETURN
-        ENDIF
-        // A correlated join must preserve NULLs inherited from its enclosing query.
-        FOREACH VAR tableName IN tables
-            SELF:SetNullExtended(tableName, FALSE)
-        NEXT
-        RETURN
-END CLASS
-
 END NAMESPACE

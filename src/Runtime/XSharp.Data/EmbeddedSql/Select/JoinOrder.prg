@@ -157,7 +157,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD EstimateJoinFanout(driver AS IRdd, parent AS IRdd, bitmap AS RecordBitmap, link AS SqlJoinLink) AS INT
         VAR probe := SqlJoinIndexProbe{}{Field := link:ParentField, Order := link:ReverseOrder}
         VAR samples := 0
-        RunIndexProbe(driver, { =>
+        SqlWorkarea.RunIndexProbe(driver, { =>
             VAR records := (INT)driver:RecCount
             VAR rec := 0
             FOREACH VAR start IN <INT>{1, 1 + (records >> 1), records}
@@ -176,7 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             RETURN TRUE
         })
-        IF samples == 0 .OR. !RunIndexProbe(parent, { => probe:Measure(samples, Int32.MaxValue, FALSE) }, probe:Order) .OR. probe:Capped
+        IF samples == 0 .OR. !SqlWorkarea.RunIndexProbe(parent, { => probe:Measure(samples, Int32.MaxValue, FALSE) }, probe:Order) .OR. probe:Capped
             RETURN 0
         ENDIF
         RETURN Math.Max(1, (INT)Math.Ceiling((REAL8)probe:Entries / samples))

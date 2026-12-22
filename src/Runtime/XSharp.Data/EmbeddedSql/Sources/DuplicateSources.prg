@@ -35,13 +35,13 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         SELF:_dmlSources:OpenSource(tableName)
         RETURN
 
-    PRIVATE _positions AS List<Tuple<IRdd, LONG, LOGIC, LOGIC>>
+    PRIVATE _positions AS List<SqlRecordPosition>
 
     INTERNAL CONSTRUCTOR(owner AS FoxSelectContext, preservePositions := FALSE AS LOGIC)
         SELF:_owner := owner
         SELF:_entries := List<SqlSourceWorkAreaEntry>{}
         IF preservePositions .AND. owner != NULL
-            SELF:_positions := List<Tuple<IRdd, LONG, LOGIC, LOGIC>>{}
+            SELF:_positions := List<SqlRecordPosition>{}
         ENDIF
         RETURN
 
@@ -107,7 +107,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             IF existingRdd != NULL .AND. existingRdd:Area > 0
                 claimedAreas:Add(existingRdd:Area)
                 IF preservePosition
-                    SELF:_positions?:Add(Tuple.Create(existingRdd, (LONG)existingRdd:RecNo, existingRdd:BoF, existingRdd:EoF))
+                    SELF:_positions?:Add(SqlRecordPosition{existingRdd})
                 ENDIF
             ENDIF
             RETURN
@@ -186,9 +186,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         RETURN
 
     PRIVATE STATIC METHOD CopySnapshotRows(baseRdd AS IRdd, cloneRdd AS IRdd, physical AS LOGIC) AS VOID
-        LOCAL savedRecNo := (LONG)baseRdd:RecNo AS LONG
-        LOCAL wasBof := baseRdd:BoF AS LOGIC
-        LOCAL wasEof := baseRdd:EoF AS LOGIC
+        VAR saved := SqlRecordPosition{baseRdd}
         TRY
             LOCAL fieldCount := baseRdd:FieldCount AS INT
             IF physical
@@ -214,7 +212,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             ENDDO
             SqlWorkarea.GoTopChecked(cloneRdd)
         FINALLY
-            SqlEngine.RestoreRecordPosition(baseRdd, savedRecNo, wasBof, wasEof)
+            saved:Restore()
         END TRY
         RETURN
 
@@ -238,11 +236,10 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         IF SELF:_positions != NULL
             VAR restoreOnly := failures == NULL
             FOREACH VAR saved IN SELF:_positions
-                VAR rdd := saved:Item1
+                VAR rdd := saved:Rdd
                 TRY
-                    IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd) .AND. ;
-                        (rdd:RecNo != saved:Item2 .OR. rdd:BoF != saved:Item3 .OR. rdd:EoF != saved:Item4)
-                        SqlEngine.RestoreRecordPosition(rdd, saved:Item2, saved:Item3, saved:Item4)
+                    IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd)
+                        saved:RestoreIfChanged()
                     ENDIF
                 CATCH failure AS Exception
                     SqlEngine.RecordCleanupFailure(REF failures, failure)

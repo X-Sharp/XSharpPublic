@@ -226,7 +226,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
             FINALLY
-                position:Restore(innerRdd)
+                position:Restore()
             END TRY
         FINALLY
             sourceWorkAreaScope:Dispose()
@@ -244,7 +244,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
         FINALLY
-            position:Restore(innerRdd)
+            position:Restore()
         END TRY
 
     PRIVATE STATIC METHOD RunInMemorySubqueryScanCore(plan AS SqlInMemorySubqueryPlan, innerRdd AS IRdd, ;
@@ -299,7 +299,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF useDirectBitmap
                 VAR nextRec := firstMatch
                 DO WHILE nextRec > 0
-                    IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
+                    IF SqlWorkarea.PositionVisibleRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF matches, ;
                             REF scalarValue, values, distinctValues)

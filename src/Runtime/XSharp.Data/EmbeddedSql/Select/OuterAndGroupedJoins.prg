@@ -727,7 +727,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
         ENDIF
         IF physicalRecordOrder
-            RETURN CollectPhysicalSqlRecords(tableName, 0)
+            RETURN SqlWorkarea.CollectPhysicalRecords(tableName, 0)
         ENDIF
         VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         VAR tableRecords := List<LONG>{}

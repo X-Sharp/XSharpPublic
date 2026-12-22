@@ -644,7 +644,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF probe == NULL .AND. matches < 0
             RETURN ReadIndexEndpoints(context, group, NULL, matches, budget)
         ENDIF
-        IF RunIndexProbe(rdd, { =>
+        IF SqlWorkarea.RunIndexProbe(rdd, { =>
             IF context:HasCount
                 SqlWorkarea.GoTopChecked(rdd)
                 IF rdd:RecCount != context:ExactBitmap:Length

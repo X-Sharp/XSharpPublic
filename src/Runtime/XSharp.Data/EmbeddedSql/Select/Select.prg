@@ -852,39 +852,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
         RETURN predicate:Evaluate() == SqlTriState.True
 
-    // A failed probe must leave the bitmap planner on the original work area and record.
-    PRIVATE STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>, order := 0 AS LONG) AS LOGIC
-        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
-        VAR savedRec := (LONG)rdd:RecNo
-        VAR wasBof := rdd:BoF
-        VAR wasEof := rdd:EoF
-        VAR wasFound := rdd:Found
-        LOCAL readFailure := NULL AS Exception
-        TRY
-            IF order != 0
-                SqlWorkarea.SetOrderChecked(rdd, order)
-            ENDIF
-            RETURN work()
-        CATCH failure AS Exception
-            readFailure := failure
-            THROW
-        FINALLY
-            TRY
-                TRY
-                    IF order != 0
-                        SqlWorkarea.SetOrderChecked(rdd, 0)
-                    ENDIF
-                FINALLY
-                    IF rdd:RecNo != savedRec .OR. rdd:BoF != wasBof .OR. rdd:EoF != wasEof
-                        RestoreRecordPosition(rdd, savedRec, wasBof, wasEof)
-                    ENDIF
-                    rdd:Found := wasFound
-                END TRY
-            CATCH cleanup AS Exception WHEN readFailure != NULL
-                THROW AggregateException{readFailure, cleanup}
-            END TRY
-        END TRY
-
     // Fixed TOP buffers rows until finalization. A failed trial can therefore discard them safely.
     PRIVATE STATIC METHOD TryAdaptiveTop(state AS SqlSelectExecutionState, rows AS SqlSelectIndexRows) AS LOGIC
         IF rows == NULL .OR. state:OutputPlan:HasDynamicProjections
@@ -894,7 +861,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:AccessPlan:RowSource := rows
         state:OutputPlan:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
-        VAR success := RunIndexProbe(rdd, { =>
+        VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
                 MaterializeSelectRows(state, NULL)
                 RETURN !rows:Abandoned

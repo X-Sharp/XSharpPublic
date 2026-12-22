@@ -42,78 +42,11 @@ INTERNAL SEALED CLASS SqlCorrelationRecords
     INTERNAL Records AS List<LONG>
 END CLASS
 
-// Reading RecNo can force a pending relation and fail after the work area changed.
-INTERNAL STRUCTURE SqlSubqueryPosition
-    PRIVATE _area AS SqlWorkAreaScope
-    PRIVATE _record AS LONG
-    PRIVATE _bof AS LOGIC
-    PRIVATE _eof AS LOGIC
-    PRIVATE _found AS LOGIC
-
-    INTERNAL STATIC METHOD TryEnter(table AS STRING, position OUT SqlSubqueryPosition, rdd OUT IRdd) AS LOGIC
-        position := SqlSubqueryPosition{}
-        IF !SqlWorkAreaScope.TryEnter(table, OUT position:_area, OUT rdd)
-            RETURN FALSE
-        ENDIF
-        TRY
-            position:_record := (LONG)rdd:RecNo
-            position:_bof := rdd:BoF
-            position:_eof := rdd:EoF
-            position:_found := rdd:Found
-        CATCH
-            position:_area:Restore()
-            THROW
-        END TRY
-        RETURN TRUE
-
-    INTERNAL METHOD Restore(rdd AS IRdd) AS VOID
-        SqlEngine.RestoreSourcePosition(rdd, SELF:_record, SELF:_bof, SELF:_eof, SELF:_area)
-        rdd:Found := SELF:_found
-        RETURN
-END STRUCTURE
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeSubqueries(outerScope := NULL AS SqlCorrelationScope) AS LOGIC
         RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled() .AND. ;
             (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
-
-    INTERNAL STATIC METHOD RestoreSourcePosition(rdd AS IRdd, savedRecNo AS LONG, ;
-        wasBof AS LOGIC, wasEof AS LOGIC, areaScope AS SqlWorkAreaScope) AS VOID
-        TRY
-            RestoreRecordPosition(rdd, savedRecNo, wasBof, wasEof)
-        FINALLY
-            areaScope:Restore()
-        END TRY
-        RETURN
-
-    INTERNAL STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
-        wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
-        IF oRdd == NULL
-            RETURN
-        ENDIF
-        IF wasBof .AND. wasEof
-            IF oRdd IS Workarea VAR area .AND. area:HasActiveFilter
-                // Finish a filtered GoTop at EOF. SkipFilter restores BOF without
-                // executing the caller's filter or rescanning a hidden table.
-                SqlWorkarea.GoToChecked(oRdd, 0)
-                area:Top := TRUE
-                IF !oRdd:SkipFilter(1)
-                    SqlWorkarea.ThrowRddError("Restore filtered position", oRdd:Alias)
-                ENDIF
-            ELSE
-                SqlWorkarea.GoTopFiltered(oRdd)
-            ENDIF
-        ELSEIF wasBof
-            SqlWorkarea.GoTopFiltered(oRdd)
-            SqlWorkarea.SkipFiltered(oRdd, -1)
-        ELSEIF wasEof
-            SqlWorkarea.GoBottomChecked(oRdd)
-            SqlWorkarea.SkipChecked(oRdd, 1)
-        ELSE
-            SqlWorkarea.GoToChecked(oRdd, (DWORD)savedRecNo)
-        ENDIF
-        RETURN
 
     PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
         IF query:DerivedTables:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
@@ -346,7 +279,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF bounds:HasLower .AND. bounds:HasUpper .AND. bounds:UpperInclusive
             bounds:LowerInclusive := TRUE
         ENDIF
-        RETURN RunIndexProbe(rdd, { =>
+        RETURN SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
                 VAR descending := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
                 VAR fromTop := (!bounds:HasLower .OR. (bounds:HasUpper .AND. bounds:LowerInclusive)) != descending
@@ -509,7 +442,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             candidates := { => selected }
         ENDIF
         VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
-        IF !RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. outerRdd:RecCount != outerCount
+        IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. outerRdd:RecCount != outerCount
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
@@ -517,7 +450,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SmallCandidateLimit)
         VAR firstOnly := scan:ExistsOnly .AND. scan:Remainder == NULL
         VAR spans := 0
-        IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(innerRdd, { =>
+        IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(innerRdd, { =>
             IF scan:Counts != NULL
                 RETURN CollectCorrelationCounts(innerRdd, bounds, lookup, records, limit, rows, scan:Counts, OUT spans)
             ENDIF
@@ -612,7 +545,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSEIF innerRdd:EoF
                     EXIT
                 ENDIF
-                VAR visible := IIF(direct, PositionVisibleSqlRecord(innerRdd, rec, respectDeleted), ;
+                VAR visible := IIF(direct, SqlWorkarea.PositionVisibleRecord(innerRdd, rec, respectDeleted), ;
                     bitmap == NULL .OR. bitmap:GetMatchState((LONG)innerRdd:RecNo) == RecordBitmap.RecordMatchState.Match)
                 IF visible .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                     VAR valid := TRUE
@@ -632,7 +565,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDDO
         FINALLY
-            position:Restore(innerRdd)
+            position:Restore()
         END TRY
         RETURN
 

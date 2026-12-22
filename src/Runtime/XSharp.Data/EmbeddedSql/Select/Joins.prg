@@ -849,7 +849,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL leftBuilt := FALSE AS LOGIC
         IF buildLeft
             VAR outerRdd := SqlWorkarea.TryGetRdd(input:OuterTables[0])
-            leftBuilt := RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, getOuterRecords) })
+            leftBuilt := SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, getOuterRecords) })
             IF !leftBuilt
                 lookup := SqlJoinHashLookup{outerKeyPlans, countOnly}
             ENDIF
@@ -868,7 +868,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR respectDeleted := SetDeleted()
                 VAR count := (LONG)innerRdd:RecCount
                 FOR VAR rec := 1 TO count
-                    IF PositionVisibleSqlRecord(innerRdd, rec, respectDeleted)
+                    IF SqlWorkarea.PositionVisibleRecord(innerRdd, rec, respectDeleted)
                         lookup:AddRecord(innerRdd, rec, innerFieldPositions, leftBuilt)
                     ENDIF
                 NEXT
@@ -958,7 +958,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD SampleJoinKeys(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
         getOuterRecords AS Func<IList<LONG>>, prefix AS SqlSelectOuterRows) AS INT
         VAR samples := 0
-        RunIndexProbe(outerRdd, { =>
+        SqlWorkarea.RunIndexProbe(outerRdd, { =>
             VAR rows := getOuterRecords?:Invoke()
             VAR count := IIF(prefix != NULL, prefix:BufferedCount, IIF(rows != NULL, rows:Count, (INT)outerRdd:RecCount))
             FOREACH VAR pos IN <INT>{0, count >> 1, count - 1}
@@ -1028,7 +1028,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOREACH VAR probe IN probes
             // Keep measuring through an exact tie. Beyond it this tag cannot win.
             VAR limit := IIF(compareRows .OR. probe == first, Int32.MaxValue, Math.Min(bestCost, first:Entries >> 1))
-            VAR complete := RunIndexProbe(innerRdd, { => probe:Measure(samples, limit, compareRows) }, probe:Order)
+            VAR complete := SqlWorkarea.RunIndexProbe(innerRdd, { => probe:Measure(samples, limit, compareRows) }, probe:Order)
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexJoinKeyEntries, probe:Entries)
             IF !complete .OR. first:Entries < SqlJoinIndexProbe.BroadKey * samples
                 RETURN first:Lookup
@@ -1277,7 +1277,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             limit := Math.Min(limit, lookup:KeyCount * SqlJoinIndexProbe.DuplicateLimit)
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
-        IF lookup:KeyCount > 0 .AND. (!RunIndexProbe(outerRdd, ;
+        IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(outerRdd, ;
            { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows, ;
                REF SqlOptimizationDiagnostics.JoinKeyProbes) }, order) .OR. outerRdd:RecCount != records)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
@@ -1294,7 +1294,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR count := SqlJoinCount{}
         VAR field := bounds:RangeField
         VAR order := bounds:OrderNumber
-        IF !RunIndexProbe(rdd, { =>
+        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
                 IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != order .OR. ;
                    !SqlIndexHelper.HasCompleteKeyCoverage(order, records)

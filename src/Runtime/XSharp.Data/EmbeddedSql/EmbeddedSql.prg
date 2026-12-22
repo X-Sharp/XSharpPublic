@@ -158,21 +158,5 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN (OBJECT)result
 
-    INTERNAL STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
-        SqlWorkarea.GoToChecked(oRdd, (DWORD)recordNumber)
-        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
-
-    PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
-        VAR records := List<LONG>{}
-        VAR oRdd := SqlWorkarea.GetRddRequired(tableName, "physical record scan")
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
-        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
-            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(oRdd, recordNumber, respectDeleted)
-                records:Add(recordNumber)
-            ENDIF
-        NEXT
-        RETURN records
-
 END CLASS
 END NAMESPACE

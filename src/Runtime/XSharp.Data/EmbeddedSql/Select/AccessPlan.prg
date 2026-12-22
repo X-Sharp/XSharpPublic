@@ -757,7 +757,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
             DO WHILE nextRec > 0
                 IF nextRec != excludedRecNo
-                    IF PositionVisibleSqlRecord(candidateRdd, nextRec, respectDeleted)
+                    IF SqlWorkarea.PositionVisibleRecord(candidateRdd, nextRec, respectDeleted)
                         candidateRecNos:Add(nextRec)
                     ENDIF
                 ENDIF
@@ -1028,7 +1028,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD IndexedRangeCount(rdd AS IRdd, intervals AS List<SqlRangeBounds>, records AS LONG) AS LONG
         VAR total := -1
-        IF !RunIndexProbe(rdd, { =>
+        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
             total := SqlCdxProbe.RangeCount(rdd, intervals, records)
             RETURN total >= 0
         }, intervals[0]:OrderNumber) .OR. rdd:RecCount != records
@@ -1042,7 +1042,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aggregation AS SqlSelectAggregationContext, pending := NULL AS SqlSelectIndexTerm) AS RecordBitmap
         LOCAL bitmap := NULL AS RecordBitmap
         VAR matches := -1
-        IF !RunIndexProbe(rdd, { =>
+        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
             VAR descending := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
             VAR resume := pending != NULL .AND. pending:Span:First > 0
             VAR span := IIF(resume, pending:Span, SqlCdxProbe.RangeSpan(rdd, bounds, records, descending))
@@ -1136,7 +1136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ScanPointSet(rdd AS IRdd, term AS SqlSelectIndexTerm, records AS LONG, ;
         candidates AS RecordBitmap) AS RecordBitmap
         VAR bitmap := candidates?:Clone() ?? RecordBitmap{}{Length := records}
-        IF !RunIndexProbe(rdd, { =>
+        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
             IF candidates != NULL
                 FilterCandidates(rdd, term, bitmap)
                 RETURN TRUE
@@ -1198,7 +1198,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         } AS Action<LONG>
         VAR runs := SqlPointRuns{}
         VAR matches := 0
-        VAR success := RunIndexProbe(rdd, { =>
+        VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
                 LOCAL longKeys := NULL AS List<OBJECT>
                 FOREACH VAR key IN keys
@@ -1276,7 +1276,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN PointResult(records, rows, rows:Count, aggregation)
 
     PRIVATE STATIC METHOD CollectPointRecords(rdd AS IRdd, term AS SqlSelectIndexTerm, rows AS List<LONG>) AS LOGIC
-        RETURN RunIndexProbe(rdd, { => SqlCdxProbe.CollectPointRecords(rdd, term, rows) }, term:Bounds:OrderNumber)
+        RETURN SqlWorkarea.RunIndexProbe(rdd, { => SqlCdxProbe.CollectPointRecords(rdd, term, rows) }, term:Bounds:OrderNumber)
 
     PRIVATE STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, ;
         terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
@@ -1430,7 +1430,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
 
     PRIVATE STATIC METHOD FilterRemainingTerms(rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, bitmap AS RecordBitmap) AS RecordBitmap
-        IF !RunIndexProbe(rdd, { =>
+        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
             FOREACH VAR term IN terms
                 IF term:Covered
                     LOOP

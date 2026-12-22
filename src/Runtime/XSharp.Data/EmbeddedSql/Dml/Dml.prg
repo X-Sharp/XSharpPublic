@@ -508,7 +508,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // BOF can point to a different first record while deleted rows are visible.
                 IF wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF .OR. savedRecord != targetRdd:RecNo
                     VAR wasFound := targetRdd:Found
-                    SqlEngine.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+                    SqlWorkarea.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
                     targetRdd:Found := wasFound
                 ENDIF
             END TRY
@@ -530,7 +530,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
             recordNumber := nextRecord
-            IF SqlEngine.PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
+            IF SqlWorkarea.PositionVisibleRecord(targetRdd, recordNumber, respectDeleted)
                 RETURN TRUE
             ENDIF
         ENDDO

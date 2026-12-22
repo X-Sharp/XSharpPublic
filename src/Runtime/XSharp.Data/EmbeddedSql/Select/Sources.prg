@@ -272,7 +272,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 RETURN FALSE
             ENDIF
             SELF:_nextBitmapRecNo := recNo + 1
-            IF SqlEngine.PositionVisibleSqlRecord(tableRdd, recNo, SELF:_respectDeleted)
+            IF SqlWorkarea.PositionVisibleRecord(tableRdd, recNo, SELF:_respectDeleted)
                 RETURN TRUE
             ENDIF
         ENDDO

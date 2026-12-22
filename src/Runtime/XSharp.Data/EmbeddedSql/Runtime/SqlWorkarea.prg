@@ -244,6 +244,78 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         THROW Error{operation + " failed on work area: " + aliasName}
 
+    INTERNAL STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
+        wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
+        IF oRdd == NULL
+            RETURN
+        ENDIF
+        IF wasBof .AND. wasEof
+            IF oRdd IS Workarea VAR area .AND. area:HasActiveFilter
+                // Finish a filtered GoTop at EOF. SkipFilter restores BOF without
+                // executing the caller's filter or rescanning a hidden table.
+                GoToChecked(oRdd, 0)
+                area:Top := TRUE
+                IF !oRdd:SkipFilter(1)
+                    ThrowRddError("Restore filtered position", oRdd:Alias)
+                ENDIF
+            ELSE
+                GoTopFiltered(oRdd)
+            ENDIF
+        ELSEIF wasBof
+            GoTopFiltered(oRdd)
+            SkipFiltered(oRdd, -1)
+        ELSEIF wasEof
+            GoBottomChecked(oRdd)
+            SkipChecked(oRdd, 1)
+        ELSE
+            GoToChecked(oRdd, (DWORD)savedRecNo)
+        ENDIF
+        RETURN
+
+    // A failed probe must leave the bitmap planner on the original work area and record.
+    INTERNAL STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>, order := 0 AS LONG) AS LOGIC
+        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
+        VAR saved := SqlRecordPosition{rdd}
+        VAR wasFound := rdd:Found
+        LOCAL readFailure := NULL AS Exception
+        TRY
+            IF order != 0
+                SetOrderChecked(rdd, order)
+            ENDIF
+            RETURN work()
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
+        FINALLY
+            TRY
+                TRY
+                    IF order != 0
+                        SetOrderChecked(rdd, 0)
+                    ENDIF
+                FINALLY
+                    saved:RestoreIfChanged()
+                    rdd:Found := wasFound
+                END TRY
+            CATCH cleanup AS Exception WHEN readFailure != NULL
+                THROW AggregateException{readFailure, cleanup}
+            END TRY
+        END TRY
+
+    INTERNAL STATIC METHOD PositionVisibleRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
+        GoToChecked(oRdd, (DWORD)recordNumber)
+        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
+
+    INTERNAL STATIC METHOD CollectPhysicalRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
+        VAR records := List<LONG>{}
+        VAR oRdd := GetRddRequired(tableName, "physical record scan")
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
+        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
+            IF recordNumber != excludedRecord .AND. PositionVisibleRecord(oRdd, recordNumber, respectDeleted)
+                records:Add(recordNumber)
+            ENDIF
+        NEXT
+        RETURN records
 END CLASS
 
 END NAMESPACE

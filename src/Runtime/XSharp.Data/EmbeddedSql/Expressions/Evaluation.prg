@@ -56,7 +56,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FunctionToken AS XToken
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
-    INTERNAL CastSpec AS SqlCastExpressionContext
+    INTERNAL Source AS SqlExpressionContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL SlotIndex AS INT
     INTERNAL FieldTable AS STRING
@@ -367,7 +367,7 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE METHOD EvaluateCast() AS USUAL
         VAR rawValue := SELF:Left:Value()
-        VAR spec := SELF:CastSpec
+        VAR spec := (SqlCastExpressionContext)SELF:Source
         IF IsUnknown(rawValue)
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
                 VAR failure := Error{"CAST expression does not accept NULL values"}

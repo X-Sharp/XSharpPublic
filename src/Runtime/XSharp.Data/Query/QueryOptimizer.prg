@@ -157,9 +157,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     // The caller must still account for work-area visibility.
     INTERNAL STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlTermCoverage[], ;
+        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlPredicateCoverage, ;
         comparison := NULL AS SimpleComparisonInfo) AS RecordBitmap
-        partialTerms := NULL
+        partialTerms := SqlPredicateCoverage{}
         isExact := FALSE
         IF expression == NULL
             RETURN NULL
@@ -173,7 +173,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 IF logicExpr:Op:Type == XTokenType.AND
                     VAR conjuncts := List<SqlExpressionContext>{}
                     FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
-                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT partialTerms)
+                    partialTerms:Conjuncts := conjuncts
+                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT partialTerms:Terms)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
                     IF SqlAliasScope.GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
                        !MatchesTargetTable(logicExpr, tableAliases, targetTable)

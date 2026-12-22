@@ -25,7 +25,7 @@ END ENUM
 // A short point seek can finish the filter before an ordered probe is needed.
 INTERNAL SEALED CLASS SqlOrderedProbe
     INTERNAL Range AS SqlRangeBounds
-    INTERNAL Terms AS List<SqlSelectIndexTerm>
+    INTERNAL Terms AS List<SqlSelectIndexSlot>
     INTERNAL RangeCount AS INT
     INTERNAL Candidates AS RecordBitmap
     INTERNAL PROPERTY IsTrial AS LOGIC GET SELF:Candidates == NULL
@@ -35,7 +35,8 @@ INTERNAL SEALED CLASS SqlOrderedProbe
             VAR value := SqlValue.FromField(rdd:GetValue(SELF:Range:RangeField:Ordinal))
             RETURN !value:IsNull .AND. SELF:Range:ContainsKey(value)
         ENDIF
-        FOREACH VAR term IN SELF:Terms
+        FOREACH VAR slot IN SELF:Terms
+            VAR term := slot:Probe
             IF !QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(term:Bounds:RangeField:Ordinal))
                 RETURN FALSE
             ENDIF
@@ -79,11 +80,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
         VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
-        IF terms == NULL .OR. !terms:Exists({ term => term:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
+        IF terms == NULL .OR. !terms:Exists({ slot => slot:Probe:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
             RETURN NULL
         ENDIF
         // Prefer a complete small candidate set to trial walks on a different tag.
-        FOREACH VAR term IN terms
+        FOREACH VAR slot IN terms
+            VAR term := slot:Probe
             IF term:IsPoint
                 // Several short runs can finish together. Stop only on an expensive duplicate run.
                 LOCAL capped AS LOGIC

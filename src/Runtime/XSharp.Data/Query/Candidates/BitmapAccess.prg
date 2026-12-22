@@ -35,7 +35,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
             RETURN NULL
         ENDIF
         IF terms:Count == 1
-            VAR term := terms[0]
+            VAR term := terms[0]:Probe
             IF term:IsPoint
                 RETURN PointBitmap(rdd, term, records, TRUE, OUT VAR _, FALSE, OUT VAR _, TRUE)
             ENDIF
@@ -44,11 +44,12 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         RETURN CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR _, OUT VAR _, TRUE)
 
     // Consumers that need the full candidate set must be able to finish every term.
-    INTERNAL STATIC METHOD BindCandidateTerms(terms AS List<SqlSelectIndexTerm>) AS LOGIC
+    INTERNAL STATIC METHOD BindCandidateTerms(terms AS List<SqlSelectIndexSlot>) AS LOGIC
         IF terms == NULL .OR. terms:Count == 0
             RETURN FALSE
         ENDIF
-        FOREACH VAR term IN terms
+        FOREACH VAR slot IN terms
+            VAR term := slot:Probe
             IF term:Intervals != NULL .OR. (term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds))
                 RETURN FALSE
             ENDIF
@@ -309,14 +310,14 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         RETURN SqlWorkarea.RunIndexProbe(rdd, { => SqlCdxProbe.CollectPointRecords(rdd, term, rows) }, term:Bounds:OrderNumber)
 
     INTERNAL STATIC METHOD CompoundBitmap(rdd AS IRdd, records AS LONG, ;
-        terms AS List<SqlSelectIndexTerm>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlTermCoverage[], ;
+        terms AS List<SqlSelectIndexSlot>, rangeCount AS INT, complete OUT LOGIC, coverage OUT SqlPredicateCoverage, ;
         requireComplete := FALSE AS LOGIC, pointsCapped := FALSE AS LOGIC) AS RecordBitmap
         complete := TRUE
-        coverage := NULL
+        coverage := SqlPredicateCoverage{}
         LOCAL result := NULL AS RecordBitmap
         LOCAL pending := NULL AS SqlSelectIndexTerm
         LOCAL deferred := NULL AS List<SqlSelectIndexTerm>
-        LOCAL points := NULL AS List<SqlSelectIndexTerm>
+        LOCAL points := NULL AS List<SqlSelectIndexSlot>
         VAR nextDeferred := 0
         VAR checkSize := FALSE
         // Try short point lookups, bounded and open-ended ranges, then any deferred points.
@@ -331,7 +332,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
                 VAR term := pending
                 VAR resume := pending != NULL .AND. (i == pass:Count .OR. (checkSize .AND. deferred == NULL))
                 IF !resume
-                    term := pass[i]
+                    term := pass[i]:Probe
                     i++
                     IF priority != 3 .AND. (term:Probed .OR. term:Priority != priority)
                         LOOP
@@ -353,8 +354,8 @@ INTERNAL STATIC CLASS SqlBitmapAccess
                         FALSE, OUT VAR _, priority == 3, result))
                     IF bitmap == NULL
                         IF capped
-                            points ??= List<SqlSelectIndexTerm>{}
-                            points:Add(term)
+                            points ??= List<SqlSelectIndexSlot>{}
+                            points:Add(pass[i - 1])
                         ELSEIF requireComplete
                             RETURN NULL
                         ENDIF
@@ -416,12 +417,12 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         IF requireComplete
             RETURN result
         ENDIF
-        coverage := SqlTermCoverage[]{terms:Count}
-        FOR VAR i := 0 TO terms:Count - 1
-            IF terms[i]:Covered
-                coverage[i + 1] := SqlTermCoverage.Exact
-            ELSE
+        // Deferred probes can run in any order. Keep the original slots for the residual.
+        coverage:IndexTerms := terms
+        FOREACH VAR slot IN terms
+            IF !slot:Probe:Covered
                 complete := FALSE
+                EXIT
             ENDIF
         NEXT
         RETURN result
@@ -431,9 +432,10 @@ INTERNAL STATIC CLASS SqlBitmapAccess
     INTERNAL STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
         RETURN records >= MinCdxProbeRows .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
 
-    INTERNAL STATIC METHOD FilterRemainingTerms(rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, bitmap AS RecordBitmap) AS RecordBitmap
+    INTERNAL STATIC METHOD FilterRemainingTerms(rdd AS IRdd, terms AS List<SqlSelectIndexSlot>, bitmap AS RecordBitmap) AS RecordBitmap
         IF !SqlWorkarea.RunIndexProbe(rdd, { =>
-            FOREACH VAR term IN terms
+            FOREACH VAR slot IN terms
+                VAR term := slot:Probe
                 IF term:Covered
                     LOOP
                 ENDIF

@@ -23,6 +23,21 @@ INTERNAL ENUM SqlTermCoverage AS BYTE
     MEMBER Exact := 2
 END ENUM
 
+// Keep the original conjunction order, including repeated terms sharing a range probe.
+INTERNAL STRUCTURE SqlPredicateCoverage
+    INTERNAL Terms AS SqlTermCoverage[]
+    INTERNAL Conjuncts AS IList<SqlExpressionContext>
+    INTERNAL IndexTerms AS List<SqlSelectIndexSlot>
+
+    INTERNAL PROPERTY Count AS INT GET SELF:IndexTerms?:Count ?? SELF:Terms?:Length ?? 0
+
+    INTERNAL METHOD IsExact(slot AS INT) AS LOGIC
+        IF SELF:IndexTerms != NULL
+            RETURN SELF:IndexTerms[slot]:Probe:Covered
+        ENDIF
+        RETURN SELF:Terms[slot + 1] == SqlTermCoverage.Exact
+END STRUCTURE
+
 // One slot per original AND leaf. The value is only for the merge attempt.
 INTERNAL STRUCTURE SqlComparisonTerm
     INTERNAL Info AS SimpleComparisonInfo

@@ -296,7 +296,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Items:Add(CompileOperand(betweenExpr:UpperExpression, context))
         ELSEIF expression IS SqlCastExpressionContext VAR castExpr
             node:Kind := SqlExpressionPlanKind.CastOp
-            node:CastSpec := castExpr
             node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists
@@ -355,6 +354,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSE
             THROW Error{"Unsupported predicate in WHERE containing a scalar subquery"}
         ENDIF
+        node:Source := expression
         RETURN node
 END CLASS
 

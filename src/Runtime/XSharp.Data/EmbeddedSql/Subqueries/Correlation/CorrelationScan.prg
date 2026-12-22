@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF terms == NULL .OR. terms:Count == 0
                 RETURN NULL
             ENDIF
-            term := terms[0]
+            term := terms[0]:Probe
         ENDIF
         IF (term:Keys != NULL .AND. term:Keys:Count > SqlCdxProbe.SmallCandidateLimit) .OR. ;
            !QueryOptimizer.BindSelectRange(term:Bounds)

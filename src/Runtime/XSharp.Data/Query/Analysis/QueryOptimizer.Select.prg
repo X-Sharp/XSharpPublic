@@ -13,7 +13,16 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Query
 
-// Each AND leaf retains its original slot. Bounds on the same field share one probe.
+// Each AND leaf retains its own identity, even when several bounds share a probe.
+INTERNAL STRUCTURE SqlSelectIndexSlot
+    INTERNAL INITONLY Source AS SqlExpressionContext
+    INTERNAL INITONLY Probe AS SqlSelectIndexTerm
+
+    INTERNAL CONSTRUCTOR(source AS SqlExpressionContext, probe AS SqlSelectIndexTerm)
+        SELF:Source := source
+        SELF:Probe := probe
+END STRUCTURE
+
 INTERNAL CLASS SqlSelectIndexTerm
     INTERNAL IsPoint AS LOGIC
     INTERNAL Keys AS HashSet<OBJECT>
@@ -105,9 +114,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
-        sourceTerms := NULL AS IList<SqlExpressionContext>, allowPrepared := FALSE AS LOGIC) AS List<SqlSelectIndexTerm>
+        sourceTerms := NULL AS IList<SqlExpressionContext>, allowPrepared := FALSE AS LOGIC) AS List<SqlSelectIndexSlot>
         rangeCount := 0
-        VAR terms := List<SqlSelectIndexTerm>{}
+        VAR terms := List<SqlSelectIndexSlot>{}
         VAR ranges := Dictionary<INT,SqlSelectIndexTerm>{}
         IF predicate != NULL .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
             RETURN NULL
@@ -129,10 +138,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN terms
 
     PRIVATE STATIC METHOD AddSelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
-        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexTerm>, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexSlot>, ;
         ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>, ;
         allowPrepared := FALSE AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
+        // The compiled operand supplies bound values. Never probe a different syntax node.
+        IF predicate != NULL .AND. !Object.ReferenceEquals(predicate:Source, expression)
+            RETURN FALSE
+        ENDIF
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
             RETURN predicate != NULL .AND. predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
                 AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms, allowPrepared) .AND. ;
@@ -149,7 +162,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
            (expression IS SqlCompareExpressionContext VAR cmp .AND. (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ))
             VAR point := SelectPoints(expression, predicate, aliases, rdd)
             IF point != NULL
-                terms:Add(point)
+                terms:Add(SqlSelectIndexSlot{expression, point})
                 RETURN TRUE
             ENDIF
             IF !disjunction .OR. sourceTerms != NULL
@@ -159,7 +172,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !merged
                 RETURN FALSE
             ENDIF
-            terms:Add(SqlSelectIndexTerm{}{Bounds := intervals[0], Intervals := intervals})
+            VAR interval := SqlSelectIndexTerm{}{Bounds := intervals[0], Intervals := intervals}
+            terms:Add(SqlSelectIndexSlot{expression, interval})
             RETURN TRUE
         ENDIF
 
@@ -178,7 +192,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT), bounds:UpperValue))
             RETURN FALSE
         ENDIF
-        terms:Add(term)
+        terms:Add(SqlSelectIndexSlot{expression, term})
         RETURN TRUE
 
     PRIVATE STATIC METHOD AddIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;

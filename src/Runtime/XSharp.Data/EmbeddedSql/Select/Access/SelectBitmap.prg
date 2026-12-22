@@ -63,6 +63,73 @@ INTERNAL CLASS SqlFieldEquality
         RETURN SqlExpressionPlan.CompareValues(fieldValue, SELF:Value, XTokenType.EQ) == SqlTriState.True
 END CLASS
 
+// Validate the full mapping before pruning. A failed check must leave the compiled tree intact.
+INTERNAL STATIC CLASS SqlResidualPredicate
+    INTERNAL STATIC METHOD TryReduce(plan AS SqlExpressionPlan, expression AS SqlExpressionContext, ;
+        coverage AS SqlPredicateCoverage, prefix AS SqlExpressionContext, residual OUT SqlExpressionPlan) AS LOGIC
+        residual := plan
+        IF coverage:Count == 0 .OR. plan?:Kind != SqlExpressionPlanKind.AndOp .OR. ;
+           (coverage:Conjuncts != NULL .AND. coverage:Conjuncts:Count != coverage:Count)
+            RETURN FALSE
+        ENDIF
+        VAR pos := 0
+        IF !Matches(plan, expression, coverage, prefix, REF pos) .OR. pos != coverage:Count
+            RETURN FALSE
+        ENDIF
+        pos := 0
+        residual := RemoveExactTerms(plan, coverage, REF pos)
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD Matches(plan AS SqlExpressionPlan, expression AS SqlExpressionContext, ;
+        coverage AS SqlPredicateCoverage, prefix AS SqlExpressionContext, pos REF INT) AS LOGIC
+        expression := SqlExpressionContext.Unwrap(expression)
+        IF plan == NULL .OR. expression == NULL .OR. !Object.ReferenceEquals(plan:Source, expression)
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            RETURN plan:Kind == SqlExpressionPlanKind.AndOp .AND. ;
+                Matches(plan:Left, pair:Left, coverage, prefix, REF pos) .AND. ;
+                Matches(plan:Right, pair:Right, coverage, prefix, REF pos)
+        ENDIF
+        IF plan:Kind == SqlExpressionPlanKind.AndOp
+            RETURN FALSE
+        ENDIF
+        IF pos == coverage:Count
+            // CandidatePrefix may have omitted an unsafe tail. It stays in the residual.
+            RETURN prefix != NULL
+        ENDIF
+        LOCAL source AS SqlExpressionContext
+        IF coverage:IndexTerms != NULL
+            source := coverage:IndexTerms[pos]:Source
+        ELSEIF coverage:Conjuncts != NULL
+            source := coverage:Conjuncts[pos]
+        ELSEIF pos == 0 .AND. prefix != NULL
+            source := SqlExpressionContext.Unwrap(prefix)
+        ELSE
+            RETURN FALSE
+        ENDIF
+        pos++
+        RETURN Object.ReferenceEquals(expression, source)
+
+    PRIVATE STATIC METHOD RemoveExactTerms(plan AS SqlExpressionPlan, coverage AS SqlPredicateCoverage, pos REF INT) AS SqlExpressionPlan
+        IF pos >= coverage:Count
+            RETURN plan
+        ENDIF
+        IF plan:Kind != SqlExpressionPlanKind.AndOp
+            VAR exact := coverage:IsExact(pos)
+            pos++
+            RETURN IIF(exact, NULL, plan)
+        ENDIF
+        VAR left := RemoveExactTerms(plan:Left, coverage, REF pos)
+        VAR right := RemoveExactTerms(plan:Right, coverage, REF pos)
+        IF left == NULL .OR. right == NULL
+            RETURN left ?? right
+        ENDIF
+        plan:Left := left
+        plan:Right := right
+        RETURN plan
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         aliases AS IDictionary<STRING,STRING>) AS RecordBitmap
@@ -307,24 +374,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN candidateRecNos
 
-    // Only the root conjunction has a one-to-one mapping to the compiled AND leaves.
-    PRIVATE STATIC METHOD RemoveExactTerms(plan AS SqlExpressionPlan, terms AS SqlTermCoverage[], pos REF INT) AS SqlExpressionPlan
-        IF pos >= terms:Length
-            RETURN plan
-        ENDIF
-        IF plan:Kind != SqlExpressionPlanKind.AndOp
-            pos++
-            RETURN IIF(terms[pos] == SqlTermCoverage.Exact, NULL, plan)
-        ENDIF
-        VAR left := RemoveExactTerms(plan:Left, terms, REF pos)
-        VAR right := RemoveExactTerms(plan:Right, terms, REF pos)
-        IF left == NULL .OR. right == NULL
-            RETURN left ?? right
-        ENDIF
-        plan:Left := left
-        plan:Right := right
-        RETURN plan
-
     PRIVATE STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
@@ -344,7 +393,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd, plan)
         VAR bitmap := probe?:Candidates
         IF bitmap != NULL
-            RETURN ResolveBitmap(bitmap, predicate, canUseExact, NULL)
+            RETURN ResolveBitmap(bitmap, predicate, canUseExact, SqlPredicateCoverage{}, query:WhereClause)
         ENDIF
         IF fullPredicate .AND. canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, records)
             VAR result := SelectIndexBitmap(query:WhereClause, aliases, rdd, records, predicate, aggregation, probe, points)
@@ -354,18 +403,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         bitmap := QueryOptimizer.TryEvaluateExpression(candidate, (LONG)rdd:RecCount, ;
-            aliases, TRUE, tableName, OUT VAR complete, OUT VAR terms)
+            aliases, TRUE, tableName, OUT VAR complete, OUT VAR coverage)
         IF complete .AND. !fullPredicate
             // A single covered leaf has no conjunction coverage array.
-            terms ??= <SqlTermCoverage>{SqlTermCoverage.Exact}
+            coverage:Terms ??= <SqlTermCoverage>{SqlTermCoverage.Exact}
             complete := FALSE
         ENDIF
-        RETURN ResolveBitmap(bitmap, predicate, canUseExact .AND. complete, IIF(canUseExact, terms, NULL), ;
-            query:WhereClause, plan?:Facts)
+        // Only bound index terms already prove the stability of prepared subqueries.
+        IF !canUseExact .OR. (!complete .AND. coverage:Terms != NULL .AND. ;
+           (plan?:Facts ?? SqlExpressionAnalysis.Analyze(query:WhereClause)):ContainsPotentiallyVolatileOperation)
+            coverage := SqlPredicateCoverage{}
+        ENDIF
+        RETURN ResolveBitmap(bitmap, predicate, canUseExact .AND. complete, coverage, ;
+            query:WhereClause, IIF(fullPredicate, NULL, candidate))
 
     PRIVATE STATIC METHOD ResolveBitmap(bitmap AS RecordBitmap, predicate AS SqlExpressionPlan, ;
-        complete AS LOGIC, terms AS SqlTermCoverage[], unboundWhere := NULL AS SqlExpressionContext, ;
-        facts := NULL AS SqlExpressionFacts) AS SqlSelectBitmapResult
+        complete AS LOGIC, coverage AS SqlPredicateCoverage, whereClause AS SqlExpressionContext, ;
+        prefix := NULL AS SqlExpressionContext) AS SqlSelectBitmapResult
         IF bitmap == NULL
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
@@ -373,11 +427,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExactBitmapPlans)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.Exact, NULL, bitmap}
         ENDIF
-        // Only bound index terms already prove the stability of prepared subqueries.
-        IF terms != NULL .AND. predicate?:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-           (unboundWhere == NULL .OR. !(facts ?? SqlExpressionAnalysis.Analyze(unboundWhere)):ContainsPotentiallyVolatileOperation)
-            VAR pos := 0
-            VAR residual := RemoveExactTerms(predicate, terms, REF pos)
+        IF coverage:Count > 0 .AND. SqlResidualPredicate.TryReduce(predicate, whereClause, coverage, prefix, OUT VAR residual)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.PartialBitmapPlans)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.Partial, residual, bitmap}
         ENDIF
@@ -387,7 +437,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rdd AS IRdd, records AS LONG, predicate AS SqlExpressionPlan, aggregation AS SqlSelectAggregationContext, ;
         probe AS SqlOrderedProbe, points AS SqlSelectIndexTerm) AS SqlSelectBitmapResult
         LOCAL bitmap := NULL AS RecordBitmap
-        LOCAL terms := NULL AS SqlTermCoverage[]
+        VAR coverage := SqlPredicateCoverage{}
         VAR complete := TRUE
         // Scalar subqueries enter here without the outer SELECT's OR seed check.
         IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
@@ -398,9 +448,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF probe?:Terms != NULL
             // Every point lookup already exceeded its limit before the ordered trial.
             IF probe:Terms:Count == 1
-                bitmap := SqlBitmapAccess.PointBitmap(rdd, probe:Terms[0], records, FALSE, OUT VAR _, FALSE, OUT VAR _, TRUE)
+                bitmap := SqlBitmapAccess.PointBitmap(rdd, probe:Terms[0]:Probe, records, FALSE, OUT VAR _, FALSE, OUT VAR _, TRUE)
             ELSE
-                bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probe:Terms, probe:RangeCount, OUT complete, OUT terms, FALSE, TRUE)
+                bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probe:Terms, probe:RangeCount, OUT complete, OUT coverage, FALSE, TRUE)
             ENDIF
         ELSEIF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
             VAR allowCount := aggregation != NULL .AND. aggregation:HasCount .AND. ;
@@ -450,14 +500,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
             VAR probes := QueryOptimizer.SelectTerms(whereClause, predicate, aliases, rdd, OUT VAR rangeCount, NULL, TRUE)
             IF probes != NULL
-                bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT terms)
+                bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT coverage)
             ENDIF
         ENDIF
         IF aggregation != NULL .AND. aggregation:RangeCount >= 0
             // The aggregate owns the count and range. A rejected count still needs the original filter.
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.DirectCount, predicate}
         ENDIF
-        RETURN ResolveBitmap(bitmap, predicate, complete, terms)
+        RETURN ResolveBitmap(bitmap, predicate, complete, coverage, whereClause)
 END CLASS
 
 END NAMESPACE

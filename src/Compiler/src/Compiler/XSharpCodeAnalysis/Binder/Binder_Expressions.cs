@@ -646,6 +646,22 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             return true;
         }
+        /// <summary>
+        /// Is this a member that exists in the type of a local that is declared with VAR, such as thisObject.Name after
+        /// VAR thisObject := THIS ?
+        /// </summary>
+        /// <remarks>
+        /// With /fox3 name.member can be a field of a cursor, so it is late bound, also for typed locals.
+        /// But VAR does not exist in FoxPro, so there is no FoxPro code that expects a cursor field there.
+        /// Early binding is needed to see PROTECTED members.
+        /// Members that are not in the type (such as properties added at runtime) remain late bound.
+        /// </remarks>
+        private static bool IsMemberOfVarLocal(BoundExpression boundLeft, TypeSymbol leftType, string memberName)
+        {
+            return boundLeft is BoundLocal { LocalSymbol: SourceLocalSymbol { DeclarationKind: LocalDeclarationKind.RegularVariable, IsVar: true } }
+                && leftType.HasMembers(memberName);
+        }
+
         private BoundExpression TryBindLateBoundCall(
             ExpressionSyntax node,
             BoundExpression boundLeft,
@@ -679,7 +695,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                             isArray = nts.ConstructedFrom.IsArrayType();
                             if (node.Parent is not InvocationExpressionSyntax)
                                 isFox3 = (boundLeft is BoundLocal  || boundLeft is BoundParameter)
-                                    && Compilation.Options.HasOption(CompilerOption.FoxCursorSupport, node);
+                                    && Compilation.Options.HasOption(CompilerOption.FoxCursorSupport, node)
+                                    && !IsMemberOfVarLocal(boundLeft, leftType, propName);
                         }
                     }
                     // Late bound will only work for OBJECT or USUAL or for /fox3 also for typed locals

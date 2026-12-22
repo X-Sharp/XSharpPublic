@@ -21,7 +21,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, resolvedLongFieldNames AS List<STRING>, ;
         subquery AS SqlSubqueryCursorExecution, hasVolatileExpressions AS LOGIC) AS VOID
         VAR source := state:SelectContext
-        VAR inheritedNullTables := state:OuterJoinState?:NullExtendedTables ?? outerScope?:BuildInheritedNullExtendedTables(source:TableList)
+        VAR inheritedNullTables := outerScope?:BuildInheritedNullExtendedTables(source:TableList)
         VAR resultAlias := state:OutputPlan:ResultTable
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists

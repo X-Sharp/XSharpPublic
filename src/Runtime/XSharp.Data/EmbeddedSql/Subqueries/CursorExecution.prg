@@ -39,7 +39,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL METHOD Execute(output AS SqlSubqueryResult, kind AS SqlInMemorySubqueryKind) AS IRdd
         SELF:Result := output
         SELF:Kind := kind
-        SqlEngine.ExecuteSelect(SELF:Query, NULL, SELF, SELF:_outerScope)
+        SqlEngine.ExecuteSelect(SELF:Query, SELF, SELF:_outerScope)
         IF output:IsPrepared
             RETURN NULL
         ENDIF

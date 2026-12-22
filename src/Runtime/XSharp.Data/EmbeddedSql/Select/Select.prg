@@ -69,10 +69,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
             selectCtx:OrderByClause:Count == 0
 
-    INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState, subquery := NULL AS SqlSubqueryCursorExecution, ;
-        outerScope := NULL AS SqlCorrelationScope, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+    INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
+        outerScope := NULL AS SqlCorrelationScope, resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
@@ -93,7 +91,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(selectCtx, outerJoinState, subquery, sourceWorkAreaScope, outerScope, ;
+            ExecuteSelectCore(selectCtx, subquery, sourceWorkAreaScope, outerScope, ;
                 resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
@@ -104,8 +102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState, subquery AS SqlSubqueryCursorExecution, ;
+    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
         resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
@@ -115,8 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
         LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
-        IF outerJoinState?:OuterJoinRows == NULL .AND. ;
-           (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
+        IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
            EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
             workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
         ENDIF
@@ -129,7 +125,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:SelectContext := selectCtx
         state:HasOuterJoin := hasOuterJoin
         state:HasStarSelection := ContainsWildcardSelection(selectCtx:SelectList)
-        state:OuterJoinState := outerJoinState
         state:SourceWorkAreaScope := sourceWorkAreaScope
         state:OutputPlan := SqlSelectOutputPlan{}
         VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
@@ -137,9 +132,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL executionFailure := NULL AS Exception
         TRY
             BindSelectTarget(state)
-            IF outerJoinState?:OuterJoinRows == NULL .AND. ;
-               (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
-                (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope)))
+            IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
+               (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope))
                 ExecuteJoinedSelect(state, workAreaSnapshot, outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
             ELSE
                 ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, rootSelect)

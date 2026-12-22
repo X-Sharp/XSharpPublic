@@ -53,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR sourceCursor := SqlOwnedCursor{}
         TRY
             selectCtx:TargetCursor := tempCursor
-            SqlEngine.ExecuteSelect(selectCtx, NULL, NULL, NULL, resolvedLongFieldNames)
+            SqlEngine.ExecuteSelect(selectCtx, NULL, NULL, resolvedLongFieldNames)
             VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
             IF cursorRdd == NULL
                 THROW Error{missingCursorError}

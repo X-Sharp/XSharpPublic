@@ -84,8 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
             FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
-                AppendSelectResult(outputPlan:WriteRdd, outputPlan:FieldList, pendingRow)
-                outputPlan:WrittenRowCount++
+                outputPlan:AppendRow(outputPlan:WriteRdd, pendingRow)
             NEXT
             outputPlan:PendingDynamicRows:Clear()
         ENDIF
@@ -95,15 +94,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rowValues AS USUAL[], restoreArea AS DWORD, ;
         writeRdd REF IRdd) AS VOID
         IF writeRdd != NULL
-            AppendSelectResult(writeRdd, outputPlan:FieldList, rowValues)
-            outputPlan:WrittenRowCount++
+            outputPlan:AppendRow(writeRdd, rowValues)
             RETURN
         ENDIF
         IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
             FlushPendingDynamicRows(outputPlan)
             writeRdd := outputPlan:WriteRdd
-            AppendSelectResult(writeRdd, outputPlan:FieldList, rowValues)
-            outputPlan:WrittenRowCount++
+            outputPlan:AppendRow(writeRdd, rowValues)
             IF restoreArea > 0
                 SqlWorkarea.SelectAreaFast(restoreArea)
             ENDIF
@@ -112,57 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
-        writeAlias AS STRING, selfReplacing AS LOGIC, ;
-        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
-        expressionContext AS SqlExpressionEvaluationContext, ;
-        orderNeedsRefresh := NULL AS LOGIC[]) AS SqlSelectOutputPlan
-        VAR plan := SqlSelectOutputPlan{}
-        plan:ResultTable := resultTable
-        plan:WriteAlias := writeAlias
-        plan:SelfReplacing := selfReplacing
-        plan:FieldList := fieldList
-        plan:Projections := projections
-        LOCAL dynamicCount := 0 AS INT
-        FOREACH VAR projection IN projections
-            IF projection:NeedsDynamicType
-                dynamicCount++
-            ENDIF
-        NEXT
-        plan:UnresolvedDynamicCount := dynamicCount
-        plan:HasDynamicProjections := dynamicCount > 0
-        IF plan:HasDynamicProjections
-            plan:PendingDynamicRows := List<USUAL[]>{}
-        ENDIF
-        IF selectCtx:IsDistinct
-            // Capture collation before evaluating TOP, even when the set is built later.
-            plan:DistinctComparer := SqlEqualityKeyComparer{}
-        ENDIF
-
-        EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
-
-        plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
-        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
-        plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
-        plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        plan:OrderedRows := List<SqlSelectResultRow>{}
-        IF plan:HasOrderBy .AND. !aggregateMode
-            FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
-                VAR orderItem := selectCtx:OrderByClause[orderIndex]
-                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
-                plan:OrderProjectionIndices[orderIndex + 1] := projIdx
-                IF projIdx > 0
-                    plan:OrderCodeBlocks:Add(NULL)
-                ELSE
-                    plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
-                        orderItem:Expression, expressionContext))
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN plan
-
-    PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
-        VAR outputPlan := state:OutputPlan
+    PRIVATE STATIC METHOD FinishSelectRows(state AS SqlSelectExecutionState, outputPlan AS SqlSelectOutputPlan) AS VOID
         outputPlan:TopRows?:Finish()
         outputPlan:TopRows := NULL
         IF outputPlan:BufferRows
@@ -179,27 +126,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF outputPlan:HasOrderBy
                 outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
-            LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG
-            LOCAL rowsToWrite := totalRows AS LONG
-            IF outputPlan:TopPercent
-                rowsToWrite := outputPlan:PercentLimit(totalRows)
-            ELSEIF outputPlan:MaxRecords > 0
-                rowsToWrite := Math.Min(totalRows, outputPlan:MaxRecords)
-            ENDIF
-            // VFP 9 TOP with ORDER BY includes all rows tying with the Nth sort key.
-            IF outputPlan:HasOrderBy .AND. (outputPlan:MaxRecords > 0 .OR. outputPlan:TopPercent) .AND. ;
-               rowsToWrite > 0 .AND. rowsToWrite < totalRows
-                VAR boundaryRow := outputPlan:OrderedRows[(INT)rowsToWrite - 1]
-                DO WHILE rowsToWrite < totalRows .AND. ;
-                         SqlSelectResultRowComparer.AreSortKeysEqual(boundaryRow, outputPlan:OrderedRows[(INT)rowsToWrite])
-                    rowsToWrite++
-                ENDDO
-            ENDIF
-            outputPlan:WriteOrderedRows(rowsToWrite)
+            outputPlan:WriteOrderedRows(outputPlan:RowsToWrite())
         ELSEIF !outputPlan:CursorCreated
             FlushPendingDynamicRows(outputPlan)
         ENDIF
+        RETURN
 
+    PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
+        VAR outputPlan := state:OutputPlan
+        FinishSelectRows(state, outputPlan)
         IF outputPlan:SelfReplacing
             // The source set can own and close the original during disposal.
             CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalTarget)

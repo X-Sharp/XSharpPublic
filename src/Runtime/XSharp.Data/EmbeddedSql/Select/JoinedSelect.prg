@@ -17,14 +17,12 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ExecuteOuterJoinSelect(source AS FoxSelectContext, ;
-        workAreaSnapshot AS Dictionary<STRING,LONG>, ;
-        inheritedNullTables AS Dictionary<STRING,LOGIC>, ;
-        sourceWorkAreaScope AS SqlSourceWorkAreaScope, ;
-        outerScope AS SqlCorrelationScope, ;
-        resolvedLongFieldNames AS List<STRING>, subquery AS SqlSubqueryCursorExecution, ;
-        hasVolatileExpressions AS LOGIC, sourceSet AS SqlSelectSourceSet) AS VOID
-        VAR resultAlias := SelectResultAlias(source)
+    PRIVATE STATIC METHOD ExecuteJoinedSelect(state AS SqlSelectExecutionState, workAreaSnapshot AS Dictionary<STRING,LONG>, ;
+        outerScope AS SqlCorrelationScope, resolvedLongFieldNames AS List<STRING>, ;
+        subquery AS SqlSubqueryCursorExecution, hasVolatileExpressions AS LOGIC) AS VOID
+        VAR source := state:SelectContext
+        VAR inheritedNullTables := state:OuterJoinState?:NullExtendedTables ?? outerScope?:BuildInheritedNullExtendedTables(source:TableList)
+        VAR resultAlias := state:OutputPlan:ResultTable
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
             VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}
@@ -35,19 +33,35 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
            !source:HasNestedJoinGroups
             VAR directScope := SqlAliasScope{source:TableAliases}
-            IF CanBindSelectFields(source, sourceSet:TableNames, directScope)
+            IF CanBindSelectFields(source, state:TableNames, directScope)
                 runtimeState:DirectFieldScope := directScope
             ENDIF
         ENDIF
         VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream, ;
             NULL, TRUE, FALSE, hasVolatileExpressions)
         IF rows != NULL
-            runtimeState:OuterJoinRows := SqlSelectOuterRows{sourceSet:TableNames, runtimeState, rows}
+            runtimeState:OuterJoinRows := SqlSelectOuterRows{state:TableNames, runtimeState, rows}
         ELSE
             runtimeState:ResetNullState(source:TableList)
         ENDIF
-        ExecuteSelectCore(source, runtimeState, subquery, sourceWorkAreaScope, outerScope, ;
-            resolvedLongFieldNames, hasVolatileExpressions)
+
+        // ON callbacks may change work areas or replace the destination. Rebind
+        // after join preparation while the original source owner remains alive.
+        state:SelectContext := source
+        state:OuterJoinState := runtimeState
+        state:HasOuterJoin := HasOuterJoin(source)
+        state:HasStarSelection := ContainsWildcardSelection(source:SelectList)
+        state:SourceSet := SqlSelectSourceSet.OpenAll(source:TableList)
+        LOCAL executionFailure := NULL AS Exception
+        TRY
+            BindSelectTarget(state)
+            ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, FALSE)
+        CATCH failure AS Exception
+            executionFailure := failure
+            THROW
+        FINALLY
+            state:SourceSet:CloseNewlyOpenedSources(executionFailure)
+        END TRY
         IF subquery == NULL .OR. !subquery:Result:IsPrepared
             DbSelectArea(resultAlias)
         ENDIF

@@ -13,6 +13,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Guarded := EqualKey + " AND " + Probe AS STRING
         PRIVATE CONST Reversed := Probe + " AND " + EqualKey AS STRING
 
+        [ThreadStatic];
+        INTERNAL STATIC PairCount AS INT
+        [ThreadStatic];
+        INTERNAL STATIC FailLastPair AS LOGIC
+
         PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, indexed AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR je_one (id I, qty I)
@@ -190,6 +195,51 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD JoinedTargetRetry(disabled AS LOGIC, grouped AS LOGIC) AS VOID
+            WithRows(disabled, FALSE, { =>
+                CREATE TABLE je_open (id I)
+                INSERT INTO je_open VALUES (1)
+                INSERT INTO je_open VALUES (2)
+                DbCloseArea()
+                CREATE CURSOR je_result (previous I)
+                INSERT INTO je_result VALUES (77)
+                VAR previous := RuntimeState.Workareas:CurrentWorkarea
+                DbSelectArea("je_rows")
+                VAR caller := RuntimeState.Workareas:CurrentWorkarea
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                VAR rightSource := IIF(grouped, "(je_open a LEFT JOIN je_empty e ON a.id = e.id)", "je_open a")
+                VAR sql := "SELECT TOP 1 o.id, a.id AS matched FROM je_one o LEFT JOIN " + rightSource + ;
+                    " ON SqlJoinedPair(a.id) = o.id INTO CURSOR je_result"
+
+                PairCount := 0
+                FailLastPair := TRUE
+                _TALLY := 77
+                TRY
+                    Check.ThrowsAny<OverflowException>({ => __SqlSelect(sql) })
+                FINALLY
+                    FailLastPair := FALSE
+                END TRY
+                Check.Equal(2, PairCount)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(caller, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Same(previous, RuntimeState.Workareas:GetRDD(previous:Area))
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                Check.False(Used("je_open"))
+                DbSelectArea("je_result")
+                Check.Equal(77, (INT)FieldGet(1))
+
+                PairCount := 0
+                __SqlSelect(sql)
+                Check.Equal(2, PairCount)
+                Check.Equal(1, (INT)_TALLY)
+                Check.True(String.Equals("je_result", Alias(), StringComparison.OrdinalIgnoreCase))
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                Check.False(Used("je_open"))
+                VerifyTable(1, "ON runs once per pair before TOP and target replacement", TRUE, {{1, 1}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD PhysicalJoin(disabled AS LOGIC) AS VOID
             WithRows(disabled, TRUE, { =>
@@ -205,3 +255,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
     END CLASS
 END NAMESPACE
+
+FUNCTION SqlJoinedPair(id AS INT) AS INT
+    XSharp.EmbeddedSQL.Tests.JoinEvaluationOrderTests.PairCount++
+    DbSelectArea("je_other")
+    IF id == 2 .AND. XSharp.EmbeddedSQL.Tests.JoinEvaluationOrderTests.FailLastPair
+        THROW OverflowException{"Last ON pair"}
+    ENDIF
+    RETURN id

@@ -107,7 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
-        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect := FALSE AS LOGIC) AS VOID
+        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
             RETURN
@@ -132,22 +132,34 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:OuterJoinState := outerJoinState
         state:SourceWorkAreaScope := sourceWorkAreaScope
         state:OutputPlan := SqlSelectOutputPlan{}
-        state:SourceSet := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
+        VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
+        state:SourceSet := sources
         LOCAL executionFailure := NULL AS Exception
         TRY
             BindSelectTarget(state)
             IF outerJoinState?:OuterJoinRows == NULL .AND. ;
                (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
                 (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope)))
-                LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
-                    outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
-                ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, ;
-                    outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions, state:SourceSet)
-                RETURN
+                ExecuteJoinedSelect(state, workAreaSnapshot, outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
+            ELSE
+                ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
             ENDIF
-            VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
+        CATCH failure AS Exception
+            executionFailure := failure
+            THROW
+        FINALLY
+            sources:CloseNewlyOpenedSources(executionFailure)
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD ExecutePreparedSelect(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+        outerScope AS SqlCorrelationScope, resolvedLongFieldNames AS List<STRING>, ;
+        hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
+        VAR outerJoinState := state:OuterJoinState
+        TRY
+            VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{state:SelectContext:TableAliases, outerScope?:AliasScope}
             IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
-                state:SelectContext := PrepareExistsSelect(selectCtx, aliasScope, REF subquery)
+                state:SelectContext := PrepareExistsSelect(state:SelectContext, aliasScope, REF subquery)
             ENDIF
             PrepareSelectExecution(state, aliasScope, REF subquery, outerScope, resolvedLongFieldNames, ;
                 hasVolatileExpressions, rootSelect)
@@ -158,11 +170,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 FinalizeSelectExecution(state)
             ENDIF
         CATCH failure AS Exception
-            executionFailure := failure
             CloseFailedOutput(state:OutputPlan, failure)
             THROW
-        FINALLY
-            state:SourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
         RETURN
 

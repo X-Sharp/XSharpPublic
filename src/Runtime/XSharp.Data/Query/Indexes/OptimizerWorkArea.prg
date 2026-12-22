@@ -7,7 +7,7 @@
 USING System
 USING System.Collections.Generic
 USING XSharp
-USING XSharp.Parsers
+USING XSharp.Data.Sql
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
@@ -15,88 +15,136 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL CLASS SqlOptimizerWorkAreaScope
-    INTERNAL TableName AS STRING
     INTERNAL TargetRdd AS IRdd
-    INTERNAL SavedScope AS SqlWorkAreaScope
-    INTERNAL OpenedByOptimizer AS LOGIC
-    INTERNAL SavedFilter AS DbFilterInfo
-    INTERNAL SavedRecordNumber AS LONG
     INTERNAL SavedOrder AS LONG
+    PRIVATE _area AS SqlWorkAreaScope
+    PRIVATE _opened AS SqlOwnedCursor
+    PRIVATE _position AS SqlRecordPosition
+    PRIVATE _found AS LOGIC
+    PRIVATE _filter AS DbFilterInfo
 
     INTERNAL STATIC METHOD TryEnter(tableName AS STRING, scope OUT SqlOptimizerWorkAreaScope) AS LOGIC
         scope := NULL
-        LOCAL savedScope := SqlWorkAreaScope.Capture() AS SqlWorkAreaScope
-        LOCAL openedByOptimizer := FALSE AS LOGIC
-        LOCAL rdd := SqlWorkarea.TryGetRdd(tableName) AS IRdd
-        IF rdd != NULL
-            // CDX can treat a filtered BOF + EOF as an empty index. Let the scan restart it.
-            IF rdd IS Workarea VAR area .AND. area:HasActiveFilter .AND. area:BoF .AND. area:EoF
-                RETURN FALSE
-            ENDIF
-            SqlWorkarea.SelectAreaFast(rdd:Area)
-        ELSE
-            IF XSharp.Data.Sql.SqlCommandPolicy.RequiresOpenAliases
-                RETURN FALSE
-            ENDIF
-            VAR openPath := XSharp.Data.Sql.SqlDatabaseAdapter.ActiveTablePath(tableName)
-            IF DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsPathTransactable(openPath)
-                savedScope:Restore()
-                RETURN FALSE
-            ENDIF
-            IF !DbUseArea(TRUE, XSharp.Data.Sql.SqlDatabaseAdapter.VfpDriver, openPath, tableName, TRUE, TRUE)
-                savedScope:Restore()
-                RETURN FALSE
-            ENDIF
-            openedByOptimizer := TRUE
-            rdd := RuntimeState.DataSession:CurrentWorkarea
-            IF rdd == NULL
-                savedScope:Restore()
-                RETURN FALSE
-            ENDIF
-        ENDIF
-
         VAR captured := SqlOptimizerWorkAreaScope{}
-        captured:TableName := tableName
-        captured:TargetRdd := rdd
-        captured:SavedScope := savedScope
-        captured:OpenedByOptimizer := openedByOptimizer
-        captured:SavedRecordNumber := (LONG)rdd:RecNo
-        captured:SavedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-        IF rdd IS Workarea VAR workarea
-            // Candidate generation evaluates the SQL predicate over the full table,
-            // independent of a pre-existing workarea filter. Restore in FINALLY.
-            workarea:SuspendFilter(OUT VAR savedFilter)
-            captured:SavedFilter := savedFilter
-        ELSE
-            DbSetFilter(NULL)
+        captured:_area := SqlWorkAreaScope.Capture()
+        LOCAL entryFailure := NULL AS Exception
+        TRY
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF rdd == NULL
+                IF SqlCommandPolicy.RequiresOpenAliases
+                    RETURN FALSE
+                ENDIF
+                VAR openPath := SqlDatabaseAdapter.ActiveTablePath(tableName)
+                IF DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsPathTransactable(openPath)
+                    RETURN FALSE
+                ENDIF
+                IF !captured:OpenSource(openPath, tableName)
+                    RETURN FALSE
+                ENDIF
+                rdd := captured:_opened:Rdd
+            ELSE
+                // CDX can treat a filtered BOF + EOF as an empty index. Let the scan restart it.
+                IF rdd IS Workarea VAR area
+                    IF area:HasActiveFilter .AND. area:BoF .AND. area:EoF
+                        RETURN FALSE
+                    ENDIF
+                ELSEIF !String.IsNullOrEmpty(rdd:FilterText)
+                    // Only Workarea can suspend a caller's filter without recompiling it.
+                    RETURN FALSE
+                ENDIF
+                SqlWorkarea.SelectAreaFast(rdd:Area)
+                captured:_position := SqlRecordPosition{rdd}
+                captured:_found := rdd:Found
+            ENDIF
+            captured:SavedOrder := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+            IF rdd IS Workarea VAR workarea
+                workarea:SuspendFilter(OUT VAR savedFilter)
+                captured:_filter := savedFilter
+            ENDIF
+            // Publish borrowed state only after capture succeeds. RecNo can force a pending relation.
+            captured:TargetRdd := rdd
+            scope := captured
+            RETURN TRUE
+        CATCH failure AS Exception
+            entryFailure := failure
+            THROW
+        FINALLY
+            IF scope == NULL
+                captured:Restore(entryFailure)
+            ENDIF
+        END TRY
+
+    PRIVATE METHOD OpenSource(path AS STRING, name AS STRING) AS LOGIC
+        // Capture the DBFVFP reader before FileOpen can change sessions, move it
+        // or replace its alias. Keep DbUseArea's error block and retry behavior.
+        LOCAL attempt := 1 AS INT
+        DO WHILE !CoreDb.UseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, name, TRUE, TRUE, ;
+                { reader => SELF:_opened := SqlOwnedCursor{reader} }, NULL)
+            IF (INT)DoError("DBUSEAREA", attempt) != E_RETRY
+                RETURN FALSE
+            ENDIF
+            attempt++
+        ENDDO
+        IF !SELF:_opened:InCurrentSession
+            SELF:_area:Restore()
         ENDIF
-        scope := captured
+        VAR rdd := SELF:_opened:Rdd
+        IF rdd == NULL .OR. !Object.ReferenceEquals(rdd, SqlWorkarea.TryGetRdd(name))
+            RETURN FALSE
+        ENDIF
+        SqlWorkarea.SelectAreaFast(rdd:Area)
         RETURN TRUE
 
-    INTERNAL METHOD Restore() AS VOID
+    INTERNAL METHOD Restore(readFailure := NULL AS Exception) AS VOID
+        LOCAL failures := NULL AS List<Exception>
         TRY
-            IF SELF:OpenedByOptimizer
-                IF SELF:TargetRdd != NULL
-                    SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
-                    DbCloseArea()
-                ENDIF
+            IF SELF:_opened:Rdd != NULL
+                SELF:_opened:Close()
             ELSEIF SELF:TargetRdd != NULL
-                SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
-                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
-                    DbSetOrder(SELF:SavedOrder)
-                ENDIF
-                IF SELF:SavedFilter != NULL .AND. SELF:TargetRdd IS Workarea VAR workarea
-                    workarea:RestoreFilter(SELF:SavedFilter)
-                ELSE
-                    DbSetFilter(NULL)
-                ENDIF
-                IF SELF:SavedRecordNumber > 0
-                    SqlWorkarea.GoToChecked(SELF:TargetRdd, (DWORD)SELF:SavedRecordNumber)
-                ENDIF
+                SELF:RestoreBorrowed(REF failures)
             ENDIF
-        FINALLY
-            SELF:SavedScope:Restore()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
+        TRY
+            SELF:_area:Restore()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        SqlCleanup.ThrowFailures(failures, readFailure, TRUE)
+        RETURN
+
+    PRIVATE METHOD RestoreBorrowed(failures REF List<Exception>) AS VOID
+        VAR rdd := SELF:TargetRdd
+        IF !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd)
+            SELF:_area:Restore()
+            SqlWorkarea.SelectAreaFast(rdd:Area)
+            IF !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd)
+                THROW RddError{"Optimizer source changed: " + rdd:Alias}
+            ENDIF
+        ENDIF
+        TRY
+            IF SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != SELF:SavedOrder
+                DbSetOrder(SELF:SavedOrder)
+            ENDIF
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        TRY
+            IF SELF:_filter != NULL .AND. rdd IS Workarea VAR workarea
+                workarea:RestoreFilter(SELF:_filter)
+            ELSE
+                DbSetFilter(NULL)
+            ENDIF
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        TRY
+            SELF:_position:RestoreIfChanged()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        rdd:Found := SELF:_found
         RETURN
 END CLASS
 

@@ -84,6 +84,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, isExact OUT LOGIC) AS RecordBitmap
         isExact := FALSE
         LOCAL tableName := comparison:TableName AS STRING
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -161,8 +162,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDDO
 
             RETURN result
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD RecordTagMatchDiagnostic(tagMatch AS SqlIndexTagMatch) AS VOID
@@ -192,6 +196,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF target == NULL .OR. !target:IsDeletedExpression
             RETURN NULL
         ENDIF
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -219,11 +224,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD EvaluateIsNullExpression(isNullExpr AS SqlIsNullExpressionContext, ;
@@ -235,6 +241,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF !TryExtractSingleTableField(isNullExpr:Expr, tableAliases, OUT VAR tableName, OUT VAR fieldName)
             RETURN NULL
         ENDIF
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -274,11 +281,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
@@ -457,6 +465,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         LOCAL target := bounds:Target AS SqlOptimizableTarget
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(bounds:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -533,11 +542,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 lowerKey, lowerInc, upperKey, upperInc)
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD EvaluateInListExpression(inExpr AS SqlInListExpressionContext, ;
@@ -567,6 +577,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             rawValues[i] := evaluated
         NEXT
 
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -631,11 +642,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
     PRIVATE STATIC METHOD EvaluateLikeExpression(likeExpr AS SqlLikeExpressionContext, ;
@@ -657,6 +669,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        LOCAL readFailure := NULL AS Exception
         IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
@@ -722,11 +735,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN result
         CATCH ex AS Exception
             IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                readFailure := ex
                 THROW
             ENDIF
             RETURN NULL
         FINALLY
-            scope:Restore()
+            scope:Restore(readFailure)
         END TRY
 
 END CLASS

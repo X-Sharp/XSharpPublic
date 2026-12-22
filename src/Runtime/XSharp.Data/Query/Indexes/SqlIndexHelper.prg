@@ -220,6 +220,13 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         IF ex == NULL
             RETURN FALSE
         ENDIF
+        IF ex IS AggregateException VAR failures
+            FOREACH VAR failure IN failures:InnerExceptions
+                IF IsFatalOrStorageException(failure)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
         RETURN ex IS RddError .OR. ex IS System.IO.IOException .OR. ;
                ex IS UnauthorizedAccessException .OR. ex IS OutOfMemoryException .OR. ;
                ex IS StackOverflowException .OR. ex IS System.Threading.ThreadAbortException

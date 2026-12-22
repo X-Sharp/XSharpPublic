@@ -1,6 +1,8 @@
 ﻿USING System
 USING System.Collections.Generic
 USING System.IO
+USING XSharp.Data
+USING XSharp.Data.Query
 USING XSharp.RDD
 USING XSharp.TestSupport
 USING Xunit
@@ -59,6 +61,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN SUPER:Seek(info)
 
         PUBLIC OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD, info AS XSharp.RDD.Support.DbOrderInfo) AS OBJECT
+            IF nOrdinal == DBOI_NUMBER .AND. SELF:FailOnce("order")
+                THROW IOException{"Index order failed"}
+            ENDIF
             IF nOrdinal == DBOI_POSITION
                 SELF:PositionReads++
                 IF SELF:FailOnce("position")
@@ -89,6 +94,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             VAR callback := SELF:OnSkip
             SELF:OnSkip := NULL
             callback?:Invoke()
+            IF SELF:FailOnce("skipread")
+                THROW IOException{"Index scan failed"}
+            ENDIF
             IF SELF:FailOnce("incomplete")
                 THROW InvalidOperationException{"Incomplete duplicate run"}
             ENDIF
@@ -822,6 +830,187 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.Optimize := savedOptimize
                 END TRY
             }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD OptimizeFaultRows() AS INT
+            VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+            aliases["faultrows"] := "faultrows"
+            VAR candidates := QueryOptimizer.OptimizeQuery(ParseSqlExpressionForTest("faultrows.id = 1"), 3, aliases, TRUE)
+            Check.True(candidates:GetMatchState(1) == RecordBitmap.RecordMatchState.Match)
+            RETURN (INT)candidates:CountMatches()
+
+        [Theory, InlineData("record"), InlineData("order"), InlineData("skipread")];
+        PUBLIC METHOD OptimizerScopeFailure(operation AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbSetFilter("id > 1")
+                DbGoTo(2)
+                driver:Found := TRUE
+                CREATE CURSOR feed (id I)
+                VAR caller := RuntimeState.DataSession:CurrentWorkarea
+                driver:FailWhen := { => RuntimeState.DataSession:CurrentWorkarea == driver }
+                driver:Fault := operation
+                IF operation == "skipread"
+                    // The initial read and failed position restoration must both be observable.
+                    driver:NextFault := "goto"
+                    VAR failure := Check.ThrowsAny<AggregateException>({ => OptimizeFaultRows() })
+                    Check.IsType<IOException>(failure:InnerExceptions[0])
+                    Check.IsType<RddError>(failure:InnerExceptions[1])
+                    Check.Equal(2, driver:Hits)
+                ELSE
+                    Check.ThrowsAny<IOException>({ => OptimizeFaultRows() })
+                    Check.Equal(1, driver:Hits)
+                    Check.Equal(2, (INT)driver:RecNo)
+                ENDIF
+                Check.Same(caller, RuntimeState.DataSession:CurrentWorkarea)
+                Check.True(driver:Found)
+                SELECT faultrows
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal("id > 1", DbFilter())
+                SELECT feed
+                Check.Equal(1, OptimizeFaultRows())
+                Check.Same(caller, RuntimeState.DataSession:CurrentWorkarea)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OptimizerBoundaryPosition(atEnd AS LOGIC) AS VOID
+            WithOptimization(FALSE, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                IF atEnd
+                    DbGoTo(0)
+                ELSE
+                    DbGoTop()
+                    DbSkip(-1)
+                ENDIF
+                VAR number := driver:RecNo
+                driver:Found := TRUE
+                CREATE CURSOR feed (id I)
+                Check.Equal(1, OptimizeFaultRows())
+                Check.Equal("FEED", Alias())
+                Check.Equal(number, driver:RecNo)
+                Check.Equal(!atEnd, driver:BoF)
+                Check.Equal(atEnd, driver:EoF)
+                Check.True(driver:Found)
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OptimizerBorrowedSessionFailure() AS VOID
+            WithOptimization(FALSE, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(3)
+                CREATE CURSOR feed (id I)
+                VAR observer := DataSession{"optimizer filter"}
+                VAR owner := RuntimeState.SetDataSession(observer)
+                TRY
+                    CREATE CURSOR otherrows (id I)
+                    DbSetFilter("id = 4")
+                    RuntimeState.SetDataSession(owner)
+                    driver:OnSkip := { =>
+                        RuntimeState.SetDataSession(observer)
+                        THROW IOException{"Session changed during scan"}
+                    }
+                    Check.ThrowsAny<IOException>({ => OptimizeFaultRows() })
+                    Check.Same(owner, RuntimeState.DataSession)
+                    Check.Equal("FEED", Alias())
+                    SELECT faultrows
+                    Check.Equal(3, (INT)RecNo())
+                    Check.Equal(0, (INT)IndexOrd())
+                    Check.Equal(1, OptimizeFaultRows())
+                    RuntimeState.SetDataSession(observer)
+                    Check.Equal("OTHERROWS", Alias())
+                    Check.Equal("id = 4", DbFilter())
+                FINALLY
+                    DataSession.Close(observer)
+                    RuntimeState.SetDataSession(owner)
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OptimizerReplacedReader() AS VOID
+            WithOptimization(FALSE, { =>
+                Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                DbCloseArea()
+                CREATE CURSOR feed (id I)
+                VAR owner := RuntimeState.DataSession
+                LOCAL replacement := NULL AS IRdd
+                LOCAL replacing := FALSE AS LOGIC
+                LOCAL replaceReader := { sender, args =>
+                    IF !replacing .AND. args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen
+                        replacing := TRUE
+                        VAR reader := owner:CurrentWorkarea
+                        VAR slot := reader:Area
+                        Check.True(owner:MoveArea(reader, slot + 1, "moved_reader"))
+                        DbSelectArea(slot)
+                        Check.True(DbUseArea(FALSE, "DBFVFP", path, "faultrows", TRUE, TRUE))
+                        replacement := owner:CurrentWorkarea
+                    ENDIF
+                } AS XSharp.DbNotifyEventHandler
+                CoreDb.Notify += replaceReader
+                TRY
+                    Check.Equal(3, OptimizeFaultRows())
+                FINALLY
+                    CoreDb.Notify -= replaceReader
+                END TRY
+                Check.NotNull(replacement)
+                Check.Equal("FEED", Alias())
+                Check.False(Used("moved_reader"))
+                Check.Same(replacement, owner:GetRDD(owner:FindAlias("faultrows")))
+                Check.Equal(1, OptimizeFaultRows())
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OptimizerOpensOwnSource() AS VOID
+            WithOptimization(FALSE, { =>
+                Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                DbCloseArea()
+                CREATE CURSOR feed (id I)
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                VAR observer := DataSession{"optimizer observer"}
+                VAR owner := RuntimeState.SetDataSession(observer)
+                TRY
+                    Check.True(DbUseArea(TRUE, "DBFVFP", path, "faultrows", TRUE, FALSE))
+                    VAR observerRdd := observer:CurrentWorkarea
+                    RuntimeState.SetDataSession(owner)
+                    VAR opens := 0
+                    LOCAL switchSession := { sender, args =>
+                        IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen
+                            opens++
+                            RuntimeState.SetDataSession(observer)
+                        ENDIF
+                    } AS XSharp.DbNotifyEventHandler
+                    CoreDb.Notify += switchSession
+                    TRY
+                        FOR VAR attempt := 1 TO 2
+                            Check.Equal(1, OptimizeFaultRows())
+                            Check.Equal(attempt, opens)
+                            Check.Same(owner, RuntimeState.DataSession)
+                            Check.Equal("FEED", Alias())
+                            Check.False(Used("faultrows"))
+                            Check.Equal(areas, owner:OpenAliases:Count)
+                            Check.Same(observerRdd, observer:CurrentWorkarea)
+                        NEXT
+                    FINALLY
+                        CoreDb.Notify -= switchSession
+                    END TRY
+                FINALLY
+                    DataSession.Close(observer)
+                    RuntimeState.SetDataSession(owner)
+                END TRY
+            })
             RETURN
 
         [Theory, InlineData("field"), InlineData("record"), InlineData("last")];

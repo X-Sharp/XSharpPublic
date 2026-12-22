@@ -227,7 +227,7 @@ INTERNAL CLASS SqlExpressionEvaluationContext
         groupScope := NULL AS SqlGroupEvaluationScope, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, selectPlan := FALSE AS LOGIC)
         SELF:TableAliases := tableAliases
-        SELF:ReuseValues := selectPlan .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
+        SELF:ReuseValues := selectPlan .AND. RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         SELF:GroupExpressionSourceResolver := groupExpressionSourceResolver
         SELF:SubqueryResults := subqueryResults
         SELF:GroupScope := groupScope

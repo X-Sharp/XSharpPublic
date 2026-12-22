@@ -80,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR matches := IIF(defer, List<LONG>{}, NULL)
         LOCAL dense := NULL AS RecordBitmap
         // At one match per word, a bitmap fits in the space already used by the list.
-        VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled(), ;
+        VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), ;
             System.Math.Max(256, ((recordCount - 1) >> 5) + 1), System.Int32.MaxValue)
         LOCAL deletedCount := 0 AS LONG
         LOCAL recordNumber := 0 AS LONG

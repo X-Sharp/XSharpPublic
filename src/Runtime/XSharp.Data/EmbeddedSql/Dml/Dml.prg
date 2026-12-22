@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeDmlSources(query AS FoxSelectContext, target AS IRdd, ;
         aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
-        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
+        IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
            !IsStableProbeSource(target) .OR. ;
            !StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
             RETURN FALSE

@@ -161,7 +161,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL needsPerRowSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         VAR hasDecorrelatedSubquery := wherePlan:HasCorrelatedWhere .AND. !needsPerRowSubqueryRefresh
         VAR fullCandidate := hasWhereClause .AND. wherePlan:CandidateClause == selectCtx:WhereClause
-        LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
+        LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
         LOCAL predicateBitmapIsExact := FALSE AS LOGIC
         LOCAL indexedOrSeed := NULL AS RecordBitmap
@@ -313,7 +313,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         probe := NULL
         IF query:OrderByClause:Count != 1 .OR. query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:IsDistinct .OR. query:TopPercent .OR. query:HavingClause != NULL .OR. aliases:Parent != NULL .OR. ;
-           !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
@@ -803,7 +803,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
         aliasScope AS SqlAliasScope) AS SqlMultiTableWhereCandidates
-        IF !SqlOptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
            wherePlan:NeedsPerRowSubqueryRefresh .OR. hasOuterJoin .OR. ;
            (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
             RETURN NULL
@@ -970,7 +970,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS SqlAliasScope, plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ;
+        IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. ;
            !HasStableJoinExpressions(query, plan) .OR. HasVolatileTop(query, plan)
             RETURN FALSE
         ENDIF

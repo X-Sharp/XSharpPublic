@@ -45,7 +45,7 @@ END CLASS
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeSubqueries(outerScope := NULL AS SqlCorrelationScope) AS LOGIC
-        RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled() .AND. ;
+        RETURN RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
             (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
 
     PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC

@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanStreamJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
         // Finish ON checks before replacing an existing target or applying unordered TOP.
-        IF rdds:Length < 2 .OR. !SqlOptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
+        IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
            SqlWorkarea.TryGetRdd(SelectResultAlias(query)) != NULL .OR. ;
            !HasStableJoinExpressions(query) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN FALSE
@@ -239,7 +239,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         VAR canStream := allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         LOCAL input := NULL AS ISqlSelectRowSource
-        VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. SqlOptimizationsEnabled() .AND. ;
+        VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
             !childScope:HasVolatileExpressions .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
             (canStream .OR. (HasStableJoinExpressions(selectCtx) .AND. ;
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
@@ -506,7 +506,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
         state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope) AS SqlJoinLookup
-        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !SqlOptimizationsEnabled() .OR. childScope:HasVolatileExpressions
+        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. childScope:HasVolatileExpressions
             RETURN SqlJoinLookup{}
         ENDIF
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
@@ -686,7 +686,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, whereKeys OUT SqlExpressionContext, ;
         adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
         whereKeys := NULL
-        IF !SqlOptimizationsEnabled() .OR. childScope:HasVolatileExpressions .OR. ;
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. childScope:HasVolatileExpressions .OR. ;
            (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
            (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
            selectCtx:HasNestedJoinGroups .OR. HasRightOrFullJoin(selectCtx) .OR. ;
@@ -864,7 +864,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR rightNullable := CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
         VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
         LOCAL onKeys := NULL AS SqlExpressionContext
-        IF !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
+        IF !physicalRecordOrder .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
            node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
             onKeys := JoinCandidate(node:OnClause, joinBundle:ChildScope, leftNullable .OR. rightNullable)
         ENDIF

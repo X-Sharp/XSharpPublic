@@ -814,7 +814,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>, ;
         filterInner := NULL AS Func<SqlJoinHashLookup, SqlEqualityKeyFieldPair, IList<LONG>>, ;
         keyPairs := NULL AS List<SqlEqualityKeyFieldPair>, countOnly := FALSE AS LOGIC) AS SqlJoinHashLookup
-        IF !SqlOptimizationsEnabled()
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN NULL
         ENDIF
 
@@ -1051,7 +1051,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         innerCandidateBitmap AS RecordBitmap, ;
         keyPairs := NULL AS List<SqlEqualityKeyFieldPair>, query := NULL AS FoxSelectContext, ;
         getOuterRecords := NULL AS Func<IList<LONG>>, hashThreshold := 0 AS INT, prefix := NULL AS SqlSelectOuterRows) AS SqlJoinIndexLookup
-        IF !SqlOptimizationsEnabled()
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN NULL
         ENDIF
 
@@ -1140,7 +1140,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         getHashInnerRecords AS Func<IList<LONG>>, keys AS List<SqlEqualityKeyFieldPair>, ;
         query AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
         buildLeft := FALSE AS LOGIC, prefix := NULL AS SqlSelectOuterRows, countOnly := FALSE AS LOGIC) AS SqlJoinLookup
-        IF outerEstCount <= 0 .OR. innerEstCount <= 0 .OR. !SqlOptimizationsEnabled()
+        IF outerEstCount <= 0 .OR. innerEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN SqlJoinLookup{}
         ENDIF
         keys ??= CollectJoinEquiKeys(input, OUT VAR _)
@@ -1195,7 +1195,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope) AS LOGIC
-        IF !SqlOptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
            selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count < 3 .OR. ;
            selectCtx:Joins:Count != selectCtx:TableList:Count - 1
             RETURN FALSE
@@ -1356,7 +1356,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
 
         // Keep the full predicates even when only a prefix supplies lookup keys.
-        IF SqlOptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
+        IF EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross)

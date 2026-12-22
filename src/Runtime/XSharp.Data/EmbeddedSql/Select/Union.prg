@@ -31,7 +31,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
         LOCAL seen := NULL AS HashSet<USUAL[]>
         LOCAL equality := NULL AS SqlEqualityValueComparer
-        VAR optimize := SqlOptimizationsEnabled()
+        VAR optimize := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         // Finish reading all branches before closing an existing destination.
         VAR streamAll := existingRdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
             lastDistinct == 0 .AND. optimize

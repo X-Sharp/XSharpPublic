@@ -47,7 +47,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
-        IF !SqlOptimizationsEnabled() .OR. query == NULL .OR. ;
+        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
            query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
            query:OrderByClause:Count != 0 .OR. (!ignoreUnionBranches .AND. query:UnionBranches:Count != 0) .OR. ;

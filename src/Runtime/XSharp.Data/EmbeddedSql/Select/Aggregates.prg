@@ -374,7 +374,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Keep the original argument for result names and metadata.
     PRIVATE STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
         IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
-           !TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+           !TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN FALSE
         ENDIF
         // Folding a literal can enable shared field reads or skip an entire scan.
@@ -467,7 +467,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Check the final slots, including HAVING and ORDER BY. A total can have taken over a count.
     PRIVATE STATIC METHOD PrepareGroupedCounts(context AS SqlSelectAggregationContext, source AS IRdd) AS VOID
-        IF context:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+        IF context:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN
         ENDIF
         FOR VAR slot := 1 TO context:Aggregates:Count
@@ -494,7 +494,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
         aliases AS IDictionary<STRING,STRING>) AS VOID
-        IF !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled() .OR. ;
+        IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. ;
            query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:HavingClause != NULL .OR. query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. ;
            query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount) .OR. ;

@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         outerEvalContext:DirectFieldScope := IIF(CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
         stableReferences := stableReferences .AND. outerEvalContext:DirectFieldScope != NULL .AND. ;
-            branch:DerivedTables:Count == 0 .AND. !AnyBranchExpression(branch, branch:WhereClause, ;
+            branch:DerivedTables:Count == 0 .AND. !SqlBranchExpressions.Any(branch, branch:WhereClause, ;
                 { expr, allowAliases => HasDynamicMemoReference(expr, branch, outerScope) })
         FOREACH VAR keyPair IN correlationKeys
             IF !CanMemoizeCorrelationKey(keyPair, branch:DerivedTables)

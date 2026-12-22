@@ -228,7 +228,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD HasStableQueryExpressions(query AS FoxSelectContext, ;
         scope := SqlReuseScope.Correlated AS SqlReuseScope, existsOnly := FALSE AS LOGIC) AS LOGIC
         VAR skipProjection := existsOnly .AND. CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
-        IF AnyBranchExpression(query, query:WhereClause, { expr, allowAliases => ;
+        IF SqlBranchExpressions.Any(query, query:WhereClause, { expr, allowAliases => ;
             !IsStableForReuse(expr, scope != SqlReuseScope.Correlated, ;
                 scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) }, skipProjection)
             RETURN FALSE

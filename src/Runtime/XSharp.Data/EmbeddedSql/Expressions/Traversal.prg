@@ -9,9 +9,17 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD AnyBranchExpression(branch AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
-        matches AS Func<SqlExpressionContext, LOGIC, LOGIC>, skipProjection := FALSE AS LOGIC) AS LOGIC
+INTERNAL ENUM SqlBranchPass
+    MEMBER Analysis
+    MEMBER Validation
+END ENUM
+
+// Visit one SELECT branch. Each caller owns recursion into subqueries, derived
+// tables and UNION branches, which may change the lexical scope.
+INTERNAL STATIC CLASS SqlBranchExpressions
+    INTERNAL STATIC METHOD Any(branch AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
+        matches AS Func<SqlExpressionContext, LOGIC, LOGIC>, skipProjection := FALSE AS LOGIC, ;
+        pass := SqlBranchPass.Analysis AS SqlBranchPass) AS LOGIC
         // The second argument indicates whether the clause can reference a SELECT alias.
         IF !skipProjection
             FOREACH VAR item IN branch:SelectList
@@ -20,7 +28,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
         ENDIF
-        IF matches(whereClause, FALSE) .OR. matches(branch:HavingClause, TRUE) .OR. matches(branch:TopExpression, FALSE)
+        // Correlation analysis may supply a residual WHERE, including NULL.
+        IF matches(whereClause, FALSE) .OR. matches(branch:HavingClause, TRUE) .OR. ;
+           (pass == SqlBranchPass.Analysis .AND. matches(branch:TopExpression, FALSE))
             RETURN TRUE
         ENDIF
         FOREACH VAR item IN branch:GroupByItems
@@ -28,32 +38,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN TRUE
             ENDIF
         NEXT
+        // Validation checks ORDER BY before ON. Preserve the first reported error.
+        IF pass == SqlBranchPass.Validation .AND. AnyOrderBy(branch, matches)
+            RETURN TRUE
+        ENDIF
         FOREACH VAR joinContext IN branch:Joins
             IF matches(joinContext:OnClause, FALSE)
                 RETURN TRUE
             ENDIF
         NEXT
+        RETURN pass != SqlBranchPass.Validation .AND. AnyOrderBy(branch, matches)
+
+    PRIVATE STATIC METHOD AnyOrderBy(branch AS FoxSelectContext, matches AS Func<SqlExpressionContext, LOGIC, LOGIC>) AS LOGIC
         FOREACH VAR item IN branch:OrderByClause
             IF matches(item:Expression, TRUE)
                 RETURN TRUE
             ENDIF
         NEXT
         RETURN FALSE
-
-    // Arithmetic and nested-query checks visit ORDER BY before ON and skip TOP.
-    PRIVATE STATIC METHOD VisitValidationClauses(query AS FoxSelectContext, visit AS Action<SqlExpressionContext>) AS VOID
-        visit(query:WhereClause)
-        visit(query:HavingClause)
-        FOREACH VAR item IN query:GroupByItems
-            visit(item)
-        NEXT
-        FOREACH VAR item IN query:OrderByClause
-            visit(item:Expression)
-        NEXT
-        FOREACH VAR joinContext IN query:Joins
-            visit(joinContext:OnClause)
-        NEXT
-        RETURN
 END CLASS
 
 END NAMESPACE

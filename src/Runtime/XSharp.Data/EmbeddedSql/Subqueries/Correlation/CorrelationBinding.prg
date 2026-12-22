@@ -81,7 +81,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
-        RETURN AnyBranchExpression(branch, whereClause, { expr, allowAliases => ;
+        RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
             HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
 
     PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC

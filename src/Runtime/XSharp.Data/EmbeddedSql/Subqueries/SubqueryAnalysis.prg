@@ -134,7 +134,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF subquery == NULL
             RETURN FALSE
         ENDIF
-        IF AnyBranchExpression(subquery, subquery:WhereClause, { expr, allowAliases => ;
+        IF SqlBranchExpressions.Any(subquery, subquery:WhereClause, { expr, allowAliases => ;
             HasUngroupedOuterReference(expr, subquery:TableAliases, parentQuery, parentScope, localShadow, allowAliases, subquery) })
             RETURN TRUE
         ENDIF

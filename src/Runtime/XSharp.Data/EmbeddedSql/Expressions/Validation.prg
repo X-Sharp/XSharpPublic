@@ -45,7 +45,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF subquery == NULL
             RETURN
         ENDIF
-        AnyBranchExpression(subquery, subquery:WhereClause, { expression, allowAlias =>
+        SqlBranchExpressions.Any(subquery, subquery:WhereClause, { expression, allowAlias =>
             ValidateSubqueryExpressionQualifiers(expression, subquery:TableAliases, outerScope)
             RETURN FALSE
         })
@@ -98,10 +98,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF query == NULL
             RETURN
         ENDIF
-        FOREACH VAR expression IN query:SelectList
+        SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
             ValidateSpecialFunctionArithmeticExpression(expression)
-        NEXT
-        VisitValidationClauses(query, { item => ValidateSpecialFunctionArithmeticExpression(item) })
+            RETURN FALSE
+        }, FALSE, SqlBranchPass.Validation)
         FOREACH VAR derivedTable IN query:DerivedTables
             ValidateSpecialFunctionArithmetic(derivedTable:Value)
         NEXT
@@ -159,7 +159,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             ValidateNestedSubqueries(expression, nextScope)
         NEXT
-        VisitValidationClauses(query, { item => ValidateNestedSubqueries(item, nextScope) })
+        SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
+            ValidateNestedSubqueries(expression, nextScope)
+            RETURN FALSE
+        }, TRUE, SqlBranchPass.Validation)
         FOREACH VAR branch IN query:UnionBranches
             ValidateSelectSubqueries(branch, outerScope)
         NEXT

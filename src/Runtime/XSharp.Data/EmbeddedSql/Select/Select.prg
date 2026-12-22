@@ -534,7 +534,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL hasStarSelection := ContainsWildcardSelection(selectCtx:SelectList) AS LOGIC
-        LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
+        LOCAL sourceSet := SqlSelectSourceSet.OpenAll(selectCtx:TableList) AS SqlSelectSourceSet
         LOCAL tableNames := sourceSet:TableNames AS IList<STRING>
 
         VAR resultTable := SelectResultAlias(selectCtx)

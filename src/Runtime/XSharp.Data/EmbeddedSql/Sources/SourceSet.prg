@@ -20,28 +20,37 @@ INTERNAL CLASS SqlSelectSourceSet
         SELF:_openedAreas := List<IRdd>{}
         RETURN
 
-    INTERNAL METHOD OpenSource(tableName AS STRING) AS VOID
+    // Schema discovery leaves an existing alias unselected. Row execution
+    // selects it, just as opening a new work area would.
+    INTERNAL STATIC METHOD TryAcquire(tableName AS STRING, opened AS IList<IRdd>, context AS STRING, ;
+        actual OUT STRING, selectExisting := FALSE AS LOGIC) AS LOGIC
         IF Used(tableName)
-            DbSelectArea(tableName)
-            SELF:TableNames:Add(tableName)
-            RETURN
+            IF selectExisting
+                DbSelectArea(tableName)
+            ENDIF
+            actual := tableName
+            RETURN TRUE
         ENDIF
-        IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias, OUT VAR owned)
-            THROW Error{"Could not open table: " + tableName}
+        IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT actual, OUT VAR owned)
+            RETURN FALSE
         ENDIF
         IF owned
-            SELF:_openedAreas:Add(SqlWorkarea.GetRddRequired(openedAlias, "SELECT source"))
+            opened:Add(SqlWorkarea.GetRddRequired(actual, context))
         ENDIF
-        SELF:TableNames:Add(openedAlias)
+        RETURN TRUE
+
+    INTERNAL METHOD OpenSource(tableName AS STRING) AS VOID
+        IF !TryAcquire(tableName, SELF:_openedAreas, "SELECT source", OUT VAR actual, TRUE)
+            THROW Error{"Could not open table: " + tableName}
+        ENDIF
+        SELF:TableNames:Add(actual)
         RETURN
 
     INTERNAL METHOD CloseNewlyOpenedSources(statementFailure := NULL AS Exception) AS VOID
         SqlTableFiles.CloseSources(SELF:_openedAreas, statementFailure)
         RETURN
-END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareSelectSources(tableList AS IList<STRING>) AS SqlSelectSourceSet
+    INTERNAL STATIC METHOD OpenAll(tableList AS IList<STRING>) AS SqlSelectSourceSet
         VAR sources := SqlSelectSourceSet{}
         TRY
             FOREACH VAR tableName IN tableList

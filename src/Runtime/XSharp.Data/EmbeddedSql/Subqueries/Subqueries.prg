@@ -385,13 +385,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF !OpenScalarInferenceTables(derivedQuery, openedTables)
                     RETURN FALSE
                 ENDIF
-            ELSEIF !Used(tableName)
-                IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR actual, OUT VAR owned)
-                    RETURN FALSE
-                ENDIF
-                IF owned
-                    openedTables:Add(SqlWorkarea.GetRddRequired(actual, "scalar inference"))
-                ENDIF
+            ELSEIF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "scalar inference", OUT VAR _)
+                RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE

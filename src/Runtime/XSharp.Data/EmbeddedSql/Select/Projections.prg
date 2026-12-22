@@ -1436,17 +1436,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sourceWorkAreaScope:OpenDuplicateSources()
             VAR tableNames := List<STRING>{context:TableList:Count}
             FOREACH VAR tableName IN context:TableList
-                IF !Used(tableName)
-                    IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias, OUT VAR owned)
-                        THROW Error{"Could not open CREATE VIEW source table: " + tableName}
-                    ENDIF
-                    IF owned
-                        openedTables:Add(SqlWorkarea.GetRddRequired(openedAlias, "view source"))
-                    ENDIF
-                    tableNames:Add(openedAlias)
-                ELSE
-                    tableNames:Add(tableName)
+                IF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "view source", OUT VAR actual)
+                    THROW Error{"Could not open CREATE VIEW source table: " + tableName}
                 ENDIF
+                tableNames:Add(actual)
             NEXT
 
             VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}

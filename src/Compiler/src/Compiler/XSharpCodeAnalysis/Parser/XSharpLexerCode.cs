@@ -205,7 +205,14 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public bool HasPPMacros { get; private set; }
         public bool HasDocComments { get; private set; }
         public bool MustBeProcessed => HasPPMessages || HasPPUDCs || HasPPIncludes || HasPPMacros || HasPPIfdefs;
+        /// <summary>
+        /// Offset of the text of this lexer in the source file. Only used for expressions inside an interpolated string.
+        /// </summary>
         public int OffSet { get; set; } = 0;
+        /// <summary>
+        /// Current position including the offset. The positions of all tokens are based on this property.
+        /// </summary>
+        int CurrentIndex => InputStream.Index + OffSet;
         internal IList<ParseErrorData> LexErrors => _lexErrors;
         int LastToken => _lastToken.Type;
 
@@ -380,7 +387,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         #endregion
         void parseInit()
         {
-            _startCharIndex = InputStream.Index + OffSet;
+            _startCharIndex = CurrentIndex;
             _startColumn = Interpreter.Column;
             _startLine = Interpreter.Line;
             _tokenType = -2;
@@ -919,8 +926,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             while (!Eof() && !ExpectAny('\r', '\n'))
                 parseOne();
             parseType(TEXT_STRING_CONST);
-            Interpreter.Column += (InputStream.Index - _startCharIndex);
-            XSharpToken t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+            Interpreter.Column += (CurrentIndex - _startCharIndex);
+            XSharpToken t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
             Emit(t);
             _onTextLine = false;
             return t;
@@ -936,7 +943,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             //   for the syntax highlighting in VS we want to mark the comments in the proper color, so we generate separate tokens for the
             //   comments. These tokens are added to a list, because we are collecting them while determining the true nature of the SEMI token.
             parseOne(SEMI);
-            var t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+            var t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
             parseInit();
             do
             {
@@ -1549,8 +1556,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     else
                         parseOne(UNRECOGNIZED);
                 }
-                Interpreter.Column += (InputStream.Index - _startCharIndex);
-                t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+                Interpreter.Column += (CurrentIndex - _startCharIndex);
+                t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
                 Emit(t);
                 HandleNewLine();
                 if (t.Type == ML_COMMENT)
@@ -1728,7 +1735,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             if (_textSb.Length > 0)
             {
-                var token = TokenFactory.Create(this.SourcePair, type, _textSb.ToString(), channel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+                var token = TokenFactory.Create(this.SourcePair, type, _textSb.ToString(), channel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
                 pendingTokens.Add(token);
                 parseInit();
             }

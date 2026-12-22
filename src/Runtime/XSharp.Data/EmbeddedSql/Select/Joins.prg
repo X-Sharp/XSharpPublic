@@ -1139,10 +1139,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Bound both the number of seeks and the records visited before bitmap filtering.
     PRIVATE STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
-        RETURN records >= MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
+        RETURN records >= SqlBitmapAccess.MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
 
     PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC
-        RETURN SparseJoinKeys(records, keys) .AND. SupportsCdxProbes(rdd, records)
+        RETURN SparseJoinKeys(records, keys) .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, records)
 
     PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
@@ -1194,7 +1194,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    !SqlIndexHelper.HasCompleteKeyCoverage(order, records)
                     RETURN FALSE
                 ENDIF
-                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SmallCandidateLimit, ;
+                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SqlCdxProbe.SmallCandidateLimit, ;
                     { rec => count:Add(rec) }, field:Name, field:Ordinal)
                 // Join probes are not sorted. Rank validation must start afresh for every key.
                 VAR runs := SqlPointRuns{}
@@ -1318,7 +1318,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         VAR field := IIF(keys:Count == 1, JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
                         countOnly := field != NULL
-                        IF countOnly .AND. SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. CanBoundEndpoint(field)
+                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. CanBoundEndpoint(field)
                             indexLookup:CountBounds := SqlRangeBounds{}{RangeField := field, OrderNumber := indexLookup:TagOrder}
                         ENDIF
                     ENDIF

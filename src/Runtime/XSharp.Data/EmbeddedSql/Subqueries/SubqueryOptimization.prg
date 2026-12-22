@@ -287,14 +287,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR ordinal := bounds:RangeField:Ordinal
                 SqlIndexHelper.PositionIndex(rdd, fromTop, descending, bounds)
                 DO WHILE !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
-                    IF rows:Count == SmallCandidateLimit
+                    IF rows:Count == SqlCdxProbe.SmallCandidateLimit
                         RETURN FALSE
                     ENDIF
                     rows:Add((LONG)rdd:RecNo)
                     // Reject broad ranges in one skip without penalizing the shortest runs.
                     IF rows:Count == 8
                         VAR current := rdd:RecNo
-                        SqlWorkarea.SkipChecked(rdd, step * (SmallCandidateLimit + 1 - rows:Count))
+                        SqlWorkarea.SkipChecked(rdd, step * (SqlCdxProbe.SmallCandidateLimit + 1 - rows:Count))
                         IF !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
                             RETURN FALSE
                         ENDIF
@@ -321,7 +321,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             adjacent := SqlExpressionContext.Unwrap(pair:Right)
             leading := SqlExpressionContext.Unwrap(pair:Left)
         ENDDO
-        IF !SupportsCdxProbes(rdd, records) .OR. !CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
+        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
         ENDIF
         VAR term := QueryOptimizer.SelectPoints(leading, NULL, scope:AliasScope, rdd)
@@ -338,14 +338,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             term := terms[0]
         ENDIF
-        IF (term:Keys != NULL .AND. term:Keys:Count > SmallCandidateLimit) .OR. ;
+        IF (term:Keys != NULL .AND. term:Keys:Count > SqlCdxProbe.SmallCandidateLimit) .OR. ;
            !QueryOptimizer.BindSelectRange(term:Bounds)
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{}
-        VAR complete := IIF(term:IsPoint, CollectPointRecords(rdd, term, rows), ;
+        VAR complete := IIF(term:IsPoint, SqlBitmapAccess.CollectPointRecords(rdd, term, rows), ;
             CollectCorrelationRange(rdd, term:Bounds, rows))
-        IF !complete .OR. rows:Count > SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
+        IF !complete .OR. rows:Count > SqlCdxProbe.SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
            !SqlJoinHashLookup.ValidateRecords(rdd, rows)
             RETURN NULL
         ENDIF
@@ -373,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR item IN keys
                 VAR start := rows:Count
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexProbes)
-                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(item:Key, Math.Min(SmallCandidateLimit, limit - start), ;
+                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(item:Key, Math.Min(SqlCdxProbe.SmallCandidateLimit, limit - start), ;
                     collect, field:Name, field:Ordinal, reverse)
                 VAR hits := rows:Count - start
                 VAR count := SqlCdxProbe.MeasurePointRun(rdd, bounds, item:Key, records, hits, complete, REF runs)
@@ -394,7 +394,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Publish only a complete trial. A failed trial must leave every accumulator empty.
     PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationScan, innerRdd AS IRdd, records AS LONG, bitmap AS RecordBitmap) AS List<LONG>
-        IF !SupportsCdxProbes(innerRdd, records)
+        IF !SqlBitmapAccess.SupportsCdxProbes(innerRdd, records)
             RETURN NULL
         ENDIF
         VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
@@ -406,7 +406,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR population := bitmap?:CountMatches() ?? records
-        IF population < MinCdxProbeRows
+        IF population < SqlBitmapAccess.MinCdxProbeRows
             RETURN NULL
         ENDIF
         VAR outerCount := (LONG)outerRdd:RecCount
@@ -447,7 +447,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
         // Cap speculative work for a few hot keys even on a very large table.
-        VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SmallCandidateLimit)
+        VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SqlCdxProbe.SmallCandidateLimit)
         VAR firstOnly := scan:ExistsOnly .AND. scan:Remainder == NULL
         VAR spans := 0
         IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(innerRdd, { =>

@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
         aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
             RETURN TRUE
@@ -64,7 +64,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN IsSelectProjectionNullable(binaryExpression:Left, aliases, nullExtendedTables) .OR. ;
                    IsSelectProjectionNullable(binaryExpression:Right, aliases, nullExtendedTables)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN IsFunctionCallNullable(functionCall, aliases, nullExtendedTables)
+            RETURN SqlFunctionInference.IsNullable(functionCall, aliases, nullExtendedTables)
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
                 IF IsSelectProjectionNullable(child, aliases, nullExtendedTables)

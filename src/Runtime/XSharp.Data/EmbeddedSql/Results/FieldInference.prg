@@ -37,7 +37,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR definition := AggregateOperand(argument, aliases, derivedTables, schemaCache)
         RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
 
-    PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
@@ -162,7 +162,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN innerDef
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN InferFunctionFieldDefinition(functionCall, aliases, derivedTables, subqueryResults, schemaCache)
+            VAR inference := SqlFunctionInference{aliases, derivedTables, subqueryResults, schemaCache}
+            RETURN inference:Infer(functionCall)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
             RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables, subqueryResults, schemaCache)
         ELSEIF expression IS SqlCompositeExpressionContext
@@ -219,23 +220,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN SqlFieldDefinition{NULL, "Q", Math.Max(1, binLen), 0, NULL, flags}
         END SWITCH
-        RETURN NULL
-
-    PRIVATE STATIC METHOD TemporalProjectionType(callExpression AS SqlFunctionCallExpressionContext) AS STRING
-        IF callExpression:FunctionToken == NULL
-            RETURN NULL
-        ENDIF
-        VAR tokenType := callExpression:FunctionToken:Type
-        LOCAL argCount := IIF(callExpression:Exprs != NULL, callExpression:Exprs:Count, 0) AS INT
-        IF tokenType == XTokenType.FN_DATE .AND. (argCount == 0 .OR. argCount == 3)
-            RETURN "D"
-        ELSEIF tokenType == XTokenType.FN_DATETIME .AND. (argCount == 0 .OR. (argCount >= 3 .AND. argCount <= 6))
-            RETURN "T"
-        ELSEIF tokenType == XTokenType.FN_DTOT
-            RETURN "T"
-        ELSEIF tokenType == XTokenType.FN_TTOD
-            RETURN "D"
-        ENDIF
         RETURN NULL
 
     PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition

@@ -31,6 +31,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN context
 
+    // VFP checks the predicate on the current record before moving to the first
+    // candidate. Do not execute user code, object properties or subqueries twice.
+    PRIVATE STATIC METHOD CanCheckInitialPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS LOGIC
+        IF expression IS SqlNameExpressionContext VAR name
+            RETURN scope:TryResolveField(name, OUT VAR _, OUT VAR _, FALSE)
+        ENDIF
+        IF expression IS SqlAggregateExpressionContext .OR. expression IS SqlSimpleExpressionContext .OR. ;
+           expression IS SqlSubqueryExpressionContext .OR. (expression IS SqlFunctionCallExpressionContext VAR fn .AND. ;
+           !SqlFunctionMetadata.IsSqlScalar(fn))
+            RETURN FALSE
+        ENDIF
+        LOCAL safe := TRUE AS LOGIC
+        expression:ForEachChild({ child => safe := safe .AND. CanCheckInitialPredicate(child, scope) })
+        RETURN safe
+
+    PRIVATE STATIC METHOD CheckInitialPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+        predicate := NULL AS SqlExpressionPlan) AS VOID
+        IF !CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
+            predicate ??= SqlExpressionExecutor.CompilePredicate(expression, SqlExpressionEvaluationContext{scope, NULL, NULL, NULL})
+            MatchesPredicate(predicate)
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasSetSubquery := FALSE AS LOGIC) AS VOID
         IF whereClause == NULL
@@ -55,6 +78,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext, plan:WhereFacts)
+        IF plan:OuterScope:OwnAliases:Count == 1
+            CheckInitialPredicate(whereClause, plan:OuterScope:AliasScope, plan:WherePlan)
+        ENDIF
         IF plan:WhereNeedsSubqueryRefresh
             plan:Qualification := ScalarQualification(whereClause, REF plan:WherePlan, plan:WhereFacts, plan:OuterScope)
         ENDIF

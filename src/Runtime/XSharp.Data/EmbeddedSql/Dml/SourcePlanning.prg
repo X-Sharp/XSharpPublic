@@ -95,6 +95,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         ENDIF
         ValidateColumns(whereClause, scope)
+        IF aliases:Count > 1
+            CheckInitialPredicate(whereClause, scope)
+        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;

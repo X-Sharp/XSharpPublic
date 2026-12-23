@@ -523,21 +523,20 @@ namespace XSharp.Syntax.Tests
                 Assert.Equal(BothOk, Oracle(src, memvars: options.SupportsMemvars));
             }
             // the prefix NOT keeps its operand, also in front of a name, a call and a parenthesis. Behind a parenthesis AND / OR / XOR
-            // followed by a name are binary operators; followed by '(' the parenthesis is a cast of the call and(b), as ANTLR reads it
-            // (probe: typeCast with the operand keywordsoft 'and' called; CanFollowCast does not reject the FoxPro word operators)
-            const string casts = "FUNCTION F\r\nx := not a\r\nx := not F(1)\r\nx := not (b)\r\nx := (a) and (b)\r\nx := (a) or b\r\nx := (a) xor (b)\r\n";
+            // are binary operators, also when followed by '(' (CanFollowCast rejects the FoxPro word operators)
+            const string operators = "FUNCTION F\r\nx := not a\r\nx := not F(1)\r\nx := not (b)\r\nx := (a) and (b)\r\nx := (a) or b\r\nx := (a) xor (b)\r\n";
             foreach (var mode in Modes)
             {
-                var tree = Parse(casts, FoxNoMemvars, mode);
+                var tree = Parse(operators, FoxNoMemvars, mode);
                 Assert.Empty(tree.GetParseDiagnostics());
                 Assert.Equal(new[]
                 {
                     "Assignment[Name, Unary(not)[Name]]", "Assignment[Name, Unary(not)[Invocation[Name, Args(1)]]]", "Assignment[Name, Unary(not)[Paren[Name]]]",
-                    "Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]", "Assignment[Name, Binary(or)[Paren[Name], Name]]",
-                    "Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]",
+                    "Assignment[Name, Binary(and)[Paren[Name], Paren[Name]]]", "Assignment[Name, Binary(or)[Paren[Name], Name]]",
+                    "Assignment[Name, Binary(xor)[Paren[Name], Paren[Name]]]",
                 }, Assert.IsType<FunctionDeclarationSyntax>(tree.Root.Members.Single()).Body.Statements.Select(ShapeOf));
             }
-            Assert.Equal(BothOk, Oracle(casts, memvars: false));
+            Assert.Equal(BothOk, Oracle(operators, memvars: false));
         }
 
         /// <summary>
@@ -568,12 +567,12 @@ namespace XSharp.Syntax.Tests
 
         /// <summary>
         /// <c>IF (x) THEN</c> and <c>ELSEIF (y) THEN</c> in FoxPro are an IF / ELSEIF whose condition is a cast of the name
-        /// THEN to the type x (THEN is a soft keyword, XSharp.g4 keywordsoft), and <c>IF (a) AND (b)</c> / <c>x := (a) AND (b)</c> a cast of the
-        /// call AND(b): the ANTLR tree in SLL and in LL mode (probe of the reviewer's antlrtree script: condBlock (expression ( datatype x )
-        /// (expression ... keywordsoft THEN))). Pinned with the oracle.
+        /// THEN to the type x (THEN is a soft keyword, XSharp.g4 keywordsoft): the ANTLR tree in SLL and in LL mode (probe of the
+        /// reviewer's antlrtree script: condBlock (expression ( datatype x ) (expression ... keywordsoft THEN))).
+        /// <c>IF (a) AND (b)</c> / <c>x := (a) AND (b)</c> are the operator AND. Pinned with the oracle.
         /// </summary>
         [Fact]
-        public void FoxThenAndParenthesisAnd_AreCasts()
+        public void FoxThenBehindParenthesis_IsCast_AndIsOperator()
         {
             const string src = "FUNCTION F\r\nIF (x) THEN\r\n? 1\r\nELSEIF (y) THEN\r\n? 2\r\nENDIF\r\nIF (a) AND (b)\r\nENDIF\r\nx := (a) AND (b)\r\n";
             foreach (var options in new[] { FoxMemvars, FoxNoMemvars })
@@ -590,8 +589,8 @@ namespace XSharp.Syntax.Tests
                     var elseIf = Assert.Single(first.ElseIfClauses);
                     Assert.Equal("Cast[Id(y), Name]", TreeDump.Shape(elseIf.Condition));
                     Assert.Equal("THEN", Assert.IsType<NameExpressionSyntax>(Assert.IsType<CastExpressionSyntax>(elseIf.Condition).Expression).Identifier.Text);
-                    Assert.Equal("Cast[Id(a), Invocation[Name, Args(1)]]", TreeDump.Shape(Assert.IsType<IfStatementSyntax>(body[1]).Condition));
-                    Assert.Equal("Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]", ShapeOf(body[2]));
+                    Assert.Equal("Binary(AND)[Paren[Name], Paren[Name]]", TreeDump.Shape(Assert.IsType<IfStatementSyntax>(body[1]).Condition));
+                    Assert.Equal("Assignment[Name, Binary(AND)[Paren[Name], Paren[Name]]]", ShapeOf(body[2]));
                 }
                 Assert.Equal(BothOk, Oracle(src, memvars: options.SupportsMemvars));
             }

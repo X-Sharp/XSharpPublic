@@ -831,14 +831,14 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// The tokens behind the ')' of a cast whose type is not a single type keyword that CanFollowCast (XSharpParserCode.cs, from
-        /// Roslyn's LanguageParser) rejects and that can start an expression (operators, openers and the soft keywords DEFAULT, SWITCH
-        /// and ASTYPE); the other tokens of its list (')', ',', EOS, the assignment and comparison operators, ...) cannot start the
-        /// operand anyway.
+        /// Roslyn's LanguageParser) rejects and that can start an expression (operators, openers, the soft keywords DEFAULT, SWITCH
+        /// and ASTYPE, and the FoxPro operators AND, OR and XOR, which can also be names); the other tokens of its list (')', ',', EOS,
+        /// the assignment and comparison operators, ...) cannot start the operand anyway.
         /// </summary>
         private static bool IsRejectedCastFollower(XsSyntaxKind kind)
             => kind is XsSyntaxKind.PLUS or XsSyntaxKind.MINUS or XsSyntaxKind.TILDE or XsSyntaxKind.AMP or XsSyntaxKind.INC or XsSyntaxKind.DEC
                 or XsSyntaxKind.COLON or XsSyntaxKind.DOT or XsSyntaxKind.LT or XsSyntaxKind.DEFAULT or XsSyntaxKind.SWITCH or XsSyntaxKind.ASTYPE
-                or XsSyntaxKind.IS;
+                or XsSyntaxKind.IS or XsSyntaxKind.FOX_AND or XsSyntaxKind.FOX_OR or XsSyntaxKind.FOX_XOR;
 
         /// <summary>
         /// The token at <paramref name="offset"/> starts the operand of a cast: an expression start, and for a soft keyword (NINT,

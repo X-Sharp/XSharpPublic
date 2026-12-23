@@ -407,6 +407,28 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>
+        /// FoxPro: AND, OR and XOR behind (name) are the operator, not a variable of that name behind a cast (CanFollowCast in
+        /// XSharpParserCode.cs). Behind a single type keyword the cast stays.
+        /// </summary>
+        [Theory]
+        [InlineData("IF (o.Prop) AND (x)\r\nENDIF")]
+        [InlineData("IF (o.Prop) OR (x)\r\nENDIF")]
+        [InlineData("IF (o.Prop) XOR (x)\r\nENDIF")]
+        [InlineData("x = (o.Prop) AND x OR (x) AND NOT (o.Prop)")]
+        [InlineData("x = (o.Prop) .AND. (x)")]
+        [InlineData("x = (INT) AND")]
+        [InlineData("x = (INT) OR (1)")]
+        public void FoxLogicalOperatorBehindParentheses_BridgedTreeEqualsAntlr(string statement)
+        {
+            var source = "FUNCTION F(o, x)\r\n" + statement + "\r\nRETURN x\r\n";
+            var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor("FoxPro", null, noStdDef: false));
+            Assert.False(fe.AntlrError, statement);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, statement + ": " + reason);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
         [Theory]
         [InlineData("x := TYPEOF(Dictionary<INT,>)")]
         [InlineData("x := TYPEOF(Dictionary<,INT>)")]

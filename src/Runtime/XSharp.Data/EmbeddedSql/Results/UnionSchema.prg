@@ -78,6 +78,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         IF requireSingleColumn
             mergedSingleField := mergedDefs[0]
+            // Mixed Memo arms need each branch's stored padding. DateTime may
+            // require Date promotion or nullable blank conversion at the merge.
+            IF mergedSingleField:FieldType == DbFieldType.Memo .OR. mergedSingleField:FieldType == DbFieldType.DateTime
+                RETURN FALSE
+            ENDIF
         ENDIF
         RETURN TRUE
 END CLASS

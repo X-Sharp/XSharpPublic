@@ -57,9 +57,12 @@ INTERNAL CLASS SqlSelectProjection
         ENDIF
         RETURN NULL
 
-    // A scalar expression may be shorter than its declared width. Cap longer
-    // branches at that width without adding any padding to shorter values.
-    INTERNAL STATIC METHOD ScalarConversion(expression AS SqlExpressionContext, column AS SqlFieldDefinition) AS SqlFieldDefinition
+    // DISTINCT and ORDER BY aliases see the projected width. Variable text in a
+    // scalar subquery uses a Varchar definition so shorter values stay unpadded.
+    INTERNAL STATIC METHOD ProjectionConversion(expression AS SqlExpressionContext, column AS SqlFieldDefinition) AS SqlFieldDefinition
+        IF SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext
+            RETURN NULL
+        ENDIF
         IF column?:FieldType == DbFieldType.VarChar .OR. column?:FieldType == DbFieldType.Character
             RETURN column
         ENDIF
@@ -72,6 +75,9 @@ INTERNAL CLASS SqlSelectProjection
         IF column:FieldType == DbFieldType.VarChar .OR. column:FieldType == DbFieldType.Character
             IF value:IsString .AND. ((STRING)value):Length > column:Width
                 RETURN ((STRING)value):Substring(0, column:Width)
+            ENDIF
+            IF column:FieldType == DbFieldType.Character
+                RETURN PadCharacter(value, column:Width)
             ENDIF
         ELSEIF value:IsNumeric
             IF column:FieldType == DbFieldType.Integer
@@ -87,6 +93,9 @@ INTERNAL CLASS SqlSelectProjection
     INTERNAL STATIC METHOD UnionValue(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
         IF column?:FieldType == DbFieldType.Character
             RETURN PadCharacter(value, column:Width)
+        ENDIF
+        IF column?:FieldType == DbFieldType.VarChar .AND. value:IsString
+            RETURN ((STRING)value):TrimEnd(c' ')
         ENDIF
         IF column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float
             RETURN ConvertValue(value, column)
@@ -169,8 +178,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 fieldInfo := SubqueryOutputField(expression, fieldInfo, subquery:Kind)
             ENDIF
             projection:FieldDefinition := fieldInfo
-            projection:Conversion := IIF(subquery?:Kind == SqlInMemorySubqueryKind.Scalar, ;
-                SqlSelectProjection.ScalarConversion(expression, fieldInfo), SqlSelectProjection.NumericConversion(expression, fieldInfo))
+            projection:Conversion := IIF(subquery?:Kind == SqlInMemorySubqueryKind.ValueList, ;
+                SqlSelectProjection.NumericConversion(expression, fieldInfo), SqlSelectProjection.ProjectionConversion(expression, fieldInfo))
 
             LOCAL projectionNullable AS LOGIC
             IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext

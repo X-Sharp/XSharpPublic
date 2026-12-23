@@ -163,7 +163,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             orderFieldIndices[orderIndex + 1] := fieldIndex
             // Compare at the merged width and scale, including secondary key ties.
             VAR column := firstStruct[fieldIndex]
-            IF column:FieldType == DbFieldType.Character .OR. column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
+            IF column:FieldType == DbFieldType.Character .OR. column:FieldType == DbFieldType.VarChar .OR. ;
+               column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
                 FOREACH VAR row IN unionRows
                     row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], column)
                 NEXT

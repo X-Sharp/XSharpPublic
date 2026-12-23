@@ -306,6 +306,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 ValidateSubqueryReferences(branch, scope)
                 item:Definition := InferCorrelatedScalarResultFieldDefinition(branch, scope)
+                IF !CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
+                    EXIT
+                ENDIF
             CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 EXIT
             END TRY
@@ -342,7 +345,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
-                VAR conversion := SqlSelectProjection.NumericConversion(item:Aggregate, item:Definition)
+                VAR conversion := SqlSelectProjection.ProjectionConversion(item:Aggregate, item:Definition)
                 VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
                 FOREACH VAR group IN context:Groups
                     values:Add(group:KeyValues, SqlSelectProjection.ConvertValue(group:Value(slot, kind), conversion))
@@ -460,9 +463,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             defaultValue := 0
         ENDIF
         LOCAL conversion := NULL AS SqlFieldDefinition
-        IF !(projExpr IS SqlNameExpressionContext) .AND. (!isAggregate .OR. !SqlAggregateState.IsCount(aggFunction))
+        IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
             VAR field := InferScalarProjectionFieldDefinition(projExpr, subquery:TableAliases, subquery:DerivedTables)
-            conversion := SqlSelectProjection.ScalarConversion(projExpr, field)
+            IF !CanBypassSubqueryStorage(projExpr, field, subquery:TableAliases)
+                RETURN NULL
+            ENDIF
+            conversion := SqlSelectProjection.ProjectionConversion(projExpr, SubqueryOutputField(projExpr, field))
         ENDIF
         IF directCount
             // A successful CDX count fills this same map and bypasses the row callback.

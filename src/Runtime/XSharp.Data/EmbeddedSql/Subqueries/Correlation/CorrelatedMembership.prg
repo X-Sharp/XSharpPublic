@@ -224,6 +224,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF valueFieldPos <= 0 .OR. !TryBindCorrelation(subquery, outerScope, allowProbe, OUT VAR scan, valueFieldPos)
             RETURN NULL
         ENDIF
+        VAR valueField := innerRdd:GetField(valueFieldPos)
+        IF valueField:FieldType == DbFieldType.DateTime .AND. valueField:IsNullable
+            RETURN NULL
+        ENDIF
 
         VAR order := XTokenType.EQ
         IF inExpression:IsQuantified()
@@ -234,8 +238,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR op := inExpression:Op:Type
             IF op != XTokenType.EQ .AND. op != XTokenType.NEQ .AND. op != XTokenType.POUND
-                VAR field := innerRdd:GetField(valueFieldPos)
-                IF !SqlKeySemantics.SupportsOrderedKey(probe) .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. probe:FieldType != field:FieldType
+                IF !SqlKeySemantics.SupportsOrderedKey(probe) .OR. !SqlKeySemantics.SupportsOrderedKey(valueField) .OR. ;
+                   probe:FieldType != valueField:FieldType
                     RETURN NULL
                 ENDIF
                 order := SqlMembershipBucket.ExtremumOperator(op, inExpression:LeadingToken:Type == XTokenType.ALL)

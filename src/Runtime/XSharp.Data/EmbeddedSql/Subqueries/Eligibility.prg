@@ -42,6 +42,39 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
             SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
 
+    PRIVATE STATIC METHOD CanBypassSubqueryStorage(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+        aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        IF column == NULL
+            RETURN TRUE
+        ENDIF
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF column:FieldType == DbFieldType.DateTime
+            // DBFVFP promotes dates, stores whole seconds and maps blank nullable timestamps to NULL.
+            RETURN operand IS SqlNameExpressionContext .AND. !column:Flags:HasFlag(DBFFieldFlags.Nullable)
+        ENDIF
+        IF column:FieldType != DbFieldType.Number .AND. column:FieldType != DbFieldType.Float
+            RETURN TRUE
+        ENDIF
+        IF operand IS SqlAggregateExpressionContext VAR aggregate .AND. ;
+           (aggregate:FunctionToken:Type == XTokenType.MIN .OR. aggregate:FunctionToken:Type == XTokenType.MAX)
+            operand := SqlExpressionContext.Unwrap(aggregate:Argument)
+        ENDIF
+        IF !(operand IS SqlCastExpressionContext VAR castExpr)
+            RETURN TRUE
+        ENDIF
+        // A narrowing cast can overflow after rounding. Keep the cursor's actual
+        // write error, and decide before evaluating any row or callback.
+        VAR source := InferScalarProjectionFieldDefinition(castExpr:Expr, aliases)
+        VAR available := column:Width - IIF(column:Decimals > 0, column:Decimals + 1, 0)
+        IF source?:FieldType == DbFieldType.Integer
+            RETURN available >= 11
+        ENDIF
+        IF source == NULL .OR. (source:FieldType != DbFieldType.Number .AND. source:FieldType != DbFieldType.Float)
+            RETURN FALSE
+        ENDIF
+        VAR required := source:Width - IIF(source:Decimals > 0, source:Decimals + 1, 0)
+        RETURN required + IIF(source:Decimals > column:Decimals, 1, 0) <= available
+
     PRIVATE STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         plan AS SqlSelectOutputPlan) AS LOGIC
         IF plan:HasDynamicProjections

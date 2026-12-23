@@ -16,6 +16,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER SyntaxError := 10
     MEMBER InvalidFunctionArgument := 11
     MEMBER VariableNotFound := 12
+    MEMBER AliasNotFound := 13
     MEMBER NumericOverflow := 39
     MEMBER InvalidFieldDefinition := 47
     MEMBER TooFewInsertValues := 94
@@ -29,6 +30,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER RecordRuleViolation := 1583
     MEMBER FileAccessDenied := 1705
     MEMBER InvalidFieldWidthOrDecimals := 1713
+    MEMBER InvalidCorrelation := 1801
     MEMBER InvalidHavingClause := 1803
     MEMBER ColumnNotFound := 1806
     MEMBER InvalidGroupByClause := 1807

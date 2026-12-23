@@ -80,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR openedTables := List<SqlOwnedCursor>{}
         LOCAL statementFailure := NULL AS Exception
         TRY
-            IF !OpenScalarInferenceTables(query, openedTables)
+            IF !OpenInferenceTables(query, openedTables)
                 RETURN NULL
             ENDIF
             VAR branchScope := SqlAliasScope{query:TableAliases, outerScope?:AliasScope}
@@ -90,7 +90,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SubqueryOutputField(query:SelectList[0], merged)
             ENDIF
             FOREACH VAR branch IN query:UnionBranches
-                IF branch:SelectList:Count != 1 .OR. !OpenScalarInferenceTables(branch, openedTables)
+                IF branch:SelectList:Count != 1 .OR. !OpenInferenceTables(branch, openedTables)
                     RETURN NULL
                 ENDIF
                 VAR nextScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
@@ -105,24 +105,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            TRY
-                SqlTableFiles.CloseSources(openedTables, statementFailure)
-            FINALLY
-                areaScope:Restore()
-            END TRY
+            CloseInferenceTables(openedTables, areaScope, statementFailure)
         END TRY
 
-    PRIVATE STATIC METHOD OpenScalarInferenceTables(query AS FoxSelectContext, ;
+    PRIVATE STATIC METHOD CloseInferenceTables(openedTables AS List<SqlOwnedCursor>, ;
+        areaScope AS SqlWorkAreaScope, statementFailure AS Exception) AS VOID
+        TRY
+            SqlTableFiles.CloseSources(openedTables, statementFailure)
+        FINALLY
+            areaScope:Restore()
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD OpenInferenceTables(query AS FoxSelectContext, ;
         openedTables AS IList<SqlOwnedCursor>) AS LOGIC
         IF query == NULL
             RETURN TRUE
         ENDIF
         FOREACH VAR tableName IN query:TableList
             IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
-                IF !OpenScalarInferenceTables(derivedQuery, openedTables)
+                IF !OpenInferenceTables(derivedQuery, openedTables)
                     RETURN FALSE
                 ENDIF
-            ELSEIF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "scalar inference", OUT VAR _)
+            ELSEIF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "SQL column binding", OUT VAR _)
                 RETURN FALSE
             ENDIF
         NEXT

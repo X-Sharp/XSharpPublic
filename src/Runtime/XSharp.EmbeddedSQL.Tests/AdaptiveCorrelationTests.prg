@@ -137,7 +137,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(sql + " AND ((r.Part) == Seq AND r.Code = 'B '))", {{2}})
                 VerifySqlOptimization("CorrelatedExistsPlans", plans)
                 plans := SqlOptimizationCount("CorrelatedExistsPlans")
-                BroadRangeTests.VerifyRows(sql + " OR r.Part = k.Seq)", {{1}, {2}, {3}, {4}})
+                BroadRangeTests.VerifyRows(WhereExists + "corr_keys.Id = Id OR r.Part = corr_keys.Seq)", {{1}, {2}, {3}, {4}})
                 BroadRangeTests.VerifyRows(sql + " AND r.Part < k.Seq)", {{2}, {3}})
                 BroadRangeTests.VerifyRows(WhereExists + "(Id) == r.Id)", {{1}, {2}, {3}, {4}})
                 DbSetFilter("Part > 0")

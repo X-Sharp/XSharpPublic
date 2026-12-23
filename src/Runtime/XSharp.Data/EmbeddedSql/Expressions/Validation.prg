@@ -16,14 +16,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Bind names after opening the sources, before an empty scan or a short-circuit
     // can hide a missing column. Do not evaluate the expressions themselves.
     PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope) AS VOID
+        FOREACH VAR item IN query:SelectList
+            ValidateColumns(item, scope, NULL, TRUE)
+        NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
             ValidateColumns(expression, scope, IIF(allowAlias, query, NULL))
             RETURN FALSE
-        }, FALSE, SqlBranchPass.ColumnBinding)
+        }, TRUE, SqlBranchPass.ColumnBinding)
+        IF scope:Parent != NULL .AND. query:WhereClause != NULL
+            ValidateCorrelation(query:WhereClause, scope)
+        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD ValidateColumns(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
-        output := NULL AS FoxSelectContext) AS VOID
+        output := NULL AS FoxSelectContext, projection := FALSE AS LOGIC) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
@@ -32,6 +38,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             IF !field:IsMemoryVariable(scope) .AND. SqlAliasScope.TryResolveName(field, scope, OUT VAR table)
+                IF projection .AND. scope:Parent != NULL .AND. ;
+                   scope:TryResolveField(field, OUT VAR _, OUT VAR depth) .AND. depth > 0
+                    IF String.IsNullOrEmpty(field:Table)
+                        THROW MissingColumn(field:Name)
+                    ELSEIF !Used(field:Table)
+                        THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Alias '" + field:Table + "' is not found.")
+                    ENDIF
+                ENDIF
                 IF SqlWorkarea.TryGetRdd(table)?:FieldIndex(field:Name) > 0
                     RETURN
                 ENDIF
@@ -44,9 +58,78 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             THROW MissingColumn(field:Name)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR nested
+            ValidateNestedColumns(nested:Subquery, scope)
         ENDIF
-        expression:ForEachChild({ child => ValidateColumns(child, scope, output) })
+        expression:ForEachChild({ child => ValidateColumns(child, scope, output, projection) })
         RETURN
+
+    PRIVATE STATIC METHOD ValidateNestedColumns(query AS FoxSelectContext, parent AS SqlAliasScope) AS VOID
+        // Unopened sources can shadow outer names. Derived schemas become
+        // available when materialized, so leave those branches to SELECT.
+        IF query:DerivedTables:Count == 0
+            VAR scope := SqlAliasScope{query:TableAliases, parent}
+            IF AreAllAliasesOpen(query:TableAliases)
+                ValidateSelectColumns(query, scope)
+            ELSE
+                VAR area := SqlWorkAreaScope.Capture()
+                VAR opened := List<SqlOwnedCursor>{}
+                LOCAL statementFailure := NULL AS Exception
+                TRY
+                    IF OpenInferenceTables(query, opened) .AND. AreAllAliasesOpen(query:TableAliases)
+                        ValidateSelectColumns(query, scope)
+                    ENDIF
+                CATCH failure AS Exception
+                    statementFailure := failure
+                    THROW
+                FINALLY
+                    CloseInferenceTables(opened, area, statementFailure)
+                END TRY
+            ENDIF
+        ENDIF
+        FOREACH VAR branch IN query:UnionBranches
+            ValidateNestedColumns(branch, parent)
+        NEXT
+        RETURN
+
+    // In a correlated WHERE each outer reference must stand alone opposite an
+    // inner expression. OR cannot combine a correlation with other predicates.
+    PRIVATE STATIC METHOD ValidateCorrelation(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS VOID
+        VAR term := SqlExpressionContext.Unwrap(expression)
+        IF term IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            ValidateCorrelation(pair:Left, scope)
+            ValidateCorrelation(pair:Right, scope)
+            RETURN
+        ELSEIF term IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.NOT
+            ValidateCorrelation(prefix:Expr, scope)
+            RETURN
+        ENDIF
+        IF term IS SqlCompareExpressionContext VAR comparison
+            VAR left := SqlExpressionContext.Unwrap(comparison:Left)
+            VAR right := SqlExpressionContext.Unwrap(comparison:Right)
+            VAR leftScope := CorrelationDepth(left, scope)
+            VAR rightScope := CorrelationDepth(right, scope)
+            IF (leftScope <= 0 .AND. rightScope <= 0) .OR. ;
+               (left IS SqlNameExpressionContext .AND. leftScope > 0 .AND. rightScope == 0) .OR. ;
+               (right IS SqlNameExpressionContext .AND. rightScope > 0 .AND. leftScope == 0)
+                RETURN
+            ENDIF
+        ELSEIF CorrelationDepth(term, scope) <= 0
+            RETURN
+        ENDIF
+        THROW SqlErrors.Create(SqlErrorCode.InvalidCorrelation, "SQL: Error correlating fields.")
+
+    // Maximum lexical depth, or -1 for an expression without SQL fields.
+    PRIVATE STATIC METHOD CorrelationDepth(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS INT
+        LOCAL depth := -1 AS INT
+        IF expression IS SqlNameExpressionContext VAR field
+            IF String.IsNullOrEmpty(field:Table) .OR. scope:ContainsAliasKey(field:Table)
+                scope:TryResolveField(field, OUT VAR _, OUT depth)
+            ENDIF
+        ELSE
+            expression:ForEachChild({ child => depth := Math.Max(depth, CorrelationDepth(child, scope)) })
+        ENDIF
+        RETURN depth
 
     PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
         RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")

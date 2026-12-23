@@ -3827,7 +3827,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     ENDIF
     VerifyTable(3, "Correlated ANY should evaluate its set for each outer row", TRUE, {{1}, {2}, {3}})
     SELECT p.Id FROM nested_parent p WHERE EXISTS ( ;
-        SELECT c.Id FROM nested_child c WHERE c.Id = (p.Id + 0))
+        SELECT c.Id FROM nested_child c WHERE (c.Id + 0) = p.Id)
     VerifyTable(2, "Correlation through nested arithmetic should be detected", ;
         TRUE, {{2}, {4}})
     SELECT p.Id FROM nested_parent p WHERE NOT (p.Id = ANY (SELECT c.Id FROM nested_child c WHERE c.Label = "null"))
@@ -4031,7 +4031,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     ENDIF
 
     scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    SELECT p.Id, (SELECT c.Id FROM nested_scalar_unique c WHERE c.Id = p.Id OR p.Id = 999) AS ChildId ;
+    SELECT p.Id, (SELECT c.Id FROM nested_scalar_unique c WHERE c.Id = nested_parent_duplicates.Id OR nested_parent_duplicates.Id = 999) AS ChildId ;
         FROM nested_parent_duplicates p
     IF SqlOptimizationCount("CorrelatedScalarCachePlans") != scalarCachePlansBefore
         THROW Exception{"OR-correlated scalar subqueries should remain on the safe uncached path"}
@@ -4336,7 +4336,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ENDIF
     END TRY
 
-    SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT p.Id FROM nested_child c WHERE c.Id > 0) ORDER BY p.Id
+    SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT nested_parent.Id FROM nested_child c WHERE c.Id > 0) ORDER BY p.Id
     VerifyTable(4, "Correlated IN projecting an outer column should match non-NULL outer rows when inner is non-empty", TRUE, {{1}, {2}, {3}, {4}})
 
     IF Used("nested_parent")
@@ -6764,7 +6764,7 @@ FUNCTION TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS
         // 5. Zero-temp-DBF non-equality correlated EXISTS and self-correlated non-equality EXISTS.
         LOCAL existsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
         SELECT o.Id FROM sp_outer o ;
-            WHERE EXISTS (SELECT 1 FROM sp_inner i WHERE i.Status = "PAID" AND i.Price > o.Id * 15) ;
+            WHERE EXISTS (SELECT 1 FROM sp_inner i WHERE i.Status = "PAID" AND i.Price / 15 > o.Id) ;
             ORDER BY o.Id INTO CURSOR sp_res
         Xunit.Assert.True(SqlOptimizationCount("ExistsExecutions") > existsBefore)
         VerifyTable(3, "Non-equality correlated EXISTS should evaluate accurately in memory", FALSE, ;
@@ -8103,6 +8103,11 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         CREATE TABLE ecs_disk_shd FREE (OrdId I, CustId I)
         INSERT INTO ecs_disk_shd VALUES (1, 99)
         USE IN ecs_disk_shd
+        VAR diskError := Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT CustId FROM ecs_cust WHERE .F. AND CustId IN (SELECT CustId FROM ecs_disk_ord) INTO CURSOR ecs_err
+        })
+        Xunit.Assert.Equal(1806u, diskError:SubCode)
+        Xunit.Assert.False(Used("ecs_disk_ord"))
         SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_disk_ord WHERE Cid = CustId) ORDER BY CustId INTO CURSOR ecs_res
         VerifyTable(2, "Unopened disk DBF inner table should resolve unqualified outer column", TRUE, {{1}, {3}})
         Xunit.Assert.False(Used("ecs_disk_ord"))
@@ -8128,7 +8133,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         SET DELETED OFF
 
         // 2. Correlation in subquery SELECT list (and non-stale memoization guard).
-        SELECT c.CustId, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax ;
+        SELECT c.CustId, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
         VerifyTable(4, "Correlated subquery SELECT list should evaluate outer column expressions", TRUE, ;
             {{1, 75.00}, {2, 110.00}, {3, 200.00}, {4, .NULL.}})
@@ -8139,13 +8144,13 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         CREATE CURSOR ecs_memo_c (KeyVal I, Amt I)
         INSERT INTO ecs_memo_c VALUES (10, 100)
         VAR memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-        SELECT p.Id, (SELECT SUM(c.Amt) + p.Bonus FROM ecs_memo_c c WHERE c.KeyVal = p.KeyVal) AS Total ;
+        SELECT p.Id, (SELECT SUM(c.Amt) + ecs_memo_p.Bonus FROM ecs_memo_c c WHERE c.KeyVal = p.KeyVal) AS Total ;
             FROM ecs_memo_p p ORDER BY p.Id INTO CURSOR ecs_res
         Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
         VerifyTable(2, "Subquery with SELECT-list outer reference must not return stale memoized values", TRUE, ;
             {{1, 105}, {2, 120}})
 
-        SELECT c.CustId, (SELECT c.Name FROM ecs_ord o WHERE o.Cid = c.CustId AND o.OrdId < 0) AS OutName ;
+        SELECT c.CustId, (SELECT ecs_cust.Name FROM ecs_ord o WHERE o.Cid = c.CustId AND o.OrdId < 0) AS OutName ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
         VerifySchemaColumn(DbStruct(), 2, "C", 10, 0, TRUE)
         VerifyTable(4, "Correlated scalar projecting outer column should infer schema even on empty matches", TRUE, ;
@@ -8274,7 +8279,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         CREATE CURSOR ecs_c (Cid I)
         INSERT INTO ecs_c VALUES (7)
         SELECT Gid FROM ecs_g ;
-            WHERE EXISTS (SELECT Pid FROM ecs_p WHERE EXISTS (SELECT Cid FROM ecs_c WHERE Cid = GOnly AND SharedVal = 50)) ;
+            WHERE EXISTS (SELECT Pid FROM ecs_p WHERE EXISTS (SELECT Cid FROM ecs_c WHERE Cid = GOnly AND SharedVal = Cid + 43)) ;
             ORDER BY Gid INTO CURSOR ecs_res
         VerifyTable(1, "Multi-level unqualified resolution should bind SharedVal to parent and GOnly to grandparent", TRUE, {{1}})
 
@@ -8293,7 +8298,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         VerifyTable(1, "Three-level self-table correlation should isolate all three work areas", TRUE, {{1}})
 
         SELECT c.CustId FROM ecs_cust c LEFT JOIN ecs_ord o ON o.Cid = c.CustId ;
-            WHERE EXISTS (SELECT 1 FROM ecs_item i WHERE EXISTS (SELECT 1 FROM ecs_u1 u WHERE o.OrdId IS NULL AND u.Cid = 1)) ;
+            WHERE EXISTS (SELECT 1 FROM ecs_item i WHERE EXISTS (SELECT 1 FROM ecs_u1 u WHERE ecs_ord.OrdId IS NULL AND u.Cid = 1)) ;
             ORDER BY c.CustId INTO CURSOR ecs_res
         VerifyTable(1, "Grandparent LEFT JOIN NULL-extended state should propagate to nested subqueries", TRUE, {{4}})
 
@@ -8301,14 +8306,14 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         DbSelectArea("ecs_cust")
         INDEX ON Grp TAG Grp
         OrdSetFocus(0)
-        SELECT c.CustId, (SELECT MAX(o.OrdId) FROM ecs_ord o WHERE o.Cid = c.CustId AND c.Grp = 20) AS MaxOrd ;
+        SELECT c.CustId, (SELECT MAX(o.OrdId) FROM ecs_ord o WHERE o.Cid = c.CustId AND ecs_cust.Grp = 20) AS MaxOrd ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
         VerifyTable(4, "Indexed outer-table predicate inside correlated subquery must not hijack inner bitmap", TRUE, ;
             {{1, .NULL.}, {2, .NULL.}, {3, 104}, {4, .NULL.}})
 
         // 8. Re-executing the same parsed FoxSelectContext twice should stay clean (no AST mutation).
         VAR parsed := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect( ;
-            "SELECT c.CustId, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax " + ;
+            "SELECT c.CustId, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax " + ;
             "FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res")
         XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(parsed)
         VerifyTable(4, "First execution of parsed correlated query should match", TRUE, ;
@@ -8359,7 +8364,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
 
         FOREACH VAR badGroupedSql IN <STRING>{ ;
-            "SELECT c.Grp, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o GROUP BY o.Cid HAVING SUM(o.Amt) > c.MinAmt) AS BadHav FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o INNER JOIN ecs_item i ON o.OrdId = i.Oid AND i.Region = c.Region) AS BadOn FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT TOP 1 o.Amt FROM ecs_ord o ORDER BY ABS(o.Amt - c.MinAmt)) AS BadOrd FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
@@ -8430,7 +8435,7 @@ FUNCTION TestInMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC)
 
         // 1. Non-decorrelated correlated inequality scalar (single match + empty match + inner index bitmap).
         LOCAL inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions") AS INT
-        SELECT o.Id, (SELECT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt + 200) AS TopLabel ;
+        SELECT o.Id, (SELECT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt - 200 > o.MinAmt) AS TopLabel ;
             FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
         IF !disableOptimizations
             Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") > inMemScalarBefore)
@@ -8451,7 +8456,7 @@ FUNCTION TestInMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC)
         Xunit.Assert.True(multiRowThrew)
 
         inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
-        SELECT o.Id, (SELECT DISTINCT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt AND i.Amt <= o.MinAmt + 100) AS Lbl ;
+        SELECT o.Id, (SELECT DISTINCT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt AND i.Amt - 100 <= o.MinAmt) AS Lbl ;
             FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
         IF !disableOptimizations
             Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") > inMemScalarBefore)
@@ -8471,7 +8476,7 @@ FUNCTION TestInMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC)
         // 3. Compound aggregate scalar, COUNT(DISTINCT), Currency SUM/AVG, and empty-match defaults.
         inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
         SELECT o.Id, ;
-            (SELECT MAX(i.Amt) - o.Discount FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS NetMax, ;
+            (SELECT MAX(i.Amt) - ims_outer.Discount FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS NetMax, ;
             (SELECT COUNT(*) + 1 FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS CntPlus, ;
             (SELECT NVL(SUM(i.Amt), 0) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS SafeSum, ;
             (SELECT COUNT(DISTINCT i.Amt) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS DistCnt, ;
@@ -8878,9 +8883,9 @@ FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) 
         // Negative memoization guard: unkeyed outer column in branch 1 SELECT list must NOT memoize.
         memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
         SELECT m.RowId, ;
-            (SELECT a.Amt + m.Extra FROM cu_a a WHERE a.Cid = m.K1 ;
+            (SELECT a.Amt + cu_memo_outer.Extra FROM cu_a a WHERE a.Cid = m.K1 ;
              UNION ;
-             SELECT b.Amt + m.Extra FROM cu_b b WHERE b.Code = m.K2) AS Adjusted ;
+             SELECT b.Amt + cu_memo_outer.Extra FROM cu_b b WHERE b.Code = m.K2) AS Adjusted ;
             FROM cu_memo_outer m ORDER BY m.RowId INTO CURSOR cu_res
         Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
         VerifyTable(5, "UNION scalar with unkeyed outer column in SELECT list must not return stale memoized values", TRUE, ;

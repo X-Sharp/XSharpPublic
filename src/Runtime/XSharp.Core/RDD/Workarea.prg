@@ -917,8 +917,8 @@ BEGIN NAMESPACE XSharp.RDD
             VIRTUAL METHOD RelArea(nRelNum AS DWORD) AS DWORD
                 LOCAL areaNum := 0 AS DWORD
                 IF SELF:HasRelations
-                    IF ( nRelNum < SELF:_Relations:Count )
-                        areaNum := SELF:_Relations[ (INT)nRelNum ]:Child:Area
+                    IF ( nRelNum > 0 .and. nRelNum <= SELF:_Relations:Count )
+                        areaNum := SELF:_Relations[ (INT)nRelNum - 1 ]:Child:Area
                     ENDIF
                 ENDIF
                 RETURN areaNum
@@ -940,8 +940,8 @@ BEGIN NAMESPACE XSharp.RDD
             VIRTUAL METHOD RelText(nRelNum AS DWORD) AS STRING
                 LOCAL textRelation := "" AS STRING
                 IF SELF:HasRelations
-                    IF nRelNum < SELF:_Relations:Count
-                        textRelation := SELF:_Relations[ (INT)nRelNum ]:Key
+                    IF nRelNum > 0 .and. nRelNum <= SELF:_Relations:Count
+                        textRelation := SELF:_Relations[ (INT)nRelNum  - 1 ]:Key
                     ENDIF
                 ENDIF
                 RETURN textRelation

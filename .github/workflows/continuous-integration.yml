@@ -152,8 +152,9 @@ jobs:
         shell: cmd
         run: |
           set XSROOT=%CD%
+          if "%VSVERSION%" == "" set VSVERSION=18
           if "%VSEDITION%" == "" set VSEDITION=Enterprise
-          call "C:\Program Files\Microsoft Visual Studio\2022\%VSEDITION%\Common7\Tools\VsDevCmd.bat"
+          call "C:\Program Files\Microsoft Visual Studio\%VSVERSION%\%VSEDITION%\Common7\Tools\VsDevCmd.bat"
           cd /d "%XSROOT%"
           if not exist Artifacts\Tests mkdir Artifacts\Tests
           msbuild src\Compiler\src\Compiler\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj -restore -p:Configuration=Release -p:Platform=AnyCPU -p:SolutionDir=%XSROOT%\src\ -v:m -nologo

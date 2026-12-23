@@ -22,6 +22,28 @@ PARTIAL CLASS ReportListener INHERIT XSharp.VFP.Custom
     // PlaceHolder for a WinForms property to ease Export
     PROPERTY Size AS System.Drawing.Size AUTO
 
+    /// <summary>The default values of the properties, as in VFP.</summary>
+    PROTECTED OVERRIDE METHOD _InitProperties AS VOID
+        SUPER:_InitProperties()
+        SELF:ALLOWMODALMESSAGES     := FALSE
+        SELF:CALLADJUSTOBJECTSIZE   := 0
+        SELF:CALLEVALUATECONTENTS   := 0
+        SELF:COMMANDCLAUSES         := DBNull.Value
+        SELF:CURRENTDATASESSION     := 1
+        SELF:CURRENTPASS            := 0
+        SELF:DYNAMICLINEHEIGHT      := TRUE
+        SELF:FRXDATASESSION         := -1
+        SELF:GDIPLUSGRAPHICS        := 0
+        SELF:LISTENERTYPE           := -1
+        SELF:OUTPUTPAGECOUNT        := 0
+        SELF:OUTPUTTYPE             := -1
+        SELF:PREVIEWCONTAINER       := DBNull.Value
+        SELF:PRINTJOBNAME           := ""
+        SELF:QUIETMODE              := FALSE
+        SELF:SENDGDIPLUSIMAGE       := 0
+        SELF:TWOPASSPROCESS         := FALSE
+        RETURN
+
     #region VFP events (called by the report engine; override them)
     /// <summary>
     /// VFP event: Before the report is run (REPORT FORM / LABEL FORM).

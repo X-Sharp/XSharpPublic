@@ -96,7 +96,50 @@ begin namespace XSharp.VFP.Tests
             // a property with a .NET collection
             Assert.Equal("one", (string) __IVarGetOrSend(uTester, "Names", (usual) "n1"))
         end method
+
+        // The expected values come from VFP 9
+        [Theory, Trait("Category", "OOP")];
+        [InlineData("Custom",       "Custom",       "Custom",       "")];
+        [InlineData("NamesChild",   "Nameschild",   "Custom",       "Custom")];
+        [InlineData("NamesGrandChild", "Namesgrandchild", "Custom", "Nameschild")];
+        [InlineData("Collection",   "Collection",   "Collection",   "")];
+        [InlineData("NamesCollection", "Namescollection", "Collection", "Collection")];
+        method ClassNameProperties(cCreate as string, cName as string, cBaseClass as string, cParentClass as string) as void
+            local uObject as usual
+            uObject := CreateObject(cCreate)
+            Assert.Equal(cName:ToUpper(), (string) uObject.Class)     // upper case in X#
+            Assert.Equal(cName, (string) uObject.Name)
+            Assert.Equal(cBaseClass, (string) uObject.BaseClass)
+            Assert.Equal(cParentClass, (string) uObject.ParentClass)
+            Assert.Equal("", (string) uObject.Comment)
+            // The class library is only filled for a class that is not a base class
+            Assert.Equal(cParentClass == "", (string) uObject.ClassLibrary == "")
+        end method
+
+        [Fact, Trait("Category", "OOP")];
+        method CustomDefaultValues as void
+            local uObject as usual
+            uObject := CreateObject("Custom")
+            Assert.Equal(17, (long) uObject.Height)
+            Assert.Equal(100, (long) uObject.Width)
+            Assert.Equal(0, (long) uObject.Top)
+            // a name given in the class or in AddObject() wins
+            Assert.Equal("given", (string) CreateObject("NamesGiven").Name)
+            uObject.AddObject("oChild", "NamesChild")
+            Assert.Equal("OCHILD", (string) uObject.oChild.Name)
+            Assert.Equal("NAMESCHILD", (string) uObject.oChild.Class)
+        end method
     end class
+
+    class NamesChild inherit Custom
+    end class
+    class NamesGrandChild inherit NamesChild
+    end class
+    class NamesCollection inherit XSharp.VFP.Collection
+    end class
+    define class NamesGiven as Custom
+        Name = "given"
+    enddefine
 
     class StoreToTester inherit Custom
         public nVal := 0 as usual

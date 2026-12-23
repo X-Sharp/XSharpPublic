@@ -1,20 +1,20 @@
 # Embedded SQL architecture and development guide
 
-Embedded SQL executes commands against X# work areas. The shared engine lives in [XSharp.Data](../XSharp.Data.xsproj). Its central coordinator, `SqlEngine`, connects parsed statements to the current data session, chooses how to read rows and directs results to their destination.
+Embedded SQL runs statements against X# work areas. In [XSharp.Data](../XSharp.Data.xsproj), `SqlEngine` coordinates statement execution. The optimizer identifies index candidates, and the execution plans decide which rows to read, check and publish.
 
 ```mermaid
 flowchart TB
     Fox["FoxPro commands<br/>XSharp.VFP"]
     Hosts["Shared SQL commands<br/>Other X# dialects"]
     subgraph Data["XSharp.Data"]
-        Engine["SqlEngine<br/>Command dispatch"]
-        Language["Parser, expressions<br/>and value semantics"] -.-> Engine
-        Engine --> Read["SELECT<br/>Queries and results"]
+        Engine["SqlEngine<br/>Dispatch and statement lifetime"]
+        Language["Syntax, binding and<br/>value semantics"] -.-> Engine
+        Engine --> Read["SELECT<br/>Row sources and results"]
         Engine --> Write["DML<br/>Row changes"]
         Engine --> Schema["DDL<br/>Schema changes"]
-        Optimizer["Query optimizer<br/>Index candidates"] -.-> Read
+        Optimizer["Query optimizer<br/>Candidates and coverage"] -.-> Read
         Optimizer -.-> Write
-        Read --> Access["Sources and storage<br/>Work areas and cursors"]
+        Read --> Access["Runtime, sources and storage<br/>Work areas, cursors and files"]
         Write --> Access
         Schema --> Access
     end
@@ -65,7 +65,7 @@ flowchart TD
     Target --> Run
 ```
 
-- [FoxProSql.xh](../../../Common/FoxProSql.xh) routes FoxPro commands through [XSharp.VFP/SQL](../../XSharp.VFP/SQL/EmbeddedSql.prg). The [`FoxEmbeddedSQL` compatibility API](../../XSharp.VFP/SQL/EmbeddedSql.Compatibility.prg) also accepts an already parsed SELECT. Preserve VFP caller-local access, array handling and `_TALLY` when changing these wrappers.
+- [FoxProSql.xh](../../../Common/FoxProSql.xh) routes FoxPro commands through [XSharp.VFP/SQL](../../XSharp.VFP/SQL/EmbeddedSql.prg). The [`FoxEmbeddedSQL` compatibility API](../../XSharp.VFP/SQL/EmbeddedSql.Compatibility.prg) also accepts an already parsed SELECT. The wrappers preserve VFP caller-local access, array handling and `_TALLY`. The DML wrappers also identify the stock lock callbacks through `SqlCommandPolicy.EnterFoxDml`.
 - [EmbeddedSql.xh](../../../Common/EmbeddedSql.xh) routes shared commands through [EmbeddedSql.prg](EmbeddedSql.prg). [`SqlCommandPolicy.EnterCommon()`](Runtime/CommandPolicy.prg) scopes alias requirements, free-table rules, destination protection, driver choice and write checks. Disposing the scope restores the previous mode for nested calls.
 - [`SQLParser.FromCommand`](../Parser/Sql/SQLParser.prg) handles macro expansion and tokenization for SQL text. Some forms, including `INSERT VALUES`, can pass values already evaluated by the host. Preserve that evaluation boundary.
 - XSharp.Data references [Core](../../XSharp.Core/) and [RT](../../XSharp.RT/). It uses contracts such as `IRdd` and `DbStatementReads` to work with the data session. [Concrete RDDs](../../XSharp.Rdd/) implement physical operations. Keep the shared path usable without XSharp.VFP.
@@ -97,8 +97,8 @@ flowchart TD
 | --- | --- |
 | [Parser](../Parser/) | [`XTokenType`](../Parser/TokenType.prg) and [`XTokenList`](../Parser/XTokenList.prg) provide shared token identities and promotion. |
 | [Parser/Sql](../Parser/Sql/) | [`XSqlLexer`](../Parser/Sql/XSqlLexer.prg) recognizes tokens. `SQLParser` handles grammar across statement-specific files. [`SqlFunctionMetadata`](../Parser/Sql/FunctionMetadata.prg) describes SQL functions. |
-| [Parser/Sql/Syntax](../Parser/Sql/Syntax/) | [`FoxSelectContext` and related statement contexts](../Parser/Sql/Syntax/Context.prg) describe clauses and sources. [`SqlExpressionContext`](../Parser/Sql/Syntax/Context.Expression.prg) and its subclasses describe expression structure. |
-| [Query](../Query/) | [`QueryOptimizer`](../Query/QueryOptimizer.prg) analyzes predicates and produces candidates. [`QueryOptimizationPlan`](../Query/QueryOptimizationPlan.prg) carries per-table candidate bitmaps. [`SqlFunctionClassification`](../Query/SqlFunctionClassification.prg) supplies function properties used in planning. |
+| [Parser/Sql/Syntax](../Parser/Sql/Syntax/) | [`FoxSelectContext` and related statement contexts](../Parser/Sql/Syntax/Context.prg) describe clauses and sources. [`SqlExpressionContext`](../Parser/Sql/Syntax/Context.Expression.prg) and its subclasses describe expression structure. The literal node decodes quoted string content for evaluation, width inference and grouping. |
+| [Query](../Query/) | [`QueryOptimizer`](../Query/QueryOptimizer.prg) analyzes predicates and produces candidates. [`QueryOptimizationPlan`](../Query/QueryOptimizationPlan.prg) carries per-table candidate bitmaps. [`SqlFunctionClassification`](../Query/SqlFunctionClassification.prg) keeps the public classification API over `SqlFunctionMetadata`. |
 | [Query/Analysis](../Query/Analysis/) | These methods decompose [logical expressions](../Query/Analysis/QueryOptimizer.Logical.prg), match [targets](../Query/Analysis/QueryOptimizer.Targets.prg) and determine which terms indexes can cover. |
 | [Query/Indexes](../Query/Indexes/) | [`SqlIndexHelper`](../Query/Indexes/SqlIndexHelper.prg) matches tags and supports traversal. [`SqlRangeBounds`](../Query/Indexes/IndexBounds.prg) describes ranges. [`SqlCdxProbe`](../Query/Indexes/SqlCdxProbe.prg) probes CDX spans. |
 | [Query/Candidates](../Query/Candidates/) | [`SqlBitmapAccess`](../Query/Candidates/BitmapAccess.prg) coordinates adaptive index reads. [`RecordBitmap`](../Query/Candidates/RecordBitmap.prg) tracks matches. [Multi-table planning](../Query/Candidates/QueryOptimizer.MultiTable.prg) builds safe prefilters. |
@@ -107,20 +107,27 @@ flowchart TD
 
 | Directory | Main types and responsibilities |
 | --- | --- |
-| [Runtime](Runtime/) | `SqlCommandPolicy` applies dialect rules. [`EmbeddedSqlRuntimeOptions`](Runtime/Options.prg) reads switches. [`SqlWorkarea` and `SqlWorkAreaScope`](Runtime/SqlWorkarea.prg) handle checked navigation and selection. |
+| [Runtime](Runtime/) | `SqlCommandPolicy` applies dialect rules. [`EmbeddedSqlRuntimeOptions`](Runtime/Options.prg) reads switches. [`SqlWorkarea` and `SqlWorkAreaScope`](Runtime/SqlWorkarea.prg) handle checked navigation and selection. `SqlOrderScope` restores temporary orders. [Cleanup](Runtime/Cleanup.prg) and [exception classification](Runtime/Errors.prg) are shared with the optimizer. |
 | [Sources](Sources/) | [`SqlSelectSourceSet`](Sources/SourceSet.prg) acquires tables. [`SqlSourceBinding`](Sources/SourceBinding.prg) makes name changes reversible. This directory also handles duplicate sources, derived tables, views and [stability checks](Sources/SourceStability.prg). |
-| [Expressions](Expressions/) | [`SqlExpressionAnalysis`](Expressions/Analysis.prg) collects `SqlExpressionFacts` about volatility, subqueries and NULL sensitivity. [`SqlFieldBinding`](Expressions/FieldBinding.prg) resolves fields. [`SqlExpressionExecutor`](Expressions/Compiler.prg) compiles expressions into [`SqlExpressionPlan`](Expressions/Evaluation.prg) nodes that evaluate values and predicates. |
+| [Expressions](Expressions/) | [`SqlExpressionAnalysis`](Expressions/Analysis.prg) recognizes literal shapes and collects facts about volatility, subqueries and NULL sensitivity. `SqlAliasScope` resolves names. [`SqlFieldBinding`](Expressions/FieldBinding.prg) resolves fields. [`SqlExpressionExecutor`](Expressions/Compiler.prg) compiles expressions into [`SqlExpressionPlan`](Expressions/Evaluation.prg) nodes that evaluate values and predicates. |
 | [Values](Values/) | [`SqlValue`](Values/SqlValue.prg) converts field values to SQL values. [Conversions](Values/Conversion.prg) coerce values for target fields. [`SqlKeySemantics`](Values/KeySemantics.prg) and [equality comparers](Values/EqualityComparers.prg) keep lookup and grouping keys consistent. |
 | [Select](Select/) | [`SqlSelectExecutionState`](Select/Select.prg) connects a branch's sources, [preparation](Select/Preparation.prg), [execution](Select/Execution.prg) and output. [`ISqlSelectRowSource`](Select/RowSources.prg) defines the row-positioning contract. |
 | [Select/Access](Select/Access/) | [`SqlSelectAccessPlan`](Select/Access/AccessPlan.prg) records the row source, remaining predicate work and fallback reason. [Bitmap](Select/Access/SelectBitmap.prg) and [ordered access](Select/Access/OrderedAccess.prg) specialize SELECT. |
-| [Joins](Joins/) | [`SqlSelectJoinPlan`](Joins/JoinPlanning.prg) coordinates predicates and lookups. [`SqlJoinHashLookup`](Joins/HashLookup.prg) and [`SqlJoinIndexLookup`](Joins/IndexLookup.prg) find matches. [Join row sources](Joins/JoinRows.prg) position combinations and handle streaming. |
+| [Joins](Joins/) | [`SqlSelectJoinPlan`](Joins/JoinPlanning.prg) coordinates predicates and lookups. [`SqlJoinHashLookup`](Joins/HashLookup.prg) and [`SqlJoinIndexLookup`](Joins/IndexLookup.prg) find matches. [`SqlFlatJoin`](Joins/OuterRows.prg) shares source order and predicate state across steps. [Join row sources](Joins/JoinRows.prg) position combinations and handle streaming. |
 | [Aggregates](Aggregates/) | [`SqlSelectAggregationContext`](Aggregates/AggregationContext.prg) coordinates grouping. [`SqlAggregateGroup` and `SqlAggregateState`](Aggregates/AggregateState.prg) hold accumulated values. [Direct aggregates](Aggregates/DirectAggregates.prg) handle eligible shortcuts. |
 | [Subqueries](Subqueries/) | [Preparation](Subqueries/Preparation.prg) determines when values are needed. [`SqlSubqueryResultStore`](Subqueries/Results.prg) holds results. [`SqlSubqueryCursorExecution`](Subqueries/CursorExecution.prg) manages nested SELECT output. |
 | [Subqueries/Correlation](Subqueries/Correlation/) | [`SqlCorrelationScope`](Subqueries/Correlation/CorrelationScope.prg) connects outer aliases, rows and null extensions to [correlated evaluators](Subqueries/Correlation/CorrelatedEvaluators.prg). |
-| [Results](Results/) | [`SqlSelectProjection`](Results/Projections.prg) describes an output expression. [`SqlSelectOutputPlan`](Results/OutputPlan.prg) tracks schema, target identity, buffers and row counts. [Ordering](Results/Ordering.prg) and [destinations](Results/Destinations.prg) handle final output. |
+| [Results](Results/) | [`SqlSelectProjection`](Results/Projections.prg) describes an output expression. [`SqlSelectOutputPlan`](Results/OutputPlan.prg) tracks schema, target identity, buffers and row counts. [`SqlFunctionInference`](Results/FunctionInference.prg) derives function metadata. [`SqlCursorSchema`](Results/Schema.prg) reads field definitions and applies names. [Ordering](Results/Ordering.prg) and [destinations](Results/Destinations.prg) handle final output. |
 | [Dml](Dml/) | [`SqlDmlPlan` and `SqlDmlSources`](Dml/Dml.prg) coordinate target and source selection. [`SqlWriteTarget`](Dml/WriteTarget.prg) protects record changes. [INSERT](Dml/Insert.prg) has its own append path. |
 | [Ddl](Ddl/) | [CREATE](Ddl/Create.prg), [ALTER](Ddl/Alter.prg) and [DROP](Ddl/Drop.prg) apply schema rules and orchestrate changes. [Constraint handling](Ddl/Constraints.prg) covers keys and checks. |
 | [Storage](Storage/) | [`SqlDatabaseAdapter`](Storage/DatabaseAdapter.prg), [`SqlCursor`](Storage/Cursors.prg), [`SqlTableCatalog`](Storage/Catalog.prg) and [`SqlTableFiles`](Storage/TableFiles.prg) manage physical resources. [`SqlTableFileSwap`](Storage/TableMutation.prg) supports staged changes and recovery. |
+
+### From syntax to a bound expression
+
+1. **Parse and decode.** Keep syntax in `Parser/Sql`. Use `SqlLiteralExpressionContext.DecodeString` for the value of a quoted string. Use `SqlExpressionAnalysis` to recognize signed, parenthesized and NULL literals without evaluating user code.
+2. **Choose a traversal.** [`SqlBranchExpressions.Any`](Expressions/Traversal.prg) visits one SELECT branch. Its callback receives the expression and whether the clause can refer to a projection alias. Analysis accepts a residual WHERE and visits TOP. Validation checks ORDER BY before ON to preserve the first error. [View expansion](Sources/Views.prg) follows subqueries in projections, WHERE, HAVING, ON and ORDER BY. It skips TOP and GROUP BY, where SELECT does not prepare subquery results. Callers handle recursion through nested scopes, derived tables and UNION. Track active views along the current recursion path to catch cycles while allowing sibling references.
+3. **Bind names.** Use `SqlAliasScope` for lexical lookup. An explicit outer alias can take precedence over a local table's underlying name. Only use the open-work-area fallback in contexts that allow it. Keep the special `m.` qualifier distinct from a bound alias. Syntax compatibility methods delegate runtime lookup to the binding layer.
+4. **Compile and evaluate.** Keep expression facts separate from executable plans. [`SqlGroupExpression.Matches`](Aggregates/GroupExpressions.prg) identifies a group key by structure and binding. Redundant parentheses are harmless. Operand order, decoded string case and cast options matter. Comparing rendered SQL can conflate different expressions.
 
 ## State and ownership
 
@@ -130,12 +137,21 @@ When adding state, first decide how long it must live and who releases it. A sin
 | --- | --- | --- |
 | Parsed statement | Caller of `ParseSqlSelect` | Restore temporary names, join bindings and targets before returning. Keep RDD handles and execution buffers out of reusable syntax. |
 | Command | `SqlCommandPolicy`, `SqlWorkAreaScope` and statement read scopes | Save the caller's state before switching mode or area. Preserve the command's documented selection, position and `_TALLY` effects. |
-| Open sources | `SqlSelectSourceSet`, [`SqlSourceWorkAreaScope`](Sources/DuplicateSources.prg) and [`SqlDerivedTableScope`](Sources/DerivedTables.prg) | Borrow existing areas. Track newly opened RDD instances and temporary aliases separately. Undo bindings even if acquisition fails partway through. |
+| Open sources | `SqlSelectSourceSet`, [`SqlSourceWorkAreaScope`](Sources/DuplicateSources.prg) and [`SqlDerivedTableScope`](Sources/DerivedTables.prg) | Borrow existing areas. Track each owned reader by its data session and RDD instance. Undo bindings even if acquisition fails partway through. |
 | SELECT branch | `SqlSelectExecutionState` | Keep the WHERE, join, access, aggregation and output plans together for this execution. Nested statements get their own state. |
 | Current row or group within a branch | [`SqlExpressionEvaluationContext`](Expressions/EvaluationContext.prg), `SqlCorrelationScope` and [`SqlOuterJoinRuntimeState`](Joins/JoinPositioning.prg) | Reuse the contexts across rows. Position sources before reading fields, preserve inherited NULLs and refresh correlated values when the outer row or group changes. |
-| Output | `SqlSelectOutputPlan` and `SqlOwnedCursor` | Check the actual RDD identity before replacing or closing a cursor. An alias can refer to a different object after a callback. |
+| Output | `SqlSelectOutputPlan` and [`SqlOwnedCursor`](Storage/Cursors.prg) | Check the owning session and the actual RDD before closing a temporary cursor. Check target identity again before replacing it. A callback can reuse the same alias. |
 
-[`ReleaseSqlSources`](Sources/SourceCleanup.prg) attempts each cleanup action even when another fails. Keep the original statement error visible alongside cleanup errors. Consult [record positioning](Runtime/RecordPosition.prg) before changing restoration. For example, unordered `TOP` intentionally stops on the last returned row.
+[`ReleaseSqlSources`](Sources/SourceCleanup.prg) coordinates branch cleanup. [`SqlCleanup`](Runtime/Cleanup.prg) collects failures while independent cleanup actions continue. When the statement and cleanup both fail, report the statement error first and retain the cleanup errors. Consult [record positioning](Runtime/RecordPosition.prg) before changing restoration. For example, unordered `TOP` intentionally stops on the last returned row.
+
+For index work, choose the scope that owns the state.
+
+| Operation | Scope and responsibility |
+| --- | --- |
+| Acquire an optimizer source | [`SqlOptimizerWorkAreaScope`](../Query/Indexes/OptimizerWorkArea.prg) tracks a newly opened reader or captures the borrowed area's order, position, FOUND and filter. Failed entry also unwinds acquired resources. |
+| Probe a selected index | [`SqlWorkarea.RunIndexProbe`](Runtime/SqlWorkarea.prg) selects the area and restores position and FOUND. If the caller requests a tag, the probe also owns the order switch. |
+| Temporarily focus a tag | `SqlOrderScope` captures the previous order before attempting a switch. It checks the active order and handles drivers that change focus before reporting failure. Procedural switches raise order notifications. Direct probes stay silent and reuse one request within the scope. |
+| Set the final order of a new reader or table | `SqlWorkarea.SetOrderChecked` verifies the resulting focus. Cursor cloning and key creation use this path. |
 
 ## Statement execution
 
@@ -178,14 +194,17 @@ sequenceDiagram
 
 1. **Acquire.** Validate subqueries, check expression stability and enter the source scopes. Bind the destination before doing work that could disturb an existing cursor.
 2. **Prepare.** `PrepareSelectExecution` establishes correlation and projection metadata. `PrepareSelectInput` builds the join, aggregation and access plans. `SqlSelectWherePlan` holds predicate facts, the candidate clause, the executable predicate and any ordered probe. Output preparation can create a cursor immediately when the field types are known. Dynamic projections can defer creation.
-3. **Execute.** `ExecuteSelectPlan` can try ordered access or finish an eligible aggregate directly. In the general loop, a successful `MoveNext()` positions the RDDs on one row combination. `MaterializeSelectRows` evaluates outstanding predicates, handles grouping and projects values. Only SQL TRUE satisfies a predicate. Keep FALSE and UNKNOWN distinct when composing expressions.
-4. **Publish.** [`FinalizeSelectExecution`](Results/Output.prg) finishes buffered rows, retaining ties at an ordered `TOP` cutoff. It checks a self-replacement target before releasing branch sources. It then verifies the write cursor, replaces the target if needed, selects and positions the result, and sets the tally. A direct subquery result bypasses cursor publication. On failure, close failed output according to ownership and unwind the source scopes.
+3. **Execute.** [`ExecuteSelectPlan`](Select/Execution.prg) can try ordered access or finish an eligible aggregate directly. `MaterializeWithOrder` owns restoration for both ordinary and trial ordered reads. `SqlSelectOutputPlan.PrepareDistinct` chooses single-value or row tracking. `PrepareCandidateScan` handles count-only joins, direct aggregates and access diagnostics.
+4. **Consume rows.** Each successful `MoveNext()` positions the RDDs on one row combination. `MaterializeSelectRows` evaluates remaining predicates, groups or projects values and enforces early exits. Only SQL TRUE satisfies a predicate. Keep FALSE and UNKNOWN distinct when composing expressions. `CompleteSubqueryRows` finishes direct subquery results. `EmitAggregateRows` handles buffered and streaming groups.
+5. **Publish.** [`FinalizeSelectExecution`](Results/Output.prg) finishes buffered rows, retaining ties at an ordered `TOP` cutoff. It checks a self-replacement target before releasing branch sources. It then verifies the write cursor, replaces the target if needed, selects and positions the result, and sets the tally. A direct subquery result bypasses cursor publication. On failure, close failed output according to ownership and unwind the source scopes.
 
 [UNION](Select/Union.prg) executes branches with their own temporary destinations, reconciles [field definitions](Results/UnionSchema.prg) and applies the combined query's ordering and duplicate rules. Preserve the distinction between `UNION` and `UNION ALL`.
 
 ### Joins and subqueries
 
 [`ExecuteJoinedSelect`](Select/JoinedSelect.prg) handles outer joins, nested join groups and eligible flat hash joins. It calls [`BuildLeftJoinRows`](Joins/OuterRows.prg), which can prepare materialized rows or a streaming source. A prepared source owns its ON checks. Evaluating them again in the general row loop could repeat user code.
+
+A flat join can materialize a prefix before streaming later steps. `SqlFlatJoin` keeps the effective source order, bound predicates, first input and null-extension state together after any reordering. `MaterializeJoinStep` tracks unmatched rows and supports a final DML consumer. `DeferredJoinStep` captures its own source index and postpones lookup preparation until a left row is available. Keep [nested join groups](Joins/GroupedRows.prg) on their tree-based path.
 
 Keep the original source owner alive while rebinding sources and the destination after join preparation. Joined and ordinary SELECTs converge on `ExecutePreparedSelect`. Avoid re-entering the same SELECT to process prepared join rows. [`JoinedTargetRetry`](../../XSharp.EmbeddedSQL.Tests/JoinEvaluationOrderTests.prg) shows why this matters. An ON failure during preparation leaves the existing cursor intact because replacement has yet to begin. A retry must evaluate each pair once, even with `TOP 1`.
 
@@ -238,11 +257,15 @@ sequenceDiagram
 
 - **INSERT.** `InsertValues` maps columns before `AppendSingleRow`. `InsertSelect` resolves the target first, materializes the source, then checks the target identity again before appending. Keep [array, object and memory-variable binding](Dml/InsertSources.prg) separate from the driver's validation and append operations. [VFP INSERT wrappers](../../XSharp.VFP/SQL/EmbeddedSql.Insert.prg) preserve the prior tally for single-row VALUES, FROM NAME and FROM MEMVAR. Batch forms can report a partial count after failure.
 - **UPDATE and DELETE.** `ExecuteDml` resolves the target and [prepares sources](Dml/SourcePlanning.prg). [`JoinedDmlCandidates` and `MatchDmlSource`](Dml/JoinedCandidates.prg) separate possible targets from confirmed matches. [UPDATE](Dml/Update.prg) changes a matched target once. [DELETE](Dml/Delete.prg) uses comma-separated sources and defers deletion when other reads must still see the original rows.
-- **Failure.** `SqlWriteTarget.WriteRecord` preserves caller-owned locks and handles driver-specific locking. Keep write and unlock errors observable. Restoring the previous tally after an error does not roll back earlier writes. See [failed SQL writes](../../XSharp.EmbeddedSQL.Tests/README.md#failed-sql-writes-on-dbfvfp) for the applicable guarantees.
+- **Failure.** `SqlWriteTarget.WriteRecord` uses driver write rules when available. With the stock FoxPro lock pair on recognized legacy DBFs it releases only record locks acquired for the write. Custom callbacks and other drivers retain their own locking behavior. Keep write and unlock errors observable. Restoring the previous tally after an error does not roll back earlier writes. See [failed SQL writes](../../XSharp.EmbeddedSQL.Tests/README.md#failed-sql-writes-on-dbfvfp) for the applicable guarantees.
 
 ### Result destinations and schema changes
 
 [`SelectDestination`](Results/Destinations.prg) chooses the publication path. Ordinary cursor replacement can close an existing target once replacement starts. A self-replacing query stages its result so it can still read its source. `INTO ARRAY` and `INTO TABLE` use `ExecuteSelectIntoTemporaryCursor`. When the query returns no rows, the caller's array remains unchanged. See [replacement failures](../../XSharp.EmbeddedSQL.Tests/README.md#sql-targets-and-failed-result-replacement).
+
+[`SqlFunctionInference`](Results/FunctionInference.prg) uses the caller's aliases, derived tables, subquery results and schema cache. Conditions in IIF and ICASE do not supply result types. Keep the runtime fallback for projections whose metadata cannot be known before reading a value. Test both populated and empty results.
+
+[`SqlCursorSchema`](Results/Schema.prg) supplies typed field metadata to SELECT, subqueries, DDL and storage. [`SqlCursor.AppendResult`](Storage/Cursors.prg) applies the target field conversions and writes the row. The legacy `SqlEngine.AppendSelectResult` overload adapts array schemas at the compatibility boundary.
 
 ```mermaid
 sequenceDiagram
@@ -286,12 +309,14 @@ flowchart TD
 
 ### Coverage and fallback
 
-- **Eligibility.** [Expression safety](Expressions/ExpressionSafety.prg) and `SqlSourceStability` protect evaluation order and data visibility. Check the rules for the specific strategy. Active filters, relations, orders, sharing, transaction overlays, volatile output and per-row subqueries can invalidate an otherwise useful index.
+- **Eligibility.** [Expression safety](Expressions/ExpressionSafety.prg) and `SqlSourceStability` protect evaluation order and data visibility. `SqlKeySemantics.SupportsOrderedKey` recognizes Date, four-byte Integer and Number with zero `FloatDelta`. Each strategy still checks its own field, comparison, tag and visibility requirements. Active filters, relations, orders, sharing, transaction overlays, volatile output and per-row subqueries can invalidate an otherwise useful index.
 - **Access.** `SqlIndexHelper` matches compatible keys. `SqlBitmapAccess` can choose point reads, bounded ranges or broader traversal. Intersect safe restrictions for `AND`. For `OR`, account for every branch before excluding a record. Only negate a set when the handling of unknown values is proven correct.
 - **Coverage.** `QueryOptimizationPlan.CandidateBitmaps` holds prefilters for table combinations. Keep the full predicate unless a separate proof permits removing terms. For SELECT, `SqlSelectBitmapResult` distinguishes candidates, partial coverage, exact matches and direct counts. `SqlSelectAccessPlan.RequiresWhereEvaluation` tells the execution loop whether a check remains. For instance, `SqlSelectOrRows` checks the residual branch for rows outside the set of proven matches.
+
+  [`SqlPredicateCoverage`](../Query/Analysis/QueryOptimizer.Logical.prg) preserves the identity and order of the original conjuncts. [`SqlSelectIndexSlot`](../Query/Analysis/QueryOptimizer.Select.prg) pairs each source term with its probe, including multiple bounds served by one probe. Before removing exact terms, [`SqlResidualPredicate.TryReduce`](Select/Access/SelectBitmap.prg) checks the source nodes against the compiled AND tree and the coverage sequence. A mismatch keeps the complete predicate. A safe prefix leaves any unproven tail in place.
 - **Join and aggregate shortcuts.** [Join order](Joins/JoinOrder.prg), `SqlJoinHashLookup` and `SqlJoinIndexLookup` affect which pairs are visited. Preserve ON evaluation, unmatched rows and duplicate matches. Direct counts, extrema and correlated reuse each require their own eligibility checks.
 - **Retry.** An ordered probe can avoid sorting or stop early for `TOP`. If `TryAdaptiveTop` abandons a trial, it restores the prior row source and discards provisional results. `RunOrderedTrial` can rebuild the access plan without repeating the trial. See [`TopAndTies`](../../XSharp.EmbeddedSQL.Tests/OrderedAccessTests.prg).
-- **Read errors.** An empty span, an unavailable optimization and a failed read have different outcomes. Return no matches for a proven empty span, fall back when coverage is uncertain and propagate an actual read failure. Follow `SqlWorkarea.RunIndexProbe` for checked navigation and restoration.
+- **Read errors.** An empty span, an unavailable optimization and a failed read have different outcomes. Return no matches for a proven empty span, fall back when coverage is uncertain and propagate an actual read failure. Use [`SqlErrors.IsFatalOrStorageException`](Runtime/Errors.prg) when distinguishing a recoverable optimization failure from a storage or fatal error.
 
 ### Worked example
 
@@ -340,10 +365,12 @@ Start at the narrowest owner. Trace existing callers before introducing a helper
 
 ## Validation and review
 
+Run `XSharp.EmbeddedSQL.Tests` in **Release only** on `net47` and `net8.0`. The Debug build makes the indexed read-failure cases take hours. Start each step with focused tests for the changed component. Run the full Release suite at integration points and before completing a cross-cutting change.
+
 | Evidence | How to obtain it |
 | --- | --- |
 | SQL behavior | Extend [XSharp.EmbeddedSQL.Tests](../../XSharp.EmbeddedSQL.Tests/) with positive, boundary and negative cases. [Parity tests](../../XSharp.EmbeddedSQL.Tests/SqlParityTests.prg) replay checked-in VFP results. [Differential tests](../../XSharp.EmbeddedSQL.Tests/DifferentialTests.prg) compare seeded queries. |
-| Optimizer behavior | Run both enabled and disabled cases. Assert results, errors and side effects before checking strategy and fallback counters. See [optimizer contracts](../../XSharp.EmbeddedSQL.Tests/OptimizerContractTests.prg). |
+| Optimizer behavior | Run both enabled and disabled cases. Assert results, errors and side effects before checking strategy and fallback counters. Include reordered or incomplete coverage and a forced fallback where relevant. See [optimizer contracts](../../XSharp.EmbeddedSQL.Tests/OptimizerContractTests.prg). |
 | Failure safety | Cover [parsed query reuse](../../XSharp.EmbeddedSQL.Tests/SourceBindingTests.prg), [read faults](../../XSharp.EmbeddedSQL.Tests/RddReadFailureTests.prg), [failed writes](../../XSharp.EmbeddedSQL.Tests/DmlFailureTests.prg) and [schema recovery](../../XSharp.EmbeddedSQL.Tests/DdlRecoveryTests.prg) where relevant. Retry the same operation after the fault. |
 | Extended checks | Set `XSHARP_SQL_STRESS=1` for larger differential, parser and resource checks. See [SQL verification](../../XSharp.EmbeddedSQL.Tests/README.md#verifying-sql-compatibility) for the fixtures and [transaction verification](../../XSharp.EmbeddedSQL.Tests/README.md#transaction-verification) for the separate transaction settings. |
 | Shared commands | The [dialect project](../../XSharp.EmbeddedSql.DialectTests/XSharp.EmbeddedSql.DialectTests.xsproj) selects its host with `SqlDialect`. Cover affected hosts among `VO`, `Vulcan`, `XBaseNet`, `XPP` and `Harbour`. |

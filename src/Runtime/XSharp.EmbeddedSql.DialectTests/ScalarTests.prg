@@ -12,11 +12,11 @@ FUNCTION ScalarOffset(value AS INT) AS INT
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 
 STATIC FUNCTION CreateScalarRows() AS VOID
-    CREATE CURSOR scalar_src (id I, qty I NULL, dayval D NULL, stamp T NULL)
+    CREATE CURSOR scalar_src (id I, qty I NULL, dayval D NULL, stamp T NULL, opt C(3) NULL)
     VAR sourceStamp := System.DateTime{2024, 2, 29, 12, 34, 56}
-    INSERT INTO scalar_src VALUES (1, NIL, NIL, NIL)
-    INSERT INTO scalar_src VALUES (2, 25, SToD("20240229"), sourceStamp)
-    INSERT INTO scalar_src VALUES (3, 0, SToD(""), System.DateTime.MinValue)
+    INSERT INTO scalar_src VALUES (1, NIL, NIL, NIL, "AB")
+    INSERT INTO scalar_src VALUES (2, 25, SToD("20240229"), sourceStamp, NIL)
+    INSERT INTO scalar_src VALUES (3, 0, SToD(""), System.DateTime.MinValue, "")
     RETURN
 
 FUNCTION CheckScalarProjections() AS VOID
@@ -64,6 +64,47 @@ FUNCTION CheckScalarProjections() AS VOID
     Assert.Equal(-2, (INT)FieldGet(3))
     Assert.Equal(8, (INT)FieldGet(4))
     Assert.True((LOGIC)FieldGet(5))
+
+    SELECT nVl(opt, 'missing') AS bynull, eVl(opt, 'missing') AS byempty, ISBLANK(opt) AS blanked, ;
+        VARTYPE(opt) AS actual, VARTYPE(opt, .T.) AS declared, ;
+        ICASE(ISNULL(opt), 2, ISBLANK(opt), 3, 1) AS chosen, ICASE(id = 1, id) AS firstonly ;
+        FROM scalar_src ORDER BY id INTO CURSOR scalar_choice
+    Assert.Equal(3, RuntimeState.Tally)
+    fields := DbStruct()
+    FOR VAR col := 1 TO 2
+        Assert.Equal("C:0", (STRING)fields[col, 2])
+        Assert.Equal(3, (INT)fields[col, 3])
+        Assert.Equal("AB ", (STRING)FieldGet(col))
+    NEXT
+    Assert.Equal(1, (INT)FieldGet(7))
+    DbSkip()
+    Assert.Equal("mis", (STRING)FieldGet(1))
+    Assert.Same(DBNull.Value, RuntimeState.Workareas:CurrentWorkarea:GetValue(2))
+    Assert.Same(DBNull.Value, RuntimeState.Workareas:CurrentWorkarea:GetValue(7))
+    DbSkip()
+    Assert.Equal("   ", (STRING)FieldGet(1))
+    Assert.Equal("mis", (STRING)FieldGet(2))
+    Assert.Same(DBNull.Value, RuntimeState.Workareas:CurrentWorkarea:GetValue(7))
+    DbGoTop()
+    FOR VAR row := 1 TO 3
+        Assert.Equal(row == 3, (LOGIC)FieldGet(3))
+        Assert.Equal(IIF(row == 2, "X", "C"), (STRING)FieldGet(4))
+        Assert.Equal("C", (STRING)FieldGet(5))
+        Assert.Equal(row, (INT)FieldGet(6))
+        DbSkip()
+    NEXT
+
+    __SqlSelectCommon("SELECT ISBLANK({}) AS emptyday, ISBLANK({/:}) AS emptytime, " + ;
+        "VARTYPE({^2024-02-29}) AS daytype FROM scalar_src WHERE id = 1 INTO CURSOR scalar_dates")
+    Assert.True((LOGIC)FieldGet(1))
+    Assert.True((LOGIC)FieldGet(2))
+    Assert.Equal("D", (STRING)FieldGet(3))
+
+    SELECT ISBLANK(.NULL.) AS nullval, ISBLANK(.F.) AS flagval, ISBLANK(0) AS zeroval, ISBLANK(CHR(9)) AS tabval ;
+        FROM scalar_src WHERE id = 1 INTO CURSOR scalar_blank
+    FOR VAR pos := 1 TO 4
+        Assert.False((LOGIC)RuntimeState.Workareas:CurrentWorkarea:GetValue(pos))
+    NEXT
     RETURN
 
 FUNCTION CheckScalarPredicates() AS VOID
@@ -94,6 +135,15 @@ FUNCTION CheckScalarPredicates() AS VOID
     SELECT id FROM scalar_src WHERE ISNULL(qty) INTO ARRAY ids
     Assert.Equal(1, RuntimeState.Tally)
     Assert.Equal(1, (INT)ids[1])
+    SELECT id FROM scalar_src WHERE NVL(opt, 'missing') == 'missing' INTO ARRAY ids
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(2, (INT)ids[1])
+    SELECT id FROM scalar_src WHERE EVL(opt, 'missing') == 'missing' INTO ARRAY ids
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(3, (INT)ids[1])
+    SELECT id FROM scalar_src WHERE IIF(ISNULL(qty), .F., CAST(qty AS I NOT NULL) = 0) INTO ARRAY ids
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(3, (INT)ids[1])
     SELECT a.id FROM scalar_src a JOIN scalar_src b ON a.id = b.id AND BETWEEN(b.qty, 0, 25) ;
         WHERE INLIST(a.id, 2, 3) ORDER BY ROUND(a.qty, 0) INTO ARRAY ids
     Assert.Equal(2, RuntimeState.Tally)
@@ -138,6 +188,16 @@ FUNCTION CheckScalarWrites() AS VOID
     DbGoTop()
     Assert.True(Deleted())
 
+    DbSelectArea("scalar_src")
+    UPDATE scalar_src SET qty = ICASE(ISNULL(qty), NVL(qty, 7), EVL(CAST(qty AS I NOT NULL), 8))
+    Assert.Equal(3, RuntimeState.Tally)
+    DbGoTop()
+    Assert.Equal(7, (INT)FieldGet(2))
+    DbSkip()
+    Assert.Equal(25, (INT)FieldGet(2))
+    DbSkip()
+    Assert.Equal(8, (INT)FieldGet(2))
+
     XSharp.RDD.DbRuleEvaluation.CompilePredicate := NULL
     CREATE CURSOR scalar_rule (qty I NULL CHECK ISNULL(qty) OR BETWEEN(ROUND(qty, 0), 1, 3))
     INSERT INTO scalar_rule VALUES (NIL)
@@ -163,6 +223,11 @@ FUNCTION CheckScalarFailures() AS VOID
     })
     FOREACH VAR invalid IN <STRING>{"DTOT(1)", "TTOD(1)", "ROUND('bad', 0)"}
         Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT " + invalid + " AS bad FROM scalar_src INTO CURSOR bad_scalar") })
+    NEXT
+    FOREACH VAR wrongArity IN <STRING>{"NVL(qty)", "NVL(qty, 0, 1)", "EVL(qty)", "EVL(qty, 0, 1)", ;
+            "ISBLANK()", "ISBLANK(qty, 0)", "VARTYPE()", "VARTYPE(qty, .T., .F.)", "ICASE(.T.)", "IIF(.T., 1)"}
+        Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT " + wrongArity + ;
+            " AS bad FROM scalar_src WHERE id < 0 INTO CURSOR bad_scalar") })
     NEXT
     Assert.ThrowsAny<Exception>({ =>
         SELECT UnknownScalar(id) AS bogus FROM scalar_src INTO CURSOR bad_scalar

@@ -1,9 +1,6 @@
-[P1][SQL] Support NVL() and EVL() without XSharp.VFP and require exactly two arguments in shared SQL expressions.
-[P1][SQL] Resolve NVL() and EVL() result width and nullability differences with VFP 9 for typed fields, longer fallbacks and untyped NULLs.
-[P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
-[P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
-[P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
-[P2][SQL] Consider shared SQL evaluation of CHRTRAN(), BINTOC() and one-argument TRANSFORM().
+[P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs and VFP N(20,0) results.
+[P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC(). Verify nullable arguments and VFP N(3,0) time components.
+[P2][SQL] Share CHRTRAN(), BINTOC() and one-argument TRANSFORM(). Check non-cascading replacements, binary formats B/F, invalid flags and NULL rendering.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.

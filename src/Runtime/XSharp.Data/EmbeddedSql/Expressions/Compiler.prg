@@ -10,6 +10,7 @@ USING System.Text
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -120,8 +121,27 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;
         logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
-        IF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
-            RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
+        IF SqlExpressionContext.Unwrap(expression) IS SqlLiteralExpressionContext VAR literal
+            SWITCH literal:Token:Type
+            CASE XTokenType.NULL
+                RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
+            CASE XTokenType.DATE_CONST
+            CASE XTokenType.DATETIME_CONST
+                // The host macro compiler can interpret an empty date as an array
+                // and a date without a time as a DateTime.
+                VAR text := literal:Token:Text
+                IF text:Trim(c'{', c'/', c':', c' ', c'}'):Length == 0
+                    IF literal:Token:Type == XTokenType.DATETIME_CONST
+                        RETURN SqlExpressionPlan.ForLiteral(DateTime.MinValue)
+                    ENDIF
+                    RETURN SqlExpressionPlan.ForLiteral(DATE{})
+                ENDIF
+                IF literal:Token:Type == XTokenType.DATE_CONST .AND. ;
+                   DateTime.TryParseExact(text, "'{^'yyyy-M-d'}'", System.Globalization.CultureInfo.InvariantCulture, ;
+                       System.Globalization.DateTimeStyles.None, OUT VAR day)
+                    RETURN SqlExpressionPlan.ForLiteral(DATE{day})
+                ENDIF
+            END SWITCH
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
             VAR scalarOperand := SqlExpressionPlan{}
@@ -177,6 +197,35 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             THROW Error{"Could not compile SQL expression operand: " + source}
         ENDIF
         RETURN operand
+
+    // VARTYPE(expr, .T.) needs the declared type only when the value is NULL.
+    // Infer it without evaluating the argument or treating a bare NULL as logical.
+    PRIVATE STATIC METHOD InferNullType(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS STRING
+        VAR query := context:GroupScope?:SelectContext
+        IF query != NULL .AND. SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext VAR name .AND. ;
+           SqlExpressionAnalysis.TrySelectAlias(name, query, OUT VAR aliased)
+            expression := aliased
+        ENDIF
+        IF SqlExpressionAnalysis.IsNullLiteralExpression(expression)
+            RETURN "X"
+        ENDIF
+        VAR field := SqlEngine.InferScalarProjectionFieldDefinition(expression, context:TableAliases, ;
+            query?:DerivedTables, context:SubqueryResults)
+        IF field == NULL .OR. field:FieldType == DbFieldType.Unknown
+            RETURN "X"
+        ENDIF
+        SWITCH field:FieldType
+        CASE DbFieldType.Integer
+        CASE DbFieldType.Float
+        CASE DbFieldType.Double
+            RETURN "N"
+        CASE DbFieldType.VarChar
+        CASE DbFieldType.Memo
+            RETURN "C"
+        CASE DbFieldType.Blob
+            RETURN "Q"
+        END SWITCH
+        RETURN field:TypeCode
 
     PRIVATE STATIC METHOD CompileFunctionEvaluator(functionToken AS XToken, argumentCount AS INT) AS CODEBLOCK
         IF functionToken == NULL
@@ -328,17 +377,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 node:UseExactMembership := TRUE
                 CompileMembership(node, functionCall:Exprs[0], functionCall:Exprs, context)
             ELSE
-                IF (functionCall:FunctionToken:Type == XTokenType.FN_IIF .AND. functionCall:Exprs:Count != 3) .OR. ;
-                   (functionCall:FunctionToken:Type == XTokenType.FN_ICASE .AND. functionCall:Exprs:Count < 2)
-                    THROW Error{"Invalid argument count for " + functionCall:FunctionToken:Text}
-                ENDIF
                 node:Kind := SqlExpressionPlanKind.FunctionCall
                 node:FunctionToken := functionCall:FunctionToken
                 node:Items := List<SqlExpressionPlan>{functionCall:Exprs:Count}
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                IF !SqlExpressionAnalysis.UsesSqlEvaluator(functionCall)
+                IF node:FunctionToken:Type == XTokenType.FN_VARTYPE .AND. node:Items:Count == 2
+                    node:NullType := InferNullType(functionCall:Exprs[0], context)
+                ELSEIF !SqlFunctionMetadata.IsSqlScalar(functionCall)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

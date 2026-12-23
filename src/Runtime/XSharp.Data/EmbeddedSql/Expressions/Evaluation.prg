@@ -54,6 +54,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
+    INTERNAL NullType AS STRING
     INTERNAL CastField AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
@@ -71,6 +72,9 @@ INTERNAL CLASS SqlExpressionPlan
     PRIVATE _listValues AS USUAL[]
     PRIVATE _membership AS SqlMembershipBucket
     PRIVATE _membershipProbes AS INT
+
+    INTERNAL STATIC METHOD ForLiteral(value AS USUAL) AS SqlExpressionPlan
+        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.Value, IsLiteral := TRUE, _literalValue := value}
 
     INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD) AS SqlExpressionPlan
         RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, FieldRdd := rdd, FieldPosition := position}
@@ -425,6 +429,29 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN rawValue
         END SWITCH
 
+    PRIVATE STATIC METHOD IsBlankValue(value AS USUAL) AS LOGIC
+        SWITCH UsualType(value)
+        CASE __UsualType.String
+        CASE __UsualType.Memo
+            // Unlike EMPTY, ISBLANK accepts only ordinary spaces.
+            FOREACH VAR ch IN value:ToString()
+                IF ch != c' '
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        CASE __UsualType.Date
+        CASE __UsualType.DateTime
+            RETURN Empty(value)
+        END SWITCH
+        RETURN FALSE
+
+    INTERNAL STATIC METHOD UseFallback(token AS XTokenType, value AS USUAL) AS LOGIC
+        IF IsUnknown(value)
+            RETURN token == XTokenType.FN_NVL
+        ENDIF
+        RETURN token == XTokenType.FN_EVL .AND. Empty(value)
+
     PRIVATE METHOD EvaluateFunction() AS USUAL
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
@@ -442,6 +469,29 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN SELF:Items[SELF:Items:Count - 1]:Value()
             ENDIF
             RETURN SqlValue.NullValue
+        CASE XTokenType.FN_NVL
+        CASE XTokenType.FN_EVL
+            // Both arguments are evaluated once, even when the first is returned.
+            VAR original := SELF:Items[0]:Value()
+            VAR fallback := SELF:Items[1]:Value()
+            RETURN IIF(UseFallback(SELF:FunctionToken:Type, original), fallback, original)
+        CASE XTokenType.FN_ISBLANK
+            RETURN IsBlankValue(SELF:Items[0]:Value())
+        CASE XTokenType.FN_VARTYPE
+            VAR value := SELF:Items[0]:Value()
+            IF SELF:Items:Count == 2
+                VAR declared := SELF:Items[1]:Value()
+                IF UsualType(declared) != __UsualType.Logic
+                    THROW Error{"Function argument value, type, or count is invalid"} { SubCode := 11u }
+                ENDIF
+                IF (LOGIC)declared .AND. IsUnknown(value)
+                    RETURN SELF:NullType
+                ENDIF
+            ENDIF
+            IF IsUnknown(value)
+                RETURN "X"
+            ENDIF
+            RETURN IIF(UsualType(value) == __UsualType.Memo, "C", ValType(value))
         CASE XTokenType.FN_DTOT
         CASE XTokenType.FN_TTOD
             VAR argument := SELF:Items[0]:Value()

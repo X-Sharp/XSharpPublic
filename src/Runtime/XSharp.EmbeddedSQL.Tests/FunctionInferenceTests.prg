@@ -27,10 +27,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifySchemaColumn(schema, 3, "M", 4, 0, FALSE)
                     VerifySchemaColumn(schema, 4, "N", 12, 10, FALSE)
                     VerifySchemaColumn(schema, 5, "Y", 8, 4, FALSE)
-                    VerifySchemaColumn(schema, 6, "C", 7, 0, FALSE)
+                    VerifySchemaColumn(schema, 6, "C", 3, 0, FALSE)
                     VerifySchemaColumn(schema, 7, "C", 4, 0, TRUE)
                     VerifySchemaColumn(schema, 8, "L", 1, 0, TRUE)
-                    VerifySchemaColumn(schema, 9, "C", 7, 0, FALSE)
+                    VerifySchemaColumn(schema, 9, "C", 7, 0, TRUE)
                     Check.Equal(IIF(predicate == "id = 1", 1, 0), (INT)_TALLY)
                     IF !Eof()
                         Check.Equal("AB", AllTrim((STRING)FieldGet(1)))
@@ -43,6 +43,81 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         Check.Equal("missing", AllTrim((STRING)FieldGet(9)))
                     ENDIF
                     DbCloseArea()
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FirstRecord(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fn_size (id I, opt C(3) NULL, plain C(3) NOT NULL)
+                INSERT INTO fn_size VALUES (1, "AB", "AB")
+                INSERT INTO fn_size VALUES (2, .NULL., "")
+                INSERT INTO fn_size VALUES (3, "", "")
+                INDEX ON id TAG byid DESCENDING
+                DbGoTo(3)
+                FOREACH VAR predicate IN <STRING>{"id > 1", "id < 0"}
+                    SELECT NVL(opt,'missing') AS bynull, EVL(opt,'missing') AS byempty, ;
+                        NVL(plain,'missing') AS nonnull, NVL(.NULL.,'missing') AS byliteral, ;
+                        IIF(id=1,'a','longer') AS byflag, ICASE(id=2,'a','longer') AS bycase, ;
+                        ISBLANK(opt) AS blankval, VARTYPE(opt,.T.) AS declared ;
+                        FROM fn_size WHERE &predicate ORDER BY id INTO CURSOR fn_out
+                    VAR schema := DbStruct()
+                    VerifySchemaColumn(schema, 1, "C", 3, 0, TRUE)
+                    VerifySchemaColumn(schema, 2, "C", 3, 0, TRUE)
+                    VerifySchemaColumn(schema, 3, "C", 3, 0, FALSE)
+                    VerifySchemaColumn(schema, 4, "C", 7, 0, TRUE)
+                    VerifySchemaColumn(schema, 5, "C", 1, 0, FALSE)
+                    VerifySchemaColumn(schema, 6, "C", 6, 0, FALSE)
+                    VerifySchemaColumn(schema, 7, "L", 1, 0, FALSE)
+                    VerifySchemaColumn(schema, 8, "C", 1, 0, TRUE)
+                    IF predicate == "id > 1"
+                        VerifyTable(2, "Size before filtering and ordering", TRUE, ;
+                            {{"mis", NULL, "", "missing", "l", "a", FALSE, "C"}, ;
+                             {"", "mis", "", "missing", "l", "longer", TRUE, "C"}})
+                    ELSE
+                        Check.Equal(0, (INT)_TALLY)
+                    ENDIF
+                NEXT
+                UPDATE fn_size SET opt=.NULL. WHERE id=1
+                SELECT NVL(opt,'missing'), EVL(opt,'missing') FROM fn_size WHERE id=2 INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(), 1, "C", 7, 0, TRUE)
+                VerifySchemaColumn(DbStruct(), 2, "C", 3, 0, TRUE)
+                VerifyTable(1, "Changed first record", TRUE, {{"missing",NULL}})
+                CREATE CURSOR fn_empty (id I, opt C(3) NULL)
+                SELECT NVL(opt,'missing'), EVL(opt,'missing'), IIF(id=1,'x','longer') FROM fn_empty INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(), 1, "C", 3, 0, TRUE)
+                VerifySchemaColumn(DbStruct(), 2, "C", 7, 0, TRUE)
+                VerifySchemaColumn(DbStruct(), 3, "C", 6, 0, FALSE)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalSubqueries(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fn_inner (id I, opt C(3) NULL)
+                INSERT INTO fn_inner VALUES (1, "A")
+                INSERT INTO fn_inner VALUES (2, .NULL.)
+                CREATE CURSOR fn_outer (id I, label C(8))
+                INSERT INTO fn_outer VALUES (2, "missing")
+                INSERT INTO fn_outer VALUES (2, "mistake")
+                SELECT LEN((SELECT NVL(opt,'missing') FROM fn_inner WHERE id=2)) AS singleval, ;
+                    LEN((SELECT NVL(i.opt,'missing') FROM fn_inner i WHERE i.id=p.id)) AS correlated, ;
+                    LEN((SELECT IIF(id=1,'a','longer') FROM fn_inner WHERE id=2)) AS shorter, ;
+                    LEN((SELECT IIF(id=1,'longer','a') FROM fn_inner WHERE id=2)) AS longer ;
+                    FROM fn_outer p INTO CURSOR fn_out
+                VerifyTable(2, "Scalar widths cap text without padding", TRUE, {{3,3,1,1},{3,3,1,1}})
+                SELECT label FROM fn_outer p WHERE label IN (SELECT NVL(i.opt,'missing') FROM fn_inner i WHERE i.id=p.id) ;
+                    INTO CURSOR fn_out
+                VerifyTable(1, "Membership keeps the full value", TRUE, {{"missing"}})
+                SELECT ISNULL(EVL(.NULL.,'text')) AS byempty, ISNULL(NVL(.NULL.,.NULL.)) AS bynull ;
+                    FROM fn_inner WHERE id=1 INTO CURSOR fn_out
+                VerifyTable(1, "Untyped NULLs inside predicates", TRUE, {{TRUE,TRUE}})
+                FOREACH VAR expr IN <STRING>{"EVL(.NULL.,'text')", "NVL(.NULL.,.NULL.)"}
+                    VAR failure := Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} AS val FROM fn_inner WHERE .F. INTO CURSOR fn_out")
+                    })
+                    Check.Equal(1890u, failure:SubCode)
                 NEXT
             }, disabled)
             RETURN

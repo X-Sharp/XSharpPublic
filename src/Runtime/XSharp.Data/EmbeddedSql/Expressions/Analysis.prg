@@ -98,10 +98,6 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         Visit(expression, facts)
         RETURN facts
 
-    INTERNAL STATIC METHOD UsesSqlEvaluator(callExpr AS SqlFunctionCallExpressionContext) AS LOGIC
-        RETURN SqlFunctionMetadata.IsSqlScalar(callExpr) .OR. ;
-            callExpr:FunctionToken:Type == XTokenType.FN_IIF .OR. callExpr:FunctionToken:Type == XTokenType.FN_ICASE
-
     PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts) AS VOID
         IF expression == NULL
             RETURN
@@ -123,7 +119,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF UsesSqlEvaluator(functionCall)
+            IF SqlFunctionMetadata.IsSqlScalar(functionCall)
                 facts:ContainsSqlOperation := TRUE
             ENDIF
         ELSEIF expression IS SqlSimpleExpressionContext

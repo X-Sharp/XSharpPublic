@@ -168,7 +168,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
             InferredFieldDefinition := inferredFieldDef, ;
-            Conversion := SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef), ;
+            Conversion := IIF(kind == SqlInMemorySubqueryKind.Scalar, SqlSelectProjection.ScalarConversion(query:SelectList[0], inferredFieldDef), ;
+                SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef)), ;
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;

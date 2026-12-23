@@ -8,7 +8,7 @@ For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work
 
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.
 
-The normal test run replays all 124 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+The normal test run replays all 155 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
 
 The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
@@ -16,8 +16,11 @@ By default the suite also compares ten deterministic seeds each for reads and wr
 
 ## Shared scalar functions
 
-Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT` and `TTOD` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.
+Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `NVL`, `EVL`, `IIF`, `ICASE`, `ISBLANK` and `VARTYPE` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.
 
+- `NVL` and `EVL` evaluate both arguments. `NVL` substitutes for NULL. `EVL` substitutes for an empty value and preserves NULL. `IIF` and `ICASE` evaluate only the chosen result. `VARTYPE(expr, .T.)` reports a known declared type for a NULL value.
+- VFP 9 can size character results from the branch selected on the first physical record, even when a filter excludes it. This can truncate later values. Use an explicit `CAST` for a fixed width. X# retains the wider inferred definition when choosing a branch would require calling user code, reading multiple sources or repositioning an unsafe source.
+- X# keeps sufficient numeric width and scale for both branches. VFP 9 can choose `N(1,0)` for `NVL(price, 0)` when the first price is NULL and display asterisks for later prices. X# also keeps an inferred type for `IIF` and `ICASE` when the selected branch is an untyped NULL. VFP 9 can report error 1890.
 - X# keeps the host `=` comparison for `INLIST` and accepts more than 25 list items. VFP 9 SQL uses SET ANSI for string membership regardless of SET EXACT and rejects a 26th list item with error 1230. Use the SQL `IN` operator for SQL string comparisons in X#.
 - X# infers nullable DateTime, Date and Numeric columns for `DTOT(.NULL.)`, `TTOD(.NULL.)` and `ROUND(.NULL., 0)`, respectively, even for empty results. VFP 9 can reject projections of untyped NULL with error 1890. A NULL in a typed field propagates through these functions.
 

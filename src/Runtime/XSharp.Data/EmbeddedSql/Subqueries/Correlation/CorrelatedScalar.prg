@@ -462,7 +462,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL conversion := NULL AS SqlFieldDefinition
         IF !(projExpr IS SqlNameExpressionContext) .AND. (!isAggregate .OR. !SqlAggregateState.IsCount(aggFunction))
             VAR field := InferScalarProjectionFieldDefinition(projExpr, subquery:TableAliases, subquery:DerivedTables)
-            conversion := SqlSelectProjection.NumericConversion(projExpr, field)
+            conversion := SqlSelectProjection.ScalarConversion(projExpr, field)
         ENDIF
         IF directCount
             // A successful CDX count fills this same map and bypasses the row callback.

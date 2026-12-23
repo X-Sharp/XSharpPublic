@@ -35,13 +35,19 @@ The shared SQL evaluator handles the following calls without an XSharp.VFP refer
 | Call | Result |
 |---|---|
 | `ISNULL(value)` | A nonnullable logical indicating whether the value is SQL NULL. |
+| `NVL(value, fallback)` | Returns the fallback for NULL. |
+| `EVL(value, fallback)` | Returns the fallback for an empty value. NULL stays NULL. |
+| `ISBLANK(value)` | Tests for a blank value. NULL, zero and false return false. |
+| `VARTYPE(value [, keepType])` | Returns the type code. For NULL, returns `X` unless `keepType` is true and the declared type is known. |
+| `IIF(condition, yes, no)` | Evaluates the yes branch when the condition is true, otherwise the no branch. |
+| `ICASE(condition, value, ... [, default])` | Evaluates the first matching value. With no match, returns the default or NULL. |
 | `INLIST(value, item, ...)` | A match returns true. With no match, a NULL argument makes the result NULL. Uses host `=` for strings. |
 | `BETWEEN(value, low, high)` | Inclusive range comparison with SQL NULL semantics. |
 | `ROUND(number, places)` | Rounded numeric value, or NULL if either argument is NULL. |
 | `DTOT(day)` | DateTime at midnight, preserving empty dates and NULL. |
 | `TTOD(stamp)` | Date without the time, preserving empty timestamps and NULL. |
 
-See the [VFP compatibility notes](../XSharp.EmbeddedSQL.Tests/README.md#shared-scalar-functions) for list size, string comparisons and untyped NULL projections.
+Predicates compare the full `NVL` or `EVL` fallback. A cursor can truncate it to the projected field width. See the [VFP compatibility notes](../XSharp.EmbeddedSQL.Tests/README.md#shared-scalar-functions) for list size, string comparisons and untyped NULL projections.
 
 ### Functions left to the host
 
@@ -49,8 +55,6 @@ Other scalar calls depend on the functions available to the macro compiler. Thes
 
 | Priority | Calls |
 |---|---|
-| P1 | `NVL`, `EVL` |
-| P2 | `ICASE`, `ISBLANK`, `VARTYPE` |
 | P2 | `CEILING`, `SIGN` |
 | P2 | `CTOT`, `GOMONTH`, `WEEK`, `HOUR`, `MINUTE`, `SEC` |
 | P2 | `CHRTRAN`, `BINTOC`, one-argument `TRANSFORM` |
@@ -63,7 +67,7 @@ The parser also recognizes the following scalar calls. Their availability and be
 | Conversion | CHR, ASC, STR, VAL, TRANSFORM with a format |
 | Numeric | ABS, INT, FLOOR, MOD, SQRT, EXP, LOG, LOG10, MIN, MAX |
 | Date and time | DATE, DATETIME, YEAR, MONTH, DAY, DOW, CDOW, CMONTH, DTOC, DTOS, CTOD, STOD, TIME, SECONDS |
-| Tests and conditions | EMPTY, IIF, ISALPHA, ISDIGIT, ISLOWER, ISUPPER, LIKE |
+| Tests and conditions | EMPTY, ISALPHA, ISDIGIT, ISLOWER, ISUPPER, LIKE |
 | Work areas | DELETED, RECNO, RECCOUNT, BOF, EOF, FOUND, ALIAS, SELECT, USED |
 | Runtime and evaluation | TYPE, SYS, RAND, EVAL, EVALUATE, EXECSCRIPT |
 

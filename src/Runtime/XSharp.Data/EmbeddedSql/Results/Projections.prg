@@ -57,8 +57,23 @@ INTERNAL CLASS SqlSelectProjection
         ENDIF
         RETURN NULL
 
+    // A scalar expression may be shorter than its declared width. Cap longer
+    // branches at that width without adding any padding to shorter values.
+    INTERNAL STATIC METHOD ScalarConversion(expression AS SqlExpressionContext, column AS SqlFieldDefinition) AS SqlFieldDefinition
+        IF column?:FieldType == DbFieldType.VarChar .OR. column?:FieldType == DbFieldType.Character
+            RETURN column
+        ENDIF
+        RETURN NumericConversion(expression, column)
+
     INTERNAL STATIC METHOD ConvertValue(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
-        IF column != NULL .AND. value:IsNumeric
+        IF column == NULL
+            RETURN value
+        ENDIF
+        IF column:FieldType == DbFieldType.VarChar .OR. column:FieldType == DbFieldType.Character
+            IF value:IsString .AND. ((STRING)value):Length > column:Width
+                RETURN ((STRING)value):Substring(0, column:Width)
+            ENDIF
+        ELSEIF value:IsNumeric
             IF column:FieldType == DbFieldType.Integer
                 RETURN Math.Truncate((REAL8)value)
             ENDIF
@@ -154,7 +169,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 fieldInfo := SubqueryOutputField(expression, fieldInfo, subquery:Kind)
             ENDIF
             projection:FieldDefinition := fieldInfo
-            projection:Conversion := SqlSelectProjection.NumericConversion(expression, fieldInfo)
+            projection:Conversion := IIF(subquery?:Kind == SqlInMemorySubqueryKind.Scalar, ;
+                SqlSelectProjection.ScalarConversion(expression, fieldInfo), SqlSelectProjection.NumericConversion(expression, fieldInfo))
 
             LOCAL projectionNullable AS LOGIC
             IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext

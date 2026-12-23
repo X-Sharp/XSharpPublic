@@ -1041,6 +1041,8 @@ FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "MAX(id)", <INT>{20000})
     ReportExactAggregate(warmups, iterations, "MIN(id), MAX(id)", <INT>{1, 20000})
     ReportExactAggregate(warmups, iterations, "MIN(score), MAX(score)", <INT>{-9999, 9999})
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " WHERE NVL(score,0) = 0 AND VARTYPE(score) = 'X'")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{10000}, " WHERE EVL(bucket,2) = 2 AND !ISBLANK(score)")
     RETURN
 
 STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projection AS STRING, ;

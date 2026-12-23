@@ -528,13 +528,17 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected closing parenthesis for function " + ;
                 functionToken:Text, "SQLParser"}
         ENDIF
-        VAR arity := SqlFunctionMetadata.SqlScalarArity(functionToken:Type)
-        IF functionToken:Type == XTokenType.INLIST
-            IF functionCall:Exprs:Count < arity
+        IF SqlFunctionMetadata.TryGetSqlScalarArity(functionToken:Type, OUT VAR minimum, OUT VAR maximum) .AND. ;
+           (functionCall:Exprs:Count < minimum .OR. functionCall:Exprs:Count > maximum)
+            SWITCH functionToken:Type
+            CASE XTokenType.INLIST
                 THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
-            ENDIF
-        ELSEIF arity != 0 .AND. functionCall:Exprs:Count != arity
-            VAR expected := IIF(arity == 1, "one argument", IIF(arity == 2, "two arguments", "three arguments"))
+            CASE XTokenType.FN_ICASE
+                THROW ArgumentException{"ICASE requires at least two arguments", "SQLParser"}
+            CASE XTokenType.FN_VARTYPE
+                THROW ArgumentException{"VARTYPE requires one or two arguments", "SQLParser"}
+            END SWITCH
+            VAR expected := IIF(minimum == 1, "one argument", IIF(minimum == 2, "two arguments", "three arguments"))
             THROW ArgumentException{functionToken:Text + " requires exactly " + expected, "SQLParser"}
         ENDIF
         RETURN functionCall

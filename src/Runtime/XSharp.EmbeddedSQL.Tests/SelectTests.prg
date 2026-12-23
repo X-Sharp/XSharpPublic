@@ -7772,13 +7772,13 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
                 BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, .NULL. AS BareNull ;
                 FROM infer_src WHERE &whereClause ORDER BY Id INTO CURSOR infer_res
             VAR s := DbStruct()
-            VerifySchemaColumn(s, 1, "N", 8, 2, FALSE)       // NVL(NullPrice, 0)
-            VerifySchemaColumn(s, 2, "D", 8, 0, FALSE)       // NVL(NullDate, date)
-            VerifySchemaColumn(s, 3, "T", 8, 0, FALSE)       // NVL(NullDate, DATETIME())
+            VerifySchemaColumn(s, 1, "N", 8, 2, TRUE)        // NVL(NullPrice, 0)
+            VerifySchemaColumn(s, 2, "D", 8, 0, TRUE)        // NVL(NullDate, date)
+            VerifySchemaColumn(s, 3, "T", 8, 0, TRUE)        // NVL(NullDate, DATETIME())
             VerifySchemaColumn(s, 4, "C", 8, 0, TRUE)        // EVL(EmptyStr, 'fallback') preserves NULL from arg 1
             VerifySchemaColumn(s, 5, "N", 8, 2, FALSE)       // IIF(Active, Price, 0)
             VerifySchemaColumn(s, 6, "C", 3, 0, TRUE)        // IIF(Active, .NULL., 'abc')
-            VerifySchemaColumn(s, 7, "C", 10, 0, FALSE)      // ICASE with default
+            VerifySchemaColumn(s, 7, "C", 3, 0, FALSE)       // ICASE with default
             VerifySchemaColumn(s, 8, "C", 3, 0, TRUE)        // ICASE without default
             VerifySchemaColumn(s, 9, "C", 12, 0, FALSE)      // UPPER(Name)
             VerifySchemaColumn(s, 10, "C", 12, 0, FALSE)     // LOWER(Name)

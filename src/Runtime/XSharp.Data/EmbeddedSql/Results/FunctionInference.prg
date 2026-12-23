@@ -6,7 +6,9 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Parsers
+USING XSharp.RDD
 USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -67,23 +69,14 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_BOF
         CASE XTokenType.FN_EOF
         CASE XTokenType.FN_FOUND
-        CASE XTokenType.FN_VARTYPE
+        CASE XTokenType.FN_ISBLANK
         CASE XTokenType.FN_TYPE
             RETURN FALSE
         CASE XTokenType.INLIST
-            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
+        CASE XTokenType.FN_VARTYPE
         CASE XTokenType.FN_NVL
-            IF argCount == 2
-                RETURN SqlEngine.IsSelectProjectionNullable(args[0], aliases, nullExtendedTables) .AND. ;
-                       SqlEngine.IsSelectProjectionNullable(args[1], aliases, nullExtendedTables)
-            ENDIF
-            RETURN TRUE
         CASE XTokenType.FN_EVL
-            IF argCount == 2
-                RETURN SqlEngine.IsSelectProjectionNullable(args[0], aliases, nullExtendedTables) .OR. ;
-                       SqlEngine.IsSelectProjectionNullable(args[1], aliases, nullExtendedTables)
-            ENDIF
-            RETURN TRUE
+            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
         CASE XTokenType.FN_IIF
             RETURN argCount != 3 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
         CASE XTokenType.FN_ICASE
@@ -148,7 +141,6 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_ISDIGIT
         CASE XTokenType.FN_ISLOWER
         CASE XTokenType.FN_ISUPPER
-        CASE XTokenType.FN_ISBLANK
         CASE XTokenType.FN_LIKE
         CASE XTokenType.MIN
         CASE XTokenType.MAX
@@ -189,9 +181,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             RETURN Definition("L", 1)
         CASE XTokenType.FN_NVL
         CASE XTokenType.FN_EVL
-            RETURN IIF(argCount == 2, SELF:Widen(tokenType, args), NULL)
         CASE XTokenType.FN_IIF
-            RETURN IIF(argCount == 3, SELF:Widen(tokenType, args), NULL)
         CASE XTokenType.FN_ICASE
         CASE XTokenType.MIN
         CASE XTokenType.MAX
@@ -219,7 +209,89 @@ INTERNAL STRUCTURE SqlFunctionInference
         END SWITCH
         RETURN NULL
 
+    // VFP sizes conditional results from physical record one, even if WHERE
+    // excludes it. Never run a callback, subquery or arbitrary macro to get a width.
+    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING) AS LOGIC
+        expression := SqlExpressionContext.Unwrap(expression)
+        IF expression IS SqlLiteralExpressionContext
+            RETURN TRUE
+        ELSEIF expression IS SqlNameExpressionContext VAR name
+            IF !aliases:TryResolveField(name, OUT VAR source, OUT VAR depth, FALSE) .OR. depth != 0
+                RETURN FALSE
+            ENDIF
+            table ??= source
+            RETURN String.Equals(source, table, StringComparison.OrdinalIgnoreCase)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
+            IF !SqlFunctionMetadata.IsSqlScalar(fn)
+                RETURN FALSE
+            ENDIF
+        ELSEIF !(expression IS SqlCompareExpressionContext .OR. expression IS SqlIsNullExpressionContext .OR. ;
+                 expression IS SqlLogicExpressionContext .OR. expression IS SqlCastExpressionContext)
+            RETURN FALSE
+        ENDIF
+        VAR sourceTable := table
+        VAR safe := TRUE
+        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable) })
+        table := sourceTable
+        RETURN safe
+
+    PRIVATE METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL) AS LOGIC
+        value := NIL
+        VAR aliases := (SELF:_aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:_aliases}
+        LOCAL table := NULL AS STRING
+        IF !CanSample(expression, aliases, REF table)
+            RETURN FALSE
+        ENDIF
+        VAR context := SqlExpressionEvaluationContext{aliases} { DirectFieldScope := aliases }
+        VAR position := SqlSubqueryPosition{}
+        LOCAL source := NULL AS IRdd
+        IF table != NULL
+            source := SqlWorkarea.TryGetRdd(table)
+            IF !SqlSourceStability.IsBuiltinDbf(source) .OR. !SqlSourceStability.IsStableFieldSource(source, FALSE) .OR. ;
+               !SqlSubqueryPosition.TryEnter(table, OUT position, OUT VAR _)
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        TRY
+            IF table != NULL .AND. source:RecCount > 0
+                SqlWorkarea.GoToChecked(source, 1)
+            ENDIF
+            value := SqlExpressionExecutor.CompileValue(expression, context):Value()
+            RETURN TRUE
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
+            RETURN FALSE
+        FINALLY
+            IF table != NULL
+                position:Restore()
+            ENDIF
+        END TRY
+
+    PRIVATE METHOD PreferredArgument(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS INT
+        IF tokenType == XTokenType.FN_NVL .OR. tokenType == XTokenType.FN_EVL
+            IF !SELF:TrySample(args[0], OUT VAR first)
+                RETURN -1
+            ENDIF
+            VAR missing := SqlExpressionPlan.IsUnknown(first)
+            // A CAST supplies a typed blank during VFP's metadata pass.
+            IF missing .AND. SqlExpressionContext.Unwrap(args[0]) IS SqlCastExpressionContext
+                RETURN IIF(tokenType == XTokenType.FN_NVL, 0, 1)
+            ENDIF
+            RETURN IIF(SqlExpressionPlan.UseFallback(tokenType, first), 1, 0)
+        ENDIF
+        FOR VAR i := 0 TO args:Count - 2 STEP 2
+            IF !SELF:TrySample(args[i], OUT VAR condition)
+                RETURN -1
+            ENDIF
+            IF UsualType(condition) == __UsualType.Logic .AND. (LOGIC)condition
+                RETURN i + 1
+            ENDIF
+        NEXT
+        RETURN IIF(args:Count % 2 == 1, args:Count - 1, -1)
+
     PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS SqlFieldDefinition
+        VAR sampled := FALSE
+        VAR preferred := -1
+        LOCAL chosen := NULL AS SqlFieldDefinition
         LOCAL merged := NULL AS SqlFieldDefinition
         LOCAL sawNull := FALSE AS LOGIC
         FOR VAR i := 0 TO args:Count - 1
@@ -234,12 +306,32 @@ INTERNAL STRUCTURE SqlFunctionInference
             IF branch == NULL
                 RETURN NULL
             ENDIF
+            // No sampling is needed for numeric results or equal-width branches.
+            IF !sampled .AND. merged?:FieldType == DbFieldType.Character .AND. branch:FieldType == DbFieldType.Character .AND. ;
+               merged:Width != branch:Width .AND. tokenType != XTokenType.MIN .AND. tokenType != XTokenType.MAX
+                sampled := TRUE
+                preferred := SELF:PreferredArgument(tokenType, args)
+                IF preferred >= 0 .AND. preferred < i .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(args[preferred])
+                    chosen := merged
+                ENDIF
+            ENDIF
+            IF i == preferred
+                chosen := branch
+            ENDIF
             IF merged == NULL
                 merged := Definition(branch:TypeCode, branch:Width, branch:Decimals)
             ELSEIF !SqlEngine.TryWidenFieldDefinitions(merged, branch, OUT merged)
                 RETURN NULL
             ENDIF
         NEXT
+        IF chosen?:FieldType == DbFieldType.Character .AND. merged?:FieldType == DbFieldType.Character
+            RETURN Definition("C", chosen:Width)
+        ENDIF
+        // Keep enough numeric precision for later rows. A narrow first fallback
+        // can otherwise overflow the DBF result column on the next record.
+        IF merged?:FieldType == DbFieldType.Integer .AND. (tokenType == XTokenType.FN_NVL .OR. tokenType == XTokenType.FN_EVL)
+            RETURN Definition("N", 11)
+        ENDIF
         IF merged == NULL .AND. sawNull
             RETURN Definition("L", 1)
         ENDIF

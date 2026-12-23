@@ -165,6 +165,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateSelectSubqueries(derivedEntry:Value, NULL)
         NEXT
         FOREACH VAR expression IN query:SelectList
+            IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn .AND. ;
+               (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. fn:FunctionToken:Type == XTokenType.FN_NVL) .AND. ;
+               SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[0]) .AND. ;
+               (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[1]))
+                THROW Error{"Cannot determine datatype of SQL column"} { SubCode := 1890u }
+            ENDIF
             ValidateNestedSubqueries(expression, nextScope, query)
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>

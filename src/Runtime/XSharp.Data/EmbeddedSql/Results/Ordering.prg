@@ -171,19 +171,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
             RETURN 0
         ENDIF
-        IF orderExpression IS SqlLiteralExpressionContext VAR literal .AND. ;
-           literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST
-            IF Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ordinal)
-                IF ordinal < 1 .OR. ordinal > projections:Count
-                    IF !validate
-                        RETURN 0
-                    ENDIF
-                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
-                ENDIF
+        IF SqlExpressionAnalysis.TryOrdinal(orderExpression, OUT VAR ordinal)
+            IF ordinal >= 1 .AND. ordinal <= projections:Count
                 RETURN ordinal
             ENDIF
+            IF validate
+                THROW Error{"ORDER BY ordinal is outside the SELECT list"}
+            ENDIF
+            RETURN 0
         ENDIF
-        IF orderExpression IS SqlNameExpressionContext VAR nameExpression .AND. ;
+        IF SqlExpressionContext.Unwrap(orderExpression) IS SqlNameExpressionContext VAR nameExpression .AND. ;
            String.IsNullOrEmpty(nameExpression:Table)
             FOR LOCAL i := 0 AS INT TO projections:Count - 1
                 IF !String.IsNullOrEmpty(projections[i]:Alias) .AND. ;

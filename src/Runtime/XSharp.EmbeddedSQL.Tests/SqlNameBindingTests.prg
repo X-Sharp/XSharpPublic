@@ -14,6 +14,46 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(parser:ParseSelectStatement(OUT VAR query), column)
             RETURN Check.IsType<SqlNameExpressionContext>(query:SelectList[0])
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD WildcardSourceIdentity(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_left (id I)
+                INSERT INTO nb_left VALUES (1)
+                CREATE CURSOR nb_right (id I)
+                INSERT INTO nb_right VALUES (9)
+                SELECT a.*, a.id AS explicitId, nb_left.* FROM nb_left a, nb_right nb_left INTO CURSOR nb_out
+                VerifyTable(1, "Alias shadows a physical table name", TRUE, {{1,1,9}})
+                SELECT * FROM nb_left a, nb_right nb_left INTO CURSOR nb_out
+                VerifyTable(1, "Unqualified wildcard preserves both sources", TRUE, {{1,9}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ProjectionNamesAndOrdinals(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_rows (id I, grp I, notes M)
+                INSERT INTO nb_rows (id, grp) VALUES (1, 2)
+                INSERT INTO nb_rows (id, grp) VALUES (1, 3)
+                INSERT INTO nb_rows (id, grp) VALUES (2, 4)
+                SELECT a.id AS grp, COUNT(*) AS hits FROM nb_rows a GROUP BY a.id, a.grp ORDER BY grp INTO CURSOR nb_out
+                VerifyTable(3, "Qualified keys ignore conflicting aliases", TRUE, {{1,1},{1,1},{2,1}})
+                FOREACH VAR item IN <STRING>{"1", "k", "(k)"}
+                    __SqlSelect("SELECT a.id + 1 AS k, COUNT(*) AS hits FROM nb_rows a GROUP BY " + item + ;
+                        " ORDER BY " + item + " DESC INTO CURSOR nb_out")
+                    VerifyTable(2, "Group and order alias or ordinal", TRUE, {{3,1},{2,2}})
+                NEXT
+                FOREACH VAR query IN <STRING>{ ;
+                    "SELECT id+1 AS id, COUNT(*) FROM nb_rows GROUP BY grp", ;
+                    "SELECT b+1 AS a, a+1 AS b, COUNT(*) FROM nb_rows GROUP BY grp", ;
+                    "SELECT COUNT(*) FROM nb_rows GROUP BY (notes)", ;
+                    "SELECT COUNT(*) FROM nb_rows GROUP BY 0", ;
+                    "SELECT COUNT(*) FROM nb_rows GROUP BY grp ORDER BY 2", ;
+                    "SELECT id AS k FROM nb_rows UNION SELECT grp FROM nb_rows ORDER BY missing.k"}
+                    Check.ThrowsAny<Error>({ => __SqlSelect(query + " INTO CURSOR nb_out") })
+                NEXT
+            }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD NestedAndExternalNames() AS VOID
             RunInEmbeddedSqlScope({ =>

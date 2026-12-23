@@ -144,11 +144,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
                     LOCAL currentTable := tableNames[(INT)sourceIndex - 1] AS STRING
                     VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
+                    VAR qualifier := SqlSourceBinding.SourceAlias(selectCtx, (INT)sourceIndex - 1)
                     FOR LOCAL fieldIndex := 1 AS DWORD TO sourceStruct:Length
                         LOCAL fieldInfo := sourceStruct[fieldIndex] AS SqlFieldDefinition
                         LOCAL fieldName := IIF(String.IsNullOrEmpty(fieldInfo:Alias), fieldInfo:Name, fieldInfo:Alias) AS STRING
                         LOCAL fieldExpression := SqlNameExpressionContext{} AS SqlNameExpressionContext
-                        fieldExpression:Table := currentTable
+                        fieldExpression:Table := qualifier
                         fieldExpression:Name := fieldName
                         fieldExpression:Tokens := List<XToken>{}
                         projections:Add(SqlSelectProjection{fieldExpression, NULL, fieldInfo})

@@ -21,7 +21,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD GroupSlots(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 // VFP accepts aliases and ordinals. X# also supports expressions in GROUP BY.
-                FOREACH VAR key IN <STRING>{"suffix", "1", "T.CNAME+'a'", "(cname + 'a')", e"cname+\"a\""}
+                FOREACH VAR key IN <STRING>{"suffix", "1", "T.CNAME+'a'", "(cname + 'a')", e"cname+\"a\"", "cname+N'a'"}
                     VAR sql := "SELECT t.cname + 'a' AS suffix, COUNT(*) AS hits FROM grpnames t GROUP BY " + key + ;
                         " HAVING (cname+'a') == 'Aa' ORDER BY T.CNAME+'a' INTO CURSOR grpout"
                     __SqlSelect(sql)
@@ -30,9 +30,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 __SqlSelect("SELECT t.cname + 'a' AS lowerkey, t.cname + 'A' AS upperkey, COUNT(*) AS hits " + ;
                     "FROM grpnames t GROUP BY 1, 2 ORDER BY 1 INTO CURSOR grpout")
                 VerifyTable(2, "Literal case distinguishes group slots", TRUE, {{"Aa","AA",2}, {"Ba","BA",1}})
+                __SqlSelect("SELECT t.cname + [b] AS lowerkey, t.cname + [B] AS upperkey, COUNT(*) AS hits " + ;
+                    "FROM grpnames t GROUP BY 1, 2 ORDER BY 1 INTO CURSOR grpout")
+                VerifyTable(2, "Bracket strings preserve case", TRUE, {{"Ab","AB",2}, {"Bb","BB",1}})
                 __SqlSelect("SELECT UPPER(t.cname) AS letter, COUNT(*) AS hits FROM grpnames t " + ;
                     "GROUP BY upper( CNAME ) ORDER BY 1 INTO CURSOR grpout")
                 VerifyTable(2, "Bound function arguments", TRUE, {{"A",2}, {"B",1}})
+                __SqlSelect("SELECT (qty + 1) * 2 AS bucket, COUNT(*) AS hits FROM grpnames t " + ;
+                    e"GROUP BY (\tT.QTY\r\n+\n1\r)\r\n*\r2 HAVING (qty+1)*2 > 0 ORDER BY (QTY+1)*2 INTO CURSOR grpout")
+                VerifyTable(2, "Whitespace between arithmetic tokens", TRUE, {{4,2}, {6,1}})
             })
             RETURN
 
@@ -46,6 +52,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     __SqlSelect(sql)
                     VerifyTable(1, sql, TRUE, {{TRUE,3}})
                 NEXT
+                __SqlSelect("SELECT NOT (t.qty # 1) AS isone, COUNT(*) AS hits FROM grpnames t " + ;
+                    "GROUP BY !(qty <> 1) ORDER BY 1 INTO CURSOR grpout")
+                VerifyTable(2, "Equivalent negation and inequality operators", TRUE, {{FALSE,1}, {TRUE,2}})
             })
             RETURN
 
@@ -55,6 +64,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 FOREACH VAR query IN <STRING>{ ;
                     "SELECT t.cname + 'A' FROM grpnames t GROUP BY t.cname + 'a'", ;
                     "SELECT t.cname + 'a ' FROM grpnames t GROUP BY t.cname + 'a'", ;
+                    "SELECT t.cname + [A] FROM grpnames t GROUP BY t.cname + [a]", ;
+                    "SELECT (t.qty + 1) * 2 FROM grpnames t GROUP BY t.qty + 1 * 2", ;
+                    "SELECT t.qty = 1 FROM grpnames t GROUP BY t.qty == 1", ;
                     "SELECT t.qty - 1 FROM grpnames t GROUP BY t.qty + 1", ;
                     "SELECT 1 + t.qty FROM grpnames t GROUP BY t.qty + 1", ;
                     "SELECT LOWER(t.cname) FROM grpnames t GROUP BY UPPER(t.cname)", ;

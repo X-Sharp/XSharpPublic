@@ -210,16 +210,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS SqlFieldDefinition[], ;
         longFieldNames := NULL AS List<STRING>) AS INT
-        LOCAL requestedName := AllTrim(expression:ToString()) AS STRING
-        IF Int32.TryParse(requestedName, OUT VAR ordinal)
+        IF SqlExpressionAnalysis.TryOrdinal(expression, OUT VAR ordinal)
             IF ordinal >= 1 .AND. ordinal <= schema:Length
                 RETURN ordinal
             ENDIF
             THROW Error{"UNION ORDER BY ordinal is outside the result column range"}
         ENDIF
-        IF expression IS SqlNameExpressionContext VAR nameExpression
-            requestedName := nameExpression:Name
+        IF !(SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext VAR nameExpression) .OR. ;
+            !String.IsNullOrEmpty(nameExpression:Table)
+            THROW Error{"UNION ORDER BY must refer to a result column or ordinal: " + expression:ToString()}
         ENDIF
+        VAR requestedName := nameExpression:Name
         FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
             LOCAL field := schema[fieldIndex] AS SqlFieldDefinition
             IF String.Equals(field:Name, requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;

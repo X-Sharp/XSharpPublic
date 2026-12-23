@@ -38,6 +38,33 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         RETURN unwrapped IS SqlLiteralExpressionContext VAR literal .AND. ;
                literal:Token != NULL .AND. literal:Token:Type == XTokenType.NULL
 
+    INTERNAL STATIC METHOD CanonicalOperator(op AS XTokenType) AS XTokenType
+        SWITCH op
+        CASE XTokenType.POUND
+            RETURN XTokenType.NEQ
+        CASE XTokenType.EXCLAMATIONMARK
+            RETURN XTokenType.NOT
+        END SWITCH
+        RETURN op
+
+    INTERNAL STATIC METHOD TryOrdinal(expression AS SqlExpressionContext, ordinal OUT INT) AS LOGIC
+        ordinal := 0
+        RETURN expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token != NULL .AND. ;
+            literal:Token:Type == XTokenType.NUMERIC_CONST .AND. Int32.TryParse(literal:Token:Text, OUT ordinal)
+
+    INTERNAL STATIC METHOD TrySelectAlias(nameExpr AS SqlNameExpressionContext, query AS FoxSelectContext, ;
+        expression OUT SqlExpressionContext) AS LOGIC
+        expression := NULL
+        IF String.IsNullOrEmpty(nameExpr:Table) .AND. query:FieldSelectionList != NULL
+            FOREACH VAR item IN query:FieldSelectionList
+                IF !String.IsNullOrEmpty(item:Alias) .AND. String.Equals(nameExpr:Name, item:Alias, StringComparison.OrdinalIgnoreCase)
+                    expression := item:Expression
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
+
     INTERNAL STATIC METHOD TryExtractIntLiteral(expression AS SqlExpressionContext, value OUT INT) AS LOGIC
         value := 0
         VAR unwrapped := SqlExpressionContext.Unwrap(expression)
@@ -81,7 +108,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                expression IS SqlCastExpressionContext .OR. ;
                (expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL) .OR. ;
                (expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
-                (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK))
+                CanonicalOperator(prefix:Op:Type) == XTokenType.NOT)
             facts:ContainsSqlOperation := TRUE
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             IF !SqlFunctionClassification.IsPureFunction(functionCall)

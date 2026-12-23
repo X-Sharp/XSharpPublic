@@ -78,15 +78,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     INTERNAL STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
-        parentScope AS SqlCorrelationScope) AS VOID
+        parentScope AS SqlCorrelationScope, outputQuery := NULL AS FoxSelectContext) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
-        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope) })
+        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope, outputQuery) })
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
            subqueryExpression:Subquery != NULL
             VAR child := subqueryExpression:Subquery
             ValidateSubqueryReferences(child, parentScope)
+            // A global aggregate retains the existing scalar projection restriction.
+            IF outputQuery != NULL .AND. (outputQuery:GroupByItems:Count > 0 .OR. ;
+               (subqueryExpression:IsScalar() .AND. HasExternalSubqueryReference(child, parentScope) .AND. IsAggregateSelect(outputQuery))) .AND. ;
+               HasUngroupedOuterReferenceInQuery(child, outputQuery, parentScope:AliasScope)
+                THROW Error{"Correlated subquery references must appear in GROUP BY"}
+            ENDIF
             ValidateSelectSubqueries(child, parentScope)
         ENDIF
         RETURN
@@ -154,13 +160,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateSelectSubqueries(derivedEntry:Value, NULL)
         NEXT
         FOREACH VAR expression IN query:SelectList
-            IF HasCorrelatedProjectionSubquery(expression, nextScope) .AND. IsAggregateSelect(query)
-                ValidateCorrelatedProjectionGrouping(expression, query, nextScope)
-            ENDIF
-            ValidateNestedSubqueries(expression, nextScope)
+            ValidateNestedSubqueries(expression, nextScope, query)
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
-            ValidateNestedSubqueries(expression, nextScope)
+            ValidateNestedSubqueries(expression, nextScope, IIF(allowAlias .AND. query:GroupByItems:Count > 0, query, NULL))
             RETURN FALSE
         }, TRUE, SqlBranchPass.Validation)
         FOREACH VAR branch IN query:UnionBranches

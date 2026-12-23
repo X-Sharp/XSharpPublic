@@ -38,22 +38,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
-        IF groupItem IS SqlLiteralExpressionContext VAR literal .AND. ;
-           literal:Token:Type == XTokenType.NUMERIC_CONST
-            IF Int32.TryParse(literal:Token:Text, OUT VAR ordinal)
-                IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
-                    THROW Error{"GROUP BY ordinal is outside the SELECT list"}
-                ENDIF
-                RETURN selectCtx:SelectList[ordinal - 1]
+        IF SqlExpressionAnalysis.TryOrdinal(groupItem, OUT VAR ordinal)
+            IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
+                THROW Error{"GROUP BY ordinal is outside the SELECT list"}
             ENDIF
+            RETURN selectCtx:SelectList[ordinal - 1]
         ENDIF
-        IF groupItem IS SqlNameExpressionContext VAR aliasName
-            FOR LOCAL i := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
-                IF !String.IsNullOrEmpty(selectCtx:FieldSelectionList[i]:Alias) .AND. ;
-                   aliasName:Name:Equals(selectCtx:FieldSelectionList[i]:Alias, StringComparison.OrdinalIgnoreCase)
-                    RETURN selectCtx:FieldSelectionList[i]:Expression
-                ENDIF
-            NEXT
+        IF SqlExpressionContext.Unwrap(groupItem) IS SqlNameExpressionContext VAR nameExpr .AND. ;
+           SqlExpressionAnalysis.TrySelectAlias(nameExpr, selectCtx, OUT VAR aliasedExpr)
+            RETURN aliasedExpr
         ENDIF
         RETURN groupItem
 
@@ -183,7 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ValidateGroupByFieldType(resolvedGroupItem AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>) AS VOID
-        IF !(resolvedGroupItem IS SqlNameExpressionContext VAR groupField) .OR. ;
+        IF !(SqlExpressionContext.Unwrap(resolvedGroupItem) IS SqlNameExpressionContext VAR groupField) .OR. ;
            groupField:IsMemoryVariable(aliases)
             RETURN
         ENDIF

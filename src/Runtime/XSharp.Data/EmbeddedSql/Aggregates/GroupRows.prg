@@ -87,13 +87,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL orderPlans := SqlExpressionPlan[]{orderCount} AS SqlExpressionPlan[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
             VAR orderExpr := selectCtx:OrderByClause[orderIndex]:Expression
-            IF orderExpr IS SqlLiteralExpressionContext VAR literal .AND. ;
-               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST .AND. ;
-               Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ord)
-                IF ord < 1 .OR. ord > selectCount
-                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
-                ENDIF
-                orderOrdinals[orderIndex + 1] := ord
+            VAR ordinal := ResolveOrderByProjectionIndex(orderExpr, state:OutputPlan:Projections)
+            IF ordinal > 0
+                orderOrdinals[orderIndex + 1] := ordinal
             ELSE
                 orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
             ENDIF

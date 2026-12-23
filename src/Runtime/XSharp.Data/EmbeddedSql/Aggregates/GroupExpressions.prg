@@ -38,6 +38,11 @@ INTERNAL STATIC CLASS SqlGroupExpression
             IF bound != SqlAliasScope.TryResolveName(otherName, aliases, OUT VAR otherSource)
                 RETURN FALSE
             ENDIF
+            // Unresolved bracket identifiers are string literals to the macro compiler.
+            IF !bound .AND. name:Name:StartsWith("[", StringComparison.Ordinal) .AND. ;
+               !String.Equals(name:Name, otherName:Name, StringComparison.Ordinal)
+                RETURN FALSE
+            ENDIF
             RETURN String.Equals(IIF(bound, source, name:Table), IIF(bound, otherSource, otherName:Table), ;
                 StringComparison.OrdinalIgnoreCase)
         ELSEIF left IS SqlLiteralExpressionContext VAR literal
@@ -51,11 +56,11 @@ INTERNAL STATIC CLASS SqlGroupExpression
             RETURN String.Equals(literal:Token:Text, otherLiteral:Token:Text, StringComparison.OrdinalIgnoreCase)
         ELSEIF left IS SqlBinaryExpressionContext VAR binaryExpr
             VAR otherBinary := (SqlBinaryExpressionContext)right
-            RETURN binaryExpr:Op:Type == otherBinary:Op:Type .AND. Matches(binaryExpr:Left, otherBinary:Left, aliases) .AND. ;
+            RETURN SameOperator(binaryExpr:Op, otherBinary:Op) .AND. Matches(binaryExpr:Left, otherBinary:Left, aliases) .AND. ;
                 Matches(binaryExpr:Right, otherBinary:Right, aliases)
         ELSEIF left IS SqlPrefixExpressionContext VAR prefix
             VAR otherPrefix := (SqlPrefixExpressionContext)right
-            RETURN prefix:Op:Type == otherPrefix:Op:Type .AND. Matches(prefix:Expr, otherPrefix:Expr, aliases)
+            RETURN SameOperator(prefix:Op, otherPrefix:Op) .AND. Matches(prefix:Expr, otherPrefix:Expr, aliases)
         ELSEIF left IS SqlCastExpressionContext VAR castExpr
             VAR otherCast := (SqlCastExpressionContext)right
             RETURN castExpr:TargetTypeToken == otherCast:TargetTypeToken .AND. ;
@@ -75,7 +80,7 @@ INTERNAL STATIC CLASS SqlGroupExpression
             ENDIF
             RETURN MatchList(composite:Exprs, ((SqlCompositeExpressionContext)right):Exprs, aliases)
         ELSEIF left IS SqlOperatorExpressionContext VAR opExpr
-            RETURN opExpr:Token:Type == ((SqlOperatorExpressionContext)right):Token:Type
+            RETURN SameOperator(opExpr:Token, ((SqlOperatorExpressionContext)right):Token)
         ELSEIF left IS SqlIsNullExpressionContext VAR nullExpr
             VAR otherNull := (SqlIsNullExpressionContext)right
             RETURN nullExpr:IsNegated == otherNull:IsNegated .AND. Matches(nullExpr:Expr, otherNull:Expr, aliases)
@@ -111,6 +116,9 @@ INTERNAL STATIC CLASS SqlGroupExpression
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    PRIVATE STATIC METHOD SameOperator(left AS XToken, right AS XToken) AS LOGIC
+        RETURN SqlExpressionAnalysis.CanonicalOperator(left:Type) == SqlExpressionAnalysis.CanonicalOperator(right:Type)
 
     PRIVATE STATIC METHOD MatchList(left AS IList<SqlExpressionContext>, right AS IList<SqlExpressionContext>, ;
         aliases AS IDictionary<STRING,STRING>) AS LOGIC

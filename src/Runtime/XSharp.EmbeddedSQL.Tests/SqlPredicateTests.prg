@@ -1,0 +1,87 @@
+﻿USING System
+USING XSharp.TestSupport
+USING Xunit
+USING Check := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS SqlPredicateTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullArguments(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR pred_src (id I, txt C(6) NULL, qty I NULL, dayval D NULL)
+                INSERT INTO pred_src VALUES (1, "abc", 1, {^2024-01-02})
+                INSERT INTO pred_src VALUES (2, .NULL., .NULL., .NULL.)
+                FOREACH VAR expr IN <STRING>{ "UPPER(txt)", "LOWER(txt)", "PROPER(txt)", "ALLTRIM(txt)", ;
+                    "LTRIM(txt)", "RTRIM(txt)", "LEFT(txt,2)", "RIGHT('ab',qty)", "SUBSTR('xyz',1,qty)", ;
+                    "LEN(txt)", "VAL(txt)", "STR(qty)", "INT(qty)", "ABS(qty)", "FLOOR(qty)", ;
+                    "ROUND(1,qty)", "MOD(5,qty)", "YEAR(dayval)", "MONTH(dayval)", "DAY(dayval)", ;
+                    "DTOS(dayval)", "DTOC(dayval)", "UPPER(ALLTRIM(txt))", "UPPER(txt)+'X'" }
+                    __SqlSelect(i"SELECT id FROM pred_src WHERE ISNULL({expr}) INTO CURSOR pred_out")
+                    VerifyTable(1, expr, TRUE, {{2}})
+                NEXT
+                SELECT id, UPPER(txt), NVL(INT(qty),99), LEN(txt) FROM pred_src ORDER BY 1 INTO CURSOR pred_out
+                VerifyTable(2, "Scalar values", TRUE, {{1,"ABC",1,6},{2,NULL,99,NULL}})
+                SELECT id FROM pred_src GROUP BY id,txt HAVING ISNULL(UPPER(txt)) INTO CURSOR pred_out
+                VerifyTable(1, "Grouped NULL", TRUE, {{2}})
+                SELECT p.id, NVL(INT(s.qty),99) FROM pred_src p LEFT JOIN pred_src s ;
+                    ON p.id=s.id AND LEN(s.txt)>0 ORDER BY 1 INTO CURSOR pred_out
+                VerifyTable(2, "Null-extended argument", TRUE, {{1,1},{2,99}})
+                SELECT id FROM pred_src WHERE id IN (SELECT id FROM pred_src WHERE ISNULL(LOWER(txt))) INTO CURSOR pred_out
+                VerifyTable(1, "Nested predicate", TRUE, {{2}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullWrites(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR pred_sink (id I, mark I, txt C(6) NULL, qty I NULL)
+                INSERT INTO pred_sink VALUES (1,0,"abc",0)
+                INSERT INTO pred_sink VALUES (2,0,.NULL.,.NULL.)
+                INSERT INTO pred_sink VALUES (3,0,"abcd",0)
+                SET ANSI OFF
+                UPDATE pred_sink SET mark=1 WHERE UPPER(txt) = 'ZZZ' OR ALLTRIM(txt)==''
+                Check.Equal(0, (INT)_TALLY)
+                UPDATE pred_sink SET mark=2 WHERE INT(qty)=0
+                Check.Equal(2, (INT)_TALLY)
+                DELETE FROM pred_sink WHERE UPPER(txt) = 'ZZZ' OR LEN(txt)=0
+                Check.Equal(0, (INT)_TALLY)
+                FOR VAR n := 1 TO 3
+                    DbGoTo(n)
+                    Check.False(Deleted())
+                    Check.Equal(IIF(n==2,0,2), (INT)FieldGet(2))
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LogicalOperands(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR pred_target (id I, txt C(3), dayval D, flag L NULL)
+                FOR VAR n := 0 TO 1
+                    FOREACH VAR expr IN <STRING>{"id","txt","dayval","1",".NULL.","IIF(id,.T.,.F.)", ;
+                        "ICASE(id,.T.,.F.)","id=1 OR id","NOT id"}
+                        LOCAL expected := IIF(expr == "NOT id",9u,IIF(expr:Contains("id") .AND. expr != "id",11u,1833u)) AS DWORD
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM pred_target WHERE " + expr + " INTO CURSOR pred_out") })
+                        Check.Equal(expected, failure:SubCode)
+                        failure := Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE pred_target SET id=9 WHERE " + expr) })
+                        Check.Equal(expected, failure:SubCode)
+                        failure := Check.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM pred_target WHERE " + expr) })
+                        Check.Equal(expected, failure:SubCode)
+                    NEXT
+                    IF n == 0
+                        INSERT INTO pred_target VALUES (1,"abc",{^2024-01-02},.NULL.)
+                    ENDIF
+                NEXT
+                DbGoTop()
+                Check.False(Deleted())
+                Check.Equal(1, (INT)FieldGet(1))
+                SELECT id FROM pred_target WHERE flag INTO CURSOR pred_out
+                Check.Equal(0, (INT)_TALLY)
+                SELECT IIF(flag,1,2), ICASE(.NULL.,3,4) FROM pred_target INTO CURSOR pred_out
+                VerifyTable(1, "Unknown conditions fall through", TRUE, {{2,4}})
+            }, disabled)
+            RETURN
+    END CLASS
+END NAMESPACE

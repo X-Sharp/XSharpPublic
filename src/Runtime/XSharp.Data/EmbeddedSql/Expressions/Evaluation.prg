@@ -55,6 +55,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
     INTERNAL NullType AS STRING
+    INTERNAL PropagateNull AS LOGIC
     INTERNAL CastField AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
@@ -461,7 +462,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.FN_ICASE
             // Only the selected result is evaluated. NULL conditions fall through.
             FOR VAR i := 0 TO SELF:Items:Count - 2 STEP 2
-                IF SELF:Items[i]:Evaluate() == SqlTriState.True
+                IF SELF:Items[i]:Evaluate(11u) == SqlTriState.True
                     RETURN SELF:Items[i + 1]:Value()
                 ENDIF
             NEXT
@@ -482,7 +483,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF SELF:Items:Count == 2
                 VAR declared := SELF:Items[1]:Value()
                 IF UsualType(declared) != __UsualType.Logic
-                    THROW Error{"Function argument value, type, or count is invalid"} { SubCode := 11u }
+                    THROW LogicalError(11u)
                 ENDIF
                 IF (LOGIC)declared .AND. IsUnknown(value)
                     RETURN SELF:NullType
@@ -510,11 +511,16 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN Round(number, (INT)places)
         END SWITCH
+        VAR arguments := USUAL[]{SELF:Items:Count}
+        VAR hasNull := FALSE
+        FOR VAR i := 1 TO arguments:Length
+            arguments[i] := SELF:Items[i - 1]:Value()
+            hasNull := hasNull .OR. (SELF:PropagateNull .AND. IsUnknown(arguments[i]))
+        NEXT
+        IF hasNull
+            RETURN SqlValue.NullValue
+        ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := USUAL[]{SELF:Items:Count}
-            FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
-                arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
-            NEXT
             RETURN SELF:ValueEvaluator:Eval(arguments)
         ENDIF
         VAR source := StringBuilder{}
@@ -524,7 +530,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF argumentIndex > 0
                 source:Append(", ")
             ENDIF
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Items[argumentIndex]:Value())
+            SqlExpressionContext.AppendLiteralValue(source, arguments[argumentIndex + 1])
         NEXT
         source:Append(")")
         LOCAL functionSource := source:ToString() AS STRING
@@ -535,29 +541,24 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN functionEvalBlock:Eval()
 
     PRIVATE METHOD EvaluateMacroOperation() AS USUAL
+        VAR unary := SELF:Kind == SqlExpressionPlanKind.Prefix
+        VAR arguments := USUAL[]{IIF(unary, 1, 2)}
+        arguments[1] := SELF:Left:Value()
+        IF !unary
+            arguments[2] := SELF:Right:Value()
+        ENDIF
+        IF IsUnknown(arguments[1]) .OR. (!unary .AND. IsUnknown(arguments[2]))
+            RETURN SqlValue.NullValue
+        ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := USUAL[]{IIF(SELF:Kind == SqlExpressionPlanKind.Prefix, 1, 2)}
-            arguments[1] := SELF:Left:Value()
-            IF SELF:Kind != SqlExpressionPlanKind.Prefix
-                arguments[2] := SELF:Right:Value()
-            ENDIF
             RETURN SELF:ValueEvaluator:Eval(arguments)
         ENDIF
         VAR source := StringBuilder{}
-        IF SELF:Kind == SqlExpressionPlanKind.Prefix
-            IF SELF:OperatorToken == NULL
-                THROW Error{"SQL prefix expression has no operator token"}
-            ENDIF
-            source:Append(SELF:OperatorToken:Text)
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Left:Value())
-        ELSE
-            IF SELF:OperatorToken == NULL
-                THROW Error{"SQL arithmetic expression has no operator token"}
-            ENDIF
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Left:Value())
-            source:Append(SELF:OperatorToken:Text)
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Right:Value())
+        IF !unary
+            SqlExpressionContext.AppendLiteralValue(source, arguments[1])
         ENDIF
+        source:Append(SELF:OperatorToken:Text)
+        SqlExpressionContext.AppendLiteralValue(source, arguments[arguments:Length])
         LOCAL expressionSource := source:ToString() AS STRING
         LOCAL operationEvalBlock := MCompile(expressionSource) AS CODEBLOCK
         IF operationEvalBlock == NULL
@@ -565,31 +566,40 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN operationEvalBlock:Eval()
 
-    INTERNAL METHOD Evaluate() AS SqlTriState
+    INTERNAL STATIC METHOD LogicalError(code AS DWORD) AS Error
+        LOCAL message := "SQL: WHERE clause is invalid" AS STRING
+        IF code == 11u
+            message := "Function argument value, type, or count is invalid"
+        ELSEIF code == 9u
+            message := "Data type mismatch"
+        ENDIF
+        RETURN Error{message} { SubCode := code }
+
+    INTERNAL METHOD Evaluate(invalidCode := 1833u AS DWORD) AS SqlTriState
         SWITCH SELF:Kind
         CASE SqlExpressionPlanKind.NotOp
-            VAR state := SELF:Left:Evaluate()
+            VAR state := SELF:Left:Evaluate(9u)
             IF state == SqlTriState.Unknown
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF(state == SqlTriState.True, SqlTriState.False, SqlTriState.True)
         CASE SqlExpressionPlanKind.AndOp
-            VAR leftState := SELF:Left:Evaluate()
+            VAR leftState := SELF:Left:Evaluate(11u)
             IF leftState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
-            VAR rightState := SELF:Right:Evaluate()
+            VAR rightState := SELF:Right:Evaluate(11u)
             IF rightState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
             RETURN IIF(leftState == SqlTriState.Unknown .OR. rightState == SqlTriState.Unknown, ;
                 SqlTriState.Unknown, SqlTriState.True)
         CASE SqlExpressionPlanKind.OrOp
-            VAR leftOrState := SELF:Left:Evaluate()
+            VAR leftOrState := SELF:Left:Evaluate(11u)
             IF leftOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF
-            VAR rightOrState := SELF:Right:Evaluate()
+            VAR rightOrState := SELF:Right:Evaluate(11u)
             IF rightOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF
@@ -662,12 +672,6 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF(haystack:ToString():Contains(needle:ToString()), SqlTriState.True, SqlTriState.False)
-        CASE SqlExpressionPlanKind.CastOp
-            VAR castBool := SELF:EvaluateCast()
-            IF IsUnknown(castBool)
-                RETURN SqlTriState.Unknown
-            ENDIF
-            RETURN IIF((LOGIC)castBool, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.Quantified
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
@@ -729,6 +733,7 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.NullLiteral
         CASE SqlExpressionPlanKind.Bool
+        CASE SqlExpressionPlanKind.CastOp
         CASE SqlExpressionPlanKind.Value
         CASE SqlExpressionPlanKind.FunctionCall
         CASE SqlExpressionPlanKind.Arithmetic
@@ -739,6 +744,9 @@ INTERNAL CLASS SqlExpressionPlan
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
                 RETURN SqlTriState.Unknown
+            ENDIF
+            IF UsualType(boolValue) != __UsualType.Logic
+                THROW LogicalError(invalidCode)
             ENDIF
             RETURN IIF((LOGIC)boolValue, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.IsNull

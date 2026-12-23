@@ -37,7 +37,35 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         IF !context:UseSqlComparison
             RETURN CompilePredicateNode(expression, context)
         ENDIF
+        // Check declared operands even when the source has no records. Dynamic
+        // values and conditional branches are checked only when evaluated.
+        ValidateLogicalOperand(expression, context, 1833u)
         RETURN CompileOperand(expression, context, facts, TRUE)
+
+    PRIVATE STATIC METHOD ValidateLogicalOperand(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext, code AS DWORD) AS VOID
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlLogicExpressionContext VAR logicExpr
+            ValidateLogicalOperand(logicExpr:Left, context, 11u)
+            ValidateLogicalOperand(logicExpr:Right, context, 11u)
+        ELSEIF operand IS SqlPrefixExpressionContext VAR prefix .AND. ;
+               SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
+            ValidateLogicalOperand(prefix:Expr, context, 9u)
+        ELSEIF operand IS SqlFunctionCallExpressionContext VAR fn .AND. code == 1833u .AND. ;
+               (fn:FunctionToken:Type == XTokenType.FN_IIF .OR. fn:FunctionToken:Type == XTokenType.FN_ICASE)
+            ValidateLogicalOperand(fn:Exprs[0], context, 11u)
+        ELSEIF operand IS SqlLiteralExpressionContext VAR literal
+            IF literal:Token:Type != XTokenType.TRUE_CONST .AND. literal:Token:Type != XTokenType.FALSE_CONST .AND. ;
+               (literal:Token:Type != XTokenType.NULL .OR. code == 1833u)
+                THROW SqlExpressionPlan.LogicalError(code)
+            ENDIF
+        ELSEIF operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext
+            VAR typeCode := InferNullType(operand, context)
+            IF typeCode != "X" .AND. typeCode != "L"
+                THROW SqlExpressionPlan.LogicalError(code)
+            ENDIF
+        ENDIF
+        RETURN
 
     PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan) AS LOGIC
@@ -386,6 +414,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 IF node:FunctionToken:Type == XTokenType.FN_VARTYPE .AND. node:Items:Count == 2
                     node:NullType := InferNullType(functionCall:Exprs[0], context)
                 ELSEIF !SqlFunctionMetadata.IsSqlScalar(functionCall)
+                    node:PropagateNull := SqlFunctionInference.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

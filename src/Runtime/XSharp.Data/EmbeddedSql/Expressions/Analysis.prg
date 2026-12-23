@@ -119,7 +119,8 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF SqlFunctionMetadata.IsSqlScalar(functionCall)
+            IF SqlFunctionMetadata.IsSqlScalar(functionCall) .OR. ;
+               (functionCall:Exprs:Count > 0 .AND. SqlFunctionInference.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type))
                 facts:ContainsSqlOperation := TRUE
             ENDIF
         ELSEIF expression IS SqlSimpleExpressionContext

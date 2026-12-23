@@ -322,6 +322,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return null;
         }
+        private static bool HasLoopAround([NotNull] XP.TryStmtContext context)
+        {
+            // Is there a loop around the TRY in the same routine? Stop at a codeblock / lambda.
+            for (var parent = context.Parent; parent != null; parent = parent.Parent)
+            {
+                switch (parent)
+                {
+                    case XP.WhileStmtContext:
+                    case XP.ForStmtContext:
+                    case XP.ForeachStmtContext:
+                    case XP.RepeatStmtContext:
+                        return true;
+                    case XP.CodeblockContext:
+                    case XP.LocalfuncprocContext:
+                        return false;
+                }
+            }
+            return false;
+        }
         public override void ExitJumpStmt([NotNull] XP.JumpStmtContext context)
         {
             if (context.Key.Type == XP.EXIT)
@@ -339,6 +358,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         null,
                         GenerateSimpleName(ExitTryLabel(tryStmt)),
                         SyntaxFactory.SemicolonToken);
+                    if (HasLoopAround(tryStmt))
+                    {
+                        // Code that was written with the C# meaning of EXIT in mind expects that this leaves the loop
+                        gotoStmt = gotoStmt.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_FoxExitInTry));
+                    }
                     context.Put(gotoStmt);
                     return;
                 }

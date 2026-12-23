@@ -22,6 +22,16 @@ STATIC FUNCTION CreateScalarRows() AS VOID
 FUNCTION CheckScalarProjections() AS VOID
     CreateScalarRows()
     Assert.Equal(System.DateTime{2024, 3, 1}, DTOT(SToD("20240229")))
+    SELECT id, ISNULL(UPPER(opt)) AS missing, NVL(INT(qty),99) AS amount ;
+        FROM scalar_src ORDER BY id INTO CURSOR scalar_nulls
+    Assert.Equal(3, RuntimeState.Tally)
+    Assert.False((LOGIC)FieldGet(2))
+    Assert.Equal(99, (INT)FieldGet(3))
+    DbSkip()
+    Assert.True((LOGIC)FieldGet(2))
+    Assert.Equal(25, (INT)FieldGet(3))
+    DbCloseArea()
+
     SELECT iSnUlL(qty) AS missing, INLIST(qty, .NULL., 25) AS listed, BETWEEN(qty, 1, 25) AS inrange, ;
         ROUND(qty, -1) AS rounded, dToT(dayval) AS midnight, TTOD(stamp) AS daycopy ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_values

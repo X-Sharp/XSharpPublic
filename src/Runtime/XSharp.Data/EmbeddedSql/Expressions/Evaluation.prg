@@ -6,6 +6,7 @@
 USING System
 USING System.Collections.Generic
 USING System.Text
+USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 
@@ -55,7 +56,9 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
     INTERNAL NullType AS STRING
+    INTERNAL PropagateNull AS LOGIC
     INTERNAL CastField AS SqlFieldDefinition
+    INTERNAL CastInput AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
     INTERNAL Source AS SqlExpressionContext
@@ -217,18 +220,21 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN FALSE
 
+    PRIVATE STATIC METHOD IsTextType(kind AS DWORD) AS LOGIC
+        RETURN kind == __UsualType.String .OR. kind == __UsualType.Memo
+
+    PRIVATE METHOD IsTextOperand(value AS USUAL) AS LOGIC
+        IF !IsUnknown(value)
+            RETURN IsTextType(UsualType(value))
+        ENDIF
+        // A NULL field or cast still has a declared type.
+        RETURN SELF:NullType == NULL .OR. SELF:NullType == "X" .OR. SELF:NullType == "C"
+
     PRIVATE STATIC METHOD CompareRangeBound(value AS USUAL, bound AS USUAL, op AS XTokenType) AS SqlTriState
         IF IsUnknown(value) .OR. IsUnknown(bound)
             RETURN SqlTriState.Unknown
         ENDIF
-        VAR valueType := UsualType(value)
-        VAR boundType := UsualType(bound)
-        VAR valueIsText := valueType == __UsualType.String .OR. valueType == __UsualType.Memo
-        VAR boundIsText := boundType == __UsualType.String .OR. boundType == __UsualType.Memo
-        IF valueIsText != boundIsText
-            THROW Error{"Incompatible operand types in BETWEEN"}
-        ENDIF
-        IF valueIsText .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+        IF IsTextType(UsualType(value)) .AND. IsTextType(UsualType(bound)) .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
             VAR text := value:ToString()
             VAR boundText := bound:ToString()
             VAR comparison := String.Compare(text, 0, boundText, 0, boundText:Length, StringComparison.Ordinal)
@@ -244,14 +250,17 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN (DateTime)value
 
-    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, useSqlComparison := TRUE AS LOGIC) AS SqlTriState
+    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, ;
+        useSqlComparison := TRUE AS LOGIC, exactMembership := FALSE AS LOGIC) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
         ENDIF
         VAR leftType := UsualType(leftValue)
         VAR rightType := UsualType(rightValue)
-        IF useSqlComparison .AND. (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
-           (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
+        IF useSqlComparison .AND. IsTextType(leftType) .AND. IsTextType(rightType)
+            IF exactMembership
+                RETURN IIF(leftValue = rightValue, SqlTriState.True, SqlTriState.False)
+            ENDIF
             RETURN IIF(CompareStringsSql(leftValue:ToString(), rightValue:ToString(), op), ;
                 SqlTriState.True, SqlTriState.False)
         ENDIF
@@ -277,6 +286,9 @@ INTERNAL CLASS SqlExpressionPlan
                 dateMatches := cmp >= 0
             END SWITCH
             RETURN IIF(dateMatches, SqlTriState.True, SqlTriState.False)
+        ENDIF
+        IF useSqlComparison .AND. leftType != rightType .AND. !(leftValue:IsNumeric .AND. rightValue:IsNumeric)
+            THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
         ENDIF
         LOCAL matches := FALSE AS LOGIC
         SWITCH op
@@ -313,24 +325,15 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
         ENDIF
         LOCAL hasNull := FALSE AS LOGIC
-        LOCAL found := FALSE AS LOGIC
         FOR VAR i := 0 TO count - 1
             VAR value := values[i]
             IF IsUnknown(value)
                 hasNull := TRUE
-            ELSE
-                LOCAL matched AS LOGIC
-                IF !SELF:UseExactMembership
-                    matched := CompareValues(candidate, value, XTokenType.EQ) == SqlTriState.True
-                ELSE
-                    matched := candidate = value
-                ENDIF
-                IF matched
-                    found := TRUE
-                ENDIF
+            ELSEIF CompareValues(candidate, value, XTokenType.EQ, TRUE, SELF:UseExactMembership) == SqlTriState.True
+                RETURN MembershipResult(TRUE, hasNull, SELF:Negated)
             ENDIF
         NEXT
-        RETURN MembershipResult(found, hasNull, SELF:Negated)
+        RETURN MembershipResult(FALSE, hasNull, SELF:Negated)
 
     INTERNAL STATIC METHOD MembershipResult(found AS LOGIC, hasNull AS LOGIC, negated AS LOGIC) AS SqlTriState
         IF found
@@ -349,7 +352,17 @@ INTERNAL CLASS SqlExpressionPlan
         LOCAL matchIdx := 0 AS INT
         LOCAL tLen := text:Length AS INT
         LOCAL pLen := pattern:Length AS INT
+        VAR padding := tLen
         DO WHILE tIdx < tLen
+            IF pIdx == pLen
+                // Only surplus input padding is optional. Cache its start across '%' retries.
+                DO WHILE padding > tIdx .AND. text[padding - 1] == c' '
+                    padding--
+                ENDDO
+                IF tIdx >= padding
+                    RETURN TRUE
+                ENDIF
+            ENDIF
             IF pIdx < pLen .AND. pattern[pIdx] == c'%'
                 starIdx := pIdx
                 matchIdx := tIdx
@@ -370,21 +383,34 @@ INTERNAL CLASS SqlExpressionPlan
         ENDDO
         RETURN pIdx == pLen
 
+    INTERNAL METHOD ValidateCastInput() AS VOID
+        IF SELF:CastInput != NULL
+            VAR input := SELF:CastInput:TypeCode
+            VAR target := SELF:CastField:TypeCode
+            IF ((input == "D" .OR. input == "T") .AND. (target == "L" .OR. SqlKeySemantics.IsNumeric(target))) .OR. ;
+               ((target == "D" .OR. target == "T") .AND. (input == "L" .OR. SqlKeySemantics.IsNumeric(input)))
+                THROW UnsupportedCast()
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD UnsupportedCast() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.UnsupportedConversion, "Type conversion is not supported.")
+
     PRIVATE METHOD EvaluateCast() AS USUAL
         VAR rawValue := SELF:Left:Value()
         VAR spec := (SqlCastExpressionContext)SELF:Source
         IF IsUnknown(rawValue)
+            SELF:ValidateCastInput()
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
-                VAR failure := Error{"CAST expression does not accept NULL values"}
-                failure:SubCode := 2159u
-                THROW failure
+                THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
             ENDIF
             RETURN SqlValue.NullValue
         ENDIF
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
         CASE XTokenType.TYPE_VARCHAR
-            VAR text := rawValue:ToString()
+            VAR text := SqlEngine.CastText(rawValue, SELF:CastInput)
             VAR width := SELF:CastField:Width
             IF text:Length > width
                 RETURN text:Substring(0, width)
@@ -393,41 +419,52 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN text
         CASE XTokenType.TYPE_MEMO
-            RETURN rawValue:ToString()
-        CASE XTokenType.TYPE_INTEGER
-            RETURN Convert.ToInt32(Math.Truncate(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)))
-        CASE XTokenType.TYPE_NUMERIC
-        CASE XTokenType.TYPE_FLOAT
-        CASE XTokenType.TYPE_DOUBLE
-            // VFP applies the target scale on projection. Predicates and arithmetic retain the full value.
-            RETURN Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE XTokenType.TYPE_CURRENCY
-            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE XTokenType.TYPE_LOGICAL
-            IF UsualType(rawValue) == __UsualType.Logic
-                RETURN (LOGIC)rawValue
+            RETURN SqlEngine.CastText(rawValue, SELF:CastInput)
+        CASE XTokenType.TYPE_DATE
+        CASE XTokenType.TYPE_DATETIME
+            VAR withTime := spec:TargetTypeToken == XTokenType.TYPE_DATETIME
+            IF rawValue:IsDate
+                VAR day := (DATE)rawValue
+                IF !withTime
+                    RETURN day
+                ENDIF
+                RETURN IIF(day:IsEmpty, DateTime.MinValue, (DateTime)day)
+            ENDIF
+            IF !rawValue:IsDateTime .AND. !IsTextType(UsualType(rawValue))
+                THROW UnsupportedCast()
+            ENDIF
+            VAR stamp := IIF(rawValue:IsDateTime, (DateTime)rawValue, SqlEngine.ParseSqlDate(rawValue:ToString(), withTime))
+            IF withTime
+                RETURN stamp
+            ENDIF
+            RETURN DATE{stamp}
+        END SWITCH
+        IF rawValue:IsDate .OR. rawValue:IsDateTime
+            THROW UnsupportedCast()
+        ENDIF
+        IF spec:TargetTypeToken == XTokenType.TYPE_LOGICAL
+            IF rawValue:IsLogic
+                RETURN rawValue
             ELSEIF rawValue:IsNumeric
                 RETURN Convert.ToDouble(rawValue:Value) != 0.0
             ENDIF
-            RETURN !String.IsNullOrEmpty(rawValue:ToString():Trim())
-        CASE XTokenType.TYPE_DATE
-            IF UsualType(rawValue) == __UsualType.Date
-                RETURN (DATE)rawValue
-            ELSEIF UsualType(rawValue) == __UsualType.DateTime
-                RETURN DATE{(System.DateTime)rawValue}
-            ENDIF
-            RETURN CToD(rawValue:ToString())
-        CASE XTokenType.TYPE_DATETIME
-            IF UsualType(rawValue) == __UsualType.DateTime
-                RETURN (System.DateTime)rawValue
-            ELSEIF UsualType(rawValue) == __UsualType.Date
-                VAR d := (DATE)rawValue
-                RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
-            ENDIF
-            RETURN SqlDateTime.Parse(rawValue:ToString())
-        OTHERWISE
-            RETURN rawValue
-        END SWITCH
+            VAR flag := rawValue:ToString()
+            RETURN flag:Length == 0 .OR. flag:StartsWith("T", StringComparison.OrdinalIgnoreCase) .OR. ;
+                flag:StartsWith("Y", StringComparison.OrdinalIgnoreCase) .OR. flag:StartsWith(".T.", StringComparison.OrdinalIgnoreCase)
+        ENDIF
+        VAR money := spec:TargetTypeToken == XTokenType.TYPE_CURRENCY
+        IF IsTextType(UsualType(rawValue))
+            rawValue := SqlEngine.CastNumber(rawValue:ToString(), money)
+        ENDIF
+        IF money
+            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+        ENDIF
+        VAR number := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+        IF spec:TargetTypeToken == XTokenType.TYPE_INTEGER
+            RETURN Convert.ToInt32(Math.Truncate(number))
+        ENDIF
+        // N, F and B apply the target scale on projection, after arithmetic and predicates.
+        RETURN number
 
     PRIVATE STATIC METHOD IsBlankValue(value AS USUAL) AS LOGIC
         SWITCH UsualType(value)
@@ -461,7 +498,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.FN_ICASE
             // Only the selected result is evaluated. NULL conditions fall through.
             FOR VAR i := 0 TO SELF:Items:Count - 2 STEP 2
-                IF SELF:Items[i]:Evaluate() == SqlTriState.True
+                IF SELF:Items[i]:Evaluate(SqlErrorCode.InvalidFunctionArgument) == SqlTriState.True
                     RETURN SELF:Items[i + 1]:Value()
                 ENDIF
             NEXT
@@ -482,7 +519,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF SELF:Items:Count == 2
                 VAR declared := SELF:Items[1]:Value()
                 IF UsualType(declared) != __UsualType.Logic
-                    THROW Error{"Function argument value, type, or count is invalid"} { SubCode := 11u }
+                    THROW LogicalError(SqlErrorCode.InvalidFunctionArgument)
                 ENDIF
                 IF (LOGIC)declared .AND. IsUnknown(value)
                     RETURN SELF:NullType
@@ -510,11 +547,16 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN Round(number, (INT)places)
         END SWITCH
+        VAR arguments := USUAL[]{SELF:Items:Count}
+        VAR hasNull := FALSE
+        FOR VAR i := 1 TO arguments:Length
+            arguments[i] := SELF:Items[i - 1]:Value()
+            hasNull := hasNull .OR. (SELF:PropagateNull .AND. IsUnknown(arguments[i]))
+        NEXT
+        IF hasNull
+            RETURN SqlValue.NullValue
+        ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := USUAL[]{SELF:Items:Count}
-            FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
-                arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
-            NEXT
             RETURN SELF:ValueEvaluator:Eval(arguments)
         ENDIF
         VAR source := StringBuilder{}
@@ -524,7 +566,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF argumentIndex > 0
                 source:Append(", ")
             ENDIF
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Items[argumentIndex]:Value())
+            SqlExpressionContext.AppendLiteralValue(source, arguments[argumentIndex + 1])
         NEXT
         source:Append(")")
         LOCAL functionSource := source:ToString() AS STRING
@@ -535,29 +577,24 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN functionEvalBlock:Eval()
 
     PRIVATE METHOD EvaluateMacroOperation() AS USUAL
+        VAR unary := SELF:Kind == SqlExpressionPlanKind.Prefix
+        VAR arguments := USUAL[]{IIF(unary, 1, 2)}
+        arguments[1] := SELF:Left:Value()
+        IF !unary
+            arguments[2] := SELF:Right:Value()
+        ENDIF
+        IF IsUnknown(arguments[1]) .OR. (!unary .AND. IsUnknown(arguments[2]))
+            RETURN SqlValue.NullValue
+        ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := USUAL[]{IIF(SELF:Kind == SqlExpressionPlanKind.Prefix, 1, 2)}
-            arguments[1] := SELF:Left:Value()
-            IF SELF:Kind != SqlExpressionPlanKind.Prefix
-                arguments[2] := SELF:Right:Value()
-            ENDIF
             RETURN SELF:ValueEvaluator:Eval(arguments)
         ENDIF
         VAR source := StringBuilder{}
-        IF SELF:Kind == SqlExpressionPlanKind.Prefix
-            IF SELF:OperatorToken == NULL
-                THROW Error{"SQL prefix expression has no operator token"}
-            ENDIF
-            source:Append(SELF:OperatorToken:Text)
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Left:Value())
-        ELSE
-            IF SELF:OperatorToken == NULL
-                THROW Error{"SQL arithmetic expression has no operator token"}
-            ENDIF
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Left:Value())
-            source:Append(SELF:OperatorToken:Text)
-            SqlExpressionContext.AppendLiteralValue(source, SELF:Right:Value())
+        IF !unary
+            SqlExpressionContext.AppendLiteralValue(source, arguments[1])
         ENDIF
+        source:Append(SELF:OperatorToken:Text)
+        SqlExpressionContext.AppendLiteralValue(source, arguments[arguments:Length])
         LOCAL expressionSource := source:ToString() AS STRING
         LOCAL operationEvalBlock := MCompile(expressionSource) AS CODEBLOCK
         IF operationEvalBlock == NULL
@@ -565,31 +602,40 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN operationEvalBlock:Eval()
 
-    INTERNAL METHOD Evaluate() AS SqlTriState
+    INTERNAL STATIC METHOD LogicalError(code AS SqlErrorCode) AS Error
+        LOCAL message := "SQL: WHERE clause is invalid" AS STRING
+        IF code == SqlErrorCode.InvalidFunctionArgument
+            message := "Function argument value, type, or count is invalid"
+        ELSEIF code == SqlErrorCode.DataTypeMismatch
+            message := "Data type mismatch"
+        ENDIF
+        RETURN SqlErrors.Create(code, message)
+
+    INTERNAL METHOD Evaluate(invalidCode := SqlErrorCode.InvalidWhereClause AS SqlErrorCode) AS SqlTriState
         SWITCH SELF:Kind
         CASE SqlExpressionPlanKind.NotOp
-            VAR state := SELF:Left:Evaluate()
+            VAR state := SELF:Left:Evaluate(SqlErrorCode.DataTypeMismatch)
             IF state == SqlTriState.Unknown
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF(state == SqlTriState.True, SqlTriState.False, SqlTriState.True)
         CASE SqlExpressionPlanKind.AndOp
-            VAR leftState := SELF:Left:Evaluate()
+            VAR leftState := SELF:Left:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF leftState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
-            VAR rightState := SELF:Right:Evaluate()
+            VAR rightState := SELF:Right:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF rightState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
             RETURN IIF(leftState == SqlTriState.Unknown .OR. rightState == SqlTriState.Unknown, ;
                 SqlTriState.Unknown, SqlTriState.True)
         CASE SqlExpressionPlanKind.OrOp
-            VAR leftOrState := SELF:Left:Evaluate()
+            VAR leftOrState := SELF:Left:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF leftOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF
-            VAR rightOrState := SELF:Right:Evaluate()
+            VAR rightOrState := SELF:Right:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF rightOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF
@@ -626,13 +672,25 @@ INTERNAL CLASS SqlExpressionPlan
                 SELF:_listValues := values
             ENDIF
             RETURN membership
+        CASE SqlExpressionPlanKind.ContainsOp
         CASE SqlExpressionPlanKind.LikeOp
-            VAR likeValue := SELF:Left:Value()
-            VAR likePattern := SELF:Right:Value()
-            IF IsUnknown(likeValue) .OR. IsUnknown(likePattern)
+            VAR textValue := SELF:Left:Value()
+            VAR patternValue := SELF:Right:Value()
+            IF SELF:Left:Kind == SqlExpressionPlanKind.NullLiteral .OR. SELF:Right:Kind == SqlExpressionPlanKind.NullLiteral
+                THROW LogicalError(invalidCode)
+            ENDIF
+            IF !SELF:Left:IsTextOperand(textValue) .OR. !SELF:Right:IsTextOperand(patternValue)
+                THROW LogicalError(SqlErrorCode.InvalidFunctionArgument)
+            ENDIF
+            IF IsUnknown(textValue) .OR. IsUnknown(patternValue)
                 RETURN SqlTriState.Unknown
             ENDIF
-            VAR likeMatched := SqlLikeMatch(likeValue:ToString(), likePattern:ToString())
+            VAR text := textValue:ToString()
+            VAR pattern := patternValue:ToString()
+            IF SELF:Kind == SqlExpressionPlanKind.ContainsOp
+                RETURN IIF(text:Length > 0 .AND. pattern:Contains(text), SqlTriState.True, SqlTriState.False)
+            ENDIF
+            VAR likeMatched := SqlLikeMatch(text, pattern)
             IF SELF:Negated
                 likeMatched := !likeMatched
             ENDIF
@@ -655,19 +713,6 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN inRange
             ENDIF
             RETURN IIF(inRange == SqlTriState.True, SqlTriState.False, SqlTriState.True)
-        CASE SqlExpressionPlanKind.ContainsOp
-            VAR needle := SELF:Left:Value()
-            VAR haystack := SELF:Right:Value()
-            IF IsUnknown(needle) .OR. IsUnknown(haystack)
-                RETURN SqlTriState.Unknown
-            ENDIF
-            RETURN IIF(haystack:ToString():Contains(needle:ToString()), SqlTriState.True, SqlTriState.False)
-        CASE SqlExpressionPlanKind.CastOp
-            VAR castBool := SELF:EvaluateCast()
-            IF IsUnknown(castBool)
-                RETURN SqlTriState.Unknown
-            ENDIF
-            RETURN IIF((LOGIC)castBool, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.Quantified
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
@@ -729,6 +774,7 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.NullLiteral
         CASE SqlExpressionPlanKind.Bool
+        CASE SqlExpressionPlanKind.CastOp
         CASE SqlExpressionPlanKind.Value
         CASE SqlExpressionPlanKind.FunctionCall
         CASE SqlExpressionPlanKind.Arithmetic
@@ -739,6 +785,9 @@ INTERNAL CLASS SqlExpressionPlan
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
                 RETURN SqlTriState.Unknown
+            ENDIF
+            IF UsualType(boolValue) != __UsualType.Logic
+                THROW LogicalError(invalidCode)
             ENDIF
             RETURN IIF((LOGIC)boolValue, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.IsNull

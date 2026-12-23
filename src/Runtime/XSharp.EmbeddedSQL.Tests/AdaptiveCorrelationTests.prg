@@ -137,7 +137,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(sql + " AND ((r.Part) == Seq AND r.Code = 'B '))", {{2}})
                 VerifySqlOptimization("CorrelatedExistsPlans", plans)
                 plans := SqlOptimizationCount("CorrelatedExistsPlans")
-                BroadRangeTests.VerifyRows(sql + " OR r.Part = k.Seq)", {{1}, {2}, {3}, {4}})
+                BroadRangeTests.VerifyRows(WhereExists + "corr_keys.Id = Id OR r.Part = corr_keys.Seq)", {{1}, {2}, {3}, {4}})
                 BroadRangeTests.VerifyRows(sql + " AND r.Part < k.Seq)", {{2}, {3}})
                 BroadRangeTests.VerifyRows(WhereExists + "(Id) == r.Id)", {{1}, {2}, {3}, {4}})
                 DbSetFilter("Part > 0")
@@ -169,11 +169,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                      {0,0,NULL,NULL,NULL,NULL}, {1,1,8,8,8,8}, {0,0,NULL,NULL,NULL,NULL}})
                 Check.Equal(IIF(disabled, 0, 5), SqlOptimizationCount("CorrelationIndexReuses") - reused)
 
-                // Projection cardinality is checked only for included rows. WHERE checks before short circuiting.
+                // Independent AND conditions exclude duplicate keys before scalar cardinality checks.
                 VAR scalar := "(SELECT r.Id" + ByTwin
                 Verify("SELECT " + scalar + " AS Hit" + Source + " WHERE k.Seq = 2", {{7}})
                 VerifyCardinalityError("SELECT " + scalar + " AS Hit" + Source)
-                VerifyCardinalityError("SELECT k.Seq" + Source + " WHERE k.Seq = 2 AND k.Id = " + scalar)
+                Verify("SELECT k.Seq" + Source + " WHERE k.Seq = 2 AND k.Id = " + scalar, {{2}})
+                VerifyCardinalityError("SELECT k.Seq" + Source + " WHERE k.Seq = 1 AND k.Id = " + scalar)
             }, 1024)
             RETURN
 
@@ -378,7 +379,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{2,1,3}, {1,0,1}, {2,1,3}, {0,0,0}, {0,0,0}, {1,0,1}, {0,0,0}}, 4, 5)
                 Check.Equal(IIF(disabled .OR. !optimize, 0, 2), SqlOptimizationCount("CorrelationIndexReuses") - reused)
                 Check.Equal(IIF(disabled .OR. !optimize, 0, 5), SqlOptimizationCount("CorrelationBitmapProbes") - bitmaps)
-                VerifyCardinalityError("SELECT k.Seq" + Source + " WHERE k.Seq = 2 AND k.Id = (SELECT r.Id" + low)
+                Verify("SELECT k.Seq" + Source + " WHERE k.Seq = 2 AND k.Id = (SELECT r.Id" + low, {{2}}, 4, 5)
+                VerifyCardinalityError("SELECT k.Seq" + Source + " WHERE k.Seq = 1 AND k.Id = (SELECT r.Id" + low)
             }, 1536)
             RETURN
 
@@ -486,7 +488,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql + "k.Seq = 7 AND 0 = (SELECT COUNT(r.MaybeId)" + ByTwin, {{1}}, 0, 0, 0)
                 Verify(sql + "k.Seq = 2 AND 1 = (SELECT COUNT(DISTINCT r.Twin)" + ByTwin, {{1}}, 0, 0, 0)
                 Verify(sql + "k.Seq = 7 AND 7 = (SELECT SUM(r.Id)" + ByTwin, {{1}}, 0, 0, 0)
-                VerifyCardinalityError(sql + "k.Seq = 7 AND k.Id = " + scalar)
+                Verify(sql + "k.Seq = 7 AND k.Id = " + scalar, {{1}}, 0, 0, 0)
+                VerifyCardinalityError(sql + "k.Seq = 2 AND k.Id = " + scalar)
                 Check.Equal(selections + 9, SqlOptimizationCount("CorrelationOuterSelections"))
 
                 VAR reused := SqlOptimizationCount("CorrelationCandidateReuses")
@@ -505,10 +508,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR grouped := "SELECT COUNT(*), EXISTS (SELECT r.Id FROM broad_rows r WHERE r.Id = k.Id AND r.Id = 1) AS Hit" + Source + " WHERE "
                 Verify(grouped + "k.Seq = 7 AND NOT " + exists, {{0,TRUE}}, 1, 1)
                 Verify(grouped + "k.Seq = 0 AND " + exists, {{0,TRUE}}, 0, 0)
-                // A filtered projection's record list would hide the duplicate key in WHERE.
+                // Projection and WHERE must agree about the eligible keys.
                 VAR projection := "SELECT (SELECT COUNT(*)" + ByTwin + " AS Hits" + Source + " WHERE "
-                VerifyCardinalityError(projection + "k.Seq = 7 AND k.Id = " + scalar)
-                VerifyCardinalityError(projection + "k.Seq BETWEEN 6 AND 8 AND k.Id = " + scalar)
+                BroadRangeTests.VerifyRows(projection + "k.Seq = 7 AND k.Id = " + scalar, {{1}})
+                BroadRangeTests.VerifyRows(projection + "k.Seq BETWEEN 6 AND 8 AND k.Id = " + scalar, {{1}, {1}, {1}})
+                VerifyCardinalityError(projection + "k.Seq BETWEEN 2 AND 8 AND k.Id = " + scalar)
                 DbSelectArea("corr_keys")
                 Check.Equal(300, (INT)RecNo())
                 Check.Equal(0, (INT)IndexOrd())

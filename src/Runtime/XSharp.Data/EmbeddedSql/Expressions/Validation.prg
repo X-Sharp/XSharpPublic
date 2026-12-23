@@ -6,12 +6,153 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    // Bind names after opening the sources, before an empty scan or a short-circuit
+    // can hide a missing column. Do not evaluate the expressions themselves.
+    PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope) AS VOID
+        FOREACH VAR item IN query:SelectList
+            ValidateColumns(item, scope, NULL, TRUE)
+            IF SqlExpressionContext.Unwrap(item) IS SqlAggregateExpressionContext VAR aggregate .AND. !aggregate:IsStar
+                VAR argument := aggregate:Argument
+                IF SqlExpressionAnalysis.IsNullLiteralExpression(argument)
+                    THROW UnknownColumnType()
+                ENDIF
+                VAR kind := aggregate:FunctionToken:Type
+                IF SqlAggregateState.IsTotal(kind)
+                    VAR column := InferScalarProjectionFieldDefinition(argument, scope, query:DerivedTables)
+                    IF column != NULL .AND. !SqlKeySemantics.IsNumeric(column:TypeCode)
+                        THROW SqlAggregateState.NumericOperandError(kind)
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT
+        SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
+            ValidateColumns(expression, scope, IIF(allowAlias, query, NULL))
+            RETURN FALSE
+        }, TRUE, SqlBranchPass.ColumnBinding)
+        IF scope:Parent != NULL .AND. query:WhereClause != NULL
+            ValidateCorrelation(query:WhereClause, scope)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateColumns(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+        output := NULL AS FoxSelectContext, projection := FALSE AS LOGIC) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field
+            IF output != NULL .AND. SqlExpressionAnalysis.TrySelectAlias(field, output, OUT VAR _)
+                RETURN
+            ENDIF
+            IF !field:IsMemoryVariable(scope) .AND. SqlAliasScope.TryResolveName(field, scope, OUT VAR table)
+                IF projection .AND. scope:Parent != NULL .AND. ;
+                   scope:TryResolveField(field, OUT VAR _, OUT VAR depth) .AND. depth > 0
+                    IF String.IsNullOrEmpty(field:Table)
+                        THROW MissingColumn(field:Name)
+                    ELSEIF !Used(field:Table)
+                        THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Alias '" + field:Table + "' is not found.")
+                    ENDIF
+                ENDIF
+                IF SqlWorkarea.TryGetRdd(table)?:FieldIndex(field:Name) > 0
+                    RETURN
+                ENDIF
+            ELSEIF String.IsNullOrEmpty(field:Table) .OR. field:IsMemoryVariable(scope)
+                IF field:Name:StartsWith("[", StringComparison.Ordinal) .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                    RETURN
+                ENDIF
+            ELSEIF XSharp.MemVar.TryGet(field:Table, OUT VAR _)
+                // A caller object property shares the alias.column syntax.
+                RETURN
+            ENDIF
+            THROW MissingColumn(field:Name)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR nested
+            IF nested:IsExists()
+                ValidateNoAggregatesInExistsQuery(nested:Subquery)
+            ENDIF
+            ValidateNestedColumns(nested:Subquery, scope)
+        ENDIF
+        expression:ForEachChild({ child => ValidateColumns(child, scope, output, projection) })
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateNestedColumns(query AS FoxSelectContext, parent AS SqlAliasScope) AS VOID
+        // Unopened sources can shadow outer names. Derived schemas become
+        // available when materialized, so leave those branches to SELECT.
+        IF query:DerivedTables:Count == 0
+            VAR scope := SqlAliasScope{query:TableAliases, parent}
+            IF AreAllAliasesOpen(query:TableAliases)
+                ValidateSelectColumns(query, scope)
+            ELSE
+                VAR area := SqlWorkAreaScope.Capture()
+                VAR opened := List<SqlOwnedCursor>{}
+                LOCAL statementFailure := NULL AS Exception
+                TRY
+                    IF OpenInferenceTables(query, opened) .AND. AreAllAliasesOpen(query:TableAliases)
+                        ValidateSelectColumns(query, scope)
+                    ENDIF
+                CATCH failure AS Exception
+                    statementFailure := failure
+                    THROW
+                FINALLY
+                    CloseInferenceTables(opened, area, statementFailure)
+                END TRY
+            ENDIF
+        ENDIF
+        FOREACH VAR branch IN query:UnionBranches
+            ValidateNestedColumns(branch, parent)
+        NEXT
+        RETURN
+
+    // In a correlated WHERE each outer reference must stand alone opposite an
+    // inner expression. OR cannot combine a correlation with other predicates.
+    PRIVATE STATIC METHOD ValidateCorrelation(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS VOID
+        VAR term := SqlExpressionContext.Unwrap(expression)
+        IF term IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            ValidateCorrelation(pair:Left, scope)
+            ValidateCorrelation(pair:Right, scope)
+            RETURN
+        ELSEIF term IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.NOT
+            ValidateCorrelation(prefix:Expr, scope)
+            RETURN
+        ENDIF
+        IF term IS SqlCompareExpressionContext VAR comparison
+            VAR left := SqlExpressionContext.Unwrap(comparison:Left)
+            VAR right := SqlExpressionContext.Unwrap(comparison:Right)
+            VAR leftScope := CorrelationDepth(left, scope)
+            VAR rightScope := CorrelationDepth(right, scope)
+            IF (leftScope <= 0 .AND. rightScope <= 0) .OR. ;
+               (left IS SqlNameExpressionContext .AND. leftScope > 0 .AND. rightScope == 0) .OR. ;
+               (right IS SqlNameExpressionContext .AND. rightScope > 0 .AND. leftScope == 0)
+                RETURN
+            ENDIF
+        ELSEIF CorrelationDepth(term, scope) <= 0
+            RETURN
+        ENDIF
+        THROW SqlErrors.Create(SqlErrorCode.InvalidCorrelation, "SQL: Error correlating fields.")
+
+    // Maximum lexical depth, or -1 for an expression without SQL fields.
+    PRIVATE STATIC METHOD CorrelationDepth(expression AS SqlExpressionContext, scope AS SqlAliasScope) AS INT
+        LOCAL depth := -1 AS INT
+        IF expression IS SqlNameExpressionContext VAR field
+            IF String.IsNullOrEmpty(field:Table) .OR. scope:ContainsAliasKey(field:Table)
+                scope:TryResolveField(field, OUT VAR _, OUT depth)
+            ENDIF
+        ELSE
+            expression:ForEachChild({ child => depth := Math.Max(depth, CorrelationDepth(child, scope)) })
+        ENDIF
+        RETURN depth
+
+    PRIVATE STATIC METHOD UnknownColumnType() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.CannotDetermineColumnType, "Cannot determine datatype of SQL column")
+
+    PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")
+
     PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
         IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
             RETURN
@@ -100,7 +241,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD UngroupedCorrelationError() AS Error
-        RETURN Error{"Correlated subquery references must appear in GROUP BY"} { SubCode := 1807u }
+        RETURN SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, ;
+            "Correlated subquery references must appear in GROUP BY")
 
     // Keep the parser syntax-focused. VFP rejects logical special-function
     // results when used with arithmetic operators; validate that semantic
@@ -169,7 +311,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. fn:FunctionToken:Type == XTokenType.FN_NVL) .AND. ;
                SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[0]) .AND. ;
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[1]))
-                THROW Error{"Cannot determine datatype of SQL column"} { SubCode := 1890u }
+                THROW UnknownColumnType()
             ENDIF
             ValidateNestedSubqueries(expression, nextScope, query)
         NEXT

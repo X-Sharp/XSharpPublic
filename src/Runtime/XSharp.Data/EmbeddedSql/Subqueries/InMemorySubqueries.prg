@@ -101,12 +101,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregates:Count > 0
                     RETURN FALSE
                 ENDIF
-                IF inferredFieldDef == NULL .AND. IsConstantCast(projExpr)
-                    inferredFieldDef := InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables)
+                IF inferredFieldDef == NULL
+                    inferredFieldDef := SubqueryOutputField(projExpr, ;
+                        InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables), kind)
                 ENDIF
             ELSE
                 IF aggregates:Count > 0 .AND. ;
-                   HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
+                   HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd)
                     RETURN FALSE
                 ENDIF
                 IF inferredFieldDef == NULL
@@ -121,7 +122,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
-            IF !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
+            IF !CanBypassSubqueryStorage(projExpr, inferredFieldDef, aliasScope) .OR. ;
+               !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
         ENDIF
@@ -160,6 +162,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
+        // A scalar UNION supplies each arm's output field and collects all its
+        // projected values before deciding cardinality. Ordinary IN keeps raw text.
+        VAR projectValue := kind == SqlInMemorySubqueryKind.Scalar .OR. existingFieldDef != NULL
         plan := SqlInMemorySubqueryPlan{} { ;
             InnerTable := innerTable, ;
             BoundSource := IIF(evalContext:DirectFieldScope != NULL, innerRdd, NULL), ;
@@ -168,7 +173,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
             InferredFieldDefinition := inferredFieldDef, ;
-            Conversion := IIF(kind == SqlInMemorySubqueryKind.Scalar, SqlSelectProjection.ScalarConversion(query:SelectList[0], inferredFieldDef), ;
+            Conversion := IIF(projectValue, SqlSelectProjection.ProjectionConversion(query:SelectList[0], inferredFieldDef), ;
                 SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef)), ;
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;

@@ -28,6 +28,7 @@ END CLASS
 INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
     PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
+    PRIVATE _originalAliases AS Dictionary<STRING,STRING>
     PRIVATE _dmlSources AS SqlSelectSourceSet
 
     INTERNAL METHOD OpenDmlSource(tableName AS STRING) AS VOID
@@ -123,6 +124,10 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         entry:Clone := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
         SELF:_entries:Add(entry)
 
+        IF SELF:_originalAliases == NULL
+            SELF:_originalAliases := SELF:_owner:TableAliases
+            SELF:_owner:TableAliases := SqlBoundSourceAliases{SELF:_originalAliases}
+        ENDIF
         entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
         claimedAreas:Add(entry:Clone:Rdd:Area)
@@ -223,6 +228,10 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             entry:Clone:TryClose(REF failures)
         NEXT
         SELF:_entries:Clear()
+        IF SELF:_originalAliases != NULL
+            SELF:_owner:TableAliases := SELF:_originalAliases
+            SELF:_originalAliases := NULL
+        ENDIF
         TRY
             SELF:_dmlSources?:CloseNewlyOpenedSources()
         CATCH failure AS Exception

@@ -14,6 +14,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// are separate scopes; only the subquery's value expression is visited here.
 INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
+    INTERNAL ScalarSubquery AS SqlSubqueryExpressionContext
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsSqlOperation AS LOGIC
     INTERNAL ContainsFunction AS LOGIC
@@ -66,6 +67,10 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         IF String.IsNullOrEmpty(nameExpr:Table) .AND. query:FieldSelectionList != NULL
             FOREACH VAR item IN query:FieldSelectionList
                 IF !String.IsNullOrEmpty(item:Alias) .AND. String.Equals(nameExpr:Name, item:Alias, StringComparison.OrdinalIgnoreCase)
+                    // A local source field wins over a result alias, which in turn shadows outer names.
+                    IF SqlAliasScope.HasField(query:TableAliases, nameExpr:Name)
+                        RETURN FALSE
+                    ENDIF
                     expression := item:Expression
                     RETURN TRUE
                 ENDIF
@@ -102,8 +107,11 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         IF expression == NULL
             RETURN
         ENDIF
-        IF expression IS SqlSubqueryExpressionContext
+        IF expression IS SqlSubqueryExpressionContext VAR subquery
             facts:SubqueryCount++
+            IF subquery:IsScalar()
+                facts:ScalarSubquery := subquery
+            ENDIF
             facts:ContainsSubquery := TRUE
             facts:ContainsPotentiallyVolatileOperation := TRUE
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
@@ -119,7 +127,8 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF SqlFunctionMetadata.IsSqlScalar(functionCall)
+            IF SqlFunctionMetadata.IsSqlScalar(functionCall) .OR. ;
+               (functionCall:Exprs:Count > 0 .AND. SqlFunctionInference.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type))
                 facts:ContainsSqlOperation := TRUE
             ENDIF
         ELSEIF expression IS SqlSimpleExpressionContext

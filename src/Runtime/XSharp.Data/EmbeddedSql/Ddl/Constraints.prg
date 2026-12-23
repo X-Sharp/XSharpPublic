@@ -134,14 +134,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL hasPrimary := FALSE AS LOGIC
         FOREACH VAR key IN keys
             IF isCursor .AND. !String.IsNullOrEmpty(key:ParentTable)
-                THROW CreateKeyError(1580u, "REFERENCES requires a database table")
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "REFERENCES requires a database table")
             ENDIF
             IF key:Primary
                 IF isCursor
-                    THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
+                    THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "PRIMARY KEY requires a database table")
                 ENDIF
                 IF hasPrimary
-                    THROW CreateKeyError(1883u, "Only one PRIMARY KEY is allowed")
+                    THROW SqlErrors.Create(SqlErrorCode.MultiplePrimaryKeys, "Only one PRIMARY KEY is allowed")
                 ENDIF
                 hasPrimary := TRUE
             ENDIF
@@ -153,7 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 key:Tag := column:Alias
             ENDIF
             IF key:Tag:Length > 10
-                THROW CreateKeyError(1888u, "Tag name is too long: " + key:Tag)
+                THROW SqlErrors.Create(SqlErrorCode.TagNameTooLong, "Tag name is too long: " + key:Tag)
             ENDIF
             IF !names:Add(key:Tag)
                 THROW Error{"Duplicate key tag: " + key:Tag}
@@ -165,10 +165,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN keys
 
+    // Retain the signature used by the XSharp.VFP CREATE FROM ARRAY wrapper.
     INTERNAL STATIC METHOD CreateKeyError(code AS DWORD, message AS STRING) AS Error
-        VAR failure := Error{message}
-        failure:SubCode := code
-        RETURN failure
+        RETURN SqlErrors.Create((SqlErrorCode)code, message)
 
     PRIVATE STATIC METHOD CreateSqlTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
         IF keys:Count == 0
@@ -205,7 +204,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR target := keys:FirstOrDefault({ item => item:Candidate .AND. ;
                     IIF(String.IsNullOrEmpty(key:ParentTag), item:Primary, String.Equals(item:Tag, key:ParentTag, StringComparison.OrdinalIgnoreCase)) })
                 IF target == NULL
-                    THROW CreateKeyError(1882u, "Missing self-referenced primary or candidate key")
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidReferencedKey, ;
+                        "Missing self-referenced primary or candidate key")
                 ENDIF
                 relations:Add(DbcManager.BuildRelationCatalogProperties(key:Tag, creating, target:Tag))
                 LOOP
@@ -218,7 +218,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF String.IsNullOrEmpty(tag)
                 tag := parent:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)
                 IF String.IsNullOrEmpty(tag)
-                    THROW CreateKeyError(1882u, "Referenced table has no primary key: " + key:ParentTable)
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidReferencedKey, ;
+                        "Referenced table has no primary key: " + key:ParentTable)
                 ENDIF
             ENDIF
             VAR path := DbcManager.ResolveTablePath(database, parent, parent:ObjectName)
@@ -257,7 +258,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN name
                 ENDIF
             ENDIF
-            THROW CreateKeyError(1882u, "Referenced tag must be a primary or candidate key: " + tag)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidReferencedKey, ;
+                "Referenced tag must be a primary or candidate key: " + tag)
         FINALLY
             TRY
                 IF opened
@@ -292,7 +294,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             order:BagName := Path.ChangeExtension((STRING)rdd:Info(DBI_FULLPATH, NULL), ".cdx")
             IF ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_EXPRESSION, order), field:Name, field:Alias) .OR. ;
                ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_CONDITION, order), field:Name, field:Alias)
-                THROW CreateKeyError(1577u, "Relationship tag depends on " + field:Name)
+                THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Relationship tag depends on " + field:Name)
             ENDIF
         NEXT
         RETURN
@@ -305,7 +307,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR primary := registered?:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)
         IF key:Primary
             IF adding .AND. !String.IsNullOrEmpty(primary)
-                THROW CreateKeyError(1883u, "Table already has a primary key")
+                THROW SqlErrors.Create(SqlErrorCode.MultiplePrimaryKeys, "Table already has a primary key")
             ENDIF
             IF !adding
                 key:Tag := primary
@@ -342,7 +344,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR existingIndex := registered:Indexes:Find({ item => String.Equals(item:ObjectName, key:Tag, StringComparison.OrdinalIgnoreCase) })
         IF adding
             IF childRelation != NULL
-                THROW CreateKeyError(1577u, "Tag is already used by a relation")
+                THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is already used by a relation")
             ENDIF
             IF change:ReplaceTag .AND. ((LOGIC)rdd:OrderInfo(DbOrder_Info.DBOI_CANDIDATE, order) .OR. existingIndex != NULL .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase))
                 key:NoDup := TRUE
@@ -362,7 +364,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             change:SaveTag := change:SaveTag .OR. existingIndex != NULL .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase)
         ELSE
             IF childRelation != NULL
-                THROW CreateKeyError(1577u, "Tag is used by a foreign key")
+                THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is used by a foreign key")
             ENDIF
             IF existingIndex != NULL
                 change:Retired := existingIndex:ObjectID
@@ -374,7 +376,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF child:Relations:Exists({ relation => ;
                     String.Equals(relation:ParentTable, registered:ObjectName, StringComparison.OrdinalIgnoreCase) .AND. ;
                     String.Equals(relation:ParentTag, key:Tag, StringComparison.OrdinalIgnoreCase) })
-                    THROW CreateKeyError(1577u, "Tag is referenced by a relation")
+                    THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is referenced by a relation")
                 ENDIF
             NEXT
         ENDIF

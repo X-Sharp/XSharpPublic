@@ -18,25 +18,13 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    // Resolve fixed numeric operands once, before the aggregate scan. Dynamic
-    // expressions keep their existing fallback until a type can be inferred.
-    PRIVATE STATIC METHOD AggregateOperand(argument AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
-        subqueryResults AS SqlSubqueryResultStore) AS SqlFieldDefinition
-        VAR operand := SqlExpressionContext.Unwrap(argument)
-        IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. ;
-           operand IS SqlLiteralExpressionContext .OR. operand IS SqlCastExpressionContext .OR. operand IS SqlSubqueryExpressionContext
-            RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, subqueryResults, schemaCache)
-        ENDIF
-        RETURN NULL
-
     PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
-        IF functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG
+        IF !SqlAggregateState.IsTotal(functionType)
             RETURN FALSE
         ENDIF
-        VAR definition := AggregateOperand(argument, aliases, derivedTables, NULL, subqueryResults)
+        VAR definition := InferScalarProjectionFieldDefinition(argument, aliases, derivedTables, subqueryResults)
         RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
 
     INTERNAL STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
@@ -117,25 +105,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             END SWITCH
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            IF aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
-               aggregateExpression:FunctionToken:Type == XTokenType.CNT
+            VAR kind := aggregateExpression:FunctionToken:Type
+            IF SqlAggregateState.IsCount(kind)
                 RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
-                   aggregateExpression:FunctionToken:Type == XTokenType.MAX
-                RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
-            VAR arg := AggregateOperand(aggregateExpression:Argument, aliases, derivedTables, schemaCache, subqueryResults)
+            VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, ;
+                derivedTables, subqueryResults, schemaCache)
+            IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX
+                RETURN arg
+            ENDIF
             IF arg != NULL
                 SWITCH arg:FieldType
                 CASE DbFieldType.Currency
                     RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
                 CASE DbFieldType.Integer
+                    // A direct Integer or CAST keeps its storage type. Negation and
+                    // function results are numeric expressions, including for AVG.
+                    VAR operand := SqlExpressionContext.Unwrap(aggregateExpression:Argument)
+                    IF operand IS SqlFunctionCallExpressionContext .OR. ;
+                       (operand IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS)
+                        RETURN SqlFieldDefinition{NULL, "N", 16, IIF(kind == XTokenType.AVG, 2, 0), NULL, (LONG)DBFFieldFlags.Nullable}
+                    ENDIF
                     RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 CASE DbFieldType.Double
                     RETURN SqlFieldDefinition{NULL, "B", 8, arg:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
                 CASE DbFieldType.Number
                 CASE DbFieldType.Float
-                    VAR scale := IIF(aggregateExpression:FunctionToken:Type == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
+                    VAR scale := IIF(kind == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
                     RETURN SqlFieldDefinition{NULL, arg:TypeCode, Math.Max(16, arg:Width), scale, NULL, (LONG)DBFFieldFlags.Nullable}
                 END SWITCH
             ENDIF
@@ -252,7 +248,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             valid := width >= 1 .AND. width <= 20 .AND. precision >= 0 .AND. precision < width
         CASE XTokenType.TYPE_DOUBLE
             IF castExpr:HasPrecision
-                THROW Error{"CAST to Double accepts only the number of decimal places"} { SubCode := 10u }
+                THROW SqlErrors.Create(SqlErrorCode.SyntaxError, ;
+                    "CAST to Double accepts only the number of decimal places")
             ENDIF
             width := 8
             precision := IIF(castExpr:HasWidth, castExpr:Width, (INT)RuntimeState.Decimals)
@@ -261,7 +258,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         END SWITCH
         IF !valid
-            THROW Error{"Field width or number of decimal places is invalid"} { SubCode := 1713u }
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldWidthOrDecimals, ;
+                "Field width or number of decimal places is invalid")
         ENDIF
         LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG

@@ -34,6 +34,49 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN callExpr:FunctionToken != NULL .AND. callExpr:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
             (callExpr:Exprs == NULL .OR. callExpr:Exprs:Count == 0)
 
+    // VFP qualifies rows with independent AND terms before checking scalar cardinality,
+    // even when the scalar comes first. UNKNOWN must still reach the subquery.
+    PRIVATE STATIC METHOD ScalarQualification(expression AS SqlExpressionContext, plan REF SqlExpressionPlan, ;
+        facts AS SqlExpressionFacts, scope AS SqlCorrelationScope) AS SqlExpressionPlan
+        IF facts:ScalarSubquery == NULL .OR. scope:HasVolatileExpressions .OR. plan:Kind != SqlExpressionPlanKind.AndOp
+            RETURN NULL
+        ENDIF
+        LOCAL qualification := NULL AS SqlExpressionPlan
+        LOCAL residual := NULL AS SqlExpressionPlan
+        IF !CollectQualification(expression, plan, scope:AliasScope, REF qualification, REF residual) .OR. ;
+           qualification == NULL .OR. residual == NULL
+            RETURN NULL
+        ENDIF
+        plan := residual
+        RETURN qualification
+
+    PRIVATE STATIC METHOD AndPlans(left AS SqlExpressionPlan, right AS SqlExpressionPlan) AS SqlExpressionPlan
+        RETURN IIF(left == NULL, right, SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Left := left, Right := right})
+
+    PRIVATE STATIC METHOD CollectQualification(expression AS SqlExpressionContext, plan AS SqlExpressionPlan, ;
+        aliases AS SqlAliasScope, qualification REF SqlExpressionPlan, residual REF SqlExpressionPlan) AS LOGIC
+        IF plan:Kind == SqlExpressionPlanKind.AndOp .AND. SqlExpressionContext.Unwrap(expression) IS SqlLogicExpressionContext VAR pair
+            RETURN CollectQualification(pair:Left, plan:Left, aliases, REF qualification, REF residual) .AND. ;
+                CollectQualification(pair:Right, plan:Right, aliases, REF qualification, REF residual)
+        ELSEIF CanSkipPredicate(expression, aliases)
+            qualification := AndPlans(qualification, plan)
+        ELSEIF SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+            residual := AndPlans(residual, plan)
+        ELSE
+            // Do not move a later condition ahead of a potentially failing operand.
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
+        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
+        IF state == SqlTriState.False
+            RETURN FALSE
+        ENDIF
+        PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
+        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
+
     // A single-table index can prove an atomic predicate directly. When combining
     // predicates or moving them across a join, also prove what can be skipped.
     PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;

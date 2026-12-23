@@ -40,7 +40,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
         IF SqlExpressionAnalysis.TryOrdinal(groupItem, OUT VAR ordinal)
             IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
-                THROW Error{"GROUP BY ordinal is outside the SELECT list"}
+                THROW SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, "GROUP BY ordinal is outside the SELECT list")
             ENDIF
             RETURN selectCtx:SelectList[ordinal - 1]
         ENDIF
@@ -111,7 +111,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR groupAggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(resolvedGroupItem, groupAggregates)
             IF groupAggregates:Count > 0
-                THROW Error{"Aggregate functions are not allowed in GROUP BY"}
+                VAR code := IIF(resolvedGroupItem == groupItem, SqlErrorCode.InvalidGroupByClause, SqlErrorCode.GroupByAggregate)
+                THROW SqlErrors.Create(code, "Aggregate functions are not allowed in GROUP BY")
             ENDIF
             ValidateGroupByFieldType(resolvedGroupItem, evaluationContext:TableAliases)
             context:GroupExpressions:Add(resolvedGroupItem)

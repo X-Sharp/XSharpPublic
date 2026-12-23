@@ -21,6 +21,7 @@ INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL DirectFieldScope AS SqlAliasScope
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL CompilingHaving AS LOGIC
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
 
     INTERNAL CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, ;

@@ -73,8 +73,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD ProjectionAndOrdering(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 Verify("SELECT p.* FROM bind_rows p ORDER BY 1", {{1,"beta",3.25}, {2,"alpha",NULL}}, 3)
-                Verify("SELECT (p.Id) AS Label, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY Label", ;
+                Verify("SELECT (p.Id) AS RowId, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY RowId", ;
                     {{1,11}, {2,12}}, 1)
+                // VFP sorts by the source Label, even when the projection reuses its name.
+                Verify("SELECT (p.Id) AS Label, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY Label", ;
+                    {{2,12}, {1,11}}, 2)
                 Verify("SELECT Label FROM bind_rows ORDER BY Id", {{"beta"}, {"alpha"}}, 2)
                 Verify("SELECT 17 AS Hit FROM bind_rows WHERE Qty BETWEEN 3 AND 4", {{17}}, 1)
                 Verify("SELECT Id FROM bind_rows WHERE Qty IS NULL", {{2}}, 2)

@@ -58,8 +58,7 @@ INTERNAL STATIC CLASS SqlWriteTarget
             info:Method := DbLockInfo.LockMethod.Multiple
             info:RecId := record
             IF !rdd:Lock(REF info)
-                VAR failure := Error{"Record is in use by another user: " + rdd:Alias}
-                failure:SubCode := 130u
+                VAR failure := SqlErrors.Create(SqlErrorCode.RecordInUse, "Record is in use by another user: " + rdd:Alias)
                 failure:Gencode := Gencode.EG_LOCK
                 THROW failure
             ENDIF

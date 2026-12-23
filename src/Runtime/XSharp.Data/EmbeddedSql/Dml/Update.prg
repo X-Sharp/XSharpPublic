@@ -4,6 +4,7 @@
 
 USING System
 USING System.Collections.Generic
+USING System.Runtime.ExceptionServices
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
@@ -23,6 +24,9 @@ END CLASS
 
 INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
     INTERNAL Assignments := List<SqlUpdateAssignment>{} AS List<SqlUpdateAssignment>
+    INTERNAL SetScalar AS SqlSubqueryExpressionContext
+    INTERNAL SetResult AS SqlSubqueryResult
+    INTERNAL SetEvaluator AS SqlCorrelatedScalarEvaluator
 
     INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC, ;
         whereClause AS SqlExpressionContext, nullExtendedTables AS Dictionary<STRING,LOGIC>)
@@ -30,12 +34,19 @@ INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
         RETURN
 END CLASS
 
+INTERNAL STRUCTURE SqlUpdateMatch
+    INTERNAL Record AS LONG
+    INTERNAL SourceRow AS LONG[]
+    INTERNAL Scalar AS USUAL
+    INTERNAL Failure AS ExceptionDispatchInfo
+END STRUCTURE
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteUpdate(sCommand AS STRING) AS LOGIC
         VAR parser := SQLParser.FromCommand(sCommand)
         IF !parser:ParseUpdateStatement(OUT VAR updateContext)
-            THROW Error{"Could not parse UPDATE command: " + parser:Error} { SubCode := 10u }
+            THROW SqlErrors.Create(SqlErrorCode.SyntaxError, "Could not parse UPDATE command: " + parser:Error)
         ENDIF
         RETURN ExecuteDml(updateContext, NULL)
 
@@ -43,10 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
         VAR plan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
         SqlWriteTarget.Check(targetInfo:Target)
-        IF sources == NULL
-            RETURN ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, plan)
-        ENDIF
-        RETURN ApplyUpdateRows(updateContext, targetInfo, sources, aliases, plan)
+        RETURN ApplyUpdateRows(updateContext:WhereClause, targetInfo, sources, aliases, plan)
 
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
         targetSourceIndex AS INT) AS VOID
@@ -83,6 +91,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
         FOR VAR i := 1 TO facts:Length
+            ValidateColumns(updateContext:ValueList[i - 1], plan:OuterScope:AliasScope)
             facts[i] := SqlExpressionAnalysis.Analyze(updateContext:ValueList[i - 1])
             setSubqueryCount += facts[i]:SubqueryCount
         NEXT
@@ -99,13 +108,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:Expression := expression
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
-                THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
+                THROW MissingColumn(assignment:ColumnName)
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF analysis:ContainsSubquery
                 SqlEngine.ValidateNestedSubqueries(expression, plan:OuterScope)
                 assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, plan:OuterScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
+                IF analysis:ScalarSubquery != NULL
+                    VAR result := plan:SubqueryResults:GetRequired(analysis:ScalarSubquery, "Scalar")
+                    IF assignment:NeedsSubqueryRefresh .OR. result:ScalarEvaluator != NULL
+                        // Resolve even a decorrelated probe against the original key. The
+                        // remaining SET expression still reads fields in assignment order.
+                        plan:SetScalar := analysis:ScalarSubquery
+                        plan:SetResult := result
+                        plan:SetEvaluator := result:ScalarEvaluator
+                        result:ScalarEvaluator := NULL
+                        assignment:NeedsSubqueryRefresh := FALSE
+                    ENDIF
+                ENDIF
             ENDIF
             assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext, analysis)
             plan:Assignments:Add(assignment)
@@ -117,31 +138,36 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         PrepareDmlWhere(updateContext:WhereClause, plan, evaluationContext, setSubqueryCount > 0)
         RETURN plan
 
-    PRIVATE STATIC METHOD ApplySingleTableUpdate(whereClause AS SqlExpressionContext, targetArea AS STRING, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
-        VAR targetRdd := SqlWorkarea.GetRddRequired(targetArea, "UPDATE target")
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
-        IF recordCount == 0
-            RETURN 0
+    PRIVATE STATIC METHOD PrepareUpdateScalar(plan AS SqlUpdatePlan) AS VOID
+        IF plan:SetEvaluator != NULL
+            plan:SetResult:Value := plan:SetEvaluator:Evaluate()
+        ELSEIF plan:SetScalar != NULL
+            PrepareScalarSubquery(plan:SetScalar, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
         ENDIF
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
-        LOCAL updatedCount := 0 AS LONG
-        LOCAL recordNumber := 0 AS LONG
-        DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
-            IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
-                SqlWriteTarget.Position(targetRdd, recordNumber)
-                ApplyUpdateAssignments(targetRdd, plan)
-                updatedCount++
-            ENDIF
-        ENDDO
-        IF recordNumber > 0
-            SqlWriteTarget.Position(targetRdd, recordNumber)
-        ENDIF
-        RETURN updatedCount
+        RETURN
 
-    PRIVATE STATIC METHOD ApplyUpdateRows(updateContext AS FoxUpdateContext, ;
+    // Cardinality errors on qualifying rows precede writes. Do not look ahead
+    // when an intervening callback or source edit can change the next match.
+    PRIVATE STATIC METHOD CanPrepareUpdateMatches(plan AS SqlUpdatePlan, target AS IRdd, sources AS SqlDmlSources) AS LOGIC
+        VAR scalar := plan:SetScalar ?? IIF(plan:HasCorrelatedSubquery, plan:WhereFacts:ScalarSubquery, NULL)
+        IF scalar == NULL .OR. plan:OuterScope:HasVolatileExpressions .OR. !StableDmlTarget(target)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR table IN scalar:Subquery:TableList
+            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+                RETURN FALSE
+            ENDIF
+        NEXT
+        IF sources != NULL
+            FOREACH VAR source IN sources:Rdds
+                IF !CanBindSubquerySource(source)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD ApplyUpdateRows(whereClause AS SqlExpressionContext, ;
         targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
         VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "UPDATE target")
@@ -151,25 +177,77 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN 0
         ENDIF
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR candidates := JoinedDmlCandidates(sources, targetInfo, updateContext:WhereClause, aliases, plan, targetRowCount)
+        VAR candidates := IIF(sources == NULL, DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan), ;
+            JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, targetRowCount))
+        VAR matches := IIF(CanPrepareUpdateMatches(plan, targetRdd, sources), List<SqlUpdateMatch>{}, NULL)
+        VAR saved := IIF(matches == NULL, SqlRecordPosition{}, SqlRecordPosition{targetRdd})
         LOCAL updatedCount := 0 AS LONG
         LOCAL targetRecord := 0 AS LONG
         TRY
             DO WHILE NextVisibleTarget(targetRdd, candidates, targetRowCount, respectDeleted, REF targetRecord)
-                IF MatchDmlSource(sources, targetRdd, targetRecord, updateContext:WhereClause, plan)
-                    SqlWriteTarget.Position(targetRdd, targetRecord)
-                    ApplyUpdateAssignments(targetRdd, plan)
-                    updatedCount++
+                IF !IIF(sources == NULL, EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan), ;
+                        MatchDmlSource(sources, targetRdd, targetRecord, whereClause, plan))
+                    LOOP
                 ENDIF
+                SqlWriteTarget.Position(targetRdd, targetRecord)
+                IF matches == NULL
+                    ApplyUpdateAssignments(targetRdd, plan, FALSE)
+                ELSE
+                    VAR match := SqlUpdateMatch{}{Record := targetRecord}
+                    IF plan:SetResult != NULL
+                        TRY
+                            PrepareUpdateScalar(plan)
+                            match:Scalar := plan:SetResult:Value
+                        CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)
+                            // Assignment errors belong to WriteRecord. Keep earlier writes and
+                            // the original exception without evaluating the scalar twice.
+                            match:Failure := ExceptionDispatchInfo.Capture(failure)
+                        END TRY
+                    ENDIF
+                    IF sources != NULL
+                        match:SourceRow := sources:MatchedRow ?? <LONG>{(LONG)sources:Rdds[1]:RecNo}
+                    ENDIF
+                    matches:Add(match)
+                    IF match:Failure != NULL
+                        EXIT
+                    ENDIF
+                ENDIF
+                updatedCount++
             ENDDO
+            IF matches != NULL
+                saved := SqlRecordPosition{}
+                FOREACH VAR pending IN matches
+                    IF sources != NULL
+                        PositionJoinSources(sources:Context:TableList, sources:Rdds, pending:SourceRow, sources:OuterState)
+                    ENDIF
+                    SqlWriteTarget.Position(targetRdd, pending:Record)
+                    IF plan:SetResult != NULL
+                        plan:SetResult:Value := pending:Scalar
+                        plan:SetResult:IsPrepared := pending:Failure == NULL
+                    ENDIF
+                    ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
+                NEXT
+            ENDIF
+            IF targetRecord > 0 .AND. (sources == NULL .OR. matches != NULL)
+                SqlWriteTarget.Position(targetRdd, targetRecord)
+            ENDIF
         FINALLY
-            sources:OuterState?:ResetNullState(sources:Context:TableList)
+            sources?:OuterState?:ResetNullState(sources:Context:TableList)
+            IF saved:Rdd != NULL
+                saved:RestoreIfChanged()
+            ENDIF
         END TRY
         RETURN updatedCount
 
-    PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan) AS VOID
+    PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan, ;
+        prepared AS LOGIC, failure := NULL AS ExceptionDispatchInfo) AS VOID
         VAR record := (LONG)targetRdd:RecNo
         SqlWriteTarget.WriteRecord(targetRdd, { =>
+            failure?:Throw()
+            IF !prepared .AND. plan:SetScalar != NULL
+                PrepareUpdateScalar(plan)
+                SqlWriteTarget.Check(targetRdd, record)
+            ENDIF
             FOREACH VAR assignment IN plan:Assignments
                 IF assignment:NeedsSubqueryRefresh
                     SqlEngine.PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;

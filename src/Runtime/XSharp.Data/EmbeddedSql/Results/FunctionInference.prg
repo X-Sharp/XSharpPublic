@@ -63,6 +63,10 @@ INTERNAL STRUCTURE SqlFunctionInference
         SWITCH tokenType
         CASE XTokenType.ISNULL
         CASE XTokenType.FN_EMPTY
+        CASE XTokenType.FN_ISALPHA
+        CASE XTokenType.FN_ISDIGIT
+        CASE XTokenType.FN_ISLOWER
+        CASE XTokenType.FN_ISUPPER
         CASE XTokenType.FN_DELETED
         CASE XTokenType.FN_RECNO
         CASE XTokenType.FN_RECCOUNT
@@ -89,7 +93,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
+    INTERNAL STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
         SWITCH tokenType
         CASE XTokenType.FN_UPPER
         CASE XTokenType.FN_LOWER
@@ -137,10 +141,16 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_RAT
         CASE XTokenType.FN_OCCURS
         CASE XTokenType.BETWEEN
-        CASE XTokenType.FN_ISALPHA
-        CASE XTokenType.FN_ISDIGIT
-        CASE XTokenType.FN_ISLOWER
-        CASE XTokenType.FN_ISUPPER
+        CASE XTokenType.FN_STUFF
+        CASE XTokenType.FN_STRTRAN
+        CASE XTokenType.FN_SQRT
+        CASE XTokenType.FN_EXP
+        CASE XTokenType.FN_LOG
+        CASE XTokenType.FN_LOG10
+        CASE XTokenType.FN_CDOW
+        CASE XTokenType.FN_CMONTH
+        CASE XTokenType.FN_DATE
+        CASE XTokenType.FN_DATETIME
         CASE XTokenType.FN_LIKE
         CASE XTokenType.MIN
         CASE XTokenType.MAX

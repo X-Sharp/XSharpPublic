@@ -175,11 +175,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF includeRecord .AND. hasWhereClause
-                IF needsWhereSubqueryRefresh
-                    PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
-                ENDIF
-                includeRecord := MatchesPredicate(threeValueWhere)
+                includeRecord := IIF(needsWhereSubqueryRefresh, ;
+                    MatchesCorrelatedWhere(selectCtx:WhereClause, childCorrelationScope, subqueryResults, wherePlan:Qualification, threeValueWhere), ;
+                    MatchesPredicate(threeValueWhere))
             ENDIF
 
             IF includeRecord .AND. hasRowHaving

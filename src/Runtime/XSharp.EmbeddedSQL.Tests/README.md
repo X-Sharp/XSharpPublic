@@ -28,7 +28,7 @@ X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in 
 
 ## Numeric projections and overflow
 
-Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
+Integer casts and direct integer AVG projections truncate toward zero. For an Integer column `id` containing 1 and 2, `AVG(id)` projects 1 and `AVG(id) + 0.0` yields 1.5. Negation and function calls produce numeric operands, so `AVG(-id)` yields -1.5 and `AVG(ABS(id))` yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
 
 Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. Membership compares row-dependent numeric expressions at full precision. Constant casts and aggregate results use their projected scale. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
 
@@ -412,6 +412,10 @@ COUNT FOR txt = "AB" TO lnCount
 
 VFP and X# return IDs 1 and 2 with optimization enabled or disabled. In VFP, the xBase count is 1. Embedded SELECT uses index-based candidate pruning and evaluates remaining predicates with SQL comparison rules.
 
+## DISTINCT aggregates
+
+X# supports several DISTINCT aggregates in one SELECT, including `MIN(DISTINCT ...)` and `MAX(DISTINCT ...)`. VFP 9 reports error 1819 for these forms. For portable queries, omit DISTINCT from MIN and MAX and compute other DISTINCT aggregates in separate queries.
+
 ## Ties at the ordered TOP cutoff
 
 X# includes every row tied on the `ORDER BY` keys at the cutoff for both `TOP n` and `TOP n PERCENT`. In Visual FoxPro 9.0.7423, `SET ENGINEBEHAVIOR` controls that behavior. Modes 70-80 include ties, and modes 81-90 stop at the requested row count. VFP 9 defaults to mode 90.
@@ -485,6 +489,8 @@ While readers are attached, memo edits use replacement blocks. Readers see pendi
 Close the additional work areas and finish pending memo edits before using `PACK` or `ZAP`, changing the schema or database link, or clearing `DBI_ISTEMPORARY`. The same restriction applies to creating, detaching or rebuilding indexes and changing tag definitions or keys manually. Attached tables with memos reject raw record replacement (`PutRec`), direct block writes and independent memo file changes. Direct writes through raw streams or handles bypass read-only protection and cache updates.
 
 If a save fails after writing CDX pages, readers report an index read error to avoid using keys that disagree with the DBF. Resolve the write failure, close the readers and run `REINDEX` on the original table before reopening them.
+
+SQL resolves explicit aliases before underlying table names. If both levels of a correlated self-join alias the same table, X# binds the original table name to the nearest SQL source. In VFP 9.0.7423 that name can read the open work area's current record, so moving its pointer can change the result. Use the explicit aliases to get consistent results in both runtimes.
 
 SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source's active order and direction. SQL uses a snapshot for scoped orders and active conditional or unique tags. It can also copy rows when a table cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 

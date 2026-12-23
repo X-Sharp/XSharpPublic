@@ -117,9 +117,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
-        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException .OR. ;
-            (failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err) .AND. ;
-             (err:SubCode == 2159u .OR. err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV))
+        IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)
+            VAR code := (SqlErrorCode)err:SubCode
+            RETURN code == SqlErrorCode.UnsupportedConversion .OR. code == SqlErrorCode.OperatorOperandMismatch .OR. ;
+                   code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
+                   code == SqlErrorCode.InvalidWhereClause .OR. code == SqlErrorCode.CastDoesNotAcceptNull .OR. ;
+                   err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV
+        ENDIF
+        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
@@ -176,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         NEXT
         IF existsAggregates:Count > 0
-            THROW Error{"Aggregate expressions in EXISTS subqueries are not supported"}
+            THROW SqlErrors.Create(SqlErrorCode.InvalidSubquery, "Aggregate expressions in EXISTS subqueries are not supported")
         ENDIF
         RETURN
 
@@ -184,7 +189,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR existsQuery := expression:Subquery
-        ValidateNoAggregatesInExistsQuery(existsQuery)
 
         VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL

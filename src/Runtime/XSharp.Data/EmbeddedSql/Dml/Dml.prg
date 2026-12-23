@@ -23,19 +23,20 @@ END CLASS
 
 INTERNAL CLASS SqlDmlPlan
     INTERNAL WherePlan AS SqlExpressionPlan
+    INTERNAL Qualification AS SqlExpressionPlan
     INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL INITONLY SubqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
     INTERNAL INITONLY OuterScope AS SqlCorrelationScope
-    INTERNAL INITONLY HasWhereSubquery AS LOGIC
+    INTERNAL INITONLY WhereFacts AS SqlExpressionFacts
 
     INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC, ;
         whereClause AS SqlExpressionContext, nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
         SELF:OuterScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
         SELF:OuterScope:IsDml := TRUE
         SELF:OuterScope:HasVolatileExpressions := hasVolatileExpressions
-        SELF:HasWhereSubquery := whereClause != NULL .AND. SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
+        SELF:WhereFacts := SqlExpressionAnalysis.Analyze(whereClause)
 END CLASS
 
 INTERNAL CLASS SqlDmlSources
@@ -45,6 +46,7 @@ INTERNAL CLASS SqlDmlSources
     INTERNAL SourceBitmap AS RecordBitmap
     INTERNAL Records AS List<LONG>
     INTERNAL Rows AS List<LONG[]>
+    INTERNAL MatchedRow AS LONG[]
     INTERNAL ByTarget AS Dictionary<LONG, List<LONG[]>>
     INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]

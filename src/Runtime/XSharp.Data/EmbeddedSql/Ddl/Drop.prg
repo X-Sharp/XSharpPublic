@@ -52,7 +52,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 DbTransactionManager.ThrowIfInTransaction("DROP TABLE")
                 VAR child := activeDbc:FindReferencingTable(dbcTable)
                 IF child != NULL
-                    THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
+                    THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, ;
+                        "Table " + dbcTable:ObjectName + " is referenced in a relation.")
                 ENDIF
                 LOCAL dbcPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, trimmed) AS STRING
                 DropTableFiles(dbcPath, dbcTable)
@@ -61,7 +62,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             DbSchemaChange.CheckPending(freePath)
             IF !File.Exists(freePath)
-                THROW CreateKeyError(1u, "Could not drop table: " + sTable)
+                THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Could not drop table: " + sTable)
             ENDIF
             SqlTableCatalog.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
             DropTableFiles(freePath, NULL)
@@ -77,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
             swap:Drop(IIF(linked == NULL, NULL, DbcManager.ActiveDatabase), linked)
         CATCH failure AS IOException WHEN _AND(failure:HResult, 65535) == 32
-            THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
+            THROW SqlErrors.Create(SqlErrorCode.FileAccessDenied, "File access is denied: " + dbfPath)
         END TRY
         RETURN
 END CLASS

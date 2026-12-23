@@ -1,4 +1,5 @@
 ﻿USING System
+USING XSharp.RDD
 USING XSharp.TestSupport
 USING Xunit
 USING Check := Xunit.Assert
@@ -32,6 +33,86 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.Optimize := saved
                 END TRY
             }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD UnusedFunctionArguments(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR ce_flags (id I, flag L NULL)
+                INSERT INTO ce_flags VALUES (1,.T.)
+                INSERT INTO ce_flags VALUES (2,.NULL.)
+                VAR source := " FROM ce_flags a WHERE a.id=o.id"
+                VAR residual := source + " AND VARTYPE(a.id,a.flag)='N')"
+                FOREACH VAR predicate IN <STRING>{"'N'=(SELECT VARTYPE(a.id,a.flag)" + source + ")", ;
+                        "EXISTS (SELECT a.id" + residual, "o.id IN (SELECT a.id" + residual, ;
+                        "1=(SELECT COUNT(*)" + residual}
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, predicate, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal(11u, failure:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("ce_result"))
+                    UPDATE ce_rows SET id=1
+                NEXT
+                UPDATE ce_flags SET flag=.F. WHERE id=2
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                SELECT (SELECT VARTYPE(a.id,a.flag) FROM ce_flags a WHERE a.id=o.id) AS kind ;
+                    FROM ce_rows o INTO CURSOR ce_result
+                VerifyTable(1, "Reuse after recovery", TRUE, {{"N"}})
+                Check.Equal(IIF(optimize .AND. !disabled, 1, 0), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD DeferredLogicalOperands(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                // The scan evaluates the residual alone. Per-row execution evaluates it under AND.
+                FOREACH VAR negate IN <LOGIC>{FALSE, TRUE}
+                    VAR operand := IIF(negate, "NOT IIF(a.id=1,.F.,1)", "IIF(a.id=1,.T.,1)")
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE EXISTS (SELECT a.id" + Matching + ;
+                        " AND " + operand + ") INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, operand, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal((DWORD)IIF(negate, 9u, 11u), failure:SubCode)
+                    UPDATE ce_rows SET id=1
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnknownSubCode(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                CREATE TABLE ce_probe FREE (id I)
+                INSERT INTO ce_probe VALUES (1)
+                VAR path := DBF()
+                DbCloseArea()
+                Check.True(CoreDb.UseArea(TRUE, TYPEOF(ReadFaultRdd), path, "ce_probe", FALSE, FALSE))
+                VAR driver := (ReadFaultRdd)RuntimeState.DataSession:CurrentWorkarea
+                VAR injected := Error{"Unexpected scan error"} { SubCode := 60001u }
+                // A fallback would silently consume this one-shot failure.
+                driver:OnSkip := { =>
+                    THROW injected
+                }
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(*) FROM ce_probe a WHERE a.id=o.id) AS hits ;
+                        FROM ce_rows o INTO CURSOR ce_result
+                } AS Action
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>(execute)
+                Check.Same(injected, failure)
+                Check.Equal(60001u, failure:SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("ce_result"))
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                execute()
+                VerifyTable(1, "Retry after scan error", TRUE, {{1}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
             RETURN
 
         PRIVATE STATIC METHOD ExpectOverflow(predicate AS STRING) AS VOID
@@ -125,7 +206,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTable(1, projection, TRUE, {{1}})
                 NEXT
                 INSERT INTO ce_rows VALUES (2, 0)
-                Check.ThrowsAny<FormatException>({ => __SqlSelect(prefix + numeric + suffix) })
+                __SqlSelect(prefix + numeric + Matching + ") INTO CURSOR ce_result")
+                VerifyTable(1, "Nonnumeric text casts to zero", TRUE, {{1}})
+                VAR missing := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })
+                Check.Equal(2159u, missing:SubCode)
                 // The second projection fails before cardinality is checked.
                 UPDATE ce_data SET id = 1 WHERE id = 2
                 VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })

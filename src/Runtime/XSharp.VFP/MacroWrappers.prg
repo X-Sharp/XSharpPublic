@@ -29,14 +29,92 @@ FUNCTION ExecScript(cExpression, eParameter1, eParameter2, eParameterN) AS USUAL
 [NeedsAccessToLocals(FALSE)];
 [FoxProFunction("TYPE", FoxFunctionCategory.General, FoxEngine.NameResolution, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Type(cExpression AS STRING) AS STRING
-    RETURN XSharp.RT.Functions.Type(cExpression)
+    RETURN Type(cExpression, 0)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/type/*" />
 /// <seealso cref="NeedsAccessToLocalsAttribute" />
 [FoxProFunction("TYPE", FoxFunctionCategory.General, FoxEngine.NameResolution, FoxFunctionStatus.Full, FoxCriticality.High)];
 [NeedsAccessToLocals(FALSE)];
 FUNCTION Type(cExpression AS STRING, nArray AS LONG) AS STRING
+    IF nArray != 1
+        // FoxPro returns the type of the column for a field, and not the type of its value
+        VAR cType := __TypeOfField(cExpression)
+        IF cType != NULL
+            RETURN cType
+        ENDIF
+    ENDIF
     RETURN XSharp.RT.Functions.Type(cExpression, nArray)
+
+/// <summary>Get the FoxPro type of a field, when the expression is only a field name:
+/// field, alias.field or alias->field, optionally between parentheses.</summary>
+/// <returns>The type, or NULL when the expression is not the name of a field in an open table.</returns>
+INTERNAL FUNCTION __TypeOfField(cExpression AS STRING) AS STRING
+    IF String.IsNullOrWhiteSpace(cExpression)
+        RETURN NULL
+    ENDIF
+    VAR cField := cExpression:Trim()
+    DO WHILE cField:Length > 2 .AND. cField[0] == c'(' .AND. cField[cField:Length-1] == c')'
+        cField := cField:Substring(1, cField:Length-2):Trim()
+    ENDDO
+    VAR nArea := RuntimeState.DataSession:CurrentWorkareaNO
+    VAR nLen  := 2
+    VAR nPos  := cField:IndexOf("->")
+    IF nPos < 0
+        nLen := 1
+        nPos := cField:IndexOf('.')
+    ENDIF
+    IF nPos >= 0
+        VAR cAlias := cField:Substring(0, nPos):Trim()
+        cField := cField:Substring(nPos + nLen):Trim()
+        // m.name is always a memory variable
+        IF String.Equals(cAlias, "m", StringComparison.OrdinalIgnoreCase)
+            RETURN NULL
+        ENDIF
+        nArea := RuntimeState.DataSession:FindAlias(cAlias)
+    ENDIF
+    IF nArea == 0 .OR. cField:Length == 0
+        RETURN NULL
+    ENDIF
+    VAR oRdd := RuntimeState.DataSession:GetRDD(nArea)
+    IF oRdd == NULL
+        RETURN NULL
+    ENDIF
+    VAR nField := oRdd:FieldIndex(cField)
+    IF nField <= 0
+        RETURN NULL
+    ENDIF
+    LOCAL cType AS STRING
+    cType := oRdd:FieldInfo(nField, DBS_TYPE, NULL) ASTYPE STRING
+    IF String.IsNullOrEmpty(cType)
+        RETURN NULL
+    ENDIF
+    SWITCH cType:Substring(0,1):ToUpperInvariant()
+    CASE "C"
+    CASE "V"    // Varchar
+        RETURN "C"
+    CASE "N"
+    CASE "F"    // Float
+    CASE "B"    // Double
+    CASE "I"    // Integer
+        RETURN "N"
+    CASE "M"
+        RETURN "M"
+    CASE "G"
+        RETURN "G"
+    CASE "L"
+        RETURN "L"
+    CASE "D"
+        RETURN "D"
+    CASE "T"
+        RETURN "T"
+    CASE "Y"
+        RETURN "Y"
+    CASE "Q"
+        RETURN "Q"
+    CASE "W"
+        RETURN "W"
+    END SWITCH
+    RETURN NULL
 
 /// <inheritdoc cref="M:XSharp.RT.Functions.MExec(XSharp.Codeblock)" />
 /// <seealso cref="NeedsAccessToLocalsAttribute" />

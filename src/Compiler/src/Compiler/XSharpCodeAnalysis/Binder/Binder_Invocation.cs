@@ -177,7 +177,18 @@ namespace Microsoft.CodeAnalysis.CSharp
                         }
                     }
 
-                    BoundExpression boundExpression = BindMethodGroup(node.Expression, invoked: true, indexed: false, diagnostics: diagnostics);
+                    var methodGroupBag = BindingDiagnosticBag.GetInstance(diagnostics);
+                    BoundExpression boundExpression = BindMethodGroup(node.Expression, invoked: true, indexed: false, diagnostics: methodGroupBag);
+                    if (Compilation.Options.HasOption(CompilerOption.FoxArraySupport, node))
+                    {
+                        result = BindFoxProMemberIndexer(node, boundExpression, methodGroupBag, analyzedArguments, diagnostics);
+                        if (result != null)
+                        {
+                            methodGroupBag.Free();
+                            return result;
+                        }
+                    }
+                    diagnostics.AddRangeAndFree(methodGroupBag);
                     boundExpression = CheckValue(boundExpression, BindValueKind.RValueOrMethodGroup, diagnostics);
                     string name = boundExpression.Kind == BoundKind.MethodGroup ? GetName(node.Expression) : null;
                     result = BindInvocationExpression(node, node.Expression, name, boundExpression, analyzedArguments, diagnostics);
@@ -203,13 +214,11 @@ namespace Microsoft.CodeAnalysis.CSharp
                             }
                         }
 
-
-                        // check if MethodSymbol has the NeedAccessToLocals attribute combined with /memvars and the FoxPro Dialect
-                        if (Compilation.Options.Dialect == XSharpDialect.FoxPro &&
-                            Compilation.Options.HasOption(CompilerOption.MemVars, node))
+                        if (Compilation.Options.HasOption(CompilerOption.MemVars, node))
                         {
                             var accessLocals = bc.Method.NeedAccessToLocals(out var writeAccess);
-                            var arrayParam = bc.Method.HasFoxArrayParameter(out var _);
+                            var arrayParam = Compilation.Options.Dialect == XSharpDialect.FoxPro &&
+                                             bc.Method.HasFoxArrayParameter(out _);
                             if (accessLocals || arrayParam)
                             {
                                 var localsymbols = new List<Symbol>();
@@ -231,7 +240,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                                 var root = node.SyntaxTree.GetRoot() as CompilationUnitSyntax;
                                 if (localsymbols.Count > 0 || arrayParam)
                                 {
-                                    root.RegisterSpecialFoxProFunction(node.CsNode, writeAccess, localsymbols);
+                                    root.RegisterLocalsForFunction(node.CsNode, writeAccess, localsymbols);
                                 }
                             }
                         }
@@ -401,6 +410,57 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             return null;
         }
+        /// <summary>
+        /// oForm.Pages(2), _SCREEN.Forms(1), oColl("key"): in FoxPro a property or field that holds an indexed
+        /// object (a collection, an array) is indexed with (), like an array. Such a member can never be called,
+        /// so this is only tried when the member was found but is not invocable (ERR_NonInvocableMemberCalled), and
+        /// the normal binding is not slowed down.
+        /// </summary>
+        private BoundExpression BindFoxProMemberIndexer(InvocationExpressionSyntax node, BoundExpression methodGroup, BindingDiagnosticBag methodGroupDiagnostics,
+            AnalyzedArguments analyzedArguments, BindingDiagnosticBag diagnostics)
+        {
+            if (node.XGenerated || node.Parent is ExpressionStatementSyntax)
+                return null;
+            if (node.Expression is not MemberAccessExpressionSyntax memberAccess || analyzedArguments.Arguments.Count == 0)
+                return null;
+            if (methodGroup.ResultKind != LookupResultKind.NotInvocable &&
+                methodGroupDiagnostics.DiagnosticBag?.AsEnumerable().Any(d => d.Code == (int)ErrorCode.ERR_NonInvocableMemberCalled) != true)
+                return null;
+            var memberBag = BindingDiagnosticBag.GetInstance(diagnostics);
+            var member = BindExpression(memberAccess, memberBag);
+            if ((member.Kind == BoundKind.PropertyAccess || member.Kind == BoundKind.FieldAccess)
+                && !memberBag.HasAnyErrors() && IsFoxIndexableMemberType(member.Type))
+            {
+                diagnostics.AddRangeAndFree(memberBag);
+                // bound exactly like x.Prop[i]
+                return BindElementAccessCore(node, member, analyzedArguments, diagnostics);
+            }
+            memberBag.Free();
+            return null;
+        }
+
+        private static bool IsFoxIndexableMemberType(TypeSymbol type)
+        {
+            // USUAL, OBJECT and dynamic members are resolved at run time; a delegate can really be called
+            if (type is null || type.IsUsualType() || type.IsObjectType() || type.IsDynamic() || type.IsDelegateType())
+                return false;
+            if (type.IsArray() || type.IsArrayType() || type.IsFoxArrayType())
+                return true;
+            if (type is not NamedTypeSymbol named)
+                return false;
+            for (var t = named; t is not null; t = t.BaseTypeNoUseSiteDiagnostics)
+            {
+                if (t.GetMembers(WellKnownMemberNames.Indexer).Any(m => m is PropertySymbol))
+                    return true;
+            }
+            foreach (var iface in named.AllInterfacesNoUseSiteDiagnostics)
+            {
+                if (iface.GetMembers(WellKnownMemberNames.Indexer).Any(m => m is PropertySymbol))
+                    return true;
+            }
+            return false;
+        }
+
         private void BindPCall(InvocationExpressionSyntax node, BindingDiagnosticBag diagnostics, AnalyzedArguments analyzedArguments)
         {
             if (node.XPCall && node.Expression is GenericNameSyntax)
@@ -649,4 +709,3 @@ namespace Microsoft.CodeAnalysis.CSharp
 
     }
 }
-

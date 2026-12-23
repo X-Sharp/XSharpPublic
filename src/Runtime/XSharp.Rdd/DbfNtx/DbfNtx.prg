@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -169,14 +169,14 @@ BEGIN NAMESPACE XSharp.RDD
                     info:Result := DBNull.Value
                 ENDIF
             CASE DBOI_FILEHANDLE
-                IF workOrder != NULL
-                    info:Result := workOrder:Handle
+                IF workOrder?:Stream != NULL
+                    info:Result := workOrder:Stream:FileHandle
                 ELSE
                     info:Result := IntPtr.Zero
                 ENDIF
             CASE DBOI_FILESTREAM
-                IF workOrder != NULL
-                    info:Result := workOrder:Stream
+                IF workOrder?:Stream != NULL
+                    info:Result := workOrder:Stream:FileStream
                 ELSE
                     info:Result := NULL
                 ENDIF

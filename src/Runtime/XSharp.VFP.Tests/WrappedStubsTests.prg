@@ -33,51 +33,38 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         #pragma options ("undeclared", on)
         [Fact, Trait("Category", "RuntimeCore")];
         METHOD ADirTest() AS VOID
-            LOCAL nFiles AS INT
-            LOCAL ARRAY aFiles(1)
-
-            nFiles := (INT)ADir(aFiles, "*.*")
-
-            IF nFiles > 0
-                Assert.Equal(5, (INT)aFiles:Columns)
-                Assert.Equal(nFiles, (INT)aFiles:Rows)
-
-                LOCAL cFileName AS STRING
-                cFileName := (STRING)aFiles[1, 1]
-                Assert.Equal(cFileName:ToUpper(), cFileName)
-            ENDIF
-
-            LOCAL ARRAY aFilesOriginal(1)
-            ADir(aFilesOriginal, "*.*", "", 1)
-            IF nFiles > 0
-                Assert.NotNull(aFilesOriginal[1,1])
-            ENDIF
-
-            // Test undeclared array against a controlled directory to avoid
-            // environment-dependent failures when the current directory is empty.
-            LOCAL cTempDir AS STRING
-            LOCAL cTempFile AS STRING
-            LOCAL cSearchPattern AS STRING
-
-            cTempDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.Guid.NewGuid():ToString())
-            cTempFile := System.IO.Path.Combine(cTempDir, "adirtest.tmp")
-            cSearchPattern := System.IO.Path.Combine(cTempDir, "*.*")
-
+            LOCAL ARRAY files(1)
+            VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+            VAR fileName := "AdirTest.tmp"
+            VAR path := System.IO.Path.Combine(folder, fileName)
+            VAR pattern := System.IO.Path.Combine(folder, "*.*")
+            System.IO.Directory.CreateDirectory(folder)
             TRY
-                System.IO.Directory.CreateDirectory(cTempDir)
-                System.IO.File.WriteAllText(cTempFile, "x")
+                files[1] := "before"
+                Assert.Equal(0, (INT)ADir(files, pattern))
+                Assert.Equal("before", (STRING)files[1])
+                System.IO.File.WriteAllText(path, "x")
+                Assert.Equal(1, (INT)ADir(files, pattern))
+                Assert.Equal(5, (INT)files:Columns)
+                Assert.Equal(1, (INT)files:Rows)
+                Assert.Equal(fileName:ToUpperInvariant(), (STRING)files[1, 1])
+                Assert.Equal(1, (INT)files[1, 2])
 
-                nFiles := (INT)ADir(aNonExistentArray, cSearchPattern)
-                Assert.True(nFiles > 0)
+                Assert.Equal(1, (INT)ADir(files, pattern, "", 1))
+                Assert.Equal(fileName, (STRING)files[1, 1])
+                Assert.Equal(0, (INT)ADir(files, path + ".missing"))
+                Assert.Equal(fileName, (STRING)files[1, 1])
+
+                // Exercise implicit array creation with an undeclared name.
+                #pragma warnings (9073, off)
+                VAR count := (INT)ADir(aNonExistentArray, pattern)
+                Assert.Equal(1, count)
                 Assert.Equal(5, (INT)aNonExistentArray:Columns)
-                Assert.Equal(nFiles, (INT)aNonExistentArray:Rows)
+                Assert.Equal(count, (INT)aNonExistentArray:Rows)
+                #pragma warnings (9073, default)
             FINALLY
-                IF System.IO.File.Exists(cTempFile)
-                    System.IO.File.Delete(cTempFile)
-                ENDIF
-                IF System.IO.Directory.Exists(cTempDir)
-                    System.IO.Directory.Delete(cTempDir)
-                ENDIF
+                System.IO.File.Delete(path)
+                System.IO.Directory.Delete(folder)
             END TRY
         END METHOD
         #pragma options("undeclared", default)

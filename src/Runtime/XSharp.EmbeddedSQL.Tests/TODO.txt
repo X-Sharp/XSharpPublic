@@ -1,0 +1,73 @@
+[P1][SQL] Support NVL() and EVL() in shared SQL expressions without XSharp.VFP.
+[P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
+[P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
+[P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
+[P2][SQL] Consider shared SQL evaluation of CHRTRAN(), BINTOC() and one-argument TRANSFORM().
+[P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
+[P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
+[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
+[P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
+[P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
+[P3][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
+[P3][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
+[P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
+[P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
+[P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.
+[P2][OPTIMIZER] Reuse identical correlated aggregate result dictionaries across projections.
+[P2][OPTIMIZER] Share correlated aggregate scans on indexed sources when individual index probes cannot help.
+[P2][OPTIMIZER] Optimize exact indexed inequality predicates (<>, != and #) through bitmap and count inversion.
+[P2][OPTIMIZER] Optimize exact indexed NOT BETWEEN predicates through range complements.
+[P2][OPTIMIZER] Defer DISTINCT aggregate hash-set allocation until a second distinct non-NULL value appears.
+[P2][OPTIMIZER] Avoid record-list allocations for singleton hash join keys.
+[P2][OPTIMIZER] Avoid empty record-list allocations when collecting lookup keys only.
+[P2][OPTIMIZER] Retain only the first matching source record for eligible joined UPDATE operations.
+[P2][OPTIMIZER] Retain only the first matching source record for eligible joined DELETE operations.
+[P2][BENCHMARKS] Measure ordinary hash join allocations independently of count-only join optimizations.
+[P2][OPTIMIZER] Reuse projection arrays for ORDER BY keys matching a leading projection subset, preserving TOP ties.
+[P2][OPTIMIZER] Exploit leading-column indexes for eligible multi-column ORDER BY TOP queries.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in EXISTS predicates.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in IN predicates.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in NOT IN predicates, preserving NULL semantics.
+[P2][OPTIMIZER] Reduce intermediate allocations through earlier duplicate elimination in UNION chains.
+[P2][OPTIMIZER] Extend exact index optimizations under SET DELETED ON where record visibility can be established safely.
+[P3][OPTIMIZER] Consider caching plans across statements only if repeated planning costs justify safe invalidation.
+[P3][OPTIMIZER] Evaluate broader cost-based join planning when workloads justify the additional complexity.
+[P3][OPTIMIZER] Evaluate expression-index ordering for compatible ORDER BY queries.
+[P3][OPTIMIZER] Evaluate compound-index ordering for compatible multi-column ORDER BY queries.
+[P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
+[P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
+[P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
+[P2][SELECT] Evaluate disk spilling for large sorts.
+[P2][SELECT] Evaluate disk spilling for large DISTINCT results.
+[P2][SELECT] Evaluate disk spilling for large UNION results.
+[P2][SELECT] Evaluate disk spilling for large grouped aggregations.
+[P2][SELECT] Evaluate disk spilling for large hash joins.
+[P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
+[P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
+[P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().
+[P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
+[P2][TXN][X#] Phase 3 - Support opt-in automatic enlistment of DBFVFP data sessions in Transaction.Current.
+[P2][TXN][X#] Phase 4 - Support distributed transactions through MSDTC with durable two-phase commit and recovery.
+[P2][TXN][X#] Support sequential async/await transaction flow with safe data session transfer.
+[P2][TXN][X#] Support explicit enlistment in detached CommittableTransaction instances.
+[P2][TXN][X#] Support RepeatableRead isolation across DBFVFP transaction statements.
+[P2][TXN][X#] Support Serializable isolation with phantom protection and default TransactionScope compatibility.
+[P2][TXN][X#] Support Snapshot isolation for DBFVFP transactions.
+[P2][TXN][X#] Support independent RequiresNew transactions and suppressed execution within an enlisted data session.
+[P2][TXN][X#] Support multiple DBFVFP data sessions participating in the same .NET transaction.
+[P3][TXN][X#] Investigate safe local transaction nesting within System.Transactions enlistments.
+[P3][TXN][X#] Investigate parallel transactional work across independently owned data sessions.
+[P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
+[P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
+[P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
+[P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
+[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code, then enable DBFNTX memo output for SELECT INTO TABLE.
+[P1][RDD] Prevent temporary DBFVFP cursors containing Memo and Blob fields from overwriting existing FPT files on physical creation.
+[P1][RDD] Restore binary compatibility for precompiled DBF, DBFNTX and DBFCDX subclasses using the protected FileStream field DBF._oStream.
+[P1][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
+[P2][RDD] Support durable schema changes for classic DBF drivers, including DBT companions and schema streams.
+[P2][SQL][RDD] Preserve and rebuild structural and external indexes during classic table schema changes.
+[P2][DBC] Support simultaneous databases with the same filename in different directories.
+[P2][DBC] Make database containers, persistent local views and associated database functionality available to other dialects.

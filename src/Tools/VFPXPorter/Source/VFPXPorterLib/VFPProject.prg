@@ -28,7 +28,9 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY Databases AS List<ProjectItem> AUTO
 		PROPERTY FreeTables AS List<ProjectItem> AUTO
 		PROPERTY Others AS List<ProjectItem> AUTO
-		
+		/// <summary>Header files (.h) used by #include, exported with the code.</summary>
+		PROPERTY Headers AS List<ProjectItem> AUTO
+
 		PROPERTY Main AS ProjectItem AUTO
 		
 		CONSTRUCTOR()
@@ -40,6 +42,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:Databases := List<ProjectItem>{}
 			SELF:FreeTables := List<ProjectItem>{}
 			SELF:Others := List<ProjectItem>{}
+			SELF:Headers := List<ProjectItem>{}
 			RETURN
 			
 			END CLASS

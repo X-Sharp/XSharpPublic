@@ -35,11 +35,12 @@ namespace XSharp.Syntax.InternalSyntax
         private XSharpDialect _dialect;
         private bool _modern, _oldComments, _singleQuoted, _xbaseVars, _supportsMemvars, _macroScript, _isScript;
         private XsNativeKeywords _kw = null!;
-        private int _offSet;            // XSharpLexer.OffSet (see Lex)
 
         private int _start, _textStart, _tokenType, _tokenChannel;
         private int _last;              // index of the last default-channel token, -1: none yet (the lexer starts after an NL)
+        private int _previous;          // index of the default-channel token before _last, -1: none
         private bool _inDotted, _ppLine, _begin, _onTextLine;
+        private int _ppDirective;       // the directive of the current line, valid while _ppLine
 
         /// <summary>
         /// Lexes <paramref name="source"/> with the lexer and token buffer of the current thread; the result is valid until the
@@ -60,13 +61,12 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// Lexes <paramref name="source"/> into <paramref name="tokens"/> (cleared first) as an <c>XSharpLexer</c> with
         /// <c>Options</c> = <paramref name="options"/>, <c>IsScript</c> = <paramref name="isScript"/>, <c>IsMacroLexer</c> =
-        /// <paramref name="macroScript"/> and <c>OffSet</c> = <paramref name="offSet"/> (the compiler's include lexer leaves
+        /// <paramref name="macroScript"/> (the compiler's include lexer leaves
         /// <c>IsScript</c> / <c>IsMacroLexer</c> false whatever the options say). As there, <paramref name="macroScript"/> selects the
         /// keyword and directive tables (a macro lexer knows no directives) and <c>options.MacroScript</c> still decides the
-        /// bracketed strings. The offset is not added to the positions in <paramref name="tokens"/> (the producer adds it); it only
-        /// takes part where <c>XSharpLexer</c> compares a shifted start with an unshifted stop (<see cref="ParseSymbol"/>).
+        /// bracketed strings. The positions in <paramref name="tokens"/> start at 0 (the producer adds the lexer's <c>OffSet</c>).
         /// </summary>
-        internal void Lex(string source, CSharpParseOptions options, XsNativeTokens tokens, bool isScript, bool macroScript, int offSet = 0)
+        internal void Lex(string source, CSharpParseOptions options, XsNativeTokens tokens, bool isScript, bool macroScript)
         {
             tokens.Clear();
             _t = tokens;
@@ -81,9 +81,9 @@ namespace XSharp.Syntax.InternalSyntax
             _supportsMemvars = options.SupportsMemvars;
             _macroScript = options.MacroScript;
             _isScript = isScript;
-            _offSet = offSet;
             _kw = XsNativeKeywords.For(macroScript == options.MacroScript ? options : options.WithMacroScript(macroScript));
             _last = -1;
+            _previous = -1;
             _inDotted = false;
             _ppLine = false;
             _begin = true;
@@ -103,6 +103,12 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         private int LastToken => _last < 0 ? NL : _t.Type[_last];
+        private int PreviousToken => _previous < 0 ? NL : _t.Type[_previous];
+        private void SetLastToken(int idx)
+        {
+            _previous = _last;
+            _last = idx;
+        }
 
         #region helpers
         private int La(int n)
@@ -212,18 +218,38 @@ namespace XSharp.Syntax.InternalSyntax
         #region sub-lexers (ports of XSharpLexerCode.cs)
         private void ParseFoxProDate()
         {
+            // {^yyyy-mm-dd}, also with / or . and with a time: {^yyyy-mm-dd[,][hh[:mm[:ss]][am|pm]]}
             ParseType(DATE_CONST);
             ParseOne();
             ParseOne();
+            int dateSeparators = 0;
             bool done = false;
             while (!done)
             {
-                if (ExpectRange('0', '9') || Expect('-'))
+                if (ExpectRange('0', '9'))
+                    ParseOne();
+                else if (_tokenType == DATE_CONST && dateSeparators < 2 && ExpectAny('-', '/', '.'))
+                {
+                    dateSeparators += 1;
+                    ParseOne();
+                }
+                else if (Expect('-'))
                     ParseOne();
                 else if (ExpectAny('.', ':'))
                     ParseType(DATETIME_CONST, 1);
+                else if (_tokenType == DATE_CONST && dateSeparators == 2 && (ExpectAny(' ', '\t', ',') || ExpectAny('T', 't')) && FoxDateNextIsDigit())
+                {
+                    // the time part follows the date
+                    ParseType(DATETIME_CONST, 1);
+                    ParseBlanks();
+                }
                 else if (ExpectLower("am", true) || ExpectLower("pm", true))
+                {
+                    ParseBlanks();
                     ParseType(DATETIME_CONST, 2);
+                }
+                else if (ExpectAny(' ', '\t') && FoxDateNextNonBlank() == '}')
+                    ParseBlanks();
                 else if (Expect('}'))
                 {
                     ParseOne();
@@ -231,9 +257,26 @@ namespace XSharp.Syntax.InternalSyntax
                 }
                 else
                     done = true;
-                if (TextLength > 13 && _tokenType == DATE_CONST)
+                if (TextLength > 13 && _tokenType == DATE_CONST && dateSeparators < 2)
                     done = true;
             }
+        }
+
+        /// <summary>The first character after the current one and the blanks that follow it.</summary>
+        private int FoxDateNextNonBlank()
+        {
+            var j = 2;
+            while (La(j) == ' ' || La(j) == '\t')
+                j++;
+            return La(j);
+        }
+
+        private bool FoxDateNextIsDigit() => InRange(FoxDateNextNonBlank(), '0', '9');
+
+        private void ParseBlanks()
+        {
+            while (ExpectAny(' ', '\t'))
+                ParseOne();
         }
 
         private bool ParseToEol()
@@ -351,8 +394,7 @@ namespace XSharp.Syntax.InternalSyntax
                     case RPAREN:
                     case RCURLY:
                     case RBRKT:
-                        // XSharpLexer compares the last token's stop (not shifted) with its own start shifted by OffSet
-                        if (_t.Stop[_last] == _start + _offSet - 1)
+                        if (_t.Stop[_last] == _start - 1)
                             return;
                         break;
                 }
@@ -787,6 +829,14 @@ namespace XSharp.Syntax.InternalSyntax
                     }
                     switch (LastToken)
                     {
+                        case ID when _ppLine && PreviousToken == PP_DEFINE && !_modern:
+                            // #define CHARS [?*<>|] : the value of the define is a string, not an index
+                            ParseString();
+                            break;
+                        case ID when !_modern && StartOfLine(PreviousToken) && IsStoreAndBlank():
+                            // STORE ["] TO x : the value is a string, not an index (STORE[1] without a space stays an index)
+                            ParseString();
+                            break;
                         case ID:
                         case RPAREN:
                         case RCURLY:
@@ -802,7 +852,7 @@ namespace XSharp.Syntax.InternalSyntax
                         default:
                             if (_macroScript)
                                 ParseString();
-                            else if (StartOfLine(LastToken) || IsKeyword(LastToken) || _ppLine)
+                            else if (StartOfLine(LastToken) || IsKeyword(LastToken) || (_ppLine && _ppDirective != PP_DEFINE))
                                 ParseOne(LBRKT);
                             else if (!_modern)
                                 ParseString();
@@ -995,7 +1045,7 @@ namespace XSharp.Syntax.InternalSyntax
                     {
                         int semi = ParseSemiColon();
                         if (_t.Channel[semi] == DefaultCh)
-                            _last = semi;
+                            SetLastToken(semi);
                         return true;
                     }
                 case '.':
@@ -1138,6 +1188,7 @@ namespace XSharp.Syntax.InternalSyntax
                 {
                     _t.Type[idx] = symtype;
                     _ppLine = true;
+                    _ppDirective = symtype;
                     _t.Flags |= XsPpFlags.Any | DirectiveFlags(symtype);
                 }
                 else if (_isScript)
@@ -1193,7 +1244,7 @@ namespace XSharp.Syntax.InternalSyntax
                     _t.Type[_last] = ID;
             }
             if (_t.Channel[idx] == DefaultCh)
-                _last = idx;
+                SetLastToken(idx);
             if (_ppLine && _t.Channel[idx] == DefaultCh)
             {
                 _t.Channel[idx] = PREPROCESSORCHANNEL;
@@ -1220,6 +1271,16 @@ namespace XSharp.Syntax.InternalSyntax
                     return false;
             }
             return true;
+        }
+
+        /// <summary>The last token is the word STORE and something (a blank) is between it and the current position.</summary>
+        private bool IsStoreAndBlank()
+        {
+            int start = _t.Start[_last], stop = _t.Stop[_last];
+            if (_s[start] == '\uFEFF')
+                start++;            // the first token of the text includes the byte order mark
+            return stop < _start - 1 && stop - start + 1 == "STORE".Length
+                && string.Compare(_s, start, "STORE", 0, "STORE".Length, StringComparison.OrdinalIgnoreCase) == 0;
         }
 
         private bool IsValidIdentifier(int idx)

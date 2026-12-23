@@ -350,13 +350,14 @@ namespace XSharp.Syntax.Tests
             "PARTIAL CLASS C\r\nACCESS A AS INT\r\nRETURN 1\r\nEND CLASS\r\nPARTIAL CLASS C\r\nASSIGN A(v AS INT)\r\nEND CLASS\r\n";
 
         /// <summary>The parse options of a compile: the default parser mode of the command line (xs) or antlr.</summary>
-        private static XSharpParseOptions CompileOptions(XSharpDialect dialect, string parserMode, bool memvars = false)
+        private static XSharpParseOptions CompileOptions(XSharpDialect dialect, string parserMode, bool memvars = false, bool fox2 = false)
         {
             var x = new XSharpSpecificCompilationOptions
             {
                 Dialect = dialect,
                 NoStdDef = true,
                 MemVars = memvars,
+                Fox2 = fox2,
                 RuntimeAssemblies = dialect == XSharpDialect.Core ? RuntimeAssemblies.None : RuntimeAssemblies.XSharpCore | RuntimeAssemblies.XSharpRT,
                 ParserMode = parserMode,
                 LexerMode = parserMode == "antlr" ? "antlr" : "native",
@@ -365,8 +366,8 @@ namespace XSharp.Syntax.Tests
         }
 
         /// <summary>The tree of a full parse and transformation (XSharpLanguageParser) of one file.</summary>
-        private static LanguageService.CodeAnalysis.SyntaxTree Compile(string source, XSharpDialect dialect, string parserMode, bool memvars = false)
-            => SyntaxFactory.ParseSyntaxTree(source, CompileOptions(dialect, parserMode, memvars), "xsnode.prg");
+        private static LanguageService.CodeAnalysis.SyntaxTree Compile(string source, XSharpDialect dialect, string parserMode, bool memvars = false, bool fox2 = false)
+            => SyntaxFactory.ParseSyntaxTree(source, CompileOptions(dialect, parserMode, memvars, fox2), "xsnode.prg");
 
         /// <summary>The XNode of every node and token of the tree (its own, not the inherited one of a red node).</summary>
         private static List<IXParseTree> XNodes(LanguageService.CodeAnalysis.SyntaxTree tree)
@@ -405,6 +406,54 @@ namespace XSharp.Syntax.Tests
             {
                 Assert.False(x is XSharpParserRuleContext { XsNode: not null }, x.GetType().Name + " is linked instead of its XsNode");
             }
+        }
+
+        /// <summary>The diagnostics of the parse and transformation as "code line,column" (1 based), in the order of the source.</summary>
+        private static string Diagnostics(string source, XSharpDialect dialect, string parserMode)
+            => string.Join("; ", Compile(source, dialect, parserMode).GetDiagnostics()
+                .Select(d => (d.Id, Start: d.Location.GetLineSpan().StartLinePosition))
+                .OrderBy(d => d.Start.Line).ThenBy(d => d.Start.Character).ThenBy(d => d.Id, System.StringComparer.Ordinal)
+                .Select(d => d.Id + " " + (d.Start.Line + 1) + "," + (d.Start.Character + 1)));
+
+        /// <summary>'...' before another parameter is an error in every parameter list, also in the one of a property or indexer.</summary>
+        [Theory]
+        [InlineData("METHOD M(a AS INT, ..., b AS INT) AS INT\r\nRETURN 1", "XS0257 2,20")]
+        [InlineData("PROPERTY P[a AS INT, ..., b AS INT] AS INT GET 1", "XS0257 2,22")]
+        [InlineData("PROPERTY SELF[a AS INT, ..., b AS INT] AS INT GET 1", "XS0257 2,25")]
+        [InlineData("PROPERTY P(a AS INT, ..., b AS INT) AS INT GET 1", "XS9119 2,11; XS0257 2,22")]
+        [InlineData("PROPERTY P[..., ...] AS INT GET 1", "XS0257 2,12")]
+        [InlineData("PROPERTY P[a AS INT, ...] AS INT GET 1", "")]
+        [InlineData("PROPERTY P[...] AS INT GET 1", "")]
+        public void EllipsisNotLast_SameDiagnosticsAsAntlr(string member, string expected)
+        {
+            var source = "CLASS C\r\n" + member + "\r\nEND CLASS\r\n";
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.Core, "antlr"));
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.Core, "xs"));
+        }
+
+        /// <summary>The errors for an expression inside an interpolated string are at its location in the source.</summary>
+        [Theory]
+        [InlineData("i\"{PCount()}\"", "XS9010 3,7")]
+        [InlineData("i\"{1 + _GetMParam(1)}\"", "XS9010 3,11")]
+        [InlineData("i\"{1} {PCount()} {PCount()}\"", "XS9010 3,11; XS9010 3,22")]
+        [InlineData("i\"a \"\" b {PCount()}\"", "XS9010 3,14")]
+        [InlineData("ei\"\\t\\\"b\\\" {PCount()}\"", "XS9010 3,16")]
+        [InlineData("1 + ;\r\n  i\"{PCount()}\"", "XS9010 4,6")]
+        public void InterpolatedString_SameDiagnosticsAsAntlr(string expression, string expected)
+        {
+            var source = "FUNCTION F() AS VOID\r\nLOCAL s AS USUAL\r\ns:=" + expression + "\r\nRETURN\r\n";
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.VO, "antlr"));
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.VO, "xs"));
+        }
+
+        /// <summary>a#b is a comparison, not a symbol behind a, also inside an interpolated string (the lexer compares positions).</summary>
+        [Fact]
+        public void InterpolatedString_NotEqual_SameTransformedTree()
+        {
+            const string source = "FUNCTION F(a AS INT, b AS INT) AS STRING\r\nRETURN i\"{a#b} {(a)#b}\"\r\n";
+            var expected = Transformed(source, XSharpDialect.VO, "antlr");
+            Assert.Contains("a != b", expected);
+            Assert.Equal(expected, Transformed(source, XSharpDialect.VO, "xs"));
         }
 
         [Fact]
@@ -485,6 +534,59 @@ namespace XSharp.Syntax.Tests
         public void TypeTestedXNode_SameAsAntlr(XSharpDialect dialect, string source)
         {
             Assert.Equal(Transformed(source, dialect, "antlr"), Transformed(source, dialect, "xs"));
+        }
+
+        /// <summary>
+        /// The FoxPro CAST becomes the same runtime call as with ANTLR, and an unknown type name the same error. (The text of a
+        /// generated string literal has no quotes.)
+        /// </summary>
+        [Theory]
+        [InlineData("CAST(x AS C)", "__FoxCast(x, C, -1, -1)")]
+        [InlineData("CAST(x AS N(10, 2) NOT NULL)", "__FoxCast(x, N, 10, 2)")]
+        [InlineData("CAST(x AS VARCHAR(5) NULL)", "__FoxCast(x, VARCHAR, 5, -1)")]
+        [InlineData("CAST(x AS (y))", "__FoxCast(x, y, -1, -1)")]
+        [InlineData("CAST(CAST(x AS C(5)) AS I)", "__FoxCast(__FoxCast(x, C, 5, -1), I, -1, -1)")]
+        [InlineData("CAST(x AS FOO)", "XS9103")]
+        public void FoxCast_SameAsAntlr(string cast, string expected)
+        {
+            var source = "FUNCTION F(x, y)\r\nRETURN " + cast + "\r\n";
+            var transformed = Transformed(source, XSharpDialect.FoxPro, "xs");
+            Assert.Contains(expected, transformed);
+            Assert.Equal(Transformed(source, XSharpDialect.FoxPro, "antlr"), transformed);
+        }
+
+        /// <summary>An OUT argument that declares a variable with the FoxPro M. prefix: the same declaration as with ANTLR, and still a call.</summary>
+        [Theory]
+        [InlineData("f(OUT m.y AS INT)", "f(out int y)")]
+        [InlineData("f(OUT VAR m.y)", "f(out Xs$var y)")]
+        [InlineData("Cast(OUT m.y AS INT)", "Cast(out int y)")]
+        public void FoxOutArgumentWithMPrefix_SameAsAntlr(string call, string expected)
+        {
+            var source = "FUNCTION F(x)\r\nx := " + call + "\r\nRETURN m.y\r\n";
+            var transformed = Transformed(source, XSharpDialect.FoxPro, "xs");
+            Assert.Equal(Transformed(source, XSharpDialect.FoxPro, "antlr"), transformed);
+            Assert.Contains(expected, transformed);
+        }
+
+        /// <summary>
+        /// FoxPro with /fox2: name(1) behind FIELD->, and with the memvar option behind MEMVAR->, is an element of the array in the field or
+        /// memvar, as with ANTLR, no call or variable in a work area FIELD or MEMVAR.
+        /// </summary>
+        [Theory]
+        [InlineData("x := MEMVAR->arr(1)", "x = Xs$MemVar->arr(1);")]
+        [InlineData("_MEMVAR->arr(1) := 5", "Xs$MemVar->arr(1) = 5;")]
+        [InlineData("x := MEMVAR->arr", "x = Xs$MemVar->arr;")]
+        [InlineData("x := MEMVAR->cust->arr(1)", "__AreaEval")]
+        [InlineData("x := FIELD->cust->arr(1)", "x = cust->arr(1);")]
+        [InlineData("x := FIELD->arr(1)", "x = Xs$Field->arr(1);")]
+        [InlineData("FIELD->cust->arr(1) := 5", "cust->arr(1) = 5;")]
+        public void FoxFieldArrayElement_SameAsAntlr(string statement, string expected)
+        {
+            var source = "FUNCTION F(x)\r\n" + statement + "\r\nRETURN x\r\n";
+            string Text(string mode) => Compile(source, XSharpDialect.FoxPro, mode, memvars: true, fox2: true).GetRoot().NormalizeWhitespace().ToFullString();
+            var transformed = Text("xs");
+            Assert.Equal(Text("antlr"), transformed);
+            Assert.Contains(expected, transformed);
         }
 
         [Fact]

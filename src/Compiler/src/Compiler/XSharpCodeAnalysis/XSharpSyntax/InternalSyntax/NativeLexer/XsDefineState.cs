@@ -63,6 +63,9 @@ namespace XSharp.Syntax.InternalSyntax
         internal XsDefineState Clone()
             => new XsDefineState(new Dictionary<string, IReadOnlyList<XsPpValue>>(_symbols, _symbols.Comparer), Macros, VoPreprocessorBehaviour);
 
+        /// <summary>The comparer of the symbol names (<c>XSharpPreprocessor.DefineComparer</c>).</summary>
+        internal IEqualityComparer<string> Comparer => _symbols.Comparer;
+
         /// <summary>True when <paramref name="name"/> is a <c>#define</c> symbol (macros are not symbols).</summary>
         internal bool IsDefined(string name) => _symbols.ContainsKey(name);
 

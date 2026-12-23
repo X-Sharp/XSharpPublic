@@ -347,6 +347,15 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(shapes, string.Join("; ", invocation.Arguments.Select(TreeDump.Shape)));
         }
 
+        /// <summary>The FoxPro M. prefix of the variable an OUT argument declares.</summary>
+        [Fact]
+        public void OutArguments_FoxMPrefix()
+        {
+            var statement = Assert.IsType<ExpressionStatementSyntax>(OnlyStatement(DialectOptions(XSharpDialect.FoxPro), "Foo(OUT VAR m.a, OUT m.b AS INT)"));
+            var invocation = Assert.IsType<InvocationExpressionSyntax>(statement.Expressions.Single());
+            Assert.Equal("Out(Var m.a); Out(m.b As INT)", string.Join("; ", invocation.Arguments.Select(TreeDump.Shape)));
+        }
+
         [Fact]
         public void OutArguments_Fields()
         {

@@ -682,7 +682,12 @@ namespace Microsoft.CodeAnalysis.CSharp
             ref ArrayBuilder<LocalSymbol>? tempsOpt,
             BoundExpression? firstRewrittenArgument = null)
         {
+#if XSHARP
+            // X# retains ref kinds for the source arguments packed into an expanded params array.
+            Debug.Assert(argumentRefKindsOpt.IsDefault || argumentRefKindsOpt.Length >= arguments.Length);
+#else
             Debug.Assert(argumentRefKindsOpt.IsDefault || argumentRefKindsOpt.Length == arguments.Length);
+#endif
             var requiresInstanceReceiver = methodOrIndexer.RequiresInstanceReceiver() && methodOrIndexer is not MethodSymbol { MethodKind: MethodKind.Constructor } and not FunctionPointerMethodSymbol;
             Debug.Assert(!requiresInstanceReceiver || rewrittenReceiver != null || _inExpressionLambda);
             Debug.Assert(captureReceiverMode == ReceiverCaptureMode.Default || (requiresInstanceReceiver && rewrittenReceiver != null && storesOpt is object));

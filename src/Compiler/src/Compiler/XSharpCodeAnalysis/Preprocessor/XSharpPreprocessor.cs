@@ -1856,7 +1856,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // But this will , since there are spaces around the token
             // System. Console .WriteLine("zxc")
             Debug.Assert(line?.Count > 0);
-            if (iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
+            // FoxPro: VFP also replaces a define before and after a dot (REFVAR.Add(), m.REFVAR, o.REFVAR)
+            // when the define has a value. Defines without a value (such as /define:DEBUG) keep the X# rule,
+            // so Debug.WriteLine() is never changed.
+            bool foxDots = _options.Dialect == XSharpDialect.FoxPro && hasDefineValue(line[iPos]);
+            if (!foxDots && iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
             {
                 return false;
             }
@@ -1865,7 +1869,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             XSharpToken token = line[iPos];
             if (token.IsIdentifier() || token.IsKeyword())
             {
-                if (iPos < line.Count - 1)
+                if (!foxDots && iPos < line.Count - 1)
                 {
                     token = line[iPos + 1];
                     if (token.Type == XSharpLexer.DOT)
@@ -1875,6 +1879,87 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return false;
         }
+        private bool hasDefineValue(XSharpToken token)
+        {
+            return token.Text != null && _symbolDefines.TryGetValue(token.Text, out var deflist) && deflist?.Count > 0;
+        }
+
+#if !MACROCOMPILER
+        /// <summary>
+        /// FoxPro: VFP replaces defines inside a string between [ ] (not inside ' or " strings, also not inside
+        /// quotes in the [ ] string), as whole words: [the KEYNAME here] becomes [the abc here] with #define KEYNAME abc.
+        /// Only defines with a value are replaced. Returns false when nothing was replaced.
+        /// </summary>
+        private bool expandDefinesInBracketString(XSharpToken token, out XSharpToken newToken)
+        {
+            newToken = null;
+            var text = token.Text;
+            if (text == null || text.Length < 3 || text[0] != '[' || text[text.Length - 1] != ']')
+                return false;
+            var inner = text.Substring(1, text.Length - 2);
+            var expanded = expandDefinesInText(inner, new HashSet<string>(DefineComparer(_options)));
+            if (expanded == inner)
+                return false;
+            newToken = new XSharpPPToken(XSharpLexer.BRACKETED_STRING_CONST, "[" + expanded + "]", token, true);
+            return true;
+        }
+
+        private string expandDefinesInText(string text, HashSet<string> active)
+        {
+            static bool isWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+            var sb = new StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                char c = text[i];
+                if (c == '\'' || c == '"')
+                {
+                    // quoted text inside the [ ] string is not changed
+                    int end = text.IndexOf(c, i + 1);
+                    end = end < 0 ? text.Length : end + 1;
+                    sb.Append(text, i, end - i);
+                    i = end;
+                }
+                else if (isWordChar(c))
+                {
+                    int start = i;
+                    while (i < text.Length && isWordChar(text[i]))
+                        i++;
+                    var word = text.Substring(start, i - start);
+                    if (!char.IsDigit(word[0]) && !active.Contains(word) &&
+                        _symbolDefines.TryGetValue(word, out var deflist) && deflist?.Count > 0)
+                    {
+                        active.Add(word);
+                        sb.Append(expandDefinesInText(defineValueText(deflist), active));
+                        active.Remove(word);
+                    }
+                    else
+                    {
+                        sb.Append(word);
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string defineValueText(IList<XSharpToken> deflist)
+        {
+            // the value as written in the source, with its spaces
+            var first = deflist[0];
+            var last = deflist[deflist.Count - 1];
+            var input = first.InputStream;
+            if (input != null && last.InputStream == input && first.StartIndex >= 0 && last.StopIndex >= first.StartIndex)
+            {
+                return input.GetText(Antlr4.Runtime.Misc.Interval.Of(first.StartIndex, last.StopIndex));
+            }
+            return deflist.AsString();
+        }
+#endif
         #region Preprocessor Directives
 
         private void checkForUnexpectedPPInput(IList<XSharpToken> line, int nMax)
@@ -2313,11 +2398,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var id = token.Text;
                         if (_symbolDefines.ContainsKey(id))
                         {
-                            var tokens = _symbolDefines[id];
-                            foreach (var t in tokens)
-                            {
-                                expandedTokens.Add(new XSharpPPToken(t, t, true));
-                            }
+                            expandIfDefine(id, expandedTokens, new HashSet<string>(DefineComparer(_options)));
                         }
                         else if (_macroDefines.ContainsKey(id))
                         {
@@ -2357,6 +2438,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 condition = EvaluateTokens(expandedTokens, ifToken);
             }
             _defStates.Push(condition);
+        }
+
+        /// <summary>
+        /// Adds the value of a define to the tokens of an #if expression. A define whose value is another define
+        /// (#define MODE RAW, #define RAW 0) is expanded until its final value, as in normal code.
+        /// </summary>
+        private void expandIfDefine(string id, List<IToken> expandedTokens, HashSet<string> active)
+        {
+            active.Add(id);
+            foreach (var t in _symbolDefines[id])
+            {
+                if ((t.IsIdentifier() || t.IsKeyword()) && _symbolDefines.ContainsKey(t.Text) && !active.Contains(t.Text))
+                {
+                    expandIfDefine(t.Text, expandedTokens, active);
+                }
+                else
+                {
+                    expandedTokens.Add(new XSharpPPToken(t, t, true));
+                }
+            }
+            active.Remove(id);
         }
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)
@@ -3044,6 +3146,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                         }
                     }
+#if !MACROCOMPILER
+                    else if (token.Type == XSharpLexer.BRACKETED_STRING_CONST && _options.Dialect == XSharpDialect.FoxPro &&
+                        token.SourceSymbol == null && expandDefinesInBracketString(token, out var newString))
+                    {
+                        // FoxPro: defines inside [ ] strings. Only original tokens, so a changed string is not expanded again.
+                        if (tempResult == null)
+                        {
+                            tempResult = copySource(line, i);
+                        }
+                        tempResult.Add(newString);
+                    }
+#endif
                     else if (tempResult != null)
                     {
                         tempResult.Add(token);
@@ -3175,6 +3289,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     result.Clear();
                     return false;
                 }
+
                 // the UDC may have introduced a new semi colon and created more than one sub statement
                 // so check to see and then process every statement
                 var cmds = splitCommands(result, out var separators);

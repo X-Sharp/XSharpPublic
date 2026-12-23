@@ -1095,6 +1095,56 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                                 statement);
 
         }
+        /// <summary>
+        /// An old style assignment statement 'x = <expr>' is parsed as a comparison. Because '=' has the
+        /// precedence of the relational operators, 'x = a AND b' is parsed as '(x = a) AND b',
+        /// 'x = a > b' as '(x = a) > b', 'x = a $ b' as '(x = a) $ b' and 'x = y = z' as '(x = y) = z'.
+        /// Find the '=' at the bottom of the left spine of the expression and rebuild the rest of the spine
+        /// around its right operand: returns the value to assign (a AND b, a > b, y = z) and the
+        /// target in lhs (x), or null when the expression is not an old style assignment.
+        /// </summary>
+        protected ExpressionSyntax RebuildOldStyleAssignment(ExpressionSyntax expr, out ExpressionSyntax lhs)
+        {
+            lhs = null;
+            if (expr is BinaryExpressionSyntax bin)
+            {
+                if (bin.Left is BinaryExpressionSyntax || bin.Left is InvocationExpressionSyntax)
+                {
+                    var newLeft = RebuildOldStyleAssignment(bin.Left, out lhs);
+                    if (newLeft != null)
+                    {
+                        var result = _syntaxFactory.BinaryExpression(bin.Kind, newLeft, bin.OperatorToken, bin.Right);
+                        // keep the XNode: the binder needs the original operator (for example '=' versus '==')
+                        result.XNode = bin.XNode;
+                        return result;
+                    }
+                }
+                if (bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken &&
+                    bin.XNode.ContextOf() is XP.BinaryExpressionContext xNode && xNode.Op.Type == XP.EQ)
+                {
+                    lhs = bin.Left;
+                    return bin.Right;
+                }
+            }
+            else if (expr is InvocationExpressionSyntax invoke &&
+                invoke.XNode.ContextOf() is XP.BinaryExpressionContext xInvoke && xInvoke.Op.Type == XP.SUBSTR &&
+                invoke.ArgumentList.Arguments.Count == 2)
+            {
+                // 'a $ b' is generated as __InStr(a, b) in the dialects with a runtime
+                var args = invoke.ArgumentList.Arguments;
+                var newLeft = RebuildOldStyleAssignment(args[0].Expression, out lhs);
+                if (newLeft != null)
+                {
+                    var result = _syntaxFactory.InvocationExpression(invoke.Expression,
+                        MakeArgumentList(MakeArgument(newLeft), args[1]));
+                    result.XNode = invoke.XNode;
+                    return result;
+                }
+            }
+            lhs = null;
+            return null;
+        }
+
         protected AssignmentExpressionSyntax MakeSimpleAssignment(ExpressionSyntax lhs, ExpressionSyntax rhs)
         {
             return _syntaxFactory.AssignmentExpression(SyntaxKind.SimpleAssignmentExpression,
@@ -8359,7 +8409,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    type = GenerateQualifiedName("System.Exception");
+                    type = GenerateQualifiedName(SystemQualifiedNames.Exception);
                 }
                 decl = _syntaxFactory.CatchDeclaration(
                     SyntaxFactory.OpenParenToken,
@@ -8657,37 +8707,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // so we need to 'rebuild' the expression
                     exprCtx.SetSequencePoint(exprCtx.Start, exprCtx.Stop);
                     var expr = exprCtx.Get<ExpressionSyntax>();
-                    if (expr is BinaryExpressionSyntax bin)
+                    if (expr is BinaryExpressionSyntax || expr is InvocationExpressionSyntax)
                     {
-                        bool nestedAssign = false;
-                        var xNode1 = bin.XNode.ContextOf() as XP.BinaryExpressionContext;
-                        var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
-                        if (bin.Left is BinaryExpressionSyntax binLeft)
+                        // x = y = z, x = y > z and x = a AND b are parsed as (x = y) = z, (x = y) > z and (x = a) AND b
+                        var isBinary = expr is BinaryExpressionSyntax;
+                        var RHS = RebuildOldStyleAssignment(expr, out var LHS);
+                        var oldStyleAssign = RHS != null;
+                        if (oldStyleAssign)
                         {
-                            if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
-                            {
-                                nestedAssign = binLeft.XNode.ContextOf() is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
-                            }
-                        }
-                        if (oldStyleAssign || nestedAssign)
-                        {
-                            ExpressionSyntax RHS = bin.Right;
-                            ExpressionSyntax LHS = bin.Left;
-                            if (nestedAssign)
-                            {
-                                // check for x = y = z, but also x = y > z
-                                var Left = (BinaryExpressionSyntax)LHS;
-                                LHS = Left.Left;
-                                RHS = _syntaxFactory.BinaryExpression(
-                                                    bin.Kind,
-                                                    Left.Right,
-                                                    bin.OperatorToken,
-                                                    bin.Right);
-                            }
                             // other LHS to do a fieldput or memvar put are handled in XSharpTreeTransformationRT
-                            expr = MakeSimpleAssignment(bin.Left, RHS);
+                            expr = MakeSimpleAssignment(LHS, RHS);
                         }
-                        if (!HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
+                        if ((isBinary || oldStyleAssign) && !HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
                         {
                             expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_AssignmentOperatorExpected));
                         }
@@ -9009,8 +9040,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitBindArrayAccess([NotNull] XP.BindArrayAccessContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerBindArrayAccess(context.XsNode);
+                return;
+            }
             context.Put(_syntaxFactory.ElementBindingExpression(
-                context?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList()
+                context.ArgList?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList()
             ));
         }
 
@@ -10719,6 +10755,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(literalArray.Get<ExpressionSyntax>());
         }
 
+        /// <summary>
+        /// Count the double quotes in the first characters of an interpolated string that were doubled in the source.
+        /// The lexer keeps only one of the two. A quote after a backslash in an extended string is not doubled.
+        /// </summary>
+        private static int CountDoubledQuotes(string text, int length, bool extended)
+        {
+            int count = 0;
+            bool afterBackSlash = false;
+            for (int i = 0; i < length; i++)
+            {
+                if (text[i] == '"' && !afterBackSlash)
+                {
+                    count++;
+                }
+                afterBackSlash = extended && !afterBackSlash && text[i] == '\\';
+            }
+            return count;
+        }
+
         protected ExpressionSyntax CreateInterPolatedStringExpression(IToken token, XSharpParserRuleContext context)
         {
             string text = token.Text;
@@ -10761,6 +10816,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
 
             var expressions = new List<string>();
+            var expressionStarts = new List<int>();
             var sbMask = new StringBuilder();
             var sbExpr = new StringBuilder();
             StringBuilder sbCurrent = sbMask;
@@ -10795,6 +10851,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 if (nestLevel == 1)
                                 {
                                     sbCurrent = sbExpr;
+                                    expressionStarts.Add(i + 1);
                                     sbMask.Append("{" + expressions.Count.ToString() + "}");
                                     continue;
                                 }
@@ -10902,8 +10959,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             string sMask = sbMask.ToString();
             ExpressionSyntax res;
             bool allowDot = _options.HasOption(CompilerOption.AllowDotForInstanceMembers, context, PragmaOptions);
-            foreach (var e in expressions)
+            // The location of an expression inside the string is only known when the text of the token matches the source.
+            // That is not the case for a string with a line continuation, for example. Then we use the start of the string.
+            int prefixLength = extended ? 3 : 2;
+            bool matchesSource = token.StopIndex - token.StartIndex ==
+                prefixLength + text.Length + CountDoubledQuotes(text, text.Length, extended);
+            for (int index = 0; index < expressions.Count; index++)
             {
+                var e = expressions[index];
                 if (e.Length == 0)
                 {
                     var subexpr = GenerateLiteral("").WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExpressionExpected));
@@ -10939,6 +11002,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var xToken = (XSharpToken)token;
                 var newToken = new XSharpToken(token);
                 newToken.Text = expr;
+                if (matchesSource)
+                {
+                    int start = expressionStarts[index];
+                    int offset = prefixLength + start + CountDoubledQuotes(text, start, extended);
+                    newToken.StartIndex += offset;
+                    newToken.Column += offset;
+                }
                 res = ParseSubExpression(expr, out var extra, newToken, parseErrors);
                 if (parseErrors.Count > 0)
                 {
@@ -10995,46 +11065,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             dateliteral = dateliteral.Trim();
             if (dateliteral.StartsWith("{^") && dateliteral.EndsWith("}"))
             {
-                // Foxpro date time format
-                dateliteral = dateliteral.Substring(2, dateliteral.Length - 3);
-                args = dateliteral.Split("- :".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
-                if (args.Length >= 4)
+                // Foxpro date time format: {^yyyy-mm-dd[,][hh[:mm[:ss]][a|p]]}
+                // the date may also use / or ., the time may follow a space, a comma, a T or a colon
+                dateliteral = dateliteral.Substring(2, dateliteral.Length - 3).Trim();
+                bool am = false, pm = false;
+                var lower = dateliteral.ToLowerInvariant();
+                if (lower.EndsWith("am") || lower.EndsWith("pm"))
                 {
-                    if (int.TryParse(args[0], out var year) &&
-                        int.TryParse(args[1], out var month) &&
-                        int.TryParse(args[2], out var day) &&
-                        int.TryParse(args[3], out var hour))
+                    pm = lower.EndsWith("pm");
+                    am = !pm;
+                    dateliteral = dateliteral.Substring(0, dateliteral.Length - 2);
+                }
+                args = dateliteral.Split("-/.,: \tTt".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
+                if (args.Length >= 4 && args.Length <= 6)
+                {
+                    var numbers = new int[6];
+                    for (int i = 0; i < args.Length; i++)
                     {
-                        int mins = 0;
-                        int secs = 0;
-                        bool ok = true;
-                        if (args.Length > 4)
-                        {
-                            ok = int.TryParse(args[4], out mins);
-                        }
-                        if (ok && args.Length > 5)
-                        {
-                            ok = int.TryParse(args[5], out secs);
-                        }
-                        if (ok)
-                        {
-                            if (args.Length == 7)
-                            {
-                                var suffix = args[6].Trim().ToLowerInvariant();
-                                if (suffix == "am" || suffix == "pm")
-                                {
-                                    bool pm = suffix == "pm";
-                                    if (pm && hour < 12)
-                                        hour += 12;
-                                }
-                                else
-                                {
-                                    return null;
-                                }
-                            }
-                            return new int[] { year, month, day, hour, mins, secs };
-                        }
+                        if (!int.TryParse(args[i], out numbers[i]))
+                            return null;
                     }
+                    if (pm && numbers[3] < 12)
+                        numbers[3] += 12;
+                    else if (am && numbers[3] == 12)
+                        numbers[3] = 0;
+                    return numbers;
                 }
             }
             return null;
@@ -11046,9 +11101,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             dateliteral = dateliteral.Trim();
             if (dateliteral.StartsWith("{^") && dateliteral.EndsWith("}"))
             {
-                // Foxpro date format
+                // Foxpro date format: {^yyyy-mm-dd}, {^yyyy/mm/dd} or {^yyyy.mm.dd}
                 dateliteral = dateliteral.Substring(2, dateliteral.Length - 3);
-                args = dateliteral.Split('-');
+                args = dateliteral.Trim().Split(['-', '/', '.']);
                 if (args.Length == 3)
                 {
                     if (int.TryParse(args[0], out var year) &&
@@ -11116,11 +11171,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     return;
                 case XP.DATE_CONST:
                     elements = DecodeDateConst(token.Text);
+                    DateTime dt = default;
                     if (elements != null && elements.Length == 3)
                     {
                         try
                         {
-                            var _ = new DateTime(elements[0], elements[1], elements[2], 0, 0, 0);
+                            dt = new DateTime(elements[0], elements[1], elements[2], 0, 0, 0);
                         }
                         catch (Exception e)
                         {
@@ -11129,9 +11185,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             context.Put(result);
                             return;
                         }
-                        var arg0 = MakeArgument(GenerateLiteral(elements[0]));
-                        var arg1 = MakeArgument(GenerateLiteral(elements[1]));
-                        var arg2 = MakeArgument(GenerateLiteral(elements[2]));
+                        var arg0 = MakeArgument(GenerateLiteral(dt.Year));
+                        var arg1 = MakeArgument(GenerateLiteral(dt.Month));
+                        var arg2 = MakeArgument(GenerateLiteral(dt.Day));
                         var dateTimeType = GenerateQualifiedName(SystemQualifiedNames.DateTime);
                         var expr = CreateObject(dateTimeType, MakeArgumentList(arg0, arg1, arg2));
                         context.Put(expr);
@@ -12246,8 +12302,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             // adjust line numbers in generated tokens
             // this is needed because otherwise pragma options checks that use the line number will not work correctly
+            // the columns are adjusted to report errors at the location of the expression in the source
             foreach (XSharpToken token in tokenStream.GetTokens())
             {
+                if (token.Line == 1)
+                {
+                    token.Column += starttoken.Column;
+                }
                 token.Line += starttoken.Line - 1;
             }
             var parser = new XSharpParser(tokenStream);

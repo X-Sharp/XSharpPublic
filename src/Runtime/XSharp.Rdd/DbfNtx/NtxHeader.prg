@@ -8,7 +8,6 @@
 USING System
 USING System.Collections.Generic
 USING System.Text
-USING System.IO
 USING System.Runtime.CompilerServices
 
 BEGIN NAMESPACE XSharp.RDD.NTX
@@ -19,7 +18,6 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 		// https://www.clicketyclick.dk/databases/xbase/format/ntx.html#NTX_STRUCT
 		// Read/Write to/from the Stream with the Buffer
 		// and access individual values using the other fields
-		PRIVATE _oStream AS FileStream
 		PRIVATE Buffer   AS BYTE[]
 		// Hot ?  => Header has changed ?
 		INTERNAL isHot	AS LOGIC
@@ -27,13 +25,14 @@ BEGIN NAMESPACE XSharp.RDD.NTX
         PROPERTY RDD AS DBFNTX Get _Order:RDD
 
 		INTERNAL METHOD Read() AS LOGIC
-			RETURN _oStream:SafeReadAt(0, SELF:Buffer, SELF:Buffer:Length)
+            SELF:_Order:Stream:Position := 0
+            RETURN SELF:_Order:Stream:SafeRead(SELF:Buffer, SELF:Buffer:Length)
 
 		INTERNAL METHOD Write() AS LOGIC
-			RETURN _oStream:SafeWriteAt(0, SELF:Buffer, SELF:Buffer:Length)
+            SELF:_Order:Stream:Position := 0
+            RETURN SELF:_Order:Stream:SafeWrite(SELF:Buffer, SELF:Buffer:Length)
 
-		INTERNAL CONSTRUCTOR( oOrder AS NtxOrder, stream AS FileStream )
-			SELF:_oStream := stream
+        INTERNAL CONSTRUCTOR(oOrder AS NtxOrder)
             SELF:_Order := oOrder
 			Buffer := BYTE[]{NTXHEADER_SIZE}
 			isHot  := FALSE

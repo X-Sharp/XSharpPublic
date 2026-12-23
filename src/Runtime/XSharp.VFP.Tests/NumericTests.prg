@@ -87,6 +87,28 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.False( BitTest(-2, 0) )
             Assert.False( BitTest(0hfffffffff7ffff, 35) )
 
+		[Fact, Trait("Category", "Numeric")];
+		METHOD BitTestsOutsideLongRange() AS VOID
+            // Numbers are truncated and only their low 32 bits are used. Expected values come from VFP 9.
+            LOCAL uMask := 0xFF000000 AS USUAL
+            LOCAL uAll := 0xFFFFFFFF AS USUAL
+            LOCAL uARGB := 4278222079.0 AS USUAL
+            LOCAL uBig := 0x1FFFFFFFF AS USUAL
+            LOCAL uNeg := -3000000000.0 AS USUAL
+            LOCAL uHigh := 0x80000000 AS USUAL
+            Assert.Equal(-16776961,   (INT) BitOr(uMask, 255) )
+            Assert.Equal(255,         (INT) BitAnd(uAll, 0xFF) )
+            Assert.Equal(255,         (INT) BitAnd(uARGB, 0xFF) )
+            Assert.Equal(255,         (INT) BitAnd(uBig, 0xFF) )
+            Assert.Equal(0,           (INT) BitAnd(uNeg, 0xFF) )
+            Assert.Equal(16711935,    (INT) BitXor(0xFF00FF00, uAll) )
+            Assert.Equal(3,           (INT) BitAnd(3.7, 7) )
+            Assert.Equal(255,         BitRShift(uARGB, 24) )
+            Assert.Equal(255,         BitRShift(-16777216, 24) )
+            Assert.Equal(0,           (INT) BitNot(uAll) )
+            Assert.True(  BitTest(uHigh, 31) )
+            Assert.Equal(-2,          (INT) BitClear(uAll, 0) )
+
 
 	END CLASS
 

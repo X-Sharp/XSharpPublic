@@ -1198,6 +1198,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             bool optfound = false;
             bool wasmatched = false;
             int iOriginal = iSource;
+            int iGroup = iSource;   // start of the current round of a repeat group
             int iChild = 0;
             PPMatchRange[] copyMatchInfo = new PPMatchRange[matchInfo.Length];
             Array.Copy(matchInfo, copyMatchInfo, matchInfo.Length);
@@ -1217,6 +1218,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             FIELD-><fldN> := <valN>]  }, __EBCB(<for>), __EBCB(<whl>), <nxt>, <rcd>, <.rst.>)
 
                      **/
+                    if (mchild.IsOptional && iChild < optional.Length - 1)
+                    {
+                        // An optional child that is not there, followed by other children, such as [TO] in
+                        // SET RELATION [TO <key1> INTO <(alias1)> [, [TO] <keyn> INTO <(aliasn)>]]:
+                        // skip it and match the next children (TO a INTO b, c INTO d).
+                        iChild += 1;
+                        continue;
+                    }
                     if (!mchild.IsOptional && !wasmatched)
                     {
                         // the comma is not optional. But do not mark the comma as not found when there no repeat group at all
@@ -1232,15 +1241,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         // if we have matched the last of a repeat group like the fldN in the sample above
                         // and when the key ends with 'n' and the previous key ends with '1' then there may be more
                         // repeated groups. In that case keep matching the optional group.
-                        iChild = 0;
                         wasmatched = true;
+                        if (iSource == iGroup)
+                        {
+                            // a list marker can match nothing. Then the next round would not match more.
+                            break;
+                        }
+                        iChild = 0;
+                        iGroup = iSource;
                     }
                 }
             }
             if (optfound)
             {
                 Array.Copy(copyMatchInfo, matchInfo, matchInfo.Length);
-                if (!mToken.IsRepeat || wasmatched)
+                // a repeat group stays the current rule token, so that it can match again. When it matched nothing it would do so forever.
+                if (!mToken.IsRepeat || wasmatched || iSource == iOriginal)
                 {
                     iRule += 1;
                 }
@@ -1637,11 +1653,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var mtoken = _matchtokens[i];
                     if (matchInfo[mtoken.Index].MatchCount == 0 || mtoken.IsOptional)   // optional tokens may appear more than once
                     {
+                        int iStart = iSource;
                         if (!matchToken(mtoken, ref iRule, _matchtokens.Length, ref iSource, tokens, matchInfo, matchedWithToken))
                         {
                             hasSkippedMarkers = true;
                         }
-                        else
+                        else if (iSource > iStart)  // a list marker can match nothing, that is no progress
                         {
                             hasMatchedAnItem = true;
                         }

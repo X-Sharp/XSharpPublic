@@ -1,4 +1,4 @@
-// TestDbfNtx.prg
+﻿// TestDbfNtx.prg
 // Created by    : fabri
 // Creation Date : 9/16/2018 4:17:53 PM
 // Created for   :
@@ -6,316 +6,369 @@
 
 
 USING System
-USING System.Collections.Generic
-USING System.Text
+USING System.IO
+USING System.Reflection
 USING Xunit
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.Rdd.Support
-USING System.Diagnostics
 USING Xsharp.Core
 
 BEGIN NAMESPACE XSharp.RDD.Tests
+    PUBLIC CLASS TestDbfNtx INHERIT RddTestFiles
+        PRIVATE METHOD WithIndex(name AS STRING, createNew AS LOGIC, action AS Action<DbfNtx>, readOnly := FALSE AS LOGIC) AS VOID
+            VAR areas := RuntimeState.Workareas
+            VAR previous := areas:CurrentWorkAreaNO
+            VAR info := DbOpenInfo{name, "", 1, FALSE, readOnly}
+            VAR table := DbfNtx{}
+            VAR area := 0U
+            VAR previousCompiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+            TRY
+                IF createNew
+                    VAR fields := <RddFieldInfo>{;
+                        RddFieldInfo{"ID", "N", 5, 0}, RddFieldInfo{"NAME", "C", 20, 0},;
+                        RddFieldInfo{"MAN", "L", 1, 0}, RddFieldInfo{"BIRTHDAY", "D", 8, 0}}
+                    table:SetFieldExtent(fields:Length)
+                    table:CreateFields(fields)
+                    Assert.True(table:Create(info))
+                ELSE
+                    Assert.True(table:Open(info))
+                ENDIF
+                area := areas:FindEmptyArea(TRUE)
+                info:WorkArea := area
+                areas:SetArea(area, table)
+                areas:CurrentWorkAreaNO := area
+                IF createNew
+                    VAR order := DbOrderCreateInfo{}
+                    order:BagName := name
+                    order:Order := name
+                    order:Expression := "ID"
+                    Assert.True(table:OrderCreate(order))
+                ELSE
+                    VAR bag := DbOrderInfo{}
+                    bag:BagName := name
+                    bag:Order := name
+                    Assert.True(table:OrderListAdd(bag))
+                ENDIF
+                IF action != NULL
+                    action(table)
+                ENDIF
+            FINALLY
+                TRY
+                    IF area != 0
+                        areas:CloseArea(area)
+                    ELSE
+                        table:Close()
+                    ENDIF
+                FINALLY
+                    areas:CurrentWorkAreaNO := previous
+                    SetMacroCompiler(previousCompiler)
+                END TRY
+            END TRY
+        END METHOD
 
-	/// <summary>
-	/// The TestDbfNtx class.
-	/// </summary>
-	PUBLIC CLASS TestDbfNtx
-        #pragma warnings (219, off)
-        METHOD InitTest() AS VOID
-           // the next line ensures that we have included XSharp.RT as reference
-            LOCAL d := __Date{0,0,0} AS __Date
-            SetMacroCompiler(typeof(XSharp.Runtime.MacroCompiler))
+        [Fact, Trait("DbfNtx", "Macro")];
+        METHOD ConcurrentMacroAndMissingFile() AS VOID
+            VAR missing := SELF:TempFileName() + ".dbf"
+            System.Threading.Tasks.Parallel.Invoke(;
+                Action{ { =>
+                    VAR compiler := XSharp.Runtime.MacroCompiler{}
+                    Assert.Equal(42, Convert.ToInt32(compiler:Compile("40 + 2"):EvalBlock()))
+                } },;
+                Action{ { =>
+                    VAR table := DBF{}
+                    TRY
+                        VAR info := DbOpenInfo{missing, "missing", 1, FALSE, FALSE}
+                        Assert.Throws(TYPEOF(RddError), { => table:Open(info) })
+                    FINALLY
+                        table:Close()
+                    END TRY
+                } })
+        END METHOD
 
-            RETURN
-	    #pragma warnings (219, default)
-		[Fact, Trait("DbfNtx", "Create")];
-		METHOD CreateDBFNtx() AS VOID
-			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
-			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
-            SELF:InitTest()
-            VAR dbInfo := DbOpenInfo{ TempFileName(), "TestNtx1", 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			LOCAL fieldInfo AS STRING[]
-			LOCAL rddInfo AS RddFieldInfo[]
-			rddInfo := RddFieldInfo[]{fields:Length}
-			FOR VAR i := __ARRAYBASE__ TO fields:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL currentField AS RddFieldInfo
-				fieldInfo := fields[i]:Split( ',' )
-				currentField := RddFieldInfo{ fieldInfo[DBS_NAME], fieldInfo[DBS_TYPE], Convert.ToInt32(fieldInfo[DBS_LEN]), Convert.ToInt32(fieldInfo[DBS_DEC]) }
-				rddInfo[i] := currentField
-			NEXT
-			//
-			myDBF := DbfNtx{}
-			myDBF:SetFieldExtent( fields:Length )
-			myDBF:CreateFields( rddInfo )
-			// Now Check
-			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			dbInfo:WorkArea  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(dbInfo:WorkArea, myDBF)
-			//
-			LOCAL ntxInfo AS DbOrderCreateInfo
-			ntxInfo := DbOrderCreateInfo{}
-			ntxInfo:BagName := TempFileName()
-			ntxInfo:Order := "TestNtx1"
-			ntxInfo:Expression := "ID"
-			//
-			Assert.Equal( TRUE, myDBF:OrderCreate( ntxInfo ) )
-			//
-			RuntimeState.Workareas:CloseArea( dbInfo:WorkArea )
-			RETURN
+        [Fact, Trait("DbfNtx", "Macro")];
+        METHOD MacroResolvesLateAssembly() AS VOID
+            VAR compiler := XSharp.Runtime.MacroCompiler{}
+            Assert.NotNull(compiler:Compile("1"))
+#ifdef NET8_0_OR_GREATER
+            VAR assembly := System.Reflection.Assembly.Load("System.IO.Pipes")
+            VAR typeName := "System.IO.Pipes.AnonymousPipeServerStream"
+#else
+            VAR assembly := System.Reflection.Assembly.Load("System.Device, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089")
+            VAR typeName := "System.Device.Location.GeoCoordinate"
+#endif
+            VAR block := compiler:Compile(typeName + "{}")
+            Assert.Equal(assembly:GetType(typeName, TRUE), block:EvalBlock():GetType())
+        END METHOD
 
-		[Fact, Trait("DbfNtx", "Open")];
-		METHOD OpenDBFNtx() AS VOID
-			// ID,N,5,0;NAME,C,20,0
-            SELF:InitTest()
-            LOCAL cSource := TempFileName() AS STRING
-			VAR dbInfo := DbOpenInfo{ cSource, "customer", 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			myDBF := DbfNtx{}
-			Assert.Equal( TRUE, myDBF:Open( dbInfo ) )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			LOCAL area  := 0    AS DWORD
-			area  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(area, myDBF)
-			RuntimeState.Workareas:CurrentWorkAreaNO := area
-			dbInfo:WorkArea := area
-			//
-			LOCAL ntxInfo AS DbOrderInfo
-			ntxInfo := DbOrderInfo{}
-			ntxInfo:BagName := cSource
-			ntxInfo:Order := cSource
-			// FilePath NullOrEmpty => Will get the FilePath of the DBF
-			Assert.Equal( TRUE, myDBF:OrderListAdd( ntxInfo ) )
-			//
-			RuntimeState.Workareas:CloseArea( dbInfo:WorkArea )
-			RETURN
+        [Fact, Trait("DbfNtx", "Create")];
+        METHOD CreateDBFNtx() AS VOID
+            SELF:WithIndex(SELF:TempFileName(), TRUE, NULL)
 
+        [Fact, Trait("DbfNtx", "Open")];
+        METHOD OpenDBFNtx() AS VOID
+            VAR name := SELF:TempFileName()
+            FOREACH VAR createNew IN <LOGIC>{TRUE, FALSE}
+                SELF:WithIndex(name, createNew, { table =>
+                    VAR handle := (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{})
+                    VAR stream := (FileStream)table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                    Assert.Same(stream, FGetStream(handle))
+                    Assert.True(stream:CanWrite)
+                    Assert.Equal(name + ".NTX", Path.GetFileName(stream:Name), TRUE)
+                    Assert.Equal(stream:Name, (STRING)table:OrderInfo(DBOI_FULLPATH, DbOrderInfo{}))
+                    Assert.True(table:OrderListDelete(DbOrderInfo{}{AllTags := TRUE}))
+                    Assert.False(stream:CanRead)
+                    Assert.Null(FGetStream(handle))
+                    Assert.Null(table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                    Assert.Equal(IntPtr.Zero, (IntPtr)table:OrderInfo(DBOI_FILEHANDLE, DbOrderInfo{}))
+                })
+            NEXT
 
-		[Fact, Trait("DbfNtx", "CreateAppend")];
-		METHOD CreateAppend() AS VOID
-			// Create the DBF, Define a Ntx, then add a some Data
-            SELF:InitTest()
-            LOCAL cSource := TempFileName() AS STRING
-            SELF:CreateAppendData( cSource )
-			// Now, Verify
-			SELF:CheckOrder( cSource )
+        PRIVATE STATIC METHOD AppendData(table AS DbfNtx) AS VOID
+            FOREACH VAR row IN <STRING>{"5,Diablo,T", "2,Wolverine,T", "4,Cyclops,T", "3,Tornade,F", "1,Professor Xavier,T"}
+                VAR values := row:Split(',')
+                Assert.True(table:Append(FALSE))
+                table:PutValue(1, Convert.ToInt32(values[1]))
+                table:PutValue(2, values[2])
+                table:PutValue(3, values[3] == "T")
+                table:PutValue(4, DateTime.Today)
+            NEXT
 
-		[Fact, Trait("DbfNtx", "CreateAppendSkipZero")];
-		METHOD CreateAppendSkipZero() AS VOID
-			// Create the DBF, Define a Ntx, then add a some Data
-            SELF:InitTest()
-            VAR cSource := TempFileName()
-			SELF:CreateAppendData( cSource )
-			//
-			VAR dbInfo := DbOpenInfo{ cSource, "", 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			myDBF := DbfNtx{}
+        [Fact, Trait("DbfNtx", "CreateAppend")];
+        METHOD CreateAppend() AS VOID
+            VAR name := SELF:TempFileName()
+            SELF:WithIndex(name, TRUE, AppendData)
+            SELF:CheckOrder(name, 5)
 
-			VAR success := myDBF:Open( dbInfo )
-			Assert.Equal( TRUE, success )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			LOCAL area  := 0    AS DWORD
-			area  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(area, myDBF)
-			RuntimeState.Workareas:CurrentWorkAreaNO := area
-			dbInfo:WorkArea := area
-			//
-			//FieldPos( "ID" )
-			LOCAL ntxInfo AS DbOrderInfo
-			ntxInfo := DbOrderInfo{}
-			ntxInfo:BagName := cSource
-			ntxInfo:Order := cSource
-			// FilePath NullOrEmpty => Will get the FilePath of the DBF
-			Assert.Equal( TRUE, myDBF:OrderListAdd( ntxInfo ) )
-			LOCAL oData1, oData2 AS OBJECT
-			//
-			myDBF:GoTop()
-			myDBF:Skip( 1 )
-			// Field 1 == ID
-			oData1 := myDBF:GetValue( 1 )
-			myDBF:Skip( 0 )
-			oData2 := myDBF:GetValue( 1 )
-			//
-			Assert.Equal( oData1, oData2 )
-			//
-			RuntimeState.Workareas:CloseArea( area )
+        [Fact, Trait("DbfNtx", "Open")];
+        METHOD LegacyOrderWithoutName() AS VOID
+            VAR name := SELF:TempFileName()
+            File.Copy("TESTNTX2.DBF", name + ".dbf")
+            File.Copy("TESTNTX2.NTX", name + ".ntx")
+            SELF:WithIndex(name, FALSE, { table =>
+                Assert.Equal(name:ToUpper(), (STRING)table:OrderInfo(DBOI_NAME, DbOrderInfo{}))
+                Assert.True(table:GoTop())
+                Assert.Equal(1, Convert.ToInt32(table:GetValue(1)))
+                Assert.True(table:GoBottom())
+                Assert.Equal(6, Convert.ToInt32(table:GetValue(1)))
+            }, TRUE)
+            Assert.Equal(File.ReadAllBytes("TESTNTX2.NTX"), File.ReadAllBytes(name + ".ntx"))
+            SELF:CheckOrder(name, 5)
 
-		METHOD CreateAppendData( baseFileName AS STRING ) AS VOID
-			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
-			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
-            SELF:InitTest()
-            VAR dbInfo := DbOpenInfo{ baseFileName, "" , 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			LOCAL fieldInfo AS STRING[]
-			LOCAL rddInfo AS RddFieldInfo[]
-			rddInfo := RddFieldInfo[]{fields:Length}
-			FOR VAR i := __ARRAYBASE__ TO fields:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL currentField AS RddFieldInfo
-				fieldInfo := fields[i]:Split( ',' )
-				currentField := RddFieldInfo{ fieldInfo[DBS_NAME], fieldInfo[DBS_TYPE], Convert.ToInt32(fieldInfo[DBS_LEN]), Convert.ToInt32(fieldInfo[DBS_DEC]) }
-				rddInfo[i] := currentField
-			NEXT
-			//
-			myDBF := DbfNtx{}
-			myDBF:SetFieldExtent( fields:Length )
-			myDBF:CreateFields( rddInfo )
-			// Now Check
-			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			dbInfo:WorkArea  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(dbInfo:WorkArea, myDBF)
-			//
-			LOCAL ntxInfo AS DbOrderCreateInfo
-			ntxInfo := DbOrderCreateInfo{}
-			ntxInfo:BagName := baseFileName
-			ntxInfo:Order := baseFileName
-			ntxInfo:Expression := "ID"
-			//
-			Assert.Equal( TRUE, myDBF:OrderCreate( ntxInfo ) )
-			//
-			// Now, Add some Data
-			//"ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0"
-			LOCAL datas := "5,Diablo,T;2,Wolverine,T;4,Cyclops,T;3,Tornade,F;1,Professor Xavier,T" AS STRING
-			LOCAL data := datas:Split( ';' ) AS STRING[]
-			//
-			FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL elt := data[i]:Split( ',' ) AS STRING[]
-				myDBF:Append( FALSE )
-				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
-				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
-				myDBF:PutValue( 4, DateTime.Now )
-			NEXT
-			//myDBF:Close()
-			RuntimeState.Workareas:CloseArea( dbInfo:WorkArea )
+        PRIVATE STATIC METHOD CheckError(code AS DWORD) AS VOID
+            VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+            Assert.Equal(code, failure:SubCode)
+            RuntimeState.LastRddError := NULL
 
-			RETURN
+        [Fact, Trait("DbfNtx", "Open")];
+        METHOD FailedOpenReleasesFile() AS VOID
+            WithRddDirectory({dir =>
+                VAR name := Path.Combine(dir, "source")
+                VAR other := Path.Combine(dir, "other.ntx")
+                SELF:WithIndex(name, TRUE, AppendData)
+                VAR bytes := File.ReadAllBytes(name + ".ntx")
+                SELF:WithIndex(name, FALSE, { table =>
+                    VAR bag := DbOrderInfo{}{BagName := other}
+                    Assert.False(table:OrderListAdd(bag))
+                    Assert.Equal(1, (INT)table:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
+                    File.WriteAllBytes(other, BYTE[]{17})
+                    Assert.False(table:OrderListAdd(bag))
+                    CheckError(Subcodes.ERDD_OPEN_ORDER)
+                    Assert.Equal(0, (INT)table:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
+                    Assert.Equal(1, (INT)table:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+                    // Replace the key expression with an invalid expression in the NTX header.
+                    VAR damaged := (BYTE[])bytes:Clone()
+                    damaged[23] := 40
+                    File.WriteAllBytes(other, damaged)
+                    Assert.False(table:OrderListAdd(bag))
+                    CheckError(Subcodes.EDB_EXPRESSION)
+                    Assert.Equal(damaged, File.ReadAllBytes(other))
+                    File.WriteAllBytes(other, bytes)
+                    Assert.True(table:OrderListAdd(bag))
+                    Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                    Assert.True(table:Seek(DbSeekInfo{}{Value := 3}))
+                    Assert.True(table:Found)
+                })
+            })
 
-		[Fact, Trait("DbfNtx", "BigCreateAppend")];
-		METHOD BigCreateAppend() AS VOID
-			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
-			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
-            LOCAL cSource := TempFileName() AS STRING
-            SELF:InitTest()
-			VAR dbInfo := DbOpenInfo{ cSource, "XMenTest", 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			LOCAL fieldInfo AS STRING[]
-			LOCAL rddInfo AS RddFieldInfo[]
-			rddInfo := RddFieldInfo[]{fields:Length}
-			FOR VAR i := __ARRAYBASE__ TO fields:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL currentField AS RddFieldInfo
-				fieldInfo := fields[i]:Split( ',' )
-				currentField := RddFieldInfo{ fieldInfo[DBS_NAME], fieldInfo[DBS_TYPE], Convert.ToInt32(fieldInfo[DBS_LEN]), Convert.ToInt32(fieldInfo[DBS_DEC]) }
-				rddInfo[i] := currentField
-			NEXT
-			//
-			myDBF := DbfNtx{}
-			myDBF:SetFieldExtent( fields:Length )
-			myDBF:CreateFields( rddInfo )
-			// Now Check
-			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			dbInfo:WorkArea  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(dbInfo:WorkArea, myDBF)
-			//
-			LOCAL ntxInfo AS DbOrderCreateInfo
-			ntxInfo := DbOrderCreateInfo{}
-			ntxInfo:BagName :=cSource
-			ntxInfo:Order := cSource
-			ntxInfo:Expression := "ID"
-			//
-			Assert.Equal( TRUE, myDBF:OrderCreate( ntxInfo ) )
-			//
-			// Now, Add some Data
-			LOCAL rnd AS Random
-			//
-			rnd := Random{ (LONG)DateTime.Now:Ticks }
-			//"ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0"
-			// 3000 samples
-			FOR VAR i := 1 TO 3000
-				//
-				myDBF:Append( FALSE )
-				myDBF:PutValue( 1,  rnd:NEXT( 1, 5000 ))
-				myDBF:PutValue( 2,  LoremIpsum(20) )
-				myDBF:PutValue( 3,  rnd:NEXT(0,2) == 1 )
-				myDBF:PutValue( 4, DateTime.Now )
-			NEXT
-			//myDBF:Close()
-			RuntimeState.Workareas:CloseArea( dbInfo:WorkArea )
-			// Now, Verify
-			SELF:CheckOrder( cSource)
-			RETURN
+        [Fact, Trait("DbfNtx", "Create")];
+        METHOD FailedCreatePreservesOtherFiles() AS VOID
+            WithRddDirectory({dir =>
+                VAR target := Path.Combine(dir, "other")
+                VAR bagPath := target + ".ntx"
+                File.WriteAllText(target, "untouched")
+                File.WriteAllText(bagPath, "locked")
+                SELF:WithIndex(Path.Combine(dir, "source"), TRUE, { table =>
+                    AppendData(table)
+                    VAR order := DbOrderCreateInfo{}{BagName := target, Expression := "ID"}
+                    BEGIN USING VAR locked := File.Open(bagPath, FileMode.Open, FileAccess.Read, FileShare.None)
+                        Assert.False(table:OrderListAdd(DbOrderInfo{}{BagName := target}))
+                        CheckError(Subcodes.ERDD_OPEN_ORDER)
+                        Assert.False(table:OrderCreate(order))
+                        CheckError(Subcodes.ERDD_CREATE_ORDER)
+                        Assert.NotNull(FException())
+                    END USING
+                    Assert.Equal("locked", File.ReadAllText(bagPath))
+                    // Fail during index construction after the header has been written.
+                    VAR condition := DbOrderCondInfo{}{EvalBlock := table:Compile(e"System.Int32.Parse(\"bad\")")}
+                    Assert.True(table:OrderCondition(condition))
+                    Assert.False(table:OrderCreate(order))
+                    CheckError(Subcodes.ERDD_KEY_EVAL)
+                    Assert.False(File.Exists(bagPath))
+                    Assert.Equal("untouched", File.ReadAllText(target))
+                    Assert.True(table:OrderCondition(DbOrderCondInfo{}))
+                    // An error positioning the new order must leave the completed file usable.
+                    Assert.True(table:SetFilter(DbFilterInfo{}{FilterText := e"System.Int32.Parse(\"bad\") == 1"}))
+                    Assert.False(table:OrderCreate(order))
+                    Assert.NotNull(RuntimeState.LastRddError)
+                    RuntimeState.LastRddError := NULL
+                    Assert.True(table:ClearFilter())
+                    Assert.Equal(0, (INT)table:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+                    Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := target}))
+                    Assert.True(table:GoTop())
+                    Assert.Equal(1, Convert.ToInt32(table:GetValue(1)))
+                })
+            })
 
-		// Read a DBF/NTX who's first Field is a Number used as Index Key
-		METHOD CheckOrder( baseFileName AS STRING ) AS VOID
-			//
-			VAR dbInfo := DbOpenInfo{ baseFileName, "", 1, FALSE, FALSE }
-			//
-			LOCAL myDBF AS DbfNtx
-			myDBF := DbfNtx{}
-            SELF:InitTest()
-			VAR success := myDBF:Open( dbInfo )
-			Assert.Equal( TRUE, success )
-			// WE HAVE TO SET THE WORKAREA INFO !!!!
-			LOCAL area  := 0    AS DWORD
-			area  := RuntimeState.Workareas:FindEmptyArea(TRUE)
-			RuntimeState.Workareas:SetArea(area, myDBF)
-			RuntimeState.Workareas:CurrentWorkAreaNO := area
-			dbInfo:WorkArea := area
-			//
-			//FieldPos( "ID" )
-			LOCAL ntxInfo AS DbOrderInfo
-			ntxInfo := DbOrderInfo{}
-			ntxInfo:BagName := baseFileName
-			ntxInfo:Order := baseFileName
-			// FilePath NullOrEmpty => Will get the FilePath of the DBF
-			Assert.Equal( TRUE, myDBF:OrderListAdd( ntxInfo ) )
-			myDBF:GoTop()
-			//
-			LOCAL idList AS List<INT>
-			idList := List<INT>{}
-			WHILE ! myDBF:EoF
-				//				Debug.Write( "---===---" + Environment.NewLine )
-				//				FOR VAR i := 1 TO myDBF:FIELDCount
-				//					//
-				//					LOCAL oData AS OBJECT
-				//					oData := myDBF:GetValue( i )
-				//					LOCAL str AS STRING
-				//					str := oData:ToString()
-				//					Debug.Write( str +" - " )
-				//				NEXT
-				//				Debug.Write( Environment.NewLine )
-				LOCAL oData AS OBJECT
-				// Field 1 == ID
-				oData := myDBF:GetValue( 1 )
-				idList:Add( Convert.ToInt32(oData))
-				myDBF:Skip(1)
-			ENDDO
-			// Check that the ID are sorted by value
-			FOR VAR i := 0 TO (idList:Count-2)
-				Assert.Equal( TRUE, idList[i] <= idList[i+1] )
-			NEXT
-			//
-			RuntimeState.Workareas:CloseArea( area )
-			//myDBF:Close()
-			RETURN
+        PRIVATE STATIC METHOD IndexStorage(table AS DBFNTX, number AS INT) AS XSharp.IO.DbStream
+            Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := number}))
+            VAR flags := BindingFlags.Instance | BindingFlags.NonPublic
+            VAR order := TYPEOF(DBFNTX):GetProperty("CurrentOrder", flags):GetValue(table)
+            RETURN (XSharp.IO.DbStream)order:GetType():GetProperty("Stream", flags):GetValue(order)
 
-        STATIC PRIVATE nCounter AS LONG
-        STATIC PRIVATE gate := OBJECT{} AS OBJECT
-        STATIC METHOD TempFilename() AS STRING
-            BEGIN LOCK gate
-            nCounter += 1
-            END LOCK
-            RETURN "TestNTX"+nCounter:ToString()
-	END CLASS
-END NAMESPACE // XSharp.RDD.Tests
+        [Theory, InlineData("REINDEX"), InlineData("PACK"), InlineData("ZAP")];
+        METHOD ResizeFailureStopsRebuild(operation AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR name := Path.Combine(dir, "source")
+                VAR other := Path.Combine(dir, "other.ntx")
+                SELF:WithIndex(name, TRUE, AppendData)
+                File.Copy(name + ".ntx", other)
+                SELF:WithIndex(name, FALSE, { table =>
+                    Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := other}))
+                    VAR second := IndexStorage(table, 2)
+                    VAR storage := IndexStorage(table, 1)
+                    VAR generation := second:Generation
+                    VAR field := TYPEOF(XSharp.IO.DbStream):GetField("_stream", BindingFlags.Instance | BindingFlags.NonPublic)
+                    VAR saved := field:GetValue(storage)
+                    USING VAR blocked := MemoryStream{Array.Empty<BYTE>(), FALSE}
+                    TRY
+                        field:SetValue(storage, blocked)
+                        SWITCH operation
+                        CASE "REINDEX"
+                            Assert.False(table:OrderListRebuild())
+                        CASE "PACK"
+                            Assert.False(table:Pack())
+                        CASE "ZAP"
+                            Assert.False(table:Zap())
+                        END SWITCH
+                        CheckError(Subcodes.ERDD_WRITE)
+                        Assert.NotNull(FException())
+                        Assert.Equal(generation, second:Generation)
+                    FINALLY
+                        field:SetValue(storage, saved)
+                    END TRY
+                    Assert.True(table:OrderListRebuild())
+                    Assert.True(second:Generation > generation)
+                    Assert.Equal(1, (INT)table:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
+                })
+                SELF:CheckOrder(name, IIF(operation == "ZAP", 0, 5))
+            })
+
+        [Fact, Trait("DbfNtx", "Rebuild")];
+        METHOD UpdatePackAndZap() AS VOID
+            VAR name := SELF:TempFileName()
+            SELF:WithIndex(name, TRUE, AppendData)
+            SELF:WithIndex(name, FALSE, { table =>
+                VAR stream := table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 3}))
+                Assert.True(table:Found)
+                Assert.True(table:PutValue(1, 6))
+                Assert.True(table:GoBottom())
+                Assert.Equal(6, Convert.ToInt32(table:GetValue(1)))
+                Assert.True(table:GoTop())
+                Assert.True(table:Delete())
+                Assert.True(table:Pack())
+                Assert.True(table:GoTop())
+                Assert.Equal(2, Convert.ToInt32(table:GetValue(1)))
+                Assert.Same(stream, table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+            })
+            SELF:CheckOrder(name, 4)
+            SELF:WithIndex(name, FALSE, { table => Assert.True(table:Zap()) })
+            SELF:CheckOrder(name, 0)
+
+        [Fact, Trait("DbfNtx", "Orders")];
+        METHOD ReopenConditionalOrder() AS VOID
+            VAR name := SELF:TempFileName()
+            VAR extra := SELF:TempFileName() + ".ntx"
+            SELF:WithIndex(name, TRUE, { table =>
+                AppendData(table)
+                AppendData(table)
+                Assert.True(table:OrderCondition(DbOrderCondInfo{}{ForExpression := "MAN", Descending := TRUE}))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := extra, Expression := "ID", Unique := TRUE}))
+            })
+            SELF:WithIndex(name, FALSE, { table =>
+                VAR first := table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{})
+                Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := extra}))
+                Assert.Same(first, table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                table:OrderInfo(DBOI_SCOPETOP, DbOrderInfo{}{Result := 2})
+                Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 2}))
+                Assert.NotSame(first, table:OrderInfo(DBOI_FILESTREAM, DbOrderInfo{}))
+                Assert.True((LOGIC)table:OrderInfo(DBOI_UNIQUE, DbOrderInfo{}))
+                Assert.True((LOGIC)table:OrderInfo(DBOI_ISCOND, DbOrderInfo{}))
+                Assert.True((LOGIC)table:OrderInfo(DBOI_ISDESC, DbOrderInfo{}))
+                Assert.True(table:GoTop())
+                FOREACH VAR id IN <INT>{5, 4, 2, 1}
+                    Assert.Equal(id, Convert.ToInt32(table:GetValue(1)))
+                    table:Skip(1)
+                NEXT
+                Assert.True(table:EoF)
+                Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 1}))
+                Assert.True(table:GoTop())
+                Assert.Equal(2, Convert.ToInt32(table:GetValue(1)))
+            })
+
+        [Fact, Trait("DbfNtx", "CreateAppendSkipZero")];
+        METHOD CreateAppendSkipZero() AS VOID
+            VAR name := SELF:TempFileName()
+            SELF:WithIndex(name, TRUE, AppendData)
+            SELF:WithIndex(name, FALSE, { table =>
+                table:GoTop()
+                table:Skip(1)
+                VAR id := table:GetValue(1)
+                Assert.Equal(2, Convert.ToInt32(id))
+                table:Skip(0)
+                Assert.Equal(id, table:GetValue(1))
+            })
+
+        [Fact, Trait("DbfNtx", "BigCreateAppend")];
+        METHOD BigCreateAppend() AS VOID
+            VAR name := SELF:TempFileName()
+            SELF:WithIndex(name, TRUE, { table =>
+                VAR rnd := Random{12345}
+                FOR VAR i := 1 TO 3000
+                    Assert.True(table:Append(FALSE))
+                    table:PutValue(1, rnd:Next(1, 5000))
+                    table:PutValue(2, LoremIpsum(20))
+                    table:PutValue(3, rnd:Next(0, 2) == 1)
+                    table:PutValue(4, DateTime.Today)
+                NEXT
+            })
+            SELF:CheckOrder(name, 3000)
+            SELF:WithIndex(name, FALSE, { table => Assert.True(table:OrderListRebuild()) })
+            SELF:CheckOrder(name, 3000)
+
+        PRIVATE METHOD CheckOrder(name AS STRING, count AS INT) AS VOID
+            SELF:WithIndex(name, FALSE, { table =>
+                table:GoTop()
+                VAR previous := 0
+                FOR VAR i := 1 TO count
+                    Assert.False(table:EoF)
+                    VAR id := Convert.ToInt32(table:GetValue(1))
+                    Assert.True(previous <= id)
+                    previous := id
+                    table:Skip(1)
+                NEXT
+                Assert.True(table:EoF)
+            })
+    END CLASS
+END NAMESPACE

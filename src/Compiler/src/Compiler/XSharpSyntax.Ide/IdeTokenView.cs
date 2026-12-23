@@ -303,7 +303,7 @@ namespace XSharp.Syntax.Ide
     /// <code>
     /// tree piece                               Kind                           Role
     /// ---------------------------------------  -----------------------------  ------------------------------------------------
-    /// token (kinds 1..363 = lexer types)       its kind                       Code
+    /// token (kinds 1..364 = lexer types)       its kind                       Code
     ///   (no UDC_KEYWORD on this view: a view WithUdcRules marks the words its matches mark)
     ///   token of a text line of a text block   TEXT_STRING_CONST             Code (the EOS of the line stays EOS)
     ///   its whitespace, comment, line          TEXT_STRING_CONST              Whitespace (a doc comment: DocComment), as the

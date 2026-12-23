@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -45,6 +45,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oLeaf)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewLeafPage","Could not allocate Leaf page")
             END TRY
@@ -69,6 +71,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oBranch)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewBranchPage","Could not alPagelocate Branch page")
             END TRY
@@ -142,6 +146,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDDO
 
 
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.DoAction","Error performing action "+action:ToString())
 
@@ -163,7 +169,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF oParent == NULL .AND. oPage == Stack:Root:Page
                // Then this was the top level leaf page. So the tag has no keys anymore is empty now
                 oPage:SetEmptyRoot()
-                SELF:OrderBag:FlushPages()
+                SELF:OrderBag:SavePages()
                 SELF:ClearStack()
                 RETURN CdxAction.Ok
             ENDIF
@@ -755,42 +761,60 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         INTERNAL METHOD AddKey(recordNo AS DWORD) AS LOGIC
-            IF ! SELF:_Custom
+            IF !SELF:_Custom
                 RETURN FALSE
+            ENDIF
+            IF SELF:_oRdd:IsParticipatingInTransaction
+                RETURN SELF:ChangeCustomTransactionKey(recordNo, TRUE)
             ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
             SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Right, SELF:_rootPage, recordNo)
             VAR page := SELF:Stack:Top:Page
-            VAR pos  := SELF:Stack:Top:Pos
+            VAR pos := SELF:Stack:Top:Pos
             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
             RETURN TRUE
 
         INTERNAL METHOD SetCustom() AS LOGIC
+            IF SELF:_oRdd:RejectTransactionCommand("CdxTag.SetCustom")
+                RETURN FALSE
+            ENDIF
+            IF SELF:Candidate
+                THROW Error{"Cannot convert a key constraint to a custom tag"}
+            ENDIF
             LOCAL lOld := SELF:_Custom AS LOGIC
             SELF:Header:Options |= CdxOptions.Custom
             SELF:_Custom := TRUE
             RETURN lOld
 
         INTERNAL METHOD DeleteKey(recordNo AS DWORD) AS LOGIC
-            IF ! SELF:_Custom
+            IF !SELF:_Custom
                 RETURN FALSE
             ENDIF
+            IF SELF:_oRdd:IsParticipatingInTransaction
+                RETURN SELF:ChangeCustomTransactionKey(recordNo, FALSE)
+            ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_currentvalue)
-            VAR recno := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
-            IF recno == recordNo
+            VAR found := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
+            IF found == recordNo
                 VAR page := SELF:Stack:Top:Page
-                VAR pos  := SELF:Stack:Top:Pos
+                VAR pos := SELF:Stack:Top:Pos
                 SELF:DoAction(CdxAction.DeleteKey(page, pos))
                 RETURN TRUE
             ENDIF
             RETURN FALSE
 
-        PRIVATE METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
+        INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
                     SELF:Xlock()
                 ENDIF
-                //? System.Threading.Thread.CurrentThread.ManagedThreadId:ToString(), "Keyupdate", recordNo
+                VAR transactional := SELF:_oRdd:IsParticipatingInTransaction
+                IF transactional
+                    IF SELF:Custom
+                        RETURN TRUE
+                    ENDIF
+                    SELF:_bag:TrackTransactionMutation()
+                ENDIF
                 SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
                 IF lNewRecord .AND. ! _newvalue:ForCond
                     // New record and it does not meet the for condition, so no need to update or delete anything
@@ -804,6 +828,18 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF ! changed
                         changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize,recordNo, recordNo) != 0
                     ENDIF
+                ENDIF
+                LOCAL oldTxnKey := NULL AS BYTE[]
+                LOCAL newTxnKey := NULL AS BYTE[]
+                IF transactional .AND. (lNewRecord .OR. changed)
+                    IF !lNewRecord .AND. SELF:_currentvalue:ForCond
+                        oldTxnKey := (BYTE[])SELF:_currentvalue:Key:Clone()
+                    ENDIF
+                    IF SELF:_newvalue:ForCond
+                        newTxnKey := (BYTE[])SELF:_newvalue:Key:Clone()
+                    ENDIF
+                ENDIF
+                IF !lNewRecord
                     IF changed
                         SELF:Stack:Clear()
                     ENDIF
@@ -852,8 +888,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:ClearStack()
                     SELF:_Hot := TRUE
                 ENDIF
+                IF !SELF:OrderBag:SavePages()
+                    RETURN FALSE
+                ENDIF
+                IF oldTxnKey != NULL .OR. newTxnKey != NULL
+                    SELF:RecordKeyChange(recordNo, oldTxnKey, newTxnKey)
+                ENDIF
                 SELF:_newvalue:CopyTo(SELF:_currentvalue)
-                SELF:OrderBag:SavePages()
                 RETURN TRUE
             FINALLY
                 IF SELF:Shared
@@ -883,6 +924,3 @@ BEGIN NAMESPACE XSharp.RDD.CDX
     END CLASS
 
 END NAMESPACE
-
-
-

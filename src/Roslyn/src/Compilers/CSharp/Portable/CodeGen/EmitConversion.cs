@@ -31,7 +31,11 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
                     return true;
                 case Cci.PrimitiveTypeCode.IntPtr:
                 case Cci.PrimitiveTypeCode.UIntPtr:
+#if XSHARP
+                    return true;
+#else
                     return type.IsNativeIntegerType;
+#endif
                 default:
                     return false;
             }
@@ -77,7 +81,7 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
             if (!TryEmitOptimizedReadonlySpanCreation(typeTo, operand, used, inPlaceTarget: null, avoidInPlace: out _))
             {
                 // there are several reasons that could prevent us from emitting a wrapper
-                // in such case we just emit the operand and then invoke the conversion method 
+                // in such case we just emit the operand and then invoke the conversion method
                 EmitExpression(operand, used);
                 if (used)
                 {
@@ -102,14 +106,14 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
                 case ConversionKind.ImplicitReference:
                 case ConversionKind.Boxing:
                     // from IL perspective ImplicitReference and Boxing conversions are the same thing.
-                    // both force operand to be an object (O) - which may involve boxing 
+                    // both force operand to be an object (O) - which may involve boxing
                     // and then assume that result has the target type - which may involve unboxing.
                     EmitImplicitReferenceConversion(conversion);
                     break;
                 case ConversionKind.ExplicitReference:
                 case ConversionKind.Unboxing:
                     // from IL perspective ExplicitReference and UnBoxing conversions are the same thing.
-                    // both force operand to be an object (O) - which may involve boxing 
+                    // both force operand to be an object (O) - which may involve boxing
                     // and then reinterpret result as the target type - which may involve unboxing.
                     EmitExplicitReferenceConversion(conversion);
                     break;
@@ -166,7 +170,7 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
                     break;
                 case ConversionKind.PinnedObjectToPointer:
                     // CLR allows unsafe conversion from(O) to native int/uint.
-                    // The conversion does not change the representation of the value, 
+                    // The conversion does not change the representation of the value,
                     // but the value will not be reported to subsequent GC operations (and therefore will not be updated by such operations)
                     _builder.EmitOpCode(ILOpCode.Conv_u);
                     break;
@@ -252,7 +256,7 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
             else if (resultType.IsArray())
             {
                 // need a static cast here to satisfy verifier
-                // Example: Derived[] can be used in place of Base[] for all purposes except for LDELEMA <Base> 
+                // Example: Derived[] can be used in place of Base[] for all purposes except for LDELEMA <Base>
                 //          Even though it would be safe due to run time check, verifier requires that the static type of the array is Base[]
                 //          We do not know why we are casting, so to be safe, lets make the cast explicit. JIT elides such casts.
                 EmitStaticCast(conversion.Type, conversion.Syntax);
@@ -272,7 +276,7 @@ namespace Microsoft.CodeAnalysis.CSharp.CodeGen
             }
 
             // here we have O(operandType) that could be compatible with O(targetType)
-            // 
+            //
             // if target type is verifiably a reference type, we can just do a type check otherwise
             // we unbox which will both do the type check and start tracking actual target type in
             // verifier.

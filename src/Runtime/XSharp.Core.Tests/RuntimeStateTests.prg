@@ -1,18 +1,168 @@
-// RuntimeStateTests.prg
+﻿// RuntimeStateTests.prg
 // Unit tests for XSharp.Core RuntimeState (src/Runtime/XSharp.Core/State/State.prg)
 // Requires: xunit (NuGet), XSharp.Core reference
 
 USING Xunit
 USING System.Threading
 USING XSharp
+USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
+    [Collection("Runtime settings")];
     PUBLIC CLASS RuntimeStateTests
 
         // ─────────────────────────────────────────────
         // Default Values
         // ─────────────────────────────────────────────
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD CreationOptionsAreScopedToOpenInfo() AS VOID
+            VAR original := XSharp.RDD.Support.DbOpenInfo{}
+            Assert.Equal(-1, original:CreateCodePage)
+            Assert.False(original:CreateTemporary)
+            original:CreateCodePage := 850
+            original:CreateTemporary := TRUE
+            VAR copy := original:Clone()
+            Assert.Equal(850, copy:CreateCodePage)
+            Assert.True(copy:CreateTemporary)
+            copy:CreateCodePage := 0
+            copy:CreateTemporary := FALSE
+            Assert.Equal(850, original:CreateCodePage)
+            Assert.True(original:CreateTemporary)
+            Assert.Equal(-1, XSharp.RDD.Support.DbOpenInfo{}:CreateCodePage)
+            Assert.False(XSharp.RDD.Support.DbOpenInfo{}:CreateTemporary)
+        END METHOD
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD TemporaryCreateExceptionRestoresSelection() AS VOID
+            VAR areas := DataSession{"temporary creation"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR source := Workarea{}{Alias := "SOURCE"}
+                Assert.True(areas:SetArea(1, source))
+                VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                // The base work area accepts the schema but throws from Create.
+                Assert.Throws<NotImplementedException>({ =>
+                    CoreDb.Create("stage.dbf", fields, TYPEOF(Workarea), TRUE, "stage", "", TRUE, FALSE, -1, TRUE)
+                })
+                Assert.Same(source, areas:CurrentWorkarea)
+                Assert.Null(areas:GetRDD(2))
+                Assert.Equal(0u, areas:FindAlias("stage"))
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD MoveAreaPreservesCursorState(selected AS LOGIC) AS VOID
+            VAR areas := DataSession{"move cursor"}
+            VAR staged := Workarea{}
+            staged:SetOpenInfo(XSharp.RDD.Support.DbOpenInfo{"stage.dbf", "STAGE", 2, FALSE, TRUE}, ".dbf", TRUE)
+            VAR other := Workarea{}{Alias := "OTHER"}
+            VAR cargo := OBJECT{}
+            TRY
+                Assert.True(areas:SetArea(2, staged))
+                Assert.True(areas:SetArea(3, other))
+                areas:CurrentWorkareaNO := IIF(selected, 2u, 3u)
+                areas:SetCargo(2, cargo)
+
+                Assert.False(RuntimeState.Workareas:MoveArea(staged, 1, "result"))
+                Assert.False(areas:MoveArea(NULL, 1, "result"))
+                Assert.False(areas:MoveArea(staged, 0, "result"))
+                Assert.False(areas:MoveArea(staged, Workareas.MaxWorkareas + 1u, "result"))
+                Assert.False(areas:MoveArea(staged, 3, "result"))
+                Assert.False(areas:MoveArea(staged, 1, ""))
+                Assert.False(areas:MoveArea(staged, 1, "other"))
+                Assert.False(areas:MoveArea(staged, 1, "stage"))
+                Assert.False(areas:MoveArea(Workarea{}{Area := 2, Alias := "STAGE"}, 1, "result"))
+                staged:Alias := "OTHER"
+                Assert.False(areas:MoveArea(staged, 1, "result"))
+                staged:Alias := "STAGE"
+                Assert.Same(staged, areas:GetRDD(2))
+                Assert.Same(other, areas:GetRDD(3))
+                Assert.Same(cargo, areas:GetCargo(2))
+                Assert.Equal(2u, areas:FindAlias("stage"))
+                Assert.Equal(2u, staged:OpenInfo:Workarea)
+                Assert.Equal("STAGE", staged:OpenInfo:Alias)
+                Assert.Same(IIF(selected, staged, other), areas:CurrentWorkarea)
+
+                Assert.True(areas:MoveArea(staged, 1, "result"))
+                Assert.Same(staged, areas:GetRDD(1))
+                Assert.Equal(1u, areas:FindAlias("result"))
+                Assert.Equal(1u, staged:Area)
+                Assert.Equal("RESULT", staged:Alias)
+                Assert.Equal(staged:Area, staged:OpenInfo:Workarea)
+                Assert.Equal(staged:Alias, staged:OpenInfo:Alias)
+                Assert.Same(IIF(selected, staged, other), areas:CurrentWorkarea)
+                Assert.Same(cargo, areas:GetCargo(1))
+                Assert.Null(areas:GetCargo(2))
+                Assert.Null(areas:GetRDD(2))
+                Assert.Equal(0u, areas:FindAlias("stage"))
+                Assert.False(staged:Closed)
+
+                VAR reused := Workarea{}{Alias := "STAGE"}
+                Assert.True(areas:SetArea(2, reused))
+                IF selected
+                    Assert.True(areas:CloseArea(staged))
+                ELSE
+                    Assert.True(areas:CloseArea(1))
+                ENDIF
+                Assert.True(staged:Closed)
+                Assert.Equal(0u, areas:FindAlias("result"))
+                Assert.Same(reused, areas:GetRDD(2))
+            FINALLY
+                areas:CloseArea(1)
+                areas:CloseArea(2)
+                areas:CloseArea(3)
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD CursorReaderRequiresAnEligibleSource() AS VOID
+            VAR areas := DataSession{"cursor readers"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR source := Workarea{}{Alias := "SOURCE"}
+                Assert.True(areas:SetArea(1, source))
+                Assert.Null(source:Info(DBI_CURSORSTORAGE, NULL))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, NULL, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, source, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, Workarea{}{Area := 1, Alias := "SOURCE"}, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(FALSE, source, "reader"))
+                Assert.False(CoreDb.UseCursorAgain(TRUE, source, "source"))
+                Assert.Same(source, areas:CurrentWorkarea)
+                Assert.False(source:Closed)
+                Assert.Equal(1, areas:OpenAliases:Count)
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
+        END METHOD
+
+        [Fact];
+        [Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD MoveWrappedArea() AS VOID
+            VAR areas := DataSession{"move wrapped cursor"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR driver := Workarea{}
+                driver:SetOpenInfo(XSharp.RDD.Support.DbOpenInfo{"stage.dbf", "STAGE", 2, FALSE, FALSE}, ".dbf", TRUE)
+                Assert.True(areas:SetArea(2, driver))
+                VAR wrapper := WrapperRDD{driver}
+                Assert.True(areas:MoveArea(wrapper, 1, "result"))
+                Assert.Same(wrapper, areas:GetRDD(1))
+                Assert.Equal(1u, driver:OpenInfo:Workarea)
+                Assert.Equal("RESULT", driver:OpenInfo:Alias)
+                Assert.True(areas:CloseArea(wrapper))
+                Assert.True(driver:Closed)
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
+        END METHOD
 
         [Fact];
         PUBLIC METHOD DefaultEpoch_Is1910() AS VOID
@@ -143,7 +293,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
             LOCAL oCaptured AS StateChangedEventArgs
             oCaptured := NULL
             LOCAL oHandler AS XSharp.StateChanged
-            oHandler := StateChanged{ { e => oCaptured := e } }
+            oHandler := StateChanged{ { e =>
+                IF e:Setting == XSharp.Set.Deleted
+                    oCaptured := e
+                ENDIF
+            }}
             RuntimeState.StateChanged += oHandler
             LOCAL lOld AS LOGIC
             lOld := RuntimeState.Deleted
@@ -162,7 +316,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
             LOCAL oCaptured AS StateChangedEventArgs
             oCaptured := NULL
             LOCAL oHandler AS XSharp.StateChanged
-            oHandler := StateChanged{ { e => oCaptured := e } }
+            oHandler := StateChanged{ { e =>
+                IF e:Setting == XSharp.Set.Exact
+                    oCaptured := e
+                ENDIF
+            }}
             LOCAL lOld AS LOGIC
             lOld := RuntimeState.Exact
             RuntimeState.Exact := FALSE
@@ -186,6 +344,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
         PUBLIC METHOD DialectChangedEvent_IsFired_WhenDialectChanges() AS VOID
             LOCAL oOldDialect AS XSharpDialect
             oOldDialect := RuntimeState.Dialect
+            VAR target := IIF(oOldDialect == XSharpDialect.FoxPro, XSharpDialect.Core, XSharpDialect.FoxPro)
             LOCAL capturedOld AS XSharpDialect
             LOCAL capturedNew AS XSharpDialect
             LOCAL bFired AS LOGIC
@@ -199,10 +358,10 @@ BEGIN NAMESPACE XSharp.Core.Tests
             }}
             RuntimeState.DialectChanged += oHandler
             TRY
-                RuntimeState.Dialect := XSharpDialect.FoxPro
+                RuntimeState.Dialect := target
                 Assert.True(bFired)
                 Assert.Equal(oOldDialect,         capturedOld)
-                Assert.Equal(XSharpDialect.FoxPro, capturedNew)
+                Assert.Equal(target, capturedNew)
             FINALLY
                 RuntimeState.DialectChanged -= oHandler
                 RuntimeState.Dialect := oOldDialect
@@ -211,6 +370,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
         [Fact];
         PUBLIC METHOD DialectChangedEvent_NotFired_WhenSameDialect() AS VOID
+            VAR oldDialect := RuntimeState.Dialect
             RuntimeState.Dialect := XSharpDialect.Core
             LOCAL bFired AS LOGIC
             bFired := FALSE
@@ -222,6 +382,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.False(bFired)
             FINALLY
                 RuntimeState.DialectChanged -= oHandler
+                RuntimeState.Dialect := oldDialect
             END TRY
         END METHOD
 

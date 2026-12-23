@@ -255,6 +255,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
             END WHILE
 
             PROTECTED _currentSource	AS VFPDbDataSource
+        INTERNAL _rowCondition     AS CODEBLOCK  // BROWSE FOR, set before RecordSource
+        PRIVATE _inRefreshRows     AS LOGIC      // .T. while the visible records are read again
         PROTECTED _nameOfTable		AS STRING
         PROTECTED _bindingSource	AS System.Windows.Forms.BindingSource
 
@@ -291,6 +293,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     IF SELF:_currentSource != NULL
                         SELF:_currentSource:ShowDeleted := SELF:_showDeleted
                         SELF:_currentSource:ShowRecno := FALSE
+                        SELF:_currentSource:RowCondition := SELF:_rowCondition
                         DbSelectArea( current )
                         SELF:_bindingSource := System.Windows.Forms.BindingSource{}
                         SELF:_bindingSource:DataSource := SELF:_currentSource
@@ -391,7 +394,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
         // Returns a pixel width appropriate for the VFP field type + declared length.
         // DBS_LEN is a binary storage size for I/B/T/Y/D/L/M, not a display width.
-        PRIVATE STATIC METHOD _ColumnWidth( cType AS STRING, nLen AS INT ) AS INT
+        INTERNAL STATIC METHOD _ColumnWidth( cType AS STRING, nLen AS INT ) AS INT
             SWITCH cType:ToUpper()
             CASE "L"   ; RETURN 40            // Logical: .T./.F.
             CASE "D"   ; RETURN 90            // Date: MM/DD/YYYY
@@ -588,14 +591,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
             // Save/restore of the RDD pointer is handled in WndProc (WM_PAINT), which fires
             // for every repaint regardless of whether Refresh() or a form-level cascade caused it.
             IF SELF:_currentSource != NULL
-                LOCAL nPos := (INT) SELF:_currentSource:RecNo - 1 AS INT
-                IF nPos < 0
-                    nPos := 0
-                ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
-                    // EOF: RecNo = RecCount+1 (out of bounds) — keep arrow at last real row.
-                    nPos := SELF:Rows:Count - 1
-                ENDIF
-                SELF:_recordMarkRow := nPos
+                SELF:_RefreshRows()
+                SELF:_UpdateRecordMark( SELF:_currentSource:RecNo )
             ENDIF
             IF SELF:_VFPRefresh != NULL .AND. !SELF:_VFPRefresh:InCall
                 SELF:_VFPRefresh:Call()
@@ -639,17 +636,45 @@ BEGIN NAMESPACE XSharp.VFP.UI
                 SELF:_formSaveEof   := SELF:_currentSource:EoF
                 SELF:_formSaveBof   := SELF:_currentSource:BoF
                 SELF:_formHasSave   := TRUE
+                SELF:_RefreshRows()
                 // Update the RecordMark ▶ row NOW, before the repaint (and before Cursor.Sync)
                 // moves the RDD pointer.  At EOF RecNo = RecCount+1, which is out of bounds for
                 // the DataGridView; clamp it to the last real row so the arrow stays visible.
-                LOCAL nPos := (INT) SELF:_formSaveRecno - 1 AS INT
-                IF nPos < 0
-                    nPos := 0
-                ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
-                    nPos := SELF:Rows:Count - 1
-                ENDIF
-                SELF:_recordMarkRow := nPos
+                SELF:_UpdateRecordMark( SELF:_formSaveRecno )
             ENDIF
+
+        // Moves the RecordMark ▶ to the row of a record. The mark does not move when the record is hidden.
+        PRIVATE METHOD _UpdateRecordMark( nRecno AS DWORD ) AS VOID
+            LOCAL nPos := SELF:_currentSource:RowOf( nRecno ) AS INT
+            IF nPos < 0
+                IF nRecno > 0
+                    RETURN
+                ENDIF
+                nPos := 0
+            ELSEIF SELF:Rows:Count > 0 .AND. nPos >= SELF:Rows:Count
+                // EOF: RecNo = RecCount+1 (out of bounds) — keep arrow at last real row.
+                nPos := SELF:Rows:Count - 1
+            ENDIF
+            SELF:_recordMarkRow := nPos
+
+        // Reads the visible records again (SET DELETED ON, filter, ...) and rebuilds the rows when they have
+        // changed. Not while the user is editing a cell or a new row. The RDD position is not changed.
+        PRIVATE METHOD _RefreshRows() AS VOID
+            IF SELF:_inRefreshRows .OR. SELF:_bindingSource == NULL .OR. SELF:_pendingNewRow .OR. SELF:IsCurrentCellInEditMode
+                RETURN
+            ENDIF
+            LOCAL nSavedRecno := SELF:_currentSource:SavePosition() AS DWORD
+            LOCAL lSavedEof   := SELF:_currentSource:EoF           AS LOGIC
+            LOCAL lSavedBof   := SELF:_currentSource:BoF           AS LOGIC
+            SELF:_inRefreshRows := TRUE
+            TRY
+                IF SELF:_currentSource:RefreshRows()
+                    SELF:_bindingSource:ResetBindings( FALSE )
+                    SELF:_currentSource:RestorePosition( nSavedRecno, lSavedEof, lSavedBof )
+                ENDIF
+            FINALLY
+                SELF:_inRefreshRows := FALSE
+            END TRY
 
         /// <summary>
         /// Called by <see cref="Form.Refresh"/> after <c>SUPER:Refresh()</c> completes (after
@@ -1066,7 +1091,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             RETURN SUPER:ProcessDataGridViewKey( e )
         END METHOD
 
-        PRIVATE METHOD _StartNewRow() AS VOID
+        INTERNAL METHOD _StartNewRow() AS VOID
             IF SELF:_currentSource == NULL
                 RETURN
             ENDIF
@@ -1109,6 +1134,55 @@ BEGIN NAMESPACE XSharp.VFP.UI
             SELF:_pendingNewRow      := FALSE
             SELF:_pendingNewRowDirty := FALSE
         END METHOD
+
+        // ── Used by the BROWSE window ─────────────────────────────────────────
+        /// <summary>Record number of a (zero based) row, 0 when there is no such row.</summary>
+        INTERNAL METHOD _RecNoOf( nRow AS INT ) AS DWORD
+            IF SELF:_currentSource == NULL .OR. nRow < 0 .OR. nRow >= SELF:_currentSource:Count
+                RETURN 0
+            ENDIF
+            RETURN ((DbRecord) SELF:_currentSource[nRow]):RecNo
+
+        /// <summary>Row of a record, -1 when it is hidden. Also right when an index is active.</summary>
+        INTERNAL METHOD _RowOfRecord( nRecno AS DWORD ) AS INT
+            VAR nRow := IIF( SELF:_currentSource == NULL, -1, SELF:_currentSource:RowOf( nRecno ) )
+            IF nRow < 0 .OR. nRow >= SELF:Rows:Count .OR. SELF:_RecNoOf( nRow ) == nRecno
+                RETURN nRow
+            ENDIF
+            FOR nRow := 0 TO SELF:Rows:Count - 1
+                IF SELF:_RecNoOf( nRow ) == nRecno
+                    RETURN nRow
+                ENDIF
+            NEXT
+            RETURN -1
+
+        /// <summary>Evaluates a codeblock on the record of a (zero based) row. The position does not change.</summary>
+        INTERNAL METHOD _EvalOnRow( nRow AS INT, oBlock AS CODEBLOCK ) AS USUAL
+            IF SELF:_currentSource == NULL
+                RETURN NIL
+            ENDIF
+            LOCAL nSavedRecno := SELF:_currentSource:SavePosition() AS DWORD
+            LOCAL lSavedEof   := SELF:_currentSource:EoF           AS LOGIC
+            LOCAL lSavedBof   := SELF:_currentSource:BoF           AS LOGIC
+            VAR nOldArea := DbGetSelect()
+            TRY
+                DbSelectArea( SELF:_nameOfTable )
+                IF SELF:_RecNoOf( nRow ) == 0
+                    RETURN NIL
+                ENDIF
+                RETURN Eval( oBlock )
+            FINALLY
+                DbSelectArea( nOldArea )
+                SELF:_currentSource:RestorePosition( nSavedRecno, lSavedEof, lSavedBof )
+            END TRY
+
+        /// <summary>Deletes or recalls the record of a (zero based) row.</summary>
+        INTERNAL METHOD _ToggleDeleted( nRow AS INT ) AS VOID
+            IF SELF:_RecNoOf( nRow ) != 0
+                SELF:EndEdit()
+                SELF:_currentSource:RemoveAt( nRow )
+                SELF:Refresh()
+            ENDIF
 
     END CLASS
 

@@ -240,6 +240,27 @@ RETURN
 
 END FUNCTION
 
+/// <summary>
+/// VFP ALINES( ArrayName, cExpression, lTrim | cParseChar [, cParseChar...] ): the 3rd parameter can also be a logical
+/// (.T. = trim the lines) or already the first parse character.
+/// </summary>
+/// <include file="VfpDocs.xml" path="Runtimefunctions/alines/*" />
+[FoxArrayInputParameter(1)];
+FUNCTION ALines ( ArrayName AS USUAL, cExpression AS STRING, uFlags AS USUAL, cParseChars PARAMS STRING[]) AS DWORD
+    IF IsString( uFlags )
+        VAR parseChars := List<STRING>{}
+        parseChars:Add( (STRING) uFlags )
+        IF cParseChars != NULL
+            parseChars:AddRange( cParseChars )
+        ENDIF
+        RETURN ALines( ArrayName, cExpression, 0, parseChars:ToArray() )
+    ELSEIF IsLogic( uFlags )
+        RETURN ALines( ArrayName, cExpression, iif( (LOGIC) uFlags, ALINES_TRIM, 0 ), cParseChars )
+    ELSEIF IsNumeric( uFlags )
+        RETURN ALines( ArrayName, cExpression, (INT) uFlags, cParseChars )
+    ENDIF
+    RETURN ALines( ArrayName, cExpression, 0, cParseChars )
+
 /// <include file="VfpDocs.xml" path="Runtimefunctions/alines/*" />
 [FoxArrayInputParameter(1)];
 [FoxProFunction("ALINES", FoxFunctionCategory.Array, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];

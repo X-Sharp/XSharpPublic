@@ -1,0 +1,283 @@
+﻿USING System
+USING Xunit
+USING XSharp
+
+BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
+PUBLIC CLASS SelectTests
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD CursorResults(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path =>
+            Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "items"))
+            FOR VAR n := 1 TO 3
+                DbAppend()
+                FieldPut(1, n)
+            NEXT
+            CheckResults(1)
+        })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD SelectFailureRestoresState() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            CREATE TABLE items FREE (id I)
+            INSERT INTO items VALUES (1)
+            INSERT INTO items VALUES (2)
+            CREATE CURSOR caller (id I)
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            VAR areas := RuntimeState.Workareas:OpenAliases:Count
+            RuntimeState.Tally := 37
+
+            // The derived cursor has already changed the selected area and tally.
+            VAR failure := Assert.ThrowsAny<Exception>({ =>
+                SELECT d.id FROM (SELECT id FROM items) d WHERE d.id = (SELECT id FROM items) INTO CURSOR recovered
+            })
+            Assert.Contains("more than one record", failure:Message)
+            Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.Equal(areas, RuntimeState.Workareas:OpenAliases:Count)
+            Assert.Equal(37, RuntimeState.Tally)
+            Assert.False(Used("recovered"))
+
+            SELECT d.id FROM (SELECT id FROM items) d WHERE d.id = (SELECT id FROM items WHERE id = 2) INTO CURSOR recovered
+            Assert.Equal("RECOVERED", Alias():ToUpperInvariant())
+            Assert.Equal(2, (INT)FieldGet(1))
+            Assert.Equal(1, RuntimeState.Tally)
+            DbSelectArea("items")
+            DbCloseArea()
+            DbSelectArea("caller")
+            VAR closed := Assert.ThrowsAny<Exception>({ =>
+                SELECT id FROM items INTO CURSOR unwanted
+            })
+            Assert.Contains("not open", closed:Message)
+            Assert.False(Used("items"))
+            Assert.False(Used("unwanted"))
+            Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.Equal(areas, RuntimeState.Workareas:OpenAliases:Count)
+            Assert.Equal(1, RuntimeState.Tally)
+        })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD ImplicitResultOverTable(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path =>
+            Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "Query"))
+            DbAppend()
+            FieldPut(1, 7)
+            VAR area := RuntimeState.CurrentWorkarea
+            SELECT id + 1 AS nextid FROM Query
+            Assert.Equal("QUERY", Alias():ToUpperInvariant())
+            Assert.Equal(area, RuntimeState.CurrentWorkarea)
+            Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+            Assert.Equal(8, (INT)FieldGet(1))
+            DbCloseArea()
+            Assert.True(DbUseArea(TRUE, driver, path, "original", FALSE, FALSE))
+            Assert.Equal(7, (INT)FieldGet(1))
+        })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WriteResults(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWrites(path, driver, 2) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WorkAreaFilters(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWorkAreaFilters(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WriteFailures(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWriteFailures(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD LockConflict(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckLockedWrite(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD IndexMaintenance(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckIndexedWrite(path, driver) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD NullAndAutoIncrement() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckNullWrites(path) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CommandPrecedence() AS VOID
+        SELF:RunWithDriver("DBFCDX", { path => CheckCommands(path) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD ArrayAndNamedRows(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckArrayAndNamedRows(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("CAVODBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD PersistentOutputs(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckPersistentOutputs(IIF(driver == "CAVODBF", "DBF", driver)) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicRestrictions(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicRestrictions(driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicMemos(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicMemos(driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicRecovery(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicRecovery(driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFFPT")];
+    PUBLIC METHOD CursorDriver(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckCursorDriver(driver) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CursorDefinitions() AS VOID
+        SELF:RunWithDriver("DBF", { path => CheckCursorDefinitions() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ArrayDefinitions() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckArrayDefinitions() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD TableDestinations() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckTableDestinations() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ProtectedTables() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckProtectedTables(path) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD FoxExpressionNamesRemainAvailable() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            Assert.Equal(12, VarType(Cast(5)))
+            Assert.Throws<XSharp.MacroCompiler.CompilationError>({ => MCompile("CAST(5 AS I)") })
+        })
+        RETURN
+
+    PRIVATE STATIC METHOD Cast(value AS INT) AS INT
+        RETURN value + 1
+
+    PRIVATE STATIC METHOD VarType(value AS INT) AS INT
+        RETURN value * 2
+
+    [Fact];
+    PUBLIC METHOD ScalarProjections() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarProjections() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarPredicates() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarPredicates() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarWrites() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarWrites() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarFailures() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarFailures() })
+        RETURN
+
+    PRIVATE METHOD RunWithDriver(driver AS STRING, runTest AS Action<STRING>) AS VOID
+        VAR switchName := "XSharp.VFP.EmbeddedSql.DisableOptimizations"
+        AppContext.TryGetSwitch(switchName, OUT VAR disabled)
+        VAR previous := RuntimeState.Dialect
+        VAR original := RddSetDefault()
+        VAR deletedSetting := SetDeleted(FALSE)
+        VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+        VAR previousFolder := SetDefault()
+        VAR safety := SetSafety()
+        VAR compileRule := XSharp.RDD.DbRuleEvaluation.CompilePredicate
+        System.IO.Directory.CreateDirectory(folder)
+        TRY
+            RddSetDefault(driver)
+            VAR parts := SELF:GetType():Assembly:GetName():Name:Split(c'.')
+            RuntimeState.Dialect := (XSharpDialect)Enum.Parse(TYPEOF(XSharpDialect), parts[parts:Length], TRUE)
+            VAR host := RuntimeState.Dialect
+            VAR autoLock := RuntimeState.AutoLock
+            VAR autoUnlock := RuntimeState.AutoUnLock
+            FOR VAR pass := 1 TO 2
+                AppContext.SetSwitch(switchName, pass == 2)
+                VAR work := System.IO.Path.Combine(folder, pass:ToString())
+                System.IO.Directory.CreateDirectory(work)
+                SetDefault(work)
+                runTest(System.IO.Path.Combine(work, driver + ".dbf"))
+                Assert.Equal(host, RuntimeState.Dialect)
+                Assert.Same(autoLock, RuntimeState.AutoLock)
+                Assert.Same(autoUnlock, RuntimeState.AutoUnLock)
+                Assert.Equal(driver, RddSetDefault())
+                DbCloseAll()
+            NEXT
+        FINALLY
+            AppContext.SetSwitch(switchName, disabled)
+            DbCloseAll()
+            RddSetDefault(original)
+            RuntimeState.Dialect := previous
+            SetDeleted(deletedSetting)
+            SetDefault(previousFolder)
+            SetSafety(safety)
+            XSharp.RDD.DbRuleEvaluation.CompilePredicate := compileRule
+            System.IO.Directory.Delete(folder, TRUE)
+        END TRY
+        RETURN
+END CLASS
+
+FUNCTION CheckResults(minimum AS INT) AS VOID
+    LOCAL target := "hits" AS STRING
+    #xtranslate id > localMinimum => id > minimum
+    SELECT id FROM items WHERE id > localMinimum ORDER BY id DESC INTO CURSOR (target)
+    Assert.True(Used(target))
+    Assert.Equal(2, RuntimeState.Tally)
+    Assert.Equal(3, (INT)FieldGet(1))
+    SELECT items
+    Assert.Equal("ITEMS", Alias():ToUpperInvariant())
+    SELECT a.id, b.id AS matched FROM items a LEFT JOIN hits b ON a.id = b.id ORDER BY a.id INTO CURSOR joined
+    Assert.Equal(3, RuntimeState.Tally)
+    Assert.True(RuntimeState.Workareas:CurrentWorkarea:GetValue(2) == DBNull.Value)
+    SELECT id FROM items WHERE id IN (SELECT id FROM hits) INTO CURSOR subset READWRITE
+    Assert.Equal(2, RuntimeState.Tally)
+    SELECT a.id FROM joined a JOIN joined b ON a.matched = b.matched INTO CURSOR pairs
+    Assert.Equal(2, RuntimeState.Tally)
+    SELECT id FROM joined WHERE matched IS NULL AND .NULL. IS NULL INTO CURSOR unmatched
+    Assert.Equal(1, RuntimeState.Tally)
+    Assert.Equal(1, (INT)FieldGet(1))
+    SELECT COUNT(matched) AS n FROM joined
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
+    Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+    Assert.False(Used("QUERYRESULT"))
+    Assert.Equal(2, (INT)FieldGet(1))
+    SELECT id, COUNT(*) AS n FROM items GROUP BY id ORDER BY id INTO CURSOR grouped
+    Assert.Equal(3, RuntimeState.Tally)
+    Assert.Equal(1, (INT)FieldGet(2))
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM missing_source INTO CURSOR grouped") })
+    Assert.Equal("GROUPED", Alias():ToUpperInvariant())
+    Assert.Equal(3, RuntimeState.Tally)
+    SELECT id FROM items WHERE id > 50 INTO CURSOR emptyset
+    Assert.Equal(0, RuntimeState.Tally)
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT * FROM missing_source") })
+    Assert.Equal("EMPTYSET", Alias():ToUpperInvariant())
+    Assert.Equal(0, RuntimeState.Tally)
+    SELECT Query
+    Assert.Equal(2, (INT)FieldGet(1))
+    SELECT id FROM items WHERE id > 50
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
+    Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+    Assert.True(Eof())
+    Assert.Equal(0, RuntimeState.Tally)
+    RETURN
+END NAMESPACE

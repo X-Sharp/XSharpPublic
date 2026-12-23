@@ -132,6 +132,9 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.PutValue/*" />
    OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC
+      IF !_oRdd:_CheckReadOnlyWrite() .OR. _oRdd:RejectStorageChange(__FUNCTION__)
+         RETURN FALSE
+      ENDIF
       IF SELF:IsOpen .and. oValue IS BYTE[] VAR bytes
          TRY
             // At this level the bytes[] array already contains the header with type and length
@@ -149,6 +152,9 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    /// <inheritdoc />
    OVERRIDE METHOD PutValueFile(nFldPos AS INT, fileName AS STRING) AS LOGIC
+      IF !_oRdd:_CheckReadOnlyWrite() .OR. _oRdd:RejectStorageChange(__FUNCTION__)
+         RETURN FALSE
+      ENDIF
       TRY
          VAR oColumn := SELF:_oRdd:_GetColumn(nFldPos) ASTYPE DbfColumn
          IF oColumn != NULL .AND. oColumn:IsMemo
@@ -163,18 +169,30 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       END TRY
       RETURN FALSE
 
+#ifdef RDD_FPT
+   INTERNAL METHOD DetachStorage() AS VOID
+      SELF:_oStream := NULL
+      SELF:_area:SetStream(NULL)
+      RETURN
+
+   OVERRIDE METHOD CloseMemFile() AS LOGIC
+      RETURN !_oRdd:RejectStorageChange(__FUNCTION__) .AND. SUPER:CloseMemFile()
+#endif
 
    /// <inheritdoc />
    OVERRIDE METHOD CreateMemFile(info AS DbOpenInfo) AS LOGIC
       LOCAL isOk      AS LOGIC
       #ifdef RDD_FPT
+         IF _oRdd:RejectStorageChange(__FUNCTION__)
+            RETURN FALSE
+         ENDIF
          SELF:Extension := SELF:_GetMemoExtFromDbfExt(info:FullName)
       #else
          SELF:Extension := DBV_MEMOEXT
       #endif
       isOk := SUPER:CreateMemFile(info)
       IF isOk
-         isOk := _area:Create(_oStream, _hFile, RuntimeState.MemoBlockSize)
+         isOk := _area:Create(_oStream, RuntimeState.MemoBlockSize)
       ELSE
          SELF:Error( FException(), ERDD.CREATE_MEMO, XSharp.Gencode.EG_CREATE, "FPTMemo.CreateMemFile")
       ENDIF
@@ -185,13 +203,30 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
    OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo ) AS LOGIC
       LOCAL isOk AS LOGIC
       #ifdef RDD_FPT
+         IF !SELF:IsOpen .AND. info?:CursorSource IS DBF VAR source .AND. source:Memo IS FPTMemo VAR memo
+            // Use the source's actual file even if SET MEMOEXT has changed.
+            SELF:FileName := memo:FileName
+            SELF:Extension := memo:Extension
+            SELF:BlockSize := memo:BlockSize
+            SELF:_ReadOnly := TRUE
+            SELF:_Shared := FALSE
+            SELF:_oStream := memo:_oStream
+            IF _oStream:Length < FoxHeader.FOXHEADER_LENGTH
+               _oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "FPTMemo.OpenMemFile")
+               RETURN FALSE
+            ENDIF
+            RETURN SELF:_area:Open(_oStream)
+         ENDIF
+         IF _oRdd:RejectStorageChange(__FUNCTION__)
+            RETURN FALSE
+         ENDIF
          SELF:Extension := SELF:_GetMemoExtFromDbfExt(info:FullName)
       #else
          SELF:Extension := DBV_MEMOEXT
       #endif
       isOk := SUPER:OpenMemFile(info)
       IF isOk
-         isOk := _area:Open(_oStream, _hFile)
+         isOk := _area:Open(_oStream)
       ELSE
          SELF:Error( FException(),ERDD.OPEN_MEMO, XSharp.Gencode.EG_OPEN ,"FPTMemo.OpenMemFile")
          isOk := FALSE
@@ -204,6 +239,9 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    OVERRIDE METHOD Zap() AS LOGIC
       IF SELF:IsOpen
+         IF _oRdd:RejectStorageChange(__FUNCTION__) .OR. !_oRdd:_CheckReadOnlyWrite()
+            RETURN FALSE
+         ENDIF
          IF SELF:Shared
             SELF:Error(FException(), Subcodes.ERDD_SHARED, Gencode.EG_LOCK, "FPTMemo.Zap")
          ENDIF
@@ -216,6 +254,13 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    METHOD BlobInfo(nOrdinal AS INT, oBlobInfo as XSharp.RDD.IBlobData) AS OBJECT
       LOCAL oResult := TRUE AS OBJECT
+      IF nOrdinal == DbInfo.BLOB_DIRECT_IMPORT .OR. ;
+         nOrdinal == DbInfo.BLOB_DIRECT_PUT .OR. ;
+         nOrdinal == DbInfo.BLOB_ROOT_PUT
+         IF !_oRdd:_CheckReadOnlyWrite() .OR. _oRdd:RejectStorageChange(__FUNCTION__)
+            RETURN FALSE
+         ENDIF
+      ENDIF
       SWITCH nOrdinal
 
       CASE DbInfo.BLOB_GET

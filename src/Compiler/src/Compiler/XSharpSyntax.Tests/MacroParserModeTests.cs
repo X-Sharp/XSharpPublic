@@ -98,6 +98,28 @@ namespace XSharp.Syntax.Tests
             Assert.True(HasErrors(macro, "xs"));
         }
 
+        /// <summary>
+        /// The FoxPro CAST in a macro: the full macro compiler compiles the macros of a FoxPro program as Vulcan, where CAST is no
+        /// keyword, so only the call Cast(a, b) compiles, with both parsers.
+        /// </summary>
+        [Fact]
+        public void FoxCast_InMacro_SameWithBothParsers()
+        {
+            foreach (var dialect in new[] { XSharpDialect.VO, XSharpDialect.Vulcan })
+            {
+                foreach (var macro in new[] { "CAST(x AS C(10))", "CAST(x AS (cType))", "{|x| CAST(x AS I NOT NULL)}" })
+                {
+                    Assert.True(HasErrors(macro, dialect, "antlr"), macro);
+                    Assert.True(HasErrors(macro, dialect, "xs"), macro);
+                }
+                foreach (var macro in new[] { "Cast(1, 2)", "Cast(1)", "{|cast| cast}" })
+                {
+                    Assert.False(HasErrors(macro, dialect, "xs"), macro);
+                    Assert.Equal(Transformed(macro, dialect, "antlr"), Transformed(macro, dialect, "xs"));
+                }
+            }
+        }
+
         [Fact]
         public void NewParserPath_IsTaken()
         {

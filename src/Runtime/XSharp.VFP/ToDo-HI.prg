@@ -12,10 +12,3 @@ FUNCTION InDbc( cDatabaseObjectName, cType ) AS LOGIC
     THROW NotImplementedException{}
     // RETURN FALSE
 
-/// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/istransactable/*" />
-[FoxProFunction("ISTRANSACTABLE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Stub, FoxCriticality.High)];
-FUNCTION IsTransactable( uArea ) AS LOGIC
-    THROW NotImplementedException{}
-    // RETURN FALSE
-

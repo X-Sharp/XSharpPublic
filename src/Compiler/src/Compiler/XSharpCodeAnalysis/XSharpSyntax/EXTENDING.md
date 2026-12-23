@@ -1,8 +1,8 @@
 # Extending the syntax of the Roslyn-style X# parser
 
 How to teach the new parser (`XSharp.Syntax`, `XsLanguageParser`) a new construct: a statement, an expression form, an
-entity, a clause or a dialect form. The parser serves the IDE (code model, colorization, incremental reparse); the compiler
-still parses with ANTLR (`XSharp.g4`). The worked example throughout is the FoxPro main program. A second, lexer-centred example (a new token type, nothing
+entity, a clause or a dialect form. The parser serves the IDE (code model, colorization, incremental reparse) and the compiler
+(default; `/parser:antlr` selects the ANTLR parser, `XSharp.g4`). The worked example throughout is the FoxPro main program. A second, lexer-centred example (a new token type, nothing
 changes in the tree) is `EXTENDING-example-raw-strings.md`.
 
 ## 0. The rule that decides everything: ANTLR is the reference
@@ -18,7 +18,7 @@ where the compiler reports one. So:
 
 ## 1. Tokens and keywords
 
-Token kinds **are** the ANTLR token types: `XsSyntaxKind` values 1..363 equal the `XSharpLexer` constants
+Token kinds **are** the ANTLR token types: `XsSyntaxKind` values 1..364 equal the `XSharpLexer` constants
 (`Generated\XSharp.tokens`), checked by a unit test; trivia kinds start at 900, node kinds at 1000. They stay that way.
 What the new parser replaced is the lexer *engine*, not the kinds: `XsNativeLexer` is a port of
 `XSharpLexer.NextToken` that writes (type, channel, start, stop) into arrays instead of creating ANTLR token objects, and
@@ -34,8 +34,14 @@ part of `XsSyntaxKind.cs`, and the native lexer.
   same recognition to `XsNativeLexer.cs` (a second implementation of `XSharpLexer`'s logic: it can drift). Then run
   the parity checks (`LexParityTests`, `XSharpSyntax.Bench --token-parity` / `--lex-parity` over the corpora): zero
   differences is the bar.
+- **A new form of a token that exists** (the FoxPro datetime literal `{^2019-01-04 10:11}` is still a `DATETIME_CONST`): change
+  the sub-lexer in `XSharpLexerCode.cs` and its port in `XsNativeLexer.cs`, with the same order of the conditions. The parser, the
+  bridge and the transformation need nothing. `NativeLexerTests` compares both lexers on short texts in every dialect
+  (`AssertSameAsAntlr`): add the new forms and malformed ones, where the end of the token is easy to get wrong.
 - Most X# keywords are also valid identifiers. Do not add a keyword to the "never an identifier" set unless the compiler
-  rejects it as a name; follow `IsIdentifierLike` and the soft-keyword handling in `XsLanguageParser.cs`.
+  rejects it as a name; follow `IsIdentifierLike` and the soft-keyword handling in `XsLanguageParser.cs`. A keyword that the
+  grammar lists in `keywordsoft` goes into two more lists, or its use as a name stops compiling: `s_softKeywords` in
+  `XsLanguageParser.cs` and `s_keywordSoft` in `Bridge/ContextBridge.Types.cs`.
 
 ## 2. The node: `Syntax.xml` and `XsSyntaxKind.cs`
 
@@ -179,6 +185,31 @@ XSharp.Syntax.Bench.exe --bridge-trees <folder> --out <dir> --gate --baseline <o
 3. The baselines (`bridge-baseline-corpus.tsv`, `bridge-baseline-fixtures.tsv`) list the files that are not compared (a syntax
    error, a preprocessor failure); update them only with `--update-baseline` and commit them with the change.
 
+### 8.2 The compiler: from the bridged context to the C# tree
+
+The tree transformation still walks ANTLR's context classes, but reads a bridged construct from the new tree. The FoxPro
+`CAST(expr AS type)` (`foxCastExpression`, `FoxCastExpressionSyntax`) shows all the places:
+
+Before that, the parser has to tell the cast from a call of a function `Cast()`. ANTLR tries the alternatives; the new parser looks
+ahead once (`IsFoxCastAt`): an `AS` directly between the parentheses makes it a cast. To find such a rule, look for everything else in
+the grammar that can put the same token there, and exclude it: the type of a query source (`Cast(FROM i AS INT IN x SELECT i)`), of an
+`OUT` argument (`Cast(OUT y AS INT)`, `Cast(OUT m.y AS INT)`) and of a codeblock parameter (inside its braces). Do not end the
+search at a token that an operand can contain (the comma of `Dictionary<INT, STRING>{}`). Each of these is a row of `FoxCast_BridgedTreeEqualsAntlr`.
+
+1. **Bridge** (`ContextBridge.Expressions.cs`, `case FoxCastExpressionSyntax`): build the context with `Origin(...)`, which gives
+   it a side object (`XsNode`) with the link to the node, and its children with `ChildExpr` (or `Child(...)`), so that they are
+   found by node. Match the tokens in source order. Without `Origin` the facts test (`CorpusFactsTests`) fails.
+2. **Lowering** (`XSharpTreeTransformation*.cs`): `ExitFoxCastExpression` calls `LowerFoxCast(context.XsNode)` when
+   `context.XsOrigin` is set. It reads the parts from the node (`o.Red<...>()`), the results of the children with `o.Node(child)`
+   (`o.NodeOpt` for an optional one), tokens with `o.Token(...)`, and puts the result with `n.Put(...)`. The rest is the code of the
+   ANTLR route. `LoweringGuardTests` fails when a `Lower...` method reads a context: read the part from the node instead. Do not add
+   the method to the lists of that test or raise a count there; they hold what is left of the move to the new tree and only shrink.
+3. **Errors after the parse** (`XSharpParseErrorAnalysis.cs`): a check of the construct there (the unknown type name of CAST) reads
+   the node in the same way.
+4. **Tests**: `CompilerBridgeTests` compares the bridged tree with ANTLR's, also for the forms that must stay a name or a call;
+   `XsNodeTests` compares the transformed trees. Then compile a small program with `/parser:antlr` and without, and compare the
+   output.
+
 ## 9. Checklist
 
 - [ ] Grammar rule read (or compiler changed first); rule cited in the parse method.
@@ -190,3 +221,4 @@ XSharp.Syntax.Bench.exe --bridge-trees <folder> --out <dir> --gate --baseline <o
 - [ ] Colors only for special tokens.
 - [ ] Tests green; diff tool gates (repo, fixtures, external) PASS; cause rule or oracle-allowlist change explained.
 - [ ] Gate 2 (`--bridge-trees ... --gate`, §8.1) PASS on repo, fixtures and external; a new form bridged, a kept reading allowlisted with its reason.
+- [ ] Lowering reads the node (§8.2); same C# tree and same errors as with `/parser:antlr`.

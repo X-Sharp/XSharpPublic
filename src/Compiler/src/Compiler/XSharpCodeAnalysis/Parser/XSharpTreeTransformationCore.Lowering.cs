@@ -1182,7 +1182,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    type = GenerateQualifiedName("System.Exception");
+                    type = GenerateQualifiedName(SystemQualifiedNames.Exception);
                 }
                 decl = _syntaxFactory.CatchDeclaration(
                     SyntaxFactory.OpenParenToken,
@@ -3060,7 +3060,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (o.Token(arg.Identifier) != null || o.Token(arg.VarKeyword) != null || arg.Type != null)
             {
                 var type = o.Token(arg.VarKeyword) != null ? null : o.Context<XP.DatatypeContext>(arg.Type);
-                return (refOut, null, o.Context<XP.VaridentifierContext>(arg.Identifier), type, null);
+                var id = o.Context<XP.VaridentifierContext>(arg.Identifier, arg.MKeyword.Node != null ? arg.MKeyword : arg.Identifier);
+                return (refOut, null, id, type, null);
             }
             if (refOut != null && refOut.Type == XP.OUT && arg.Expression is XS.LiteralExpressionSyntax nl && o.Token(nl.Token).Type == XP.NULL)
             {
@@ -3121,6 +3122,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         /// <summary>The name of a member binding node (<c>:Name</c> right after the <c>?</c>).</summary>
         private static XP.SimpleNameContext BindMemberName(XsOrigin o) => o.Context<XP.SimpleNameContext>(o.Red<XS.MemberBindingExpressionSyntax>().Name);
+
+        /// <summary>An element binding node (<c>[i]</c> right after the <c>?</c>).</summary>
+        private void LowerBindArrayAccess(XsNode n)
+        {
+            var o = n.Origin;
+            var eb = o.Red<XS.ElementBindingExpressionSyntax>();
+            n.Put(_syntaxFactory.ElementBindingExpression(eb.Arguments.Count == 0
+                ? EmptyBracketedArgumentList()
+                : o.Node(eb.Arguments[0], XsRole.Arguments).Get<BracketedArgumentListSyntax>()));
+        }
 
         /// <summary>The <c>iif</c> context of an <c>iifExpression</c>: both are built from the IIF node.</summary>
         private static XP.IifContext IifOf(XsOrigin o) => o.Own<XP.IifContext>(XsRole.Value);

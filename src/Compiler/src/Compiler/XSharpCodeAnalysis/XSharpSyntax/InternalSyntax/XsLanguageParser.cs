@@ -521,13 +521,28 @@ namespace XSharp.Syntax.InternalSyntax
             => CurrentKind == kind ? EatToken() : null;
 
         /// <summary>
-        /// Consumes an identifier (ID or a keyword that X# accepts as an identifier) or returns a missing ID. In FoxPro also NOT
+        /// Consumes an identifier (<see cref="IsIdentifierAt"/>) or returns a missing ID. In FoxPro also NOT
         /// (keywordsoft FOX_NOT, R682 <c>LOCAL and, or, not</c>), which <see cref="IsIdentifierLike"/> leaves out because NOT is a
         /// keyword of every dialect.
         /// </summary>
         internal XsGreenToken EatIdentifier()
-            => IsIdentifierLike(CurrentKind) || (CurrentKind == XsSyntaxKind.FOX_NOT && _options.Dialect == XSharpDialect.FoxPro)
+            => IsIdentifierAt(0) || (CurrentKind == XsSyntaxKind.FOX_NOT && _options.Dialect == XSharpDialect.FoxPro)
                 ? EatToken() : XsGreenToken.Missing(XsSyntaxKind.ID);
+
+        /// <summary>
+        /// The token at <paramref name="offset"/> is an identifier (XSharp.g4 1220): ID, a keyword that X# accepts as an identifier, or
+        /// a type keyword where <see cref="TypeKeywordIsName"/>.
+        /// </summary>
+        private bool IsIdentifierAt(int offset) => IsIdentifier(PeekKind(offset));
+
+        /// <summary><see cref="IsIdentifierAt"/> for the kind of a token that is already read.</summary>
+        private bool IsIdentifier(XsSyntaxKind kind) => IsIdentifierLike(kind) || (TypeKeywordIsName && IsTypeKeyword(kind));
+
+        /// <summary>
+        /// A type keyword (DATE, STRING, ARRAY, ...) is also a name: in the dialects without TYPE(value) conversions, the opposite of
+        /// AllowTypeAsNumber in XSharpParserCode.cs.
+        /// </summary>
+        private bool TypeKeywordIsName => _options.Dialect is XSharpDialect.FoxPro or XSharpDialect.XPP or XSharpDialect.Harbour;
 
         // ---------------------------------------------------------------------------------------------------------
         // End of statement, end of file, skipped tokens
@@ -739,7 +754,8 @@ namespace XSharp.Syntax.InternalSyntax
             // every dialect; a FoxPro name only where no operand follows, IsFoxNotNameAt) and EACH (the lexer keeps it a keyword only
             // behind FOR, where it is the FOR EACH keyword).
             XsSyntaxKind.THISFORM, XsSyntaxKind.THISACCESS, XsSyntaxKind.HELPSTRING, XsSyntaxKind.OLEPUBLIC, XsSyntaxKind.EXCLUDE,
-            XsSyntaxKind.NOINIT, XsSyntaxKind.FOX_AND, XsSyntaxKind.FOX_OR, XsSyntaxKind.FOX_XOR, XsSyntaxKind.THEN);
+            XsSyntaxKind.NOINIT, XsSyntaxKind.FOX_AND, XsSyntaxKind.FOX_OR, XsSyntaxKind.FOX_XOR, XsSyntaxKind.THEN,
+            XsSyntaxKind.FOX_CAST);
 
         private static bool[] CreateKindSet(params XsSyntaxKind[] kinds)
         {

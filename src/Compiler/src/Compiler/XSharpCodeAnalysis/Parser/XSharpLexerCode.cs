@@ -234,7 +234,14 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public bool HasPPMacros { get; private set; }
         public bool HasDocComments { get; private set; }
         public bool MustBeProcessed => HasPPMessages || HasPPUDCs || HasPPIncludes || HasPPMacros || HasPPIfdefs;
+        /// <summary>
+        /// Offset of the text of this lexer in the source file. Only used for expressions inside an interpolated string.
+        /// </summary>
         public int OffSet { get; set; } = 0;
+        /// <summary>
+        /// Current position including the offset. The positions of all tokens are based on this property.
+        /// </summary>
+        int CurrentIndex => InputStream.Index + OffSet;
         internal IList<ParseErrorData> LexErrors => _lexErrors;
         /// <summary>The old engine whatever the options ask for (the comparison tools); read at the first <see cref="NextToken"/>.</summary>
         internal bool ForceOldEngine { get; set; }
@@ -259,9 +266,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         bool _inDottedIdentifier = false;
         bool _currentLineIsPreprocessorDefinition = false;
+        int _currentPPDirective = 0;
         bool _beginOfStatement = true;
         bool _onTextLine = false;
         XSharpToken _lastToken = new(NL);
+        XSharpToken _previousToken = new(NL);
         readonly IList<ParseErrorData> _lexErrors = new List<ParseErrorData>();
         readonly IList<XSharpToken> _trivia = new List<XSharpToken>();
 
@@ -433,7 +442,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         #endregion
         void parseInit()
         {
-            _startCharIndex = InputStream.Index + OffSet;
+            _startCharIndex = CurrentIndex;
             _startColumn = Interpreter.Column;
             _startLine = Interpreter.Line;
             _tokenType = -2;
@@ -478,15 +487,27 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         void parseFoxProDate()
         {
-            // parse {^2019-01-04}
-            //       ....5....0...
+            // parse {^2019-01-04}, {^2019/01/04}, {^2019.01.04} and the datetimes
+            // {^2019-01-04 10:11:12}, {^2019/01/04,10:11}, {^2019-01-04T10:11:12}, {^2019-01-04 10:11 pm}
+            // VFP: {^yyyy-mm-dd[,][hh[:mm[:ss]][a|p]]}
             parseType(DATE_CONST);
             parseOne();     // {
             parseOne();     // ^
+            int dateSeparators = 0;
             bool done = false;
             while (!done)
             {
-                if (ExpectRange('0', '9') || Expect('-'))
+                var c = La(1);
+                if (ExpectRange('0', '9'))
+                {
+                    parseOne();
+                }
+                else if (_tokenType == DATE_CONST && dateSeparators < 2 && (c == '-' || c == '/' || c == '.'))
+                {
+                    dateSeparators += 1;
+                    parseOne();
+                }
+                else if (Expect('-'))
                 {
                     parseOne();
                 }
@@ -494,9 +515,25 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     parseType(DATETIME_CONST, 1);
                 }
+                else if (_tokenType == DATE_CONST && dateSeparators == 2 && (c == ' ' || c == '\t' || c == ',' || c == 'T' || c == 't')
+                    && foxDateNextIsDigit())
+                {
+                    // the time part follows the date
+                    parseType(DATETIME_CONST, 1);
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
+                }
                 else if (ExpectLower("am", true) || ExpectLower("pm", true))
                 {
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
                     parseType(DATETIME_CONST, 2);
+                }
+                else if ((c == ' ' || c == '\t') && foxDateNextIs('}'))
+                {
+                    // spaces before the closing brace
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
                 }
                 else if (Expect('}'))
                 {
@@ -507,10 +544,29 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     done = true;
                 }
-                if (this._textSb.Length > 13 && _tokenType == DATE_CONST)
+                if (this._textSb.Length > 13 && _tokenType == DATE_CONST && dateSeparators < 2)
                     done = true;
             }
             return;
+        }
+        // the first character after the current one and the blanks that follow it
+        int foxDateNextNonBlank()
+        {
+            var j = 2;
+            while (La(j) == ' ' || La(j) == '\t')
+                j++;
+            return La(j);
+        }
+        bool foxDateNextIsDigit()
+        {
+            var c = foxDateNextNonBlank();
+            return c >= '0' && c <= '9';
+        }
+        bool foxDateNextIs(char ch)
+        {
+            if (La(1) == ch)
+                return true;
+            return foxDateNextNonBlank() == ch;
         }
 
         bool parseToEol()
@@ -925,8 +981,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             while (!Eof() && !ExpectAny('\r', '\n'))
                 parseOne();
             parseType(TEXT_STRING_CONST);
-            Interpreter.Column += (InputStream.Index - _startCharIndex);
-            XSharpToken t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+            Interpreter.Column += (CurrentIndex - _startCharIndex);
+            XSharpToken t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
             Emit(t);
             _onTextLine = false;
             return t;
@@ -942,7 +998,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             //   for the syntax highlighting in VS we want to mark the comments in the proper color, so we generate separate tokens for the
             //   comments. These tokens are added to a list, because we are collecting them while determining the true nature of the SEMI token.
             parseOne(SEMI);
-            var t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+            var t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
             parseInit();
             do
             {
@@ -1060,7 +1116,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         private void setLastToken(XSharpToken t)
         {
             if (t.Channel == TokenConstants.DefaultChannel)
+            {
+                _previousToken = _lastToken;
                 _lastToken = t;
+            }
         }
 
 #if !VSPARSER
@@ -1383,6 +1442,15 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         }
                         switch (LastToken)
                         {
+                            case ID when _currentLineIsPreprocessorDefinition && _previousToken.Type == PP_DEFINE && !ModernSyntax:
+                                // #define CHARS [?*<>|] : the value of the define is a string, not an index
+                                parseString();
+                                break;
+                            case ID when !ModernSyntax && StartOfLine(_previousToken.Type) && _lastToken.StopIndex < _startCharIndex - 1
+                                && string.Equals(_lastToken.Text, "STORE", StringComparison.OrdinalIgnoreCase):
+                                // STORE ["] TO x : the value is a string, not an index (STORE[1] without a space stays an index)
+                                parseString();
+                                break;
                             case ID:
                             case RPAREN:
                             case RCURLY:
@@ -1400,7 +1468,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                                 {
                                     parseString();
                                 }
-                                else if (StartOfLine(LastToken) || IsKeyword(LastToken) || _currentLineIsPreprocessorDefinition)
+                                else if (StartOfLine(LastToken) || IsKeyword(LastToken) || (_currentLineIsPreprocessorDefinition && _currentPPDirective != PP_DEFINE))
                                 {
                                     parseOne(LBRKT);
                                 }
@@ -1795,8 +1863,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     else
                         parseOne(UNRECOGNIZED);
                 }
-                Interpreter.Column += (InputStream.Index - _startCharIndex);
-                t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+                Interpreter.Column += (CurrentIndex - _startCharIndex);
+                t = TokenFactory.Create(this.SourcePair, _tokenType, _textSb.ToString(), _tokenChannel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
                 Emit(t);
                 HandleNewLine();
                 if (t.Type == ML_COMMENT)
@@ -1822,6 +1890,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     t.Type = symtype;
                     _currentLineIsPreprocessorDefinition = true;
+                    _currentPPDirective = symtype;
                     HasPreprocessorTokens = true;
                     switch (symtype)
                     {
@@ -1973,7 +2042,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             if (_textSb.Length > 0)
             {
-                var token = TokenFactory.Create(this.SourcePair, type, _textSb.ToString(), channel, _startCharIndex, CharIndex - 1, _startLine, _startColumn) as XSharpToken;
+                var token = TokenFactory.Create(this.SourcePair, type, _textSb.ToString(), channel, _startCharIndex, CurrentIndex - 1, _startLine, _startColumn) as XSharpToken;
                 pendingTokens.Add(token);
                 parseInit();
             }
@@ -2716,7 +2785,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     //{"NOT", FOX_NOT}, // moved to core X# keywords
                     {"THEN", THEN},
                     {"XOR", FOX_XOR},
-                    {"M", FOX_M }                   // FoxPro allows LOCAL M.Name and PRIVATE M.Name
+                    {"M", FOX_M },                   // FoxPro allows LOCAL M.Name and PRIVATE M.Name
+                    {"CAST", FOX_CAST },
                 };
                 var vfpKeyWordAbbrev = new XSharpKeywords
                 {

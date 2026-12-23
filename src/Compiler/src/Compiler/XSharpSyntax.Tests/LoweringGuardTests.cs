@@ -159,8 +159,8 @@ namespace XSharp.Syntax.Tests
             ["XSharpTreeTransformationCore.EnterVoglobal"] = 1,
             // S2 Task 5: expressions (the option test of the statement inside #if LINEERRORHANDLING)
             ["XSharpTreeTransformationCore.GenerateExpressionStatement"] = 1,
-            // S2 Task 5: expressions (old-style assignment: an ANTLR type test of the XNode of a binary expression)
-            ["XSharpTreeTransformationCore.HandleExpressionStmt"] = 2,
+            // S2 Task 5: expressions (old-style assignment: an ANTLR type test of the XNode of a binary expression or a $ call)
+            ["XSharpTreeTransformationCore.RebuildOldStyleAssignment"] = 2,
             // S3: PutClass sets TypeData.Partial on the context and passes it to GetMembers and the type/namespace name check
             ["XSharpTreeTransformationCore.LowerClass"] = 1,
             // S3: the local is lowered by VisitLocalvar, on the context
@@ -211,8 +211,8 @@ namespace XSharp.Syntax.Tests
             ["XSharpTreeTransformationCore.PutVoglobal"] = 1,
             // S3: NeedsReturn reads the statement contexts, including the default CATCH LowerTry adds as generated contexts
             ["XSharpTreeTransformationRT.AddMissingReturnStatement"] = 1,
-            // S2 Task 5: expressions (old-style assignment and late-bound/macro LHS: ANTLR type tests of the XNode of expressions)
-            ["XSharpTreeTransformationRT.HandleExpressionStmt"] = 3,
+            // S2 Task 5: expressions (late-bound/macro LHS of an old-style assignment: an ANTLR type test of its XNode)
+            ["XSharpTreeTransformationRT.HandleExpressionStmt"] = 1,
             // S2 Task 5: expression type inference
             ["XSharpTreeTransformationRT.LowerParameterList"] = 1,
             // S4: the parse error analysis reads the XBase++ method body as contexts
@@ -226,6 +226,7 @@ namespace XSharp.Syntax.Tests
             "XSharpTreeTransformationCore.EnterVoglobal",
             "XSharpTreeTransformationCore.PutMethod",
             "XSharpTreeTransformationCore.PutProperty",
+            "XSharpTreeTransformationCore.RebuildOldStyleAssignment",
             "XSharpTreeTransformationRT.XppMethodBody",
         };
 

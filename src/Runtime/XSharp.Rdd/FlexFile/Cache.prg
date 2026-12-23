@@ -28,7 +28,7 @@ internal class Cache
     internal constructor(area as FlexArea )
         self:m_area := area
         self:Clear()
-    property Stream as FileStream GET m_area:Stream
+    property Stream as XSharp.IO.DbStream GET m_area:Stream
     destructor()
         self:lpBlocks := NULL
 

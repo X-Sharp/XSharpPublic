@@ -420,7 +420,7 @@ CLASS CursorAdapter
                     if oResult IS XSharp.RDD.Workarea var oRDD
                         if !SELF:AllowUpdate .and. ! SELF:AllowDelete .and. ! SELF:AllowInsert
                             if ! oRDD:ReadOnly
-                                SQLReflection.SetFieldValue(oRDD,"_ReadOnly", TRUE)
+                                oRDD:SetReadOnly(TRUE)
                             endif
                         endif
                     endif

@@ -78,6 +78,12 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:iniSettings:RessourcesFolder := SELF:ressourcesTextBox:Text
             SELF:iniSettings:GenerateOnlyHandledEvent := SELF:checkGenerateOnlyHandledEvent:Checked
             SELF:iniSettings:ExpandWithEndWith := SELF:checkExpandWithEndWith:Checked
+            SELF:iniSettings:ExpandElif := SELF:checkExpandElif:Checked
+            SELF:iniSettings:DisableFunctionIf := SELF:checkDisableFunctionIf:Checked
+            SELF:iniSettings:ExpandAbbreviations := SELF:checkExpandAbbreviations:Checked
+            SELF:iniSettings:HoistLocals := SELF:checkHoistLocals:Checked
+            SELF:iniSettings:PrefixTypeNameFields := SELF:checkPrefixTypeNameFields:Checked
+            SELF:iniSettings:FoxArraySupport := SELF:checkFoxArraySupport:Checked
 
             SELF:iniSettings:SeparateLibraryProjects := SELF:checkLibraryAsProject:Checked
             SELF:iniSettings:PlaceSolutionInSameDirectory := SELF:checkSlnWithProject:Checked
@@ -91,6 +97,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:iniSettings:XSharpReferences := (XSharpReferenceMode) Math.Max( 0, SELF:comboXSharpReferences:SelectedIndex )
             SELF:iniSettings:XSharpPackageVersion := SELF:textXSharpPackageVersion:Text:Trim()
             SELF:iniSettings:SolutionFormat := (SolutionFormat) Math.Max( 0, SELF:comboSolutionFormat:SelectedIndex )
+            SELF:iniSettings:TargetPlatform := (TargetPlatform) Math.Max( 0, SELF:comboTargetPlatform:SelectedIndex )
 			//
 			VAR defFolders := ""
 			FOREACH lvi AS ListViewItem IN SELF:listFolders:Items
@@ -137,6 +144,12 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:checkKeepFoxProEventName:Checked := SELF:iniSettings:KeepFoxProEventName
             SELF:checkGenerateOnlyHandledEvent:Checked := SELF:iniSettings:GenerateOnlyHandledEvent
             SELF:checkExpandWithEndWith:Checked := SELF:iniSettings:ExpandWithEndWith
+            SELF:checkExpandElif:Checked := SELF:iniSettings:ExpandElif
+            SELF:checkDisableFunctionIf:Checked := SELF:iniSettings:DisableFunctionIf
+            SELF:checkExpandAbbreviations:Checked := SELF:iniSettings:ExpandAbbreviations
+            SELF:checkHoistLocals:Checked := SELF:iniSettings:HoistLocals
+            SELF:checkPrefixTypeNameFields:Checked := SELF:iniSettings:PrefixTypeNameFields
+            SELF:checkFoxArraySupport:Checked := SELF:iniSettings:FoxArraySupport
 
             SELF:checkLibraryAsProject:Checked := SELF:iniSettings:SeparateLibraryProjects
             SELF:checkSlnWithProject:Checked := SELF:iniSettings:PlaceSolutionInSameDirectory
@@ -148,6 +161,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:comboXSharpReferences:SelectedIndex := (INT) SELF:iniSettings:XSharpReferences
             SELF:textXSharpPackageVersion:Text := SELF:iniSettings:XSharpPackageVersion
             SELF:comboSolutionFormat:SelectedIndex := (INT) SELF:iniSettings:SolutionFormat
+            SELF:comboTargetPlatform:SelectedIndex := (INT) SELF:iniSettings:TargetPlatform
             VAR installFolder := XPorterSettings.XSharpInstallFolder
             VAR installed := IIF( String.IsNullOrEmpty( installFolder ), "", ;
                 XPorterSettings.FindXSharpPackageVersion( System.IO.Path.Combine( installFolder, "Nuget" ) ) )

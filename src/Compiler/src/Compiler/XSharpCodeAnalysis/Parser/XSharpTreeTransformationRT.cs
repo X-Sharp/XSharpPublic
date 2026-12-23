@@ -782,33 +782,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // so we need to 'rebuild' the expression
                     exprCtx.SetSequencePoint(exprCtx.Start, exprCtx.Stop);
                     var expr = exprCtx.Get<ExpressionSyntax>();
-                    if (expr is BinaryExpressionSyntax bin)
+                    if (expr is BinaryExpressionSyntax || expr is InvocationExpressionSyntax)
                     {
-                        bool nestedAssign = false;
-                        var xNode1 = bin.XNode.ContextOf() as XP.BinaryExpressionContext;
-                        var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
-                        if (bin.Left is BinaryExpressionSyntax binLeft)
+                        // x = y = z, x = y > z and x = a AND b are parsed as (x = y) = z, (x = y) > z and (x = a) AND b
+                        var RHS = RebuildOldStyleAssignment(expr, out var LHS);
+                        var oldStyleAssign = RHS != null;
+                        if (oldStyleAssign)
                         {
-                            if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
-                            {
-                                nestedAssign = binLeft.XNode.ContextOf() is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
-                            }
-                        }
-                        if (oldStyleAssign || nestedAssign)
-                        {
-                            ExpressionSyntax RHS = bin.Right;
-                            ExpressionSyntax LHS = bin.Left;
-                            if (nestedAssign)
-                            {
-                                // check for x = y = z, but also x = y > z
-                                var Left = (BinaryExpressionSyntax)LHS;
-                                LHS = Left.Left;
-                                RHS = _syntaxFactory.BinaryExpression(
-                                                    bin.Kind,
-                                                    Left.Right,
-                                                    bin.OperatorToken,
-                                                    bin.Right);
-                            }
                             // check to see if the LHS is Late bound access
                             // because we need to generate a IVarPut() then
                             var left = LHS.XNode.ContextOf();
@@ -828,8 +808,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                             else
                             {
-                                expr = MakeSimpleAssignment(bin.Left, bin.Right);
-                                RegisterParamAssign(bin.Left.XNode.GetText());
+                                expr = MakeSimpleAssignment(LHS, RHS);
+                                RegisterParamAssign(LHS.XNode.GetText());
                             }
                         }
                         if (oldStyleAssign && !HasOptionAt(CompilerOption.AllowOldStyleAssignments, exprCtx))
@@ -1139,6 +1119,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             CheckForFileWideVar(name, context, true);
             var fieldInfo = findVar(name);
+            if (fieldInfo != null && fieldInfo.IsUnknown)
+            {
+                // FoxPro: name.member (/fox3) registered name as an unknown alias or variable. LOCAL name decides.
+                CurrentMember?.Data.Fields?.Remove(fieldInfo.Name);
+                fieldInfo = null;
+            }
             if (fieldInfo == null || fieldInfo.IsFileWidePublic)
             {
                 var alias = XSharpSpecialNames.LocalPrefix;
@@ -1154,6 +1140,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (CurrentMember == null)
                 return null;
             var field = CurrentMember.Data.GetField(name);
+            if (field != null && field.IsUnknown)
+            {
+                // FoxPro: name.member (/fox3) registered name as an unknown alias or variable.
+                // A later declaration (PUBLIC, PRIVATE, PARAMETERS ...) of that name decides what it is.
+                CurrentMember.Data.Fields.Remove(field.Name);
+                field = null;
+            }
             if (field != null)
             {
                 if (field.IsPublic)
@@ -1972,11 +1965,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.ExitAccessMember(context);
         }
 
+        // FoxPro: m.x names the variable x, also when x is a parameter.
+        // Without this an assignment m.x = value would not be copied back to a parameter passed by reference.
+        private MemVarFieldInfo GetParamField(string name)
+        {
+            var info = CurrentMember.Data.GetField(name);
+            if (info == null && _options.Dialect == XSharpDialect.FoxPro && name.Length > 2 && (name[0] == 'm' || name[0] == 'M') && name[1] == '.')
+            {
+                info = CurrentMember.Data.GetField(name.Substring(2));
+            }
+            return info;
+        }
+
+        public override void ExitDoStmt([NotNull] XP.DoStmtContext context)
+        {
+            base.ExitDoStmt(context);
+            // DO .. WITH passes variables by reference, so the called procedure may change them.
+            // When such a variable is a parameter of the current function then it must be copied back to our caller.
+            if (CurrentMember != null && context.ArgList != null)
+            {
+                foreach (var arg in context.ArgList._Args)
+                {
+                    if (arg.Expr != null && arg.Expr.Get<ExpressionSyntax>() is IdentifierNameSyntax)
+                    {
+                        RegisterParamAssign(arg.Expr.GetText());
+                    }
+                }
+            }
+        }
         protected void RegisterParamAssign(string name)
         {
             if (CurrentMember != null)
             {
-                var info = CurrentMember.Data.GetField(name);
+                var info = GetParamField(name);
                 if (info != null && info.IsParameter)
                 {
                     CurrentMember.Data.ParameterAssign = true;
@@ -1988,7 +2009,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (CurrentMember != null)
             {
-                var info = CurrentMember.Data.GetField(name);
+                var info = GetParamField(name);
                 if (info != null && info.IsParameter)
                 {
                     CurrentMember.Data.ParameterAccess = true;
@@ -3424,6 +3445,30 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     case XSharpIntrinsicNames.Cast2Psz:
                         if (GenerateString2Psz(context, argListContext, name))
                             return;
+                        break;
+                    case XSharpIntrinsicNames.Parameters when _options.Dialect == XSharpDialect.FoxPro:
+                        // FoxPro: PARAMETERS() returns the number of parameters passed to the routine, like PCOUNT().
+                        // A routine without the CLIPPER calling convention, such as FUNCTION f(), gets the number of its
+                        // declared parameters (VFP returns 0 there). Otherwise the runtime function PARAMETERS() is called.
+                        bool noArgs = true;
+                        if (argListContext != null)
+                        {
+                            foreach (var arg in argListContext._Args)
+                                noArgs = noArgs && arg.Expr == null;
+                        }
+                        if (CurrentEntity != null && CurrentMember != null && noArgs)
+                        {
+                            if (CurrentMember.Data.HasClipperCallingConvention || CurrentEntity.isScript())
+                            {
+                                if (GenerateClipCallFunc(context, argListContext, XSharpIntrinsicNames.PCount))
+                                    return;
+                            }
+                            else
+                            {
+                                context.Put(GenerateLiteral(CurrentMember.Params?._Params.Count ?? 0));
+                                return;
+                            }
+                        }
                         break;
                     case XSharpIntrinsicNames.PCount:
                     case XSharpIntrinsicNames.ArgCount:

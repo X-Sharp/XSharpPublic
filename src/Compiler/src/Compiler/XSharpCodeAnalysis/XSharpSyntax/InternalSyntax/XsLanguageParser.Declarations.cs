@@ -346,12 +346,12 @@ namespace XSharp.Syntax.InternalSyntax
                 case AttributeOwner.EnumMember:
                     return IsNameLike(kind);
                 case AttributeOwner.Parameter:
-                    return IsIdentifierLike(kind) || kind == XsSyntaxKind.SELF;     // [attributes] SELF name (extension method)
+                    return IsIdentifier(kind) || kind == XsSyntaxKind.SELF;     // [attributes] SELF name (extension method)
                 case AttributeOwner.Accessor:
                     return IsAccessorModifier(kind) || kind is XsSyntaxKind.GET or XsSyntaxKind.SET or XsSyntaxKind.INIT or XsSyntaxKind.ADD
                         or XsSyntaxKind.REMOVE or XsSyntaxKind.UDCSEP;
                 default:
-                    return IsIdentifierLike(kind);       // IN and OUT are soft keywords
+                    return IsIdentifier(kind);       // IN and OUT are soft keywords
             }
         }
 
@@ -437,7 +437,7 @@ namespace XSharp.Syntax.InternalSyntax
         {
             IdentifierNameSyntax? name = null;
             XsGreenToken? assign = null;
-            if (IsIdentifierLike(CurrentKind) && PeekKind(1) is XsSyntaxKind.ASSIGN_OP or XsSyntaxKind.EQ && _index + 1 < close)
+            if (IsIdentifierAt(0) && PeekKind(1) is XsSyntaxKind.ASSIGN_OP or XsSyntaxKind.EQ && _index + 1 < close)
             {
                 name = XsSyntaxFactory.IdentifierName(EatToken());
                 assign = EatToken();
@@ -681,7 +681,7 @@ namespace XSharp.Syntax.InternalSyntax
                 while (true)
                 {
                     var expression = CurrentKind is XsSyntaxKind.COMMA or XsSyntaxKind.RBRKT || IsEndOfStatement ? null : ParseExpression();
-                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, expression));
+                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, null, null, expression));
                     if (CurrentKind == XsSyntaxKind.COMMA && separatorKind != XsSyntaxKind.RBRKT)
                     {
                         separatorKind = XsSyntaxKind.COMMA;
@@ -2647,11 +2647,11 @@ namespace XSharp.Syntax.InternalSyntax
                 return false;
             }
             int i = offset + 1;
-            if (IsIdentifierLike(PeekKind(i)) && PeekKind(i + 1) == XsSyntaxKind.IN)
+            if (IsIdentifierAt(i) && PeekKind(i + 1) == XsSyntaxKind.IN)
             {
                 return true;
             }
-            return ScanType(ref i) && IsIdentifierLike(PeekKind(i)) && PeekKind(i + 1) == XsSyntaxKind.IN;
+            return ScanType(ref i) && IsIdentifierAt(i) && PeekKind(i + 1) == XsSyntaxKind.IN;
         }
 
         /// <summary>
@@ -2664,7 +2664,7 @@ namespace XSharp.Syntax.InternalSyntax
             // XSharp.g4: foxdll
             var modifiers = ParseModifiers();
             var declareKeyword = EatToken();
-            var returnType = IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.IN ? null : ParseType();
+            var returnType = IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.IN ? null : ParseType();
             var identifier = EatIdentifier();
             var inKeyword = EatToken(XsSyntaxKind.IN);
             var dllName = EatIdentifier();
@@ -2706,7 +2706,7 @@ namespace XSharp.Syntax.InternalSyntax
             var attributeLists = ParseAttributeListsOrSkip(AttributeOwner.Parameter);
             var type = ParseType();
             var address = TryEatToken(XsSyntaxKind.ADDROF);
-            var identifier = IsIdentifierLike(CurrentKind) ? EatToken() : null;
+            var identifier = IsIdentifierAt(0) ? EatToken() : null;
             return XsSyntaxFactory.FoxDllParameter(attributeLists, type, address, identifier);
         }
 
@@ -2766,7 +2766,7 @@ namespace XSharp.Syntax.InternalSyntax
         private TypeParameterSyntax ParseTypeParameter()
         {
             var attributeLists = ParseAttributeListsOrSkip(AttributeOwner.TypeParameter);
-            var variance = CurrentKind is XsSyntaxKind.IN or XsSyntaxKind.OUT && IsIdentifierLike(PeekKind(1)) ? EatToken() : null;
+            var variance = CurrentKind is XsSyntaxKind.IN or XsSyntaxKind.OUT && IsIdentifierAt(1) ? EatToken() : null;
             return XsSyntaxFactory.TypeParameter(attributeLists, variance, EatIdentifier());
         }
 
@@ -3057,7 +3057,7 @@ namespace XSharp.Syntax.InternalSyntax
             var unsafeKeyword = TryEatToken(XsSyntaxKind.UNSAFE);
             IdentifierNameSyntax? alias = null;
             XsGreenToken? aliasAssign = null;
-            if (IsIdentifierLike(CurrentKind) && PeekKind(1) is XsSyntaxKind.ASSIGN_OP or XsSyntaxKind.EQ)
+            if (IsIdentifierAt(0) && PeekKind(1) is XsSyntaxKind.ASSIGN_OP or XsSyntaxKind.EQ)
             {
                 alias = XsSyntaxFactory.IdentifierName(EatToken());
                 aliasAssign = EatToken();

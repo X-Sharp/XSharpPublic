@@ -337,6 +337,10 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 return ParseTupleExpression();                                              // XSharp.g4: primary #tupleExpression
             }
+            if (kind == XsSyntaxKind.FOX_CAST && IsFoxCastAt(0))
+            {
+                return ParseFoxCast();                                                      // XSharp.g4: primary #foxCastExpression
+            }
             if (kind is XsSyntaxKind.DELEGATE or XsSyntaxKind.ASYNC && IsAnonymousMethodAt(0))
             {
                 return ParseAnonymousMethod();                                              // XSharp.g4: primary #codeblockExpression (anonymousMethodExpression)
@@ -346,7 +350,7 @@ namespace XSharp.Syntax.InternalSyntax
                 // XSharp.g4: primary #ctorCall with datatype #arrayOfType: ARRAY OF INT {5} [initializer]
                 return ParseObjectCreation(ParseType());
             }
-            if (IsIdentifierLike(kind) && PeekKind(1) == XsSyntaxKind.COLONCOLON)
+            if (IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.COLONCOLON)
             {
                 // XSharp.g4: primary #typeExpression with aliasedName #globalQualifiedName / #aliasQualifiedName: GLOBAL::Name,
                 // alias::Name. GLOBAL is the alias here, never the GLOBAL entity (IsEntityKeywordAt wants a name
@@ -721,6 +725,101 @@ namespace XSharp.Syntax.InternalSyntax
             return XsSyntaxFactory.TupleExpression(tupleKeyword, open, _pool.ToListAndFree(arguments), close);
         }
 
+        /// <summary>
+        /// The CAST at <paramref name="offset"/> (a keyword in FoxPro only, the lexer decides) starts XSharp.g4 primary
+        /// #foxCastExpression: an AS follows the expression between its parentheses. Without it CAST is a name: Cast(a, b),
+        /// Cast(x), cast := 1. The AS of a query source (Cast(FROM i AS INT IN x SELECT i)) belongs to the query, the AS of an OUT
+        /// argument (Cast(OUT y AS INT)) to the declaration. A comma does not end the search, it can be in a type argument list:
+        /// CAST(Dictionary&lt;INT, STRING&gt;{} AS C).
+        /// </summary>
+        private bool IsFoxCastAt(int offset)
+        {
+            if (PeekKind(offset + 1) != XsSyntaxKind.LPAREN)
+            {
+                return false;
+            }
+            int depth = 0;
+            int braces = 0;
+            for (int i = offset + 1; ; i++)
+            {
+                switch (PeekKind(i))
+                {
+                    case XsSyntaxKind.LCURLY:
+                        braces++;
+                        depth++;
+                        break;
+                    case XsSyntaxKind.LPAREN:
+                    case XsSyntaxKind.LBRKT:
+                        depth++;
+                        break;
+                    case XsSyntaxKind.RCURLY:
+                        braces--;
+                        depth--;
+                        break;
+                    case XsSyntaxKind.RPAREN:
+                    case XsSyntaxKind.RBRKT:
+                        if (--depth == 0)
+                        {
+                            return false;
+                        }
+                        break;
+                    case XsSyntaxKind.AS when depth == 1 && PeekKind(i - 2) is not (XsSyntaxKind.FROM or XsSyntaxKind.JOIN or XsSyntaxKind.OUT) &&
+                        !(IsFoxMPrefixAt(i - 3) && PeekKind(i - 4) == XsSyntaxKind.OUT):     // OUT m.y AS type
+                        return true;
+                    case XsSyntaxKind.EOS when braces <= 0 || IsEntityKeywordAt(i + 1):     // a codeblock may have several lines
+                    case XsSyntaxKind.EndOfFileToken:
+                        return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// XSharp.g4 primary #foxCastExpression: CAST '(' expression AS (type ['(' width [',' decimals] ')'] | '(' expression ')')
+        /// [[NOT] NULL] ')'. The caller checked <see cref="IsFoxCastAt"/>. An unknown type name is an error of
+        /// XSharpParseErrorAnalysis, not of the parser. Resync: none, a missing part is a missing token or name.
+        /// </summary>
+        private FoxCastExpressionSyntax ParseFoxCast()
+        {
+            // XSharp.g4: primary #foxCastExpression
+            var castKeyword = EatToken();
+            var open = EatToken();
+            var context = EnterBracketContext();
+            var value = ParseExpression();
+            var asKeyword = EatToken(XsSyntaxKind.AS);
+            XsGreenToken? type = null, typeOpen = null, comma = null, typeClose = null;
+            ExpressionSyntax? target = null, width = null, decimals = null;
+            if (CurrentKind != XsSyntaxKind.LPAREN)
+            {
+                type = IsFoxCastType(CurrentKind) ? EatToken() : EatToken(XsSyntaxKind.ID);
+            }
+            if (CurrentKind == XsSyntaxKind.LPAREN)
+            {
+                typeOpen = EatToken();
+                if (type == null)
+                {
+                    target = ParseExpression();
+                }
+                else
+                {
+                    width = ParseExpression();
+                    comma = TryEatToken(XsSyntaxKind.COMMA);
+                    decimals = comma != null ? ParseExpression() : null;
+                }
+                typeClose = EatToken(XsSyntaxKind.RPAREN);
+            }
+            var notKeyword = TryEatToken(XsSyntaxKind.FOX_NOT);
+            var nullKeyword = notKeyword != null ? EatToken(XsSyntaxKind.NULL) : TryEatToken(XsSyntaxKind.NULL);
+            LeaveBracketContext(context);
+            var close = EatToken(XsSyntaxKind.RPAREN);
+            return XsSyntaxFactory.FoxCastExpression(castKeyword, open, value, asKeyword, type, typeOpen, target, width, comma, decimals,
+                typeClose, notKeyword, nullKeyword, close);
+        }
+
+        /// <summary>The Type tokens of XSharp.g4 #foxCastExpression: the names (C, N, LOGICAL, ...) and the types that are keywords in FoxPro.</summary>
+        private static bool IsFoxCastType(XsSyntaxKind kind)
+            => kind is XsSyntaxKind.ID or XsSyntaxKind.CHAR or XsSyntaxKind.CURRENCY or XsSyntaxKind.DATE or XsSyntaxKind.DATETIME
+                or XsSyntaxKind.FLOAT or XsSyntaxKind.FOX_M or XsSyntaxKind.INT;
+
         /// <summary>XSharp.g4 primary #macro / #macroName: '&amp;' followed by '(' expression ')' or a name, at the '&amp;'.</summary>
         private UnaryExpressionSyntax ParseMacro()
         {
@@ -831,14 +930,14 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// The tokens behind the ')' of a cast whose type is not a single type keyword that CanFollowCast (XSharpParserCode.cs, from
-        /// Roslyn's LanguageParser) rejects and that can start an expression (operators, openers and the soft keywords DEFAULT, SWITCH
-        /// and ASTYPE); the other tokens of its list (')', ',', EOS, the assignment and comparison operators, ...) cannot start the
-        /// operand anyway.
+        /// Roslyn's LanguageParser) rejects and that can start an expression (operators, openers, the soft keywords DEFAULT, SWITCH
+        /// and ASTYPE, and the FoxPro operators AND, OR and XOR, which can also be names); the other tokens of its list (')', ',', EOS,
+        /// the assignment and comparison operators, ...) cannot start the operand anyway.
         /// </summary>
         private static bool IsRejectedCastFollower(XsSyntaxKind kind)
             => kind is XsSyntaxKind.PLUS or XsSyntaxKind.MINUS or XsSyntaxKind.TILDE or XsSyntaxKind.AMP or XsSyntaxKind.INC or XsSyntaxKind.DEC
                 or XsSyntaxKind.COLON or XsSyntaxKind.DOT or XsSyntaxKind.LT or XsSyntaxKind.DEFAULT or XsSyntaxKind.SWITCH or XsSyntaxKind.ASTYPE
-                or XsSyntaxKind.IS;
+                or XsSyntaxKind.IS or XsSyntaxKind.FOX_AND or XsSyntaxKind.FOX_OR or XsSyntaxKind.FOX_XOR;
 
         /// <summary>
         /// The token at <paramref name="offset"/> starts the operand of a cast: an expression start, and for a soft keyword (NINT,
@@ -1070,12 +1169,13 @@ namespace XSharp.Syntax.InternalSyntax
                     case XsSyntaxKind.DEC when !stopAtIncrement:
                         expression = XsSyntaxFactory.PostfixUnaryExpression(expression, EatToken());
                         break;
-                    case XsSyntaxKind.ALIAS when IsAliasLeft(expression):
+                    case XsSyntaxKind.ALIAS when IsAliasLeft(expression) && !IsFieldOfTypeKeywordArea(expression):
                         {
                             // 978..995 aliasExpression, a BinaryExpression with '->' (as ANTLR reads it):
                             // - #aliasedField (CUSTOMER->NAME, (nArea)->NAME, FIELD->NAME, FIELD->a->NAME): an identifier, '(identifier)'
-                            //   or FIELD on the left and a name not followed by '(' on the right; the right side is the name alone, so
-                            //   what follows (.Length, :Redim(), ++) applies to the whole alias expression;
+                            //   or FIELD on the left and a name on the right, not followed by '(' unless FIELD, or MEMVAR with the memvar
+                            //   option, is on the left (CUSTOMER->NAME(1) is a call in the work area, FIELD->a->NAME(1) a call or element
+                            //   of the field); the right side is the name alone, so what follows (.Length, :Redim(), ++) applies to the whole alias expression;
                             // - #aliasedFieldLate, '&' on the right behind the same left sides (CUSTOMER->&cField, FIELD->a->&cField): the
                             //   '&' takes an operand with its calls, indices and members (&aFields[1], as the macro compiler does), but
                             //   no operator. ANTLR takes the whole rest, so that CUSTOMER->&cField := 1 assigns to cField;
@@ -1088,13 +1188,14 @@ namespace XSharp.Syntax.InternalSyntax
                             EnterLevel();   // a->b->c: the right side recurses through ParseTerm; one nesting level (MaxNestingDepth)
                             try
                             {
-                                if (IsAliasFieldLeft(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) is not (XsSyntaxKind.LPAREN or XsSyntaxKind.ALIAS))
+                                if (IsAliasFieldLeft(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) != XsSyntaxKind.ALIAS &&
+                                    (PeekKind(1) != XsSyntaxKind.LPAREN || IsFieldName(expression) || (IsMemvarName(expression) && HasMemvarsAt(0))))
                                 {
                                     right = XsSyntaxFactory.NameExpression(EatToken());
                                 }
                                 else if (IsFieldName(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.ALIAS &&
                                     (PeekKind(2) == XsSyntaxKind.AMP ||
-                                     (IsIdentifierLike(PeekKind(2)) && PeekKind(3) is not (XsSyntaxKind.LPAREN or XsSyntaxKind.ALIAS))))
+                                     (IsIdentifierLike(PeekKind(2)) && PeekKind(3) != XsSyntaxKind.ALIAS)))
                                 {
                                     // FIELD ALIAS Alias=identifier ALIAS Field=identifier: one aliasedField (or aliasedFieldLate)
                                     var alias = XsSyntaxFactory.NameExpression(EatToken());
@@ -1176,16 +1277,27 @@ namespace XSharp.Syntax.InternalSyntax
         /// The left side of '->' that XSharp.g4 #aliasedField / #aliasedMemvar accept: an identifier (FIELD and MEMVAR included, both
         /// soft keywords) or an identifier in parentheses ((nArea)->NAME).
         /// </summary>
-        private static bool IsAliasFieldLeft(ExpressionSyntax expression) => expression switch
+        private bool IsAliasFieldLeft(ExpressionSyntax expression) => expression switch
         {
-            NameExpressionSyntax name => IsIdentifierLike(name.Identifier.Kind),
-            ParenthesizedExpressionSyntax paren => paren.Expressions.Count == 1 && paren.Expressions[0] is NameExpressionSyntax inner && IsIdentifierLike(inner.Identifier.Kind),
+            NameExpressionSyntax name => IsIdentifier(name.Identifier.Kind),
+            ParenthesizedExpressionSyntax paren => paren.Expressions.Count == 1 && paren.Expressions[0] is NameExpressionSyntax inner && IsIdentifier(inner.Identifier.Kind),
             _ => false,
         };
 
         /// <summary>The left side XSharp.g4 aliasExpression accepts at all: an identifier or '( expr )'. Behind anything else a '->' is unexpected.</summary>
-        private static bool IsAliasLeft(ExpressionSyntax expression)
+        private bool IsAliasLeft(ExpressionSyntax expression)
             => IsAliasFieldLeft(expression) || expression is ParenthesizedExpressionSyntax { Expressions.Count: 1 };
+
+        /// <summary>
+        /// At the '->' of (DATE)->NAME or (DATE)->&amp;cField where a type keyword is no name (<see cref="TypeKeywordIsName"/>): the forms
+        /// that XSharp.g4 aliasExpression has for '(' identifier ')', so ANTLR rejects the keyword. (DATE)->(expr) and (DATE)->NAME(1)
+        /// have an expression in the parentheses.
+        /// </summary>
+        private bool IsFieldOfTypeKeywordArea(ExpressionSyntax left)
+            => !TypeKeywordIsName && left is ParenthesizedExpressionSyntax { Expressions.Count: 1 } paren &&
+                paren.Expressions[0] is NameExpressionSyntax area && IsTypeKeyword(area.Identifier.Kind) &&
+                (PeekKind(1) == XsSyntaxKind.AMP ||
+                 (IsIdentifierLike(PeekKind(1)) && PeekKind(2) is not (XsSyntaxKind.LPAREN or XsSyntaxKind.ALIAS)));
 
         /// <summary>
         /// The field of XSharp.g4 #aliasedFieldLate, at the '&amp;': a name or '( expr )' with the calls, indices and members behind it. A
@@ -1223,6 +1335,9 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>The left side is FIELD (XSharp.g4 #aliasedField: FIELD ALIAS (Alias=identifier ALIAS)? Field=identifier).</summary>
         private static bool IsFieldName(ExpressionSyntax expression) => expression is NameExpressionSyntax name && name.Identifier.Kind == XsSyntaxKind.FIELD;
+
+        /// <summary>The left side is MEMVAR (XSharp.g4 {HasMemVars}? #aliasedMemvar: MEMVAR ALIAS VarName=identifier).</summary>
+        private static bool IsMemvarName(ExpressionSyntax expression) => expression is NameExpressionSyntax name && name.Identifier.Kind == XsSyntaxKind.MEMVAR;
 
         /// <summary>
         /// The token at <paramref name="offset"/> starts a boundExpression behind '?' (XSharp.g4 #bindMemberAccess: '.' or ':',
@@ -1415,19 +1530,24 @@ namespace XSharp.Syntax.InternalSyntax
                         refKind = EatToken();
                     }
                     XsGreenToken? varKeyword = null;
+                    XsGreenToken? mKeyword = null;
+                    XsGreenToken? mDot = null;
                     XsGreenToken? identifier = null;
                     XsGreenToken? asKeyword = null;
                     TypeSyntax? type = null;
                     if (refKind?.Kind == XsSyntaxKind.OUT)
                     {
-                        if (CurrentKind == XsSyntaxKind.VAR && IsIdentifierLike(PeekKind(1)))
+                        int nameAt = IsFoxMPrefixAt(0) ? 2 : 0;
+                        if (CurrentKind == XsSyntaxKind.VAR && (IsFoxMPrefixAt(1) || IsIdentifierAt(1)))
                         {
-                            varKeyword = EatToken();                                        // OUT VAR name
+                            varKeyword = EatToken();                                        // OUT VAR [M.]name
+                            (mKeyword, mDot) = TryEatFoxMPrefix();
                             identifier = EatToken();
                         }
-                        else if (IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.AS)
+                        else if (IsIdentifierAt(nameAt) && PeekKind(nameAt + 1) == XsSyntaxKind.AS)
                         {
-                            identifier = EatToken();                                        // OUT name AS type
+                            (mKeyword, mDot) = TryEatFoxMPrefix();
+                            identifier = EatToken();                                        // OUT [M.]name AS type
                             asKeyword = EatToken();
                             type = ParseType();
                         }
@@ -1449,7 +1569,7 @@ namespace XSharp.Syntax.InternalSyntax
                     {
                         expression = CreateMissingName();                                   // g4 1029 unnamedArgument: an expression
                     }
-                    builder.Add(XsSyntaxFactory.Argument(refKind, varKeyword, identifier, asKeyword, type, expression));
+                    builder.Add(XsSyntaxFactory.Argument(refKind, varKeyword, mKeyword, mDot, identifier, asKeyword, type, expression));
                     if (CurrentKind != XsSyntaxKind.COMMA)
                     {
                         break;
@@ -1481,7 +1601,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 while (true)
                 {
-                    if (!IsIdentifierLike(PeekKind(i)))
+                    if (!IsIdentifierAt(i))
                     {
                         return false;
                     }
@@ -1564,7 +1684,7 @@ namespace XSharp.Syntax.InternalSyntax
                     return true;
                 case XsSyntaxKind.LPAREN:
                     return PeekKind(i + 2) == XsSyntaxKind.RPAREN ? PeekKind(i + 3) == XsSyntaxKind.LCURLY
-                        : IsIdentifierLike(PeekKind(i + 2)) && IsParameterDeclMod(PeekKind(i + 3));
+                        : IsIdentifierAt(i + 2) && IsParameterDeclMod(PeekKind(i + 3));
                 default:
                     return false;
             }
@@ -1733,9 +1853,9 @@ namespace XSharp.Syntax.InternalSyntax
             XsGreenToken? closePipe = null;
             if (openPipe.Kind == XsSyntaxKind.PIPE)
             {
-                if (IsIdentifierLike(CurrentKind))
+                if (IsIdentifierAt(0))
                 {
-                    ParseLambdaParameters(parameters);                                      // lambdaParameterList: {|a, b|, {|a AS INT|, {|a REF INT|
+                    ParseLambdaParameters(parameters);                                     // lambdaParameterList: {|a, b|, {|a AS INT|, {|a REF INT|
                 }
                 closePipe = EatToken(XsSyntaxKind.PIPE);
             }

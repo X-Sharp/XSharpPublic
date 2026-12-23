@@ -6,11 +6,4 @@
 
 #pragma options("vo15", on)
 
-/// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/maketransactable/*" />
-[FoxProFunction("MAKETRANSACTABLE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Stub, FoxCriticality.High)];
-FUNCTION MakeTransactable( uArea ) AS LOGIC
-    THROW NotImplementedException{}
-    // RETURN FALSE
-
 

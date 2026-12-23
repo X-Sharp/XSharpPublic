@@ -39,7 +39,8 @@ FUNCTION Start() AS VOID
 	SCATTER TO aNewRec BLANK
 
 	ShowArray ( aNewRec , "Scatter II " )
-	xAssert(aNewRec[1] == "")
+	// SCATTER ... BLANK gives the empty value of each field: 10 spaces for a C(10) field, as in VFP 9
+	xAssert(aNewRec[1] == Space(10))
 	xAssert(aNewRec[2] == 0.0)
 	xAssert(aNewRec[3] == FALSE)
 

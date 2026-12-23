@@ -1,5 +1,5 @@
 @echo on
-if "%VSVERSION%" == "" SET VSVERSION=2022
+if "%VSVERSION%" == "" SET VSVERSION=18
 if "%VSEDITION%" == "" SET VSEDITION=Enterprise
 if "%VsBatch%" == "" set VsBatch=C:\Program Files\Microsoft Visual Studio\%VSVERSION%\%VSEDITION%\Common7\Tools\VsDevCmd.bat
 if not exist "%VsBatch%" goto Error

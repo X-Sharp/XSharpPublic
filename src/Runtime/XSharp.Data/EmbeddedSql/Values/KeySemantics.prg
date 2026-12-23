@@ -1,0 +1,121 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING XSharp.Data.Query
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL STATIC CLASS SqlKeySemantics
+    INTERNAL STATIC METHOD TryGetFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
+        fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
+        fieldType := NULL
+        fieldLength := 0
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF rdd == NULL
+            RETURN FALSE
+        ENDIF
+        VAR fieldPosition := rdd:FieldIndex(fieldName)
+        IF fieldPosition <= 0
+            RETURN FALSE
+        ENDIF
+        VAR fieldInfo := rdd:GetField(fieldPosition)
+        IF fieldInfo == NULL .OR. fieldInfo:FieldType == DbFieldType.Unknown
+            RETURN FALSE
+        ENDIF
+        fieldType := ((CHAR)(BYTE)fieldInfo:FieldType):ToString():ToUpperInvariant()
+        fieldLength := fieldInfo:Length
+        RETURN TRUE
+
+    INTERNAL STATIC METHOD FieldType(tableName AS STRING, fieldName AS STRING) AS STRING
+        IF TryGetFieldMetadata(tableName, fieldName, OUT VAR fieldType, OUT VAR _)
+            RETURN fieldType
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD IsHashJoinFieldType(fieldType AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(fieldType)
+            RETURN FALSE
+        ENDIF
+        RETURN fieldType:Equals("N", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("I", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("B", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("F", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD IsFloatBackedSqlFieldType(fieldType AS STRING) AS LOGIC
+        RETURN String.Equals(fieldType, "N", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(fieldType, "B", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(fieldType, "F", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL STATIC METHOD SupportsEquality(fieldType AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(fieldType)
+            RETURN FALSE
+        ENDIF
+        // FLOAT equality can use SET FLOATDELTA, which is approximate and
+        // cannot be represented by a stable hash key. Keep those predicates
+        // on the baseline path whenever the setting is nonzero.
+        IF IsFloatBackedSqlFieldType(fieldType) .AND. RuntimeState.FloatDelta != 0
+            RETURN FALSE
+        ENDIF
+        IF IsHashJoinFieldType(fieldType)
+            RETURN TRUE
+        ENDIF
+        RETURN fieldType:Equals("Y", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("C", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("V", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("D", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("T", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("L", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL STATIC METHOD IsNumeric(fieldType AS STRING) AS LOGIC
+        RETURN IsHashJoinFieldType(fieldType) .OR. ;
+            String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL STATIC METHOD IsMachineCollation() AS LOGIC
+        LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
+        RETURN String.IsNullOrEmpty(foxCollation) .OR. ;
+               String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL STATIC METHOD IsCurrencyFloatPair(leftType AS STRING, rightType AS STRING) AS LOGIC
+        RETURN (leftType == "Y" .AND. IsFloatBackedSqlFieldType(rightType)) .OR. ;
+               (rightType == "Y" .AND. IsFloatBackedSqlFieldType(leftType))
+
+    INTERNAL STATIC METHOD FieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
+        rightTable AS STRING, rightField AS STRING) AS LOGIC
+        IF !TryGetFieldMetadata(leftTable, leftField, OUT VAR leftType, OUT VAR leftLength) .OR. ;
+           !TryGetFieldMetadata(rightTable, rightField, OUT VAR rightType, OUT VAR rightLength)
+            RETURN FALSE
+        ENDIF
+        RETURN TypesCompatible(leftType, leftLength, rightType, rightLength)
+
+    INTERNAL STATIC METHOD TypesCompatible(leftType AS STRING, leftLength AS INT, ;
+        rightType AS STRING, rightLength AS INT) AS LOGIC
+        IF !SupportsEquality(leftType) .OR. !SupportsEquality(rightType)
+            RETURN FALSE
+        ENDIF
+        IF IsNumeric(leftType) .AND. IsNumeric(rightType)
+            // Currency-to-float predicate conversion can match distinct exact keys.
+            RETURN !IsCurrencyFloatPair(leftType, rightType)
+        ENDIF
+        IF !String.Equals(leftType, rightType, StringComparison.OrdinalIgnoreCase)
+            RETURN FALSE
+        ENDIF
+        IF leftType == "C" .OR. leftType == "V"
+            IF !IsMachineCollation()
+                RETURN FALSE
+            ENDIF
+            IF leftType == "C"
+                RETURN leftLength == rightLength
+            ENDIF
+            // Under SET ANSI OFF, variable-length VARCHAR values use prefix
+            // matching ('AB' = 'ABC'), which cannot be hashed safely.
+            RETURN RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+        ENDIF
+        RETURN TRUE
+END CLASS
+
+END NAMESPACE

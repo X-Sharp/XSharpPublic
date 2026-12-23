@@ -81,7 +81,7 @@ namespace XSharp.Syntax.Tests
             foreach (XsSyntaxKind kind in Enum.GetValues(typeof(XsSyntaxKind)))
             {
                 int value = (int)kind;
-                if (value < 1 || value > 363)
+                if (value < 1 || value > 364)
                 {
                     continue;
                 }
@@ -89,7 +89,7 @@ namespace XSharp.Syntax.Tests
                 Assert.Equal(expected, value);
                 checkedKinds++;
             }
-            Assert.Equal(363, checkedKinds);
+            Assert.Equal(364, checkedKinds);
             Assert.Equal(lexerConsts["LAST"], (int)XsSyntaxKind.LAST);
         }
 

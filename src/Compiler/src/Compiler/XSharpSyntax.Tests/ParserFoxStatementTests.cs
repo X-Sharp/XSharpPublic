@@ -523,21 +523,20 @@ namespace XSharp.Syntax.Tests
                 Assert.Equal(BothOk, Oracle(src, memvars: options.SupportsMemvars));
             }
             // the prefix NOT keeps its operand, also in front of a name, a call and a parenthesis. Behind a parenthesis AND / OR / XOR
-            // followed by a name are binary operators; followed by '(' the parenthesis is a cast of the call and(b), as ANTLR reads it
-            // (probe: typeCast with the operand keywordsoft 'and' called; CanFollowCast does not reject the FoxPro word operators)
-            const string casts = "FUNCTION F\r\nx := not a\r\nx := not F(1)\r\nx := not (b)\r\nx := (a) and (b)\r\nx := (a) or b\r\nx := (a) xor (b)\r\n";
+            // are binary operators, also when followed by '(' (CanFollowCast rejects the FoxPro word operators)
+            const string operators = "FUNCTION F\r\nx := not a\r\nx := not F(1)\r\nx := not (b)\r\nx := (a) and (b)\r\nx := (a) or b\r\nx := (a) xor (b)\r\n";
             foreach (var mode in Modes)
             {
-                var tree = Parse(casts, FoxNoMemvars, mode);
+                var tree = Parse(operators, FoxNoMemvars, mode);
                 Assert.Empty(tree.GetParseDiagnostics());
                 Assert.Equal(new[]
                 {
                     "Assignment[Name, Unary(not)[Name]]", "Assignment[Name, Unary(not)[Invocation[Name, Args(1)]]]", "Assignment[Name, Unary(not)[Paren[Name]]]",
-                    "Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]", "Assignment[Name, Binary(or)[Paren[Name], Name]]",
-                    "Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]",
+                    "Assignment[Name, Binary(and)[Paren[Name], Paren[Name]]]", "Assignment[Name, Binary(or)[Paren[Name], Name]]",
+                    "Assignment[Name, Binary(xor)[Paren[Name], Paren[Name]]]",
                 }, Assert.IsType<FunctionDeclarationSyntax>(tree.Root.Members.Single()).Body.Statements.Select(ShapeOf));
             }
-            Assert.Equal(BothOk, Oracle(casts, memvars: false));
+            Assert.Equal(BothOk, Oracle(operators, memvars: false));
         }
 
         /// <summary>
@@ -568,12 +567,12 @@ namespace XSharp.Syntax.Tests
 
         /// <summary>
         /// <c>IF (x) THEN</c> and <c>ELSEIF (y) THEN</c> in FoxPro are an IF / ELSEIF whose condition is a cast of the name
-        /// THEN to the type x (THEN is a soft keyword, XSharp.g4 keywordsoft), and <c>IF (a) AND (b)</c> / <c>x := (a) AND (b)</c> a cast of the
-        /// call AND(b): the ANTLR tree in SLL and in LL mode (probe of the reviewer's antlrtree script: condBlock (expression ( datatype x )
-        /// (expression ... keywordsoft THEN))). Pinned with the oracle.
+        /// THEN to the type x (THEN is a soft keyword, XSharp.g4 keywordsoft): the ANTLR tree in SLL and in LL mode (probe of the
+        /// reviewer's antlrtree script: condBlock (expression ( datatype x ) (expression ... keywordsoft THEN))).
+        /// <c>IF (a) AND (b)</c> / <c>x := (a) AND (b)</c> are the operator AND. Pinned with the oracle.
         /// </summary>
         [Fact]
-        public void FoxThenAndParenthesisAnd_AreCasts()
+        public void FoxThenBehindParenthesis_IsCast_AndIsOperator()
         {
             const string src = "FUNCTION F\r\nIF (x) THEN\r\n? 1\r\nELSEIF (y) THEN\r\n? 2\r\nENDIF\r\nIF (a) AND (b)\r\nENDIF\r\nx := (a) AND (b)\r\n";
             foreach (var options in new[] { FoxMemvars, FoxNoMemvars })
@@ -590,8 +589,8 @@ namespace XSharp.Syntax.Tests
                     var elseIf = Assert.Single(first.ElseIfClauses);
                     Assert.Equal("Cast[Id(y), Name]", TreeDump.Shape(elseIf.Condition));
                     Assert.Equal("THEN", Assert.IsType<NameExpressionSyntax>(Assert.IsType<CastExpressionSyntax>(elseIf.Condition).Expression).Identifier.Text);
-                    Assert.Equal("Cast[Id(a), Invocation[Name, Args(1)]]", TreeDump.Shape(Assert.IsType<IfStatementSyntax>(body[1]).Condition));
-                    Assert.Equal("Assignment[Name, Cast[Id(a), Invocation[Name, Args(1)]]]", ShapeOf(body[2]));
+                    Assert.Equal("Binary(AND)[Paren[Name], Paren[Name]]", TreeDump.Shape(Assert.IsType<IfStatementSyntax>(body[1]).Condition));
+                    Assert.Equal("Assignment[Name, Binary(AND)[Paren[Name], Paren[Name]]]", ShapeOf(body[2]));
                 }
                 Assert.Equal(BothOk, Oracle(src, memvars: options.SupportsMemvars));
             }
@@ -608,6 +607,56 @@ namespace XSharp.Syntax.Tests
             {
                 Assert.Empty(Parse("FUNCTION F\r\nlocal and, or\r\nand := 1\r\nRETURN and\r\n", options).GetParseDiagnostics());
                 Assert.Empty(Parse("FUNCTION F\r\nlocal not\r\nRETURN 1\r\n", options).GetParseDiagnostics());
+            }
+        }
+
+        /// <summary>
+        /// CAST(expr AS type) (XSharp.g4 primary #foxCastExpression): the parts of the node in both modes. Without the AS, CAST is a
+        /// name (keywordsoft). In the other dialects the lexer makes it a name, and the AS is an error.
+        /// </summary>
+        [Fact]
+        public void FoxCast_Shapes()
+        {
+            const string src = "FUNCTION F\r\nx := CAST(a AS N(10, 2) NOT NULL)\r\nx := cast(a as (cType))\r\nx := CAST(CAST(a AS C(5) NULL) AS INT)\r\n"
+                + "x := Cast(a, b)\r\nx := Cast(a)\r\ncast := 1\r\nx := o.Cast\r\nx := CAST({||\r\nRETURN 1\r\n} AS C)\r\n";
+            foreach (var mode in Modes)
+            {
+                var tree = Parse(src, FoxNoMemvars, mode);
+                Assert.Empty(tree.GetParseDiagnostics());
+                Assert.Equal(src, tree.Root.ToFullString());
+                var body = Body(tree);
+                Assert.Equal(new[]
+                {
+                    "Assignment[Name, FoxCast[Name AS N, Literal, Literal NOT NULL]]",
+                    "Assignment[Name, FoxCast[Name AS (Name)]]",
+                    "Assignment[Name, FoxCast[FoxCast[Name AS C, Literal NULL] AS INT]]",
+                    "Assignment[Name, Invocation[Name, Args(2)]]",
+                    "Assignment[Name, Invocation[Name, Args(1)]]",
+                    "Assignment[Name, Literal]",
+                    "Assignment[Name, MemberAccess(.)[Name, Name]]",
+                }, body.Take(7).Select(ShapeOf));
+                var value = Assert.IsType<AssignmentExpressionSyntax>(Assert.IsType<ExpressionStatementSyntax>(body[7]).Expressions.Single()).Right;
+                Assert.IsType<CodeblockExpressionSyntax>(Assert.IsType<FoxCastExpressionSyntax>(value).Expression);
+            }
+            Assert.Equal(BothOk, Oracle(src, memvars: false));
+            Assert.NotEmpty(Parse("FUNCTION F\r\nx := CAST(a AS C)\r\n", XSharpParseOptions.Default, XsParseMode.Compiler).GetParseDiagnostics());
+        }
+
+        /// <summary>A CAST that is not closed ends at its line: the next statement and the next function stay as they are.</summary>
+        [Theory]
+        [InlineData("x := CAST(a AS")]
+        [InlineData("x := CAST(a AS N(10")]
+        [InlineData("x := CAST((a")]
+        [InlineData("x := CAST({a")]
+        public void FoxCast_NotClosed_NextFunctionStays(string statement)
+        {
+            var src = "FUNCTION F\r\n" + statement + "\r\nFUNCTION G\r\nx := CAST(b} AS C)\r\n";
+            foreach (var mode in Modes)
+            {
+                var tree = Parse(src, FoxNoMemvars, mode);
+                Assert.NotEmpty(tree.GetParseDiagnostics());
+                Assert.Equal(src, tree.Root.ToFullString());
+                Assert.Equal(2, tree.Root.Members.Count);
             }
         }
 

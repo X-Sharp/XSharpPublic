@@ -115,8 +115,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
 
 
-            // check if MethodSymbol has the NeedAccessToLocals attribute combined with /memvars and the FoxPro Dialect
-            // if that is the case then the node is registered  in the FunctionsThatNeedAccessToLocals dictionary
+            // The binder records calls that need access to the caller's locals under /memvar+.
             if (root.GetLocalsForFunction(expression.Syntax.CsNode, out var writeAccess,
                 out var localsymbols))
             {

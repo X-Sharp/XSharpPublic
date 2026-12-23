@@ -8,7 +8,7 @@
 // </auto-generated>
 //------------------------------------------------------------------------------
 
-// Generated from D:\Projects\External\XSharpPublic-pr4-vs\src\Compiler\src\Compiler\XSharpCodeAnalysis\Parser\XSharp.g4 by ANTLR 4.6.1-SNAPSHOT
+// Generated from Parser/XSharp.g4 by ANTLR 4.6.1-SNAPSHOT
 
 // Unreachable code detected
 #pragma warning disable 0162
@@ -186,6 +186,19 @@ public interface IXSharpListener : IParseTreeListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	void ExitSuperExpression([NotNull] XSharpParser.SuperExpressionContext context);
+
+	/// <summary>
+	/// Enter a parse tree produced by the <c>foxCastExpression</c>
+	/// labeled alternative in <see cref="XSharpParser.primary"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context);
+	/// <summary>
+	/// Exit a parse tree produced by the <c>foxCastExpression</c>
+	/// labeled alternative in <see cref="XSharpParser.primary"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context);
 
 	/// <summary>
 	/// Enter a parse tree produced by the <c>tupleExpression</c>

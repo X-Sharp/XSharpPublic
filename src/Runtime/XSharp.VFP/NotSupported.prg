@@ -21,11 +21,6 @@ FUNCTION AERROR( ) AS USUAL CLIPPER
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("AEVENTS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
-FUNCTION AEVENTS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("AFONT", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION AFONT( )
 RETURN NIL
@@ -63,11 +58,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("AVCXCLASSES", FoxFunctionCategory.ClassAndObject, FoxEngine.RuntimeCore, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION AVCXCLASSES( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("BINDEVENT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION BINDEVENT( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
@@ -217,11 +207,6 @@ FUNCTION MEMORY( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("MESSAGE", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION MESSAGE( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("MROW", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION MROW( )
 RETURN NIL
@@ -237,11 +222,6 @@ FUNCTION OBJTOCLIENT( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("ON", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION ON( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("PADPROMPT", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION PADPROMPT( )
 RETURN NIL
@@ -249,11 +229,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("PARAMETERS", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
 FUNCTION PARAMETERS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("PEMSTATUS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION PEMSTATUS( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
@@ -284,11 +259,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("SROWS", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION SROWS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("UNBINDEVENTS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION UNBINDEVENTS( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];

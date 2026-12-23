@@ -1,0 +1,169 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Internal
+USING XSharp.Parsers
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
+        IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
+            RETURN
+        ENDIF
+        VAR emptyContext := SqlExpressionEvaluationContext{NULL}
+        FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
+            IF bufferingExpr == NULL
+                LOOP
+            ENDIF
+            IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery
+                THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
+            ENDIF
+            VAR aggregates := List<SqlAggregateExpressionContext>{}
+            CollectAggregates(bufferingExpr, aggregates)
+            IF aggregates:Count > 0
+                THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
+            ENDIF
+            VAR plan := SqlExpressionExecutor.CompileValue(bufferingExpr, emptyContext)
+            VAR value := plan:Value()
+            IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
+                THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
+            ENDIF
+            IF (LOGIC)value
+                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateSubqueryReferences(subquery AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope) AS VOID
+        IF subquery == NULL
+            RETURN
+        ENDIF
+        AnyBranchExpression(subquery, subquery:WhereClause, { expression, allowAlias =>
+            ValidateSubqueryExpressionQualifiers(expression, subquery:TableAliases, outerScope)
+            RETURN FALSE
+        })
+        FOREACH VAR branch IN subquery:UnionBranches
+            ValidateSubqueryReferences(branch, outerScope)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateSubqueryExpressionQualifiers(expression AS SqlExpressionContext, ;
+        innerAliases AS Dictionary<STRING,STRING>, outerScope AS SqlCorrelationScope) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlWildcardExpressionContext VAR wildcard
+            IF !String.IsNullOrEmpty(wildcard:Table) .AND. ;
+               !innerAliases:ContainsKey(wildcard:Table) .AND. ;
+               !ContainsTableValue(innerAliases, wildcard:Table)
+                THROW Error{"Invalid alias specification: " + wildcard:Table}
+            ENDIF
+            RETURN
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            IF !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
+               !IsLocalSubqueryQualifier(nameExpression:Table, innerAliases, NULL, outerScope) .AND. ;
+               !IsOuterScopeQualifier(nameExpression:Table, outerScope)
+                THROW Error{"Unknown table alias in subquery: " + nameExpression:Table}
+            ENDIF
+            RETURN
+        ENDIF
+        expression:ForEachChild({ child => ValidateSubqueryExpressionQualifiers(child, innerAliases, outerScope) })
+        RETURN
+
+    INTERNAL STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
+        parentScope AS SqlCorrelationScope) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope) })
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+           subqueryExpression:Subquery != NULL
+            VAR child := subqueryExpression:Subquery
+            ValidateSubqueryReferences(child, parentScope)
+            ValidateSelectSubqueries(child, parentScope)
+        ENDIF
+        RETURN
+
+    // Keep the parser syntax-focused. VFP rejects logical special-function
+    // results when used with arithmetic operators; validate that semantic
+    // mismatch here before row execution so empty sources behave consistently.
+    PRIVATE STATIC METHOD ValidateSpecialFunctionArithmetic(query AS FoxSelectContext) AS VOID
+        IF query == NULL
+            RETURN
+        ENDIF
+        FOREACH VAR expression IN query:SelectList
+            ValidateSpecialFunctionArithmeticExpression(expression)
+        NEXT
+        VisitValidationClauses(query, { item => ValidateSpecialFunctionArithmeticExpression(item) })
+        FOREACH VAR derivedTable IN query:DerivedTables
+            ValidateSpecialFunctionArithmetic(derivedTable:Value)
+        NEXT
+        FOREACH VAR unionBranch IN query:UnionBranches
+            ValidateSpecialFunctionArithmetic(unionBranch)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateSpecialFunctionArithmeticExpression(expression AS SqlExpressionContext) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            IF binaryExpression:Op:Type:IsArithmeticOperator() .AND. ;
+               (IsSpecialFunctionValue(binaryExpression:Left) .OR. ;
+                IsSpecialFunctionValue(binaryExpression:Right))
+                THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
+            ENDIF
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            IF (prefixExpression:Op:Type == XTokenType.PLUS .OR. ;
+                prefixExpression:Op:Type == XTokenType.MINUS) .AND. ;
+               IsSpecialFunctionValue(prefixExpression:Expr)
+                THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
+            ENDIF
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            ValidateSpecialFunctionArithmetic(subqueryExpression:Subquery)
+        ENDIF
+        expression:ForEachChild({ child => ValidateSpecialFunctionArithmeticExpression(child) })
+        RETURN
+
+    PRIVATE STATIC METHOD IsSpecialFunctionValue(expression AS SqlExpressionContext) AS LOGIC
+        IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR functionCall .AND. ;
+           functionCall:FunctionToken != NULL
+            RETURN functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
+                   functionCall:FunctionToken:Type == XTokenType.INLIST
+        ENDIF
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        IF outerScope == NULL
+            ValidateSpecialFunctionArithmetic(query)
+        ENDIF
+        ValidateSelectTableBuffering(query)
+        VAR nextScope := SqlCorrelationScope.Create(query:TableAliases, NULL, outerScope)
+        FOREACH VAR derivedEntry IN query:DerivedTables
+            IF HasExternalSubqueryReference(derivedEntry:Value, nextScope)
+                THROW Error{"Derived table subqueries cannot be correlated"}
+            ENDIF
+            ValidateSelectSubqueries(derivedEntry:Value, NULL)
+        NEXT
+        FOREACH VAR expression IN query:SelectList
+            IF HasCorrelatedProjectionSubquery(expression, nextScope) .AND. IsAggregateSelect(query)
+                ValidateCorrelatedProjectionGrouping(expression, query, nextScope)
+            ENDIF
+            ValidateNestedSubqueries(expression, nextScope)
+        NEXT
+        VisitValidationClauses(query, { item => ValidateNestedSubqueries(item, nextScope) })
+        FOREACH VAR branch IN query:UnionBranches
+            ValidateSelectSubqueries(branch, outerScope)
+        NEXT
+        RETURN
+END CLASS
+
+END NAMESPACE

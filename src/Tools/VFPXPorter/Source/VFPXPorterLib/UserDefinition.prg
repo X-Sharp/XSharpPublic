@@ -90,6 +90,30 @@ BEGIN NAMESPACE VFPXPorterLib
 			RETURN
 
 
+		/// <summary>
+		/// X# type of a user-defined property or method: always USUAL. A VFP property can hold any type at any time
+		/// (a property defaulting to .F. often holds an object later, a number can exceed the LONG range), so the type
+		/// is not inferred from the initial value.
+		/// </summary>
+		PUBLIC CONST ValueType := "USUAL" AS STRING
+
+		/// <summary>
+		/// X# expression creating the FoxArray of an array property, from its VFP size: "[1,0]" or "[3]" (one
+		/// dimension), "[2,6]" (two dimensions). Parentheses are accepted too; an empty size gives one element.
+		/// </summary>
+		PUBLIC STATIC METHOD FoxArrayCreation( arraySize AS STRING ) AS STRING
+			VAR size := IIF( arraySize == NULL, "", arraySize:Trim():TrimStart( '[', '(' ):TrimEnd( ']', ')' ):Trim() )
+			VAR dims := size:Split( ',' )
+			VAR rows := dims[1]:Trim()
+			VAR cols := IIF( dims:Length > 1, dims[2]:Trim(), "0" )
+			IF String.IsNullOrEmpty( rows )
+				rows := "1"
+			ENDIF
+			IF String.IsNullOrEmpty( cols )
+				cols := "0"
+			ENDIF
+			RETURN "__FoxArray{" + rows + ", " + cols + "}"
+
 		PROPERTY Declaration AS STRING
 			GET
 				LOCAL declaration AS StringBuilder
@@ -107,35 +131,16 @@ BEGIN NAMESPACE VFPXPorterLib
 				IF SELF:Kind == UserDefinition.ItemKind.Method
 					declaration:Append("METHOD ")
 				ENDIF
-				IF SELF:Kind == UserDefinition.ItemKind.FieldArray
-					declaration:Append("DIM ")
-				ENDIF
 				declaration:Append(SELF:Name)
 				IF SELF:Kind == UserDefinition.ItemKind.FieldArray
-					declaration:Append(SELF:ArraySize)
+					// A VFP array property: a USUAL holding a FoxArray, so that DIMENSION this.Prop[n], ALEN(this.Prop),
+					// this.Prop = value and this.Prop[r,c] work as in VFP (a DIM field is a fixed .NET array)
+					declaration:Append(" := " + UserDefinition.FoxArrayCreation( SELF:ArraySize ))
 				ENDIF
 				IF SELF:Kind == UserDefinition.ItemKind.Method
 					declaration:Append("()")
 				ENDIF
-				// Infer type from initial value when available
-				LOCAL inferredType AS STRING
-				inferredType := "USUAL"
-				IF SELF:Kind == UserDefinition.ItemKind.Field .AND. !String.IsNullOrEmpty(SELF:InitialValue)
-					LOCAL v AS STRING
-					v := SELF:InitialValue:Trim()
-					IF String.Compare(v, ".T.", TRUE) == 0 .OR. String.Compare(v, ".F.", TRUE) == 0
-						inferredType := "LOGIC"
-					ELSEIF v:StartsWith(e"\"") .OR. v:StartsWith("'") .OR. v:StartsWith("[")
-						inferredType := "STRING"
-					ELSE
-						IF Int32.TryParse(v, OUT VAR _)
-							inferredType := "LONG"
-						ELSEIF Double.TryParse(v, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, OUT VAR _)
-							inferredType := "DOUBLE"
-						ENDIF
-					ENDIF
-				ENDIF
-				declaration:Append(" AS " + inferredType)
+				declaration:Append(" AS " + UserDefinition.ValueType)
 				//
 				IF SELF:Kind != UserDefinition.ItemKind.Method .AND. ;
 					!String.IsNullOrEmpty(SELF:Help)

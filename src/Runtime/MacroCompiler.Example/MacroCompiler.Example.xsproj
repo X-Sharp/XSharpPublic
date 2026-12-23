@@ -3,9 +3,10 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AppDesignerFolder>Properties</AppDesignerFolder>
-    <RootNamespace>MacroCompilerTest</RootNamespace>
-    <AssemblyName>MacroCompilerTest</AssemblyName>
-    <Name>MacroCompiler.Example.Next</Name>
+    <RootNamespace>MacroCompilerExample</RootNamespace>
+    <AssemblyName>MacroCompilerExample</AssemblyName>
+    <Name>MacroCompilerExample</Name>
+    <OutputPath>$(ArtifactsDir)MacroCompilerExample\$(Configuration)\</OutputPath>
     <Dialect>VO</Dialect>
     <LB>true</LB>
     <VO15>true</VO15>

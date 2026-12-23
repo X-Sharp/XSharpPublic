@@ -46,45 +46,45 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 XSharp.CoreDb.CloseAll()
 
                 cOutFile := Path.GetTempFileName()
-                LOCAL lcFileVar := cOutFile AS STRING
 
-                DIR *.dbf TO FILE (lcFileVar)
+                DIR *.dbf TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NORMALTEST.DBF"))
                 Assert.True(cContent:Contains("2"))
                 Assert.True(cContent:Contains("Database Table/DBF files"))
 
-                DIR *. TO FILE (lcFileVar)
+                DIR *. TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NOEXTENSIONFILE"))
 
-                DIR LIKE *.* TO FILE (lcFileVar)
+                DIR LIKE *.* TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("README.TXT"))
                 Assert.True(cContent:Contains("files found."))
 
-                DIR TO FILE (lcFileVar)
+                DIR TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NORMALTEST.DBF"))
 
-                LOCAL lcSubFolder := "SubTest" AS STRING
-                Directory.CreateDirectory(Path.Combine(cTempPath, lcSubFolder))
+                VAR lcSubFolder := "SubTest"
+                VAR subDir := System.IO.Directory.CreateDirectory(Path.Combine(cTempPath, lcSubFolder))
 
-                DIR (lcSubFolder + "\*.dbf") TO FILE (lcFileVar)
+                Assert.True(subDir:Exists)
+                DIR (lcSubFolder + "\*.dbf") TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("No matching files found."))
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
                 SET DEFAULT TO (cOldDir)
-                Directory.SetCurrentDirectory(cOldDir)
+                System.IO.Directory.SetCurrentDirectory(cOldDir)
 
                 IF File.Exists(cOutFile)
                     File.Delete(cOutFile)
                 ENDIF
 
                 IF Directory.Exists(cTempPath)
-                    Directory.Delete(cTempPath, TRUE)
+                    System.IO.Directory.Delete(cTempPath, TRUE)
                 ENDIF
             END TRY
         RETURN
@@ -109,6 +109,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(Used("TestTable2"))
                 XSharp.CoreDb.CloseAll()
             FINALLY
+                XSharp.CoreDb.CloseAll()
+                SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY
                     System.IO.Directory.Delete(cTempPath, TRUE)
@@ -168,6 +170,46 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     NOP
                 END TRY
             END TRY
+        END METHOD
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        METHOD TemporaryCursorIndexes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR price_rows (id I, amount I, notes M)
+                INSERT INTO price_rows VALUES (1, 30, "first")
+                INSERT INTO price_rows VALUES (2, 0, "second")
+                INSERT INTO price_rows VALUES (3, 10, "third")
+                VAR source := DBF()
+                VAR structural := Path.ChangeExtension(source, ".cdx")
+                VAR independent := Path.Combine(SetDefault(), "amounts.cdx")
+                INDEX ON id TAG byid
+                Assert.True(DbCreateOrder("allamount", independent, "amount"))
+                INDEX ON amount TAG positive FOR amount > 0
+                Assert.True(File.Exists(source))
+                Assert.True(File.Exists(Path.ChangeExtension(source, ".fpt")))
+                Assert.True(File.Exists(independent))
+                Assert.False(File.Exists(structural))
+                Assert.True(OrdListRebuild())
+                Assert.Equal("POSITIVE", (STRING)OrdName())
+                Assert.False(DbSeek(0))
+                DbGoTop()
+                Assert.Equal("third", (STRING)FieldGet(3))
+                DbSkip()
+                Assert.Equal("first", (STRING)FieldGet(3))
+                Assert.True(Seek(0, "price_rows", "allamount"))
+                Assert.True(Seek(2, "price_rows", "byid"))
+                Assert.False(File.Exists(structural))
+                Assert.True(DbZap())
+                Assert.Equal(3, (INT)OrdCount())
+                Assert.False(DbSeek(30))
+                INSERT INTO price_rows VALUES (4, 20, "fourth")
+                Assert.True(Seek(20, "price_rows", "positive"))
+                Assert.True(Seek(20, "price_rows", "allamount"))
+                Assert.False(File.Exists(structural))
+                DbCloseArea()
+                Assert.False(File.Exists(source))
+                Assert.True(File.Exists(independent))
+            }, FALSE)
         END METHOD
 
         [Fact];
@@ -410,8 +452,41 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         END METHOD
 
         [Fact, Trait("Category", "NewObject")];
-        METHOD NewObjectWithModuleThrows AS VOID
-            Assert.Throws<NotImplementedException>({ => NEWOBJECT("Custom", "algo.vcx") })
+        METHOD NewObjectWithModuleTest AS VOID
+            // the class is found by its name. The library does not have to exist
+            Assert.True(NEWOBJECT("Custom", "algo.vcx") IS Custom)
+            Assert.True(NEWOBJECT("Custom", "algo.vcx", "algo.app") IS Custom)
+            Assert.True(NEWOBJECT("Custom", NULL) IS Custom)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectPrefersNamespaceOfModuleTest AS VOID
+            // 2 libraries with a class of the same name
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObjLib1.vcx") IS NewObjLib1.NewObjectSame)
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObjLib2.vcx") IS NewObjLib2.NewObjectSame)
+            Assert.True(NEWOBJECT("NEWOBJECTSAME", "c:\some dir\NEWOBJLIB2.VCX", "") IS NewObjLib2.NewObjectSame)
+            Assert.True(NEWOBJECT("NewObjectSame", "newobjlib2") IS NewObjLib2.NewObjectSame)
+            // the VFPXPorter replaces spaces in the file name with underscores
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObj Lib 3.vcx") IS NewObj_Lib_3.NewObjectSame)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectInOtherModuleTest AS VOID
+            // not in that library, but available: VFP finds it too
+            Assert.True(NEWOBJECT("NewObjectOnly1", "NewObjLib2.vcx") IS NewObjLib1.NewObjectOnly1)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectWithModuleAndInitParametersTest AS VOID
+            VAR o := (NewObjLib2.NewObjectSame) NEWOBJECT("NewObjectSame", "NewObjLib2.vcx", "", 42, "abc")
+            Assert.Equal(42, (INT) o:Arg1)
+            Assert.Equal("abc", (STRING) o:Arg2)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectUnknownClassWithModuleTest AS VOID
+            VAR e := Assert.Throws<XSharp.Error>({ => NEWOBJECT("NewObjectNope", "NewObjLib1.vcx") })
+            Assert.Equal((DWORD) EG_NOCLASS, e:Gencode)
         END METHOD
 
         [Fact, Trait("Category", "NewObject")];
@@ -452,3 +527,36 @@ CLASS NewObjectTestClass
         SELF:Arg2 := cArg2
 
 END CLASS
+
+// The classes of 3 class libraries, for the NEWOBJECT() tests
+BEGIN NAMESPACE NewObjLib1
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+    CLASS NewObjectOnly1
+    END CLASS
+END NAMESPACE
+
+BEGIN NAMESPACE NewObjLib2
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+END NAMESPACE
+
+BEGIN NAMESPACE NewObj_Lib_3
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+END NAMESPACE

@@ -185,6 +185,10 @@ namespace XSharp.Syntax.Tests
                     return (a.ElementType != null ? $"Array<{Shape(a.ElementType)}>" : "Array") + $"({a.Elements.Count})";
                 case StackAllocExpressionSyntax s:
                     return $"StackAlloc[{Shape(s.Expression)}]";
+                case FoxCastExpressionSyntax f:
+                    return $"FoxCast[{Shape(f.Expression)} AS {(f.Target != null ? "(" + Shape(f.Target) + ")" : TokenText(f.TypeToken))}"
+                        + (f.Width != null ? ", " + Shape(f.Width) : "") + (f.Decimals != null ? ", " + Shape(f.Decimals) : "")
+                        + (f.NotKeyword.Kind() != XsSyntaxKind.None ? " NOT" : "") + (f.NullKeyword.Kind() != XsSyntaxKind.None ? " NULL" : "") + "]";
                 case CastExpressionSyntax c:
                     return $"Cast[{Shape(c.Type)}, {Shape(c.Expression)}]";
                 case ObjectCreationExpressionSyntax o:
@@ -344,8 +348,9 @@ namespace XSharp.Syntax.Tests
                     return $"AsType[{Shape(a.Expression)}, {Shape(a.Type)}]";
                 case ArgumentSyntax a:
                     {
-                        var inner = a.VarKeyword.Kind() != XsSyntaxKind.None ? "Var " + (a.Identifier.IsMissing ? "?" : a.Identifier.Text)
-                            : a.AsKeyword.Kind() != XsSyntaxKind.None ? a.Identifier.Text + " As " + Shape(a.Type)
+                        var prefix = a.MKeyword.Kind() != XsSyntaxKind.None ? a.MKeyword.Text + a.MDotToken.Text : "";
+                        var inner = a.VarKeyword.Kind() != XsSyntaxKind.None ? "Var " + prefix + (a.Identifier.IsMissing ? "?" : a.Identifier.Text)
+                            : a.AsKeyword.Kind() != XsSyntaxKind.None ? prefix + a.Identifier.Text + " As " + Shape(a.Type)
                             : a.Expression is LiteralExpressionSyntax { Token.RawKind: (int)XsSyntaxKind.NULL } ? "Null"
                             : a.Expression != null ? Shape(a.Expression) : "Empty";
                         return a.RefKindKeyword.Kind() switch

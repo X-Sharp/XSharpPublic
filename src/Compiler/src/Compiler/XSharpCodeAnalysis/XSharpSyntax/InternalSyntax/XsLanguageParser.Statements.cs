@@ -1178,7 +1178,7 @@ namespace XSharp.Syntax.InternalSyntax
                 case XsSyntaxKind.DIM:
                     return true;
                 default:
-                    return IsIdentifierLike(next);
+                    return IsIdentifierAt(offset + 1);
             }
         }
 
@@ -1247,7 +1247,7 @@ namespace XSharp.Syntax.InternalSyntax
             int i = offset + 1;
             while (true)
             {
-                if (!IsIdentifierLike(PeekKind(i)))
+                if (!IsIdentifierAt(i))
                 {
                     return false;
                 }
@@ -1366,7 +1366,7 @@ namespace XSharp.Syntax.InternalSyntax
         private VariableDeclaratorSyntax ParseVariableDeclarator(bool anyKeywordAsName = false, bool implied = false)
         {
             var modifiers = _pool.Allocate<XsGreenToken>();
-            while (CurrentKind is XsSyntaxKind.CONST or XsSyntaxKind.DIM && IsIdentifierLike(PeekKind(1)))
+            while (CurrentKind is XsSyntaxKind.CONST or XsSyntaxKind.DIM && IsIdentifierAt(1))
             {
                 modifiers.Add(EatToken());
             }
@@ -1418,13 +1418,18 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private (XsGreenToken? MKeyword, XsGreenToken? MDot) TryEatFoxMPrefix()
         {
-            if (CurrentKind == XsSyntaxKind.FOX_M && PeekKind(1) == XsSyntaxKind.DOT && (IsIdentifierLike(PeekKind(2)) || IsTypeKeyword(PeekKind(2))))
+            if (IsFoxMPrefixAt(0))
             {
                 var m = EatToken();
                 return (m, EatToken());
             }
             return (null, null);
         }
+
+        /// <summary>The token at <paramref name="offset"/> starts an M. prefix with a name behind it (<see cref="TryEatFoxMPrefix"/>).</summary>
+        private bool IsFoxMPrefixAt(int offset)
+            => PeekKind(offset) == XsSyntaxKind.FOX_M && PeekKind(offset + 1) == XsSyntaxKind.DOT &&
+                (IsIdentifierLike(PeekKind(offset + 2)) || IsTypeKeyword(PeekKind(offset + 2)));
 
         /// <summary>
         /// The dims of a FoxPro array in parentheses, after the '(' (XSharp.g4 localvar {IsFox}?, foxdimvar): expression {, expression}, an
@@ -1438,7 +1443,7 @@ namespace XSharp.Syntax.InternalSyntax
                 while (true)
                 {
                     var expression = CurrentKind is XsSyntaxKind.COMMA or XsSyntaxKind.RPAREN || IsEndOfStatement ? null : ParseExpression();
-                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, expression));
+                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, null, null, expression));
                     if (CurrentKind != XsSyntaxKind.COMMA)
                     {
                         break;
@@ -1580,7 +1585,7 @@ namespace XSharp.Syntax.InternalSyntax
         private bool IsForeachVariableAt(int offset)
         {
             var kind = PeekKind(offset);
-            return IsIdentifierLike(kind) && (kind != XsSyntaxKind.IN || PeekKind(offset + 1) == XsSyntaxKind.IN);
+            return IsIdentifierAt(offset) && (kind != XsSyntaxKind.IN || PeekKind(offset + 1) == XsSyntaxKind.IN);
         }
 
         /// <summary>
@@ -1661,7 +1666,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 identifier = EatIdentifier();
             }
-            else if (IsIdentifierLike(CurrentKind) && !IsCatchFilterKeyword())
+            else if (IsIdentifierAt(0) && !IsCatchFilterKeyword())
             {
                 identifier = EatToken();
             }
@@ -1853,7 +1858,7 @@ namespace XSharp.Syntax.InternalSyntax
             XsGreenToken? identifier = null;
             XsGreenToken? asKeyword = null;
             TypeSyntax? type = null;
-            if (IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.AS)
+            if (IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.AS)
             {
                 kind = XsSyntaxKind.TypeCaseSwitchSection;
                 identifier = EatToken();

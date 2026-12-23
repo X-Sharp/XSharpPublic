@@ -174,14 +174,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// <see cref="Produce(string, string, CSharpParseOptions)"/> with the settings of an <c>XSharpLexer</c> (the compiler's
         /// native mode): lexes with the script / macro flags of <paramref name="settings"/> (not those of the options), shifts the token
-        /// starts by its <see cref="XsAntlrSettings.OffSet"/> as the lexer does, and makes the tokens reference its token source and
+        /// positions by its <see cref="XsAntlrSettings.OffSet"/> as the lexer does, and makes the tokens reference its token source and
         /// char stream when they are set.
         /// </summary>
         internal static XsAntlrInput Produce(string source, string fileName, CSharpParseOptions options, in XsAntlrSettings settings)
         {
             var lexer = t_lexer ??= new XsNativeLexer();
             var tokens = t_tokens ??= new XsNativeTokens();
-            lexer.Lex(source, options, tokens, settings.IsScript, settings.MacroScript, settings.OffSet);
+            lexer.Lex(source, options, tokens, settings.IsScript, settings.MacroScript);
             return Produce(source, tokens, fileName, options, settings.OffSet, settings.TokenSource, settings.CharStream, openCommentColumn: true);
         }
 
@@ -233,8 +233,8 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// <see cref="Produce(string, XsNativeTokens, string, CSharpParseOptions)"/> with the settings of an <c>XSharpLexer</c>:
-        /// <paramref name="offSet"/> is its <c>OffSet</c> (the lexer adds it to the start of every token, not to the stop, and moves
-        /// its column by the token length minus the offset); <paramref name="tokenSourceOfTokens"/> and <paramref name="charStreamOfTokens"/>,
+        /// <paramref name="offSet"/> is its <c>OffSet</c> (the lexer adds it to the start and the stop of every token, not to the
+        /// column); <paramref name="tokenSourceOfTokens"/> and <paramref name="charStreamOfTokens"/>,
         /// when set, are the token source and char stream the tokens reference (else the producer's own). <paramref name="openCommentColumn"/>:
         /// the column after an open-ended comment that ends with a line break is the lexer's (its length), not 0; false on the existing
         /// overloads, which keep their output (it differs from the lexer only in the EOF token's column after such a comment).
@@ -323,8 +323,7 @@ namespace XSharp.Syntax.InternalSyntax
                         docComments = true;
                         break;
                 }
-                // XSharpLexer.OffSet moves the start only: the stop is the lexer's char index
-                var token = (XSharpToken)factory.Create(pair, type, text, tokens.Channel[i], start + offSet, stop, line, column);
+                var token = (XSharpToken)factory.Create(pair, type, text, tokens.Channel[i], start + offSet, stop + offSet, line, column);
                 // the index the token stream gives a token it reads (BufferedTokenStream.Fetch); the stream takes the list as it is
                 token.TokenIndex = i;
                 list.Add(token);
@@ -385,7 +384,7 @@ namespace XSharp.Syntax.InternalSyntax
                     {
                         // a string and an old-style pragma ~"..." (a WS token) have no line break the lexer counts (FoxPro skips
                         // continuations in a string)
-                        column += stop - start + 1 - offSet;
+                        column += stop - start + 1;
                     }
                     else if (type == XSharpLexer.SL_COMMENT && CountBreaks(source, start, stop) > 0)
                     {
@@ -399,19 +398,19 @@ namespace XSharp.Syntax.InternalSyntax
                         // an open-ended comment that runs to the end of the source over a line break: parseMlComment handles its line
                         // breaks itself (HandleNewLine), so after the token no line break is pending and the column keeps the length
                         line += CountBreaks(source, start, stop);
-                        column = stop - start + 1 - offSet;
+                        column = stop - start + 1;
                     }
                     else
                     {
-                        Advance(source, start, stop, offSet, ref line, ref column);
+                        Advance(source, start, stop, ref line, ref column);
                     }
                 }
             }
             // the lexer ends at a Ctrl-Z and gives it as the text of the EOF token; the rest of the source is not lexed
             int end = tokens.Count > 0 ? tokens.Stop[tokens.Count - 1] + 1 : 0;
             var eof = end < source.Length && source[end] == '\u001a'
-                ? (XSharpToken)factory.Create(pair, XSharpLexer.Eof, "\u001a", TokenConstants.DefaultChannel, end + offSet, end, line, column)
-                : (XSharpToken)factory.Create(pair, XSharpLexer.Eof, string.Empty, TokenConstants.DefaultChannel, source.Length + offSet, source.Length - 1, line, column);
+                ? (XSharpToken)factory.Create(pair, XSharpLexer.Eof, "\u001a", TokenConstants.DefaultChannel, end + offSet, end + offSet, line, column)
+                : (XSharpToken)factory.Create(pair, XSharpLexer.Eof, string.Empty, TokenConstants.DefaultChannel, source.Length + offSet, source.Length + offSet - 1, line, column);
             if (triviaCount > 0)
             {
                 eof.Trivia = TriviaOf(trivia!, triviaCount);
@@ -449,19 +448,18 @@ namespace XSharp.Syntax.InternalSyntax
         /// (so a token that spans lines leaves its whole length, not its last line, in the column); a token that ends with a
         /// line break ends at column 0.
         /// </summary>
-        private static void Advance(string source, int start, int stop, int offSet, ref int line, ref int column)
+        private static void Advance(string source, int start, int stop, ref int line, ref int column)
         {
-            // the length the lexer adds is its char index minus its start, which XSharpLexer.OffSet shifted: the offset is subtracted
             int breaks = CountBreaks(source, start, stop);
             line += breaks;
             if (breaks > 0)
             {
                 // the line breaks inside the token reset the column first
-                column = EndsWithBreak(source, start, stop) ? 0 : stop - start + 1 - offSet;
+                column = EndsWithBreak(source, start, stop) ? 0 : stop - start + 1;
             }
             else
             {
-                column += stop - start + 1 - offSet;
+                column += stop - start + 1;
             }
         }
 

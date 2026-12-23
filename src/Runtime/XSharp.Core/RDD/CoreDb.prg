@@ -403,13 +403,19 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, FALSE)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT, isTemporary AS LOGIC ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( cRddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cRddName), 3, <OBJECT>{ cRddName } )
             RETURN FALSE
         ELSE
-            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen )
+            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, isTemporary )
         ENDIF
         })
 
@@ -428,6 +434,12 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, FALSE)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT, isTemporary AS LOGIC ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL uiOldArea := 0 AS DWORD
         LOCAL uiNewArea := 0 AS DWORD
@@ -484,6 +496,7 @@ CLASS XSharp.CoreDb
             ENDIF
             IF ret
                 LOCAL dboi := DbOpenInfo{} AS DbOpenInfo
+                dboi:CreateCodePage := createCodePage
                 dboi:FullName  := cName
                 var path := System.IO.Path.GetDirectoryName(cName)
                 path           := CoreDb.AdjustPath(path)
@@ -493,13 +506,13 @@ CLASS XSharp.CoreDb
                 dboi:Alias     := cAlias
                 dboi:Workarea  := uiNewArea
                 oRdd:Alias     := cAlias
-                ret := oSession:SetArea(uiNewArea, oRdd)
-                IF lJustOpen
-                    ret := oRdd:Open( dboi )
+                IF isTemporary .AND. !lJustOpen
+                    ret := CreateTemporaryArea(oSession, oRdd, dboi, IIF(lNew, uiOldArea, uiNewArea))
                 ELSE
-                    ret := oRdd:Create( dboi )
+                    oSession:SetArea(uiNewArea, oRdd)
+                    ret := IIF(lJustOpen, oRdd:Open(dboi), oRdd:Create(dboi))
+                    RAISE FileCreate  oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
                 ENDIF
-                RAISE FileCreate  oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
 
             ENDIF
             IF ret .AND. ! lKeep
@@ -511,6 +524,38 @@ CLASS XSharp.CoreDb
         ENDIF
         RETURN ret
         })
+
+    PRIVATE STATIC METHOD CreateTemporaryArea(session AS DataSession, oRdd AS IRdd, info AS DbOpenInfo, previous AS DWORD) AS LOGIC
+        // FileCreate handlers can move the RDD and reuse its original area and alias.
+        VAR area := info:Workarea
+        VAR aliasName := info:Alias
+        LOCAL created := FALSE AS LOGIC
+        TRY
+            info:CreateTemporary := TRUE
+            IF session:SetArea(area, oRdd) .AND. oRdd:Create(info)
+                RAISE FileCreate oRdd:Info(DbInfo.DBI_FULLPATH, NULL)
+                created := Object.ReferenceEquals(RuntimeState.DataSession, session) .AND. ;
+                    !(oRdd IS IClosedRDD VAR state .AND. state:Closed) .AND. ;
+                    oRdd:Area == area .AND. String.Equals(oRdd:Alias, aliasName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    Object.ReferenceEquals(session:GetRDD(area), oRdd) .AND. session:FindAlias(aliasName) == area
+            ENDIF
+        FINALLY
+            IF !created
+                VAR failure := RuntimeState.LastRddError
+                RuntimeState.SetDataSession(session)
+                // A direct Alias assignment leaves the original registration intact.
+                IF Object.ReferenceEquals(session:GetRDD(area), oRdd) .AND. session:FindAlias(aliasName) == area
+                    oRdd:Area := area
+                    oRdd:Alias := aliasName
+                ENDIF
+                IF Object.ReferenceEquals(session:GetRDD(oRdd:Area), oRdd)
+                    session:CloseArea(oRdd)
+                ENDIF
+                session:CurrentWorkareaNO := previous
+                RuntimeState.LastRddError := failure
+            ENDIF
+        END TRY
+        RETURN created
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Dbf/*" />
         STATIC METHOD Dbf AS STRING
@@ -1599,20 +1644,59 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_2/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddName, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( rddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cName), 3, <OBJECT>{ rddName } )
         ELSE
-            RETURN CoreDb.UseArea( lNew, rddType, cName, cAlias, lShare, lReadOnly )
+            RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags)
         ENDIF
         RETURN FALSE
         })
 
-
-
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_3/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags, NULL)
+
+    INTERNAL STATIC METHOD HasAttachedStorage(rdd AS IRdd) AS LOGIC
+        // An eligible standalone area identifies itself. Attachments share a separate identity.
+        VAR storage := IIF(rdd IS Workarea, rdd:Info(DbInfo.DBI_CURSORSTORAGE, NULL), NULL)
+        RETURN storage != NULL .AND. !Object.ReferenceEquals(storage, rdd)
+
+    /// <summary>Open an independent read-only work area on an exclusive table in this session.</summary>
+    STATIC METHOD UseCursorAgain(lNew AS LOGIC, source AS IRdd, aliasName AS STRING) AS LOGIC
+        VAR session := RuntimeState.DataSession
+        RuntimeState.LastRddError := NULL
+        IF !(source IS Workarea VAR wa) .OR. !Object.ReferenceEquals(session:GetRDD(wa:Area), source) .OR. ;
+            session:FindAlias(wa:Alias) != wa:Area .OR. (!lNew .AND. session:CurrentWorkarea != NULL) .OR. ;
+            System.String.IsNullOrWhiteSpace(aliasName) .OR. !IsAliasUnused(aliasName) .OR. ;
+            wa:Info(DbInfo.DBI_CURSORSTORAGE, NULL) == NULL
+            RETURN FALSE
+        ENDIF
+        VAR previous := session:CurrentWorkareaNO
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            IF wa:Flush()
+                opened := CoreDb.UseArea(lNew, wa:GetType(), wa:FileName, aliasName, FALSE, TRUE, NULL, NULL, source)
+            ENDIF
+        FINALLY
+            IF !opened
+                session:CurrentWorkareaNO := previous
+            ENDIF
+        END TRY
+        RETURN opened
+
+    PRIVATE STATIC METHOD UseArea(lNew AS LOGIC, rddType AS System.Type, cName AS STRING, cAlias AS STRING, ;
+        lShare AS LOGIC, lReadOnly AS LOGIC, restoreCursorSchema AS System.Action<IRdd>, ;
+        cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>, source AS IRdd) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1645,7 +1729,9 @@ CLASS XSharp.CoreDb
                 area := oSession:CurrentWorkareaNO
             ENDIF
             IF ret
-                oSession:CloseArea(area)
+                IF (source != NULL .OR. !oSession:CloseArea(area)) .AND. oSession:GetRDD(area) != NULL
+                    RETURN FALSE
+                ENDIF
                 LOCAL oRdd := CoreDb.CreateRDDInstance( rddType, cAlias ) AS IRdd
 
                 IF oRdd == NULL
@@ -1664,21 +1750,36 @@ CLASS XSharp.CoreDb
                     dboi:ReadOnly    := lReadOnly
                     dboi:Alias       := cAlias
                     dboi:Workarea    := uiArea
+                    dboi:RestoreCursorSchema := restoreCursorSchema
+                    dboi:CursorCandidateTags := cursorCandidateTags
+                    dboi:CursorSource := source
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)
                         TRY
                             RuntimeState.LastRddError := NULL
                             ret := oRdd:Open( dboi )
-                            RAISE FileOpen oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
+                            dboi:CursorSource := NULL
+                            IF ret
+                                RAISE FileOpen oSession:GetRDD(uiArea):Info(DbInfo.DBI_FULLPATH,NULL)
+                                IF source != NULL
+                                    ret := Object.ReferenceEquals(oSession:GetRDD(uiArea), oRdd)
+                                ENDIF
+                            ENDIF
 
                         CATCH e AS Exception
+                            dboi:CursorSource := NULL
                             Fail(e)
                             ret := FALSE
                         END TRY
                     ENDIF
-                    IF ! ret
-                        oSession:CloseArea(uiArea)
+                    IF !ret
+                        IF source == NULL
+                            oSession:CloseArea(uiArea)
+                        ELSE
+                            // FileOpen handlers can move or replace a reader before reporting failure.
+                            oSession:CloseArea(oRdd)
+                        ENDIF
                     ENDIF
                     oSession:CurrentWorkareaNO := uiArea
                 ENDIF

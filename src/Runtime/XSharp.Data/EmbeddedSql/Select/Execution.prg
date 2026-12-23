@@ -301,7 +301,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             // The cursor path finishes SELECT before checking scalar cardinality.
             IF recordCount > 1
-                THROW Error{"Scalar subquery returned more than one record"}
+                THROW SqlErrors.MultipleScalarRows()
             ENDIF
             subquery:Result:Value := firstValue
             subquery:Result:ResultFieldDefinition := outputPlan:FieldList[1]

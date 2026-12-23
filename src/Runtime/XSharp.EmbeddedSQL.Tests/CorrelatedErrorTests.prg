@@ -355,5 +355,54 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
             })
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SubqueryDiagnostics(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_parent (id I, hit I)
+                INSERT INTO ce_parent VALUES (1,0)
+                INSERT INTO ce_parent VALUES (2,0)
+                CREATE CURSOR ce_child (pid I, val I)
+                FOREACH VAR op IN <STRING>{"=", "IN", "= ANY", "< ALL"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id " + op + ;
+                        " (SELECT pid,val FROM ce_child) INTO CURSOR ce_out") })
+                    Check.Equal(1825u, failure:SubCode)
+                NEXT
+                INSERT INTO ce_child VALUES (1,1)
+                INSERT INTO ce_child VALUES (1,2)
+                SELECT id FROM ce_parent WHERE EXISTS (SELECT pid,val FROM ce_child WHERE pid=id) INTO CURSOR ce_out
+                VerifyTable(1, "EXISTS accepts multiple columns", TRUE, {{1}})
+                Check.Equal(1825u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id IN (SELECT * FROM ce_child)") }):SubCode)
+                Check.Equal(1825u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id=(SELECT c.* FROM ce_child c WHERE pid=id)") }):SubCode)
+                CREATE CURSOR ce_key (pid I)
+                INSERT INTO ce_key VALUES (2)
+                SELECT id FROM ce_parent WHERE id=(SELECT * FROM ce_key) AND id IN (SELECT * FROM ce_key) INTO CURSOR ce_out
+                VerifyTable(1, "Single-column wildcard", TRUE, {{2}})
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        DbSelectArea("ce_child")
+                        INDEX ON pid TAG bypid
+                        SET ORDER TO 0
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"", " WHERE pid=id", " WHERE pid=id GROUP BY val"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id=" + ;
+                            "(SELECT val FROM ce_child" + clause + ") INTO CURSOR ce_out") })
+                        Check.Equal(1860u, failure:SubCode)
+                    NEXT
+                    SELECT id, (SELECT val FROM ce_child WHERE pid=id) AS item FROM ce_parent WHERE id=2 INTO CURSOR ce_out
+                    VerifyTable(1, "Skip duplicate key, project empty scalar", TRUE, {{2,NULL}})
+                    Check.Equal(1860u, Check.ThrowsAny<Error>({ =>
+                        UPDATE ce_parent SET hit=(SELECT val FROM ce_child WHERE pid=id)
+                    }):SubCode)
+                    Check.Equal(1860u, Check.ThrowsAny<Error>({ =>
+                        DELETE FROM ce_parent WHERE id=(SELECT val FROM ce_child WHERE pid=id)
+                    }):SubCode)
+                NEXT
+                SELECT id, hit, DELETED() AS gone FROM ce_parent ORDER BY id INTO CURSOR ce_out
+                VerifyTable(2, "Scalar failures leave the target intact", TRUE, {{1,0,FALSE},{2,0,FALSE}})
+                SELECT id, (SELECT MAX(val) FROM ce_child WHERE pid=id) AS item FROM ce_parent ORDER BY id INTO CURSOR ce_out
+                VerifyTable(2, "Retry with one scalar per key", TRUE, {{1,2},{2,NULL}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

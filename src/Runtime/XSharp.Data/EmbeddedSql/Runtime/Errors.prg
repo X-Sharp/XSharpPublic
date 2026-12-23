@@ -43,6 +43,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidSubquery := 1825
     MEMBER InvalidWhereClause := 1833
     MEMBER GroupByAggregate := 1846
+    MEMBER MultipleScalarRows := 1860
     MEMBER InvalidReferencedKey := 1882
     MEMBER MultiplePrimaryKeys := 1883
     MEMBER IndexUniquenessViolation := 1884
@@ -55,6 +56,12 @@ END ENUM
 INTERNAL STATIC CLASS SqlErrors
     INTERNAL STATIC METHOD Create(code AS SqlErrorCode, message AS STRING) AS Error
         RETURN Error{message} { SubCode := (DWORD)code }
+
+    INTERNAL STATIC METHOD SingleColumnRequired(kind AS STRING) AS Error
+        RETURN Create(SqlErrorCode.InvalidSubquery, kind + " subquery must return exactly one column")
+
+    INTERNAL STATIC METHOD MultipleScalarRows() AS Error
+        RETURN Create(SqlErrorCode.MultipleScalarRows, "Scalar subquery returned more than one record")
 
     INTERNAL STATIC METHOD IsFatalOrStorageException(ex AS Exception) AS LOGIC
         IF ex == NULL

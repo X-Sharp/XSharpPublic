@@ -340,7 +340,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
-                    THROW Error{"Scalar subquery returned more than one record"}
+                    THROW SqlErrors.MultipleScalarRows()
                 ENDIF
                 result:Value := scalarValue
             ENDIF

@@ -116,7 +116,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult, textValues AS List<USUAL>) AS VOID
         IF cursor == NULL .OR. cursor:FieldCount != 1
-            THROW Error{"Scalar subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         SqlWorkarea.SelectAreaFast(cursor:Area)
         result:ResultFieldDefinition := SqlCursorSchema.ReadField(cursor, 1)
@@ -126,7 +126,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             result:Value := IIF(textValues != NULL, textValues[0], SqlValue.FromField(cursor:GetValue(1)))
             SqlWorkarea.SkipChecked(cursor, 1)
             IF !cursor:EoF
-                THROW Error{"Scalar subquery returned more than one record"}
+                THROW SqlErrors.MultipleScalarRows()
             ENDIF
         ENDIF
         RETURN
@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{shortKind + " subquery did not produce a result cursor"}
         ENDIF
         IF cursor:FieldCount != 1
-            THROW Error{shortKind + " subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
         VAR values := List<USUAL>{}
         SqlWorkarea.GoTopChecked(cursor)

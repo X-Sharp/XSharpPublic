@@ -150,7 +150,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF scalarQuery:SelectList:Count != 1
-            THROW Error{"Scalar subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         IF shouldDefer
             result:Value := NULL
@@ -221,7 +221,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF subquery:SelectList:Count != 1
-            THROW Error{shortKind + " subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
         IF shouldDefer
             result:Values := List<USUAL>{}

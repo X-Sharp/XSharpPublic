@@ -13,6 +13,7 @@
 [P3][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
 [P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
 [P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P2][RUNTIME] Evaluate avoiding MemVarLevel allocation and Debug stack capture in XSharp.RT MemVar.ReleasePrivates() for unused scopes, preserving nested PRIVATE variables and data-session restoration.
 [P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
 [P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.
 [P2][OPTIMIZER] Reuse identical correlated aggregate result dictionaries across projections.

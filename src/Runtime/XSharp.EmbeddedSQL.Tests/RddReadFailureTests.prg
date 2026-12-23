@@ -11,6 +11,8 @@ USING Check := Xunit.Assert
 #include "FoxProSql.xh"
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    // The typed driver needs no memory variables. Debug captures a stack trace per scope on every read.
+    #pragma options("memvar", off)
     PUBLIC CLASS ReadFaultRdd INHERIT DBFVFP
         INTERNAL Fault AS STRING
         INTERNAL NextFault := "" AS STRING
@@ -147,6 +149,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             RETURN SUPER:GetValue(position)
     END CLASS
+    #pragma options("memvar", default)
 
     PUBLIC CLASS RddReadFailureTests
         PRIVATE STATIC METHOD Prepare(driver AS Type, shared := TRUE AS LOGIC) AS IRdd

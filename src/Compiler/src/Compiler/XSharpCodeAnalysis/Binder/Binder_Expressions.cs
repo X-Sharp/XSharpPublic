@@ -693,7 +693,10 @@ namespace Microsoft.CodeAnalysis.CSharp
                         {
                             isUsual = nts.ConstructedFrom.IsUsualType();
                             isArray = nts.ConstructedFrom.IsArrayType();
-                            if (node.Parent is not InvocationExpressionSyntax)
+                            // oCollection.Item[1] calls the method Item, just like oCollection.Item(1)
+                            var isBracketCall = node.Parent is ElementAccessExpressionSyntax element && element.Expression == node &&
+                                Compilation.Options.Dialect == XSharpDialect.FoxPro && leftType.HasMethods(propName);
+                            if (node.Parent is not InvocationExpressionSyntax && !isBracketCall)
                                 isFox3 = (boundLeft is BoundLocal  || boundLeft is BoundParameter)
                                     && Compilation.Options.HasOption(CompilerOption.FoxCursorSupport, node)
                                     && !IsMemberOfVarLocal(boundLeft, leftType, propName);

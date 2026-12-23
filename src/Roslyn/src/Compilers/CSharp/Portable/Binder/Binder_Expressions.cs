@@ -9245,6 +9245,12 @@ namespace Microsoft.CodeAnalysis.CSharp
         private BoundExpression BindElementAccess(ElementAccessExpressionSyntax node, BindingDiagnosticBag diagnostics)
         {
             BoundExpression receiver = BindExpression(node.Expression, diagnostics: diagnostics, invoked: false, indexed: true);
+#if XSHARP
+            if (TryBindFoxProBracketCall(node, receiver, diagnostics) is { } bracketCall)
+            {
+                return bracketCall;
+            }
+#endif
             return BindElementAccess(node, receiver, node.ArgumentList, allowInlineArrayElementAccess: true, diagnostics);
         }
 

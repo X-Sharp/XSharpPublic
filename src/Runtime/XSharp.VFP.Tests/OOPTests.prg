@@ -78,6 +78,24 @@ begin namespace XSharp.VFP.Tests
             Assert.ThrowsAny<Exception>( { => oTester:TypedNoSuch() })
             Assert.ThrowsAny<Exception>( { => oLate.NoSuch(1) })
         end method
+
+        // oObj.Method(uArg) and oObj.Method[uArg] on a late-bound object: the arguments can have any type
+        [Fact, Trait("Category", "OOP")];
+        method LateBoundCallArgumentTypes as void
+            local oCol := XSharp.VFP.Collection{} as XSharp.VFP.Collection
+            oCol:Add("first", "k1")
+            oCol:Add("second", "k2")
+            local uCol := oCol as usual
+            Assert.Equal("second", (string) __IVarGetOrSend(uCol, "Item", (usual) "k2"))
+            Assert.Equal("second", (string) __IVarGetOrSend(uCol, "Item", (usual) 2))
+            Assert.Equal("second", (string) __IVarGetOrSend(uCol, "Item", 2))
+            local uTester := ArgumentTypeTester{} as usual
+            Assert.True(__IVarGetOrSend(uTester, "One", (usual) 2.5) == 2.5)
+            Assert.Equal("1-z", (string) __IVarGetOrSend(uTester, "Two", (usual) 1, (usual) "z"))
+            Assert.Equal(6, (long) __IVarGetOrSend(uTester, "Three", (usual) 1, (usual) 2, (usual) 3))
+            // a property with a .NET collection
+            Assert.Equal("one", (string) __IVarGetOrSend(uTester, "Names", (usual) "n1"))
+        end method
     end class
 
     class StoreToTester inherit Custom
@@ -121,6 +139,19 @@ begin namespace XSharp.VFP.Tests
 
         method TypedNoSuch() as usual
             return this.NoSuch(1)
+    end class
+
+    class ArgumentTypeTester
+        public Names := System.Collections.Generic.Dictionary<string, string>{} as System.Collections.Generic.Dictionary<string, string>
+        constructor()
+            self:Names:Add("n1", "one")
+            return
+        method One(uValue as usual) as usual
+            return uValue
+        method Two(uValue1 as usual, uValue2 as usual) as string
+            return AsString(uValue1) + "-" + AsString(uValue2)
+        method Three(n1 as long, n2 as long, n3 as long) as long
+            return n1 + n2 + n3
     end class
 
     class NoDefaultTester inherit Custom

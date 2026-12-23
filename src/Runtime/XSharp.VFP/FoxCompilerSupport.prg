@@ -224,6 +224,16 @@ function __IVarGetOrSend(oObj as usual, cName as string, nIndex as long) as usua
 function __IVarGetOrSend(oObj as usual, cName as string, nIndex1 as long, nIndex2 as long) as usual
     return __IVarGetOrSendArgs(oObj, cName, <usual>{nIndex1, nIndex2})
 
+/// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend_2/*" />
+/// The compiler calls the versions with USUAL arguments: a method can have parameters of any type.
+/// The versions with LONG arguments are for code that was compiled before these existed.
+function __IVarGetOrSend(oObj as usual, cName as string, uArg1 as usual, uArg2 as usual) as usual
+    return __IVarGetOrSendArgs(oObj, cName, <usual>{uArg1, uArg2})
+
+/// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend/*" />
+function __IVarGetOrSend(oObj as usual, cName as string, args params usual[]) as usual
+    return __IVarGetOrSendArgs(oObj, cName, args)
+
 static function __IVarGetOrSendArgs(oObj as usual, cName as string, args as usual[]) as usual
     var members := __CheckParams(oObj, cName)
     // this returns an array with the members (there may be more when the method is overloaded)
@@ -278,6 +288,13 @@ function __FoxIndexMember(uValue as usual, cName as string, args as usual[]) as 
         return aValue[args[1], args[2]]
     endif
     if IsObject(uValue) .and. ((object) uValue) != null
+        if args:Length == 1 .and. ! IsMethod(uValue, "Item")
+            // an object with an indexer, such as a .NET collection
+            if IsString(args[1])
+                return uValue[(string) args[1]]
+            endif
+            return uValue[(long) args[1]]
+        endif
         return __InternalSend(uValue, "Item", args)
     endif
     var oError := Error{ArgumentException{i"'{cName:ToUpperInvariant()}' is not an array."}}

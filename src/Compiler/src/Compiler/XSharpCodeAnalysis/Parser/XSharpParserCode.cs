@@ -653,6 +653,12 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             public ArgumentListContext Arguments => ArgList;
 
         }
+        // In FoxPro oCollection.Remove[1] is a method call
+        public partial class ArrayAccessContext : ICallContext
+        {
+            public bool HasRefArguments { get; set; }
+            public ArgumentListContext Arguments => null;
+        }
         partial class BracketedArgumentListContext
         {
             public bool IsMissing

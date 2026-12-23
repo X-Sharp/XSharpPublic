@@ -351,7 +351,17 @@ INTERNAL CLASS SqlExpressionPlan
         LOCAL matchIdx := 0 AS INT
         LOCAL tLen := text:Length AS INT
         LOCAL pLen := pattern:Length AS INT
+        VAR padding := tLen
         DO WHILE tIdx < tLen
+            IF pIdx == pLen
+                // Only surplus input padding is optional. Cache its start across '%' retries.
+                DO WHILE padding > tIdx .AND. text[padding - 1] == c' '
+                    padding--
+                ENDDO
+                IF tIdx >= padding
+                    RETURN TRUE
+                ENDIF
+            ENDIF
             IF pIdx < pLen .AND. pattern[pIdx] == c'%'
                 starIdx := pIdx
                 matchIdx := tIdx
@@ -651,7 +661,7 @@ INTERNAL CLASS SqlExpressionPlan
             VAR text := textValue:ToString()
             VAR pattern := patternValue:ToString()
             IF SELF:Kind == SqlExpressionPlanKind.ContainsOp
-                RETURN IIF(pattern:Contains(text), SqlTriState.True, SqlTriState.False)
+                RETURN IIF(text:Length > 0 .AND. pattern:Contains(text), SqlTriState.True, SqlTriState.False)
             ENDIF
             VAR likeMatched := SqlLikeMatch(text, pattern)
             IF SELF:Negated

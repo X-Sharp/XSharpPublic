@@ -273,5 +273,55 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 END TRY
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CurrencyLiterals(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_money (id I, cost Y NULL)
+                INSERT INTO xp_money VALUES (1,$1.00)
+                INSERT INTO xp_money VALUES (2,.NULL.)
+                SELECT $1.50 AS price, $1.5+id AS total FROM xp_money WHERE cost = $1.00 INTO CURSOR xp_out
+                VerifyTable(1, "Currency in SQL commands", TRUE, {{$1.50,$2.50}})
+                VAR sql := "SELECT $12.5,$.5,$ 12,$-1.25,-$1.25,$ -1.25,CAST($12.5 AS C(9))," + ;
+                    "CAST($0.00005 AS C(7)),CAST($-0.00005 AS C(7)),CAST($0.00004999999999999999999999999999 AS C(6)) " + ;
+                    "FROM xp_money WHERE id=1 INTO CURSOR xp_out"
+                __SqlSelect(sql)
+                VAR schema := DbStruct()
+                FOR VAR n := 1 TO 6
+                    VerifySchemaColumn(schema, n, "Y", 8, 4, FALSE)
+                NEXT
+                VerifyTable(1, "Currency signs and precision", TRUE, {{$12.5,$0.5,$12,-$1.25,-$1.25,-$1.25,"12.5000  ","0.0001 ","-0.0001","0.0000"}})
+                __SqlSelect("SELECT $922337203685477.5807,$-922337203685477.5807 FROM xp_money WHERE id=1 INTO CURSOR xp_out")
+                VerifyTable(1, "Currency boundaries", TRUE, {{(CURRENCY)922337203685477.5807m,(CURRENCY)-922337203685477.5807m}})
+                FOREACH VAR invalid IN <STRING>{"$", "$+1", "$- 1", "$text", "$1.2.3"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + invalid + " FROM xp_money INTO CURSOR xp_out") })
+                    Check.Equal(36u, failure:SubCode)
+                NEXT
+                FOREACH VAR tooLarge IN <STRING>{"$922337203685477.5808", "$-922337203685477.5808", "$922337203685477.58075", ;
+                    "$999999999999999999999999999999999"}
+                    VAR rejected := Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE xp_money SET cost=" + tooLarge) })
+                    Check.Equal(1988u, rejected:SubCode)
+                NEXT
+                __SqlSelect("SELECT id,cost+$0.25,2*$1.25,1/$1.5 FROM xp_money WHERE 'b' $ 'abc' AND id < $3 ORDER BY id INTO CURSOR xp_out")
+                VAR amounts := DbStruct()
+                VerifySchemaColumn(amounts, 2, "Y", 8, 4, TRUE)
+                VerifySchemaColumn(amounts, 3, "Y", 8, 4, FALSE)
+                VerifySchemaColumn(amounts, 4, "Y", 8, 4, FALSE)
+                VerifyTable(2, "Currency arithmetic and substring", TRUE, {{1,$1.25,$2.5,$0.6667},{2,NULL,$2.5,$0.6667}})
+                __SqlSelect("SELECT $1-$-2, $-1.5-$-2.1, -$-1.5 FROM xp_money WHERE id=1 INTO CURSOR xp_out")
+                VerifyTable(1, "Adjacent signs preserve subtraction and negation", TRUE, {{$3,$0.60,$1.50}})
+                __SqlSelect("SELECT SUM(id+$0.25),AVG($1*id),MIN($-1.11),MAX($ 2.5) FROM xp_money INTO CURSOR xp_out")
+                VerifyTable(1, "Currency aggregate operands", TRUE, {{$3.50,$1.50,-$1.11,$2.50}})
+                __SqlUpdate("UPDATE xp_money SET cost=$-1.23455 WHERE id=2")
+                __SqlSelect("SELECT cost+$1.0 AS total FROM xp_money GROUP BY cost + $ 1.00 ORDER BY 1 INTO CURSOR xp_out")
+                VerifyTable(2, "Equivalent literals in grouped expressions", TRUE, {{-$0.2346},{$2.00}})
+                VAR mismatch := Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT cost+$1.00 AS total FROM xp_money GROUP BY cost+$1.01 INTO CURSOR xp_out")
+                })
+                Check.Equal(1807u, mismatch:SubCode)
+                __SqlDelete("DELETE FROM xp_money WHERE cost < $0.00")
+                Check.Equal(1, (INT)_TALLY)
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

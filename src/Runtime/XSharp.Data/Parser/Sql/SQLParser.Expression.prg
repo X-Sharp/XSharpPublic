@@ -6,9 +6,11 @@
 
 
 USING System
-USING System.Linq
 USING System.Collections.Generic
+USING System.Globalization
+USING System.Linq
 USING System.Text
+USING XSharp.Data.Query
 using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -619,7 +621,43 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN SELF:ParsePrimaryExpression()
 
+    PRIVATE METHOD ParseCurrencyLiteral() AS SqlLiteralExpressionContext
+        VAR marker := SELF:ConsumeAndGet()
+        VAR negative := SELF:Expect(XTokenType.MINUS)
+        IF SELF:La1 != XTokenType.NUMERIC_CONST .OR. (negative .AND. SELF:Lt1:HasTrivia)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Expected a Currency literal")
+        ENDIF
+        VAR number := SELF:ConsumeAndGet()
+        // Keep one guard digit so Decimal.Parse cannot round a long fraction twice.
+        VAR digits := number:Text
+        VAR point := digits:IndexOf(c'.')
+        IF point >= 0 .AND. digits:Length > point + 6 .AND. digits:Skip(point + 6):All({ ch => Char.IsDigit(ch) })
+            digits := digits:Substring(0, point + 6)
+        ENDIF
+        LOCAL amount AS System.Decimal
+        TRY
+            amount := Decimal.Parse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)
+        CATCH AS FormatException
+            THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Invalid Currency literal")
+        CATCH AS OverflowException
+            THROW SqlErrors.Create(SqlErrorCode.CurrencyOutOfRange, "Currency value is out of range")
+        END TRY
+        amount := Math.Round(amount, 4, MidpointRounding.AwayFromZero)
+        IF amount > 922337203685477.5807m
+            THROW SqlErrors.Create(SqlErrorCode.CurrencyOutOfRange, "Currency value is out of range")
+        ENDIF
+        // Preserve the original spelling, but render the signed, rounded amount
+        // in the form accepted by the host macro compiler.
+        marker:Length := number:Start + number:Length - marker:Start
+        VAR literal := "$" + amount:ToString("F4", CultureInfo.InvariantCulture)
+        // Keep subtraction followed by a negative literal from becoming --.
+        marker:StrValue := IIF(negative .AND. amount != 0, "(-" + literal + ")", literal)
+        RETURN SqlLiteralExpressionContext{} { Token := marker }
+
     PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+        IF !SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR
+            RETURN SELF:ParseCurrencyLiteral()
+        ENDIF
         IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR .AND. ;
            SELF:La2 == XTokenType.NUMERIC_CONST .AND. !SELF:Lt2:HasTrivia
             RETURN SqlSimpleExpressionContext{} { Tokens := List<XToken>{} { SELF:ConsumeAndGet(), SELF:ConsumeAndGet() } }

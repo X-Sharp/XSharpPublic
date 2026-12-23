@@ -140,6 +140,10 @@ CLASS SqlLiteralExpressionContext INHERIT SqlExpressionContext
         IF Token == NULL
             RETURN
         ENDIF
+        IF Token:Type == XTokenType.DOLLAR
+            sb:Append(Token:Leadingws):Append(Token:StrValue)
+            RETURN
+        ENDIF
         IF Token:Type == XTokenType.NULL
             sb:Append(Token:Leadingws)
             sb:Append(".NULL.")

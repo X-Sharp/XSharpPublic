@@ -50,6 +50,9 @@ INTERNAL STATIC CLASS SqlGroupExpression
             IF literal:Token:Type != otherLiteral:Token:Type
                 RETURN FALSE
             ENDIF
+            IF literal:Token:Type == XTokenType.DOLLAR
+                RETURN String.Equals(literal:Token:StrValue, otherLiteral:Token:StrValue, StringComparison.Ordinal)
+            ENDIF
             IF literal:Token:Type == XTokenType.STRING_CONST
                 RETURN String.Equals(literal:DecodeString(), otherLiteral:DecodeString(), StringComparison.Ordinal)
             ENDIF

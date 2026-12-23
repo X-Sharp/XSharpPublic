@@ -17,6 +17,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidFunctionArgument := 11
     MEMBER VariableNotFound := 12
     MEMBER AliasNotFound := 13
+    MEMBER InvalidPhrase := 36
     MEMBER NumericOverflow := 39
     MEMBER InvalidFieldDefinition := 47
     MEMBER TooFewInsertValues := 94
@@ -49,6 +50,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER IndexUniquenessViolation := 1884
     MEMBER TagNameTooLong := 1888
     MEMBER CannotDetermineColumnType := 1890
+    MEMBER CurrencyOutOfRange := 1988
     MEMBER InsertSelectColumnCountMismatch := 2119
     MEMBER CastDoesNotAcceptNull := 2159
 END ENUM

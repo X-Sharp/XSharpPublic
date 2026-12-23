@@ -75,6 +75,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
             VAR token := literalExpression:Token
             SWITCH token:Type
+            CASE XTokenType.DOLLAR
+                RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.NUMERIC_CONST
                 VAR numberText := token:Text:Trim()
                 IF numberText:IndexOf("e", StringComparison.OrdinalIgnoreCase) >= 0
@@ -307,9 +309,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL leftNumeric := SqlKeySemantics.IsNumeric(leftType) AS LOGIC
         LOCAL rightNumeric := SqlKeySemantics.IsNumeric(rightType) AS LOGIC
         IF leftNumeric .AND. rightNumeric
-            IF (leftType == "Y" .AND. rightType == "Y" .AND. (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS)) .OR. ;
-               ((leftType == "Y" .OR. rightType == "Y") .AND. opType == XTokenType.MULT) .OR. ;
-               (leftType == "Y" .AND. rightType != "Y" .AND. opType == XTokenType.DIV)
+            IF (leftType == "Y" .OR. rightType == "Y") .AND. ;
+               (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS .OR. opType == XTokenType.MULT .OR. opType == XTokenType.DIV)
                 RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             LOCAL leftWidth := (INT)leftDefinition:Width AS INT

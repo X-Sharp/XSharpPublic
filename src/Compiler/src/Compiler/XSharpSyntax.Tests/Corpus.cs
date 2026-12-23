@@ -255,13 +255,17 @@ namespace XSharp.Syntax.Tests
         /// <summary>
         /// Counts how the random edits were handled (incremental or which fallback). After the last of the
         /// <see cref="RandomEditCount"/> edits the counts are written to Artifacts/parser-spike/incremental-random-edits.json.
+        /// A skipped edit has no <paramref name="outcome"/>.
         /// </summary>
-        public static void RecordRandomEdit(XsReparseOutcome outcome)
+        public static void RecordRandomEdit(XsReparseOutcome? outcome)
         {
             lock (s_randomEditLock)
             {
-                s_randomEditOutcomes.TryGetValue(outcome, out int n);
-                s_randomEditOutcomes[outcome] = n + 1;
+                if (outcome is { } handled)
+                {
+                    s_randomEditOutcomes.TryGetValue(handled, out int n);
+                    s_randomEditOutcomes[handled] = n + 1;
+                }
                 if (++s_randomEditsRecorded != RandomEditCount)
                 {
                     return;

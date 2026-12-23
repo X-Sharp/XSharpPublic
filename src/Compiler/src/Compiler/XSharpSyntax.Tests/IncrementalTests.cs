@@ -2872,11 +2872,25 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>
+        /// True for an edit that Roslyn's SourceText.WithChanges cannot apply: only a line feed is left behind the edit, and the
+        /// edit puts a carriage return in front of it. CompositeText then joins the two to one line break and takes the empty rest
+        /// of the text with GetSubText; the constructor of SubText rejects a start at the end of the text
+        /// (ArgumentOutOfRangeException). No X# code has run at that point, so there is nothing to compare.
+        /// </summary>
+        private static bool IsRejectedByRoslynText(SourceText text, int pos, int del, string ins)
+            => pos + del == text.Length - 1 && text[text.Length - 1] == '\n' && ins.EndsWith("\r", StringComparison.Ordinal);
+
         [Theory, MemberData(nameof(Corpus.RandomEdits), MemberType = typeof(Corpus))]
         public void Incremental_RandomEdit_EqualsFullParse(string path, int pos, int del, string ins)
         {
             var options = Corpus.OptionsFor(path);
             var t0 = Corpus.BaseTree(path);
+            if (IsRejectedByRoslynText(t0.Text, pos, del, ins))
+            {
+                Corpus.RecordRandomEdit(null);
+                return;
+            }
             var t1 = Edit(t0, pos, del, ins);
             Corpus.RecordRandomEdit(t1.LastReparseOutcome);
             AssertEqualsFullParse(t1, options);

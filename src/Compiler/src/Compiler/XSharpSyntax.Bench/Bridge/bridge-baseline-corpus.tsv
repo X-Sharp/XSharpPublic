@@ -27,4 +27,11 @@ S	src/CompilerTests/Applications/Tester/Prg/tester.prg	SyntaxError
 S	src/Runtime/MacroCompiler.Example/ScriptTests.prg	SyntaxError
 S	src/Runtime/MacroCompiler.Example/VoTests.prg	SyntaxError
 S	src/Runtime/VOSDK/Source/VOSDK/RDD_Classes_SDK/DBOrderSpec.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/ArrayTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/DmlTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/LocalAccessTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/ScalarTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/SchemaTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/SelectTests.prg	SyntaxError
+S	src/Runtime/XSharp.EmbeddedSql.DialectTests/TableDriverTests.prg	SyntaxError
 S	src/Runtime/XSharp.VFP.UI/FoxProClassMembers/dumpMembers.PRG	SyntaxError

@@ -3,8 +3,10 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 //
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
@@ -65,6 +67,34 @@ namespace XSharp.Syntax.Tests
             Assert.False(rule.Matches(Lex("SET EXACT MAYBE"), out _, out var matchedTokens));
 
             Assert.Null(matchedTokens);
+        }
+
+        /// <summary>
+        /// A list marker whose stop token comes at once matches nothing. That must not count as progress while the optional markers are
+        /// matched again: TO PRIX matches no marker, and the match ends instead of trying the list there forever. The same holds for a
+        /// repeated group whose list matches nothing and whose last optional part is not there. Null: the rule does not match.
+        /// </summary>
+        [Theory]
+        [InlineData("#command LIST [<list,...>] [<p: TO PRINTER>] [WHILE <while>] => X( <{while}>, <.p.> )", "LIST A, B TO PRIX WHILE C", null)]
+        [InlineData("#command LIST [<list,...>] [<p: TO PRINTER>] [WHILE <while>] => X( <{while}>, <.p.> )", "LIST A, B WHILE C TO PRINTER", "X({||C},.T.)")]
+        [InlineData("#command LIST [<list,...>] [<p: TO PRINTER>] [WHILE <while>] => X( <{while}>, <.p.> )", "LIST TO PRINTER WHILE C", "X({||C},.T.)")]
+        [InlineData("#command LIST [<list,...>] [<p: TO PRINTER>] [WHILE <while>] => X( <{while}>, <.p.> )", "LIST WHILE C", "X({||C},.F.)")]
+        [InlineData("#command SHOW <v1> [<vn,...>] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A TO PRIX", null)]
+        [InlineData("#command SHOW <v1> [<vn,...>] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A TO PRINTER", "X(A,.T.)")]
+        [InlineData("#command SHOW <v1> [<vn,...>] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A B TO PRINTER", "X(A,B,.T.)")]
+        [InlineData("#command SHOW <v1> [<vn,...> [FOO <xn>]] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A TO PRIX", null)]
+        [InlineData("#command SHOW <v1> [<vn,...> [FOO <xn>]] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A TO PRINTER", "X(A,.T.)")]
+        [InlineData("#command SHOW <v1> [<vn,...> [FOO <xn>]] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A B TO PRINTER", "X(A,B,.T.)")]
+        [InlineData("#command SHOW <v1> [<vn,...> [FOO <xn>]] [<p: TO PRINTER>] => X( <v1> [, <vn>], <.p.> )", "SHOW A B FOO C TO PRINTER", "X(A,B,.T.)")]
+        public void Matches_ListMarkerMatchesNothing_Ends(string directive, string line, string expected)
+        {
+            var rule = Rule(directive);
+            var source = Lex(line);
+
+            var match = Task.Run(() => rule.Matches(source, out var matchInfo) ? rule.Replace(source, matchInfo) : null);
+
+            Assert.True(match.Wait(TimeSpan.FromSeconds(20)), "the match does not end");
+            Assert.Equal(expected, match.Result == null ? null : string.Concat(match.Result.Select(t => t.Text.Trim())));
         }
 
         [Fact]

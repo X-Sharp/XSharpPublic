@@ -1,0 +1,122 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+// Ownership follows the RDD instance. A callback can reuse the same alias or area.
+INTERNAL STRUCTURE SqlOwnedCursor
+    PRIVATE _session AS DataSession
+    PRIVATE _rdd AS IRdd
+
+    INTERNAL CONSTRUCTOR(rdd AS IRdd)
+        SELF:_session := RuntimeState.DataSession
+        SELF:_rdd := rdd
+
+    INTERNAL METHOD GetRddRequired() AS IRdd
+        IF !Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession) .OR. SELF:_rdd == NULL .OR. ;
+           SELF:_rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:_rdd, RuntimeState.Workareas:GetRDD(SELF:_rdd:Area))
+            THROW Error{"SQL temporary cursor changed during execution"}
+        ENDIF
+        RETURN SELF:_rdd
+
+    INTERNAL METHOD Close() AS VOID
+        IF SELF:_rdd == NULL
+            RETURN
+        ENDIF
+        VAR previous := RuntimeState.DataSession
+        TRY
+            IF !Object.ReferenceEquals(previous, SELF:_session)
+                RuntimeState.SetDataSession(SELF:_session)
+            ENDIF
+            SqlTableFiles.CloseOwned(SELF:_rdd)
+        FINALLY
+            IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
+                RuntimeState.SetDataSession(previous)
+            ENDIF
+        END TRY
+        RETURN
+END STRUCTURE
+
+INTERNAL STATIC CLASS SqlCursor
+    INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
+        openInNewArea AS LOGIC, aliasName AS STRING) AS IRdd
+        VAR tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+        IF !SqlTableFiles.CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, -1, TRUE)
+            THROW Error{"Could not create result cursor: " + aliasName}
+        ENDIF
+        VAR created := SqlDatabaseAdapter.MatchingArea(aliasName, tempPath)
+        IF created == NULL
+            THROW Error{"SELECT destination changed during creation: " + aliasName}
+        ENDIF
+        RETURN created
+
+    INTERNAL STATIC METHOD GetStorage(rdd AS IRdd) AS OBJECT
+        RETURN IIF(rdd IS Workarea, rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
+
+    INTERNAL STATIC METHOD TryOpenCursorReader(source AS Workarea, aliasName AS STRING) AS LOGIC
+        // A snapshot preserves the reduced row set of a scoped or partial order.
+        VAR order := SqlIndexHelper.GetOrderIntDirect(source, DBOI_NUMBER)
+        IF order > 0 .AND. !(source IS IDbIndexCapabilities VAR caps .AND. caps:HasCompleteOrderCoverage(order, FALSE, OUT VAR _))
+            RETURN FALSE
+        ENDIF
+        VAR descending := order > 0 .AND. (LOGIC)source:OrderInfo(DBOI_ISDESC, DbOrderInfo{})
+        IF !CoreDb.UseCursorAgain(TRUE, source, aliasName)
+            SqlWorkarea.ThrowRddError("Open SQL source", source:Alias)
+        ENDIF
+        IF order > 0
+            VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
+            TRY
+                IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
+                    SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
+                ENDIF
+                reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
+                SqlWorkarea.GoTopChecked(reader)
+            CATCH
+                SqlTableFiles.CloseOwned(reader)
+                THROW
+            END TRY
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD PrepareCursor(rdd AS IRdd) AS VOID
+        RuntimeState.LastRddError := NULL
+        IF !rdd:Flush()
+            SqlWorkarea.ThrowRddError("Flush", rdd:Alias)
+        ENDIF
+        // Preserve the uppercase field names previously supplied by reopening the DBF.
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            field:Alias := field:Alias?:ToUpperInvariant()
+        NEXT
+        RETURN
+
+    INTERNAL STATIC METHOD MakeCursorReadOnly(rdd AS IRdd) AS VOID
+        PrepareCursor(rdd)
+        VAR area := (Workarea)rdd
+        area:SetReadOnly(TRUE)
+        area:OpenInfo:ReadOnly := TRUE
+        RETURN
+
+    INTERNAL STATIC METHOD ReplaceCursor(rdd AS IRdd, aliasName AS STRING, cursorArea AS DWORD, ;
+        originalTarget AS IRdd) AS VOID
+        PrepareCursor(rdd)
+        SqlTableFiles.CloseOwned(originalTarget)
+        IF !RuntimeState.Workareas:MoveArea(rdd, cursorArea, aliasName)
+            THROW Error{"Could not replace SELECT cursor: " + aliasName}
+        ENDIF
+        RETURN
+END CLASS
+
+END NAMESPACE

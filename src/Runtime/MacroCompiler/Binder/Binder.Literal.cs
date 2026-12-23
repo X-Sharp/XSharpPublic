@@ -273,7 +273,8 @@ namespace XSharp.MacroCompiler
                                     }
                                     break;
                                 case ':': case '.': case ' ': case '-':
-                                    // separators
+                                case '/': case ',':
+                                    // separators. VFP: {^yyyy-mm-dd[,][hh[:mm[:ss]][a|p]]}, the date may also use / or .
                                     if (char.IsNumber(last))
                                     {
                                         // prevent duplicate spaces or other separators from confusing us
@@ -282,6 +283,18 @@ namespace XSharp.MacroCompiler
                                             current += 1;
                                             value = 0;
                                         }
+                                    }
+                                    break;
+                                case 't': case 'T':
+                                    // ISO 8601 separator between the date and the time: {^2026-12-15T09:05:42}
+                                    if (current == 2 && char.IsNumber(last))
+                                    {
+                                        current += 1;
+                                        value = 0;
+                                    }
+                                    else
+                                    {
+                                        valid = false;
                                     }
                                     break;
                                 case 'a': case 'A': case 'p': case 'P':

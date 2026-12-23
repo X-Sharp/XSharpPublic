@@ -1182,7 +1182,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    type = GenerateQualifiedName("System.Exception");
+                    type = GenerateQualifiedName(SystemQualifiedNames.Exception);
                 }
                 decl = _syntaxFactory.CatchDeclaration(
                     SyntaxFactory.OpenParenToken,

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -40,7 +40,6 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                 orderInfo:AllTags := TRUE
                 SELF:_oRdd:OrderListDelete(orderInfo)
             ENDIF
-            SELF:_hFile := F_ERROR
             IF ordCondInfo:ForBlock != NULL
                 hasForCond := TRUE
                 SELF:_ForCodeBlock := ordCondInfo:ForBlock
@@ -65,7 +64,6 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                 SELF:_orderName := Path.GetFileNameWithoutExtension(createInfo:BagName)
             ENDIF
             IF !isOk .OR. SELF:_keySize == 0
-                SELF:Close()
                 SELF:_oRdd:_dbfError( Subcodes.ERDD_NULLKEY, Gencode.EG_DATAWIDTH,createInfo:BagName)
                 RETURN FALSE
             ENDIF
@@ -100,46 +98,27 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             ENDIF
             SELF:FileName := createInfo:BagName
 
-            TRY
-                SELF:_hFile    := FCreate2( SELF:FullPath,_OR(FC_NORMAL, FO_EXCLUSIVE))
-                SELF:_oStream  := FGetStream(SELF:_hFile)
-                IF SELF:_oStream != NULL_OBJECT
-                   SELF:_fullPath := SELF:_oStream:Name
-                ENDIF
-
-            CATCH
-                SELF:Close()
-                SELF:_oRdd:_dbfError( Subcodes.ERDD_CREATE_ORDER, Gencode.EG_CREATE,createInfo:BagName)
+            IF !SELF:OpenFile(TRUE)
                 RETURN FALSE
-            END TRY
-            TRY
-                SELF:_PageList := NtxPageList{SELF}
-                SELF:_midItem                       := NtxNode{SELF:_keySize}
-                SELF:_oneItem                       := NtxNode{SELF:_keySize}
-                IF !SELF:_HeaderCreate(ordCondInfo:Scoped)
-                    isOk := FALSE
-                    RETURN FALSE
-                ENDIF
-                SELF:_fileSize += BUFF_SIZE
-                IF !SELF:_Unique .AND. !SELF:_Conditional .AND. !SELF:_Descending .AND. !ordCondInfo:Scoped
-                    isOk := SELF:_CreateIndex()
-                ELSE
-                    isOk := SELF:_CreateUnique(ordCondInfo)
-                ENDIF
-                SELF:Flush()
-            FINALLY
-                IF !isOk
-                    SELF:Close()
-                    IF System.IO.File.Exists(SELF:FileName)
-                        FErase(SELF:FileName)
-                    ENDIF
-                ENDIF
+            ENDIF
+            SELF:_PageList := NtxPageList{SELF}
+            SELF:_midItem := NtxNode{SELF:_keySize}
+            SELF:_oneItem := NtxNode{SELF:_keySize}
+            IF !SELF:_HeaderCreate(ordCondInfo:Scoped)
+                SELF:_oRdd:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "NtxOrder.Create", FALSE)
+                RETURN FALSE
+            ENDIF
+            SELF:_fileSize += BUFF_SIZE
+            RETURN SELF:BuildIndex(ordCondInfo) .AND. SELF:Flush()
 
-            END TRY
-            RETURN isOk
+        INTERNAL METHOD BuildIndex(ordCondInfo AS DbOrderCondInfo) AS LOGIC
+            IF SELF:_Unique .OR. SELF:_Conditional .OR. SELF:_Descending .OR. ordCondInfo:Scoped
+                RETURN SELF:_CreateUnique(ordCondInfo)
+            ENDIF
+            RETURN SELF:_CreateIndex()
 
         PRIVATE METHOD _HeaderCreate(lScoped AS LOGIC) AS LOGIC
-            SELF:_Header := NtxHeader{ SELF, FGetStream(SELF:_hFile)}
+            SELF:_Header := NtxHeader{SELF}
             SELF:_Header:Signature              := NtxHeaderFlags.Default
             SELF:_Header:IndexingVersion        := SELF:_indexVersion
             SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
@@ -346,7 +325,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             ENDIF
             RETURN isOk
 
-        INTERNAL METHOD _CreateIndex() AS LOGIC
+        PRIVATE METHOD _CreateIndex() AS LOGIC
             LOCAL fType := 0 AS DbFieldType
             LOCAL sourceIndex := 0 AS LONG
             LOCAL evalCount AS LONG
@@ -463,7 +442,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             RETURN SELF:_placeItem(SELF:_oneItem)
 
 
-        INTERNAL METHOD _CreateUnique(ordCondInfo AS DbOrderCondInfo ) AS LOGIC
+        PRIVATE METHOD _CreateUnique(ordCondInfo AS DbOrderCondInfo ) AS LOGIC
             LOCAL Ok AS LOGIC
             Ok := SELF:_CreateEmpty()
             IF Ok
@@ -577,12 +556,16 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             ENDIF
 
         PUBLIC METHOD Truncate() AS LOGIC
+            FClearErrorState()
+            IF !SELF:_oStream:SafeSetLength(BUFF_SIZE)
+                SELF:_oRdd:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "NtxOrder.Truncate", FALSE)
+                RETURN FALSE
+            ENDIF
             SELF:_firstPageOffset := BUFF_SIZE
             SELF:_nextUnusedPageOffset := 0
             SELF:_Hot := TRUE
             SELF:ClearStack()
             SELF:_currentvalue:Recno := 0
-            FChSize( SELF:_hFile, BUFF_SIZE )
             SELF:_fileSize := BUFF_SIZE
             SELF:Flush()
             SELF:_PageList:Clear()

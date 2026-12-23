@@ -35,8 +35,21 @@ begin namespace XSharp.VFP
            self:Init(_Args())
             return
 
+        /// <summary>
+        /// VFP calls Destroy() when the last reference to an object is released; .NET can only call it from the
+        /// finalizer, on the finalizer thread and in no given order. When the process ends, the runtime state used by
+        /// the code of Destroy() (memory variables, data sessions...) and native resources (GDI+...) may already be gone,
+        /// so Destroy() is not called then. An exception in Destroy() must not end the process: it is ignored.
+        /// </summary>
         destructor()
-            self:Destroy()
+            if Environment.HasShutdownStarted .or. AppDomain.CurrentDomain:IsFinalizingForUnload()
+                return
+            endif
+            try
+                self:Destroy()
+            catch e as Exception
+                Debug.WriteLine("Destroy() of " + self:GetType():FullName + " failed in the finalizer: " + e:Message)
+            end try
             return
 
         // Events defined in FoxPro
@@ -77,6 +90,31 @@ begin namespace XSharp.VFP
             #endregion
 
 
+
+        #region NODEFAULT
+        /// <summary>
+        /// Set by <see cref="NODEFAULT"/>: the default (base class) behavior of the current event must not run.
+        /// </summary>
+        protected _NoDefault as logic
+
+        /// <summary>
+        /// VFP NODEFAULT: prevents the default (base class) behavior of the event or method that calls it,
+        /// e.g. in the Render, BeforeBand or DoStatus methods of a ReportListener.
+        /// The VFP command NODEFAULT is exported as a call to this method. It sets a flag that the code
+        /// running the default behavior reads with <see cref="__CheckNoDefault"/>.
+        /// </summary>
+        method NODEFAULT() as void
+            self:_NoDefault := true
+            return
+
+        /// <summary>
+        /// TRUE when <see cref="NODEFAULT"/> was called since the last check. Resets the flag.
+        /// </summary>
+        protected method __CheckNoDefault() as logic
+            local lResult := self:_NoDefault as logic
+            self:_NoDefault := false
+            return lResult
+        #endregion
 
         #region Designer Related and Other
 

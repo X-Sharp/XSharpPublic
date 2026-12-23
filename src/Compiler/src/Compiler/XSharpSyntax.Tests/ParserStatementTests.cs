@@ -488,8 +488,8 @@ namespace XSharp.Syntax.Tests
         /// <summary>
         /// The command lines of the standard header stay opaque without a diagnostic, also with a path, a
         /// wildcard or a prefix operator behind the command word (corpus: R704 USE .\Test\Test.dbf, R758 SELECT * FROM ...).
-        /// The rule set decides as the compiler does. <c>SELECT * FROM ...</c> is a FoxPro SQL command (FoxProSql.xh); the VO
-        /// header has no rule that matches it (xsc in VO: XS9002 at INTO), so it is checked in FoxPro, and in VO it keeps its diagnostic.
+        /// The rule set decides as the compiler does. <c>SELECT * FROM ...</c> is an embedded SQL command in FoxPro (FoxProSql.xh) and
+        /// in the other xBase dialects (EmbeddedSql.xh); Core has no rule for it, so it keeps its diagnostic there.
         /// <c>SKIP -1 ALIAS Customer</c> matches none of dbcmd.xh's SKIP rules (xsc in VO: XS9002 at ALIAS), so it keeps its diagnostic
         /// too; <c>SKIP -1</c> is the prefix operator case.
         /// </summary>
@@ -505,13 +505,19 @@ namespace XSharp.Syntax.Tests
             Assert.Empty(tree.GetParseDiagnostics());
 
             const string Select = "FUNCTION F()\r\nSELECT * FROM Customer INTO CURSOR Customer\r\nRETURN\r\n";
-            var fox = XsSyntaxTree.ParseText(LanguageService.CodeAnalysis.Text.SourceText.From(Select), LanguageService.CodeAnalysis.XSharp.XSharpParseOptions.Default.WithXSharpSpecificOptions(
-                new LanguageService.CodeAnalysis.XSharp.XSharpSpecificCompilationOptions { Dialect = LanguageService.CodeAnalysis.XSharp.XSharpDialect.FoxPro }), XsParseMode.Ide);
-            var foxBody = fox.Root.Members.OfType<FunctionDeclarationSyntax>().First().Body!.Statements;
-            Assert.Equal(new[] { XsSyntaxKind.UdcStatement, XsSyntaxKind.ReturnStatement }, foxBody.Select(s => s.Kind()));
-            Assert.Empty(fox.GetParseDiagnostics());
-            var (vo, _) = ParseFunction(Select);
-            Assert.NotEmpty(vo.GetParseDiagnostics());
+            foreach (var dialect in new[] { LanguageService.CodeAnalysis.XSharp.XSharpDialect.FoxPro, LanguageService.CodeAnalysis.XSharp.XSharpDialect.VO, LanguageService.CodeAnalysis.XSharp.XSharpDialect.Core })
+            {
+                var select = XsSyntaxTree.ParseText(LanguageService.CodeAnalysis.Text.SourceText.From(Select), LanguageService.CodeAnalysis.XSharp.XSharpParseOptions.Default.WithXSharpSpecificOptions(
+                    new LanguageService.CodeAnalysis.XSharp.XSharpSpecificCompilationOptions { Dialect = dialect }), XsParseMode.Ide);
+                if (dialect == LanguageService.CodeAnalysis.XSharp.XSharpDialect.Core)
+                {
+                    Assert.NotEmpty(select.GetParseDiagnostics());
+                    continue;
+                }
+                var selectBody = select.Root.Members.OfType<FunctionDeclarationSyntax>().First().Body!.Statements;
+                Assert.Equal(new[] { XsSyntaxKind.UdcStatement, XsSyntaxKind.ReturnStatement }, selectBody.Select(s => s.Kind()));
+                Assert.Empty(select.GetParseDiagnostics());
+            }
             var (skip, _) = ParseFunction("FUNCTION F() AS VOID\r\nSKIP -1 ALIAS Customer\r\nRETURN\r\n");
             Assert.NotEmpty(skip.GetParseDiagnostics());
         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -83,8 +83,14 @@ namespace XSharp.MacroCompiler
     }
     internal abstract partial class ContainerSymbol : Symbol
     {
-        internal Dictionary<string, Symbol> Members = new Dictionary<string, Symbol>(Binder.LookupComparer);
-        internal ContainerSymbol() { }
+        internal readonly IDictionary<string, Symbol> Members;
+        internal ContainerSymbol()
+        {
+            // Assembly indexing can extend namespaces while other macros are binding.
+            Members = this is NamespaceSymbol
+                ? new System.Collections.Concurrent.ConcurrentDictionary<string, Symbol>(Binder.LookupComparer)
+                : new Dictionary<string, Symbol>(Binder.LookupComparer);
+        }
         internal override Symbol Lookup(string name) { Symbol s; Members.TryGetValue(name, out s); return s; }
     }
     internal partial class NamespaceSymbol : ContainerSymbol

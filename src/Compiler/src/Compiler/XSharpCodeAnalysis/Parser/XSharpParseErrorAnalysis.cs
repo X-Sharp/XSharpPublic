@@ -612,6 +612,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
+        private static bool IsFoxCastType(string name) => name.ToUpperInvariant() is
+            "W" or "BLOB" or "C" or "CHAR" or "CHARACTER" or "Y" or "CURRENCY" or
+            "D" or "DATE" or "T" or "DATETIME" or "B" or "DOUBLE" or "F" or "FLOAT" or
+            "G" or "GENERAL" or "I" or "INT" or "INTEGER" or "L" or "LOGICAL" or
+            "M" or "MEMO" or "N" or "NUM" or "NUMERIC" or "Q" or "VARBINARY" or
+            "V" or "VARCHAR";
+
+        public override void ExitFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context)
+        {
+            if (context.Type is { TokenIndex: >= 0 } type && !IsFoxCastType(type.Text))
+            {
+                _parseErrors.Add(new ParseErrorData(type, ErrorCode.ERR_UnExpectedExpected, type.Text, "CAST type"));
+            }
+        }
+
         public override void ExitLiteralValue([NotNull] XSharpParser.LiteralValueContext context)
         {
             var token = context.XsOrigin != null ? XSharpTreeTransformationCore.LiteralToken(context.XsOrigin) : context.Token;
@@ -943,8 +958,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (context.Ellipsis != null)
             {
-                var parlist = context.Parent as XSharpParser.ParameterListContext;
-                if (parlist._Params.Last() != context)
+                // the parameters of a property or indexer are in a PropertyParameterList
+                var parameters = context.Parent is XSharpParser.PropertyParameterListContext propParams
+                    ? propParams._Params
+                    : ((XSharpParser.ParameterListContext)context.Parent)._Params;
+                if (parameters.Last() != context)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_VarargsLast));
                 }

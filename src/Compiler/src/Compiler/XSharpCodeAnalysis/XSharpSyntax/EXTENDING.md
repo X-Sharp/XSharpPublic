@@ -18,7 +18,7 @@ where the compiler reports one. So:
 
 ## 1. Tokens and keywords
 
-Token kinds **are** the ANTLR token types: `XsSyntaxKind` values 1..363 equal the `XSharpLexer` constants
+Token kinds **are** the ANTLR token types: `XsSyntaxKind` values 1..364 equal the `XSharpLexer` constants
 (`Generated\XSharp.tokens`), checked by a unit test; trivia kinds start at 900, node kinds at 1000. They stay that way.
 What the new parser replaced is the lexer *engine*, not the kinds: `XsNativeLexer` is a port of
 `XSharpLexer.NextToken` that writes (type, channel, start, stop) into arrays instead of creating ANTLR token objects, and

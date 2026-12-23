@@ -1,0 +1,195 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.IO
+USING System.Linq
+USING System.Text
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+// A scalar set leaves the projection buffer free for the next row or TOP candidate.
+INTERNAL SEALED CLASS SqlDistinctValues
+    PRIVATE _integers := HashSet<INT>{} AS HashSet<INT>
+    PRIVATE INITONLY _values AS HashSet<USUAL>
+
+    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
+        SELF:_values := HashSet<USUAL>{comparer}
+
+    INTERNAL METHOD Add(value AS USUAL) AS LOGIC
+        IF SELF:_integers != NULL .AND. !SqlExpressionPlan.IsUnknown(value)
+            IF UsualType(value) == __UsualType.Long
+                RETURN SELF:_integers:Add((INT)value)
+            ENDIF
+            // Expressions can change numeric type. Compare all keys in the same set from here on.
+            FOREACH VAR key IN SELF:_integers
+                SELF:_values:Add(key)
+            NEXT
+            SELF:_integers := NULL
+        ENDIF
+        RETURN SELF:_values:Add(value)
+END CLASS
+
+/// Output configuration and accumulation buffers for SELECT finalization.
+INTERNAL CLASS SqlSelectOutputPlan
+    INTERNAL ResultTable AS STRING
+    INTERNAL WriteAlias AS STRING
+    INTERNAL WriteRdd AS IRdd
+    INTERNAL SelfReplacing AS LOGIC
+    INTERNAL OriginalTarget AS IRdd
+    INTERNAL ExistingResultArea AS DWORD
+    INTERNAL FieldList AS SqlFieldDefinition[]
+    INTERNAL Projections AS List<SqlSelectProjection>
+    INTERNAL HasDynamicProjections AS LOGIC
+    INTERNAL UnresolvedDynamicCount AS INT
+    INTERNAL PendingDynamicRows AS List<USUAL[]>
+    INTERNAL CursorCreated AS LOGIC
+    INTERNAL DistinctComparer AS SqlEqualityKeyComparer
+    INTERNAL PROPERTY IsDistinct AS LOGIC GET SELF:DistinctComparer != NULL
+    INTERNAL MaxRecords AS LONG
+    INTERNAL TopPercent AS LOGIC
+    INTERNAL TopPercentValue AS REAL8
+    INTERNAL HasOrderBy AS LOGIC
+    INTERNAL BufferRows AS LOGIC
+    INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
+    INTERNAL OrderProjectionIndices AS INT[]
+    INTERNAL OrderedRows AS List<SqlSelectResultRow>
+    INTERNAL TopRows AS SqlTopRows
+    INTERNAL WrittenRowCount AS LONG
+
+    INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
+        VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
+        RETURN Math.Min(total, Math.Max(0, count))
+
+    INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
+        IF SELF:TopRows != NULL
+            RETURN SELF:TopRows:Add(row)
+        ENDIF
+        SELF:OrderedRows:Add(row)
+        RETURN NULL
+
+    INTERNAL METHOD RowsToWrite() AS LONG
+        LOCAL totalRows := SELF:OrderedRows:Count AS LONG
+        LOCAL rowsToWrite := totalRows AS LONG
+        IF SELF:TopPercent
+            rowsToWrite := SELF:PercentLimit(totalRows)
+        ELSEIF SELF:MaxRecords > 0
+            rowsToWrite := Math.Min(totalRows, SELF:MaxRecords)
+        ENDIF
+        // VFP 9 TOP with ORDER BY includes all rows tying with the Nth sort key.
+        IF SELF:HasOrderBy .AND. (SELF:MaxRecords > 0 .OR. SELF:TopPercent) .AND. ;
+           rowsToWrite > 0 .AND. rowsToWrite < totalRows
+            VAR boundaryRow := SELF:OrderedRows[(INT)rowsToWrite - 1]
+            DO WHILE rowsToWrite < totalRows .AND. ;
+                     SqlSelectResultRowComparer.AreSortKeysEqual(boundaryRow, SELF:OrderedRows[(INT)rowsToWrite])
+                rowsToWrite++
+            ENDDO
+        ENDIF
+        RETURN rowsToWrite
+
+    INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
+        SqlEngine.AppendSelectResult(rdd, SELF:FieldList, values)
+        SELF:WrittenRowCount++
+        RETURN
+
+    INTERNAL METHOD WriteOrderedRows(count AS INT) AS VOID
+        FOR VAR i := 0 TO count - 1
+            SELF:AppendRow(SELF:WriteRdd, SELF:OrderedRows[i]:Values)
+        NEXT
+        RETURN
+END CLASS
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS IList<STRING>, candidate AS STRING) AS LOGIC
+        FOR LOCAL i := 1 AS DWORD TO tableNames:Count
+            IF String.Equals(tableNames[(INT)i - 1], candidate, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
+        VAR plan := state:OutputPlan
+        plan:ResultTable := SelectResultAlias(state:SelectContext)
+        plan:OriginalTarget := SqlWorkarea.TryGetRdd(plan:ResultTable)
+        plan:SelfReplacing := IsSourceTableName(state:TableNames, plan:ResultTable)
+        plan:WriteAlias := IIF(plan:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), plan:ResultTable)
+        RETURN
+
+    PRIVATE STATIC METHOD CloseFailedOutput(outputPlan AS SqlSelectOutputPlan, failure AS Exception) AS VOID
+        IF outputPlan != NULL .AND. outputPlan:CursorCreated
+            // VFP closes the target once replacement has started.
+            LOCAL errors := NULL AS List<Exception>
+            TRY
+                SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
+            CATCH cleanup AS Exception
+                RecordCleanupFailure(REF errors, cleanup)
+            END TRY
+            IF outputPlan:SelfReplacing
+                TRY
+                    SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
+                CATCH cleanup AS Exception
+                    RecordCleanupFailure(REF errors, cleanup)
+                END TRY
+            ENDIF
+            ThrowCleanupFailures(errors, failure)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, plan AS SqlSelectOutputPlan, ;
+        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
+        expressionContext AS SqlExpressionEvaluationContext, orderNeedsRefresh AS LOGIC[]) AS VOID
+        plan:FieldList := fieldList
+        plan:Projections := projections
+        LOCAL dynamicCount := 0 AS INT
+        FOREACH VAR projection IN projections
+            IF projection:NeedsDynamicType
+                dynamicCount++
+            ENDIF
+        NEXT
+        plan:UnresolvedDynamicCount := dynamicCount
+        plan:HasDynamicProjections := dynamicCount > 0
+        IF plan:HasDynamicProjections
+            plan:PendingDynamicRows := List<USUAL[]>{}
+        ENDIF
+        IF selectCtx:IsDistinct
+            // Capture collation before evaluating TOP, even when the set is built later.
+            plan:DistinctComparer := SqlEqualityKeyComparer{}
+        ENDIF
+
+        EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
+
+        plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
+        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
+        plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
+        plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
+        plan:OrderedRows := List<SqlSelectResultRow>{}
+        IF plan:HasOrderBy .AND. !aggregateMode
+            FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
+                VAR orderItem := selectCtx:OrderByClause[orderIndex]
+                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
+                plan:OrderProjectionIndices[orderIndex + 1] := projIdx
+                IF projIdx > 0
+                    plan:OrderCodeBlocks:Add(NULL)
+                ELSE
+                    plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
+                        orderItem:Expression, expressionContext))
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN
+END CLASS
+
+END NAMESPACE

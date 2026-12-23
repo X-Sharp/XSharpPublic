@@ -4,6 +4,8 @@
 // See License.txt in the project root for license information.
 //
 USING XSharp.RDD.Support
+USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.Internal
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/eof/*" />
 [FoxProFunction("EOF", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -85,60 +87,35 @@ FUNCTION AFields(ArrayName AS USUAL, eWorkArea := NIL AS USUAL) AS INT
         RETURN 0
     ENDIF
 
-    VAR aStruct := XSharp.RT.Functions.DbStruct(nArea)
-    VAR nCount := XSharp.RT.Functions.ALen(aStruct)
-
-    IF nCount == 0
+    VAR rdd := RuntimeState.Workareas:GetRDD(nArea)
+    VAR count := rdd:FieldCount
+    IF count == 0
         RETURN 0
     ENDIF
 
-    // FoxPro array (18 cols)
-    aFoxArray:ReDim(nCount, 18)
-    LOCAL i AS DWORD
-    FOR i := 1 TO nCount
-        VAR aField := (ARRAY) aStruct[i]
-        aFoxArray[(INT)i, 1] := (STRING)aField[1] // Field Name
-        aFoxArray[(INT)i, 2] := (STRING)aField[2] // Field Type
-        aFoxArray[(INT)i, 3] := (INT)aField[3] // Field Width
-        aFoxArray[(INT)i, 4] := (INT)aField[4] // Decimal Places
-
-        LOCAL uFld := NULL AS USUAL
-        XSharp.RT.Functions.VoDbFieldInfo(11, i, REF uFld) // 11 = DBS_COLUMNINFO
-        IF uFld IS XSharp.RDD.DbColumnInfo VAR colInfo
-            aFoxArray[(INT)i, 5] := (LOGIC)colInfo:IsNullable
-            aFoxArray[(INT)i, 6] := (LOGIC)colInfo:IsBinary
-            aFoxArray[(INT)i, 7] := (STRING)colInfo:RuleExpression
-            aFoxArray[(INT)i, 8] := (STRING)colInfo:RuleText
-            aFoxArray[(INT)i, 9] := (STRING)colInfo:DefaultValue
-
-            // fillout for compatibility
-            aFoxArray[(INT)i, 10] := ""
-            aFoxArray[(INT)i, 11] := ""
-            aFoxArray[(INT)i, 12] := ""
-            aFoxArray[(INT)i, 13] := ""
-            aFoxArray[(INT)i, 14] := ""
-            aFoxArray[(INT)i, 15] := ""
-            aFoxArray[(INT)i, 16] := ""
-            aFoxArray[(INT)i, 17] := (INT)colInfo:NextValue
-            aFoxArray[(INT)i, 18] := (INT)colInfo:StepValue
-        ELSE // default
-            aFoxArray[(INT)i, 5] := FALSE
-            aFoxArray[(INT)i, 6] := FALSE
-            aFoxArray[(INT)i, 7] := ""
-            aFoxArray[(INT)i, 8] := ""
-            aFoxArray[(INT)i, 9] := ""
-            aFoxArray[(INT)i, 10] := ""
-            aFoxArray[(INT)i, 11] := ""
-            aFoxArray[(INT)i, 12] := ""
-            aFoxArray[(INT)i, 13] := ""
-            aFoxArray[(INT)i, 14] := ""
-            aFoxArray[(INT)i, 15] := ""
-            aFoxArray[(INT)i, 16] := ""
-            aFoxArray[(INT)i, 17] := 0
-            aFoxArray[(INT)i, 18] := 0
-        ENDIF
+    // Read the requested work area directly. DBSTRUCT encodes flags in the type string.
+    aFoxArray:ReDim((DWORD)count, 18)
+    FOR LOCAL i := 1 AS INT TO count
+        VAR field := rdd:GetField(i)
+        aFoxArray[i, 1] := rdd:FieldName(i)
+        // VFP has dedicated columns for NULL, NOCPTRANS and AUTOINC.
+        VAR extended := field:IsUnicode .OR. field:IsCompressed .OR. field:IsEncrypted
+        aFoxArray[i, 2] := IIF(extended, field:FieldTypeFlags, field:FieldTypeStr)
+        aFoxArray[i, 3] := field:Length
+        aFoxArray[i, 4] := field:Decimals
+        aFoxArray[i, 5] := field:IsNullable
+        aFoxArray[i, 6] := field:IsBinary .AND. (field:FieldType == DbFieldType.Character .OR. ;
+            field:FieldType == DbFieldType.VarChar .OR. field:FieldType == DbFieldType.Memo)
+        aFoxArray[i, 7] := field:RuleExpression
+        aFoxArray[i, 8] := field:RuleText
+        aFoxArray[i, 9] := field:DefaultValue
+        FOR LOCAL j := 10 AS INT TO 16
+            aFoxArray[i, j] := ""
+        NEXT
+        aFoxArray[i, 17] := IIF(field:IsAutoIncrement, (INT)rdd:FieldInfo(i, DBS_COUNTER, NULL), 0)
+        aFoxArray[i, 18] := IIF(field:IsAutoIncrement, (INT)rdd:FieldInfo(i, DBS_STEP, NULL), 0)
     NEXT
-    RETURN (INT)nCount
+    RETURN count
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/dbf/*" />
 [FoxProFunction("DBF", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -170,7 +147,17 @@ FUNCTION RLock(uArg1, uArg2) AS LOGIC CLIPPER
 
     // 2 parameters => RLock(recordNumber, workArea | tableAlias)
     IF IsString(uArg1)
-        RETURN XSharp.RT.Functions.RLock((STRING)uArg1, uArg2)
+        VAR previous := DbGetSelect()
+        TRY
+            DbSelectArea(uArg2)
+            VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+            IF rdd IS IVfpHeaderLock VAR header
+                RETURN LockVfpRecords(rdd, header, (STRING)uArg1)
+            ENDIF
+            RETURN XSharp.RT.Functions.RLock((STRING)uArg1, uArg2)
+        FINALLY
+            DbSetSelect(previous)
+        END TRY
     ENDIF
 
     RETURN FALSE
@@ -179,3 +166,57 @@ FUNCTION RLock(uArg1, uArg2) AS LOGIC CLIPPER
 [FoxProFunction("LUPDATE", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION LUpdate(uArea IN USUAL) AS DATE
     RETURN XSharp.RT.Functions.LUpdate(uArea)
+
+STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS STRING) AS LOGIC
+    VAR acquired := System.Collections.Generic.List<DWORD>{}
+    VAR lockedHeader := FALSE
+    VAR success := FALSE
+    TRY
+        FOREACH VAR item IN records:Split(c',')
+            IF !Int32.TryParse(item, OUT VAR number) .OR. number < 0
+                RETURN FALSE
+            ENDIF
+            IF number == 0
+                IF !header:HasExplicitHeaderLock
+                    IF !header:SetExplicitHeaderLock(TRUE)
+                        RETURN FALSE
+                    ENDIF
+                    lockedHeader := TRUE
+                ENDIF
+            ELSEIF !(LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL)
+                VAR info := DbLockInfo{}
+                info:Method := DbLockInfo.LockMethod.Multiple
+                info:RecId := number
+                IF !rdd:Lock(REF info)
+                    RETURN FALSE
+                ENDIF
+                acquired:Add((DWORD)number)
+            ENDIF
+        NEXT
+        success := TRUE
+        RETURN TRUE
+    FINALLY
+        IF !success
+            FOREACH VAR number IN acquired
+                rdd:UnLock(number)
+            NEXT
+            IF lockedHeader
+                header:SetExplicitHeaderLock(FALSE)
+            ENDIF
+        ENDIF
+    END TRY
+
+/// <exclude />
+FUNCTION __VfpUnlockRecord(record AS INT, area := NIL AS USUAL) AS LOGIC
+    VAR previous := DbGetSelect()
+    TRY
+        IF !IsNil(area)
+            DbSelectArea(area)
+        ENDIF
+        IF record == 0 .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpHeaderLock VAR header
+            RETURN header:SetExplicitHeaderLock(FALSE)
+        ENDIF
+        RETURN XSharp.RT.Functions.DbUnLock(record)
+    FINALLY
+        DbSetSelect(previous)
+    END TRY

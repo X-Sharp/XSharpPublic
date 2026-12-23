@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -9,6 +9,7 @@ USING XSharp.RDD.CDX
 USING XSharp.RDD.Enums
 USING System.Collections.Generic
 USING System.IO
+USING System.Linq
 USING System.Diagnostics
 
 DEFINE MISSING_PAGE  := 0xFFFFFFFF AS DWORD
@@ -28,8 +29,9 @@ BEGIN NAMESPACE XSharp.RDD
     // Only adds Order Handling
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFCDX/*" />
     [DebuggerDisplay("DBFCDX ({Alias,nq})")];
-    CLASS DBFCDX INHERIT DBFFPT
+    PARTIAL CLASS DBFCDX INHERIT DBFFPT IMPLEMENTS IDbIndexCapabilities
         INTERNAL _indexList  AS CdxOrderBagList
+        INTERNAL _failedIndexes AS HashSet<STRING>
         INTERNAL _dirtyRead AS LOGIC
         INTERNAL PROPERTY CurrentOrder AS CdxTag GET _indexList:CurrentOrder
         OVERRIDE PROPERTY Driver  AS STRING GET nameof(DBFCDX)
@@ -37,6 +39,52 @@ BEGIN NAMESPACE XSharp.RDD
         // this is used to monitor which fields are using during index creation
         // so we can deduce if there is a nullable field in the index
         INTERNAL _fieldList AS List<INT>
+
+        PROTECTED VIRTUAL METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD TreatsCustomTagFlagAsCandidate(tagName AS STRING, structural AS LOGIC) AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD SupportsOrderCollation() AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD PadsZeroLengthIndexKeys() AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD IsPublishedOrderRecord(record AS DWORD, parentKey AS LOGIC) AS LOGIC
+            RETURN SELF:IsLiveRecord(record)
+
+        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET !SELF:IsAttachedReader .OR. ;
+            SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
+
+        PRIVATE METHOD CheckIndexState(tag AS CdxTag) AS VOID
+            IF SELF:IsAttachedReader
+                tag?:OrderBag:CheckIndexGeneration()
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD HasCompleteOrderCoverage(orderNumber AS INT, allowNotDeletedFilter AS LOGIC, isNotDeletedFiltered OUT LOGIC) AS LOGIC
+            isNotDeletedFiltered := FALSE
+            IF orderNumber <= 0 .OR. SELF:_indexList == NULL
+                RETURN FALSE
+            ENDIF
+            VAR orderInfo := DbOrderInfo{}
+            orderInfo:Order := orderNumber
+            IF !SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .OR. tag == NULL .OR. !tag:IsOpen
+                RETURN FALSE
+            ENDIF
+            IF tag:Unique .OR. tag:Custom .OR. tag:HasScope
+                RETURN FALSE
+            ENDIF
+            IF !tag:Conditional
+                RETURN TRUE
+            ENDIF
+            IF allowNotDeletedFilter .AND. tag:IsCanonicalNotDeletedCondition()
+                isNotDeletedFiltered := TRUE
+                RETURN TRUE
+            ENDIF
+            RETURN FALSE
 
         CONSTRUCTOR()
             SUPER()
@@ -76,6 +124,12 @@ BEGIN NAMESPACE XSharp.RDD
 	            LOCAL oResult AS OBJECT
                 oResult := NULL
                 BEGIN SWITCH nOrdinal
+                CASE DbInfo.DBI_ROLLBACK WHEN SELF:_storageContext != NULL .AND. SELF:_NewRecord .AND. SELF:_Hot .AND. SELF:_indexList:First != NULL
+                    // A cancelled append has no saved key. Remove its provisional row too.
+                    SELF:Refresh()
+                CASE DbInfo.DBI_ROLLBACK WHEN SELF:_pendingMemoChanges != NULL
+                    oResult := SUPER:Info(nOrdinal, oNewValue)
+                    SELF:ReleasePendingMemoBlocks(FALSE)
                 CASE DbInfo.DBI_DIRTYREAD
                     oResult := SELF:_dirtyRead
                     IF oNewValue IS LOGIC VAR lValue
@@ -91,6 +145,9 @@ BEGIN NAMESPACE XSharp.RDD
                 END SWITCH
                 RETURN oResult
             OVERRIDE METHOD OrderCreate(orderInfo AS DbOrderCreateInfo ) AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderCreate")
+                    RETURN FALSE
+                ENDIF
                 VAR result := SELF:_indexList:Create(orderInfo)
                 if result
                     SELF:MarkDbfHeader(SELF:_FileName,TRUE)
@@ -98,29 +155,33 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN result
 
             OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo ) AS LOGIC
-                RETURN SELF:_indexList:Destroy(orderInfo)
+                RETURN !SELF:RejectStorageChange("DBFCDX.OrderDestroy") .AND. SELF:_indexList:Destroy(orderInfo)
 
             OVERRIDE METHOD OrderCondition(info AS DbOrderCondInfo) AS LOGIC
                 RETURN SUPER:OrderCondition(info)
 
+            PRIVATE METHOD ResolveBagPath(fileName AS STRING) AS STRING
+                IF File(fileName)
+                    RETURN FPathName()
+                ENDIF
+                IF String.IsNullOrEmpty(Path.GetExtension(fileName))
+                    fileName := Path.ChangeExtension(fileName, CdxOrderBag.CDX_EXTENSION)
+                    IF File(fileName)
+                        RETURN FPathName()
+                    ENDIF
+                ENDIF
+                IF String.IsNullOrEmpty(Path.GetDirectoryName(fileName))
+                    RETURN Path.Combine(Path.GetDirectoryName(SELF:_FileName), fileName)
+                ENDIF
+                RETURN fileName
+
             OVERRIDE METHOD OrderListAdd( orderInfo AS DbOrderInfo) AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderListAdd")
+                    RETURN FALSE
+                ENDIF
                 BEGIN LOCK SELF
                     SELF:GoCold()
-                    LOCAL fullPath AS STRING
-                    fullPath := orderInfo:BagName
-                    IF File(fullPath)
-                        fullPath := FPathName()
-                    ELSEIF String.IsNullOrEmpty(Path.GetExtension(fullPath))
-                        fullPath := Path.ChangeExtension(fullPath, CdxOrderBag.CDX_EXTENSION)
-                        IF File(fullPath)
-                            fullPath := FPathName()
-                            orderInfo:BagName := fullPath
-                        ENDIF
-                    ENDIF
-                    IF String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(fullPath))
-                        fullPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SELF:_FileName), fullPath)
-                        orderInfo:BagName := fullPath
-                    ENDIF
+                    orderInfo:BagName := SELF:ResolveBagPath(orderInfo:BagName)
                     LOCAL lOk := FALSE AS LOGIC
                     IF SELF:_indexList:FindOrderBag(orderInfo:BagName) == NULL
                         lOk := SELF:_indexList:Add(orderInfo)
@@ -140,12 +201,16 @@ BEGIN NAMESPACE XSharp.RDD
 
 
             METHOD _CloseAllIndexes(orderInfo AS DbOrderInfo, lCloseStructural AS LOGIC) AS LOGIC
+                IF (lCloseStructural .OR. !orderInfo:AllTags .OR. SELF:_indexList:Bags:Exists({bag => !bag:Structural})) .AND. ;
+                    SELF:RejectStorageChange("DBFCDX.OrderListDelete")
+                    RETURN FALSE
+                ENDIF
+                SELF:GoCold()
                 RETURN SELF:_indexList:Delete(orderInfo, lCloseStructural) .and. RuntimeState.LastRddError == null
 
             OVERRIDE METHOD OrderListDelete(orderInfo AS DbOrderInfo) AS LOGIC
                 BEGIN LOCK SELF
-                    SELF:GoCold()
-                    RETURN SELF:_CloseAllIndexes(orderInfo, FALSE) .and. RuntimeState.LastRddError == null
+                    RETURN SELF:_CloseAllIndexes(orderInfo, FALSE)
                 END LOCK
 
             OVERRIDE METHOD OrderListFocus(orderInfo AS DbOrderInfo) AS LOGIC
@@ -155,6 +220,9 @@ BEGIN NAMESPACE XSharp.RDD
                 END LOCK
 
             OVERRIDE METHOD OrderListRebuild() AS LOGIC
+                IF SELF:RejectStorageChange("DBFCDX.OrderListRebuild")
+                    RETURN FALSE
+                ENDIF
                 BEGIN LOCK SELF
                     IF SELF:Shared
                         // Error !! Cannot be written !
@@ -166,39 +234,73 @@ BEGIN NAMESPACE XSharp.RDD
                         RETURN FALSE
                     ENDIF
 
-                    SELF:GoCold()
-                    // because of caching mechanisms we have to close the indexes and reopen them after rebuilding
-                    // therefor we save the names of the orderbags that are open, so we can reopen them later
-                    // we also save the active order
-                    local current := SELF:CurrentOrder as CdxTag
-                    var bags := List<DbOrderInfo>{}
-                    foreach var index in SELF:_indexList:Bags
-                        bags:Add(DbOrderInfo{} {BagName := index:FullPath})
-                    next
-                    var lOk := SELF:_indexList:Rebuild() .and. RuntimeState.LastRddError == null
-                    foreach var index in SELF:_indexList:Bags
-                        index:Close()
-                    next
+                    IF !SELF:GoCold()
+                        RETURN FALSE
+                    ENDIF
+                    VAR previousRecord := SELF:RecNo
+                    TRY
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            FOREACH VAR tag IN bag:Tags
+                                IF tag:Candidate
+                                    tag:ValidateCandidateRecords()
+                                ENDIF
+                            NEXT
+                        NEXT
+                    FINALLY
+                        SELF:GoTo(previousRecord)
+                    END TRY
+                    // Reload tag headers and caches after rebuilding, preserving the original bag order.
+                    VAR current := SELF:CurrentOrder
+                    IF !SELF:_indexList:Rebuild() .OR. RuntimeState.LastRddError != NULL
+                        RETURN FALSE
+                    ENDIF
+                    VAR bags := SELF:_indexList:Bags:ToArray()
+                    FOREACH VAR bag IN bags
+                        IF bag:IsPersistent .AND. !bag:Close()
+                            RETURN FALSE
+                        ENDIF
+                    NEXT
+                    SELF:_indexList:CurrentOrder := NULL
                     SELF:_indexList:Bags:Clear()
-                    var baseName := System.IO.Path.ChangeExtension(SELF:FileName,"")
-                    foreach var bag in bags
-                        var indexBase := System.IO.Path.ChangeExtension(bag:BagName,"")
-                        lOk := SELF:_indexList:Add(bag, String.Compare(indexBase, baseName, true) == 0)
-                        IF ! lOk
+                    LOCAL lOk := TRUE AS LOGIC
+                    FOREACH VAR bag IN bags
+                        IF bag:ClosedFile
+                            VAR structural := String.Equals(Path.ChangeExtension(bag:FullPath, ""), ;
+                                Path.ChangeExtension(SELF:FileName, ""), StringComparison.OrdinalIgnoreCase)
+                            lOk := SELF:_indexList:Add(DbOrderInfo{}{BagName := bag:FullPath}, structural)
+                        ELSE
+                            SELF:_indexList:_AddBag(bag)
+                            lOk := bag:LoadTags()
+                        ENDIF
+                        IF !lOk
                             EXIT
                         ENDIF
-                    next
+                    NEXT
                     IF lOk .and. current != null
                         var orderInfo := DbOrderInfo{}
                         orderInfo:BagName := current:OrderBag:FullPath
                         orderInfo:Order   := current:OrderName
                         lOk := SELF:OrderListFocus(orderInfo)
                     ENDIF
+                    IF lOk .AND. SELF:_failedIndexes != NULL
+                        FOREACH VAR bag IN bags
+                            SELF:_failedIndexes:Remove(bag:FullPath)
+                        NEXT
+                    ENDIF
                     RETURN lOk
 
                 END LOCK
 
             OVERRIDE METHOD OrderInfo(nOrdinal AS DWORD , info AS DbOrderInfo ) AS OBJECT
+                // Numeric DBOI_BAGNAME uses the bag ordinal. Skip tag lookup and refresh.
+                IF nOrdinal == DBOI_BAGNAME .AND. info:Order IS LONG VAR nOrder
+                    info:Result := SELF:_indexList:BagName(nOrder)
+                    RETURN info:Result
+                ENDIF
+                IF (nOrdinal == DBOI_KEYADD .OR. nOrdinal == DBOI_KEYDELETE .OR. ;
+                    (nOrdinal == DBOI_CUSTOM .AND. info:Result IS LOGIC)) .AND. SELF:RejectStorageChange("DBFCDX.OrderInfo")
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS DWORD
                 LOCAL isOk := FALSE AS LOGIC
                 LOCAL oBag := NULL AS CdxOrderBag
@@ -214,6 +316,7 @@ BEGIN NAMESPACE XSharp.RDD
                     workOrder := SELF:CurrentOrder
                 ENDIF
 
+                SELF:CheckIndexState(workOrder)
                 BEGIN SWITCH nOrdinal
                 CASE DBOI_DEFBAGEXT
                     info:Result := CdxOrderBag.CDX_EXTENSION
@@ -283,9 +386,7 @@ BEGIN NAMESPACE XSharp.RDD
                     info:Result := SELF:_indexList:BagCount
                 CASE DBOI_BAGNAME
                     //CASE DBOI_INDEXNAME // alias
-                    IF info:Order IS LONG VAR nOrder
-                        info:Result := SELF:_indexList:BagName(nOrder)
-                    ELSEIF workOrder != NULL
+                    IF workOrder != NULL
                         info:Result := workOrder:FileName
                     ELSE
                         info:Result :=String.Empty
@@ -315,7 +416,7 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 CASE DBOI_FILESTREAM
                     IF workOrder != NULL
-                        info:Result := workOrder:OrderBag:Stream
+                        info:Result := workOrder:OrderBag:RequireFileStream()
                     ELSE
                         info:Result := NULL
                     ENDIF
@@ -418,6 +519,11 @@ BEGIN NAMESPACE XSharp.RDD
                     ELSE
                         info:Result := FALSE
                     ENDIF
+                CASE DbOrder_Info.DBOI_CANDIDATE
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate
+                CASE DbOrder_Info.DBOI_PRIMARY
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate .AND. ;
+                        SELF:IsPrimaryOrderTag(workOrder:OrderName)
                 CASE DBOI_CUSTOM
                     IF workOrder != NULL
                         LOCAL lOld AS LOGIC
@@ -502,13 +608,25 @@ BEGIN NAMESPACE XSharp.RDD
         #region Open, Close, Create
 
         OVERRIDE METHOD Close() AS LOGIC
-            LOCAL orderInfo AS DbOrderInfo
             BEGIN LOCK SELF
-                SELF:GoCold()
-                orderInfo := DbOrderInfo{}
-                orderInfo:AllTags := TRUE
-                SELF:_CloseAllIndexes(orderInfo, TRUE)
-                RETURN SUPER:Close()
+                TRY
+                    IF !SELF:GoCold() .AND. SELF:HasOtherAreas
+                        RETURN FALSE
+                    ENDIF
+                    SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
+                    RETURN SUPER:Close()
+                CATCH ex AS Exception WHEN SELF:HasOtherAreas
+                    RuntimeState.LastRddError := ex
+                    RETURN FALSE
+                FINALLY
+                    // A failed writer save must not strand the other areas' streams.
+                    IF SELF:HasOtherAreas
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            bag:CloseStream()
+                        NEXT
+                        SELF:_CloseStorage(TRUE)
+                    ENDIF
+                END TRY
             END LOCK
 
         OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
@@ -540,10 +658,56 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN isOk
 
 
+        INTERNAL METHOD IsStructuralIndex(fileName AS STRING) AS LOGIC
+            RETURN String.Equals(Path.ChangeExtension(SELF:FullPath, ".cdx"), Path.GetFullPath(fileName), StringComparison.OrdinalIgnoreCase)
+
+        INTERNAL METHOD CanAttachIndex(indexes AS STRING[]) AS LOGIC
+            IF SELF:_indexList:DetachedStructural
+                RETURN FALSE
+            ENDIF
+            LOCAL structural := FALSE AS LOGIC
+            LOCAL independent := 0 AS INT
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                IF bag:Structural != SELF:IsStructuralIndex(bag:FullPath) .OR. ;
+                    bag:Tags:Any({tag => !tag:IsOpen .OR. tag:Custom .OR. (tag:Candidate .AND. !tag:OrderBag:Structural)})
+                    RETURN FALSE
+                ENDIF
+                IF bag:Structural
+                    structural := TRUE
+                ELSEIF indexes != NULL
+                    // USE AGAIN INDEX may repeat the existing list, in order.
+                    IF independent >= indexes:Length .OR. String.IsNullOrWhiteSpace(indexes[independent]) .OR. ;
+                        !String.Equals(bag:FullPath, Path.GetFullPath(SELF:ResolveBagPath(indexes[independent])), StringComparison.OrdinalIgnoreCase)
+                        RETURN FALSE
+                    ENDIF
+                    independent++
+                ENDIF
+            NEXT
+            IF (!structural .AND. SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)) .OR. ;
+                (indexes != NULL .AND. independent != indexes:Length)
+                RETURN FALSE
+            ENDIF
+            VAR transaction := SELF:GetActiveTxnTable(FALSE)
+            RETURN transaction == NULL .OR. transaction:HasOpenIndexes(SELF:_indexList)
+
         OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
             LOCAL lOk AS LOGIC
             lOk := SUPER:Open(info)
             IF lOk
+                IF info:CursorSource IS DBFCDX VAR source
+                    FOREACH VAR original IN source:_indexList:Bags
+                        IF source:_failedIndexes != NULL .AND. source:_failedIndexes:Contains(original:FullPath)
+                            SELF:_dbfError(ERDD.READ, Gencode.EG_READ, "DBFCDX.Open", original:FullPath)
+                            RETURN FALSE
+                        ENDIF
+                        VAR bag := CdxOrderBag{SELF}
+                        SELF:_indexList:_AddBag(bag)
+                        IF !bag:AttachIndexStorage(original)
+                            RETURN FALSE
+                        ENDIF
+                    NEXT
+                    RETURN SELF:GoTop()
+                ENDIF
                 // Open structural index
                 IF RuntimeState.AutoOpen
                     SELF:OpenProductionIndex(info)
@@ -572,7 +736,13 @@ BEGIN NAMESPACE XSharp.RDD
             IF ! String.IsNullOrEmpty(cExt)
                 VAR cCdxFileName := System.IO.Path.ChangeExtension(cFileName, cExt)
                 var wanted := SELF:Header:TableFlags
-                IF System.IO.File.Exists(cCdxFileName)
+                LOCAL structural AS LOGIC
+                IF SELF IS DBFVFP VAR fox .AND. fox:IsTemporaryIndex(cCdxFileName)
+                    structural := SELF:_indexList:DetachedStructural .OR. SELF:_indexList:Bags:Exists({bag => bag:Structural})
+                ELSE
+                    structural := System.IO.File.Exists(cCdxFileName)
+                ENDIF
+                IF structural
                     wanted |= DBFTableFlags.HasStructuralCDX
                 ELSE
                     wanted &= _NOT(DBFTableFlags.HasStructuralCDX)
@@ -614,6 +784,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 VAR index := SELF:CurrentOrder
                 IF index != NULL
+                    SELF:CheckIndexState(index)
                     isOk := index:Seek(seekInfo)
                 ENDIF
                 IF  !isOk
@@ -627,6 +798,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:GoBottom()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -644,6 +816,7 @@ BEGIN NAMESPACE XSharp.RDD
             BEGIN LOCK SELF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:GoTop()
                     if (! result)
                         SELF:_SetEOF(TRUE)
@@ -677,6 +850,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF move == 0 .AND. (SUPER:_fLocked .OR. SUPER:_Locks:Contains(SUPER:RecNo)) .AND. SUPER:_BufferValid
                     return self:GoCold()
                 ELSEIF SELF:CurrentOrder != NULL
+                    SELF:CheckIndexState(SELF:CurrentOrder)
                     result := SELF:CurrentOrder:SkipRaw(move)
                     SELF:_CheckEofBof()
                 ELSE
@@ -689,17 +863,46 @@ BEGIN NAMESPACE XSharp.RDD
 
         #REGION GoCold, GoHot, Flush
         OVERRIDE METHOD GoCold() AS LOGIC
-            LOCAL isOk AS LOGIC
-            isOk := TRUE
             BEGIN LOCK SELF
                 IF !SELF:IsHot
-                    RETURN isOk
+                    RETURN TRUE
                 ENDIF
-                    isOk := SELF:_indexList:GoCold()
-                    IF isOk
-                        isOk := SUPER:GoCold()
+                IF SELF:_storageContext != NULL .AND. !SELF:_CheckReadOnlyWrite()
+                    RETURN FALSE
+                ENDIF
+                VAR publish := SELF:HasOtherAreas
+                IF !SELF:Shared
+                    FOREACH VAR bag IN SELF:_indexList:Bags
+                        bag:GenerationBeforeSave := bag:Generation
+                        publish := publish .AND. bag:IsPublished
+                    NEXT
+                ENDIF
+                VAR saved := FALSE
+                TRY
+                    saved := SELF:_indexList:GoCold() .AND. SUPER:GoCold()
+                    IF !saved
+                        RETURN FALSE
                     ENDIF
-                RETURN isOk
+                FINALLY
+                    // A fresh attachment must not accept pages written before a failed DBF save.
+                    IF !saved .AND. !SELF:Shared
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            IF bag:Generation != bag:GenerationBeforeSave
+                                SELF:_failedIndexes ??= HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+                                SELF:_failedIndexes:Add(bag:FullPath)
+                            ENDIF
+                        NEXT
+                    ENDIF
+                END TRY
+                IF publish
+                    FOREACH VAR bag IN SELF:_indexList:Bags
+                        bag:PublishIndexGeneration()
+                    NEXT
+                ENDIF
+                IF SELF:_pendingMemoChanges != NULL
+                    SELF:ReleasePendingMemoBlocks(TRUE)
+                ENDIF
+                RETURN TRUE
             END LOCK
 
          OVERRIDE METHOD GoHot() AS LOGIC
@@ -741,6 +944,3 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
 END NAMESPACE
-
-
-

@@ -105,7 +105,7 @@ GLOBAL UU AS USUAL
             RETURN "base"
 
         PUBLIC OVERRIDE METHOD ToString() AS STRING
-            RETURN SUPER:ToString():Replace("MacroCompilerTest.","")
+            RETURN SUPER:ToString():Replace("MacroCompilerExample.","")
     END CLASS
 
     CLASS testclass INHERIT testbase
@@ -190,7 +190,7 @@ GLOBAL UU AS USUAL
         OPERATOR !=(o1 AS teststruct, o2 AS teststruct) AS LOGIC
             RETURN !(o1 == o2)
         PUBLIC OVERRIDE METHOD ToString() AS STRING
-            RETURN SUPER:ToString():Replace("MacroCompilerTest.","")
+            RETURN SUPER:ToString():Replace("MacroCompilerExample.","")
         END STRUCT
 
     CLASS TestWithItem
@@ -252,6 +252,12 @@ global wag := "" as string
 
     FUNCTION MyFieldSetWa(wa AS STRING, name AS STRING, VALUE AS USUAL) AS USUAL
         RETURN "FieldSet(" + wa + "," + name +"):" + VALUE:ToString()
+
+    FUNCTION MyFieldGetWa2(wa AS STRING, name AS STRING, allow AS LOGIC) AS USUAL
+        RETURN "FieldGetWa2(" + wa + "," + name + "," + allow:Tostring() + ")"
+
+    FUNCTION MyFieldSetWa2(wa AS STRING, name AS STRING, VALUE AS USUAL, allow AS LOGIC) AS USUAL
+        RETURN "FieldSetWa2(" + wa + "," + name + "," + allow:Tostring() + "):" + VALUE:ToString()
 
     FUNCTION MyFoxFieldSetWa(wa AS STRING, name AS STRING, VALUE AS USUAL) AS USUAL
         RETURN "FoxFieldSet(" + wa + "," + name +"):" + VALUE:ToString()

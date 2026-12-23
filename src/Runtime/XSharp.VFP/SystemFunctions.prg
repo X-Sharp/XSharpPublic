@@ -65,6 +65,9 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         ENDIF
         retVal := strRetVal
 
+    CASE 2000 // SYS(2000, cFileSkeleton [, 1]): the first file name that matches cFileSkeleton, with 1 the next one
+        retVal := __Sys2000(uNewValue, uContextParam3)
+
     CASE 2015 // Returns a unique 10-character procedure name that begins with an underscore followed by a combination of letters and numbers.
         VAR strRet := "_" + Sys(3)
         retVal := Left(strRet,10)
@@ -72,6 +75,10 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
     CASE 2023 // Temporary Path.
         retVal := __GetEnv("TEMP")
 
+
+    CASE 2600 // Read (or write) nLength bytes of memory at an address: SYS(2600, nAddress, nLength [, cNewString])
+        // VFP byte string: one character per byte, Windows code page (as STRCONV and the DLL calls)
+        retVal := __Sys2600(uNewValue, uContextParam3, IIF(PCount() > 3, _GetFParam(4), NIL))
 
     CASE 3050 // Set the foreground or background buffer memory size
         // Try to set a value
@@ -92,6 +99,72 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         THROW NotImplementedException{}
     END SWITCH
     RETURN retVal
+
+INTERNAL STATIC CLASS Sys2000State
+    // the files found by the last SYS(2000, cFileSkeleton) and the position of the next one, per thread
+    [ThreadStatic];
+    STATIC Files AS List<STRING>
+    [ThreadStatic];
+    STATIC NextFile AS INT
+END CLASS
+
+// VFP returns the file name without its path, in upper case, and "" when there is no (more) matching file.
+// SYS(2000, cFileSkeleton, 1) continues with the files of the last SYS(2000, cFileSkeleton) call.
+INTERNAL FUNCTION __Sys2000(cFileSkeleton AS USUAL, nNext AS USUAL) AS STRING
+    IF IsNumeric(nNext) .AND. nNext == 1
+        IF Sys2000State.Files != NULL .AND. Sys2000State.NextFile < Sys2000State.Files:Count
+            Sys2000State.NextFile += 1
+            RETURN Sys2000State.Files[Sys2000State.NextFile - 1]  // List<>: 0-based, also in this 1-based project
+        ENDIF
+        RETURN ""
+    ENDIF
+    VAR files := List<STRING>{}
+    IF IsString(cFileSkeleton) .AND. ! String.IsNullOrWhiteSpace(cFileSkeleton)
+        // the same file search as ADIR(): files only, no hidden or system files
+        VAR aDirInfo := XSharp.RT.Functions.Directory((STRING) cFileSkeleton, "")
+        FOREACH aFile AS ARRAY IN aDirInfo
+            files:Add(((STRING) aFile[1]):ToUpper())
+        NEXT
+    ENDIF
+    Sys2000State.Files := files
+    Sys2000State.NextFile := 0
+    RETURN __Sys2000(NIL, 1)
+
+INTERNAL FUNCTION __Sys2600(nAddress AS USUAL, nLength AS USUAL, cNewString AS USUAL) AS STRING
+    IF ! IsNumeric(nAddress) .OR. ! IsNumeric(nLength)
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nAddress), "SYS(2600) needs a numeric address and length")
+    ENDIF
+    LOCAL nLen := (INT) nLength AS INT
+    IF nLen < 0
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nLength), "The length cannot be negative")
+    ENDIF
+    // A VFP address is a number: in a 32-bit process it can be above 2 GB (stored as an unsigned value)
+    LOCAL nAddr := (INT64) nAddress AS INT64
+    LOCAL pMemory AS IntPtr
+    IF IntPtr.Size == 4
+        pMemory := IntPtr{ UNCHECKED( (INT) nAddr ) }
+    ELSE
+        pMemory := IntPtr{ nAddr }
+    ENDIF
+    // One character per byte, as CHR(), FILETOSTR() and CTOBIN() see them (VfpByteChars)
+    IF IsString(cNewString)
+        // Write: the first nLength characters of the string; the result is the string written
+        LOCAL cNew := (STRING) cNewString AS STRING
+        LOCAL nWrite := Math.Min(nLen, cNew:Length) AS INT
+        LOCAL abNew := BYTE[]{ nWrite } AS BYTE[]
+        FOR VAR i := 1 TO nWrite
+            abNew[i] := VfpByteChars.ToByte(cNew[i - 1])
+        NEXT
+        System.Runtime.InteropServices.Marshal.Copy(abNew, 0, pMemory, nWrite)
+        RETURN cNew:Substring(0, nWrite)
+    ENDIF
+    LOCAL abData := BYTE[]{ nLen } AS BYTE[]
+    System.Runtime.InteropServices.Marshal.Copy(pMemory, abData, 0, nLen)
+    LOCAL aChars := CHAR[]{ nLen } AS CHAR[]
+    FOR VAR i := 1 TO nLen
+        aChars[i] := VfpByteChars.ToChar(abData[i])
+    NEXT
+    RETURN STRING{ aChars }
 
 INTERNAL FUNCTION __GetEnv(cVariableName AS STRING) AS STRING
     LOCAL cRetVal AS STRING

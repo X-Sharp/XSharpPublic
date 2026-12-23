@@ -26,6 +26,12 @@ CLASS VSProject
 
     PROPERTY ProjectReferenceList AS List<VSProject> AUTO
 
+    /// <summary>
+    /// Extra preprocessor symbols of the project, added after VFP2XS (e.g. the VFPX_NS_xxx symbols that enable the
+    /// USING of the namespaces this project can see, in the shared VFPXPorter.xh).
+    /// </summary>
+    PROPERTY Defines AS List<STRING> AUTO
+
     PROPERTY Name AS STRING AUTO
 
     PROPERTY IsLibrary AS LOGIC
@@ -65,6 +71,14 @@ CLASS VSProject
     PROPERTY ProjectFileNameFullPath AS STRING AUTO
 
     PROPERTY FrameworkVersion AS STRING AUTO
+    /// <summary>
+    /// PlatformTarget written in the project ("AnyCPU", "x86"). Set by XPorterProject.CreateVSProject().
+    /// </summary>
+    PROPERTY PlatformTarget AS STRING AUTO
+    /// <summary>
+    /// TRUE: the project is compiled with /fox2 (FoxPro compatible arrays). Set by XPorterProject.CreateVSProject().
+    /// </summary>
+    PROPERTY FoxArraySupport AS LOGIC AUTO
     PROPERTY XmlDoc as XmlDocument AUTO
 
     /// <summary>
@@ -76,8 +90,10 @@ CLASS VSProject
         SELF:ReferenceList := List<Reference>{}
         SELF:GUID := System.Guid.NewGuid().ToString("B"):ToUpper()
         SELF:ProjectReferenceList := List<VSProject>{}
+        SELF:Defines := List<STRING>{}
         SELF:IsLibrary := FALSE
         SELF:ProjectType := ProjectType.WindowsExe
+        SELF:PlatformTarget := "AnyCPU"
         // Default value; XPorterProject.CreateVSProject() sets it from XPorterSettings.FrameworkVersion
         SELF:FrameworkVersion := XPorterSettings.DefaultFrameworkVersion
         RETURN
@@ -243,7 +259,7 @@ CLASS VSProject
 
 
     PROTECTED METHOD AddConfigCommon(parent AS XmlElement) AS VOID
-        SELF:CreateElement( parent, "PlatformTarget","AnyCPU")
+        SELF:CreateElement( parent, "PlatformTarget", SELF:PlatformTarget )
         SELF:CreateElement( parent, "ErrorReport", "prompt")
         SELF:CreateElement( parent, "WarningLevel", "4")
         SELF:CreateElement( parent, "DisabledWarnings",  "XS9025;XS9043")
@@ -259,7 +275,7 @@ CLASS VSProject
         SELF:CreateElement(parent, "EmitDebugInformation","False")
         SELF:CreateElement(parent, "DebugType","pdbonly")
         SELF:CreateElement(parent, "Optimize", "True")
-        SELF:CreateElement(parent, "DefineConstants","VFP2XS;TRACE")
+        SELF:CreateElement(parent, "DefineConstants", SELF:DefineConstants( "VFP2XS;TRACE" ) )
         SELF:AddConfigCommon(parent)
 
 
@@ -272,8 +288,17 @@ CLASS VSProject
         SELF:CreateElement(parent, "EmitDebugInformation","True")
         SELF:CreateElement(parent, "DebugType","full")
         SELF:CreateElement(parent, "Optimize", "false")
-        SELF:CreateElement(parent, "DefineConstants","VFP2XS;DEBUG;TRACE")
+        SELF:CreateElement(parent, "DefineConstants", SELF:DefineConstants( "VFP2XS;DEBUG;TRACE" ) )
         SELF:AddConfigCommon(parent)
+
+    /// <summary>
+    /// The given symbols followed by the project's <see cref="Defines" />, separated by ';'.
+    /// </summary>
+    PUBLIC METHOD DefineConstants( baseSymbols AS STRING ) AS STRING
+        IF SELF:Defines == NULL .OR. SELF:Defines:Count == 0
+            RETURN baseSymbols
+        ENDIF
+        RETURN baseSymbols + ";" + String.Join( ";", SELF:Defines )
 
     PROTECTED METHOD CreateElement(parent AS XmlNode, name as STRING, strValue := NULL as STRING) AS XmlElement
         LOCAL node AS XmlElement
@@ -341,6 +366,18 @@ CLASS VSProject
             RETURN name + "App"
         END SWITCH
 
+    /// <summary>
+    /// TRUE when the compiler switch (e.g. "Vo3", "Fox2", "MemVar") is set to true in this project.
+    /// Used by the XIDE writer, so the .xiproj gets the same switches as the .xsproj.
+    /// </summary>
+    PUBLIC METHOD HasCompilerSwitch( switchName AS STRING ) AS LOGIC
+        FOREACH VAR switch IN SELF:GetCompilerSwitches( SELF:Name )
+            IF String.Compare( switch:Key, switchName, TRUE ) == 0 .AND. String.Compare( switch:Value, "true", TRUE ) == 0
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PROTECTED VIRTUAL METHOD GetCompilerSwitches( name AS STRING ) AS List<KeyValuePair<STRING, STRING>>
         VAR switches := List<KeyValuePair<STRING, STRING>>{}
         switches:Add( KeyValuePair<STRING, STRING>{ "Dialect", "FoxPro" } )
@@ -351,9 +388,18 @@ CLASS VSProject
         switches:Add( KeyValuePair<STRING, STRING>{ "MemVar", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "AllowOldStyleAssignments", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Allowdot", "true" } )
+        // All methods virtual, as in VFP: a method of a subclass overrides the parent's, also when
+        // the parent's own code calls it (thisObject.Method())
+        switches:Add( KeyValuePair<STRING, STRING>{ "Vo3", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo9", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo15", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Ins", "true" } )
+        // FoxPro compatible arrays: arr = value fills the array, Name(1,2) can be an array access
+        IF SELF:FoxArraySupport
+            switches:Add( KeyValuePair<STRING, STRING>{ "Fox2", "true" } )
+        ENDIF
+        // FoxPro cursor support: Customer.LastName reads the field of a work area, as in VFP
+        switches:Add( KeyValuePair<STRING, STRING>{ "Fox3", "true" } )
         RETURN switches
 
 END CLASS

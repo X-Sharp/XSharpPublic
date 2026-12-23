@@ -25,6 +25,7 @@ CLASS XProject
     PRIVATE _AssemblyReferences					AS List<XAssembly>
     PRIVATE _AssemblyDict					    AS XDictionary<INT64 ,XAssembly>
     PRIVATE _AssemblyTypeCache                  AS XDictionary<STRING, XPETypeSymbol>
+    PRIVATE _assemblyReadCount                  AS INT64
     PRIVATE _parseOptions := NULL			    AS XParseOptions
     PRIVATE _projectNode						AS IXSharpProject
     PRIVATE _projectOutputDLLs					AS ConcurrentDictionary<STRING, STRING>
@@ -431,12 +432,19 @@ CLASS XProject
         RETURN
 
     METHOD RefreshAssemblyReferences as VOID
+        // The cached types come from the last read of each assembly. Any read counts, also one by a lookup or
+        // another project that shares the assembly, so compare the read counts instead of reading here only.
+        LOCAL readCount := 0 AS INT64
         FOREACH asm as XAssembly in SELF:AssemblyReferences:ToArray()
             if asm:IsModifiedOnDisk .and. asm:Exists
                 asm:Read()
-                SELF:_AssemblyTypeCache?:Clear()
             endif
+            readCount += asm:ReadCount
         NEXT
+        IF readCount != SELF:_assemblyReadCount
+            SELF:_assemblyReadCount := readCount
+            SELF:_AssemblyTypeCache?:Clear()
+        ENDIF
 
     METHOD UpdateAssemblyReference(FileName AS STRING) AS VOID
         IF ! XSettings.DisableAssemblyReferences .AND. ! String.IsNullOrEmpty(FileName)
@@ -826,7 +834,17 @@ CLASS XProject
             SELF:_OtherFilesDict:Add(filePath)
         ELSE
             SELF:_OtherFilesDict:Add(filePath)
-            XDatabase.DeleteFile(filePath)
+            // A source file that is not compiled (BuildAction != Compile) must not show up in intellisense:
+            // delete what an earlier parse stored. Only files that can have code: for the others (resources,
+            // VO binaries, ...) there is nothing to delete but the row of the file itself, which the ModelWalker
+            // then inserted and updated again, for every such file each time the solution opened.
+            SWITCH XFileTypeHelpers.GetFileType(filePath)
+            CASE XFileType.SourceCode
+            CASE XFileType.PreprocessorOutput
+            CASE XFileType.Header
+            CASE XFileType.XAML
+                XDatabase.DeleteFile(filePath)
+            END SWITCH
         ENDIF
         IF SELF:Name != OrphanedFilesProject.OrphanName .and. XSolution.OrphanedFilesProject != NULL
             if filePath != XSolution.BuiltInFunctions
@@ -972,7 +990,7 @@ CLASS XProject
                 endif
             next
         endif
-        SELF:LogTypeMessage(ie"FindFunction {name}, result {iif (xmembers != NULL, xmembers[0].FullName, \"not found\")} ")
+        SELF:LogTypeMessage(ie"FindFunction {name}, result {iif (xmembers.Count > 0, xmembers[0].FullName, \"not found\")} ")
         RETURN xmembers
 
     METHOD FindGlobalOrDefine(name AS STRING, lRecursive := TRUE AS LOGIC) AS IXMemberSymbol

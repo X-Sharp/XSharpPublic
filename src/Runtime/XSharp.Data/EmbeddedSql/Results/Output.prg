@@ -1,0 +1,192 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.IO
+USING System.Linq
+USING System.Text
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
+        IF RuntimeState.Workareas:GetRDD(area) != NULL
+            THROW Error{"SELECT destination work area was reused"}
+        ENDIF
+        SqlWorkarea.SelectAreaFast(area)
+        RETURN
+
+    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS IRdd) AS VOID
+        IF !Object.ReferenceEquals(expected, SqlWorkarea.TryGetRdd(aliasName))
+            THROW Error{"SELECT destination changed during execution: " + aliasName}
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD CreateSelectOutputCursor(outputPlan AS SqlSelectOutputPlan) AS VOID
+        IF outputPlan:CursorCreated
+            RETURN
+        ENDIF
+        // VFP replaces an INTO CURSOR target in its existing work area. Keep
+        // that area number so the new result has the same observable identity.
+        // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
+        // stage into a temporary alias and swap only after reading completes.
+        VAR existingRdd := outputPlan:OriginalTarget
+        CheckResultTarget(outputPlan:ResultTable, existingRdd)
+        IF existingRdd != NULL
+            outputPlan:ExistingResultArea := existingRdd:Area
+            IF !outputPlan:SelfReplacing
+                SqlTableFiles.CloseOwned(existingRdd)
+                SelectVacatedArea(outputPlan:ExistingResultArea)
+            ENDIF
+        ENDIF
+
+        LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
+        outputPlan:WriteRdd := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
+        outputPlan:CursorCreated := TRUE
+        RETURN
+
+    PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
+        rowValues AS USUAL[]) AS LOGIC
+        IF outputPlan:UnresolvedDynamicCount <= 0
+            RETURN TRUE
+        ENDIF
+        VAR projections := outputPlan:Projections
+        FOR LOCAL i := 0 AS INT TO projections:Count - 1
+            VAR projection := projections[i]
+            IF !projection:NeedsDynamicType
+                LOOP
+            ENDIF
+            VAR inferred := InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
+            IF inferred == NULL
+                LOOP
+            ENDIF
+            projection:FieldDefinition := inferred
+            projection:NeedsDynamicType := FALSE
+            outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
+            outputPlan:UnresolvedDynamicCount--
+        NEXT
+        RETURN outputPlan:UnresolvedDynamicCount <= 0
+
+    PRIVATE STATIC METHOD FlushPendingDynamicRows(outputPlan AS SqlSelectOutputPlan) AS VOID
+        IF !outputPlan:CursorCreated
+            CreateSelectOutputCursor(outputPlan)
+        ENDIF
+        IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
+            FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
+                outputPlan:AppendRow(outputPlan:WriteRdd, pendingRow)
+            NEXT
+            outputPlan:PendingDynamicRows:Clear()
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD EmitStreamingSelectRow(outputPlan AS SqlSelectOutputPlan, ;
+        rowValues AS USUAL[], restoreArea AS DWORD, ;
+        writeRdd REF IRdd) AS VOID
+        IF writeRdd != NULL
+            outputPlan:AppendRow(writeRdd, rowValues)
+            RETURN
+        ENDIF
+        IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
+            FlushPendingDynamicRows(outputPlan)
+            writeRdd := outputPlan:WriteRdd
+            outputPlan:AppendRow(writeRdd, rowValues)
+            IF restoreArea > 0
+                SqlWorkarea.SelectAreaFast(restoreArea)
+            ENDIF
+        ELSE
+            outputPlan:PendingDynamicRows:Add(rowValues)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD FinishSelectRows(state AS SqlSelectExecutionState, outputPlan AS SqlSelectOutputPlan) AS VOID
+        outputPlan:TopRows?:Finish()
+        outputPlan:TopRows := NULL
+        IF outputPlan:BufferRows
+            IF !outputPlan:CursorCreated
+                FOREACH VAR row IN outputPlan:OrderedRows
+                    IF TryResolveDynamicProjectionValues(outputPlan, row:Values)
+                        EXIT
+                    ENDIF
+                NEXT
+                CreateSelectOutputCursor(outputPlan)
+            ENDIF
+            IF state:AccessPlan:RowSource IS SqlSelectIndexRows VAR indexedOrder
+                indexedOrder:SortIfNeeded(outputPlan:OrderedRows:Count)
+            ELSEIF outputPlan:HasOrderBy
+                outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
+            ENDIF
+            outputPlan:WriteOrderedRows(outputPlan:RowsToWrite())
+        ELSEIF !outputPlan:CursorCreated
+            FlushPendingDynamicRows(outputPlan)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
+        VAR outputPlan := state:OutputPlan
+        FinishSelectRows(state, outputPlan)
+        IF outputPlan:SelfReplacing
+            // The source set can own and close the original during disposal.
+            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalTarget)
+        ENDIF
+        state:SourceSet:CloseNewlyOpenedSources()
+        state:SourceWorkAreaScope?:Dispose()
+
+        VAR resultRdd := outputPlan:WriteRdd
+        CheckResultTarget(outputPlan:WriteAlias, resultRdd)
+        IF outputPlan:SelfReplacing
+            SqlCursor.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
+                outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
+        ENDIF
+
+        // Set the result table as the current work area, positioned at record 1.
+        ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
+        SqlWorkarea.SelectAreaFast(resultRdd:Area)
+        SqlWorkarea.GoTopChecked(resultRdd)
+        SetSqlTally(outputPlan:WrittenRowCount)
+        RETURN
+
+    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, fieldList AS SqlFieldDefinition[], sourceValues AS USUAL[]) AS VOID
+        SqlWorkarea.AppendChecked(resultRdd, TRUE)
+        FOR LOCAL i := 1 AS INT TO sourceValues:Length
+            // Explicitly set the null bit; append defaults vary by field type and RDD.
+            VAR fieldType := fieldList[i]:FieldType
+            VAR val := sourceValues[i]
+            IF IsNil(val) .OR. val:IsNull
+                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
+            ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
+                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
+            ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
+                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
+                    System.Globalization.CultureInfo.InvariantCulture))
+            ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
+                VAR d := (DATE)val
+                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
+            ELSEIF fieldType == DbFieldType.Number .AND. UsualType(val) == __UsualType.String .AND. ;
+                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
+                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
+                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
+            ELSE
+                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
+            ENDIF
+        NEXT
+        RETURN
+
+    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
+        VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
+        AppendSelectResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
+        RETURN
+
+END CLASS
+
+END NAMESPACE

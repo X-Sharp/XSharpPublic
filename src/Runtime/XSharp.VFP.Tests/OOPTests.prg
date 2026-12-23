@@ -27,6 +27,110 @@ begin namespace XSharp.VFP.Tests
             oCircle:Ratio := 5
             Assert.Equal(10, (int)(oCircle:Ratio * 2))
         end method
+
+        [Fact, Trait("Category", "OOP")];
+        method NoDefaultSetsFlagUntilChecked as void
+            local oTester := NoDefaultTester{} as NoDefaultTester
+            Assert.False(oTester:CheckNoDefault())
+            oTester:Render()
+            Assert.True(oTester:CheckNoDefault())
+            // The check resets the flag
+            Assert.False(oTester:CheckNoDefault())
+        end method
+
+        // STORE uValue TO (cName) is compiled to __FoxStoreTo(cName, uValue): the name is evaluated at run time,
+        // with access to the caller's THIS and LOCALs, like in VFP
+        [Fact, Trait("Category", "OOP")];
+        method StoreToNameExpression as void
+            local oTester := StoreToTester{} as StoreToTester
+            Assert.Equal(3, (int) oTester:StoreToThis("nVal", 3))
+            local lnLocal := 1 as usual
+            __FoxStoreTo("lnLocal", 5)
+            Assert.Equal(5, (int) lnLocal)
+            __FoxStoreTo("m.lnLocal", 6)
+            Assert.Equal(6, (int) lnLocal)
+            local loObj := oTester as usual
+            Assert.NotNull(loObj)          // used by name only, in __FoxStoreTo
+            __FoxStoreTo("loObj.nVal", 7)
+            Assert.Equal(7, (int) oTester:nVal)
+            __FoxStoreTo("loObj.oChild.nVal", 8)
+            Assert.Equal(8, (int) oTester:oChild:nVal)
+            Assert.ThrowsAny<Exception>( { => __FoxStoreTo("loObj.nNoSuch", 9) })
+        end method
+
+        // oObj.Name(n) on a property added at run time (ADDPROPERTY), as in VFP:
+        // a Collection gives Item(n), an array gives its element
+        [Fact, Trait("Category", "OOP")];
+        method DynamicPropertyCalledWithIndex as void
+            local oTester := DynPropTester{} as DynPropTester
+            oTester:Fill()
+            // typed receiver: compiled to a late-bound call that ends in NoMethod()
+            Assert.Equal("second", (string) oTester:TypedItem(2))
+            Assert.Equal("arr2", (string) oTester:TypedArray(2))
+            // late-bound receiver: compiled to __IVarGetOrSend()
+            local oLate := oTester as usual
+            Assert.Equal("second", (string) oLate.oItems(2))
+            Assert.Equal("first", (string) oLate.oKeys("k1"))
+            Assert.Equal("arr2", (string) oLate.aValues(2))
+            // a property that is neither an array nor an object cannot be indexed
+            Assert.ThrowsAny<Exception>( { => oLate.nScalar(1) })
+            // a method that does not exist still fails
+            Assert.ThrowsAny<Exception>( { => oTester:TypedNoSuch() })
+            Assert.ThrowsAny<Exception>( { => oLate.NoSuch(1) })
+        end method
+    end class
+
+    class StoreToTester inherit Custom
+        public nVal := 0 as usual
+        public oChild as usual
+        constructor()
+            super()
+            oChild := CreateObject("Custom")
+            oChild:AddProperty("nVal", 0)
+            return
+
+        method StoreToThis(cName as string, uValue as usual) as usual
+            __FoxStoreTo("THIS." + cName, uValue)
+            return self:nVal
+    end class
+
+    class DynPropTester inherit Custom
+        method Fill() as void
+            local oItems, oKeys as usual
+            oItems := CreateObject("Collection")
+            oItems.Add("first")
+            oItems.Add("second")
+            self:AddProperty("oItems", oItems)
+            oKeys := CreateObject("Collection")
+            oKeys.Add("first", "k1")
+            oKeys.Add("second", "k2")
+            self:AddProperty("oKeys", oKeys)
+            local aValues[3]
+            aValues[2] := "arr2"
+            self:AddProperty("aValues", aValues)
+            self:AddProperty("nScalar", 5)
+            return
+
+        // As exported from VFP: thisObject.oItems(n) on a typed receiver
+        method TypedItem(n as long) as usual
+            var thisObject := self
+            return thisObject.oItems(n)
+
+        method TypedArray(n as long) as usual
+            return this.aValues(n)
+
+        method TypedNoSuch() as usual
+            return this.NoSuch(1)
+    end class
+
+    class NoDefaultTester inherit Custom
+        // As exported from VFP: NODEFAULT without SELF
+        method Render() as void
+            NODEFAULT()
+            return
+
+        method CheckNoDefault() as logic
+            return self:__CheckNoDefault()
     end class
 
     define class Circle as Custom

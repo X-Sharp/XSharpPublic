@@ -17,6 +17,7 @@ USING System.Reflection
 /// <exclude />
 PROCEDURE RegisterFoxMemVarSupport AS VOID INIT3
     oVFPErrorMessage := __VfpStr
+    DbRuleEvaluation.CompilePredicate := XSharp.Data.Sql.SqlEngine.CompileCheckPredicate
     XSharp.RuntimeState.DialectChanged += DialectChanged
     InitFoxState()
 RETURN
@@ -124,6 +125,14 @@ FUNCTION __FoxFillArray(uArray AS USUAL, uValue AS USUAL) AS USUAL
     ENDIF
     RETURN uArray
 
+/// <summary>
+/// Resize a VFP array (DIMENSION). This overload takes sizes of any numeric type (INT, FLOAT, USUAL),
+/// so that for example DIMENSION aKeys[TAGCOUNT()] compiles; decimals are truncated, like in VFP.
+/// </summary>
+/// <exclude />
+FUNCTION __FoxRedim(uCurrent AS USUAL, nRows AS USUAL, nCols := 0 AS USUAL) AS __FoxArray
+    RETURN __FoxRedim(uCurrent, (DWORD) nRows, (DWORD) nCols)
+
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__FoxRedim/*" />
 FUNCTION __FoxRedim(uCurrent AS USUAL, nRows AS DWORD, nCols := 0 AS DWORD) AS __FoxArray
     LOCAL result := NULL AS __FoxArray
@@ -209,25 +218,25 @@ FUNCTION __FoxGetWithExpression() AS OBJECT
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend/*" />
 function __IVarGetOrSend(oObj as usual, cName as string, nIndex as long) as usual
-    var members := __CheckParams(oObj, cName)
-    // this returns an array with at least one member (there may be more when the method is overloaded)
-    var mem := members[1]
-    if mem is MethodInfo
-        return __InternalSend(oObj, cName, nIndex)
-    endif
-    var aVar := IVarGet(oObj, cName)
-    return aVar[nIndex]
+    return __IVarGetOrSendArgs(oObj, cName, <usual>{nIndex})
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend_2/*" />
 function __IVarGetOrSend(oObj as usual, cName as string, nIndex1 as long, nIndex2 as long) as usual
+    return __IVarGetOrSendArgs(oObj, cName, <usual>{nIndex1, nIndex2})
+
+static function __IVarGetOrSendArgs(oObj as usual, cName as string, args as usual[]) as usual
     var members := __CheckParams(oObj, cName)
-    // this returns an array with at least one member (there may be more when the method is overloaded)
-    var mem := members[1]
-    if mem is MethodInfo
-        return __InternalSend(oObj, cName, nIndex1, nIndex2)
+    // this returns an array with the members (there may be more when the method is overloaded)
+    if members:Length > 0
+        if members[1] is MethodInfo
+            return __InternalSend(oObj, cName, args)
+        endif
+    elseif ! __HasDynamicProperty(oObj, cName)
+        // also not a property added at run time (ADDPROPERTY)
+        local oType := ((object) oObj):GetType() as System.Type
+        Throw Exception{i"Class '{oType:Name}' does not have a member with the name '{cName}'"}
     endif
-    var aVar := IVarGet(oObj, cName)
-    return aVar[nIndex1, nIndex2]
+    return __FoxIndexMember(IVarGet(oObj, cName), cName, args)
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__CheckParams/*" />
 static function __CheckParams(oObj as object, cName as string) as MemberInfo[]
@@ -239,12 +248,74 @@ static function __CheckParams(oObj as object, cName as string) as MemberInfo[]
     endif
     local oType as System.Type
     oType := oObj:GetType()
-    var members := oType:GetMember(cName, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
-    if members:Length == 0
-        Throw Exception{i"Class '{oType:Name}' does not have a member with the name '{cName}'"}
-    endif
-    return members
+    return oType:GetMember(cName, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
 
+/// Does the object have a property with this name that was added at run time (ADDPROPERTY, AddProperty())?
+static function __HasDynamicProperty(oObj as object, cName as string) as logic
+    if oObj is IDynamicProperties var oDyn
+        foreach var cProp in oDyn:GetPropertyNames()
+            if String.Compare(cProp, cName, StringComparison.OrdinalIgnoreCase) == 0
+                return true
+            endif
+        next
+    endif
+    return false
+
+/// <summary>
+/// The value of oObj.Name(args) when Name is a property: like in VFP, an array property gives its element,
+/// an object (a Collection) gives Item(args), anything else is an error ('Name' is not an array).
+/// </summary>
+/// <exclude />
+function __FoxIndexMember(uValue as usual, cName as string, args as usual[]) as usual
+    if args:Length == 0
+        return uValue
+    endif
+    if IsArray(uValue)
+        local aValue := uValue as array
+        if args:Length == 1
+            return aValue[args[1]]
+        endif
+        return aValue[args[1], args[2]]
+    endif
+    if IsObject(uValue) .and. ((object) uValue) != null
+        return __InternalSend(uValue, "Item", args)
+    endif
+    var oError := Error{ArgumentException{i"'{cName:ToUpperInvariant()}' is not an array."}}
+    oError:Gencode := EG_ARG
+    oError:FuncSym := cName
+    throw oError
+
+/// <summary>
+/// STORE uValue TO (cName): cName is a VFP name expression, evaluated at run time, like in VFP:
+/// a variable ("lnTotal", "m.lnTotal": LOCAL, PRIVATE or PUBLIC, created when it does not exist)
+/// or an object property ("THIS.nValue", "loObj.oChild.cName").
+/// The caller's LOCALs and THIS are visible because of the NeedsAccessToLocals attribute (/memvar).
+/// </summary>
+/// <exclude />
+[NeedsAccessToLocals(TRUE)];
+FUNCTION __FoxStoreTo(cName AS STRING, uValue AS USUAL) AS USUAL
+    LOCAL aParts AS STRING[]
+    LOCAL nFirst AS LONG
+    aParts := cName:Trim():Split(<CHAR>{c'.'})
+    nFirst := 1
+    IF aParts:Length > 1 .AND. String.Compare(aParts[1]:Trim(), "M", StringComparison.OrdinalIgnoreCase) == 0
+        nFirst := 2         // m.lnTotal
+    ENDIF
+    IF aParts:Length == nFirst
+        XSharp.MemVar.Put(aParts[nFirst]:Trim(), uValue)
+        RETURN uValue
+    ENDIF
+    // object path: resolve the owner, then assign its property
+    LOCAL uOwner AS USUAL
+    LOCAL cPart := aParts[nFirst]:Trim() AS STRING
+    IF ! XSharp.MemVar.TryGet(cPart, OUT uOwner)
+        THROW Error{EG_NOVAR, nameof(cName), ErrString(EG_NOVAR) + ": " + cPart}
+    ENDIF
+    FOR VAR nPart := nFirst + 1 TO aParts:Length - 1
+        uOwner := IVarGet(uOwner, aParts[nPart]:Trim())
+    NEXT
+    IVarPut(uOwner, aParts[aParts:Length]:Trim(), uValue)
+    RETURN uValue
 
 FUNCTION __VarGetOrCreateFoxArray(cName as STRING) as USUAL
     local uResult := XSharp.MemVar.GetSafe(cName) as usual
@@ -256,4 +327,3 @@ FUNCTION __VarGetOrCreateFoxArray(cName as STRING) as USUAL
         ENDIF
     endif
     RETURN uResult
-

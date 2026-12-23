@@ -73,8 +73,7 @@ BEGIN NAMESPACE XSharp.RDD
             blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
             IF ( blockNbr > 0 )
                 // File Open ?
-                LOCAL isOk := ( SELF:_hFile != F_ERROR ) AS LOGIC
-                IF isOk
+                IF SELF:IsOpen
                     // We don't need to store all the data, just read block by block
                     // in a temporary buffer, to count the needed size
                     LOCAL memoBlock AS BYTE[]
@@ -115,6 +114,9 @@ BEGIN NAMESPACE XSharp.RDD
             LOCAL locked := FALSE AS LOGIC
             //
             IF !SELF:IsOpen
+                RETURN FALSE
+            ENDIF
+            IF !_oRdd:_CheckReadOnlyWrite()
                 RETURN FALSE
             ENDIF
             //
@@ -330,6 +332,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD Zap() AS LOGIC
             IF SELF:IsOpen
+                IF !_oRdd:_CheckReadOnlyWrite()
+                    RETURN FALSE
+                ENDIF
                 IF SELF:Shared
                     SELF:Error(FException(), Subcodes.ERDD_SHARED, Gencode.EG_LOCK, "DBTMemo.Zap")
                 ENDIF

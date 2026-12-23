@@ -56,8 +56,8 @@ RAW_STRING_CONST,
 
 Inserted inside the constants group, so that `FIRST_CONSTANT < RAW_STRING_CONST < LAST_CONSTANT` and every "is it a
 literal" range check (`XSharpLexer.IsConstant`, the preprocessor's literal markers) covers it without further changes.
-Consequence: every token type after it moves up by one (`RAW_STRING_CONST` = 326, `LAST_CONSTANT` 328, ..., `EOS` 362,
-`LAST` 364). All code uses the symbolic names, but the generated ANTLR files (`Generated/XSharp*.tokens`, lexer and parser)
+Consequence: every token type after it moves up by one (`RAW_STRING_CONST` = 327, `LAST_CONSTANT` 329, ..., `EOS` 363,
+`LAST` 365). All code uses the symbolic names, but the generated ANTLR files (`Generated/XSharp*.tokens`, lexer and parser)
 must be regenerated, and the new parser's `XsSyntaxKind` must follow (step 2.1).
 
 ### 1.2 Recognize `r"` — `Parser/XSharpLexerCode.cs`, the letter dispatch (next to `e`/`i`/`c`, ~line 1400)
@@ -150,9 +150,9 @@ Add the type to the other switches of the file that list the string types (the v
 ### 2.1 Kinds — `XSharpSyntax/XsSyntaxKind.cs`
 
 ```csharp
-BRACKETED_STRING_CONST = 325,
-RAW_STRING_CONST = 326,
-// every token kind after it +1 (LAST_CONSTANT = 328, ..., NL = 361, EOS = 362, UNRECOGNIZED = 363, LAST = 364)
+BRACKETED_STRING_CONST = 326,
+RAW_STRING_CONST = 327,
+// every token kind after it +1 (LAST_CONSTANT = 329, ..., NL = 362, EOS = 363, UNRECOGNIZED = 364, LAST = 365)
 ```
 
 The unit test that compares `XsSyntaxKind` with `XSharp.tokens` fails until both agree. Trivia (900+) and node kinds

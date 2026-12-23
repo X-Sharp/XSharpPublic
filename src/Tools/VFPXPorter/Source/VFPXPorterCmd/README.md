@@ -61,6 +61,7 @@ Format of the generated `.xsproj` and solution files. An invalid value prints a 
 | `-xsharpReferences:<mode>` | `NuGet` | SDK projects only. `NuGet` (X# packages) or `InstalledAssemblies` (HintPath to the X# installation). |
 | `-xsharpVersion:"<x.y.z>"` | *(installed X#)* | SDK projects only. Version of the X# packages. By default, the version of the installed X# (highest `XSharp.VFP` package in `<X# folder>\Nuget`); `*` if X# is not found. |
 | `-solutionFormat:<format>` | `Sln` | `Sln` or `Slnx` (XML solution, Visual Studio 2022 17.13 and later). Works with both project formats. When appending to an existing `.slnx`, its other projects keep their type and solution folder. |
+| `-platform:<platform>` | `x86` | `x86` or `AnyCPU`: the `PlatformTarget` of every exported project (classic, SDK and XIDE). VFP programs are 32-bit: VFP code that reads memory with 4-byte addresses or fixed structure offsets (`SYS(2600)`, structures passed to `DECLARE ... IN` functions, e.g. `_gdiplus`), or loads a 32-bit DLL, only works in a 32-bit process. An `AnyCPU` program runs as 64-bit on 64-bit Windows. |
 
 > SDK projects reference the single `XSharp.VFP` package (it contains `XSharp.VFP.UI` and brings
 > `XSharp.RT` / `XSharp.Core` as dependencies). `InstalledAssemblies` only works for .NET Framework
@@ -81,6 +82,12 @@ Format of the generated `.xsproj` and solution files. An invalid value prints a 
 | `-generateOnlyHandledEvent` | **on** | Only emit event handlers listed in `EventRules.json`. |
 | `-removeSet` | on | Remove the `Set_` prefix from event handler names. |
 | `-expandWithEndWith` | off | Expand `WITH ... ENDWITH` blocks (fix for nested `WITH`). |
+| `-expandElif` | **on** | Rewrite `#ELIF` (not supported by X#) as `#ELSE` followed by a nested `#IF`, with one more `#ENDIF` at the end of the block. |
+| `-disableFunctionIf` | **on** | A `#IF` whose condition calls a function (VFP evaluates it when compiling, for example `#IF "4" $ OS()`; X# cannot) becomes `#IF .F.`, with the original condition in a comment. |
+| `-expandAbbreviations` | **on** | A call to an abbreviated VFP function name (4 letters or more: `TRANS()`, `ALLTR()`, `EVAL()`) becomes the full name (`TRANSFORM()`, `ALLTRIM()`, `EVALUATE()`) when only one VFP function starts with it. |
+| `-hoistLocals` | **on** | VFP `LOCAL`s belong to the whole procedure, X# `LOCAL`s to their block: a `LOCAL` written in a block (`IF`, `FOR`, `DO WHILE`...) is declared at the start of the procedure, and a name a `LOCAL` repeats is removed from it. Arrays stay where they are. |
+| `-prefixTypeNameFields` | **on** | A field whose name is also the name of a type X# can see (`Type`, `Double`, `Label`, `File`...) is read as the type by X#: `LOCATE FOR Type = 1` does not compile (XS0119). In the `FOR` / `WHILE` clauses of commands, such a name used as a value becomes `_FIELD->Type`. The names are listed in `Data\FieldTypeNames.json`. |
+| `-foxArraySupport` | **on** | The exported projects are compiled with `/fox2` (FoxPro compatible arrays, `<Fox2>true</Fox2>` in the `.xsproj`): assigning a value to an array fills every element (`laTotals = 0`), as in VFP, instead of replacing the array; `Name(1,2)` can be an array element. Adds some code at run time. XIDE files get `FOX2 = 1`. |
 | `-nameUDF` | off | Use the XPorter-built name for user-defined methods. |
 | `-modifier:<mod>` | `PUBLIC` | Access modifier for generated fields: `PUBLIC`, `PROTECTED`, or `PRIVATE`. |
 | `-classNamePrefix:<prefix>` | *(empty)* | Prefix added to every exported class name, to avoid collisions between VFP class names and cursor aliases (e.g. `Vfp_Customers`). |

@@ -15,7 +15,7 @@ USING System.Reflection
 BEGIN NAMESPACE XSharp.RDD
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFPSQL/*" />
     [DebuggerDisplay("DBFVFPSQL ({Alias,nq})")];
-    CLASS DBFVFPSQL INHERIT DBFVFP
+    CLASS DBFVFPSQL INHERIT DBFVFP IMPLEMENTS IDataTableCursor
         PROTECT _table as DataTable
         PROTECT _phantomRow as DataRow
         PROTECT _creatingIndex AS LOGIC
@@ -44,6 +44,9 @@ BEGIN NAMESPACE XSharp.RDD
             File.SetAttributes(SELF:_FileName, _OR(File.GetAttributes(SELF:_FileName), FileAttributes.Temporary))
             SELF:_RecordLength := 2 // 1 byte "pseudo" data + deleted flag
             RETURN lResult
+
+        OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+            RETURN SELF:Append(lReleaseLock)
 
 		/// <inheritdoc />
         OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
@@ -80,9 +83,9 @@ BEGIN NAMESPACE XSharp.RDD
             // nFldPos is 1 based, the RDD compiles with /az+
             IF nFldPos > 0 .AND. nFldPos <= SELF:FieldCount
                 nFldPos -= 1
-                LOCAL result as OBJECT
-                IF !SELF:EoF
-                    var row := _table:Rows[(INT) SELF:_RecNo -1]
+                LOCAL result AS OBJECT
+                IF !SELF:EoF .AND. _table != NULL .AND. SELF:_RecNo >= 1 .AND. (INT)SELF:_RecNo <= _table:Rows:Count
+                    VAR row := _table:Rows[(INT) SELF:_RecNo - 1]
                     result  := row[nFldPos]
                 ELSE
                     result := _phantomRow[nFldPos]
@@ -90,8 +93,8 @@ BEGIN NAMESPACE XSharp.RDD
                 IF result == DBNull.Value
                     // The phantom row already is padded with trailing spaces
                     result := _phantomRow[nFldPos]
-                ELSEIF _creatingIndex .and. result IS String var strResult
-                    result := strResult:PadRight(_Fields[nFldPos]:Length,' ')
+                ELSEIF _creatingIndex .AND. result IS STRING VAR strResult
+                    result := strResult:PadRight(_Fields[nFldPos]:Length, ' ')
                 ENDIF
                 RETURN result
             ENDIF
@@ -99,10 +102,14 @@ BEGIN NAMESPACE XSharp.RDD
 
          OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC
             // nFldPos is 1 based, the RDD compiles with /az+
-            var result := FALSE
-            IF nFldPos > 0 .AND. nFldPos <= SELF:FieldCount
-                var row := _table:Rows[(INT) SELF:_RecNo -1]
-                row[nFldPos-1] := oValue
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            VAR result := FALSE
+            IF nFldPos > 0 .AND. nFldPos <= SELF:FieldCount .AND. _table != NULL .AND. !SELF:EoF .AND. ;
+               SELF:_RecNo >= 1 .AND. (INT)SELF:_RecNo <= _table:Rows:Count
+                VAR row := _table:Rows[(INT) SELF:_RecNo - 1]
+                row[nFldPos - 1] := oValue
                 result := TRUE
             ENDIF
             RETURN result
@@ -122,10 +129,10 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:_RecNo := 1
                 SELF:_RecCount   := (DWORD) _table:Rows:Count
                 SELF:_phantomRow := _table:NewRow()
-                var prop := _table:GetType():GetProperty("EnforceConstraints", BindingFlags.Instance+BindingFlags.NonPublic)
-                IF prop != null
-                    prop:SetValue(_table, FALSE)
+                IF _table:DataSet != NULL
+                    _table:DataSet:EnforceConstraints := FALSE
                 ENDIF
+                _table:Constraints:Clear()
                 FOREACH oColumn as DataColumn in _table:Columns
                     var index := oColumn:Ordinal
                     LOCAL dbColumn := self:_Fields[index] as RddFieldInfo
@@ -165,17 +172,21 @@ BEGIN NAMESPACE XSharp.RDD
         ENDIF
         RETURN SUPER:Info(uiOrdinal, oNewValue)
 
-    OVERRIDE METHOD OrderCreate(orderInfo AS DbOrderCreateInfo ) AS LOGIC
+    OVERRIDE METHOD OrderCreate(orderInfo AS DbOrderCreateInfo) AS LOGIC
         SELF:_creatingIndex := TRUE
-        VAR result := SUPER:OrderCreate(orderInfo)
-        SELF:_creatingIndex := FALSE
-        RETURN result
+        TRY
+            RETURN SUPER:OrderCreate(orderInfo)
+        FINALLY
+            SELF:_creatingIndex := FALSE
+        END TRY
 
     OVERRIDE METHOD OrderListRebuild() AS LOGIC
         SELF:_creatingIndex := TRUE
-        VAR result := SUPER:OrderListRebuild()
-        SELF:_creatingIndex := FALSE
-        RETURN result
+        TRY
+            RETURN SUPER:OrderListRebuild()
+        FINALLY
+            SELF:_creatingIndex := FALSE
+        END TRY
 
 
     END CLASS

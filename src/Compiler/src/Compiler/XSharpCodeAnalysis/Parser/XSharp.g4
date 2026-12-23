@@ -947,6 +947,11 @@ primary             : Key=SELF                                                  
                     | TYPEOF LPAREN Type=datatype RPAREN                        #typeOfExpression		  // typeof( typeORid )
                     | SIZEOF LPAREN Type=datatype RPAREN                        #sizeOfExpression		  // sizeof( typeORid )
                     | Key=DEFAULT LPAREN Type=datatype? RPAREN                  #defaultExpression		// default( typeORid ), default()
+                    | FOX_CAST LPAREN Value=expression AS
+                      ( Type=(ID|CHAR|CURRENCY|DATE|DATETIME|FLOAT|FOX_M|INT)
+                        (LPAREN Width=expression (COMMA Decimals=expression)? RPAREN)?
+                      | LPAREN Target=expression RPAREN
+                      ) (FOX_NOT? NULL)? RPAREN                                 #foxCastExpression
                     | Name=simpleName                                           #nameExpression			  // generic name
                     | {ExpectToken(LPAREN)}? Type=nativeType LPAREN Expr=expression RPAREN             #voConversionExpression	// nativetype( expr )
                     | {ExpectToken(LPAREN)}? XType=xbaseType LPAREN Expr=expression RPAREN             #voConversionExpression	// nativetype( expr )
@@ -1345,7 +1350,7 @@ keywordsoft         : Token=(AUTO | CHAR | CONST |  DEFAULT | GET | IMPLEMENTS |
                     // FoxPro keywords
                     | OLEPUBLIC | EXCLUDE | THISACCESS | HELPSTRING | NOINIT
                     | FOX_AND | FOX_OR | FOX_NOT | FOX_XOR | THEN | FOX_M | EACH
-                    | THISFORM
+                    | THISFORM | FOX_CAST
                       // These tokens are already marked as 'only valid in a certain context ' in the lexer
                       // ENDDEFINE | DIMENSION | LPARAMETERS | ENDFOR | SCAN | ENDSCAN | ENDTRY | ENDPROC | ENDFUNC | ENDWITH | ENDDEFINE
                     )

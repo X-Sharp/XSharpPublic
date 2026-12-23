@@ -287,6 +287,33 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             END TRY
         END METHOD
 
+        [Fact, Trait("Category", "String")];
+        METHOD BinToC_CToBin_SignToggleTest() AS VOID
+            // Without "S" the sign bit is toggled (values from VFP 9)
+            Assert.Equal( Chr(0x80) + Chr(0) + Chr(0) + Chr(0x61), BinToC( 97 ) )
+            Assert.Equal( Chr(0x80) + Chr(0) + Chr(0) + Chr(0x61), BinToC( 97, "4" ) )
+            Assert.Equal( Chr(0x61) + Chr(0) + Chr(0) + Chr(0x80), BinToC( 97, "4R" ) )
+            Assert.Equal( Chr(0x7F) + Chr(0xFF), BinToC( -1, "2" ) )
+            Assert.Equal( Chr(0x85), BinToC( 5, "1" ) )
+            Assert.Equal( Chr(0x7B), BinToC( -5, "1" ) )
+            Assert.Equal( Chr(0x80), BinToC( -128, "1S" ) )
+            Assert.Equal( 97, (INT) CToBin( BinToC( 97 ) ) )
+            Assert.Equal( -1, (INT) CToBin( BinToC( -1, "2" ), "2" ) )
+            Assert.Equal( -5, (INT) CToBin( BinToC( -5, "1" ), "1" ) )
+            Assert.Equal( 128, (INT) CToBin( Chr(128) + Chr(0) + Chr(0) + Chr(0), "4RS" ) )
+
+        [Fact, Trait("Category", "String")];
+        METHOD BinToC_CToBin_CodePageTest() AS VOID
+            // BINTOC() and CTOBIN() see a byte as the character CHR() gives for it (Windows code page)
+            Assert.Equal( Chr(128), BinToC( 128, "1S" ) )
+            Assert.Equal( Chr(0x81) + Chr(0x80) + Chr(0) + Chr(0), BinToC( 0x8081, "4RS" ) )
+            Assert.Equal( 128, (INT) CToBin( Chr(128) + Chr(0) + Chr(0) + Chr(0), "4RS" ) )
+            Assert.Equal( -25201, (INT) CToBin( Chr(0x8F) + Chr(0x9D), "2RS" ) )   // 0x9D8F as a signed 2-byte value
+            FOR VAR n := 0 TO 65535 STEP 97
+                Assert.Equal( n, (INT) CToBin( BinToC( n, "4RS" ), "4RS" ) )
+                Assert.Equal( n, (INT) CToBin( BinToC( n, "4" ), "4" ) )
+            NEXT
+
         [Fact];
         METHOD BinToC_CToBin_Test() AS VOID
             LOCAL nVal AS INT

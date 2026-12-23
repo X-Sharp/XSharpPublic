@@ -1,0 +1,230 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+
+    // The root SELECT is branch zero. Subsequent branches use the same order as UnionAll.
+    PRIVATE STATIC METHOD UnionBranchAt(query AS FoxSelectContext, index AS INT) AS FoxSelectContext
+        RETURN IIF(index == 0, query, query:UnionBranches[index - 1])
+
+    PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        VAR cursors := List<SqlOwnedCursor>{selectCtx:UnionBranches:Count + 1}
+        LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
+        VAR resultAlias := SelectResultAlias(selectCtx)
+
+        VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
+        LOCAL seen := NULL AS HashSet<USUAL[]>
+        LOCAL equality := NULL AS SqlEqualityValueComparer
+        VAR optimize := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        // Finish reading all branches before closing an existing destination.
+        VAR streamAll := existingRdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
+            lastDistinct == 0 .AND. optimize
+        VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
+        TRY
+            FOR LOCAL branchIndex := 0 AS INT TO selectCtx:UnionBranches:Count
+                VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
+
+                // Branch 0's derived tables were already materialized by the
+                // outer ExecuteSelect scope; branches 1..N materialize here.
+                VAR branch := CopySelectBranch(UnionBranchAt(selectCtx, branchIndex), branchAlias, FALSE, branchIndex > 0)
+                IF branchIndex == 0
+                    branch:TargetDatabase := selectCtx:TargetDatabase
+                ENDIF
+                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL))
+                VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
+                cursors:Add(SqlOwnedCursor{branchRdd})
+                SqlWorkarea.SelectAreaFast(branchRdd:Area)
+                VAR branchStruct := ReadSqlSchema(branchRdd)
+
+                IF branchIndex == 0
+                    mergedStruct := branchStruct
+                ELSE
+                    MergeUnionSchemas(mergedStruct, branchStruct)
+                ENDIF
+                IF streamAll
+                    LOOP
+                ENDIF
+
+                SqlWorkarea.GoTopChecked(branchRdd)
+                DO WHILE !branchRdd:EoF
+                    VAR values := USUAL[]{branchStruct:Length}
+                    ReadNextUnionRow(branchRdd, values)
+                    unionRows:Add(values)
+                ENDDO
+                IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
+                    // A branch callback may have changed the collation since the previous UNION.
+                    VAR current := SqlEqualityValueComparer.Instance
+                    IF seen == NULL .OR. current != equality
+                        equality := current
+                        seen := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+                    ENDIF
+                    DeduplicateUnionRows(unionRows, seen)
+                    IF !optimize .OR. branchIndex == lastDistinct
+                        seen := NULL
+                    ENDIF
+                ENDIF
+            NEXT
+
+            IF mergedStruct == NULL
+                THROW Error{"UNION query did not produce a result schema"}
+            ENDIF
+
+            // Preserve existing work-area identity when replacing an open cursor.
+            LOCAL existingResultArea := 0 AS DWORD
+            CheckResultTarget(resultAlias, existingRdd)
+            IF existingRdd != NULL
+                existingResultArea := existingRdd:Area
+                SqlTableFiles.CloseOwned(existingRdd)
+                SelectVacatedArea(existingResultArea)
+            ENDIF
+
+            VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
+            TRY
+                ApplyCursorFieldNames(resultRdd, mergedStruct)
+                LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
+                IF streamAll
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
+                    VAR values := USUAL[]{mergedStruct:Length}
+                    FOREACH VAR cursor IN cursors
+                        VAR source := cursor:GetRddRequired()
+                        SqlWorkarea.GoTopChecked(source)
+                        DO WHILE !source:EoF
+                            ReadNextUnionRow(source, values)
+                            AppendSelectResult(resultRdd, mergedStruct, values)
+                            rowCount++
+                        ENDDO
+                    NEXT
+                ELSEIF selectCtx:OrderByClause:Count > 0
+                    WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
+                ELSE
+                    FOREACH VAR row IN unionRows
+                        AppendSelectResult(resultRdd, mergedStruct, row)
+                    NEXT
+                ENDIF
+
+                SqlWorkarea.SelectAreaFast(resultRdd:Area)
+                SqlWorkarea.GoTopChecked(resultRdd)
+                SetSqlTally(rowCount)
+            CATCH
+                SqlTableFiles.CloseOwned(resultRdd)
+                THROW
+            END TRY
+        FINALLY
+            FOR LOCAL i := cursors:Count - 1 AS INT DOWNTO 0
+                cursors[i]:Close()
+            NEXT
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD DeduplicateUnionRows(rows AS List<USUAL[]>, seen AS HashSet<USUAL[]>) AS VOID
+        // The prefix already in seen is unique. Include any intervening UNION ALL rows now.
+        VAR write := seen:Count
+        FOR VAR i := write TO rows:Count - 1
+            VAR row := rows[i]
+            IF seen:Add(row)
+                IF write != i
+                    rows[write] := row
+                ENDIF
+                write++
+            ENDIF
+        NEXT
+        rows:RemoveRange(write, rows:Count - write)
+        RETURN
+
+    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS SqlFieldDefinition[], ;
+        unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
+        longFieldNames := NULL AS List<STRING>) AS VOID
+        LOCAL orderCount := orderByClause:Count AS INT
+        LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
+        FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
+            orderFieldIndices[orderIndex + 1] := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
+        NEXT
+
+        VAR orderedRows := List<INT>{unionRows:Count}
+        FOR LOCAL rowIndex := 0 AS INT TO unionRows:Count - 1
+            orderedRows:Add(rowIndex)
+        NEXT
+        orderedRows:Sort({ left, right =>
+            VAR a := unionRows[left]
+            VAR b := unionRows[right]
+            FOR VAR i := 1 TO orderCount
+                VAR field := orderFieldIndices[i]
+                VAR difference := SqlSelectResultRowComparer.CompareKeyValues(a[field], b[field])
+                IF difference != 0
+                    RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
+                ENDIF
+            NEXT
+            RETURN left:CompareTo(right)
+        })
+        FOREACH VAR orderedRow IN orderedRows
+            AppendSelectResult(resultRdd, firstStruct, unionRows[orderedRow])
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[]) AS VOID
+        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
+            VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
+            values[fieldIndex] := IIF(IsNil(fieldValue) .OR. fieldValue:IsNull, NULL, fieldValue)
+        NEXT
+        SqlWorkarea.SkipChecked(branchRdd, 1)
+        RETURN
+
+    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[]) AS VOID
+        IF mergedSchema:Length != nextSchema:Length
+            THROW Error{"UNION branches must return the same number of columns"}
+        ENDIF
+        FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
+            LOCAL firstField := mergedSchema[fieldIndex] AS SqlFieldDefinition
+            LOCAL nextField := nextSchema[fieldIndex] AS SqlFieldDefinition
+            IF !TryWidenFieldDefinitions(firstField, nextField, OUT VAR mergedField)
+                LOCAL firstType := firstField:TypeCode AS STRING
+                LOCAL nextType := nextField:TypeCode AS STRING
+                THROW Error{"UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType}
+            ENDIF
+            mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;
+                mergedField:Width, mergedField:Decimals, firstField:Alias, (LONG)mergedField:Flags}
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS SqlFieldDefinition[], ;
+        longFieldNames := NULL AS List<STRING>) AS INT
+        LOCAL requestedName := AllTrim(expression:ToString()) AS STRING
+        IF Int32.TryParse(requestedName, OUT VAR ordinal)
+            IF ordinal >= 1 .AND. ordinal <= schema:Length
+                RETURN ordinal
+            ENDIF
+            THROW Error{"UNION ORDER BY ordinal is outside the result column range"}
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR nameExpression
+            requestedName := nameExpression:Name
+        ENDIF
+        FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
+            LOCAL field := schema[fieldIndex] AS SqlFieldDefinition
+            IF String.Equals(field:Name, requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;
+               (String.Equals(field:Alias, requestedName, StringComparison.OrdinalIgnoreCase)) .OR. ;
+               (longFieldNames != NULL .AND. fieldIndex <= longFieldNames:Count .AND. ;
+                String.Equals(longFieldNames[fieldIndex - 1], requestedName, StringComparison.OrdinalIgnoreCase))
+                RETURN fieldIndex
+            ENDIF
+        NEXT
+        THROW Error{"UNION ORDER BY must refer to a result column or ordinal: " + requestedName}
+
+END CLASS
+
+END NAMESPACE

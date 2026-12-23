@@ -129,8 +129,31 @@ ABSTRACT CLASS XSharp.RDD.Workareas
         Thread              := System.Threading.Thread.CurrentThread
 #endif
 
+    PROTECTED VIRTUAL METHOD CanClose(area AS DWORD) AS LOGIC
+        RETURN TRUE
+
+    // A conflicting ambient scope must fail before removing or moving an alias.
+    PRIVATE METHOD TryBeginAreaChange(operation OUT IDisposable) AS LOGIC
+        operation := NULL
+        IF SELF IS DataSession VAR owner .AND. owner:TransactionSession != NULL
+            TRY
+                operation := owner:TransactionSession:BeginRddOperation()
+            CATCH failure AS Exception
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            END TRY
+        ENDIF
+        RETURN TRUE
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseAll/*" />
     PUBLIC METHOD CloseAll() AS LOGIC
+        IF !SELF:TryBeginAreaChange(OUT VAR guard)
+            RETURN FALSE
+        ENDIF
+        USING VAR operation := guard
+        IF !SELF:CanClose(0)
+            RETURN FALSE
+        ENDIF
         LOCAL lResult := TRUE AS LOGIC
         // Please note that this returns TRUE when no areas are open, unlike DbCloseArea()
         // which returns FALSE when the area involved is not open
@@ -177,6 +200,13 @@ ABSTRACT CLASS XSharp.RDD.Workareas
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseArea/*" />
     PUBLIC METHOD CloseArea( nArea AS DWORD) AS LOGIC
+        IF !SELF:TryBeginAreaChange(OUT VAR guard)
+            RETURN FALSE
+        ENDIF
+        USING VAR operation := guard
+        IF !SELF:CanClose(nArea)
+            RETURN FALSE
+        ENDIF
         LOCAL lResult := FALSE AS LOGIC
         IF IsValidArea(nArea)
             BEGIN LOCK RDDs
@@ -288,6 +318,47 @@ ABSTRACT CLASS XSharp.RDD.Workareas
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    /// <summary>Move an open RDD and its cargo to a vacant area and an unused alias in this session.</summary>
+    PUBLIC METHOD MoveArea(rdd AS IRdd, newArea AS DWORD, newAlias AS STRING) AS LOGIC
+        IF rdd == NULL .OR. System.String.IsNullOrWhiteSpace(newAlias) .OR. !IsValidArea(newArea)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:TryBeginAreaChange(OUT VAR guard)
+            RETURN FALSE
+        ENDIF
+        USING VAR operation := guard
+        newAlias := newAlias:ToUpperInvariant()
+        VAR driver := IIF(rdd IS WrapperRDD, rdd:Info(DBI_RDD_OBJECT, NULL), rdd)
+        BEGIN LOCK RDDs
+            VAR oldArea := rdd:Area
+            VAR oldAlias := rdd:Alias
+            IF !RDDs:TryGetValue(oldArea, OUT VAR current) .OR. !Object.ReferenceEquals(current, rdd) .OR. ;
+               !Workareas._FindRDD(rdd, OUT VAR owner) .OR. !Object.ReferenceEquals(owner, SELF) .OR. ;
+               (driver IS IClosedRDD VAR state .AND. state:Closed) .OR. ;
+               String.IsNullOrEmpty(oldAlias) .OR. !Aliases:TryGetValue(oldAlias, OUT VAR registered) .OR. ;
+               registered != oldArea .OR. RDDs:ContainsKey(newArea) .OR. Aliases:ContainsKey(newAlias)
+                RETURN FALSE
+            ENDIF
+
+            // The global RDD registration already points at this session.
+            rdd:Area := newArea
+            rdd:Alias := newAlias
+            IF driver IS Workarea VAR area .AND. area:OpenInfo != NULL
+                area:OpenInfo:Workarea := newArea
+                area:OpenInfo:Alias := newAlias
+            ENDIF
+            RDDs:TryRemove(oldArea, OUT NULL)
+            Aliases:TryRemove(oldAlias, OUT NULL)
+            RDDs[newArea] := rdd
+            Aliases[newAlias] := newArea
+            cargo:TryRemove(oldArea, OUT VAR value)
+            SELF:SetCargo(newArea, value)
+            IF iCurrentWorkarea == oldArea
+                iCurrentWorkarea := newArea
+            ENDIF
+        END LOCK
+        RETURN TRUE
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.UnLockAll/*" />
     PUBLIC METHOD UnLockAll() AS LOGIC

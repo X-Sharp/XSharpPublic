@@ -86,9 +86,11 @@ INTERNAL ABSTRACT CLASS CdxPage
         IF ! Self:IsHot
             return TRUE
         ENDIF
-        VAR lOk :=  _bag:Write(SELF)
+        IF !_bag:Write(SELF)
+            RETURN FALSE
+        ENDIF
         SELF:IsHot := FALSE
-        RETURN lOk
+        RETURN TRUE
 
     INTERNAL VIRTUAL METHOD Read() AS LOGIC
         VAR lOk :=  _bag:Read(SELF)
@@ -172,11 +174,14 @@ INTERNAL ABSTRACT CLASS CdxPage
 
         [INLINE];
             PROTECTED INTERNAL METHOD _GetDWordLE(nOffSet AS INT) AS DWORD
+        RETURN ReadDWordLE(SELF:Buffer, nOffSet)
+
+    PROTECTED STATIC METHOD ReadDWordLE(bytes AS BYTE[], nOffSet AS INT) AS DWORD
         LOCAL liValue AS __LongStruct
-        liValue:b4 := Buffer[nOffSet]
-        liValue:b3 := Buffer[nOffSet+1]
-        liValue:b2 := Buffer[nOffSet+2]
-        liValue:b1 := Buffer[nOffSet+3]
+        liValue:b4 := bytes[nOffSet]
+        liValue:b3 := bytes[nOffSet+1]
+        liValue:b2 := bytes[nOffSet+2]
+        liValue:b1 := bytes[nOffSet+3]
         RETURN liValue:dwordValue
 
         [INLINE];

@@ -29,6 +29,12 @@ INTERNAL FUNCTION _DoInArea<T>(uArea as Usual, action as @@Func<T>, defaultValue
 // The number should match the position of the uArea parameter in the parameter list of the original parameters list
 //
 
+/// <include file="VFPDocs.xml" path="Runtimefunctions/candidate/*" />
+[FoxProFunction("CANDIDATE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
+FUNCTION Candidate( nIndexNumber , uArea) AS LOGIC CLIPPER
+    VAR uTag := FoxTagInfo.TagNumber(nIndexNumber, __FUNCTION__)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.TypeName(uTag) == "CANDIDATE" } , FALSE,__FUNCTION__,2)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/cdx/*" />
 [FoxProFunction("CDX", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION  Cdx (nIndexNumber , uArea)  AS USUAL CLIPPER
@@ -101,10 +107,11 @@ FUNCTION IsExclusive( uArea, nType) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
-
-    VAR lResult := !(LOGIC) DbInfo(DBI_SHARED)
-    RuntimeState.CurrentWorkarea := nOldArea
-    RETURN lResult
+    TRY
+        RETURN !(LOGIC) DbInfo(DBI_SHARED)
+    FINALLY
+        RuntimeState.CurrentWorkarea := nOldArea
+    END TRY
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/isreadonly/*" />
 [FoxProFunction("ISREADONLY", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -122,11 +129,11 @@ FUNCTION IsReadOnly( uArea ) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
-
-    VAR lResult := (LOGIC) DbInfo(DBI_READONLY)
-    RuntimeState.CurrentWorkarea := nOldArea
-
-    RETURN lResult
+    TRY
+        RETURN (LOGIC) DbInfo(DBI_READONLY)
+    FINALLY
+        RuntimeState.CurrentWorkarea := nOldArea
+    END TRY
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/isrlocked/*" />
 [FoxProFunction("ISRLOCKED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -156,6 +163,12 @@ FUNCTION Order( uArea, nPath) AS STRING CLIPPER
     ENDIF
     RETURN _DoInArea(uArea, { => (STRING) DbOrderInfo(DBOI_NAME, 0) } , "",__FUNCTION__,1)
 
+/// <include file="VFPDocs.xml" path="Runtimefunctions/primary/*" />
+[FoxProFunction("PRIMARY", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
+FUNCTION Primary( nIndexNumber , uArea) AS LOGIC CLIPPER
+    VAR uTag := FoxTagInfo.TagNumber(nIndexNumber, __FUNCTION__)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.TypeName(uTag) == "PRIMARY" } , FALSE,__FUNCTION__,2)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/relation/*" />
 [FoxProFunction("RELATION", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Relation( nRelationNumber , uArea) AS STRING CLIPPER
@@ -164,7 +177,21 @@ FUNCTION Relation( nRelationNumber , uArea) AS STRING CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tag/*" />
 [FoxProFunction("TAG", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Tag( CDXFileName, nTagNumber, uArea) AS STRING CLIPPER
-    RETURN _DoInArea(uArea, { => (String) DbOrderInfo(DBOI_NAME, CDXFileName, nTagNumber) } , "",__FUNCTION__,3)
+    LOCAL nAreaArg := 3 AS DWORD
+    // The CDX name is optional: TAG(nTagNumber [, uArea]) is the usual call
+    IF IsNumeric(CDXFileName)
+        uArea := nTagNumber
+        nTagNumber := CDXFileName
+        CDXFileName := NIL
+        nAreaArg := 2
+    ENDIF
+    IF IsNil(CDXFileName)
+        VAR uTag := FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__)
+        RETURN _DoInArea(uArea, { => FoxTagInfo.Text(DbOrderInfo(DBOI_NAME, NIL, uTag)) } , "",__FUNCTION__,nAreaArg)
+    ENDIF
+    // With a CDX name the tag number is required, and counts the tags of that CDX only
+    VAR nTag := (INT) FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__, TRUE)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.NameInBag((STRING) CDXFileName, nTag) } , "",__FUNCTION__,nAreaArg)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tagcount/*" />
 [FoxProFunction("TAGCOUNT", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -297,43 +324,57 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     VAR lResult := FALSE
-    RuntimeState.CurrentWorkarea := nOldArea
+    RuntimeState.CurrentWorkarea := nArea
     TRY
+        IF !Used()
+            RETURN FALSE
+        ENDIF
         VAR cOldOrder := ""
         VAR cOldBag := ""
         VAR lChangeOrder := FALSE
-
-        IF !IsNil(uIndex)
-            cOldOrder := OrdName()
-            cOldBag := ""
-            OrdSetFocus(uIndex)
-            lChangeOrder := TRUE
-        ENDIF
-
         LOCAL nOldRecno := 0 AS DWORD
         VAR lWasBof := FALSE
+        VAR lWasEof := FALSE
 
         IF !lMovePointer
             nOldRecno := RecNo()
             lWasBof := Bof()
+            lWasEof := Eof()
         ENDIF
 
-        lResult := DbSeek(eExpression)
+        IF !IsNil(uIndex)
+            cOldOrder := OrdName()
+            cOldBag := OrdBagName()
+            OrdSetFocus(uIndex)
+            lChangeOrder := TRUE
+        ENDIF
 
-        IF !lMovePointer
-            IF lWasBof
-                DbGoTop()
-                IF RecCount() > 0
-                    DbSkip(-1)
+        TRY
+            lResult := DbSeek(eExpression)
+        FINALLY
+            IF lChangeOrder
+                IF String.IsNullOrEmpty(cOldOrder)
+                    OrdSetFocus(0)
+                ELSE
+                    OrdSetFocus(cOldOrder, cOldBag)
                 ENDIF
-            ELSE
-                DbGoto(nOldRecno)
             ENDIF
-        ENDIF
-
-        IF lChangeOrder
-            OrdSetFocus(cOldOrder, cOldBag)
-        ENDIF
+            IF !lMovePointer
+                IF lWasBof
+                    DbGoTop()
+                    IF RecCount() > 0
+                        DbSkip(-1)
+                    ENDIF
+                ELSEIF lWasEof
+                    DbGoBottom()
+                    IF RecCount() > 0
+                        DbSkip(1)
+                    ENDIF
+                ELSE
+                    DbGoto(nOldRecno)
+                ENDIF
+            ENDIF
+        END TRY
     FINALLY
         RuntimeState.CurrentWorkarea := nOldArea
     END TRY
@@ -377,9 +418,8 @@ INTERNAL FUNCTION _GetWorkareaCargo(nArea AS DWORD) AS _WorkareaCargo
 
 INTERNAL FUNCTION _GetFldStateFromCargo(nArea AS DWORD, nField AS INT) AS BYTE
     VAR cargo := _GetWorkareaCargo(nArea)
-    LOCAL b as BYTE
-    if cargo:fldState:TryGetValue(nField, OUT b)
-        return b
+    IF cargo:fldState:TryGetValue(nField, OUT VAR b)
+        RETURN b
     ENDIF
     RETURN 1
 
@@ -411,22 +451,27 @@ INTERNAL STATIC CLASS _CursorPropDefaults
     END CONSTRUCTOR
 
     INTERNAL STATIC METHOD GetDefault(prop AS CursorProperty) AS OBJECT
-        LOCAL result AS OBJECT
-        IF _defaults:TryGetValue(prop, OUT result)
-            return result
+        IF RuntimeState.DataSession != NULL .AND. ;
+           RuntimeState.DataSession:TryGetCursorPropertyDefault(prop, OUT VAR sessionVal)
+            RETURN sessionVal
+        ENDIF
+        IF _defaults:TryGetValue(prop, OUT VAR result)
+            RETURN result
         ENDIF
         RETURN NIL
     END METHOD
 
     INTERNAL STATIC METHOD SetDefault(prop AS CursorProperty, oValue AS OBJECT) AS VOID
-        _defaults[prop] := oValue
+        IF RuntimeState.DataSession != NULL
+            RuntimeState.DataSession:SetCursorPropertyDefault(prop, oValue)
+        ENDIF
+        RETURN
     END METHOD
 END CLASS
 
 INTERNAL FUNCTION _GetCursorProp(nArea AS DWORD, prop AS CursorProperty) AS OBJECT
     VAR cargo := _GetWorkareaCargo(nArea)
-    LOCAL result AS OBJECT
-    if cargo:cursorProps:TryGetValue(prop, OUT result)
+    IF cargo:cursorProps:TryGetValue(prop, OUT VAR result)
         RETURN result
     ENDIF
 
@@ -532,6 +577,10 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
         CASE CursorProperty.SourceName
             RETURN DbInfo(DBI_FULLPATH)
         CASE CursorProperty.Database
+            VAR oRdd := RuntimeState.Workareas:GetRDD(nArea)
+            IF oRdd IS IDbCatalogLink VAR link
+                RETURN link:CatalogName ?? ""
+            ENDIF
             RETURN ""
         CASE CursorProperty.SQL
             RETURN ""
@@ -573,21 +622,29 @@ FUNCTION KeyMatch(eIndexKey , nIndexNumber , uArea)  AS LOGIC CLIPPER
         VAR nOldRec := RecNo()
         VAR cOldOrder := ""
         VAR cOldBag := ""
+        VAR lChangeOrder := FALSE
         VAR lResult := FALSE
 
         IF !IsNil(nIndexNumber)
             cOldOrder := OrdName()
             cOldBag := OrdBagName()
             OrdSetFocus(nIndexNumber)
+            lChangeOrder := TRUE
         ENDIF
 
-        DbSeek(eIndexKey)
-        lResult := Found()
-
-        IF !IsNil(nIndexNumber)
-            OrdSetFocus(cOldOrder, cOldBag)
-        ENDIF
-        DbGoto(nOldRec)
+        TRY
+            DbSeek(eIndexKey)
+            lResult := Found()
+        FINALLY
+            IF lChangeOrder
+                IF String.IsNullOrEmpty(cOldOrder)
+                    OrdSetFocus(0)
+                ELSE
+                    OrdSetFocus(cOldOrder, cOldBag)
+                ENDIF
+            ENDIF
+            DbGoto(nOldRec)
+        END TRY
 
         RETURN lResult
     }, false, __FUNCTION__, 3)
@@ -617,8 +674,7 @@ END FUNCTION
 [FoxArrayInputParameter(1)];
 [FoxProFunction("ATAGINFO", FoxFunctionCategory.Database, FoxEngine.WorkArea, ;
     FoxFunctionStatus.Partial, FoxCriticality.High, ;
-    "PRIMARY tags are reported as CANDIDATE and BINARY tags as REGULAR: the first lives in the DBC and the second in the tag " + ;
-    "signature byte, and the RDD exposes neither")];
+    "BINARY tags are reported as REGULAR")];
 FUNCTION ATagInfo (ArrayName AS USUAL, cCDXName := NIL AS USUAL, uArea := NIL AS USUAL) AS INT
     LOCAL aFoxArray AS __FoxArray
     LOCAL nArea AS DWORD
@@ -645,57 +701,92 @@ INTERNAL STATIC CLASS FoxTagInfo
     INTERNAL STATIC METHOD Fill(aResult AS __FoxArray, cBagFilter as STRING) AS INT
         LOCAL nTags AS LONG
         LOCAL nRow AS INT
-        LOCAL cTag AS STRING
         LOCAL cFilter AS STRING
-        LOCAL i AS LONG
         nTags := (LONG) DbOrderInfo(DBOI_ORDERCOUNT)
         IF nTags == 0
             RETURN 0
         ENDIF
-        cFilter := BagKey(cBagFilter)
-        VAR aTags := List<STRING>{}
-        FOR i := 1 TO nTags
-            cTag := Text(DbOrderInfo(DBOI_NAME, NIL, i))
-            // DBOI_BAGNAME with a number is the bag number, not the tag number:
-            // ask by tag name to get the file that holds this tag
-            IF cFilter:Length > 0 .AND. BagKey(Text(DbOrderInfo(DBOI_BAGNAME, NIL, cTag))) != cFilter
+        VAR fullPath := !String.IsNullOrEmpty(cBagFilter) .AND. !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBagFilter))
+        cFilter := BagKey(cBagFilter, fullPath)
+        // Tag names can repeat across bags. Keep the global order number throughout.
+        VAR aTags := List<INT>{nTags}
+        FOR VAR i := 1 TO nTags
+            IF cFilter:Length > 0 .AND. BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) != cFilter
                 LOOP
             ENDIF
-            aTags:Add(cTag)
+            aTags:Add(i)
         NEXT
         IF aTags:Count == 0
             RETURN 0
         ENDIF
         aResult:ReDim((DWORD) aTags:Count, Columns)
         nRow := 1
-        FOREACH cName AS STRING IN aTags
-            aResult[nRow, 1] := cName:ToUpper()
-            aResult[nRow, 2] := TypeName(cName)
-            aResult[nRow, 3] := Text(DbOrderInfo(DBOI_EXPRESSION, NIL, cName)):ToUpper()
-            aResult[nRow, 4] := Text(DbOrderInfo(DBOI_CONDITION, NIL, cName))
-            aResult[nRow, 5] := IIF((LOGIC) DbOrderInfo(DBOI_ISDESC, NIL, cName), "DESCENDING", "ASCENDING")
-            aResult[nRow, 6] := Collation(cName)
+        FOREACH tag AS INT IN aTags
+            aResult[nRow, 1] := Text(DbOrderInfo(DBOI_NAME, NIL, tag)):ToUpper()
+            aResult[nRow, 2] := TypeName(tag)
+            aResult[nRow, 3] := Text(DbOrderInfo(DBOI_EXPRESSION, NIL, tag)):ToUpper()
+            aResult[nRow, 4] := Text(DbOrderInfo(DBOI_CONDITION, NIL, tag))
+            aResult[nRow, 5] := IIF((LOGIC) DbOrderInfo(DBOI_ISDESC, NIL, tag), "DESCENDING", "ASCENDING")
+            aResult[nRow, 6] := Collation(tag)
             nRow++
         NEXT
         RETURN aTags:Count
 
-    INTERNAL STATIC METHOD TypeName(cTag AS STRING) AS STRING
-        IF (LOGIC) DbOrderInfo(DBOI_CUSTOM, NIL, cTag)
+    // uTag is a tag name, a tag number, or NIL for the controlling tag
+    INTERNAL STATIC METHOD TypeName(uTag AS USUAL) AS STRING
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_PRIMARY, NIL, uTag)
+            RETURN "PRIMARY"
+        ENDIF
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, uTag)
             RETURN "CANDIDATE"
         ENDIF
-        IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, cTag)
+        IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, uTag)
             RETURN "UNIQUE"
         ENDIF
 
         RETURN "REGULAR"
 
-    INTERNAL STATIC METHOD Collation(cTag AS STRING) AS STRING
-        VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, cTag))
+    // VFP gives an error for a number below 1, but not for one above the last tag
+    INTERNAL STATIC METHOD TagNumber(nIndexNumber AS USUAL, cFunction AS STRING, lRequired := FALSE AS LOGIC) AS USUAL
+        IF IsNil(nIndexNumber) .AND. !lRequired
+            RETURN NIL
+        ENDIF
+        IF !IsNumeric(nIndexNumber)
+            THROW Error.ArgumentError(cFunction, nameof(nIndexNumber), ;
+                __VfpStr(VFPErrors.VFP_INVALID_PARAMETER, nameof(nIndexNumber), "'NUMERIC'"), 1, <OBJECT>{nIndexNumber})
+        ENDIF
+        VAR nTag := (LONG) Integer(nIndexNumber)
+        IF nTag < 1
+            THROW Error.ArgumentError(cFunction, nameof(nIndexNumber), ;
+                __VfpStr(VFPErrors.VFP_ATTRIBUTE_OUT_OF_RANGE, nameof(nIndexNumber)), 1, <OBJECT>{nIndexNumber})
+        ENDIF
+        RETURN nTag
+
+    // The RDD counts a tag number over all the open index files, even when it gets a bag name
+    INTERNAL STATIC METHOD NameInBag(cBag AS STRING, nTag AS INT) AS STRING
+        VAR fullPath := !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBag))
+        VAR cFilter := BagKey(cBag, fullPath)
+        VAR nTags := (LONG) DbOrderInfo(DBOI_ORDERCOUNT)
+        FOR VAR i := 1 TO nTags
+            IF BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) == cFilter
+                nTag--
+                IF nTag == 0
+                    RETURN Text(DbOrderInfo(DBOI_NAME, NIL, i))
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN ""
+
+    INTERNAL STATIC METHOD Collation(tag AS INT) AS STRING
+        VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, tag))
         RETURN IIF(cName:Length == 0, "MACHINE", cName:ToUpper())
 
-    INTERNAL STATIC METHOD BagKey(cFile AS STRING) AS STRING
+    PRIVATE STATIC METHOD BagKey(cFile AS STRING, fullPath AS LOGIC) AS STRING
         IF String.IsNullOrEmpty(cFile)
             RETURN ""
+        ENDIF
+        IF fullPath
+            RETURN System.IO.Path.ChangeExtension(System.IO.Path.GetFullPath(cFile), NULL):ToUpper()
         ENDIF
 
         RETURN System.IO.Path.GetFileNameWithoutExtension(cFile):ToUpper()

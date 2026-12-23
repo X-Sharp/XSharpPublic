@@ -26,9 +26,4 @@ FUNCTION Start AS VOID
 
     RETURN
 
-
-GLOBAL _Screen AS XSharp.VFP.UI.MainWindow
-
-GLOBAL _vfp AS XSharp.VFP.UI.Application
-
-GLOBAL _MSYSMENU AS XSharp.VFP.UI.Menu
+// _Screen, _vfp and _MSYSMENU are declared in XSharp.VFP.UI (SystemVariables.prg), so the class libraries see them too

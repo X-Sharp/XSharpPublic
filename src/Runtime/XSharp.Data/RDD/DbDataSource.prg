@@ -105,6 +105,8 @@ IF property != SELF:SortProperty
         SELF:setOrder(fldName, lDescending)
     ELSE
         SELF:createOrder(fldName, lDescending)
+        // The RDD ignores the Descending flag in the create info: set the direction after creating the order
+        SELF:setOrder(fldName, lDescending)
     ENDIF
 ELSE
     SELF:setOrder(fldName, lDescending)

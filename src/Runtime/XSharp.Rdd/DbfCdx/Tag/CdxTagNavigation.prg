@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -27,7 +27,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:_SetEOF(TRUE)
                     RETURN TRUE
                 ENDIF
-                IF SELF:Shared .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
+                // A writer can make filtered rows visible without changing any index keys.
+                IF SELF:Shared .OR. SELF:_bag:IsAttachedReader .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
                     RETURN FALSE
                 ENDIF
                 SELF:_mustCheckEof := FALSE
@@ -108,7 +109,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF !SELF:_oRdd:Found
                         SELF:_oRdd:_SetBOF(TRUE)
                         SELF:_oRdd:_SetEOF(TRUE)
-                        SELF:_scopeEmpty := TRUE
+                        SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                     ENDIF
                 ELSE
                     SELF:_oRdd:Top := TRUE
@@ -392,6 +393,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END TRY
             RETURN result
         PUBLIC METHOD SkipUnique(nDir as LONG) AS DWORD
+            IF SELF:_bag:IsAttachedReader .AND. SELF:Stack:Empty .AND. SELF:_oRdd:_isValid
+                SELF:_GoToRecno(SELF:_RecNo)
+            ENDIF
             local moveDirection as SkipDirection
             if nDir >= 0
                 moveDirection := SkipDirection.Forward
@@ -411,7 +415,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             enddo
             RETURN SELF:_oRdd:RecNo
-        PRIVATE METHOD _getNextKey(moveDirection AS SkipDirection ) AS DWORD
+        PRIVATE METHOD _getNextKey(moveDirection AS SkipDirection, repairBranches := TRUE AS LOGIC) AS DWORD
             LOCAL page  AS CdxTreePage
             LOCAL node  AS CdxPageNode
             // No page loaded ?
@@ -425,7 +429,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:CurrentStack:Pos++
                 node:Pos := SELF:CurrentStack:Pos
                 IF node:Pos < page:NumKeys .AND. node:ChildPageNo != 0
-                    RETURN SELF:_locate(NULL, 0, SearchMode.Top, node:ChildPageNo,0)
+                    RETURN SELF:_locate(NULL, 0, SearchMode.Top, node:ChildPageNo, 0, repairBranches)
                 ENDIF
                 // Once we are at the bottom level then we simply skip forward using the Right Pointers
                 IF SELF:CurrentStack:Pos == page:NumKeys
@@ -438,13 +442,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         VAR rightPtr := page:RightPtr
                         VAR newpage := SELF:GetPage(rightPtr)
 
-                        SELF:Stack:Replace(page, newpage, 0)
                         // Normally we should not find empty pages, but if we do, we simply skip them.
                         DO WHILE newpage:NumKeys == 0 .AND. newpage:HasRight
                             rightPtr := newpage:RightPtr
                             newpage := SELF:GetPage(rightPtr)
                         ENDDO
                         IF newpage:NumKeys > 0
+                            SELF:Stack:Replace(page, newpage, 0)
                             node    := newpage[0]
                             SELF:_saveCurrentRecord(node)
                             RETURN node:Recno
@@ -466,7 +470,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 RETURN node:Recno
             ENDIF
             IF node:ChildPageNo != 0
-                RETURN SELF:_locate(NULL, 0, SearchMode.Bottom, node:ChildPageNo,0)
+                RETURN SELF:_locate(NULL, 0, SearchMode.Bottom, node:ChildPageNo, 0, repairBranches)
             ENDIF
             IF SELF:CurrentStack:Pos == 0
                 IF page:HasLeft
@@ -478,7 +482,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:ClearStack()
                     RETURN 0
                 ENDIF
-                RETURN SELF:_getNextKey(SkipDirection.Backward)
+                RETURN SELF:_getNextKey(SkipDirection.Backward, repairBranches)
             ENDIF
             SELF:CurrentStack:Pos--
             node:Pos := SELF:CurrentStack:Pos
@@ -487,23 +491,27 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         PRIVATE METHOD _findItemPos() AS DWORD
-
-            IF SELF:Stack:Empty
+            VAR entry := SELF:CurrentStack
+            IF entry == NULL .OR. !(entry:Page IS CdxLeafPage) .OR. entry:Pos >= entry:Page:NumKeys
                 RETURN MISSING_PAGE
             ENDIF
-            // this assumes the top of the stack has the leaf page where our key is.
-            // we count the # of keys to the right of that page and add the pos on the top of the stack
-            LOCAL page  := (CdxTreePage) SELF:CurrentStack:Page AS CdxTreePage
-            LOCAL pos AS DWORD
-            pos := SELF:CurrentStack:Pos
+            // Count preceding leaf keys in physical order, even for a descending tag.
+            VAR page := entry:Page
+            VAR start := page:PageNo
+            LOCAL pos := (DWORD)entry:Pos + 1 AS DWORD
             DO WHILE page:HasLeft
-                VAR nextPage := page:LeftPtr
-                page := SELF:GetPage(nextPage)
+                VAR previous := SELF:GetPage(page:LeftPtr)
+                // A cycle must revisit the starting page or violate a back link.
+                IF !(previous IS CdxLeafPage) .OR. previous:PageNo == start .OR. ;
+                   previous:RightPtr != page:PageNo .OR. pos >= MISSING_PAGE - previous:NumKeys
+                    SELF:ThrowException(Subcodes.ERDD_INVALID_ORDER, Gencode.EG_CORRUPTION, ;
+                        "CdxTag._findItemPos", "Invalid CDX leaf chain at page " + page:PageNoX)
+                    RETURN MISSING_PAGE
+                ENDIF
+                page := previous
                 pos += page:NumKeys
             ENDDO
-            RETURN pos+1
-
-
+            RETURN pos
 
         PRIVATE METHOD _getScopePos() AS DWORD
             LOCAL first AS DWORD
@@ -533,11 +541,27 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
+            IF SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord()
+                // SEEK and SKIP must evaluate the saved key even though field reads are live.
+                SELF:_oRdd:_readingStoredRow := TRUE
+                TRY
+                    RETURN SELF:EvaluateKey(rcno, oData)
+                FINALLY
+                    SELF:_oRdd:_readingStoredRow := FALSE
+                END TRY
+            ENDIF
+            RETURN SELF:EvaluateKey(rcno, oData)
+
+        PRIVATE METHOD EvaluateKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
             LOCAL isOk AS LOGIC
 
             isOk := TRUE
             oData:Recno := rcno
-            isOk := SELF:getKeyValue(SELF:_SourceIndex, oData:Key)
+            IF SELF:Candidate
+                isOk := SELF:EncodeCandidate(oData:Key)
+            ELSE
+                isOk := SELF:getKeyValue(SELF:_SourceIndex, oData:Key)
+            ENDIF
             IF SELF:_Conditional
                 oData:ForCond := SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
             ENDIF
@@ -681,7 +705,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:GoTo(0)
                      SELF:_oRdd:_SetBOF(TRUE)
                      SELF:_oRdd:_SetEOF(TRUE)
-                    SELF:_scopeEmpty := TRUE
+                    SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                 ENDIF
             ENDIF
             RETURN result
@@ -744,7 +768,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_oRdd:__Goto(recno)
             SELF:_saveCurrentKey(recno,SELF:_currentvalue)
             IF SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recno) != recno
-                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount
+                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount .AND. ;
+                    !(SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord() .AND. SELF:_oRdd:_storageContext:Writer:IsNewRecord)
                     IF !SELF:Unique .AND. !SELF:Conditional .AND. !SELF:Custom
                         SELF:ThrowException(Subcodes.ERDD_RECNO_MISSING, Gencode.EG_CORRUPTION,SELF:FileName)
                         result := FALSE
@@ -892,7 +917,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                RETURN isFixed
 
 
-        PRIVATE METHOD _locate(keyBuffer AS BYTE[] , keyLength AS LONG , searchMode AS SearchMode , pageOffset AS DWORD, recNo AS DWORD) AS DWORD
+        PRIVATE METHOD _locate(keyBuffer AS BYTE[] , keyLength AS LONG , searchMode AS SearchMode , pageOffset AS DWORD, recNo AS DWORD, ;
+                repairBranches := TRUE AS LOGIC) AS DWORD
             LOCAL foundPos  AS WORD
             LOCAL page      AS CdxTreePage
             LOCAL nodeCount AS WORD
@@ -906,6 +932,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             //Load the page at pageOffset
             page := SELF:GetPage(pageOffset)
             IF page == NULL
+                IF !repairBranches
+                    THROW System.IO.IOException{"Could not read the CDX page for tag " + SELF:OrderName}
+                ENDIF
                 SELF:ClearStack()
                 RETURN 0
             ENDIF
@@ -915,6 +944,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                _DebOut32("DBFCDX Detected empty page "+ page:PageNoX)
             ENDIF
             IF (nodeCount == 0 .AND. page IS CdxBranchPage VAR branch)
+               IF SELF:_bag:IsAttachedReader
+                   SELF:_oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "CdxTag._locate", SELF:OrderName)
+                   RETURN 0
+               ENDIF
+               IF !repairBranches
+                   THROW System.IO.IOException{"Empty CDX branch for tag " + SELF:OrderName}
+               ENDIF
                VAR isFixed := SELF:FixBrokenBranches(branch)
                IF ! isFixed
                   SELF:_UpdateError(NULL, "CdxTag._locate","Found Branch Page with 0 keys and no Siblings")
@@ -992,7 +1028,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             // Add info in the stack
 
             IF atEOF .AND. searchMode != SearchMode.Bottom
-                SELF:_locateKey(NULL, 0, SearchMode.Bottom,0)
+                IF repairBranches
+                    SELF:_locateKey(NULL, 0, SearchMode.Bottom,0)
+                ENDIF
                 RETURN 0
             ENDIF
 
@@ -1001,7 +1039,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 #ifdef TESTCDX
                     //bPage:ValidateLevel()
                 #endif
-                RETURN SELF:_locate(keyBuffer, keyLength, searchMode, node:ChildPageNo,recNo)
+                RETURN SELF:_locate(keyBuffer, keyLength, searchMode, node:ChildPageNo, recNo, repairBranches)
             ENDIF
 
             IF foundPos < nodeCount .AND. foundPos >= 0

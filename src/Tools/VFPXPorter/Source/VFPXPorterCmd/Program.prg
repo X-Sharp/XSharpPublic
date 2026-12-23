@@ -146,6 +146,36 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:ExpandWithEndWith := TRUE
 			ELSEIF String.Compare(arg, "-noExpandWithEndWith", TRUE) == 0
 				settings:ExpandWithEndWith := FALSE
+			// ── ExpandElif ────────────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-expandElif", TRUE) == 0
+				settings:ExpandElif := TRUE
+			ELSEIF String.Compare(arg, "-noExpandElif", TRUE) == 0
+				settings:ExpandElif := FALSE
+			// ── DisableFunctionIf ─────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-disableFunctionIf", TRUE) == 0
+				settings:DisableFunctionIf := TRUE
+			ELSEIF String.Compare(arg, "-noDisableFunctionIf", TRUE) == 0
+				settings:DisableFunctionIf := FALSE
+			// ── ExpandAbbreviations ─────────────────────────────────────
+			ELSEIF String.Compare(arg, "-expandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := TRUE
+			ELSEIF String.Compare(arg, "-noExpandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := FALSE
+			// ── HoistLocals ─────────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-hoistLocals", TRUE) == 0
+				settings:HoistLocals := TRUE
+			ELSEIF String.Compare(arg, "-noHoistLocals", TRUE) == 0
+				settings:HoistLocals := FALSE
+			// ── PrefixTypeNameFields ─────────────────────────────────────
+			ELSEIF String.Compare(arg, "-prefixTypeNameFields", TRUE) == 0
+				settings:PrefixTypeNameFields := TRUE
+			ELSEIF String.Compare(arg, "-noPrefixTypeNameFields", TRUE) == 0
+				settings:PrefixTypeNameFields := FALSE
+			// ── FoxArraySupport (/fox2) ──────────────────────────────────
+			ELSEIF String.Compare(arg, "-foxArraySupport", TRUE) == 0
+				settings:FoxArraySupport := TRUE
+			ELSEIF String.Compare(arg, "-noFoxArraySupport", TRUE) == 0
+				settings:FoxArraySupport := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))
@@ -184,6 +214,13 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 					settings:SolutionFormat := sf
 				ELSE
 					WarnBadValue("-solutionFormat", value, "Sln | Slnx", settings:SolutionFormat:ToString())
+				ENDIF
+			ELSEIF arg:StartsWith("-platform:", StringComparison.InvariantCultureIgnoreCase)
+				VAR value := StripQuotes(arg:Substring(10))
+				IF Enum.TryParse<TargetPlatform>(value, TRUE, OUT VAR tp) .AND. Enum.IsDefined(TYPEOF(TargetPlatform), tp)
+					settings:TargetPlatform := tp
+				ELSE
+					WarnBadValue("-platform", value, "x86 | AnyCPU", settings:TargetPlatform:ToString())
 				ENDIF
 			ELSE
 				Console.ForegroundColor := ConsoleColor.Yellow

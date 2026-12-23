@@ -35,6 +35,8 @@ BEGIN NAMESPACE VFPXPorter
         PRIVATE tabFolders AS System.Windows.Forms.TabPage
         PRIVATE tabExport AS System.Windows.Forms.TabPage
         PRIVATE tabProject AS System.Windows.Forms.TabPage
+        PRIVATE tabCompatibility AS System.Windows.Forms.TabPage
+        PRIVATE groupCompatibility AS System.Windows.Forms.GroupBox
         PRIVATE label2 AS System.Windows.Forms.Label
         PRIVATE comboModifiers AS System.Windows.Forms.ComboBox
         PRIVATE checkConvertThisObject AS System.Windows.Forms.CheckBox
@@ -53,6 +55,12 @@ BEGIN NAMESPACE VFPXPorter
 		PRIVATE ressourcesTextBox AS System.Windows.Forms.TextBox
 		PRIVATE checkGenerateOnlyHandledEvent AS System.Windows.Forms.CheckBox
         PRIVATE checkExpandWithEndWith AS System.Windows.Forms.CheckBox
+        PRIVATE checkExpandElif AS System.Windows.Forms.CheckBox
+        PRIVATE checkDisableFunctionIf AS System.Windows.Forms.CheckBox
+        PRIVATE checkExpandAbbreviations AS System.Windows.Forms.CheckBox
+        PRIVATE checkHoistLocals AS System.Windows.Forms.CheckBox
+        PRIVATE checkPrefixTypeNameFields AS System.Windows.Forms.CheckBox
+        PRIVATE checkFoxArraySupport AS System.Windows.Forms.CheckBox
         PRIVATE checkAddLibraryNamespace AS System.Windows.Forms.CheckBox
         PRIVATE checkLibraryAsProject AS System.Windows.Forms.CheckBox
         PRIVATE checkSlnWithProject AS System.Windows.Forms.CheckBox
@@ -70,6 +78,8 @@ BEGIN NAMESPACE VFPXPorter
         PRIVATE labelSolutionFormat AS System.Windows.Forms.Label
         PRIVATE comboSolutionFormat AS System.Windows.Forms.ComboBox
         PRIVATE labelXSharpVersionFound AS System.Windows.Forms.Label
+        PRIVATE labelTargetPlatform AS System.Windows.Forms.Label
+        PRIVATE comboTargetPlatform AS System.Windows.Forms.ComboBox
         PRIVATE label6 AS System.Windows.Forms.Label
         PRIVATE label5 AS System.Windows.Forms.Label
         PRIVATE classNamePrefixTextBox AS System.Windows.Forms.TextBox
@@ -101,6 +111,12 @@ BEGIN NAMESPACE VFPXPorter
             SELF:label5 := System.Windows.Forms.Label{}
             SELF:classNamePrefixTextBox := System.Windows.Forms.TextBox{}
             SELF:checkExpandWithEndWith := System.Windows.Forms.CheckBox{}
+            SELF:checkExpandElif := System.Windows.Forms.CheckBox{}
+            SELF:checkDisableFunctionIf := System.Windows.Forms.CheckBox{}
+            SELF:checkExpandAbbreviations := System.Windows.Forms.CheckBox{}
+            SELF:checkHoistLocals := System.Windows.Forms.CheckBox{}
+            SELF:checkPrefixTypeNameFields := System.Windows.Forms.CheckBox{}
+            SELF:checkFoxArraySupport := System.Windows.Forms.CheckBox{}
             SELF:checkGenerateOnlyHandledEvent := System.Windows.Forms.CheckBox{}
             SELF:checkKeepFoxProEventName := System.Windows.Forms.CheckBox{}
             SELF:editButton := System.Windows.Forms.Button{}
@@ -138,6 +154,8 @@ BEGIN NAMESPACE VFPXPorter
             SELF:label2 := System.Windows.Forms.Label{}
             SELF:comboModifiers := System.Windows.Forms.ComboBox{}
             SELF:tabProject := System.Windows.Forms.TabPage{}
+            SELF:tabCompatibility := System.Windows.Forms.TabPage{}
+            SELF:groupCompatibility := System.Windows.Forms.GroupBox{}
             SELF:checkSlnWithProject := System.Windows.Forms.CheckBox{}
             SELF:groupProjectFile := System.Windows.Forms.GroupBox{}
             SELF:labelProjectFormat := System.Windows.Forms.Label{}
@@ -153,6 +171,8 @@ BEGIN NAMESPACE VFPXPorter
             SELF:labelSolutionFormat := System.Windows.Forms.Label{}
             SELF:comboSolutionFormat := System.Windows.Forms.ComboBox{}
             SELF:labelXSharpVersionFound := System.Windows.Forms.Label{}
+            SELF:labelTargetPlatform := System.Windows.Forms.Label{}
+            SELF:comboTargetPlatform := System.Windows.Forms.ComboBox{}
             SELF:checkLibraryAsProject := System.Windows.Forms.CheckBox{}
             SELF:checkAddLibraryNamespace := System.Windows.Forms.CheckBox{}
             SELF:toolTipCtrl := System.Windows.Forms.ToolTip{SELF:components}
@@ -164,6 +184,8 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabFolders:SuspendLayout()
             SELF:tabExport:SuspendLayout()
             SELF:tabProject:SuspendLayout()
+            SELF:tabCompatibility:SuspendLayout()
+            SELF:groupCompatibility:SuspendLayout()
             SELF:groupProjectFile:SuspendLayout()
             SELF:SuspendLayout()
             //
@@ -186,7 +208,7 @@ BEGIN NAMESPACE VFPXPorter
             groupBox1:Controls:Add(SELF:checkKeepOriginal)
             groupBox1:Location := System.Drawing.Point{15, 45}
             groupBox1:Name := "groupBox1"
-            groupBox1:Size := System.Drawing.Size{491, 388}
+            groupBox1:Size := System.Drawing.Size{491, 356}
             groupBox1:TabIndex := 1
             groupBox1:TabStop := false
             groupBox1:Text := "Code Conversion"
@@ -206,7 +228,7 @@ BEGIN NAMESPACE VFPXPorter
             // label6
             //
             SELF:label6:AutoSize := true
-            SELF:label6:Location := System.Drawing.Point{228, 344}
+            SELF:label6:Location := System.Drawing.Point{228, 315}
             SELF:label6:Name := "label6"
             SELF:label6:Size := System.Drawing.Size{234, 16}
             SELF:label6:TabIndex := 29
@@ -215,7 +237,7 @@ BEGIN NAMESPACE VFPXPorter
             // label5
             //
             SELF:label5:AutoSize := true
-            SELF:label5:Location := System.Drawing.Point{9, 344}
+            SELF:label5:Location := System.Drawing.Point{9, 315}
             SELF:label5:Name := "label5"
             SELF:label5:Size := System.Drawing.Size{113, 16}
             SELF:label5:TabIndex := 28
@@ -223,7 +245,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // classNamePrefixTextBox
             //
-            SELF:classNamePrefixTextBox:Location := System.Drawing.Point{135, 341}
+            SELF:classNamePrefixTextBox:Location := System.Drawing.Point{135, 312}
             SELF:classNamePrefixTextBox:Name := "classNamePrefixTextBox"
             SELF:classNamePrefixTextBox:Size := System.Drawing.Size{80, 22}
             SELF:classNamePrefixTextBox:TabIndex := 11
@@ -232,13 +254,79 @@ BEGIN NAMESPACE VFPXPorter
             // checkExpandWithEndWith
             //
             SELF:checkExpandWithEndWith:AutoSize := true
-            SELF:checkExpandWithEndWith:Location := System.Drawing.Point{12, 315}
+            SELF:checkExpandWithEndWith:Location := System.Drawing.Point{12, 286}
             SELF:checkExpandWithEndWith:Name := "checkExpandWithEndWith"
             SELF:checkExpandWithEndWith:Size := System.Drawing.Size{371, 20}
             SELF:checkExpandWithEndWith:TabIndex := 10
             SELF:checkExpandWithEndWith:Text := "Expand WITH...ENDWITH (Workaround for nested WITH)"
             SELF:toolTipCtrl:SetToolTip(SELF:checkExpandWithEndWith, "Replace dotted member references inside WITH blocks with fully qualified object paths")
             SELF:checkExpandWithEndWith:UseVisualStyleBackColor := true
+            //
+            // checkExpandElif
+            //
+            SELF:checkExpandElif:AutoSize := true
+            SELF:checkExpandElif:Location := System.Drawing.Point{12, 22}
+            SELF:checkExpandElif:Name := "checkExpandElif"
+            SELF:checkExpandElif:Size := System.Drawing.Size{371, 20}
+            SELF:checkExpandElif:TabIndex := 0
+            SELF:checkExpandElif:Text := "Rewrite #ELIF as #ELSE + #IF (X# has no #ELIF)"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkExpandElif, "Each #ELIF becomes #ELSE followed by a nested #IF, and the #ENDIF of the block is repeated")
+            SELF:checkExpandElif:UseVisualStyleBackColor := true
+            //
+            // checkDisableFunctionIf
+            //
+            SELF:checkDisableFunctionIf:AutoSize := true
+            SELF:checkDisableFunctionIf:Location := System.Drawing.Point{12, 48}
+            SELF:checkDisableFunctionIf:Name := "checkDisableFunctionIf"
+            SELF:checkDisableFunctionIf:Size := System.Drawing.Size{371, 20}
+            SELF:checkDisableFunctionIf:TabIndex := 1
+            SELF:checkDisableFunctionIf:Text := "Turn #IF calling a function into #IF .F. (X# cannot evaluate it)"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkDisableFunctionIf, "VFP evaluates #IF conditions such as #IF VERSION(5) >= 900 when compiling; X# cannot. The original condition is kept in a comment")
+            SELF:checkDisableFunctionIf:UseVisualStyleBackColor := true
+            //
+            // checkExpandAbbreviations
+            //
+            SELF:checkExpandAbbreviations:AutoSize := true
+            SELF:checkExpandAbbreviations:Location := System.Drawing.Point{12, 74}
+            SELF:checkExpandAbbreviations:Name := "checkExpandAbbreviations"
+            SELF:checkExpandAbbreviations:Size := System.Drawing.Size{371, 20}
+            SELF:checkExpandAbbreviations:TabIndex := 2
+            SELF:checkExpandAbbreviations:Text := "Expand abbreviated VFP function names (TRANS() -> TRANSFORM())"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkExpandAbbreviations, "VFP accepts the first 4 letters or more of a function name; X# needs the full name. Only names that match a single VFP function are changed")
+            SELF:checkExpandAbbreviations:UseVisualStyleBackColor := true
+            //
+            // checkHoistLocals
+            //
+            SELF:checkHoistLocals:AutoSize := true
+            SELF:checkHoistLocals:Location := System.Drawing.Point{12, 100}
+            SELF:checkHoistLocals:Name := "checkHoistLocals"
+            SELF:checkHoistLocals:Size := System.Drawing.Size{371, 20}
+            SELF:checkHoistLocals:TabIndex := 3
+            SELF:checkHoistLocals:Text := "Declare LOCALs written in a block at the start of the procedure"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkHoistLocals, "In VFP a LOCAL belongs to the whole procedure; in X# it belongs to its block (IF, FOR, DO WHILE...). LOCALs written in a block are declared at the start of the procedure, and a name declared twice is removed.")
+            SELF:checkHoistLocals:UseVisualStyleBackColor := true
+            //
+            // checkPrefixTypeNameFields
+            //
+            SELF:checkPrefixTypeNameFields:AutoSize := true
+            SELF:checkPrefixTypeNameFields:Location := System.Drawing.Point{12, 126}
+            SELF:checkPrefixTypeNameFields:Name := "checkPrefixTypeNameFields"
+            SELF:checkPrefixTypeNameFields:Size := System.Drawing.Size{371, 20}
+            SELF:checkPrefixTypeNameFields:TabIndex := 4
+            SELF:checkPrefixTypeNameFields:Text := "Add _FIELD-> to fields named like a type in FOR/WHILE clauses"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkPrefixTypeNameFields, "X# binds a name like Type, Double or Label to the .NET type: LOCATE FOR Type = 1 does not compile. In the FOR/WHILE clauses of commands these names become _FIELD->Type. The names are listed in Data\FieldTypeNames.json.")
+            SELF:checkPrefixTypeNameFields:UseVisualStyleBackColor := true
+            //
+            // checkFoxArraySupport
+            //
+            SELF:checkFoxArraySupport:AutoSize := true
+            SELF:checkFoxArraySupport:Location := System.Drawing.Point{12, 152}
+            SELF:checkFoxArraySupport:Name := "checkFoxArraySupport"
+            SELF:checkFoxArraySupport:Size := System.Drawing.Size{371, 20}
+            SELF:checkFoxArraySupport:TabIndex := 5
+            SELF:checkFoxArraySupport:Text := "Compile with FoxPro compatible arrays (/fox2)"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkFoxArraySupport, "In VFP, assigning a value to an array fills every element (laTotals = 0), and Name(1,2) can be an array element. The exported projects are compiled with /fox2 to do the same. It adds some code at run time.")
+            SELF:checkFoxArraySupport:UseVisualStyleBackColor := true
             //
             // checkGenerateOnlyHandledEvent
             //
@@ -377,7 +465,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // okButton
             //
-            SELF:okButton:Location := System.Drawing.Point{439, 523}
+            SELF:okButton:Location := System.Drawing.Point{439, 601}
             SELF:okButton:Margin := System.Windows.Forms.Padding{4}
             SELF:okButton:Name := "okButton"
             SELF:okButton:Size := System.Drawing.Size{100, 28}
@@ -388,7 +476,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // cancelButton1
             //
-            SELF:cancelButton1:Location := System.Drawing.Point{328, 523}
+            SELF:cancelButton1:Location := System.Drawing.Point{328, 601}
             SELF:cancelButton1:Margin := System.Windows.Forms.Padding{4}
             SELF:cancelButton1:Name := "cancelButton1"
             SELF:cancelButton1:Size := System.Drawing.Size{100, 28}
@@ -540,10 +628,11 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabSettingsCtrl:Controls:Add(SELF:tabFolders)
             SELF:tabSettingsCtrl:Controls:Add(SELF:tabExport)
             SELF:tabSettingsCtrl:Controls:Add(SELF:tabProject)
+            SELF:tabSettingsCtrl:Controls:Add(SELF:tabCompatibility)
             SELF:tabSettingsCtrl:Location := System.Drawing.Point{12, 12}
             SELF:tabSettingsCtrl:Name := "tabSettingsCtrl"
             SELF:tabSettingsCtrl:SelectedIndex := 0
-            SELF:tabSettingsCtrl:Size := System.Drawing.Size{586, 504}
+            SELF:tabSettingsCtrl:Size := System.Drawing.Size{586, 582}
             SELF:tabSettingsCtrl:TabIndex := 0
             //
             // tabFolders
@@ -560,7 +649,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabFolders:Location := System.Drawing.Point{4, 25}
             SELF:tabFolders:Name := "tabFolders"
             SELF:tabFolders:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabFolders:Size := System.Drawing.Size{523, 475}
+            SELF:tabFolders:Size := System.Drawing.Size{523, 553}
             SELF:tabFolders:TabIndex := 0
             SELF:tabFolders:Text := "Folders"
             SELF:tabFolders:UseVisualStyleBackColor := true
@@ -593,6 +682,32 @@ BEGIN NAMESPACE VFPXPorter
             SELF:ressourcesButton:UseVisualStyleBackColor := true
             SELF:ressourcesButton:Click += System.EventHandler{ SELF, @ressourcesButton_Click() }
             //
+            // tabCompatibility
+            //
+            SELF:tabCompatibility:Controls:Add(SELF:groupCompatibility)
+            SELF:tabCompatibility:Location := System.Drawing.Point{4, 25}
+            SELF:tabCompatibility:Name := "tabCompatibility"
+            SELF:tabCompatibility:Padding := System.Windows.Forms.Padding{3}
+            SELF:tabCompatibility:Size := System.Drawing.Size{578, 553}
+            SELF:tabCompatibility:TabIndex := 3
+            SELF:tabCompatibility:Text := "Compatibility"
+            SELF:tabCompatibility:UseVisualStyleBackColor := true
+            //
+            // groupCompatibility
+            //
+            SELF:groupCompatibility:Controls:Add(SELF:checkExpandElif)
+            SELF:groupCompatibility:Controls:Add(SELF:checkDisableFunctionIf)
+            SELF:groupCompatibility:Controls:Add(SELF:checkExpandAbbreviations)
+            SELF:groupCompatibility:Controls:Add(SELF:checkHoistLocals)
+            SELF:groupCompatibility:Controls:Add(SELF:checkPrefixTypeNameFields)
+            SELF:groupCompatibility:Controls:Add(SELF:checkFoxArraySupport)
+            SELF:groupCompatibility:Location := System.Drawing.Point{15, 15}
+            SELF:groupCompatibility:Name := "groupCompatibility"
+            SELF:groupCompatibility:Size := System.Drawing.Size{491, 186}
+            SELF:groupCompatibility:TabIndex := 0
+            SELF:groupCompatibility:TabStop := false
+            SELF:groupCompatibility:Text := "VFP code that X# reads differently"
+            //
             // tabExport
             //
             SELF:tabExport:Controls:Add(groupBox1)
@@ -602,7 +717,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabExport:Location := System.Drawing.Point{4, 25}
             SELF:tabExport:Name := "tabExport"
             SELF:tabExport:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabExport:Size := System.Drawing.Size{523, 475}
+            SELF:tabExport:Size := System.Drawing.Size{523, 553}
             SELF:tabExport:TabIndex := 1
             SELF:tabExport:Text := "Export"
             SELF:tabExport:UseVisualStyleBackColor := true
@@ -610,7 +725,7 @@ BEGIN NAMESPACE VFPXPorter
             // label2
             //
             SELF:label2:AutoSize := true
-            SELF:label2:Location := System.Drawing.Point{18, 442}
+            SELF:label2:Location := System.Drawing.Point{18, 410}
             SELF:label2:Name := "label2"
             SELF:label2:Size := System.Drawing.Size{147, 16}
             SELF:label2:TabIndex := 25
@@ -621,7 +736,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:comboModifiers:DropDownStyle := System.Windows.Forms.ComboBoxStyle.DropDownList
             SELF:comboModifiers:FormattingEnabled := true
             SELF:comboModifiers:Items:AddRange(<System.Object>{ "PRIVATE", "PROTECTED", "INTERNAL", "PUBLIC" })
-            SELF:comboModifiers:Location := System.Drawing.Point{174, 439}
+            SELF:comboModifiers:Location := System.Drawing.Point{174, 407}
             SELF:comboModifiers:Name := "comboModifiers"
             SELF:comboModifiers:Size := System.Drawing.Size{121, 24}
             SELF:comboModifiers:TabIndex := 1
@@ -642,7 +757,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabProject:Location := System.Drawing.Point{4, 25}
             SELF:tabProject:Name := "tabProject"
             SELF:tabProject:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabProject:Size := System.Drawing.Size{578, 475}
+            SELF:tabProject:Size := System.Drawing.Size{578, 553}
             SELF:tabProject:TabIndex := 2
             SELF:tabProject:Text := "Project"
             SELF:tabProject:UseVisualStyleBackColor := true
@@ -674,9 +789,11 @@ BEGIN NAMESPACE VFPXPorter
             SELF:groupProjectFile:Controls:Add(SELF:labelSolutionFormat)
             SELF:groupProjectFile:Controls:Add(SELF:comboSolutionFormat)
             SELF:groupProjectFile:Controls:Add(SELF:labelXSharpVersionFound)
+            SELF:groupProjectFile:Controls:Add(SELF:labelTargetPlatform)
+            SELF:groupProjectFile:Controls:Add(SELF:comboTargetPlatform)
             SELF:groupProjectFile:Location := System.Drawing.Point{15, 232}
             SELF:groupProjectFile:Name := "groupProjectFile"
-            SELF:groupProjectFile:Size := System.Drawing.Size{334, 230}
+            SELF:groupProjectFile:Size := System.Drawing.Size{334, 258}
             SELF:groupProjectFile:TabIndex := 23
             SELF:groupProjectFile:TabStop := false
             SELF:groupProjectFile:Text := "Project file format"
@@ -798,6 +915,26 @@ BEGIN NAMESPACE VFPXPorter
             SELF:labelXSharpVersionFound:TabIndex := 22
             SELF:labelXSharpVersionFound:Text := "Empty version = installed X#"
             //
+            // labelTargetPlatform
+            //
+            SELF:labelTargetPlatform:AutoSize := true
+            SELF:labelTargetPlatform:Location := System.Drawing.Point{8, 225}
+            SELF:labelTargetPlatform:Name := "labelTargetPlatform"
+            SELF:labelTargetPlatform:Size := System.Drawing.Size{98, 16}
+            SELF:labelTargetPlatform:TabIndex := 24
+            SELF:labelTargetPlatform:Text := "Platform target:"
+            //
+            // comboTargetPlatform
+            //
+            SELF:comboTargetPlatform:DropDownStyle := System.Windows.Forms.ComboBoxStyle.DropDownList
+            SELF:comboTargetPlatform:FormattingEnabled := true
+            SELF:comboTargetPlatform:Items:AddRange(<System.Object>{ "AnyCPU", "x86 (32-bit, like VFP)" })
+            SELF:comboTargetPlatform:Location := System.Drawing.Point{155, 222}
+            SELF:comboTargetPlatform:Name := "comboTargetPlatform"
+            SELF:comboTargetPlatform:Size := System.Drawing.Size{173, 24}
+            SELF:comboTargetPlatform:TabIndex := 25
+            SELF:toolTipCtrl:SetToolTip(SELF:comboTargetPlatform, "VFP programs are 32-bit. VFP code that reads memory (SYS(2600), structures for DECLARE ... IN) or loads 32-bit DLLs only works in a 32-bit (x86) program. AnyCPU runs as 64-bit on 64-bit Windows.")
+            //
             // checkLibraryAsProject
             //
             SELF:checkLibraryAsProject:AutoSize := true
@@ -824,7 +961,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // buttonReset
             //
-            SELF:buttonReset:Location := System.Drawing.Point{13, 523}
+            SELF:buttonReset:Location := System.Drawing.Point{13, 601}
             SELF:buttonReset:Margin := System.Windows.Forms.Padding{4}
             SELF:buttonReset:Name := "buttonReset"
             SELF:buttonReset:Size := System.Drawing.Size{145, 28}
@@ -835,7 +972,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // buttonFolder
             //
-            SELF:buttonFolder:Location := System.Drawing.Point{166, 523}
+            SELF:buttonFolder:Location := System.Drawing.Point{166, 601}
             SELF:buttonFolder:Margin := System.Windows.Forms.Padding{4}
             SELF:buttonFolder:Name := "buttonFolder"
             SELF:buttonFolder:Size := System.Drawing.Size{145, 28}
@@ -848,7 +985,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             SELF:AcceptButton := SELF:okButton
             SELF:AutoScaleMode := System.Windows.Forms.AutoScaleMode.None
-            SELF:ClientSize := System.Drawing.Size{610, 564}
+            SELF:ClientSize := System.Drawing.Size{610, 642}
             SELF:Controls:Add(SELF:buttonFolder)
             SELF:Controls:Add(SELF:buttonReset)
             SELF:Controls:Add(SELF:tabSettingsCtrl)
@@ -871,6 +1008,9 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabExport:PerformLayout()
             SELF:tabProject:ResumeLayout(false)
             SELF:tabProject:PerformLayout()
+            SELF:groupCompatibility:ResumeLayout(false)
+            SELF:groupCompatibility:PerformLayout()
+            SELF:tabCompatibility:ResumeLayout(false)
             SELF:groupProjectFile:ResumeLayout(false)
             SELF:groupProjectFile:PerformLayout()
             SELF:ResumeLayout(false)

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -31,8 +31,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
         INTERNAL CONST NTX_EXTENSION     := ".NTX" AS STRING
         #endregion
         #region fields
-        PRIVATE _hFile AS IntPtr
-        PRIVATE _oStream AS FileStream
+        PRIVATE _oStream AS XSharp.IO.DbStream
         PRIVATE _Shared AS LOGIC
         PRIVATE _Hot AS LOGIC
         PRIVATE _Unique AS LOGIC
@@ -84,8 +83,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
         INTERNAL PROPERTY KeyLength     AS WORD GET _keySize
         INTERNAL PROPERTY KeyDecimals     AS WORD GET _keyDecimals
         INTERNAL PROPERTY KeyExprType     AS LONG GET _keyExprType
-        INTERNAL PROPERTY Handle AS IntPtr GET _hFile
-        INTERNAL PROPERTY Stream AS FileStream GET _oStream
+        INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET _oStream
         INTERNAL PROPERTY Condition AS STRING GET _ForExpr
         INTERNAL PROPERTY CurrentStack       AS RddStack GET  SELF:_stack[SELF:_TopStack]
         INTERNAL PROPERTY OrderName AS STRING GET _orderName
@@ -145,8 +143,6 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             SELF:_currentvalue  := RddKeyData{MAX_KEY_LEN}
             SELF:_newvalue      := RddKeyData{MAX_KEY_LEN}
             SELF:_fileName      := NULL
-            SELF:_hFile         := IntPtr.Zero
-            SELF:_oStream       := NULL
             SELF:_oRdd          := oRDD
             SELF:_Header        := NULL
             SELF:_stack         := RddStack[]{ STACK_DEPTH }
@@ -161,21 +157,37 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             SELF(oRDD)
             SELF:FileName := filePath
 
-        INTERNAL METHOD Open(dbordInfo AS DbOrderInfo ) AS LOGIC
-            LOCAL isOk AS LOGIC
-            isOk := FALSE
+        PRIVATE METHOD OpenFile(creating AS LOGIC) AS LOGIC
+            LOCAL handle := F_ERROR AS IntPtr
+            LOCAL failure := NULL AS Exception
+            TRY
+                handle := IIF(creating, FCreate2(SELF:FullPath, _OR(FC_NORMAL, FO_EXCLUSIVE)), ;
+                    FOpen(SELF:FullPath, SELF:_oRdd:OpenInfo:FileMode))
+                IF handle != F_ERROR
+                    SELF:_oStream := XSharp.IO.DbStream{handle}
+                    SELF:_fullPath := SELF:_oStream:FileName
+                    RETURN TRUE
+                ENDIF
+            CATCH ex AS Exception
+                IF handle != F_ERROR
+                    FClose(handle)
+                ENDIF
+                failure := ex
+            END TRY
+            IF creating
+                SELF:_oRdd:_dbfError(failure, Subcodes.ERDD_CREATE_ORDER, Gencode.EG_CREATE, SELF:FileName, FALSE)
+            ELSE
+                SELF:_oRdd:_dbfError(failure, ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName, FALSE)
+            ENDIF
+            RETURN FALSE
+
+        INTERNAL METHOD Open() AS LOGIC
             SELF:_oRdd:GoCold()
             SELF:_Shared := SELF:_oRdd:Shared
-            SELF:_hFile    := FOpen(SELF:FullPath, SELF:_oRdd:OpenInfo:FileMode)
-            SELF:_oStream  := FGetStream(SELF:_hFile)
-            IF SELF:_oStream  != NULL_OBJECT
-                SELF:_fullPath := SELF:_oStream:Name
-            ENDIF
-            IF SELF:_hFile == F_ERROR
-                SELF:_oRdd:_dbfError( ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName)
+            IF !SELF:OpenFile(FALSE)
                 RETURN FALSE
             ENDIF
-            SELF:_Header := NtxHeader{ SELF, _oStream }
+            SELF:_Header := NtxHeader{SELF}
             IF !SELF:_Header:Read()
                 SELF:_oRdd:_dbfError(ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName)
                 RETURN FALSE
@@ -211,40 +223,30 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             IF String.IsNullOrEmpty(SELF:_Header:OrdName)
 	    	// XBase++ expects the order in UPPER case
                 SELF:_orderName := Path.GetFileNameWithoutExtension(SELF:FileName):ToUpper()
-                SELF:_Header:OrdName := SELF:_orderName
-                SELF:_Header:Write()
+                IF SELF:_oStream:CanWrite
+                    SELF:_Header:OrdName := SELF:_orderName
+                    SELF:_Header:Write()
+                ENDIF
             ELSE
                 SELF:_orderName := SELF:_Header:OrdName:ToUpper()
             ENDIF
             SELF:_initLockValues()
-            SELF:_HPLocking := SELF:_Header:Signature:HasFlag(NtxHeaderFlags.HpLock)
-
-            // Copy locking scheme from DBF.
-
-            // Except
             IF SELF:_Header:Signature:HasFlag(NtxHeaderFlags.NewLock)
                 SELF:_LockOffset := LOCKOFFSET_NEW
             ELSE
-                SELF:_LockOffset:= LOCKOFFSET_OLD
+                SELF:_LockOffset := LOCKOFFSET_OLD
             ENDIF
-            isOk := TRUE
-            IF SELF:_HPLocking .AND. SELF:Shared
-                //DO
-                REPEAT
-                    IF !SELF:_lockInit()
-                        SELF:_oRdd:_dbfError( ERDD.INIT_LOCK, Gencode.EG_LOCK, "DBFNTX.LockInit", SELF:_fileName)
-                        isOk := FALSE
-                    ENDIF
-                    //WHILE (!isOk)
-                UNTIL isOk
-            ENDIF
-            IF !isOk
-                SELF:Flush()
-                SELF:Close()
+            // Only release the HP lock if initialization succeeded.
+            SELF:_HPLocking := FALSE
+            IF SELF:_Header:Signature:HasFlag(NtxHeaderFlags.HpLock)
+                IF SELF:Shared .AND. !SELF:_lockInit()
+                    SELF:_oRdd:_dbfError(ERDD.INIT_LOCK, Gencode.EG_LOCK, "DBFNTX.LockInit", SELF:_fileName)
+                    RETURN FALSE
+                ENDIF
+                SELF:_HPLocking := TRUE
             ENDIF
             SELF:AllocateBuffers()
-            SELF:GoTop()
-            RETURN isOk
+            RETURN SELF:GoTop()
 
         INTERNAL METHOD AllocateBuffers() AS VOID
             SELF:_newvalue          := RddKeyData{_keySize}
@@ -358,7 +360,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             RETURN isOk
 
         OVERRIDE METHOD Flush() AS LOGIC
-            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_hFile != F_ERROR
+            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL
                 SELF:GoCold()
                 SELF:_PageList:Flush(FALSE)
                 SELF:_Header:IndexingVersion        := 1
@@ -371,7 +373,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
         PUBLIC METHOD Commit() AS LOGIC
             SELF:GoCold()
-            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_hFile != F_ERROR
+            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL
                 SELF:_Header:IndexingVersion        := 1
                 SELF:_Header:NextUnusedPageOffset   := SELF:_nextUnusedPageOffset
                 SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
@@ -381,21 +383,44 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             RETURN TRUE
 
         PUBLIC METHOD Close() AS LOGIC
-            SELF:Flush()
+            IF SELF:_oStream != NULL
+                SELF:Flush()
+                SELF:CloseFile()
+            ENDIF
+            RETURN TRUE
+
+        PRIVATE METHOD CloseFile() AS VOID
             TRY
                 IF SELF:Shared .AND. SELF:_HPLocking
                     SELF:_lockExit()
                 ENDIF
-                IF SELF:_hFile != F_ERROR
-                    FClose( SELF:_hFile )
-                ENDIF
-
             FINALLY
                 SELF:_HPLocking := FALSE
-                SELF:_hFile := F_ERROR
+                VAR stream := SELF:_oStream
                 SELF:_oStream := NULL
+                stream:SafeClose()
             END TRY
-            RETURN TRUE
+
+        // Failed initialization must not flush incomplete pages or clear the original file error.
+        INTERNAL METHOD Discard(erase AS LOGIC) AS VOID
+            IF SELF:_oStream == NULL
+                RETURN
+            ENDIF
+            VAR failure := RuntimeState.FileException
+            VAR code := RuntimeState.FileError
+            VAR networkError := RuntimeState.NetErr
+            TRY
+                SELF:CloseFile()
+                IF erase
+                    FErase(SELF:FullPath)
+                ENDIF
+            CATCH ex AS Exception
+                Debug.WriteLine(ex:Message)
+            FINALLY
+                RuntimeState.FileException := failure
+                RuntimeState.FileError := code
+                RuntimeState.NetErr := networkError
+            END TRY
 
         PUBLIC METHOD GoCold() AS LOGIC
             IF SELF:_oRdd:IsHot

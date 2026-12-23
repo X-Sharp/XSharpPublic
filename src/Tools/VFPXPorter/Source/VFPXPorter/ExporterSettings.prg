@@ -58,12 +58,19 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:KeepFolderStructure := source:KeepFolderStructure
 			SELF:EmptyFolder := source:EmptyFolder
 			SELF:ExpandWithEndWith := source:ExpandWithEndWith
+			SELF:ExpandElif := source:ExpandElif
+			SELF:DisableFunctionIf := source:DisableFunctionIf
+			SELF:ExpandAbbreviations := source:ExpandAbbreviations
+			SELF:HoistLocals := source:HoistLocals
+			SELF:PrefixTypeNameFields := source:PrefixTypeNameFields
+			SELF:FoxArraySupport := source:FoxArraySupport
 			SELF:ProjectFormat := source:ProjectFormat
 			SELF:TargetFramework := source:TargetFramework
 			SELF:FrameworkVersion := source:FrameworkVersion
 			SELF:XSharpReferences := source:XSharpReferences
 			SELF:XSharpPackageVersion := source:XSharpPackageVersion
 			SELF:SolutionFormat := source:SolutionFormat
+			SELF:TargetPlatform := source:TargetPlatform
 			SELF:ClassNamePrefix := XPorterSettings.ClassNamePrefix
 			SELF:RessourcesFolder := XPorterSettings.DataFolder
 			RETURN
@@ -146,6 +153,24 @@ BEGIN NAMESPACE VFPXPorter
 		PROPERTY ExpandWithEndWith AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandWithEndWith", TRUE ) ;
 			SET SELF:iniSettings:WriteValue( "Items", "ExpandWithEndWith", VALUE )
 
+		PROPERTY ExpandElif AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandElif", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "ExpandElif", VALUE )
+
+		PROPERTY DisableFunctionIf AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "DisableFunctionIf", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "DisableFunctionIf", VALUE )
+
+		PROPERTY ExpandAbbreviations AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandAbbreviations", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "ExpandAbbreviations", VALUE )
+
+		PROPERTY HoistLocals AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "HoistLocals", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "HoistLocals", VALUE )
+
+		PROPERTY PrefixTypeNameFields AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "PrefixTypeNameFields", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "PrefixTypeNameFields", VALUE )
+
+		PROPERTY FoxArraySupport AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "FoxArraySupport", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "FoxArraySupport", VALUE )
+
 		// ── Project file format (stored as names, so the settings file stays readable) ──
 		PROPERTY ProjectFormat AS ProjectFormat ;
 			GET ParseEnum<ProjectFormat>( SELF:iniSettings:ReadValue( "Project", "ProjectFormat", "Classic" ), ProjectFormat.Classic ) ;
@@ -163,6 +188,10 @@ BEGIN NAMESPACE VFPXPorter
 		PROPERTY SolutionFormat AS SolutionFormat ;
 			GET ParseEnum<SolutionFormat>( SELF:iniSettings:ReadValue( "Project", "SolutionFormat", "Sln" ), SolutionFormat.Sln ) ;
 			SET SELF:iniSettings:WriteValue( "Project", "SolutionFormat", VALUE:ToString() )
+		/// <summary>x86 by default: VFP programs are 32-bit.</summary>
+		PROPERTY TargetPlatform AS TargetPlatform ;
+			GET ParseEnum<TargetPlatform>( SELF:iniSettings:ReadValue( "Project", "TargetPlatform", "x86" ), TargetPlatform.x86 ) ;
+			SET SELF:iniSettings:WriteValue( "Project", "TargetPlatform", VALUE:ToString() )
 
 		// Enum stored by name; an unknown or empty value gives the default
 		PRIVATE STATIC METHOD ParseEnum<T>( text AS STRING, defValue AS T ) AS T WHERE T IS STRUCT
@@ -206,6 +235,12 @@ BEGIN NAMESPACE VFPXPorter
             settings:SeparateLibraryProjects := SELF:SeparateLibraryProjects
             settings:PlaceSolutionInSameDirectory := SELF:PlaceSolutionInSameDirectory
             settings:ExpandWithEndWith := SELF:ExpandWithEndWith
+            settings:ExpandElif := SELF:ExpandElif
+            settings:DisableFunctionIf := SELF:DisableFunctionIf
+            settings:ExpandAbbreviations := SELF:ExpandAbbreviations
+            settings:HoistLocals := SELF:HoistLocals
+            settings:PrefixTypeNameFields := SELF:PrefixTypeNameFields
+            settings:FoxArraySupport := SELF:FoxArraySupport
 
             settings:ProjectFormat := SELF:ProjectFormat
             settings:TargetFramework := SELF:TargetFramework
@@ -213,6 +248,7 @@ BEGIN NAMESPACE VFPXPorter
             settings:XSharpReferences := SELF:XSharpReferences
             settings:XSharpPackageVersion := SELF:XSharpPackageVersion
             settings:SolutionFormat := SELF:SolutionFormat
+            settings:TargetPlatform := SELF:TargetPlatform
 
             XPorterSettings.ClassNamePrefix := SELF:ClassNamePrefix
 			//

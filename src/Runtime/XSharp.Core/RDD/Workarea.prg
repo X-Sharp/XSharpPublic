@@ -60,6 +60,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <summary>String delimiter (for DELIM RDD)</summary>
         PROTECTED _Separator	:= e"\""  AS STRING
         PROTECTED _ReadOnly		AS LOGIC
+        PRIVATE _cursorReader AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._Shared/*" />
         PROTECTED _Shared			AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._hFile/*" />
@@ -130,6 +131,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_Alias     := info:Alias
             SELF:_Shared    := info:Shared
             SELF:_ReadOnly  := info:ReadOnly
+            SELF:_cursorReader := info:CursorSource != NULL
             IF ! lCreate .and. SELF:_IsFileBased .and. File(SELF:_FileName)
                 SELF:_FileName := FPathName()
                 SELF:_OpenInfo:FullName := SELF:_FileName
@@ -413,6 +415,10 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_Found := lFound .AND. ! SELF:EoF
             RETURN result
 
+        /// <summary>Appends a row, allowing drivers to skip defaults for fields supplied by the caller.</summary>
+        VIRTUAL METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+            RETURN SELF:Append(lReleaseLock)
+
             /// <inheritdoc />
         VIRTUAL METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
             THROW NotImplementedException{__ENTITY__}
@@ -513,6 +519,43 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
             ENDIF
             RETURN TRUE
+
+        /// <summary>True when this workarea currently has an active filter.</summary>
+        PUBLIC PROPERTY HasActiveFilter AS LOGIC GET SELF:_FilterInfo != NULL .AND. SELF:_FilterInfo:Active
+
+        /// <summary>Temporarily deactivates an active filter and returns its snapshot for later restoration.</summary>
+        PUBLIC METHOD SuspendFilter(savedInfo OUT DbFilterInfo) AS LOGIC
+            IF SELF:_FilterInfo == NULL .OR. !SELF:_FilterInfo:Active
+                savedInfo := NULL
+                RETURN FALSE
+            ENDIF
+            VAR snapshot := DbFilterInfo{}
+            snapshot:FilterBlock := SELF:_FilterInfo:FilterBlock
+            snapshot:FilterText := SELF:_FilterInfo:FilterText
+            snapshot:Optimized := SELF:_FilterInfo:Optimized
+            snapshot:Active := TRUE
+            savedInfo := snapshot
+            SELF:_FilterInfo:Active := FALSE
+            RETURN TRUE
+
+        /// <summary>Restores a filter snapshot captured by <see cref="SuspendFilter"/>.</summary>
+        PUBLIC METHOD RestoreFilter(savedInfo AS DbFilterInfo) AS VOID
+            IF savedInfo == NULL
+                RETURN
+            ENDIF
+            IF SELF:_FilterInfo == NULL
+                SELF:_FilterInfo := DbFilterInfo{}
+            ENDIF
+            SELF:_FilterInfo:FilterBlock := savedInfo:FilterBlock
+            SELF:_FilterInfo:FilterText := savedInfo:FilterText
+            SELF:_FilterInfo:Optimized := savedInfo:Optimized
+            SELF:_FilterInfo:Active := savedInfo:Active
+            RETURN
+
+        /// <summary>Updates the read-only state of the workarea.</summary>
+        PUBLIC METHOD SetReadOnly(readOnly AS LOGIC) AS VOID
+            SELF:_ReadOnly := readOnly .OR. SELF:_cursorReader
+            RETURN
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea.SetFieldExtent/*" />
         VIRTUAL METHOD SetFieldExtent( fieldCount AS LONG ) AS LOGIC
             SELF:_Fields        := RddFieldInfo[]{ fieldCount }
@@ -589,7 +632,7 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN result
 
-            /// <inheritdoc />
+        /// <inheritdoc />
         VIRTUAL METHOD FieldIndex(fieldName AS STRING) AS INT
             if self:_fieldNames:TryGetValue(fieldName, out var fieldPos)
                 return fieldPos+1
@@ -645,26 +688,25 @@ BEGIN NAMESPACE XSharp.RDD
                     RETURN oFld:Decimals
                 CASE DbFieldInfo.DBS_ALIAS
                     IF oNewValue IS STRING
-                        // set new alias for the field
-                        IF _fieldNames:ContainsValue(nFldPos-1)
-                            // Should always be the case, but better safe than sorry
-                            FOREACH VAR pair IN SELF:_fieldNames
-                                IF pair:Value == nFldPos-1
-                                    SELF:_fieldNames:Remove(pair:Key)
-                                    EXIT
-                                ENDIF
-                            NEXT
+                        // DBS_ALIAS is an alternate lookup name; keep the physical field name available.
+                        VAR cFieldName := oFld:Name:Trim()
+                        VAR cNewAlias := ((STRING)oNewValue):ToUpperInvariant()
+                        VAR cAliasKey := cNewAlias:Trim()
+                        VAR cOldAliasKey := oFld:Alias?:Trim() DEFAULT String.Empty
+                        IF !String.IsNullOrEmpty(cAliasKey) .AND. SELF:_fieldNames:TryGetValue(cAliasKey, OUT VAR existingPosition) .AND. existingPosition != nFldPos-1
+                            THROW ArgumentException{"Duplicate field alias: " + cAliasKey, NAMEOF(oNewValue)}
                         ENDIF
-                        oFld:Alias := ((STRING) oNewValue):ToUpperInvariant()
-                        // the new alias could be an empty string !
-                        // When it is then we use the fieldname, because every field
-                        // must be represented in the Names table
-                        VAR cNewName := oFld:Alias:Trim()
-                        IF String.IsNullOrEmpty(cNewName)
+                        IF !String.IsNullOrEmpty(cOldAliasKey) .AND. !String.Equals(cOldAliasKey, cFieldName, StringComparison.OrdinalIgnoreCase)
+                            SELF:_fieldNames:Remove(cOldAliasKey)
+                        ENDIF
+                        IF String.IsNullOrEmpty(cAliasKey)
                             oFld:Alias := NULL
-                            cNewName  := oFld:Name:Trim()
+                        ELSE
+                            oFld:Alias := cNewAlias
+                            IF !String.Equals(cAliasKey, cFieldName, StringComparison.OrdinalIgnoreCase) .AND. !SELF:_fieldNames:ContainsKey(cAliasKey)
+                                SELF:_fieldNames:Add(cAliasKey, nFldPos-1)
+                            ENDIF
                         ENDIF
-                        SELF:_fieldNames:Add(cNewName, nFldPos-1)
                     ENDIF
                     IF oFld:Alias != NULL
                         RETURN oFld:Alias
@@ -1172,6 +1214,8 @@ BEGIN NAMESPACE XSharp.RDD
                 oResult := FALSE
             CASE DbInfo.DBI_RDD_OBJECT
                 oResult := SELF
+            CASE DbInfo.DBI_CURSORSTORAGE
+                oResult := NULL
             CASE DbInfo.DBI_MEMOPATH
                 if SELF:_Memo != NULL
                     oResult := SELF:_Memo:FullPath

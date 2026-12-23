@@ -9,6 +9,7 @@ USING XUnit
 
 BEGIN NAMESPACE XSharp.VFP.Tests
     CLASS TallyTests
+        PRIVATE STATIC nCalls AS INT
 
         STATIC CONSTRUCTOR
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
@@ -234,6 +235,68 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             FINALLY
                 USE IN curother
                 USE IN curtally
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "Tally")];
+        METHOD ReplaceAtEofSetsTallyToZero AS VOID
+            TRY
+                SELF:CreateTestCursor()
+                GO BOTTOM
+                SKIP
+                _TALLY := -1
+                REPLACE f WITH 99
+                Assert.Equal(0, (INT) _TALLY)
+                Assert.True(Eof())
+                GO BOTTOM
+                Assert.Equal(5, (INT) FieldGet(1))
+            FINALLY
+                USE
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "Tally")];
+        METHOD ReplaceAtEofDoesNotEvaluateTheValues AS VOID
+            TRY
+                SELF:CreateTwoFieldCursor()
+                GO BOTTOM
+                SKIP
+                nCalls := 0
+                _TALLY := -1
+                REPLACE f WITH TallyTests.Counted(), c WITH "zz"
+                Assert.Equal(0, (INT) _TALLY)
+                Assert.Equal(0, nCalls)
+            FINALLY
+                USE
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "Tally")];
+        METHOD ReplaceInAliasAtEofSetsTallyToZero AS VOID
+            TRY
+                SELF:CreateTestCursor()
+                GO BOTTOM
+                SKIP
+                SELF:CreateOtherCursor()
+                _TALLY := -1
+                REPLACE f WITH 99 IN curtally
+                Assert.Equal(0, (INT) _TALLY)
+            FINALLY
+                USE IN curother
+                USE IN curtally
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "Tally")];
+        METHOD ReplaceInEmptyCursorSetsTallyToZero AS VOID
+            TRY
+                CREATE CURSOR curtally (f I)
+                _TALLY := -1
+                REPLACE f WITH 99
+                Assert.Equal(0, (INT) _TALLY)
+                Assert.Equal(0, (INT) RecCount())
+            FINALLY
+                USE
             END TRY
         END METHOD
 
@@ -650,6 +713,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             CREATE CURSOR curother (g I)
             INSERT INTO curother VALUES(1)
             GO TOP
+        END METHOD
+
+        STATIC METHOD Counted() AS INT
+            nCalls++
+            RETURN 99
         END METHOD
 
     END CLASS

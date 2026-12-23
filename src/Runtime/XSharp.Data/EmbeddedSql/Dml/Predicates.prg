@@ -1,0 +1,135 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    // Only the target is checked after write callbacks. A secondary alias may have been reopened.
+    PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
+        VAR scope := plan:OuterScope
+        VAR context := SqlExpressionEvaluationContext{scope:AliasScope, NULL, plan:SubqueryResults, NULL, scope:NullExtendedTables}
+        IF target != NULL .AND. !plan:HasWhereSubquery .AND. CanOptimizeSubqueries(scope) .AND. ;
+           DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
+           target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
+           target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
+            context:DirectFieldScope := scope:AliasScope
+        ENDIF
+        RETURN context
+
+    PRIVATE STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
+        evaluationContext AS SqlExpressionEvaluationContext, hasSetSubquery := FALSE AS LOGIC) AS VOID
+        IF whereClause == NULL
+            RETURN
+        ENDIF
+        IF plan:HasWhereSubquery
+            IF hasSetSubquery
+                THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
+            ENDIF
+            SqlEngine.ValidateNestedSubqueries(whereClause, plan:OuterScope)
+            plan:HasCorrelatedSubquery := SqlEngine.HasCorrelatedInSubquery(whereClause, plan:OuterScope)
+            VAR mode := IIF(plan:HasCorrelatedSubquery .OR. plan IS SqlUpdatePlan, ;
+                SqlSubqueryPreparationMode.DeferCorrelated, SqlSubqueryPreparationMode.ExecuteImmediately)
+            plan:WhereNeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, ;
+                mode, plan:SubqueryResults)
+        ENDIF
+        IF !hasSetSubquery .AND. !plan:WhereNeedsSubqueryRefresh .AND. CanOptimizeSubqueries(plan:OuterScope)
+            VAR candidate := CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
+                plan:OuterScope:AliasScope:Count == 1)
+            IF evaluationContext:NullExtendedTables == NULL .OR. candidate == whereClause
+                plan:CandidateClause := candidate
+            ENDIF
+        ENDIF
+        plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext)
+        RETURN
+
+    PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
+        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
+        joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
+        VAR candidate := plan:CandidateClause
+        IF candidate != NULL
+            VAR predicate := IIF(whereClause == candidate, plan:WherePlan, NULL)
+            VAR wasBof := targetRdd:BoF
+            VAR wasEof := targetRdd:EoF
+            VAR savedRecord := (LONG)targetRdd:RecNo
+            VAR savedDeleted := SetDeleted()
+            LOCAL bitmap AS RecordBitmap
+            TRY
+                // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
+                SetDeleted(FALSE)
+                IF joinedTarget == NULL
+                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
+                ELSE
+                    VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+                    counts[joinedTarget:TargetArea] := recordCount
+                    VAR deferred := sources:Rdds:Length == 1 .AND. sources:Records == NULL
+                    IF deferred
+                        counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
+                    ENDIF
+                    VAR candidates := JoinBitmaps(candidate, aliases, counts, FALSE, predicate)
+                    IF deferred
+                        sources:SourceBitmap := TryGetJoinSourceBitmap(candidates, sources:Context:TableList[0], TRUE)
+                    ENDIF
+                    RETURN TryGetJoinSourceBitmap(candidates, joinedTarget:TargetArea, TRUE)
+                ENDIF
+            FINALLY
+                SetDeleted(savedDeleted)
+                // BOF can point to a different first record while deleted rows are visible.
+                IF wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF .OR. savedRecord != targetRdd:RecNo
+                    VAR wasFound := targetRdd:Found
+                    SqlWorkarea.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+                    targetRdd:Found := wasFound
+                ENDIF
+            END TRY
+            IF !bitmap:IsAllMatch()
+                RETURN bitmap
+            ENDIF
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD NextVisibleTarget(targetRdd AS IRdd, candidates AS RecordBitmap, ;
+        recordCount AS LONG, respectDeleted AS LOGIC, recordNumber REF LONG) AS LOGIC
+        DO WHILE recordNumber < recordCount
+            // Keep the last examined row even when the bitmap is exhausted.
+            VAR nextRecord := recordNumber + 1
+            IF candidates != NULL
+                nextRecord := candidates:NextMatch(nextRecord)
+                IF nextRecord <= 0
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            recordNumber := nextRecord
+            IF SqlWorkarea.PositionVisibleRecord(targetRdd, recordNumber, respectDeleted)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD EvaluateDmlWhere(targetRdd AS IRdd, targetRecord AS LONG, ;
+        whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
+        IF whereClause == NULL
+            RETURN TRUE
+        ENDIF
+        SqlWriteTarget.Position(targetRdd, targetRecord)
+        IF plan:WhereNeedsSubqueryRefresh
+            SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                plan:SubqueryResults)
+        ENDIF
+        VAR matches := plan:WherePlan:Evaluate() == SqlTriState.True
+        SqlWriteTarget.Check(targetRdd)
+        RETURN matches
+END CLASS
+
+END NAMESPACE

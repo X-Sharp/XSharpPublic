@@ -1,9 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\Runtime.Sdk.props" />
+  <Import Project="..\TestSupport\RuntimeTests.props" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFrameworks>net47</TargetFrameworks>
     <RootNamespace>XSharp.RDD.Tests</RootNamespace>
     <Name>XSharp.RDD.Tests</Name>
     <Dialect>Core</Dialect>
@@ -14,6 +14,7 @@
     <cs>false</cs>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\TestSupport\DbfWriteFault.prg" Link="DbfWriteFault.prg" />
     <Compile Include="..\XSharp.Core.Tests\Support.prg">
       <Link>Support.prg</Link>
     </Compile>
@@ -25,21 +26,13 @@
     <ProjectReference Include="..\XSharp.RT\XSharp.RT.xsproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="xunit">
-      <Version>2.4.2</Version>
-    </PackageReference>
-    <PackageReference Include="xunit.runner.visualstudio">
-      <Version>2.4.3</Version>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
-  </ItemGroup>
-  <ItemGroup>
+    <None Update="Journals\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Update="customer.dbf">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <None Update="TESTNTX2.DBF;TESTNTX2.NTX" CopyToOutputDirectory="PreserveNewest" />
     <None Update="customer.dbf">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
@@ -53,4 +46,7 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Documentation|AnyCPU'">
     <DefineConstants>DEBUG;TRACE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net47'">
+    <Reference Include="System.Transactions" />
+  </ItemGroup>
 </Project>

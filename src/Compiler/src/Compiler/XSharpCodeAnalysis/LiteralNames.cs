@@ -305,7 +305,6 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string StringAlloc = GlobalRT + ReservedNames.StringAlloc;
         internal const string PushWorkarea = GlobalRT + ReservedNames.PushWorkarea;
         internal const string PopWorkarea = GlobalRT + ReservedNames.PopWorkarea;
-        internal const string Evaluate = GlobalRT + ReservedNames.Evaluate;
         internal const string IVarGet = GlobalRT + ReservedNames.IVarGet;
         internal const string IVarPut = GlobalRT + ReservedNames.IVarPut;
         internal const string LocalPut = GlobalRT + ReservedNames.LocalPut;

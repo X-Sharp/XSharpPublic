@@ -312,11 +312,13 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN IIF(matches, SqlTriState.True, SqlTriState.False)
 
     PRIVATE METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, reusable AS LOGIC) AS SqlTriState
-        VAR count := values:Count
+        // A dynamic IN list supplies each operand only when comparison reaches it.
+        VAR count := IIF(values == NULL, SELF:Items:Count, values:Count)
         IF count == 0
             RETURN IIF(SELF:Negated, SqlTriState.True, SqlTriState.False)
         ENDIF
-        IF IsUnknown(candidate)
+        VAR hasNull := IsUnknown(candidate)
+        IF hasNull .AND. values != NULL
             RETURN SqlTriState.Unknown
         ENDIF
         IF reusable .AND. !SELF:UseExactMembership
@@ -325,9 +327,8 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN bucket:Evaluate(candidate, SELF:Negated)
             ENDIF
         ENDIF
-        LOCAL hasNull := FALSE AS LOGIC
         FOR VAR i := 0 TO count - 1
-            VAR value := values[i]
+            VAR value := IIF(values == NULL, SELF:Items[i]:Value(), values[i])
             IF IsUnknown(value)
                 hasNull := TRUE
             ELSEIF CompareValues(candidate, value, XTokenType.EQ, TRUE, SELF:UseExactMembership) == SqlTriState.True
@@ -660,6 +661,11 @@ INTERNAL CLASS SqlExpressionPlan
                     RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
                 ENDIF
                 RETURN SELF:MembershipState(candidate, inResult:Values, inResult:StaticValues)
+            ENDIF
+            // INLIST evaluates its arguments eagerly. Literal-only SQL lists
+            // can still share a complete buffer and the membership index.
+            IF !SELF:UseExactMembership .AND. !SELF:LiteralList
+                RETURN SELF:MembershipState(candidate, NULL, FALSE)
             ENDIF
             VAR reusable := SELF:LiteralList .AND. SELF:SubqueryResults?:StableSelect == TRUE
             IF SELF:LiteralList .AND. SELF:_listValues != NULL

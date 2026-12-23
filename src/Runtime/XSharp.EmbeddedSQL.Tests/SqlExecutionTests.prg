@@ -123,7 +123,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT SqlParityProbe(Id) IN (1, SqlParityProbe(Id + 10), m.wanted, SqlParityProbe(Id + 20)) AS Hit, ;
                         INLIST(Qty, 2, SqlParityProbe(Id + 30)) AS Listed FROM eval_rows INTO CURSOR eval_out
                     VerifyTable(3, "Mixed lists evaluate each row", TRUE, {{TRUE,NULL}, {TRUE,TRUE}, {FALSE,TRUE}})
-                    Xunit.Assert.Equal("1,11,21,31,2,12,22,32,3,13,23,33", String.Join(",", DifferentialTests.Calls))
+                    Xunit.Assert.Equal("1,31,2,12,32,3,13,23,33", String.Join(",", DifferentialTests.Calls))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY
@@ -134,7 +134,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 __SqlSelect(sql)
                 VerifyTable(2, "Dynamic operand after reassignment", TRUE, {{1}, {3}})
 
-                // VFP evaluates the arguments but stops comparing after the first match.
+                // A match skips both later comparisons and later SQL list operands.
                 SELECT Id FROM eval_rows WHERE Id = 1 AND Id IN (1, 'one') INTO CURSOR eval_out
                 VerifyTable(1, "First match skips later comparisons", TRUE, {{1}})
                 VAR mismatch := Xunit.Assert.ThrowsAny<Error>({ =>
@@ -142,8 +142,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 })
                 Xunit.Assert.Equal(107u, mismatch:SubCode)
                 Xunit.Assert.False(Used("eval_out"))
-                // A match or a NULL candidate still evaluates the last argument.
-                FOREACH VAR predicate IN <STRING>{"Id IN (1, SqlDynamicThrowUdf(Id))", "INLIST(Qty, 2, SqlDynamicThrowUdf(Id))"}
+                SELECT Id FROM eval_rows WHERE Id IN (1, 2, 3, CAST(Id AS D)) INTO CURSOR eval_out
+                VerifyTable(3, "Skip invalid conversion after match", TRUE, {{1},{2},{3}})
+                SELECT Id FROM eval_rows WHERE Id NOT IN (1, .NULL., 2, 3, SqlDynamicThrowUdf(Id)) INTO CURSOR eval_out
+                VerifyTable(0, "NOT IN stops on a match after NULL", TRUE)
+                SELECT Id IN (1, .NULL., 2) AS hit, Id NOT IN (.NULL., 1, 2) AS miss FROM eval_rows INTO CURSOR eval_out
+                VerifyTable(3, "A NULL item does not decide the result", TRUE, {{TRUE,FALSE},{TRUE,FALSE},{NULL,NULL}})
+                VAR rejected := Xunit.Assert.ThrowsAny<Error>({ =>
+                    SELECT Id FROM eval_rows WHERE Id IN (CAST(Id AS D), Id) INTO CURSOR eval_out
+                })
+                Xunit.Assert.Equal(1532u, rejected:SubCode)
+                FOREACH VAR predicate IN <STRING>{"Id IN (2, SqlDynamicThrowUdf(Id))", "Qty IN (2, SqlDynamicThrowUdf(Id))", ;
+                    "INLIST(Id, 1, SqlDynamicThrowUdf(Id))", "INLIST(Qty, 2, SqlDynamicThrowUdf(Id))"}
                     VAR failure := Xunit.Assert.ThrowsAny<Error>({ =>
                         __SqlSelect("SELECT Id FROM eval_rows WHERE " + predicate + " INTO CURSOR eval_out")
                     })
@@ -152,6 +162,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 SELECT Id FROM eval_rows WHERE Id > 0 OR Id IN (1, SqlDynamicThrowUdf(Id)) INTO CURSOR eval_out
                 VerifyTable(3, "Short-circuited membership skips its arguments", TRUE, {{1}, {2}, {3}})
+                UPDATE eval_rows SET Qty=9 WHERE Id IN (1,2,3,CAST(Id AS D))
+                Xunit.Assert.Equal(3, (INT)_TALLY)
+                DELETE FROM eval_rows WHERE Id NOT IN (1,2,3,CAST(Id AS D))
+                Xunit.Assert.Equal(0, (INT)_TALLY)
             }, disabled)
             RETURN
 

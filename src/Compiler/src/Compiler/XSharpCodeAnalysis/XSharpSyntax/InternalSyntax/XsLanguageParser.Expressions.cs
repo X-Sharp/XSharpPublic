@@ -337,6 +337,10 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 return ParseTupleExpression();                                              // XSharp.g4: primary #tupleExpression
             }
+            if (kind == XsSyntaxKind.FOX_CAST && IsFoxCastAt(0))
+            {
+                return ParseFoxCast();                                                      // XSharp.g4: primary #foxCastExpression
+            }
             if (kind is XsSyntaxKind.DELEGATE or XsSyntaxKind.ASYNC && IsAnonymousMethodAt(0))
             {
                 return ParseAnonymousMethod();                                              // XSharp.g4: primary #codeblockExpression (anonymousMethodExpression)
@@ -720,6 +724,100 @@ namespace XSharp.Syntax.InternalSyntax
             var close = EatToken(closeKind);
             return XsSyntaxFactory.TupleExpression(tupleKeyword, open, _pool.ToListAndFree(arguments), close);
         }
+
+        /// <summary>
+        /// The CAST at <paramref name="offset"/> (a keyword in FoxPro only, the lexer decides) starts XSharp.g4 primary
+        /// #foxCastExpression: an AS follows the expression between its parentheses. Without it CAST is a name: Cast(a, b),
+        /// Cast(x), cast := 1. The AS of a query source (Cast(FROM i AS INT IN x SELECT i)) belongs to the query, the AS of an OUT
+        /// argument (Cast(OUT y AS INT)) to the declaration. A comma does not end the search, it can be in a type argument list:
+        /// CAST(Dictionary&lt;INT, STRING&gt;{} AS C).
+        /// </summary>
+        private bool IsFoxCastAt(int offset)
+        {
+            if (PeekKind(offset + 1) != XsSyntaxKind.LPAREN)
+            {
+                return false;
+            }
+            int depth = 0;
+            int braces = 0;
+            for (int i = offset + 1; ; i++)
+            {
+                switch (PeekKind(i))
+                {
+                    case XsSyntaxKind.LCURLY:
+                        braces++;
+                        depth++;
+                        break;
+                    case XsSyntaxKind.LPAREN:
+                    case XsSyntaxKind.LBRKT:
+                        depth++;
+                        break;
+                    case XsSyntaxKind.RCURLY:
+                        braces--;
+                        depth--;
+                        break;
+                    case XsSyntaxKind.RPAREN:
+                    case XsSyntaxKind.RBRKT:
+                        if (--depth == 0)
+                        {
+                            return false;
+                        }
+                        break;
+                    case XsSyntaxKind.AS when depth == 1 && PeekKind(i - 2) is not (XsSyntaxKind.FROM or XsSyntaxKind.JOIN or XsSyntaxKind.OUT):
+                        return true;
+                    case XsSyntaxKind.EOS when braces <= 0 || IsEntityKeywordAt(i + 1):     // a codeblock may have several lines
+                    case XsSyntaxKind.EndOfFileToken:
+                        return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// XSharp.g4 primary #foxCastExpression: CAST '(' expression AS (type ['(' width [',' decimals] ')'] | '(' expression ')')
+        /// [[NOT] NULL] ')'. The caller checked <see cref="IsFoxCastAt"/>. An unknown type name is an error of
+        /// XSharpParseErrorAnalysis, not of the parser. Resync: none, a missing part is a missing token or name.
+        /// </summary>
+        private FoxCastExpressionSyntax ParseFoxCast()
+        {
+            // XSharp.g4: primary #foxCastExpression
+            var castKeyword = EatToken();
+            var open = EatToken();
+            var context = EnterBracketContext();
+            var value = ParseExpression();
+            var asKeyword = EatToken(XsSyntaxKind.AS);
+            XsGreenToken? type = null, typeOpen = null, comma = null, typeClose = null;
+            ExpressionSyntax? target = null, width = null, decimals = null;
+            if (CurrentKind != XsSyntaxKind.LPAREN)
+            {
+                type = IsFoxCastType(CurrentKind) ? EatToken() : EatToken(XsSyntaxKind.ID);
+            }
+            if (CurrentKind == XsSyntaxKind.LPAREN)
+            {
+                typeOpen = EatToken();
+                if (type == null)
+                {
+                    target = ParseExpression();
+                }
+                else
+                {
+                    width = ParseExpression();
+                    comma = TryEatToken(XsSyntaxKind.COMMA);
+                    decimals = comma != null ? ParseExpression() : null;
+                }
+                typeClose = EatToken(XsSyntaxKind.RPAREN);
+            }
+            var notKeyword = TryEatToken(XsSyntaxKind.FOX_NOT);
+            var nullKeyword = notKeyword != null ? EatToken(XsSyntaxKind.NULL) : TryEatToken(XsSyntaxKind.NULL);
+            LeaveBracketContext(context);
+            var close = EatToken(XsSyntaxKind.RPAREN);
+            return XsSyntaxFactory.FoxCastExpression(castKeyword, open, value, asKeyword, type, typeOpen, target, width, comma, decimals,
+                typeClose, notKeyword, nullKeyword, close);
+        }
+
+        /// <summary>The Type tokens of XSharp.g4 #foxCastExpression: the names (C, N, LOGICAL, ...) and the types that are keywords in FoxPro.</summary>
+        private static bool IsFoxCastType(XsSyntaxKind kind)
+            => kind is XsSyntaxKind.ID or XsSyntaxKind.CHAR or XsSyntaxKind.CURRENCY or XsSyntaxKind.DATE or XsSyntaxKind.DATETIME
+                or XsSyntaxKind.FLOAT or XsSyntaxKind.FOX_M or XsSyntaxKind.INT;
 
         /// <summary>XSharp.g4 primary #macro / #macroName: '&amp;' followed by '(' expression ')' or a name, at the '&amp;'.</summary>
         private UnaryExpressionSyntax ParseMacro()

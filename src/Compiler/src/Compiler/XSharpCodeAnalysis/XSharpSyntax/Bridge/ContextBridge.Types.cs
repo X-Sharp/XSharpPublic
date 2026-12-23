@@ -43,6 +43,7 @@ namespace XSharp.Syntax.Bridge
             XSharpLexer.SHARING, XSharpLexer.SHARED, XSharpLexer.ASSIGNMENT, XSharpLexer.EXPORTED, XSharpLexer.READONLY, XSharpLexer.NOSAVE,
             XSharpLexer.OLEPUBLIC, XSharpLexer.EXCLUDE, XSharpLexer.THISACCESS, XSharpLexer.HELPSTRING, XSharpLexer.NOINIT,
             XSharpLexer.FOX_AND, XSharpLexer.FOX_OR, XSharpLexer.FOX_NOT, XSharpLexer.FOX_XOR, XSharpLexer.THEN, XSharpLexer.FOX_M, XSharpLexer.EACH, XSharpLexer.THISFORM,
+            XSharpLexer.FOX_CAST,
         };
 
         private static readonly HashSet<int> s_nativeType = new HashSet<int>

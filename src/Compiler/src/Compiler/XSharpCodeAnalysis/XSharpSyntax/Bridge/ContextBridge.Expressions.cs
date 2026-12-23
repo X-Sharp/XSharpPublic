@@ -393,6 +393,38 @@ namespace XSharp.Syntax.Bridge
                         inner.TupleExpr = Exit(tx);
                         return Done(outer, inner);
                     }
+                case FoxCastExpressionSyntax fc:
+                    {
+                        // foxCastExpression: FOX_CAST LPAREN Value=expression AS (Type=(ID|CHAR|...) (LPAREN Width=expression (COMMA Decimals=expression)? RPAREN)?
+                        //   | LPAREN Target=expression RPAREN) (FOX_NOT? NULL)? RPAREN
+                        int at = _pos;
+                        var (outer, inner) = Primary<XP.FoxCastExpressionContext>(parent);
+                        Origin(inner, fc, at);
+                        Match(inner, fc.CastKeyword);
+                        Match(inner, fc.OpenParenToken);
+                        inner.Value = ChildExpr(inner, fc.Expression);
+                        Match(inner, fc.AsKeyword);
+                        inner.Type = MatchOpt(inner, fc.TypeToken);
+                        MatchOpt(inner, fc.TypeOpenParenToken);
+                        if (fc.Target != null)
+                        {
+                            inner.Target = ChildExpr(inner, fc.Target);
+                        }
+                        if (fc.Width != null)
+                        {
+                            inner.Width = ChildExpr(inner, fc.Width);
+                        }
+                        MatchOpt(inner, fc.CommaToken);
+                        if (fc.Decimals != null)
+                        {
+                            inner.Decimals = ChildExpr(inner, fc.Decimals);
+                        }
+                        MatchOpt(inner, fc.TypeCloseParenToken);
+                        MatchOpt(inner, fc.NotKeyword);
+                        MatchOpt(inner, fc.NullKeyword);
+                        Match(inner, fc.CloseParenToken);
+                        return Done(outer, inner);
+                    }
                 case AnonymousMethodExpressionSyntax am:
                     {
                         // anonymousMethodExpression: (Async=ASYNC)? Delegate=DELEGATE (LPAREN ParamList=explicitAnonymousFunctionParamList? RPAREN)?

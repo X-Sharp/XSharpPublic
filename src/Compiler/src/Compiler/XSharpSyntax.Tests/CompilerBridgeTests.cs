@@ -429,6 +429,107 @@ namespace XSharp.Syntax.Tests
             Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
         }
 
+        /// <summary>
+        /// The FoxPro CAST (XSharp.g4 primary #foxCastExpression), and what stays a name or a call: CAST is a soft keyword, only
+        /// CAST(expr AS ...) is the cast.
+        /// </summary>
+        [Theory]
+        // the type: a name or one of the type keywords, with a width and decimals
+        [InlineData("x = CAST(x AS C)")]
+        [InlineData("x = CAST(x AS C(10))")]
+        [InlineData("x = cast(x as n(10, 2))")]
+        [InlineData("x = CAST(x AS N(o.Width, 1 + 1))")]
+        [InlineData("x = CAST(x AS CHAR(3)) + CAST(x AS CHARACTER) + CAST(x AS VARCHAR(5))")]
+        [InlineData("x = CAST(x AS CURRENCY) + CAST(x AS FLOAT) + CAST(x AS INT) + CAST(x AS INTEGER) + CAST(x AS DOUBLE)")]
+        [InlineData("x = CAST(x AS DATE) = CAST(x AS DATETIME)")]
+        [InlineData("x = CAST(x AS M) + CAST(x AS MEMO)")]
+        [InlineData("x = CAST(x AS FOO)")]
+        // NULL and NOT NULL
+        [InlineData("x = CAST(x AS I NULL)")]
+        [InlineData("x = CAST(x AS I NOT NULL)")]
+        [InlineData("x = CAST(x AS N(10, 2) NOT NULL)")]
+        // the type from an expression
+        [InlineData("x = CAST(x AS (cType))")]
+        [InlineData("x = CAST(x AS (\"N(\" + o.Width + \")\") NULL)")]
+        // the value
+        [InlineData("x = CAST(CAST(x AS C(5)) AS N(5))")]
+        [InlineData("x = CAST(Cast(x, 1) AS N(5))")]
+        [InlineData("x = CAST(F({|a AS INT| a}, x) AS I)")]
+        [InlineData("x = CAST({|a AS INT| a} AS C)")]
+        [InlineData("x = CAST((x) AS C)")]
+        [InlineData("x = CAST(x + 1 AS B) + 1")]
+        [InlineData("x = CAST(x AS C).Length")]
+        [InlineData("x = (INT) CAST(x AS N)")]
+        [InlineData("x = o.Items[CAST(x AS I)]")]
+        // the comma of a type argument list does not end the value
+        [InlineData("x = CAST(Dictionary<INT, STRING>{} AS C)")]
+        [InlineData("x = CAST(o:Get<INT, STRING>(1) AS I)")]
+        [InlineData("x = CAST(f(OUT y AS INT) AS C)")]
+        [InlineData("x = CAST(FROM i AS INT IN x SELECT i AS C)")]
+        [InlineData("x = CAST(x ;\r\n AS N(10, ;\r\n 2) ;\r\n NOT NULL)")]
+        [InlineData("CAST(x AS C)")]
+        [InlineData("IF CAST(x AS L)\r\nENDIF")]
+        // a name or a call
+        [InlineData("x = Cast(1, 2)")]
+        [InlineData("x = Cast(x)")]
+        [InlineData("x = Cast()")]
+        [InlineData("x = Cast(FROM i AS INT IN x SELECT i)")]
+        [InlineData("x = Cast(FROM i IN x JOIN j AS INT IN o ON i EQUALS j SELECT i)")]
+        [InlineData("x = Cast(x, FROM i AS INT IN x SELECT i)")]
+        [InlineData("x = Cast(OUT y AS INT)")]
+        [InlineData("x = Cast(x, OUT y AS INT)")]
+        [InlineData("x = Cast(OUT y AS INT, OUT z AS INT) + CAST(x AS N)")]
+        [InlineData("x = Cast(x < 1, x > 2)")]
+        [InlineData("x = o.Cast(x)")]
+        [InlineData("x = o.Cast")]
+        [InlineData("LOCAL cast\r\ncast = 1\r\nx = cast + cast.Value")]
+        [InlineData("LOCAL cast AS INT\r\ncast := 1\r\ncast++")]
+        [InlineData("x = {|cast| cast}")]
+        [InlineData("x = Cast(x)\r\nLOCAL y AS INT")]
+        public void FoxCast_BridgedTreeEqualsAntlr(string statement)
+        {
+            var source = "FUNCTION F(o, x)\r\n" + statement + "\r\nRETURN x\r\nFUNCTION Cast(cast)\r\nRETURN cast\r\n";
+            var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor("FoxPro", null, noStdDef: false));
+            Assert.False(fe.AntlrError, statement);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, statement + ": " + reason);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
+        [Theory]
+        [InlineData("x = CAST(x AS)")]
+        [InlineData("x = CAST(x AS C(")]
+        [InlineData("x = CAST(x AS C()")]
+        [InlineData("x = CAST(x AS C())")]
+        [InlineData("x = CAST(x AS N(1, 2, 3))")]
+        [InlineData("x = CAST(x AS ())")]
+        [InlineData("x = CAST(x AS (c, d))")]
+        [InlineData("x = CAST(x AS LOGIC)")]
+        [InlineData("x = CAST(x AS System.String)")]
+        [InlineData("x = CAST(x AS C NOT)")]
+        [InlineData("x = CAST(x AS C, 1)")]
+        [InlineData("x = CAST(x, 1 AS C)")]
+        [InlineData("x = CAST(AS C)")]
+        [InlineData("x = o.Cast(x AS C)")]
+        public void FoxCast_SyntaxErrors(string statement)
+        {
+            var source = "FUNCTION F(o, x)\r\n" + statement + "\r\nRETURN x\r\n";
+            var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor("FoxPro", null, noStdDef: false));
+            Assert.True(fe.AntlrError, statement);
+            Assert.True(fe.NewError, statement);
+        }
+
+        [Fact]
+        public void FoxCast_OtherDialects_SyntaxError()
+        {
+            foreach (var dialect in new[] { "Core", "VO", "Vulcan", "XPP", "Harbour" })
+            {
+                var fe = FrontEnd.Run("FUNCTION F(x AS OBJECT) AS VOID\r\n? CAST(x AS C)\r\n", "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.True(fe.AntlrError, dialect);
+                Assert.True(fe.NewError, dialect);
+            }
+        }
+
         [Theory]
         [InlineData("x := TYPEOF(Dictionary<INT,>)")]
         [InlineData("x := TYPEOF(Dictionary<,INT>)")]

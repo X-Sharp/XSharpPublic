@@ -752,7 +752,8 @@ namespace XSharp.Syntax.InternalSyntax
             // every dialect; a FoxPro name only where no operand follows, IsFoxNotNameAt) and EACH (the lexer keeps it a keyword only
             // behind FOR, where it is the FOR EACH keyword).
             XsSyntaxKind.THISFORM, XsSyntaxKind.THISACCESS, XsSyntaxKind.HELPSTRING, XsSyntaxKind.OLEPUBLIC, XsSyntaxKind.EXCLUDE,
-            XsSyntaxKind.NOINIT, XsSyntaxKind.FOX_AND, XsSyntaxKind.FOX_OR, XsSyntaxKind.FOX_XOR, XsSyntaxKind.THEN);
+            XsSyntaxKind.NOINIT, XsSyntaxKind.FOX_AND, XsSyntaxKind.FOX_OR, XsSyntaxKind.FOX_XOR, XsSyntaxKind.THEN,
+            XsSyntaxKind.FOX_CAST);
 
         private static bool[] CreateKindSet(params XsSyntaxKind[] kinds)
         {

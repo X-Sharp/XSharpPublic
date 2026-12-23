@@ -611,6 +611,56 @@ namespace XSharp.Syntax.Tests
         }
 
         /// <summary>
+        /// CAST(expr AS type) (XSharp.g4 primary #foxCastExpression): the parts of the node in both modes. Without the AS, CAST is a
+        /// name (keywordsoft). In the other dialects the lexer makes it a name, and the AS is an error.
+        /// </summary>
+        [Fact]
+        public void FoxCast_Shapes()
+        {
+            const string src = "FUNCTION F\r\nx := CAST(a AS N(10, 2) NOT NULL)\r\nx := cast(a as (cType))\r\nx := CAST(CAST(a AS C(5) NULL) AS INT)\r\n"
+                + "x := Cast(a, b)\r\nx := Cast(a)\r\ncast := 1\r\nx := o.Cast\r\nx := CAST({||\r\nRETURN 1\r\n} AS C)\r\n";
+            foreach (var mode in Modes)
+            {
+                var tree = Parse(src, FoxNoMemvars, mode);
+                Assert.Empty(tree.GetParseDiagnostics());
+                Assert.Equal(src, tree.Root.ToFullString());
+                var body = Body(tree);
+                Assert.Equal(new[]
+                {
+                    "Assignment[Name, FoxCast[Name AS N, Literal, Literal NOT NULL]]",
+                    "Assignment[Name, FoxCast[Name AS (Name)]]",
+                    "Assignment[Name, FoxCast[FoxCast[Name AS C, Literal NULL] AS INT]]",
+                    "Assignment[Name, Invocation[Name, Args(2)]]",
+                    "Assignment[Name, Invocation[Name, Args(1)]]",
+                    "Assignment[Name, Literal]",
+                    "Assignment[Name, MemberAccess(.)[Name, Name]]",
+                }, body.Take(7).Select(ShapeOf));
+                var value = Assert.IsType<AssignmentExpressionSyntax>(Assert.IsType<ExpressionStatementSyntax>(body[7]).Expressions.Single()).Right;
+                Assert.IsType<CodeblockExpressionSyntax>(Assert.IsType<FoxCastExpressionSyntax>(value).Expression);
+            }
+            Assert.Equal(BothOk, Oracle(src, memvars: false));
+            Assert.NotEmpty(Parse("FUNCTION F\r\nx := CAST(a AS C)\r\n", XSharpParseOptions.Default, XsParseMode.Compiler).GetParseDiagnostics());
+        }
+
+        /// <summary>A CAST that is not closed ends at its line: the next statement and the next function stay as they are.</summary>
+        [Theory]
+        [InlineData("x := CAST(a AS")]
+        [InlineData("x := CAST(a AS N(10")]
+        [InlineData("x := CAST((a")]
+        [InlineData("x := CAST({a")]
+        public void FoxCast_NotClosed_NextFunctionStays(string statement)
+        {
+            var src = "FUNCTION F\r\n" + statement + "\r\nFUNCTION G\r\nx := CAST(b} AS C)\r\n";
+            foreach (var mode in Modes)
+            {
+                var tree = Parse(src, FoxNoMemvars, mode);
+                Assert.NotEmpty(tree.GetParseDiagnostics());
+                Assert.Equal(src, tree.Root.ToFullString());
+                Assert.Equal(2, tree.Root.Members.Count);
+            }
+        }
+
+        /// <summary>
         /// R861, R851, C976: THISFORM (a FoxPro keyword; XSharp.g4 keywordsoft) is a name in an expression, also in front of '.' and ':'
         /// and as the target of a FoxPro '=' assignment line; a class field may be named ThisForm.
         /// </summary>

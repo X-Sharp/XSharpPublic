@@ -596,6 +596,7 @@ namespace XSharp.Syntax
         OmittedExpression = 1244,
         AnonymousMethodExpression = 1245,
         ParserLiteralExpression = 1246,
+        FoxCastExpression = 1247,
 
         // Types
         PredefinedType = 1300,

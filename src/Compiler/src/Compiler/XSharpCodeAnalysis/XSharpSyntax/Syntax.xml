@@ -2232,6 +2232,31 @@
     <Field Name="CloseBraceToken" Type="SyntaxToken"/>
   </Node>
 
+  <Node Name="FoxCastExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro CAST(expr AS type [(width [, decimals])] [[NOT] NULL]) (XSharp.g4 primary #foxCastExpression). The type is either
+        TypeToken, with Width and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
+        CAST(x AS N(10,2)), CAST(x AS (cType)). TypeOpenParenToken and TypeCloseParenToken are the parentheses of both forms.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxCastExpression"/>
+    <Field Name="CastKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken"/>
+    <Field Name="TypeToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="TypeOpenParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Target" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Width" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="CommaToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Decimals" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="TypeCloseParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="NotKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="NullKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
   <Node Name="DeclarationExpressionSyntax" Base="ExpressionSyntax">
     <TypeComment>
       <summary>

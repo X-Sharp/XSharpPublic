@@ -15826,6 +15826,211 @@ namespace XSharp.Syntax.InternalSyntax
     }
 
     /// <summary>
+    /// The FoxPro CAST(expr AS type [(width [, decimals])] [[NOT] NULL]) (XSharp.g4 primary #foxCastExpression). The type is either
+    /// TypeToken, with Width and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
+    /// CAST(x AS N(10,2)), CAST(x AS (cType)). TypeOpenParenToken and TypeCloseParenToken are the parentheses of both forms.
+    /// </summary>
+    internal sealed partial class FoxCastExpressionSyntax : ExpressionSyntax
+    {
+        internal readonly XsGreenToken castKeyword;
+        internal readonly XsGreenToken openParenToken;
+        internal readonly ExpressionSyntax expression;
+        internal readonly XsGreenToken asKeyword;
+        internal readonly XsGreenToken? typeToken;
+        internal readonly XsGreenToken? typeOpenParenToken;
+        internal readonly ExpressionSyntax? target;
+        internal readonly ExpressionSyntax? width;
+        internal readonly XsGreenToken? commaToken;
+        internal readonly ExpressionSyntax? decimals;
+        internal readonly XsGreenToken? typeCloseParenToken;
+        internal readonly XsGreenToken? notKeyword;
+        internal readonly XsGreenToken? nullKeyword;
+        internal readonly XsGreenToken closeParenToken;
+
+        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+          : base(kind, diagnostics, annotations)
+        {
+            this.SlotCount = 14;
+            this.AdjustFlagsAndWidth(castKeyword);
+            this.castKeyword = castKeyword;
+            this.AdjustFlagsAndWidth(openParenToken);
+            this.openParenToken = openParenToken;
+            this.AdjustFlagsAndWidth(expression);
+            this.expression = expression;
+            this.AdjustFlagsAndWidth(asKeyword);
+            this.asKeyword = asKeyword;
+            if (typeToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeToken);
+                this.typeToken = typeToken;
+            }
+            if (typeOpenParenToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeOpenParenToken);
+                this.typeOpenParenToken = typeOpenParenToken;
+            }
+            if (target != null)
+            {
+                this.AdjustFlagsAndWidth(target);
+                this.target = target;
+            }
+            if (width != null)
+            {
+                this.AdjustFlagsAndWidth(width);
+                this.width = width;
+            }
+            if (commaToken != null)
+            {
+                this.AdjustFlagsAndWidth(commaToken);
+                this.commaToken = commaToken;
+            }
+            if (decimals != null)
+            {
+                this.AdjustFlagsAndWidth(decimals);
+                this.decimals = decimals;
+            }
+            if (typeCloseParenToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeCloseParenToken);
+                this.typeCloseParenToken = typeCloseParenToken;
+            }
+            if (notKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(notKeyword);
+                this.notKeyword = notKeyword;
+            }
+            if (nullKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(nullKeyword);
+                this.nullKeyword = nullKeyword;
+            }
+            this.AdjustFlagsAndWidth(closeParenToken);
+            this.closeParenToken = closeParenToken;
+        }
+
+        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+          : base(kind)
+        {
+            this.SlotCount = 14;
+            this.AdjustFlagsAndWidth(castKeyword);
+            this.castKeyword = castKeyword;
+            this.AdjustFlagsAndWidth(openParenToken);
+            this.openParenToken = openParenToken;
+            this.AdjustFlagsAndWidth(expression);
+            this.expression = expression;
+            this.AdjustFlagsAndWidth(asKeyword);
+            this.asKeyword = asKeyword;
+            if (typeToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeToken);
+                this.typeToken = typeToken;
+            }
+            if (typeOpenParenToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeOpenParenToken);
+                this.typeOpenParenToken = typeOpenParenToken;
+            }
+            if (target != null)
+            {
+                this.AdjustFlagsAndWidth(target);
+                this.target = target;
+            }
+            if (width != null)
+            {
+                this.AdjustFlagsAndWidth(width);
+                this.width = width;
+            }
+            if (commaToken != null)
+            {
+                this.AdjustFlagsAndWidth(commaToken);
+                this.commaToken = commaToken;
+            }
+            if (decimals != null)
+            {
+                this.AdjustFlagsAndWidth(decimals);
+                this.decimals = decimals;
+            }
+            if (typeCloseParenToken != null)
+            {
+                this.AdjustFlagsAndWidth(typeCloseParenToken);
+                this.typeCloseParenToken = typeCloseParenToken;
+            }
+            if (notKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(notKeyword);
+                this.notKeyword = notKeyword;
+            }
+            if (nullKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(nullKeyword);
+                this.nullKeyword = nullKeyword;
+            }
+            this.AdjustFlagsAndWidth(closeParenToken);
+            this.closeParenToken = closeParenToken;
+        }
+
+        public XsGreenToken CastKeyword => this.castKeyword;
+        public XsGreenToken OpenParenToken => this.openParenToken;
+        public ExpressionSyntax Expression => this.expression;
+        public XsGreenToken AsKeyword => this.asKeyword;
+        public XsGreenToken? TypeToken => this.typeToken;
+        public XsGreenToken? TypeOpenParenToken => this.typeOpenParenToken;
+        public ExpressionSyntax? Target => this.target;
+        public ExpressionSyntax? Width => this.width;
+        public XsGreenToken? CommaToken => this.commaToken;
+        public ExpressionSyntax? Decimals => this.decimals;
+        public XsGreenToken? TypeCloseParenToken => this.typeCloseParenToken;
+        public XsGreenToken? NotKeyword => this.notKeyword;
+        public XsGreenToken? NullKeyword => this.nullKeyword;
+        public XsGreenToken CloseParenToken => this.closeParenToken;
+
+        internal override GreenNode? GetSlot(int index)
+            => index switch
+            {
+                0 => this.castKeyword,
+                1 => this.openParenToken,
+                2 => this.expression,
+                3 => this.asKeyword,
+                4 => this.typeToken,
+                5 => this.typeOpenParenToken,
+                6 => this.target,
+                7 => this.width,
+                8 => this.commaToken,
+                9 => this.decimals,
+                10 => this.typeCloseParenToken,
+                11 => this.notKeyword,
+                12 => this.nullKeyword,
+                13 => this.closeParenToken,
+                _ => null,
+            };
+
+        internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.FoxCastExpressionSyntax(this, parent, position);
+
+        public FoxCastExpressionSyntax Update(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+        {
+            if (castKeyword != this.CastKeyword || openParenToken != this.OpenParenToken || expression != this.Expression || asKeyword != this.AsKeyword || typeToken != this.TypeToken || typeOpenParenToken != this.TypeOpenParenToken || target != this.Target || width != this.Width || commaToken != this.CommaToken || decimals != this.Decimals || typeCloseParenToken != this.TypeCloseParenToken || notKeyword != this.NotKeyword || nullKeyword != this.NullKeyword || closeParenToken != this.CloseParenToken)
+            {
+                var newNode = XsSyntaxFactory.FoxCastExpression(castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, width, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
+                var diags = GetDiagnostics();
+                if (diags?.Length > 0)
+                    newNode = newNode.WithDiagnosticsGreen(diags);
+                var annotations = GetAnnotations();
+                if (annotations?.Length > 0)
+                    newNode = newNode.WithAnnotationsGreen(annotations);
+                return newNode;
+            }
+
+            return this;
+        }
+
+        internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
+            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.width, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, diagnostics, GetAnnotations());
+
+        internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
+            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.width, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, GetDiagnostics(), annotations);
+    }
+
+    /// <summary>
     /// The designation on the left of a deconstruction (XSharp.g4 localdecl #varLocalDesignation: (VAR | IMPLIED) designationExpr,
     /// designationExpr: ( name {, name} ); #typeLocalDesignation: LOCAL designationTypeExpr, localDesignation: name AS Type). The
     /// statement is an ExpressionStatement whose AssignmentExpression has this node as its left side: VAR (a, b) := f(),
@@ -20832,6 +21037,19 @@ namespace XSharp.Syntax.InternalSyntax
 #endif
 
             return new TupleExpressionSyntax(XsSyntaxKind.TupleExpression, tupleKeyword, openBraceToken, arguments.Node, closeBraceToken);
+        }
+
+        public static FoxCastExpressionSyntax FoxCastExpression(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+        {
+#if DEBUG
+            if (castKeyword == null) throw new ArgumentNullException(nameof(castKeyword));
+            if (openParenToken == null) throw new ArgumentNullException(nameof(openParenToken));
+            if (expression == null) throw new ArgumentNullException(nameof(expression));
+            if (asKeyword == null) throw new ArgumentNullException(nameof(asKeyword));
+            if (closeParenToken == null) throw new ArgumentNullException(nameof(closeParenToken));
+#endif
+
+            return new FoxCastExpressionSyntax(XsSyntaxKind.FoxCastExpression, castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, width, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
         }
 
         public static DeclarationExpressionSyntax DeclarationExpression(CoreSyntax.SyntaxList<XsGreenToken> keywords, XsGreenToken openParenToken, CoreSyntax.SeparatedSyntaxList<VariableDeclaratorSyntax> variables, XsGreenToken closeParenToken)
@@ -29887,6 +30105,120 @@ namespace XSharp.Syntax
         internal override SyntaxNode? GetNodeSlot(int index) => index == 2 ? GetRed(ref this.arguments, 2)! : null;
 
         internal override SyntaxNode? GetCachedSlot(int index) => index == 2 ? this.arguments : null;
+    }
+
+    /// <summary>
+    /// The FoxPro CAST(expr AS type [(width [, decimals])] [[NOT] NULL]) (XSharp.g4 primary #foxCastExpression). The type is either
+    /// TypeToken, with Width and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
+    /// CAST(x AS N(10,2)), CAST(x AS (cType)). TypeOpenParenToken and TypeCloseParenToken are the parentheses of both forms.
+    /// </summary>
+    /// <remarks>
+    /// <para>This node is associated with the following syntax kinds:</para>
+    /// <list type="bullet">
+    /// <item><description><see cref="XsSyntaxKind.FoxCastExpression"/></description></item>
+    /// </list>
+    /// </remarks>
+    internal sealed partial class FoxCastExpressionSyntax : ExpressionSyntax
+    {
+        private ExpressionSyntax? expression;
+        private ExpressionSyntax? target;
+        private ExpressionSyntax? width;
+        private ExpressionSyntax? decimals;
+
+        internal FoxCastExpressionSyntax(InternalSyntax.XsGreenNode green, SyntaxNode? parent, int position)
+          : base(green, parent, position)
+        {
+        }
+
+        public SyntaxToken CastKeyword => new SyntaxToken(this, ((InternalSyntax.FoxCastExpressionSyntax)this.Green).castKeyword, Position, 0);
+
+        public SyntaxToken OpenParenToken => new SyntaxToken(this, ((InternalSyntax.FoxCastExpressionSyntax)this.Green).openParenToken, GetChildPosition(1), GetChildIndex(1));
+
+        public ExpressionSyntax Expression => GetRed(ref this.expression, 2)!;
+
+        public SyntaxToken AsKeyword => new SyntaxToken(this, ((InternalSyntax.FoxCastExpressionSyntax)this.Green).asKeyword, GetChildPosition(3), GetChildIndex(3));
+
+        public SyntaxToken TypeToken
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).typeToken;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(4), GetChildIndex(4)) : default;
+            }
+        }
+
+        public SyntaxToken TypeOpenParenToken
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).typeOpenParenToken;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(5), GetChildIndex(5)) : default;
+            }
+        }
+
+        public ExpressionSyntax? Target => GetRed(ref this.target, 6);
+
+        public ExpressionSyntax? Width => GetRed(ref this.width, 7);
+
+        public SyntaxToken CommaToken
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).commaToken;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(8), GetChildIndex(8)) : default;
+            }
+        }
+
+        public ExpressionSyntax? Decimals => GetRed(ref this.decimals, 9);
+
+        public SyntaxToken TypeCloseParenToken
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).typeCloseParenToken;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(10), GetChildIndex(10)) : default;
+            }
+        }
+
+        public SyntaxToken NotKeyword
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).notKeyword;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(11), GetChildIndex(11)) : default;
+            }
+        }
+
+        public SyntaxToken NullKeyword
+        {
+            get
+            {
+                var slot = ((InternalSyntax.FoxCastExpressionSyntax)this.Green).nullKeyword;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(12), GetChildIndex(12)) : default;
+            }
+        }
+
+        public SyntaxToken CloseParenToken => new SyntaxToken(this, ((InternalSyntax.FoxCastExpressionSyntax)this.Green).closeParenToken, GetChildPosition(13), GetChildIndex(13));
+
+        internal override SyntaxNode? GetNodeSlot(int index)
+            => index switch
+            {
+                2 => GetRed(ref this.expression, 2)!,
+                6 => GetRed(ref this.target, 6),
+                7 => GetRed(ref this.width, 7),
+                9 => GetRed(ref this.decimals, 9),
+                _ => null,
+            };
+
+        internal override SyntaxNode? GetCachedSlot(int index)
+            => index switch
+            {
+                2 => this.expression,
+                6 => this.target,
+                7 => this.width,
+                9 => this.decimals,
+                _ => null,
+            };
     }
 
     /// <summary>

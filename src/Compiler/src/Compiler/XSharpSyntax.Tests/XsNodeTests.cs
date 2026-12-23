@@ -487,6 +487,25 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(Transformed(source, dialect, "antlr"), Transformed(source, dialect, "xs"));
         }
 
+        /// <summary>
+        /// The FoxPro CAST becomes the same runtime call as with ANTLR, and an unknown type name the same error. (The text of a
+        /// generated string literal has no quotes.)
+        /// </summary>
+        [Theory]
+        [InlineData("CAST(x AS C)", "__FoxCast(x, C, -1, -1)")]
+        [InlineData("CAST(x AS N(10, 2) NOT NULL)", "__FoxCast(x, N, 10, 2)")]
+        [InlineData("CAST(x AS VARCHAR(5) NULL)", "__FoxCast(x, VARCHAR, 5, -1)")]
+        [InlineData("CAST(x AS (y))", "__FoxCast(x, y, -1, -1)")]
+        [InlineData("CAST(CAST(x AS C(5)) AS I)", "__FoxCast(__FoxCast(x, C, 5, -1), I, -1, -1)")]
+        [InlineData("CAST(x AS FOO)", "XS9103")]
+        public void FoxCast_SameAsAntlr(string cast, string expected)
+        {
+            var source = "FUNCTION F(x, y)\r\nRETURN " + cast + "\r\n";
+            var transformed = Transformed(source, XSharpDialect.FoxPro, "xs");
+            Assert.Contains(expected, transformed);
+            Assert.Equal(Transformed(source, XSharpDialect.FoxPro, "antlr"), transformed);
+        }
+
         [Fact]
         public void CompilerGeneratedCode_StillSeesPartialClass()
         {

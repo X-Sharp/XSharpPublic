@@ -185,6 +185,10 @@ namespace XSharp.Syntax.Tests
                     return (a.ElementType != null ? $"Array<{Shape(a.ElementType)}>" : "Array") + $"({a.Elements.Count})";
                 case StackAllocExpressionSyntax s:
                     return $"StackAlloc[{Shape(s.Expression)}]";
+                case FoxCastExpressionSyntax f:
+                    return $"FoxCast[{Shape(f.Expression)} AS {(f.Target != null ? "(" + Shape(f.Target) + ")" : TokenText(f.TypeToken))}"
+                        + (f.Width != null ? ", " + Shape(f.Width) : "") + (f.Decimals != null ? ", " + Shape(f.Decimals) : "")
+                        + (f.NotKeyword.Kind() != XsSyntaxKind.None ? " NOT" : "") + (f.NullKeyword.Kind() != XsSyntaxKind.None ? " NULL" : "") + "]";
                 case CastExpressionSyntax c:
                     return $"Cast[{Shape(c.Type)}, {Shape(c.Expression)}]";
                 case ObjectCreationExpressionSyntax o:

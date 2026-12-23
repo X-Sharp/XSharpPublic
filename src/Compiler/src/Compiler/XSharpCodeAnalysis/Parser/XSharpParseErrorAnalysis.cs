@@ -621,7 +621,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context)
         {
-            if (context.Type is { TokenIndex: >= 0 } type && !IsFoxCastType(type.Text))
+            var type = context.XsOrigin != null ? XSharpTreeTransformationFox.FoxCastType(context.XsOrigin) : context.Type;
+            if (type is { TokenIndex: >= 0 } && !IsFoxCastType(type.Text))
             {
                 _parseErrors.Add(new ParseErrorData(type, ErrorCode.ERR_UnExpectedExpected, type.Text, "CAST type"));
             }

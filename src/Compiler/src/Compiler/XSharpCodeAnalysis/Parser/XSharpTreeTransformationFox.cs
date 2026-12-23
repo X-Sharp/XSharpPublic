@@ -11,6 +11,9 @@ using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using XS = XSharp.Syntax;
+using XsNode = XSharp.Syntax.Bridge.XsNode;
+using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
@@ -880,6 +883,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxCastExpression([NotNull] XP.FoxCastExpressionContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerFoxCast(context.XsNode);
+                return;
+            }
             // NULL and NOT NULL are accepted for compatibility and only affect SQL casts.
             var type = context.Target?.Get<ExpressionSyntax>() ?? GenerateLiteral(context.Type.Text);
             var args = MakeArgumentList(
@@ -888,6 +896,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 MakeArgument(context.Width?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)),
                 MakeArgument(context.Decimals?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)));
             context.Put(GenerateMethodCall(ReservedNames.FoxCast, args));
+        }
+
+        /// <summary>The FoxPro CAST from the new parser's tree: the call that <see cref="ExitFoxCastExpression"/> generates.</summary>
+        private void LowerFoxCast(XsNode n)
+        {
+            var o = n.Origin;
+            var fc = o.Red<XS.FoxCastExpressionSyntax>();
+            var type = o.NodeOpt(fc.Target)?.Get<ExpressionSyntax>() ?? GenerateLiteral(FoxCastType(o).Text);
+            var args = MakeArgumentList(
+                MakeArgument(o.Node(fc.Expression).Get<ExpressionSyntax>()),
+                MakeArgument(type),
+                MakeArgument(o.NodeOpt(fc.Width)?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)),
+                MakeArgument(o.NodeOpt(fc.Decimals)?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)));
+            n.Put(GenerateMethodCall(ReservedNames.FoxCast, args));
+        }
+
+        /// <summary>The type name of a FoxPro CAST node, null when an expression gives the type (<c>CAST(x AS (cType))</c>).</summary>
+        internal static IToken FoxCastType(XsOrigin o)
+        {
+            var type = o.Red<XS.FoxCastExpressionSyntax>().TypeToken;
+            return type.Node != null ? o.Token(type) : null;
         }
 
         protected override void PutMethodCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)

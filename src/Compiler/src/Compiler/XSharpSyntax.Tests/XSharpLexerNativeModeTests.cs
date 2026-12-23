@@ -210,6 +210,8 @@ namespace XSharp.Syntax.Tests
         [InlineData("x := a#b + c[1]#d /* multi\r\nline */ + \"s\" ; // c\r\n&n.10\r\n", 37)]
         [InlineData("x := 1 + 2", 0)]
         [InlineData("x := 1 /* open", 5)]
+        [InlineData("a#b + (a)#b + a #b ~\"x\" + 'q'\r\n", 37)]
+        [InlineData("STORE [\"] TO x\r\nSTORE[1] := 2 // c", 37)]
         public void OffSet_LikeOldEngine(string text, int offSet)
         {
             foreach (var dialect in LexParity.Dialects.Where(d => d != LexParity.Own))

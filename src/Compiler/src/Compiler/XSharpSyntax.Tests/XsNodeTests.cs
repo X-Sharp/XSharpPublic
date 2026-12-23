@@ -407,6 +407,54 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>The diagnostics of the parse and transformation as "code line,column" (1 based), in the order of the source.</summary>
+        private static string Diagnostics(string source, XSharpDialect dialect, string parserMode)
+            => string.Join("; ", Compile(source, dialect, parserMode).GetDiagnostics()
+                .Select(d => (d.Id, Start: d.Location.GetLineSpan().StartLinePosition))
+                .OrderBy(d => d.Start.Line).ThenBy(d => d.Start.Character).ThenBy(d => d.Id, System.StringComparer.Ordinal)
+                .Select(d => d.Id + " " + (d.Start.Line + 1) + "," + (d.Start.Character + 1)));
+
+        /// <summary>'...' before another parameter is an error in every parameter list, also in the one of a property or indexer.</summary>
+        [Theory]
+        [InlineData("METHOD M(a AS INT, ..., b AS INT) AS INT\r\nRETURN 1", "XS0257 2,20")]
+        [InlineData("PROPERTY P[a AS INT, ..., b AS INT] AS INT GET 1", "XS0257 2,22")]
+        [InlineData("PROPERTY SELF[a AS INT, ..., b AS INT] AS INT GET 1", "XS0257 2,25")]
+        [InlineData("PROPERTY P(a AS INT, ..., b AS INT) AS INT GET 1", "XS9119 2,11; XS0257 2,22")]
+        [InlineData("PROPERTY P[..., ...] AS INT GET 1", "XS0257 2,12")]
+        [InlineData("PROPERTY P[a AS INT, ...] AS INT GET 1", "")]
+        [InlineData("PROPERTY P[...] AS INT GET 1", "")]
+        public void EllipsisNotLast_SameDiagnosticsAsAntlr(string member, string expected)
+        {
+            var source = "CLASS C\r\n" + member + "\r\nEND CLASS\r\n";
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.Core, "antlr"));
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.Core, "xs"));
+        }
+
+        /// <summary>The errors for an expression inside an interpolated string are at its location in the source.</summary>
+        [Theory]
+        [InlineData("i\"{PCount()}\"", "XS9010 3,7")]
+        [InlineData("i\"{1 + _GetMParam(1)}\"", "XS9010 3,11")]
+        [InlineData("i\"{1} {PCount()} {PCount()}\"", "XS9010 3,11; XS9010 3,22")]
+        [InlineData("i\"a \"\" b {PCount()}\"", "XS9010 3,14")]
+        [InlineData("ei\"\\t\\\"b\\\" {PCount()}\"", "XS9010 3,16")]
+        [InlineData("1 + ;\r\n  i\"{PCount()}\"", "XS9010 4,6")]
+        public void InterpolatedString_SameDiagnosticsAsAntlr(string expression, string expected)
+        {
+            var source = "FUNCTION F() AS VOID\r\nLOCAL s AS USUAL\r\ns:=" + expression + "\r\nRETURN\r\n";
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.VO, "antlr"));
+            Assert.Equal(expected, Diagnostics(source, XSharpDialect.VO, "xs"));
+        }
+
+        /// <summary>a#b is a comparison, not a symbol behind a, also inside an interpolated string (the lexer compares positions).</summary>
+        [Fact]
+        public void InterpolatedString_NotEqual_SameTransformedTree()
+        {
+            const string source = "FUNCTION F(a AS INT, b AS INT) AS STRING\r\nRETURN i\"{a#b} {(a)#b}\"\r\n";
+            var expected = Transformed(source, XSharpDialect.VO, "antlr");
+            Assert.Contains("a != b", expected);
+            Assert.Equal(expected, Transformed(source, XSharpDialect.VO, "xs"));
+        }
+
         [Fact]
         public void Transformed_XNodeIsXsNode()
         {

@@ -947,9 +947,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 // __ARGLIST must be the last parameter
                 var p = o.Red<global::XSharp.Syntax.ParameterSyntax>();
-                if (o.Token(p.Identifier)?.Type == XSharpParser.ELLIPSIS && context.Parent is XSharpParser.ParameterListContext { XsOrigin: { } lo })
+                // the parent is a ParameterList or the PropertyParameterList of a property or indexer
+                if (o.Token(p.Identifier)?.Type == XSharpParser.ELLIPSIS && context.Parent is XSharpParserRuleContext { XsOrigin: { } lo })
                 {
-                    var ps = lo.Red<global::XSharp.Syntax.ParameterListSyntax>().Parameters;
+                    var ps = lo.Red<XS.BaseParameterListSyntax>().Parameters;
                     if (lo.Context<XSharpParser.ParameterContext>(ps[ps.Count - 1]) != context)
                     {
                         _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_VarargsLast));

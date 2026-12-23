@@ -35,7 +35,6 @@ namespace XSharp.Syntax.InternalSyntax
         private XSharpDialect _dialect;
         private bool _modern, _oldComments, _singleQuoted, _xbaseVars, _supportsMemvars, _macroScript, _isScript;
         private XsNativeKeywords _kw = null!;
-        private int _offSet;            // XSharpLexer.OffSet (see Lex)
 
         private int _start, _textStart, _tokenType, _tokenChannel;
         private int _last;              // index of the last default-channel token, -1: none yet (the lexer starts after an NL)
@@ -62,13 +61,12 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// Lexes <paramref name="source"/> into <paramref name="tokens"/> (cleared first) as an <c>XSharpLexer</c> with
         /// <c>Options</c> = <paramref name="options"/>, <c>IsScript</c> = <paramref name="isScript"/>, <c>IsMacroLexer</c> =
-        /// <paramref name="macroScript"/> and <c>OffSet</c> = <paramref name="offSet"/> (the compiler's include lexer leaves
+        /// <paramref name="macroScript"/> (the compiler's include lexer leaves
         /// <c>IsScript</c> / <c>IsMacroLexer</c> false whatever the options say). As there, <paramref name="macroScript"/> selects the
         /// keyword and directive tables (a macro lexer knows no directives) and <c>options.MacroScript</c> still decides the
-        /// bracketed strings. The offset is not added to the positions in <paramref name="tokens"/> (the producer adds it); it only
-        /// takes part where <c>XSharpLexer</c> compares a shifted start with an unshifted stop (<see cref="ParseSymbol"/>).
+        /// bracketed strings. The positions in <paramref name="tokens"/> start at 0 (the producer adds the lexer's <c>OffSet</c>).
         /// </summary>
-        internal void Lex(string source, CSharpParseOptions options, XsNativeTokens tokens, bool isScript, bool macroScript, int offSet = 0)
+        internal void Lex(string source, CSharpParseOptions options, XsNativeTokens tokens, bool isScript, bool macroScript)
         {
             tokens.Clear();
             _t = tokens;
@@ -83,7 +81,6 @@ namespace XSharp.Syntax.InternalSyntax
             _supportsMemvars = options.SupportsMemvars;
             _macroScript = options.MacroScript;
             _isScript = isScript;
-            _offSet = offSet;
             _kw = XsNativeKeywords.For(macroScript == options.MacroScript ? options : options.WithMacroScript(macroScript));
             _last = -1;
             _previous = -1;
@@ -397,8 +394,7 @@ namespace XSharp.Syntax.InternalSyntax
                     case RPAREN:
                     case RCURLY:
                     case RBRKT:
-                        // XSharpLexer compares the last token's stop (not shifted) with its own start shifted by OffSet
-                        if (_t.Stop[_last] == _start + _offSet - 1)
+                        if (_t.Stop[_last] == _start - 1)
                             return;
                         break;
                 }
@@ -1280,11 +1276,10 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>The last token is the word STORE and something (a blank) is between it and the current position.</summary>
         private bool IsStoreAndBlank()
         {
-            // the stop is not shifted, the start is (as in ParseSymbol)
             int start = _t.Start[_last], stop = _t.Stop[_last];
             if (_s[start] == '\uFEFF')
                 start++;            // the first token of the text includes the byte order mark
-            return stop < _start + _offSet - 1 && stop - start + 1 == "STORE".Length
+            return stop < _start - 1 && stop - start + 1 == "STORE".Length
                 && string.Compare(_s, start, "STORE", 0, "STORE".Length, StringComparison.OrdinalIgnoreCase) == 0;
         }
 

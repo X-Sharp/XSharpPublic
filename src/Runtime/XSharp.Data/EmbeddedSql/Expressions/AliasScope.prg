@@ -12,6 +12,17 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Parsers
 
+// A duplicate source has a temporary work area but retains its original table
+// name for lexical lookup. Keep those names out of the explicit alias keys.
+INTERNAL SEALED CLASS SqlBoundSourceAliases INHERIT Dictionary<STRING,STRING>
+    INTERNAL INITONLY Original AS Dictionary<STRING,STRING>
+
+    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>)
+        SUPER(aliases, aliases:Comparer)
+        SELF:Original := aliases
+        RETURN
+END CLASS
+
 /// Lexical alias scope chain for SQL name resolution (innermost scope first).
 /// Implements IDictionary<STRING,STRING> so existing expression walkers forward
 /// the scope chain unchanged while preserving lexical shadowing.
@@ -64,6 +75,14 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
                 RETURN TRUE
             ENDIF
         NEXT
+        IF aliases IS SqlBoundSourceAliases VAR bound
+            FOREACH VAR source IN bound:Original
+                IF String.Equals(source:Value, qualifier, StringComparison.OrdinalIgnoreCase)
+                    tableName := bound[source:Key]
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
         tableName := NULL
         RETURN FALSE
 

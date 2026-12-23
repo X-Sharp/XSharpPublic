@@ -486,6 +486,8 @@ Close the additional work areas and finish pending memo edits before using `PACK
 
 If a save fails after writing CDX pages, readers report an index read error to avoid using keys that disagree with the DBF. Resolve the write failure, close the readers and run `REINDEX` on the original table before reopening them.
 
+SQL resolves explicit aliases before underlying table names. If both levels of a correlated self-join alias the same table, X# binds the original table name to the nearest SQL source. In VFP 9.0.7423 that name can read the open work area's current record, so moving its pointer can change the result. Use the explicit aliases to get consistent results in both runtimes.
+
 SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source's active order and direction. SQL uses a snapshot for scoped orders and active conditional or unique tags. It can also copy rows when a table cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 
 Self-referencing UPDATE intentionally differs from Visual FoxPro 9.0.7423 with optimizations both on and off. `UPDATE child SET amount = parent.amount FROM emp child INNER JOIN emp parent ON child.prev = parent.id` reads each parent's original amount in X#. For IDs 1 through 4 with parent IDs 0 through 3 and amounts 10, 20, 30 and 40, X# produces 10, 10, 20, 30. VFP produces 10, 10, 10, 10 as earlier updates propagate along the chain.

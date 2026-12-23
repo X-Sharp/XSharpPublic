@@ -115,7 +115,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
 
             IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
-                THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
+                THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"} ;
+                    { SubCode := IIF(context:CompilingHaving, 1803u, 1807u) }
             ENDIF
         ENDIF
 

@@ -112,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
-        VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, FALSE)
+        VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, query:TableAliases, FALSE)
         VAR field := SqlFieldBinding.EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
         IF field == NULL .OR. !ResolveOrderedProjections(projections, aliases)
             RETURN NULL

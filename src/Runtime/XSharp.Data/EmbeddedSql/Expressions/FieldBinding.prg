@@ -24,7 +24,7 @@ INTERNAL STATIC CLASS SqlFieldBinding
         IF String.IsNullOrEmpty(aliasOrTable) .OR. aliases == NULL
             RETURN aliasOrTable
         ENDIF
-        IF aliases:TryGetValue(aliasOrTable, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
+        IF SqlAliasScope.TryResolveQualifier(aliasOrTable, aliases, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
             RETURN resolved
         ENDIF
         RETURN aliasOrTable

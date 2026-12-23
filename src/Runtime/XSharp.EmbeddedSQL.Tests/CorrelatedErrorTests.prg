@@ -34,6 +34,37 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD UnusedFunctionArguments(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR ce_flags (id I, flag L NULL)
+                INSERT INTO ce_flags VALUES (1,.T.)
+                INSERT INTO ce_flags VALUES (2,.NULL.)
+                VAR source := " FROM ce_flags a WHERE a.id=o.id"
+                VAR residual := source + " AND VARTYPE(a.id,a.flag)='N')"
+                FOREACH VAR predicate IN <STRING>{"'N'=(SELECT VARTYPE(a.id,a.flag)" + source + ")", ;
+                        "EXISTS (SELECT a.id" + residual, "o.id IN (SELECT a.id" + residual, ;
+                        "1=(SELECT COUNT(*)" + residual}
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, predicate, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal(11u, failure:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("ce_result"))
+                    UPDATE ce_rows SET id=1
+                NEXT
+                UPDATE ce_flags SET flag=.F. WHERE id=2
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                SELECT (SELECT VARTYPE(a.id,a.flag) FROM ce_flags a WHERE a.id=o.id) AS kind ;
+                    FROM ce_rows o INTO CURSOR ce_result
+                VerifyTable(1, "Reuse after recovery", TRUE, {{"N"}})
+                Check.Equal(IIF(optimize .AND. !disabled, 1, 0), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
+            RETURN
+
         PRIVATE STATIC METHOD ExpectOverflow(predicate AS STRING) AS VOID
             SELECT ce_data
             DbGoTo(1)

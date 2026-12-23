@@ -197,7 +197,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 state:SubqueryResults, state:GroupScope, expressionContext:NullExtendedTables, TRUE}
         ENDIF
         IF selectCtx:HavingClause != NULL
+            expressionContext:CompilingHaving := TRUE
             state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
+            expressionContext:CompilingHaving := FALSE
         ENDIF
         IF state:AggregateMode
             CompileProjectionEvaluators(projections, expressionContext)
@@ -209,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF plan:HasOrderBy
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
-                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
+                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections, selectCtx:TableAliases)
                 plan:OrderProjectionIndices[orderIndex + 1] := projIdx
                 IF projIdx > 0
                     plan:OrderCodeBlocks:Add(NULL)

@@ -107,7 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ELSE
                 IF aggregates:Count > 0 .AND. ;
-                   HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
+                   HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd)
                     RETURN FALSE
                 ENDIF
                 IF inferredFieldDef == NULL

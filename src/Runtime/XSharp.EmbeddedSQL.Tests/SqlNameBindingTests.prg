@@ -2,6 +2,7 @@
 USING System.Collections.Generic
 USING XSharp.Parsers
 USING XSharp.TestSupport
+USING XSharp.VFP
 USING Xunit
 USING Check := Xunit.Assert
 
@@ -25,6 +26,88 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Alias shadows a physical table name", TRUE, {{1,1,9}})
                 SELECT * FROM nb_left a, nb_right nb_left INTO CURSOR nb_out
                 VerifyTable(1, "Unqualified wildcard preserves both sources", TRUE, {{1,9}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CorrelatedPhysicalNames(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_rows (id I, grp I)
+                INSERT INTO nb_rows VALUES (1, 1)
+                INSERT INTO nb_rows VALUES (2, 1)
+                INSERT INTO nb_rows VALUES (3, 2)
+                VAR inner := " FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp)"
+                VAR sql := "SELECT p.id, (SELECT COUNT(*)" + inner + " AS hits, (SELECT q.id" + inner + ;
+                    " AS item FROM nb_rows p ORDER BY 1 INTO CURSOR nb_out"
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                FOR VAR pass := 1 TO 2
+                    DbSelectArea("nb_rows")
+                    DbGoTo(pass)
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(3, "Nearest physical source survives a separate reader", TRUE, {{1,1,1}, {2,1,1}, {3,0,NULL}})
+                    Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                NEXT
+                FOREACH VAR predicate IN <STRING>{"EXISTS", "p.grp IN"}
+                    __SqlSelect("SELECT p.id FROM nb_rows p WHERE " + predicate + " (SELECT q.id" + inner + ;
+                        " ORDER BY 1 INTO CURSOR nb_out")
+                    VerifyTable(2, predicate, TRUE, {{1}, {2}})
+                NEXT
+                SELECT p.id, (SELECT COUNT(*) FROM nb_rows q WHERE q.grp=p.grp AND EXISTS ;
+                    (SELECT r.id FROM nb_rows r WHERE nb_rows.id=1 AND r.grp=q.grp)) AS hits ;
+                    FROM nb_rows p ORDER BY 1 INTO CURSOR nb_out
+                VerifyTable(3, "The nearest of three readers owns the physical name", TRUE, {{1,2}, {2,2}, {3,0}})
+                SELECT p.grp, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp) AS hits, ;
+                    SUM((SELECT SUM(q.id) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp)) AS total ;
+                    FROM nb_rows p GROUP BY p.grp ORDER BY 1 INTO CURSOR nb_out
+                VerifyTable(2, "Grouped output and aggregate inputs use the same source", TRUE, {{1,1,2}, {2,0,NULL}})
+
+                SELECT nb_rows.id, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=nb_rows.grp) AS hits ;
+                    FROM nb_rows ORDER BY 1 INTO CURSOR nb_out
+                VerifyTable(3, "An outer alias wins over an inner physical name", TRUE, {{1,2}, {2,0}, {3,0}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FieldsBeforeAliases(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_sales (id I, qty I)
+                CREATE CURSOR nb_out (marker I)
+                INSERT INTO nb_out VALUES (77)
+                DbSelectArea("nb_sales")
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO nb_sales VALUES (1, 30)
+                        INSERT INTO nb_sales VALUES (2, 20)
+                        INSERT INTO nb_sales VALUES (3, 10)
+                    ENDIF
+                    VAR failure := Check.ThrowsAny<Error>({ =>
+                        SELECT s.id AS qty, COUNT(*) AS hits FROM nb_sales s GROUP BY qty INTO CURSOR nb_out
+                    })
+                    Check.Equal(1807u, failure:SubCode)
+                    failure := Check.ThrowsAny<Error>({ =>
+                        SELECT s.id, COUNT(*) AS qty FROM nb_sales s GROUP BY s.id HAVING qty>1 INTO CURSOR nb_out
+                    })
+                    Check.Equal(1803u, failure:SubCode)
+                NEXT
+                DbSelectArea("nb_out")
+                VerifyTable(1, "Invalid grouping preserves the old result", TRUE, {{77}})
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        DbSelectArea("nb_sales")
+                        Check.True(DbCreateOrder("byqty",, "qty"))
+                        OrdSetFocus(0)
+                    ENDIF
+                    SELECT TOP 1 s.id AS qty, s.qty AS other FROM nb_sales s ORDER BY qty INTO CURSOR nb_out
+                    VerifyTable(1, "The source field drives ordered TOP", TRUE, {{3,10}})
+                NEXT
+                SELECT s.id AS qty, s.qty AS other FROM nb_sales s GROUP BY s.id,s.qty ;
+                    HAVING qty>15 ORDER BY qty INTO CURSOR nb_out
+                VerifyTable(2, "HAVING and ORDER BY bind to the local field", TRUE, {{2,20}, {1,30}})
+                SELECT s.id AS qty, s.qty AS other FROM nb_sales s ORDER BY 1 INTO CURSOR nb_out
+                VerifyTable(3, "Ordinals still name projections", TRUE, {{1,30}, {2,20}, {3,10}})
+                SELECT s.id AS qty, s.qty AS other FROM nb_sales s WHERE s.id!=2 ;
+                    UNION ALL SELECT s.id, s.qty FROM nb_sales s WHERE s.id=2 ORDER BY qty INTO CURSOR nb_out
+                VerifyTable(3, "UNION orders by its output column", TRUE, {{1,30}, {2,20}, {3,10}})
             }, disabled)
             RETURN
 

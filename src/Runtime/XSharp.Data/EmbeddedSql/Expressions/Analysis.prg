@@ -67,6 +67,10 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         IF String.IsNullOrEmpty(nameExpr:Table) .AND. query:FieldSelectionList != NULL
             FOREACH VAR item IN query:FieldSelectionList
                 IF !String.IsNullOrEmpty(item:Alias) .AND. String.Equals(nameExpr:Name, item:Alias, StringComparison.OrdinalIgnoreCase)
+                    // A local source field wins over a result alias, which in turn shadows outer names.
+                    IF SqlAliasScope.HasField(query:TableAliases, nameExpr:Name)
+                        RETURN FALSE
+                    ENDIF
                     expression := item:Expression
                     RETURN TRUE
                 ENDIF

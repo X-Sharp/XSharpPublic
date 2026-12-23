@@ -163,5 +163,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Valid ordinals", TRUE, {{1}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RowAndWrappedAggregates(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_rows (id I, txt C(5) NULL)
+                FOR VAR pass := 0 TO 2
+                    IF pass > 0
+                        INSERT INTO ao_rows VALUES (pass,'abc')
+                    ENDIF
+                    FOREACH VAR term IN <STRING>{"COUNT(*) IS NULL", "id>0 OR COUNT(*)=1", "COUNT(DISTINCT id)=1"}
+                        ExpectError("SELECT id FROM ao_rows WHERE " + term, 1300u)
+                        Check.Equal(1300u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ao_rows SET id=99 WHERE " + term) }):SubCode)
+                        Check.Equal(1300u, Check.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM ao_rows WHERE " + term) }):SubCode)
+                    NEXT
+                    ExpectError("SELECT a.id FROM ao_rows a JOIN ao_rows b ON COUNT(*)=1", 1300u)
+                    ExpectError("SELECT id FROM ao_rows WHERE MAX(id)>0", 1229u)
+                    Check.Equal(1300u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ao_rows SET id=COUNT(*)") }):SubCode)
+                    ExpectError("SELECT SUM(txt)+1 FROM ao_rows", 107u)
+                    ExpectError("SELECT AVG(txt)+1 FROM ao_rows", 107u)
+                    ExpectError("SELECT SUM(.NULL.)+1 FROM ao_rows", 107u)
+                    SELECT COUNT(.NULL.)+1 FROM ao_rows INTO CURSOR ao_out
+                    VerifyTable(1, "Wrapped NULL count", TRUE, {{1}})
+                    IF pass == 2
+                        ExpectError("SELECT NVL(SUM(txt),'xx') FROM ao_rows", 107u)
+                        SELECT id FROM ao_rows GROUP BY id HAVING SUM(txt)='abc' ORDER BY 1 INTO CURSOR ao_out
+                        VerifyTable(2, "Each group has one text input", TRUE, {{1},{2}})
+                        ExpectError("SELECT COUNT(*) FROM ao_rows HAVING SUM(txt)='abc'", 107u)
+                    ELSE
+                        SELECT NVL(SUM(txt),'xx') FROM ao_rows INTO CURSOR ao_out
+                        VerifyTable(1, "Wrapped total uses the first non-NULL input", TRUE, {{IIF(pass == 0,"xx   ","abc  ")}})
+                        SELECT COUNT(*) FROM ao_rows HAVING SUM(txt)='abc' INTO CURSOR ao_out
+                        VerifyTable((DWORD)pass, "Empty HAVING or first operand", TRUE)
+                    ENDIF
+                NEXT
+                SELECT id FROM ao_rows WHERE .T. OR COUNT(id)>0 INTO CURSOR ao_out
+                VerifyTable(2, "Unreached host call", TRUE)
+                ExpectError("SELECT id FROM ao_rows WHERE COUNT(id)>0", 1u)
+                ExpectError("SELECT id FROM ao_rows WHERE SUM(id)>0", 1u)
+                SELECT id, DELETED() AS gone FROM ao_rows WHERE MAX(id,1)>0 AND id<=(SELECT COUNT(*) FROM ao_rows) ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2, "Scalar functions and nested aggregates remain valid", TRUE, {{1,FALSE},{2,FALSE}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

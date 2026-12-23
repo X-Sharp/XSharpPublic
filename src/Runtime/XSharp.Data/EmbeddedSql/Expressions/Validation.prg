@@ -46,6 +46,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF expression == NULL
             RETURN
         ENDIF
+        // In a row expression VFP interprets a plain call as a scalar function.
+        // Aggregate-only syntax must fail even in a short-circuited branch.
+        IF !projection .AND. output == NULL .AND. expression IS SqlAggregateExpressionContext VAR rowCall
+            IF rowCall:IsStar .OR. rowCall:IsDistinct
+                THROW SqlErrors.Create(SqlErrorCode.MissingClosingParenthesis, "Function name is missing ).")
+            ENDIF
+            IF rowCall:FunctionToken:Type == XTokenType.MIN .OR. rowCall:FunctionToken:Type == XTokenType.MAX
+                THROW SqlErrors.Create(SqlErrorCode.TooFewArguments, "Too few arguments.")
+            ENDIF
+        ENDIF
         IF expression IS SqlNameExpressionContext VAR field
             IF output != NULL .AND. SqlExpressionAnalysis.TrySelectAlias(field, output, OUT VAR _)
                 RETURN

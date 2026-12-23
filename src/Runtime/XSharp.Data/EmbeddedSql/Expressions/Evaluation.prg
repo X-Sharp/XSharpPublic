@@ -559,6 +559,9 @@ INTERNAL CLASS SqlExpressionPlan
         IF SELF:ValueEvaluator != NULL
             RETURN SELF:ValueEvaluator:Eval(arguments)
         ENDIF
+        IF SELF:Items:Count == 1 .AND. SqlAggregateState.IsSupported(SELF:FunctionToken:Type)
+            THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Function '" + SELF:FunctionToken:Text + "' is not found.")
+        ENDIF
         VAR source := StringBuilder{}
         source:Append(SELF:FunctionToken:Text)
         source:Append("(")

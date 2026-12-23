@@ -412,6 +412,13 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             node:Kind := SqlExpressionPlanKind.Bool
             node:Subquery := scalarExpression
+        ELSEIF expression IS SqlAggregateExpressionContext VAR rowCall
+            // Grouped calls were bound above. Allow a host function of the same name.
+            node:Kind := SqlExpressionPlanKind.FunctionCall
+            node:FunctionToken := rowCall:FunctionToken
+            node:Items := List<SqlExpressionPlan>{1}
+            node:Items:Add(CompileOperand(rowCall:Argument, context))
+            node:ValueEvaluator := CompileFunctionEvaluator(node:FunctionToken, 1)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             node:Negated := inList:IsNegated
             CompileMembership(node, inList:ValueExpression, inList:Items, context)

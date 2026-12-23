@@ -111,7 +111,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, ;
                 derivedTables, subqueryResults, schemaCache)
-            IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX
+            IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX .OR. ;
+               (arg != NULL .AND. !SqlKeySemantics.IsNumeric(arg:TypeCode))
                 RETURN arg
             ENDIF
             IF arg != NULL
@@ -269,6 +270,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        IF IsUntypedAggregate(expression:Left) .OR. IsUntypedAggregate(expression:Right)
+            THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+        ENDIF
         LOCAL leftIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Left) AS LOGIC
         LOCAL rightIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Right) AS LOGIC
         VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache))
@@ -344,7 +348,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, textType, Math.Max(1, characterLength), 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
         ENDIF
+        IF SqlExpressionContext.Unwrap(expression:Left) IS SqlAggregateExpressionContext .OR. ;
+           SqlExpressionContext.Unwrap(expression:Right) IS SqlAggregateExpressionContext
+            THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+        ENDIF
         RETURN NULL
+
+    PRIVATE STATIC METHOD IsUntypedAggregate(expression AS SqlExpressionContext) AS LOGIC
+        RETURN SqlExpressionContext.Unwrap(expression) IS SqlAggregateExpressionContext VAR call .AND. ;
+            !SqlAggregateState.IsCount(call:FunctionToken:Type) .AND. SqlExpressionAnalysis.IsNullLiteralExpression(call:Argument)
 
     PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;

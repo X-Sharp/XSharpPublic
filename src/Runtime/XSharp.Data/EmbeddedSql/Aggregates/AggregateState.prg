@@ -64,6 +64,11 @@ INTERNAL CLASS SqlAggregateState
             RETURN
         ENDIF
         IF IsTotal(SELF:FunctionType)
+            // Wrapped totals and HAVING can expose a single non-numeric input.
+            // Combining a second value requires a numeric operand.
+            IF SELF:HasValue .OR. (SELF:Count != 0 .AND. !value:IsNumeric)
+                THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+            ENDIF
             IF value:IsNumeric
                 IF SELF:IsCurrency
                     SELF:CurrencyTotal += (System.Decimal)(CURRENCY)value
@@ -76,7 +81,8 @@ INTERNAL CLASS SqlAggregateState
                 ENDIF
                 SELF:Count++
             ELSE
-                THROW NumericOperandError(SELF:FunctionType)
+                SELF:HasValue := TRUE
+                SELF:Value := value
             ENDIF
             RETURN
         ENDIF
@@ -94,6 +100,9 @@ INTERNAL CLASS SqlAggregateState
         RETURN
 
     INTERNAL METHOD Result(hasInputRows AS LOGIC, kind AS XTokenType) AS USUAL
+        IF SELF:HasValue .AND. IsTotal(kind)
+            RETURN SELF:Value
+        ENDIF
         SWITCH kind
         CASE XTokenType.COUNT
         CASE XTokenType.CNT

@@ -117,7 +117,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
                expression IS SqlBetweenExpressionContext .OR. expression IS SqlInListExpressionContext .OR. ;
-               expression IS SqlCastExpressionContext .OR. ;
+               expression IS SqlCastExpressionContext .OR. expression IS SqlAggregateExpressionContext .OR. ;
                (expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL) .OR. ;
                (expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
                 CanonicalOperator(prefix:Op:Type) == XTokenType.NOT)

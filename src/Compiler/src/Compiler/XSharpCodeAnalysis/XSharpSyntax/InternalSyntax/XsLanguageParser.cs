@@ -533,8 +533,10 @@ namespace XSharp.Syntax.InternalSyntax
         /// The token at <paramref name="offset"/> is an identifier (XSharp.g4 1220): ID, a keyword that X# accepts as an identifier, or
         /// a type keyword where <see cref="TypeKeywordIsName"/>.
         /// </summary>
-        private bool IsIdentifierAt(int offset)
-            => IsIdentifierLike(PeekKind(offset)) || (TypeKeywordIsName && IsTypeKeyword(PeekKind(offset)));
+        private bool IsIdentifierAt(int offset) => IsIdentifier(PeekKind(offset));
+
+        /// <summary><see cref="IsIdentifierAt"/> for the kind of a token that is already read.</summary>
+        private bool IsIdentifier(XsSyntaxKind kind) => IsIdentifierLike(kind) || (TypeKeywordIsName && IsTypeKeyword(kind));
 
         /// <summary>
         /// A type keyword (DATE, STRING, ARRAY, ...) is also a name: in the dialects without TYPE(value) conversions, the opposite of

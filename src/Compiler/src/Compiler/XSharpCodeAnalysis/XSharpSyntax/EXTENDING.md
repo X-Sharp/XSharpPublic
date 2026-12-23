@@ -193,8 +193,8 @@ The tree transformation still walks ANTLR's context classes, but reads a bridged
 Before that, the parser has to tell the cast from a call of a function `Cast()`. ANTLR tries the alternatives; the new parser looks
 ahead once (`IsFoxCastAt`): an `AS` directly between the parentheses makes it a cast. To find such a rule, look for everything else in
 the grammar that can put the same token there, and exclude it: the type of a query source (`Cast(FROM i AS INT IN x SELECT i)`), of an
-`OUT` argument (`Cast(OUT y AS INT)`) and of a codeblock parameter (inside its braces). Do not end the search at a token that an
-operand can contain (the comma of `Dictionary<INT, STRING>{}`). Each of these is a row of `FoxCast_BridgedTreeEqualsAntlr`.
+`OUT` argument (`Cast(OUT y AS INT)`, `Cast(OUT m.y AS INT)`) and of a codeblock parameter (inside its braces). Do not end the
+search at a token that an operand can contain (the comma of `Dictionary<INT, STRING>{}`). Each of these is a row of `FoxCast_BridgedTreeEqualsAntlr`.
 
 1. **Bridge** (`ContextBridge.Expressions.cs`, `case FoxCastExpressionSyntax`): build the context with `Origin(...)`, which gives
    it a side object (`XsNode`) with the link to the node, and its children with `ChildExpr` (or `Child(...)`), so that they are

@@ -14378,21 +14378,24 @@ namespace XSharp.Syntax.InternalSyntax
     /// <summary>
     /// An argument (XSharp.g4 namedArgument): [REF | OUT] [expr], OUT VAR name (VarKeyword, Identifier), OUT name AS Type
     /// (Identifier, AsKeyword, Type) and OUT NULL (Expression the NULL literal). Expression is null in the two declaration
-    /// forms; all fields are null for an omitted argument as in Foo(1,,3).
+    /// forms; all fields are null for an omitted argument as in Foo(1,,3). MKeyword and MDotToken are the FoxPro M. prefix of the
+    /// name in the two declaration forms (XSharp.g4 varidentifier).
     /// </summary>
     internal sealed partial class ArgumentSyntax : XsGreenNode
     {
         internal readonly XsGreenToken? refKindKeyword;
         internal readonly XsGreenToken? varKeyword;
+        internal readonly XsGreenToken? mKeyword;
+        internal readonly XsGreenToken? mDotToken;
         internal readonly XsGreenToken? identifier;
         internal readonly XsGreenToken? asKeyword;
         internal readonly TypeSyntax? type;
         internal readonly ExpressionSyntax? expression;
 
-        internal ArgumentSyntax(XsSyntaxKind kind, XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+        internal ArgumentSyntax(XsSyntaxKind kind, XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? mKeyword, XsGreenToken? mDotToken, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
           : base(kind, diagnostics, annotations)
         {
-            this.SlotCount = 6;
+            this.SlotCount = 8;
             if (refKindKeyword != null)
             {
                 this.AdjustFlagsAndWidth(refKindKeyword);
@@ -14402,6 +14405,16 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 this.AdjustFlagsAndWidth(varKeyword);
                 this.varKeyword = varKeyword;
+            }
+            if (mKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(mKeyword);
+                this.mKeyword = mKeyword;
+            }
+            if (mDotToken != null)
+            {
+                this.AdjustFlagsAndWidth(mDotToken);
+                this.mDotToken = mDotToken;
             }
             if (identifier != null)
             {
@@ -14425,10 +14438,10 @@ namespace XSharp.Syntax.InternalSyntax
             }
         }
 
-        internal ArgumentSyntax(XsSyntaxKind kind, XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
+        internal ArgumentSyntax(XsSyntaxKind kind, XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? mKeyword, XsGreenToken? mDotToken, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
           : base(kind)
         {
-            this.SlotCount = 6;
+            this.SlotCount = 8;
             if (refKindKeyword != null)
             {
                 this.AdjustFlagsAndWidth(refKindKeyword);
@@ -14438,6 +14451,16 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 this.AdjustFlagsAndWidth(varKeyword);
                 this.varKeyword = varKeyword;
+            }
+            if (mKeyword != null)
+            {
+                this.AdjustFlagsAndWidth(mKeyword);
+                this.mKeyword = mKeyword;
+            }
+            if (mDotToken != null)
+            {
+                this.AdjustFlagsAndWidth(mDotToken);
+                this.mDotToken = mDotToken;
             }
             if (identifier != null)
             {
@@ -14463,6 +14486,8 @@ namespace XSharp.Syntax.InternalSyntax
 
         public XsGreenToken? RefKindKeyword => this.refKindKeyword;
         public XsGreenToken? VarKeyword => this.varKeyword;
+        public XsGreenToken? MKeyword => this.mKeyword;
+        public XsGreenToken? MDotToken => this.mDotToken;
         public XsGreenToken? Identifier => this.identifier;
         public XsGreenToken? AsKeyword => this.asKeyword;
         public TypeSyntax? Type => this.type;
@@ -14473,20 +14498,22 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 0 => this.refKindKeyword,
                 1 => this.varKeyword,
-                2 => this.identifier,
-                3 => this.asKeyword,
-                4 => this.type,
-                5 => this.expression,
+                2 => this.mKeyword,
+                3 => this.mDotToken,
+                4 => this.identifier,
+                5 => this.asKeyword,
+                6 => this.type,
+                7 => this.expression,
                 _ => null,
             };
 
         internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.ArgumentSyntax(this, parent, position);
 
-        public ArgumentSyntax Update(XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
+        public ArgumentSyntax Update(XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? mKeyword, XsGreenToken? mDotToken, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
         {
-            if (refKindKeyword != this.RefKindKeyword || varKeyword != this.VarKeyword || identifier != this.Identifier || asKeyword != this.AsKeyword || type != this.Type || expression != this.Expression)
+            if (refKindKeyword != this.RefKindKeyword || varKeyword != this.VarKeyword || mKeyword != this.MKeyword || mDotToken != this.MDotToken || identifier != this.Identifier || asKeyword != this.AsKeyword || type != this.Type || expression != this.Expression)
             {
-                var newNode = XsSyntaxFactory.Argument(refKindKeyword, varKeyword, identifier, asKeyword, type, expression);
+                var newNode = XsSyntaxFactory.Argument(refKindKeyword, varKeyword, mKeyword, mDotToken, identifier, asKeyword, type, expression);
                 var diags = GetDiagnostics();
                 if (diags?.Length > 0)
                     newNode = newNode.WithDiagnosticsGreen(diags);
@@ -14500,10 +14527,10 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
-            => new ArgumentSyntax(this.Kind, this.refKindKeyword, this.varKeyword, this.identifier, this.asKeyword, this.type, this.expression, diagnostics, GetAnnotations());
+            => new ArgumentSyntax(this.Kind, this.refKindKeyword, this.varKeyword, this.mKeyword, this.mDotToken, this.identifier, this.asKeyword, this.type, this.expression, diagnostics, GetAnnotations());
 
         internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
-            => new ArgumentSyntax(this.Kind, this.refKindKeyword, this.varKeyword, this.identifier, this.asKeyword, this.type, this.expression, GetDiagnostics(), annotations);
+            => new ArgumentSyntax(this.Kind, this.refKindKeyword, this.varKeyword, this.mKeyword, this.mDotToken, this.identifier, this.asKeyword, this.type, this.expression, GetDiagnostics(), annotations);
     }
 
     /// <summary>
@@ -20757,12 +20784,12 @@ namespace XSharp.Syntax.InternalSyntax
             return new InvocationExpressionSyntax(XsSyntaxKind.InvocationExpression, expression, openParenToken, arguments.Node, closeParenToken);
         }
 
-        public static ArgumentSyntax Argument(XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
+        public static ArgumentSyntax Argument(XsGreenToken? refKindKeyword, XsGreenToken? varKeyword, XsGreenToken? mKeyword, XsGreenToken? mDotToken, XsGreenToken? identifier, XsGreenToken? asKeyword, TypeSyntax? type, ExpressionSyntax? expression)
         {
 #if DEBUG
 #endif
 
-            return new ArgumentSyntax(XsSyntaxKind.Argument, refKindKeyword, varKeyword, identifier, asKeyword, type, expression);
+            return new ArgumentSyntax(XsSyntaxKind.Argument, refKindKeyword, varKeyword, mKeyword, mDotToken, identifier, asKeyword, type, expression);
         }
 
         public static MemberAccessExpressionSyntax MemberAccessExpression(XsSyntaxKind kind, ExpressionSyntax expression, XsGreenToken operatorToken, ExpressionSyntax name)
@@ -29339,7 +29366,8 @@ namespace XSharp.Syntax
     /// <summary>
     /// An argument (XSharp.g4 namedArgument): [REF | OUT] [expr], OUT VAR name (VarKeyword, Identifier), OUT name AS Type
     /// (Identifier, AsKeyword, Type) and OUT NULL (Expression the NULL literal). Expression is null in the two declaration
-    /// forms; all fields are null for an omitted argument as in Foo(1,,3).
+    /// forms; all fields are null for an omitted argument as in Foo(1,,3). MKeyword and MDotToken are the FoxPro M. prefix of the
+    /// name in the two declaration forms (XSharp.g4 varidentifier).
     /// </summary>
     /// <remarks>
     /// <para>This node is associated with the following syntax kinds:</para>
@@ -29375,12 +29403,30 @@ namespace XSharp.Syntax
             }
         }
 
+        public SyntaxToken MKeyword
+        {
+            get
+            {
+                var slot = ((InternalSyntax.ArgumentSyntax)this.Green).mKeyword;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(2), GetChildIndex(2)) : default;
+            }
+        }
+
+        public SyntaxToken MDotToken
+        {
+            get
+            {
+                var slot = ((InternalSyntax.ArgumentSyntax)this.Green).mDotToken;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(3), GetChildIndex(3)) : default;
+            }
+        }
+
         public SyntaxToken Identifier
         {
             get
             {
                 var slot = ((InternalSyntax.ArgumentSyntax)this.Green).identifier;
-                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(2), GetChildIndex(2)) : default;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(4), GetChildIndex(4)) : default;
             }
         }
 
@@ -29389,27 +29435,27 @@ namespace XSharp.Syntax
             get
             {
                 var slot = ((InternalSyntax.ArgumentSyntax)this.Green).asKeyword;
-                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(3), GetChildIndex(3)) : default;
+                return slot != null ? new SyntaxToken(this, slot, GetChildPosition(5), GetChildIndex(5)) : default;
             }
         }
 
-        public TypeSyntax? Type => GetRed(ref this.type, 4);
+        public TypeSyntax? Type => GetRed(ref this.type, 6);
 
-        public ExpressionSyntax? Expression => GetRed(ref this.expression, 5);
+        public ExpressionSyntax? Expression => GetRed(ref this.expression, 7);
 
         internal override SyntaxNode? GetNodeSlot(int index)
             => index switch
             {
-                4 => GetRed(ref this.type, 4),
-                5 => GetRed(ref this.expression, 5),
+                6 => GetRed(ref this.type, 6),
+                7 => GetRed(ref this.expression, 7),
                 _ => null,
             };
 
         internal override SyntaxNode? GetCachedSlot(int index)
             => index switch
             {
-                4 => this.type,
-                5 => this.expression,
+                6 => this.type,
+                7 => this.expression,
                 _ => null,
             };
     }

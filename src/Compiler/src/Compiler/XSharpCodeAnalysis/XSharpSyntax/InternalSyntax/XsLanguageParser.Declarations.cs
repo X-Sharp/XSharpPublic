@@ -346,12 +346,12 @@ namespace XSharp.Syntax.InternalSyntax
                 case AttributeOwner.EnumMember:
                     return IsNameLike(kind);
                 case AttributeOwner.Parameter:
-                    return IsIdentifierLike(kind) || kind == XsSyntaxKind.SELF;     // [attributes] SELF name (extension method)
+                    return IsIdentifier(kind) || kind == XsSyntaxKind.SELF;     // [attributes] SELF name (extension method)
                 case AttributeOwner.Accessor:
                     return IsAccessorModifier(kind) || kind is XsSyntaxKind.GET or XsSyntaxKind.SET or XsSyntaxKind.INIT or XsSyntaxKind.ADD
                         or XsSyntaxKind.REMOVE or XsSyntaxKind.UDCSEP;
                 default:
-                    return IsIdentifierLike(kind);       // IN and OUT are soft keywords
+                    return IsIdentifier(kind);       // IN and OUT are soft keywords
             }
         }
 
@@ -681,7 +681,7 @@ namespace XSharp.Syntax.InternalSyntax
                 while (true)
                 {
                     var expression = CurrentKind is XsSyntaxKind.COMMA or XsSyntaxKind.RBRKT || IsEndOfStatement ? null : ParseExpression();
-                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, expression));
+                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, null, null, expression));
                     if (CurrentKind == XsSyntaxKind.COMMA && separatorKind != XsSyntaxKind.RBRKT)
                     {
                         separatorKind = XsSyntaxKind.COMMA;

@@ -348,8 +348,9 @@ namespace XSharp.Syntax.Tests
                     return $"AsType[{Shape(a.Expression)}, {Shape(a.Type)}]";
                 case ArgumentSyntax a:
                     {
-                        var inner = a.VarKeyword.Kind() != XsSyntaxKind.None ? "Var " + (a.Identifier.IsMissing ? "?" : a.Identifier.Text)
-                            : a.AsKeyword.Kind() != XsSyntaxKind.None ? a.Identifier.Text + " As " + Shape(a.Type)
+                        var prefix = a.MKeyword.Kind() != XsSyntaxKind.None ? a.MKeyword.Text + a.MDotToken.Text : "";
+                        var inner = a.VarKeyword.Kind() != XsSyntaxKind.None ? "Var " + prefix + (a.Identifier.IsMissing ? "?" : a.Identifier.Text)
+                            : a.AsKeyword.Kind() != XsSyntaxKind.None ? prefix + a.Identifier.Text + " As " + Shape(a.Type)
                             : a.Expression is LiteralExpressionSyntax { Token.RawKind: (int)XsSyntaxKind.NULL } ? "Null"
                             : a.Expression != null ? Shape(a.Expression) : "Empty";
                         return a.RefKindKeyword.Kind() switch

@@ -1418,13 +1418,18 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private (XsGreenToken? MKeyword, XsGreenToken? MDot) TryEatFoxMPrefix()
         {
-            if (CurrentKind == XsSyntaxKind.FOX_M && PeekKind(1) == XsSyntaxKind.DOT && (IsIdentifierLike(PeekKind(2)) || IsTypeKeyword(PeekKind(2))))
+            if (IsFoxMPrefixAt(0))
             {
                 var m = EatToken();
                 return (m, EatToken());
             }
             return (null, null);
         }
+
+        /// <summary>The token at <paramref name="offset"/> starts an M. prefix with a name behind it (<see cref="TryEatFoxMPrefix"/>).</summary>
+        private bool IsFoxMPrefixAt(int offset)
+            => PeekKind(offset) == XsSyntaxKind.FOX_M && PeekKind(offset + 1) == XsSyntaxKind.DOT &&
+                (IsIdentifierLike(PeekKind(offset + 2)) || IsTypeKeyword(PeekKind(offset + 2)));
 
         /// <summary>
         /// The dims of a FoxPro array in parentheses, after the '(' (XSharp.g4 localvar {IsFox}?, foxdimvar): expression {, expression}, an
@@ -1438,7 +1443,7 @@ namespace XSharp.Syntax.InternalSyntax
                 while (true)
                 {
                     var expression = CurrentKind is XsSyntaxKind.COMMA or XsSyntaxKind.RPAREN || IsEndOfStatement ? null : ParseExpression();
-                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, expression));
+                    builder.Add(XsSyntaxFactory.Argument(null, null, null, null, null, null, null, expression));
                     if (CurrentKind != XsSyntaxKind.COMMA)
                     {
                         break;

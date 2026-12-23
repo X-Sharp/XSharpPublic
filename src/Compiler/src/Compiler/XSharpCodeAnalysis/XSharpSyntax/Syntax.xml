@@ -2004,12 +2004,15 @@
       <summary>
         An argument (XSharp.g4 namedArgument): [REF | OUT] [expr], OUT VAR name (VarKeyword, Identifier), OUT name AS Type
         (Identifier, AsKeyword, Type) and OUT NULL (Expression the NULL literal). Expression is null in the two declaration
-        forms; all fields are null for an omitted argument as in Foo(1,,3).
+        forms; all fields are null for an omitted argument as in Foo(1,,3). MKeyword and MDotToken are the FoxPro M. prefix of the
+        name in the two declaration forms (XSharp.g4 varidentifier).
       </summary>
     </TypeComment>
     <Kind Name="Argument"/>
     <Field Name="RefKindKeyword" Type="SyntaxToken" Optional="true"/>
     <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
     <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
     <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
     <Field Name="Type" Type="TypeSyntax" Optional="true"/>

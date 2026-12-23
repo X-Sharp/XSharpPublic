@@ -1131,12 +1131,12 @@ namespace XSharp.Syntax.Bridge
                 {
                     ctx.Var = Match(ctx, arg.VarKeyword);
                     int idAt = _pos;
-                    ctx.Id = Child(Varidentifier(ctx, default, default, arg.Identifier), arg.Identifier!, idAt);
+                    ctx.Id = Child(Varidentifier(ctx, arg.MKeyword, arg.MDotToken, arg.Identifier), arg.Identifier!, idAt);
                 }
                 else
                 {
                     int idAt = _pos;
-                    ctx.Id = Child(Varidentifier(ctx, default, default, arg.Identifier), arg.Identifier!, idAt);
+                    ctx.Id = Child(Varidentifier(ctx, arg.MKeyword, arg.MDotToken, arg.Identifier), arg.Identifier!, idAt);
                     Match(ctx, arg.AsKeyword);
                     int typeAt = _pos;
                     ctx.Type = Child(Datatype(ctx, arg.Type!), arg.Type!, typeAt);

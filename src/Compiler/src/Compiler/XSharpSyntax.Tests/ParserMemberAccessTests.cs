@@ -372,6 +372,9 @@ namespace XSharp.Syntax.Tests
             Assert.Equal("Invocation[MemberAccess(:)[Binary(->)[Name, Name], Name], Args(2)]", Shape("m->a:Redim(5, 2)"));
             Assert.Equal("Assignment[Binary(->)[Paren[Name], Name], Literal]", Shape("(nArea)->LastName := \"x\""));
             Assert.Equal("Binary(+)[Binary(->)[Name, Name], Literal]", Shape("RETURN a->b + 1"));
+            // behind FIELD also in front of '(': the call applies to the field
+            Assert.Equal("Invocation[Binary(->)[Name, Name], Args(1)]", Shape("RETURN FIELD->b(1)"));
+            Assert.Equal("Assignment[Invocation[Binary(->)[Name, Binary(->)[Name, Name]], Args(1)], Literal]", Shape("_FIELD->a->b(1) := 5"));
             // #aliasedExpr: the rest of the expression
             Assert.Equal("Binary(.and.)[Name, Binary(->)[Name, Binary(==)[Invocation[Name, Args(0)], Literal]]]", Shape("RETURN lTest .and. alias->RecNo() == 1"));
             Assert.Equal("Binary(->)[Paren[MemberAccess(:)[Name, Name]], Assignment[Name, Literal]]", Shape("(SELF:cAlias)->row := \"def\""));

@@ -3060,7 +3060,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (o.Token(arg.Identifier) != null || o.Token(arg.VarKeyword) != null || arg.Type != null)
             {
                 var type = o.Token(arg.VarKeyword) != null ? null : o.Context<XP.DatatypeContext>(arg.Type);
-                return (refOut, null, o.Context<XP.VaridentifierContext>(arg.Identifier), type, null);
+                var id = o.Context<XP.VaridentifierContext>(arg.Identifier, arg.MKeyword.Node != null ? arg.MKeyword : arg.Identifier);
+                return (refOut, null, id, type, null);
             }
             if (refOut != null && refOut.Type == XP.OUT && arg.Expression is XS.LiteralExpressionSyntax nl && o.Token(nl.Token).Type == XP.NULL)
             {

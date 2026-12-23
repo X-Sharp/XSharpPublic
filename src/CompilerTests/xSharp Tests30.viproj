@@ -146570,11 +146570,10 @@ CopyToBin = 0
 [F002 - FoxPro SET function modes and SET TEXTMERGE macro References]
 ReferenceGAC = CLR4,System,1,0,4.0.0.0
 ReferenceGAC = CLR4,System.Core,1,0,4.0.0.0
-ReferenceGAC = CLR4,XSharp.Core,1,0,3.0.0.0
-ReferenceGAC = CLR4,XSharp.RT,1,0,3.0.0.0
-ReferenceGAC = CLR4,XSharp.VFP,1,0,3.0.0.0
-ReferenceGAC = CLR4,XSharp.Rdd,1,0,3.0.0.0
-ReferenceGAC = CLR4,XSharp.Data,1,0,3.0.0.0
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.Core.dll,1,1
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.Data.dll,1,1
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.RT.dll,1,1
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.VFP.dll,1,1
 [F002 - FoxPro SET function modes and SET TEXTMERGE macro Resources]
 [F002 - FoxPro SET function modes and SET TEXTMERGE macro Native Resources]
 [F002 - FoxPro SET function modes and SET TEXTMERGE macro License files]
@@ -149956,24 +149955,24 @@ ENDApplication = D006 - Primary constructor and no parameter  type
 ApplicationGroup = A95A4D23-3574-40FD-B873-22D28ACCA212
 ; ************** APPLICATION D008 - Ellipsis in the parameter list of a property or indexer *************
 Application = D008 - Ellipsis in the parameter list of a property or indexer
-GalleryName =
-GalleryPage =
-GalleryDefaultName =
+GalleryName = 
+GalleryPage = 
+GalleryDefaultName = 
 Target = 0
 Platform = AnyCPU
 Language = XSharp
 Runtime = CLR4
-NetVersion =
+NetVersion = 
 Dialect = Core
 Folder = %ProjectPath%\Applications\D008\
 PrgSubFolder = \Prg
-ResourcesSubFolder =
-Description =
-NameSpace =
+ResourcesSubFolder = 
+Description = 
+NameSpace = 
 Assembly = D008
-Extension =
-ApplicationIcon =
-OutputFolder =
+Extension = 
+ApplicationIcon = 
+OutputFolder = 
 Frameworks = 1
 GUID = 064C9F82-D255-4C67-BEF1-AF77FD1CD610
 IncludeInProjectBuild = 1
@@ -149981,11 +149980,11 @@ IncludeInProjectSearch = 1
 IncludeInProjectExport = 1
 EmitAssemblyProperties = 0
 EmitNetVersion = 0
-IncludePath =
-StdDefsFile =
-AppToRun =
+IncludePath = 
+StdDefsFile = 
+AppToRun = 
 SignAssembly = 0
-KeyFile =
+KeyFile = 
 
 [ExportOptions]
 ExportResources = 0
@@ -150125,8 +150124,9 @@ ReferenceGAC = CLR4,System.Core,1,0,4.0.0.0
 ReferenceGAC = CLR4,XSharp.Core,1,0,3.0.0.0
 ReferenceGAC = CLR4,XSharp.RT,1,0,3.0.0.0
 ReferenceGAC = CLR4,XSharp.VFP,1,0,3.0.0.0
-ReferenceGAC = CLR4,XSharp.Rdd,1,0,3.0.0.0
 ReferenceGAC = CLR4,XSharp.Data,1,0,3.0.0.0
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.Rdd.dll,1,1
+ReferenceBrowse = E:\XSharp\Dev\src\CompilerTests\Runtime\XSharp.MacroCompiler.dll,1,1
 [F001 - FoxPro INSERT BLANK and TEXT clause order Resources]
 [F001 - FoxPro INSERT BLANK and TEXT clause order Native Resources]
 [F001 - FoxPro INSERT BLANK and TEXT clause order License files]
@@ -151087,24 +151087,24 @@ ENDApplication = C975 - Failed to emit module problem with incorrect code and LO
 ApplicationGroup = A95A4D23-3574-40FD-B873-22D28ACCA212
 ; ************** APPLICATION D009 - Compiler crash with PCount() inside an interpolated string *************
 Application = D009 - Compiler crash with PCount() inside an interpolated string
-GalleryName =
-GalleryPage =
-GalleryDefaultName =
+GalleryName = 
+GalleryPage = 
+GalleryDefaultName = 
 Target = 0
 Platform = AnyCPU
 Language = XSharp
 Runtime = CLR4
-NetVersion =
+NetVersion = 
 Dialect = VO
 Folder = %ProjectPath%\Applications\D009\
 PrgSubFolder = \Prg
-ResourcesSubFolder =
-Description =
-NameSpace =
+ResourcesSubFolder = 
+Description = 
+NameSpace = 
 Assembly = D009
-Extension =
-ApplicationIcon =
-OutputFolder =
+Extension = 
+ApplicationIcon = 
+OutputFolder = 
 Frameworks = 1
 GUID = 3FFE5976-3407-4290-8991-CA4FFA3F03BB
 IncludeInProjectBuild = 1
@@ -151112,11 +151112,11 @@ IncludeInProjectSearch = 1
 IncludeInProjectExport = 1
 EmitAssemblyProperties = 0
 EmitNetVersion = 0
-IncludePath =
-StdDefsFile =
-AppToRun =
+IncludePath = 
+StdDefsFile = 
+AppToRun = 
 SignAssembly = 0
-KeyFile =
+KeyFile = 
 
 [ExportOptions]
 ExportResources = 0

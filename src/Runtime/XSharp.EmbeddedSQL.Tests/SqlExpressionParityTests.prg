@@ -323,5 +323,40 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(1, (INT)_TALLY)
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CompatibilityExtensions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_rows (grp I, amt I)
+                INSERT INTO xp_rows VALUES (1,5)
+                INSERT INTO xp_rows VALUES (1,9)
+                INSERT INTO xp_rows VALUES (2,3)
+                CREATE CURSOR xp_keys (k I)
+                INSERT INTO xp_keys VALUES (1)
+                CREATE CURSOR xp_other (k I)
+                INSERT INTO xp_other VALUES (2)
+                FOREACH VAR predicate IN <STRING>{"(SELECT k FROM xp_keys)=grp", "grp=(SELECT k FROM xp_keys)"}
+                    __SqlSelect("SELECT amt FROM xp_rows WHERE " + predicate + " ORDER BY amt INTO CURSOR xp_out")
+                    VerifyTable(2, predicate, TRUE, {{5},{9}})
+                NEXT
+                FOREACH VAR predicate IN <STRING>{"grp IN (SELECT k FROM xp_keys UNION SELECT k FROM xp_other)", ;
+                    "grp IN (SELECT k FROM xp_keys) OR grp IN (SELECT k FROM xp_other)"}
+                    __SqlSelect("SELECT amt FROM xp_rows WHERE " + predicate + " ORDER BY amt INTO CURSOR xp_out")
+                    VerifyTable(3, predicate, TRUE, {{3},{5},{9}})
+                NEXT
+                FOREACH VAR ordering IN <STRING>{"SUM(amt)", "total"}
+                    __SqlSelect("SELECT grp,SUM(amt) AS total FROM xp_rows GROUP BY grp ORDER BY " + ordering + " INTO CURSOR xp_out")
+                    VerifyTable(2, ordering, TRUE, {{2,3},{1,14}})
+                NEXT
+                FOREACH VAR joined IN <STRING>{"$1e2", "$0x12"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + joined + " FROM xp_keys INTO CURSOR xp_out") })
+                    Check.Equal(36u, failure:SubCode)
+                NEXT
+                __SqlSelect("SELECT $1 AS e2, $0 AS x12 FROM xp_keys INTO CURSOR xp_out")
+                Check.Equal(1, (INT)FieldPos("e2"))
+                Check.Equal(2, (INT)FieldPos("x12"))
+                VerifyTable(1, "Explicit Currency aliases", TRUE, {{$1,$0}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

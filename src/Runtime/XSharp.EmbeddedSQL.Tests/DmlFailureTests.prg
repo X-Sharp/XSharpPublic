@@ -1189,6 +1189,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 TRY
                     UPDATE df_rows SET hit=0 WHERE SqlParityProbe(id)<0
                     XunitAssert.Equal("1,2,3", String.Join(",", DifferentialTests.Calls))
+                    DifferentialTests.Calls:Clear()
+                    DbGoTo(1)
+                    DELETE FROM df_rows WHERE id<>1 AND SqlParityProbe(id)<0
+                    XunitAssert.Equal("2,3", String.Join(",", DifferentialTests.Calls))
+                    XunitAssert.Equal(0, (INT)_TALLY)
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

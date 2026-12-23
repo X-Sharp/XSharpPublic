@@ -21,12 +21,19 @@ Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `
 - `NVL` and `EVL` evaluate both arguments. `NVL` substitutes for NULL. `EVL` substitutes for an empty value and preserves NULL. `IIF` and `ICASE` evaluate only the chosen result. `VARTYPE(expr, .T.)` reports a known declared type for a NULL value.
 - VFP 9 can size character results from the branch selected on the first physical record, even when a filter excludes it. This can truncate later values. Use an explicit `CAST` for a fixed width. X# retains the wider inferred definition when choosing a branch would require calling user code, reading multiple sources or repositioning an unsafe source.
 - X# keeps sufficient numeric width and scale for both branches. VFP 9 can choose `N(1,0)` for `NVL(price, 0)` when the first price is NULL and display asterisks for later prices. X# also keeps an inferred type for `IIF` and `ICASE` when the selected branch is an untyped NULL. VFP 9 can report error 1890.
+- SQL `IN` and `NOT IN` stop evaluating list expressions at the first match. A NULL item leaves later matches reachable. `INLIST` evaluates every argument.
 - X# keeps the host `=` comparison for `INLIST` and accepts more than 25 list items. VFP 9 SQL uses SET ANSI for string membership regardless of SET EXACT and rejects a 26th list item with error 1230. Use the SQL `IN` operator for SQL string comparisons in X#.
 - X# infers nullable DateTime, Date and Numeric columns for `DTOT(.NULL.)`, `TTOD(.NULL.)` and `ROUND(.NULL., 0)`, respectively, even for empty results. VFP 9 can reject projections of untyped NULL with error 1890. A NULL in a typed field propagates through these functions.
 
 X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in UPDATE assignments. VFP 9 rejects these infix forms in SET. String comparisons in assignments follow SET ANSI.
 
+VFP 9 can call a user function twice on the starting record while preparing an `UPDATE` or `DELETE`, even in a branch the scan skips. X# checks built-in predicates on the starting record when safe. It skips this extra check for predicates containing user functions, object properties or subqueries to avoid repeating side effects. An error in such a predicate can surface during the scan after earlier rows have changed.
+
 ## Numeric projections and overflow
+
+Currency literals such as `$12.50`, `-$1.25` and `$-1.25` project as `Y(8,4)`. X# rounds halfway values away from zero at four decimal places and reports error 1988 if the rounded magnitude exceeds `922337203685477.5807`. Between character expressions, `$` still tests for a substring.
+
+Use explicit aliases after Currency literals. VFP 9 reads `SELECT $1e2` as `SELECT $1 AS e2` and `$0x12` as `$0 AS x12`. X# rejects the joined forms with error 36. Both engines accept the explicit aliases.
 
 Integer casts and direct integer AVG projections truncate toward zero. For an Integer column `id` containing 1 and 2, `AVG(id)` projects 1 and `AVG(id) + 0.0` yields 1.5. Negation and function calls produce numeric operands, so `AVG(-id)` yields -1.5 and `AVG(ABS(id))` yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
 
@@ -513,6 +520,14 @@ X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking ro
 X# accepts correlated subqueries directly in grouped `HAVING` and `ORDER BY` expressions. VFP 9 rejects these forms with error 1810. A projected scalar subquery referenced by its alias in `HAVING` works in both engines.
 
 X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+
+These examples use integer keys. Each portable form returns the same rows in X# and VFP 9.
+
+| X# extension | Portable form | VFP 9 error for the extension |
+|---|---|---|
+| `WHERE (SELECT k FROM xp_keys) = grp` | `WHERE grp = (SELECT k FROM xp_keys)` | 1810 |
+| `WHERE grp IN (SELECT k FROM xp_keys UNION SELECT k FROM xp_other)` | `WHERE grp IN (SELECT k FROM xp_keys) OR grp IN (SELECT k FROM xp_other)` | 1813 |
+| `ORDER BY SUM(amt)` | Project `SUM(amt) AS total` and use `ORDER BY total` | 1808 |
 
 ## Filtered SELECT cursors and result materialization
 

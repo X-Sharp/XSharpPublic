@@ -241,6 +241,11 @@ namespace XSharp.Syntax.Tests
         [InlineData("#define A 1 + 1\r\n#if A * 2 == 4\r\nx\r\n#endif\r\n")]
         [InlineData("#define A 2\r\n#if A * A == 4\r\nx\r\n#endif\r\n")]
         [InlineData("#define A\r\n#undef A\r\n#if A\r\nx\r\n#endif\r\n")]
+        // a define whose value is another define
+        [InlineData("#define RAW 0\r\n#define MODE RAW\r\n#if MODE\r\nx\r\n#else\r\ny\r\n#endif\r\n")]
+        [InlineData("#define MODE RAW\r\n#define RAW COOKED + 1\r\n#define COOKED 1\r\n#if MODE == 2\r\nx\r\n#else\r\ny\r\n#endif\r\n")]
+        [InlineData("#define B 1\r\n#define A B + B\r\n#if A == 2\r\nx\r\n#endif\r\n")]
+        [InlineData("#define EMPTY\r\n#define A EMPTY\r\n#if A\r\nx\r\n#endif\r\n")]
         public void Conditionals_IfLines_SameAsAntlr(string text)
         {
             foreach (var dialect in s_dialects)
@@ -275,8 +280,18 @@ namespace XSharp.Syntax.Tests
             }
             // an unsupported #if under an inactive parent still stops the pass: the preprocessor evaluates it
             Assert.Equal(route, RunNative("#ifdef U\r\n" + text + "#endif\r\n", Options("Core")).Route);
-            // a name defined to an identifier is not expanded again
+            // a define whose value is an undefined name: the name stays in the expression
             Assert.Equal(XsLexRoute.AntlrIfExpression, RunNative("#define A FOO\r\n#if A\r\nx\r\n#endif\r\n", Options("Core")).Route);
+        }
+
+        [Theory]
+        [InlineData("#define A A\r\n#if A\r\nx\r\n#endif\r\n", "")]
+        [InlineData("#define A B\r\n#define B A\r\n#if A\r\nx\r\n#endif\r\n", "")]
+        [InlineData("#define A b\r\n#define B a\r\n#if A\r\nx\r\n#endif\r\n", "vo8+")]      // case insensitive defines
+        public void Conditionals_IfRecursiveDefine_Ends(string text, string option)
+        {
+            var options = option == "" ? Options("VO") : Options("VO", option);
+            Assert.Equal(XsLexRoute.AntlrIfExpression, RunNative(text, options).Route);
         }
 
         public static IEnumerable<object[]> MacroOptions()

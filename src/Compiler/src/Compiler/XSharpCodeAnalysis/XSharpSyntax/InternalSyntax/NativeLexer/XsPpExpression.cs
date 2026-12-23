@@ -22,8 +22,8 @@ namespace XSharp.Syntax.InternalSyntax
     /// <list type="bullet">
     /// <item>A macro token on the <c>#if</c> line keeps the preprocessor channel when it is substituted, so the expression parser
     /// never sees it: <c>#if __DIALECT_VO__</c> is an empty expression (false).</item>
-    /// <item>An identifier or keyword that is a define expands to the define's tokens (not expanded again), an undefined one is
-    /// FALSE; one that is a macro name (lexed as an identifier, e.g. <c>__XSHARP3__</c>) makes the preprocessor throw.</item>
+    /// <item>An identifier or keyword that is a define expands to the define's tokens, and a define among them again
+    /// (<see cref="Expand"/>); an undefined one is FALSE; one that is a macro name (lexed as an identifier, e.g. <c>__XSHARP3__</c>) makes the preprocessor throw.</item>
     /// <item>Unary <c>-</c> and <c>+</c> only convert to an integer (<c>-1</c> is 1).</item>
     /// <item>An empty expression, an operand missing at the end, a literal after a complete expression and a division by zero
     /// all give false.</item>
@@ -94,9 +94,9 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 if (IsName(token.Type))
                 {
-                    if (state.TryGetValue(token.Text, out var defined))
+                    if (state.IsDefined(token.Text))
                     {
-                        visible.AddRange(defined);
+                        Expand(token.Text, state, visible, new HashSet<string>(state.Comparer));
                     }
                     else if (state.Macros.ContainsKey(token.Text))
                     {
@@ -122,6 +122,28 @@ namespace XSharp.Syntax.InternalSyntax
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Adds the value of a define, as <c>XSharpPreprocessor.expandIfDefine</c>: a define in the value is expanded too, except one
+        /// that is being expanded (<paramref name="active"/>); any other token stays as it is, also an undefined name.
+        /// </summary>
+        private static void Expand(string name, XsDefineState state, List<XsPpValue> expanded, HashSet<string> active)
+        {
+            active.Add(name);
+            state.TryGetValue(name, out var value);
+            foreach (var token in value)
+            {
+                if (IsName(token.Type) && state.IsDefined(token.Text) && !active.Contains(token.Text))
+                {
+                    Expand(token.Text, state, expanded, active);
+                }
+                else
+                {
+                    expanded.Add(token);
+                }
+            }
+            active.Remove(name);
         }
 
         /// <summary>IsIdentifier() || IsKeyword() of the preprocessor's token extensions.</summary>

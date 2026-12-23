@@ -45,6 +45,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string Date = "global::XSharp.__Date";
         internal const string Array = "global::XSharp.__Array";
         internal const string FoxArray = "global::XSharp.__FoxArray";
+        internal const string VfpException = "global::XSharp.VFP.Exceptions.Exception";
         internal const string Symbol = "global::XSharp.__Symbol";
         internal const string Psz = "global::XSharp.__Psz";
         internal const string Codeblock = "global::XSharp.Codeblock";
@@ -248,6 +249,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string FoxCast = "__FoxCast";
         internal const string VfpVarType = "__VfpVarType";
         internal const string FoxRedim = "__FoxRedim";
+        internal const string VfpException = "__VfpException";
+        internal const string VfpCatchWhen = "__VfpCatchWhen";
         internal const string FoxAssign = "__FoxAssign";
         internal const string FoxFillArray = "__FoxFillArray";
         internal const string FoxArrayAccess = "__FoxArrayAccess";
@@ -310,6 +313,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string LocalsUpdated = GlobalRT + ReservedNames.LocalsUpdated;
         internal const string LocalsClear = GlobalRT + ReservedNames.LocalsClear;
         internal const string FoxRedim = GlobalVFP + ReservedNames.FoxRedim;
+        internal const string VfpException = GlobalVFP + ReservedNames.VfpException;
+        internal const string VfpCatchWhen = GlobalVFP + ReservedNames.VfpCatchWhen;
         internal const string TextOut = GlobalVFP + ReservedNames.TextOut;
     }
 

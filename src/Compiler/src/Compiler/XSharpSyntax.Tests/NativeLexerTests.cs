@@ -88,6 +88,24 @@ namespace XSharp.Syntax.Tests
         [Theory, MemberData(nameof(Numbers))]
         public void Numbers_SameAsAntlr(XSharpDialect dialect, string text) => AssertSameAsAntlr(text, OptionsFor(dialect));
 
+        /// <summary>Date and datetime literals {^...}, also malformed ones: the lexer decides where they end and which of the two they are.</summary>
+        public static IEnumerable<object[]> DateLiterals() => InEveryDialect(
+            // dates
+            "{^2019-01-04}", "{^2019/01/04}", "{^2019.01.04}", "{^2019-1-4}", "{^2019-01/04}", "{^2019-01-04 }", "{^2019-01-04 \t }",
+            // datetimes
+            "{^2019-01-04 10:11:12}", "{^2019/01/04,10:11}", "{^2019/01/04, 10:11}", "{^2019-01-04T10:11:12}", "{^2019.01.04t10}",
+            "{^2019-01-04\t10:11}", "{^2019-01-04 10:11 pm}", "{^2019-01-04 10:11PM}", "{^2019-01-04 10 am }", "{^2019-01-04 10:11:12.123}",
+            // malformed
+            "{^2019-01-04", "{^2019-01-04 10:11", "{^2019-01-04 10:11 pm", "{^2019-01-04\r\n}", "{^2019-01-04 x}", "{^2019-01-04, }",
+            "{^2019-01-04T}", "{^2019-01-04 pm}", "{^2019 01 04}", "{^2019-01 04}", "{^2019-01-04-05}", "{^2019.01.04.05}", "{^2019/01/04/05}",
+            "{^20190104}", "{^201901040506070809}", "{^2019-010405060708}", "{^2019-01-0405060708}", "{^2019--01}", "{^2019-01-04 10/11}",
+            "{^2019-01-04 10:11 pm 12}", "{^2019-01-04 10:11, 12}", "{^2019-01-04 10-11}", "{^2019}", "{^-1}", "{^ 2019-01-04}", "{^x}",
+            // in an expression
+            "x = {^2019/01/04} + 1", "y = {{^2019-01-04 10:11}, {^2019.01.04}}", "{^2019-01-04 10:11} - {^2019-01-04}");
+
+        [Theory, MemberData(nameof(DateLiterals))]
+        public void DateLiterals_SameAsAntlr(XSharpDialect dialect, string text) => AssertSameAsAntlr(text, OptionsFor(dialect));
+
         public static IEnumerable<object[]> Strings() => InEveryDialect(
             "\"a\"\"b\"", "'x'", "e\"\\n\"", "i\"{x}\"", "[bracket]", "c\"x\"", "\"open");
 

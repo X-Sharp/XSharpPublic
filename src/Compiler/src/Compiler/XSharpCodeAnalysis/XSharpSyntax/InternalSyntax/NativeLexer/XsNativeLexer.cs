@@ -212,18 +212,38 @@ namespace XSharp.Syntax.InternalSyntax
         #region sub-lexers (ports of XSharpLexerCode.cs)
         private void ParseFoxProDate()
         {
+            // {^yyyy-mm-dd}, also with / or . and with a time: {^yyyy-mm-dd[,][hh[:mm[:ss]][am|pm]]}
             ParseType(DATE_CONST);
             ParseOne();
             ParseOne();
+            int dateSeparators = 0;
             bool done = false;
             while (!done)
             {
-                if (ExpectRange('0', '9') || Expect('-'))
+                if (ExpectRange('0', '9'))
+                    ParseOne();
+                else if (_tokenType == DATE_CONST && dateSeparators < 2 && ExpectAny('-', '/', '.'))
+                {
+                    dateSeparators += 1;
+                    ParseOne();
+                }
+                else if (Expect('-'))
                     ParseOne();
                 else if (ExpectAny('.', ':'))
                     ParseType(DATETIME_CONST, 1);
+                else if (_tokenType == DATE_CONST && dateSeparators == 2 && (ExpectAny(' ', '\t', ',') || ExpectAny('T', 't')) && FoxDateNextIsDigit())
+                {
+                    // the time part follows the date
+                    ParseType(DATETIME_CONST, 1);
+                    ParseBlanks();
+                }
                 else if (ExpectLower("am", true) || ExpectLower("pm", true))
+                {
+                    ParseBlanks();
                     ParseType(DATETIME_CONST, 2);
+                }
+                else if (ExpectAny(' ', '\t') && FoxDateNextNonBlank() == '}')
+                    ParseBlanks();
                 else if (Expect('}'))
                 {
                     ParseOne();
@@ -231,9 +251,26 @@ namespace XSharp.Syntax.InternalSyntax
                 }
                 else
                     done = true;
-                if (TextLength > 13 && _tokenType == DATE_CONST)
+                if (TextLength > 13 && _tokenType == DATE_CONST && dateSeparators < 2)
                     done = true;
             }
+        }
+
+        /// <summary>The first character after the current one and the blanks that follow it.</summary>
+        private int FoxDateNextNonBlank()
+        {
+            var j = 2;
+            while (La(j) == ' ' || La(j) == '\t')
+                j++;
+            return La(j);
+        }
+
+        private bool FoxDateNextIsDigit() => InRange(FoxDateNextNonBlank(), '0', '9');
+
+        private void ParseBlanks()
+        {
+            while (ExpectAny(' ', '\t'))
+                ParseOne();
         }
 
         private bool ParseToEol()

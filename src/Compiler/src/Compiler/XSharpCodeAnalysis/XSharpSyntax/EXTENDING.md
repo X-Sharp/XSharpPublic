@@ -34,6 +34,10 @@ part of `XsSyntaxKind.cs`, and the native lexer.
   same recognition to `XsNativeLexer.cs` (a second implementation of `XSharpLexer`'s logic: it can drift). Then run
   the parity checks (`LexParityTests`, `XSharpSyntax.Bench --token-parity` / `--lex-parity` over the corpora): zero
   differences is the bar.
+- **A new form of a token that exists** (the FoxPro datetime literal `{^2019-01-04 10:11}` is still a `DATETIME_CONST`): change
+  the sub-lexer in `XSharpLexerCode.cs` and its port in `XsNativeLexer.cs`, with the same order of the conditions. The parser, the
+  bridge and the transformation need nothing. `NativeLexerTests` compares both lexers on short texts in every dialect
+  (`AssertSameAsAntlr`): add the new forms and malformed ones, where the end of the token is easy to get wrong.
 - Most X# keywords are also valid identifiers. Do not add a keyword to the "never an identifier" set unless the compiler
   rejects it as a name; follow `IsIdentifierLike` and the soft-keyword handling in `XsLanguageParser.cs`.
 

@@ -1330,6 +1330,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             ctor = createConstructor(context, members, fieldNames, ctor);
             members.Add(ctor);
+            var initProperties = createInitProperties(context, fieldInits);
+            if (initProperties != null)
+            {
+                members.Add(initProperties);
+            }
             MemberDeclarationSyntax m = _syntaxFactory.ClassDeclaration(
                 attributeLists: getAttributes(context.Attributes),
                 modifiers: mods,
@@ -1360,6 +1365,110 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 GlobalEntities.HasPartialType = true;
             }
+        }
+
+        /// <summary>
+        /// In VFP "Name = value" in a subclass changes the value of the inherited property. We do not know the members of the base
+        /// class here, so we generate the property AND a method that assigns the value to the inherited property:
+        ///    PROTECTED OVERRIDE METHOD _InitProperties() AS VOID
+        ///       SUPER:_InitProperties()
+        ///       SELF:Name := value
+        /// SourceMemberContainerTypeSymbol leaves out the property when a base class has it, and Binder.BindStatement() leaves out
+        /// the assignment when no base class has it.
+        /// </summary>
+        private MemberDeclarationSyntax createInitProperties(XP.FoxclassContext context, Dictionary<string, XP.FoxfieldContext> fieldInits)
+        {
+            if (context.BaseType == null || context.TypeData.Partial)
+                return null;
+            // Only properties with a visibility that can be combined with the inherited property
+            static bool canInherit(XP.AttributesContext attributes, XP.ClassvarModifiersContext modifiers, LanguageService.SyntaxTree.IToken fld)
+            {
+                if (attributes != null || fld != null)
+                    return false;
+                if (modifiers != null)
+                {
+                    foreach (var token in modifiers._Tokens)
+                    {
+                        if (token.Type != XP.PROTECTED && token.Type != XP.PUBLIC && token.Type != XP.EXPORT)
+                            return false;
+                    }
+                }
+                return true;
+            }
+            var names = context.InheritableProperties;
+            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var member in context._Members)
+            {
+                if (member is XP.FoxclsvarsContext vars)
+                {
+                    var ok = canInherit(vars.Member.Attributes, vars.Member.Modifiers, vars.Member.Fld);
+                    foreach (var v in vars.Member._Vars)
+                    {
+                        (ok ? names : excluded).Add(v.GetText());
+                    }
+                }
+                else if (member is XP.FoxclsfieldContext field)
+                {
+                    var ok = canInherit(field.Member.Attributes, field.Member.Modifiers, field.Member.Fld);
+                    (ok ? names : excluded).Add(field.Member.Initializer.Name.GetText());
+                }
+                else if (member is XP.FoxclsmethodContext method)
+                {
+                    var name = method.Member.Id.GetText();
+                    if (string.Equals(name, XSharpSpecialNames.FoxInitProperties, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The class has its own version of the method
+                        names.Clear();
+                        return null;
+                    }
+                    if (name.EndsWith("_ACCESS", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_ASSIGN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        excluded.Add(name.Substring(0, name.Length - "_ACCESS".Length));
+                    }
+                }
+            }
+            names.ExceptWith(excluded);
+            var stmts = new List<StatementSyntax>();
+            foreach (var member in context._Members)
+            {
+                if (member is XP.FoxclsfieldContext field)
+                {
+                    var name = field.Member.Initializer.Name.GetText();
+                    // The last value is used when there is more than one
+                    if (names.Contains(name) && fieldInits[name] == field.Member)
+                    {
+                        var assign = MakeSimpleAssignment(MakeSimpleMemberAccess(GenerateSelf(), GenerateSimpleName(name)),
+                            field.Member.Initializer.Expr.Get<ExpressionSyntax>());
+                        var stmt = _syntaxFactory.ExpressionStatement(attributeLists: default, assign, SyntaxFactory.SemicolonToken);
+                        stmt.XNode = field;
+                        stmts.Add(stmt);
+                    }
+                }
+            }
+            if (stmts.Count == 0)
+                return null;
+            var super = _syntaxFactory.InvocationExpression(
+                MakeSimpleMemberAccess(GenerateSuper(), GenerateSimpleName(XSharpSpecialNames.FoxInitProperties)), EmptyArgumentList());
+            var superStmt = _syntaxFactory.ExpressionStatement(attributeLists: default, super, SyntaxFactory.SemicolonToken);
+            superStmt.XGenerated = true;
+            stmts.Insert(0, superStmt);
+            var attributeLists = _pool.Allocate<AttributeListSyntax>();
+            GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
+            var result = _syntaxFactory.MethodDeclaration(
+                attributeLists: attributeLists,
+                modifiers: TokenList(SyntaxKind.ProtectedKeyword, SyntaxKind.OverrideKeyword),
+                returnType: _syntaxFactory.PredefinedType(SyntaxFactory.MakeToken(SyntaxKind.VoidKeyword)),
+                explicitInterfaceSpecifier: null,
+                identifier: SyntaxFactory.MakeIdentifier(XSharpSpecialNames.FoxInitProperties),
+                typeParameterList: null,
+                parameterList: EmptyParameterList(),
+                constraintClauses: default,
+                body: MakeBlock(stmts),
+                expressionBody: null,
+                semicolonToken: null);
+            _pool.Free(attributeLists);
+            result.XGenerated = true;
+            return result;
         }
 
         private MemberDeclarationSyntax createField(XSharpParserRuleContext context, string fldName, TypeSyntax type, XP.ClassvarModifiersContext modifiers, XP.AttributesContext attributes, ExpressionSyntax initializer)

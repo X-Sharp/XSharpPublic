@@ -144,5 +144,78 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Failed scalar leaves both records unchanged", TRUE, {{0},{0}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CastConversions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_cast (id I, txt C(12), qty N(8,3), dy D NULL, hit I)
+                INSERT INTO sp_cast VALUES (1,'12abc',10.25,{^2024-02-29},0)
+                INSERT INTO sp_cast VALUES (2,'bad',-2.125,.NULL.,0)
+                SELECT id, CAST(txt AS I), CAST(txt AS N(8,2)), CAST(txt AS B(3)), CAST(txt AS Y), ;
+                    CAST(qty AS I) FROM sp_cast ORDER BY id INTO CURSOR sp_out
+                VerifyTable(2, "Numeric prefixes and truncation", TRUE, {{1,12,12,12,12,10},{2,0,0,0,0,-2}})
+                SELECT CAST(' -2.19e2end' AS I), CAST('+1e2' AS F(8,2)), CAST('1,234' AS I), ;
+                    CAST(' .5e2' AS Y), CAST('$-1.23x' AS Y), CAST('1e-' AS I), CAST('0x10' AS I), ;
+                    CAST(.T. AS I), CAST(.F. AS N(6,2)) FROM sp_cast WHERE id=1 INTO CURSOR sp_out
+                VerifyTable(1, "Decimal prefixes and currency", TRUE, {{-219,100,1,0.5,-1.23,1,0,1,0}})
+                SELECT CAST('yes' AS L), CAST('.t.' AS L), CAST('True' AS L), CAST('' AS L), ;
+                    CAST(' Y' AS L), CAST('1' AS L), CAST(' ' AS L), CAST('.Y.' AS L), CAST('x' AS L), ;
+                    CAST(0 AS L), CAST(-1 AS L), CAST(.NULL. AS L) FROM sp_cast WHERE id=1 INTO CURSOR sp_out
+                VerifyTable(1, "Logical prefixes", TRUE, {{TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE,NULL}})
+                SELECT CAST(qty AS C(8)), CAST(12.50 AS C(6)), CAST(CAST(10.2 AS N(8,4)) AS C(8)), ;
+                    CAST(123.45 AS C(4)), CAST(.F. AS C(1)), CAST(.T. AS M), CAST(CAST(12.5 AS Y) AS C(9)) ;
+                    FROM sp_cast WHERE id=1 INTO CURSOR sp_out
+                VerifyTable(1, "Text retains source scale", TRUE, {{"10.250  ","12.50 ","10.2000 ","123.","F","T","12.5000  "}})
+                SELECT CAST(CAST(dy AS T) AS D), CAST(DTOC(dy) AS D), CAST(dy AS C(12)) ;
+                    FROM sp_cast WHERE id=1 INTO CURSOR sp_out
+                VerifyTable(1, "SET DATE round trip", TRUE, {{{^2024-02-29},{^2024-02-29},DToC({^2024-02-29}):PadRight(12)}})
+                VAR hours := RuntimeState.GetValue<LONG>(Set.Hours)
+                VAR seconds := RuntimeState.GetValue<LOGIC>(Set.Seconds)
+                TRY
+                    RuntimeState.SetValue(Set.Hours, 12)
+                    RuntimeState.SetValue(Set.Seconds, TRUE)
+                    SELECT CAST(CAST(dy AS T) AS C(24)), CAST('14:30' AS T) FROM sp_cast WHERE id=1 INTO CURSOR sp_out
+                    VerifyTable(1, "DateTime formatting and time-only input", TRUE, ;
+                        {{(DToC({^2024-02-29}) + " 12:00:00 AM"):PadRight(24), DateTime{1899,12,30,14,30,0}}})
+                FINALLY
+                    RuntimeState.SetValue(Set.Hours, hours)
+                    RuntimeState.SetValue(Set.Seconds, seconds)
+                END TRY
+                SELECT id FROM sp_cast WHERE CAST(txt AS I)=12 AND CAST(qty AS N(6,1))>10.23 INTO CURSOR sp_out
+                VerifyTable(1, "Arithmetic and comparisons keep precision", TRUE, {{1}})
+                UPDATE sp_cast SET hit=CAST(txt AS I)
+                SELECT hit FROM sp_cast ORDER BY id INTO CURSOR sp_out
+                VerifyTable(2, "Assignments share conversions", TRUE, {{12},{0}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnsupportedCasts(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_cast (id I, dy D NULL)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO sp_cast VALUES (1,.NULL.)
+                    ENDIF
+                    FOREACH VAR conversion IN <STRING>{"dy AS I", "dy AS L", "id AS D", ".F. AS T", ;
+                        "CAST(dy AS T) AS B", "{^2024-02-29} AS Y", "CAST(.NULL. AS I) AS D"}
+                        VAR failure := Check.ThrowsAny<Error>({ =>
+                            __SqlSelect(i"SELECT CAST({conversion}) AS v FROM sp_cast INTO CURSOR sp_bad")
+                        })
+                        Check.Equal(1532u, failure:SubCode)
+                        Check.False(Used("sp_bad"))
+                    NEXT
+                NEXT
+                SELECT IIF(.T., 2, CAST(dy AS I)) AS chosen, CAST(.NULL. AS D) AS blankday ;
+                    FROM sp_cast INTO CURSOR sp_out
+                VerifyTable(1, "Unchosen CAST and untyped NULL", TRUE, {{2,NULL}})
+                VAR rejected := Check.ThrowsAny<Error>({ =>
+                    UPDATE sp_cast SET id=CAST(dy AS I)
+                })
+                Check.Equal(1532u, rejected:SubCode)
+                SELECT id FROM sp_cast INTO CURSOR sp_out
+                VerifyTable(1, "Invalid CAST leaves the target unchanged", TRUE, {{1}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

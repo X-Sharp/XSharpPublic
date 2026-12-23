@@ -4037,7 +4037,7 @@ STATIC FUNCTION TestJoinedSubqueryValues(disableOptimizations AS LOGIC) AS VOID
     VAR probes := SqlOptimizationCount("JoinedExistsExecutions")
     SELECT o.Id FROM comp_outer o LEFT JOIN comp_inner i ON o.Id = i.CustId ;
         WHERE o.Id <= 2 AND EXISTS (SELECT 1 FROM comp_map k LEFT JOIN comp_map j ON k.CustId = j.CustId ;
-            WHERE i.CustId IS NULL) INTO CURSOR comp_res
+            WHERE comp_inner.CustId IS NULL) INTO CURSOR comp_res
     VerifySqlOptimization("JoinedExistsExecutions", probes)
     VerifyTable(1, "Joined EXISTS preserves NULL from the enclosing LEFT JOIN", TRUE, {{2}})
 

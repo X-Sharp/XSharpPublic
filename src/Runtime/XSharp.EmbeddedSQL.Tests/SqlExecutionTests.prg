@@ -134,10 +134,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 __SqlSelect(sql)
                 VerifyTable(2, "Dynamic operand after reassignment", TRUE, {{1}, {3}})
 
-                // A match still compares later literals, even when the first row is the only candidate.
-                Xunit.Assert.ThrowsAny<Error>({ =>
-                    SELECT Id FROM eval_rows WHERE Id = 1 AND Id IN (1, 'one') INTO CURSOR eval_out
+                // VFP evaluates the arguments but stops comparing after the first match.
+                SELECT Id FROM eval_rows WHERE Id = 1 AND Id IN (1, 'one') INTO CURSOR eval_out
+                VerifyTable(1, "First match skips later comparisons", TRUE, {{1}})
+                VAR mismatch := Xunit.Assert.ThrowsAny<Error>({ =>
+                    SELECT Id FROM eval_rows WHERE Id = 1 AND Id IN ('one', 1) INTO CURSOR eval_out
                 })
+                Xunit.Assert.Equal(107u, mismatch:SubCode)
                 Xunit.Assert.False(Used("eval_out"))
                 // A match or a NULL candidate still evaluates the last argument.
                 FOREACH VAR predicate IN <STRING>{"Id IN (1, SqlDynamicThrowUdf(Id))", "INLIST(Qty, 2, SqlDynamicThrowUdf(Id))"}

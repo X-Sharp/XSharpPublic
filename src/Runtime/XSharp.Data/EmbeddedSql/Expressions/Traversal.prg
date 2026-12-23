@@ -12,6 +12,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL ENUM SqlBranchPass
     MEMBER Analysis
     MEMBER Validation
+    MEMBER ColumnBinding
     MEMBER ViewExpansion
 END ENUM
 
@@ -51,7 +52,8 @@ INTERNAL STATIC CLASS SqlBranchExpressions
                 RETURN TRUE
             ENDIF
         NEXT
-        RETURN pass != SqlBranchPass.Validation .AND. AnyOrderBy(branch, matches)
+        // Column binding defers ORDER BY until generated projection names are available.
+        RETURN pass != SqlBranchPass.Validation .AND. pass != SqlBranchPass.ColumnBinding .AND. AnyOrderBy(branch, matches)
 
     PRIVATE STATIC METHOD AnyOrderBy(branch AS FoxSelectContext, matches AS Func<SqlExpressionContext, LOGIC, LOGIC>) AS LOGIC
         FOREACH VAR item IN branch:OrderByClause

@@ -61,7 +61,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     FROM nb_rows p GROUP BY p.grp ORDER BY 1 INTO CURSOR nb_out
                 VerifyTable(2, "Grouped output and aggregate inputs use the same source", TRUE, {{1,1,2}, {2,0,NULL}})
 
-                SELECT nb_rows.id, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=nb_rows.grp) AS hits ;
+                SELECT nb_rows.id, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=q.grp AND q.grp=nb_rows.grp) AS hits ;
                     FROM nb_rows ORDER BY 1 INTO CURSOR nb_out
                 VerifyTable(3, "An outer alias wins over an inner physical name", TRUE, {{1,2}, {2,0}, {3,0}})
             }, disabled)
@@ -224,6 +224,95 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal("nameleft", Check.Single(column:GetTableDependencies(scope)))
                 Check.Equal("nameleft->id", column:ToResolvedString(scope):Trim())
             }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RejectMissingColumnsBeforeExecution(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_orders (oid I, hit I)
+                CREATE CURSOR nb_allowed (aid I)
+                CREATE CURSOR nb_keep (marker I)
+                INSERT INTO nb_keep VALUES (77)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO nb_orders VALUES (1,0)
+                        INSERT INTO nb_orders VALUES (2,0)
+                        INSERT INTO nb_allowed VALUES (2)
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"absent FROM nb_orders WHERE oid=0", ;
+                        "o.absent FROM nb_orders o WHERE o.oid=0", "COUNT(absent) FROM nb_orders", ;
+                        "oid FROM nb_orders WHERE .T. OR absent=1", "IIF(.T.,oid,absent) FROM nb_orders", ;
+                        "oid FROM nb_orders JOIN nb_allowed ON oid=nb_allowed.absent", ;
+                        "oid FROM nb_orders ORDER BY absent", "COUNT(*) FROM nb_orders GROUP BY absent"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + clause + " INTO CURSOR nb_keep") })
+                        Check.Equal(1806u, failure:SubCode)
+                    NEXT
+                    _TALLY := 77
+                    VAR rejected := Check.ThrowsAny<Error>({ =>
+                        UPDATE nb_orders SET hit=1 WHERE oid=1 OR nb_orders.absent=3
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    rejected := Check.ThrowsAny<Error>({ =>
+                        UPDATE nb_orders SET hit=IIF(oid=1,7,absent)
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    rejected := Check.ThrowsAny<Error>({ =>
+                        DELETE FROM nb_orders WHERE oid=1 OR absent=3
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                NEXT
+                DbSelectArea("nb_keep")
+                VerifyTable(1, "Missing source columns preserve the destination", TRUE, {{77}})
+                SELECT oid,hit,DELETED() AS gone FROM nb_orders ORDER BY oid INTO CURSOR nb_check
+                VerifyTable(2, "No partial writes", TRUE, {{1,0,FALSE},{2,0,FALSE}})
+                LOCAL wanted := 2 AS INT
+                UPDATE nb_orders SET hit=1 WHERE oid=wanted
+                Check.Equal(2, wanted)
+                Check.Equal(1, (INT)_TALLY)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SubqueryColumnScopes(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_orders (oid I, amt I, hit I)
+                INSERT INTO nb_orders VALUES (1,10,0)
+                INSERT INTO nb_orders VALUES (2,20,0)
+                CREATE CURSOR nb_keys (aid I, threshold I)
+                INSERT INTO nb_keys VALUES (2,12)
+                FOREACH VAR predicate IN <STRING>{"o.oid IN", "o.oid = ANY", "o.oid =", "EXISTS"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT o.oid FROM nb_orders o WHERE " + ;
+                        predicate + " (SELECT oid FROM nb_keys a WHERE a.aid=o.oid) INTO CURSOR nb_out") })
+                    Check.Equal(1806u, failure:SubCode)
+                NEXT
+                VAR rejected := Check.ThrowsAny<Error>({ =>
+                    SELECT o.oid FROM nb_orders o WHERE o.oid IN (SELECT o.oid FROM nb_keys a)
+                })
+                Check.Equal(13u, rejected:SubCode)
+                rejected := Check.ThrowsAny<Error>({ =>
+                    UPDATE nb_orders SET hit=1 WHERE oid IN (SELECT oid FROM nb_keys)
+                })
+                Check.Equal(1806u, rejected:SubCode)
+                rejected := Check.ThrowsAny<Error>({ =>
+                    DELETE FROM nb_orders WHERE oid IN (SELECT aid FROM nb_keys UNION ALL SELECT oid FROM nb_keys)
+                })
+                Check.Equal(1806u, rejected:SubCode)
+                FOREACH VAR term IN <STRING>{"o.amt>10", "amt>10", "a.aid=o.oid+1", "a.aid=ABS(o.oid)", ;
+                        "a.aid=o.oid OR a.threshold=1", "a.aid+o.oid>1", "a.aid=o.oid AND (o.amt>10)", ;
+                        "o.amt IS NOT NULL OR a.aid=1"}
+                    rejected := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT o.oid FROM nb_orders o WHERE " + ;
+                        "EXISTS (SELECT 1 FROM nb_keys a WHERE " + term + ") INTO CURSOR nb_out") })
+                    Check.Equal(1801u, rejected:SubCode)
+                NEXT
+                SELECT oid, hit, DELETED() AS gone FROM nb_orders ORDER BY oid INTO CURSOR nb_out
+                VerifyTable(2, "Invalid correlation leaves both rows intact", TRUE, {{1,0,FALSE},{2,0,FALSE}})
+                SELECT o.oid FROM nb_orders o WHERE o.amt>10 AND EXISTS ;
+                    (SELECT 1 FROM nb_keys a WHERE aid=oid AND a.threshold<o.amt) INTO CURSOR nb_out
+                VerifyTable(1, "Local and outer fields can be compared", TRUE, {{2}})
+                SELECT o.oid FROM nb_orders o WHERE oid IN (SELECT aid AS oid FROM nb_keys) INTO CURSOR nb_out
+                VerifyTable(1, "Local projection with a shadowing alias", TRUE, {{2}})
+            }, disabled)
             RETURN
     END CLASS
 END NAMESPACE

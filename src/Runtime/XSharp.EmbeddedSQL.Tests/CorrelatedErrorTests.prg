@@ -206,7 +206,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTable(1, projection, TRUE, {{1}})
                 NEXT
                 INSERT INTO ce_rows VALUES (2, 0)
-                Check.ThrowsAny<FormatException>({ => __SqlSelect(prefix + numeric + suffix) })
+                __SqlSelect(prefix + numeric + Matching + ") INTO CURSOR ce_result")
+                VerifyTable(1, "Nonnumeric text casts to zero", TRUE, {{1}})
+                VAR missing := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })
+                Check.Equal(2159u, missing:SubCode)
                 // The second projection fails before cardinality is checked.
                 UPDATE ce_data SET id = 1 WHERE id = 2
                 VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })

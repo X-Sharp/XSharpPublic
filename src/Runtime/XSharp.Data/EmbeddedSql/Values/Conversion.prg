@@ -48,13 +48,51 @@ INTERNAL STATIC CLASS VfpNumericText
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    // Batch INSERT uses SET DATE. CToT and the general conversion helper also try other date orders.
+    // CAST reads a decimal prefix. Currency accepts a leading dollar sign
+    // and stops before an exponent.
+    PRIVATE STATIC INITONLY castNumberPattern := Regex{ ;
+        "\A\s*(?<sign>\$)?(?<amount>[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))(?<exponent>[Ee][+-]?[0-9]+)?"} AS Regex
+
+    INTERNAL STATIC METHOD CastNumber(text AS STRING, money AS LOGIC) AS USUAL
+        VAR parts := castNumberPattern:Match(text):Groups
+        IF !parts["amount"]:Success .OR. (!money .AND. parts["sign"]:Success)
+            RETURN 0
+        ENDIF
+        VAR amount := parts["amount"]:Value
+        IF money
+            RETURN Decimal.Parse(amount, NumberStyles.Float, CultureInfo.InvariantCulture)
+        ENDIF
+        RETURN Double.Parse(amount + parts["exponent"]:Value, NumberStyles.Float, CultureInfo.InvariantCulture)
+
+    INTERNAL STATIC METHOD CastText(value AS USUAL, source AS SqlFieldDefinition) AS STRING
+        IF value:IsLogic
+            RETURN IIF((LOGIC)value, "T", "F")
+        ELSEIF value:IsDate
+            RETURN DToC((DATE)value)
+        ELSEIF value:IsDateTime
+            VAR stamp := (DateTime)value
+            VAR seconds := RuntimeState.GetValue<LOGIC>(Set.Seconds)
+            VAR twelve := RuntimeState.GetValue<LONG>(Set.Hours) == 12
+            VAR format := IIF(twelve, "hh:mm", "HH:mm") + IIF(seconds, ":ss", "") + IIF(twelve, " tt", "")
+            VAR time := stamp:ToString(format, CultureInfo.InvariantCulture)
+            IF stamp == DateTime.MinValue
+                time := IIF(seconds, "  :  :  ", "  :  ") + IIF(twelve, " AM", "")
+            ENDIF
+            RETURN DToC(DATE{stamp}) + " " + time
+        ELSEIF value:IsCurrency
+            RETURN Convert.ToDecimal(value:Value, CultureInfo.InvariantCulture):ToString("F4", CultureInfo.InvariantCulture):Replace(c'.', (CHAR)RuntimeState.DecimalSep)
+        ELSEIF value:IsNumeric .AND. source != NULL .AND. SqlKeySemantics.IsNumeric(source:TypeCode)
+            RETURN VfpNumericText.Format((REAL8)value, 40, source:Decimals):TrimStart()
+        ENDIF
+        RETURN value:ToString()
+
+    // INSERT and CAST use SET DATE. The general conversion helper also tries other date orders.
     PRIVATE STATIC INITONLY insertDatePattern := Regex{ ;
         "\A(?<caret>\^)?(?<first>[0-9]{1,4})[./ -](?<second>[0-9]{1,2})(?:[./ -](?<third>[0-9]{0,4}))?(?:[ T](?<time>.+))?\z"} AS Regex
     PRIVATE STATIC INITONLY insertTimePattern := Regex{ ;
         "\A(?<hour>[0-9]{1,2})(?::(?<minute>[0-9]{1,2})(?::(?<second>[0-9]{1,2})(?:\.[0-9]+)?)?)? *(?<period>[AaPp][Mm]?)?Z?\z"} AS Regex
 
-    PRIVATE STATIC METHOD ParseInsertDate(text AS STRING, withTime AS LOGIC) AS DateTime
+    INTERNAL STATIC METHOD ParseSqlDate(text AS STRING, withTime AS LOGIC) AS DateTime
         IF String.IsNullOrWhiteSpace(text)
             RETURN DateTime.MinValue
         ENDIF

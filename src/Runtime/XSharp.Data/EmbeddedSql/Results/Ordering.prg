@@ -176,7 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN ordinal
             ENDIF
             IF validate
-                THROW Error{"ORDER BY ordinal is outside the SELECT list"}
+                THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, "ORDER BY ordinal is outside the SELECT list")
             ENDIF
             RETURN 0
         ENDIF

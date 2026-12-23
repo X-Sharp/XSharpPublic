@@ -206,7 +206,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT CNT(-1), MIN(Id), MAX(Id) FROM broad_rows WHERE Id > 65", {{959, 66, 1024}}, "RangeCountPlans", TRUE)
                 Verify("SELECT (SELECT COUNT(1) FROM broad_rows WHERE Id > 65) AS Hits FROM broad_rows b WHERE b.Id = 7", ;
                     {{959}}, "RangeCountPlans")
-                Verify("SELECT COUNT(1), CNT(.NULL.) FROM broad_rows", {{1024, 0}})
+                Verify("SELECT COUNT(1), CNT(CAST(.NULL. AS I)) FROM broad_rows", {{1024, 0}})
                 Verify("SELECT COUNT(DISTINCT 1) FROM broad_rows", {{1}})
                 Verify("SELECT COUNT(1.0) FROM broad_rows", {{1024}})
                 Verify("SELECT COUNT(*), CNT(*), COUNT(Id), CNT(b.Id), COUNT(b.Rev) FROM broad_rows b", ;

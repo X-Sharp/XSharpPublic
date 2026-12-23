@@ -7,12 +7,14 @@ USING XSharp.Internal
 
 /// <inheritdoc cref="M:XSharp.RT.Functions.Evaluate(System.String)" />
 /// <seealso cref="NeedsAccessToLocalsAttribute" />
+[NeedsAccessToLocals(TRUE)];
 [FoxProFunction("EVALUATE", FoxFunctionCategory.General, FoxEngine.Macro, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Evaluate(cString AS STRING) AS USUAL
     RETURN XSharp.RT.Functions.Evaluate(cString)
 
 /// <inheritdoc cref="M:XSharp.RT.Functions.Evaluate(System.String, System.Boolean)" />
 /// <seealso cref="NeedsAccessToLocalsAttribute" />
+[NeedsAccessToLocals(TRUE)];
 [FoxProFunction("EVALUATE", FoxFunctionCategory.General, FoxEngine.Macro, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Evaluate(cString AS STRING, lAllowSingleQuotes AS LOGIC) AS USUAL
     RETURN XSharp.RT.Functions.Evaluate(cString, lAllowSingleQuotes)
@@ -20,6 +22,7 @@ FUNCTION Evaluate(cString AS STRING, lAllowSingleQuotes AS LOGIC) AS USUAL
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/execscript/*" />
 /// <seealso cref="NeedsAccessToLocalsAttribute" />
+[NeedsAccessToLocals(TRUE)];
 [FoxProFunction("EXECSCRIPT", FoxFunctionCategory.General, FoxEngine.Macro, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION ExecScript(cExpression, eParameter1, eParameter2, eParameterN) AS USUAL CLIPPER
     RETURN XSharp.RT.Functions.ExecScript(_Args())

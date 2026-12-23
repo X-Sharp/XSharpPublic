@@ -133,6 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:SourceSet := sources
         LOCAL executionFailure := NULL AS Exception
         TRY
+            ValidateSelectColumns(selectCtx, SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope})
             BindSelectTarget(state)
             IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
                (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope))

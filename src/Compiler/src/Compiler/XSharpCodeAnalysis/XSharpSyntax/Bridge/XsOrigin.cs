@@ -496,9 +496,14 @@ namespace XSharp.Syntax.Bridge
         {
             if (Green.IsList)
             {
-                foreach (var child in Red<SyntaxNode>().ChildNodes())
+                // read the slots: ChildNodes() also creates the separators, and a token cannot have a list as its parent
+                var list = Red<SyntaxNode>();
+                for (int i = 0; i < list.SlotCount; i++)
                 {
-                    yield return (T)child;
+                    if (list.GetNodeSlot(i) is { } child)
+                    {
+                        yield return (T)child;
+                    }
                 }
             }
             else

@@ -263,7 +263,7 @@ sequenceDiagram
 
 [`SelectDestination`](Results/Destinations.prg) chooses the publication path. Ordinary cursor replacement can close an existing target once replacement starts. A self-replacing query stages its result so it can still read its source. `INTO ARRAY` and `INTO TABLE` use `ExecuteSelectIntoTemporaryCursor`. When the query returns no rows, the caller's array remains unchanged. See [replacement failures](../../XSharp.EmbeddedSQL.Tests/README.md#sql-targets-and-failed-result-replacement).
 
-[`SqlFunctionInference`](Results/FunctionInference.prg) uses the caller's aliases, derived tables, subquery results and schema cache. Conditions in IIF and ICASE do not supply result types. Keep the runtime fallback for projections whose metadata cannot be known before reading a value. Test both populated and empty results.
+[`SqlFunctionInference`](Results/FunctionInference.prg) uses the caller's aliases, derived tables, subquery results and schema cache. Conditions in IIF and ICASE do not supply result types. SUM and AVG use scalar operand inference for both the output field and the choice of Currency accumulation. Keep the runtime fallback for projections whose metadata cannot be known before reading a value. Test both populated and empty results.
 
 [`SqlCursorSchema`](Results/Schema.prg) supplies typed field metadata to SELECT, subqueries, DDL and storage. [`SqlCursor.AppendResult`](Storage/Cursors.prg) applies the target field conversions and writes the row. The legacy `SqlEngine.AppendSelectResult` overload adapts array schemas at the compatibility boundary.
 

@@ -40,13 +40,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO pred_sink VALUES (1,0,"abc",0)
                 INSERT INTO pred_sink VALUES (2,0,.NULL.,.NULL.)
                 INSERT INTO pred_sink VALUES (3,0,"abcd",0)
-                SET ANSI OFF
-                UPDATE pred_sink SET mark=1 WHERE UPPER(txt) = 'ZZZ' OR ALLTRIM(txt)==''
-                Check.Equal(0, (INT)_TALLY)
-                UPDATE pred_sink SET mark=2 WHERE INT(qty)=0
-                Check.Equal(2, (INT)_TALLY)
-                DELETE FROM pred_sink WHERE UPPER(txt) = 'ZZZ' OR LEN(txt)=0
-                Check.Equal(0, (INT)_TALLY)
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                TRY
+                    SET ANSI OFF
+                    UPDATE pred_sink SET mark=1 WHERE UPPER(txt) = 'ZZZ' OR ALLTRIM(txt)==''
+                    Check.Equal(0, (INT)_TALLY)
+                    UPDATE pred_sink SET mark=2 WHERE INT(qty)=0
+                    Check.Equal(2, (INT)_TALLY)
+                    DELETE FROM pred_sink WHERE UPPER(txt) = 'ZZZ' OR LEN(txt)=0
+                    Check.Equal(0, (INT)_TALLY)
+                FINALLY
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                END TRY
                 FOR VAR n := 1 TO 3
                     DbGoTo(n)
                     Check.False(Deleted())

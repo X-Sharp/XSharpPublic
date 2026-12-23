@@ -310,6 +310,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN NULL
         END TRY
 
+    PRIVATE STATIC METHOD CompileTextOperand(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
+        VAR plan := CompileOperand(expression, context)
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext
+            plan:NullType := InferNullType(operand, context)
+        ENDIF
+        RETURN plan
+
     PRIVATE STATIC METHOD CompileMembership(node AS SqlExpressionPlan, candidate AS SqlExpressionContext, ;
         items AS IList<SqlExpressionContext>, context AS SqlExpressionEvaluationContext) AS VOID
         LOCAL first := IIF(node:UseExactMembership, 1, 0) AS INT
@@ -355,12 +364,14 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             IF comparison:Op:Type == XTokenType.DOLLAR
                 node:Kind := SqlExpressionPlanKind.ContainsOp
+                node:Left := CompileTextOperand(comparison:Left, context)
+                node:Right := CompileTextOperand(comparison:Right, context)
             ELSE
                 node:Kind := SqlExpressionPlanKind.Compare
                 node:Op := SqlExpressionAnalysis.CanonicalOperator(comparison:Op:Type)
+                node:Left := CompileOperand(comparison:Left, context)
+                node:Right := CompileOperand(comparison:Right, context)
             ENDIF
-            node:Left := CompileOperand(comparison:Left, context)
-            node:Right := CompileOperand(comparison:Right, context)
         ELSEIF expression IS SqlIsNullExpressionContext VAR isNullExpr
             node:Kind := SqlExpressionPlanKind.IsNull
             node:Negated := isNullExpr:IsNegated
@@ -368,8 +379,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlLikeExpressionContext VAR likeExpr
             node:Kind := SqlExpressionPlanKind.LikeOp
             node:Negated := likeExpr:IsNegated
-            node:Left := CompileOperand(likeExpr:ValueExpression, context)
-            node:Right := CompileOperand(likeExpr:PatternExpression, context)
+            node:Left := CompileTextOperand(likeExpr:ValueExpression, context)
+            node:Right := CompileTextOperand(likeExpr:PatternExpression, context)
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpr
             node:Kind := SqlExpressionPlanKind.BetweenOp
             node:Negated := betweenExpr:IsNegated

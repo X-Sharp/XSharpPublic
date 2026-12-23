@@ -20,6 +20,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER NumericOverflow := 39
     MEMBER InvalidFieldDefinition := 47
     MEMBER TooFewInsertValues := 94
+    MEMBER OperatorOperandMismatch := 107
     MEMBER RecordInUse := 130
     MEMBER TooManyInsertValues := 1230
     MEMBER FieldReferencedByIndex := 1531

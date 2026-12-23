@@ -119,7 +119,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
         IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)
             VAR code := (SqlErrorCode)err:SubCode
-            RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
+            RETURN code == SqlErrorCode.OperatorOperandMismatch .OR. ;
+                   code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
                    code == SqlErrorCode.InvalidWhereClause .OR. code == SqlErrorCode.CastDoesNotAcceptNull .OR. ;
                    err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV
         ENDIF

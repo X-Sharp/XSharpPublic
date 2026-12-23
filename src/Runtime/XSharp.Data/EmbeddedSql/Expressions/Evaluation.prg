@@ -219,18 +219,21 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN FALSE
 
+    PRIVATE STATIC METHOD IsTextType(kind AS DWORD) AS LOGIC
+        RETURN kind == __UsualType.String .OR. kind == __UsualType.Memo
+
+    PRIVATE METHOD IsTextOperand(value AS USUAL) AS LOGIC
+        IF !IsUnknown(value)
+            RETURN IsTextType(UsualType(value))
+        ENDIF
+        // A NULL field or cast still has a declared type.
+        RETURN SELF:NullType == NULL .OR. SELF:NullType == "X" .OR. SELF:NullType == "C"
+
     PRIVATE STATIC METHOD CompareRangeBound(value AS USUAL, bound AS USUAL, op AS XTokenType) AS SqlTriState
         IF IsUnknown(value) .OR. IsUnknown(bound)
             RETURN SqlTriState.Unknown
         ENDIF
-        VAR valueType := UsualType(value)
-        VAR boundType := UsualType(bound)
-        VAR valueIsText := valueType == __UsualType.String .OR. valueType == __UsualType.Memo
-        VAR boundIsText := boundType == __UsualType.String .OR. boundType == __UsualType.Memo
-        IF valueIsText != boundIsText
-            THROW Error{"Incompatible operand types in BETWEEN"}
-        ENDIF
-        IF valueIsText .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+        IF IsTextType(UsualType(value)) .AND. IsTextType(UsualType(bound)) .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
             VAR text := value:ToString()
             VAR boundText := bound:ToString()
             VAR comparison := String.Compare(text, 0, boundText, 0, boundText:Length, StringComparison.Ordinal)
@@ -246,14 +249,17 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN (DateTime)value
 
-    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, useSqlComparison := TRUE AS LOGIC) AS SqlTriState
+    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, ;
+        useSqlComparison := TRUE AS LOGIC, exactMembership := FALSE AS LOGIC) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
         ENDIF
         VAR leftType := UsualType(leftValue)
         VAR rightType := UsualType(rightValue)
-        IF useSqlComparison .AND. (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
-           (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
+        IF useSqlComparison .AND. IsTextType(leftType) .AND. IsTextType(rightType)
+            IF exactMembership
+                RETURN IIF(leftValue = rightValue, SqlTriState.True, SqlTriState.False)
+            ENDIF
             RETURN IIF(CompareStringsSql(leftValue:ToString(), rightValue:ToString(), op), ;
                 SqlTriState.True, SqlTriState.False)
         ENDIF
@@ -279,6 +285,9 @@ INTERNAL CLASS SqlExpressionPlan
                 dateMatches := cmp >= 0
             END SWITCH
             RETURN IIF(dateMatches, SqlTriState.True, SqlTriState.False)
+        ENDIF
+        IF useSqlComparison .AND. leftType != rightType .AND. !(leftValue:IsNumeric .AND. rightValue:IsNumeric)
+            THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
         ENDIF
         LOCAL matches := FALSE AS LOGIC
         SWITCH op
@@ -315,24 +324,15 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
         ENDIF
         LOCAL hasNull := FALSE AS LOGIC
-        LOCAL found := FALSE AS LOGIC
         FOR VAR i := 0 TO count - 1
             VAR value := values[i]
             IF IsUnknown(value)
                 hasNull := TRUE
-            ELSE
-                LOCAL matched AS LOGIC
-                IF !SELF:UseExactMembership
-                    matched := CompareValues(candidate, value, XTokenType.EQ) == SqlTriState.True
-                ELSE
-                    matched := candidate = value
-                ENDIF
-                IF matched
-                    found := TRUE
-                ENDIF
+            ELSEIF CompareValues(candidate, value, XTokenType.EQ, TRUE, SELF:UseExactMembership) == SqlTriState.True
+                RETURN MembershipResult(TRUE, hasNull, SELF:Negated)
             ENDIF
         NEXT
-        RETURN MembershipResult(found, hasNull, SELF:Negated)
+        RETURN MembershipResult(FALSE, hasNull, SELF:Negated)
 
     INTERNAL STATIC METHOD MembershipResult(found AS LOGIC, hasNull AS LOGIC, negated AS LOGIC) AS SqlTriState
         IF found
@@ -635,13 +635,25 @@ INTERNAL CLASS SqlExpressionPlan
                 SELF:_listValues := values
             ENDIF
             RETURN membership
+        CASE SqlExpressionPlanKind.ContainsOp
         CASE SqlExpressionPlanKind.LikeOp
-            VAR likeValue := SELF:Left:Value()
-            VAR likePattern := SELF:Right:Value()
-            IF IsUnknown(likeValue) .OR. IsUnknown(likePattern)
+            VAR textValue := SELF:Left:Value()
+            VAR patternValue := SELF:Right:Value()
+            IF SELF:Left:Kind == SqlExpressionPlanKind.NullLiteral .OR. SELF:Right:Kind == SqlExpressionPlanKind.NullLiteral
+                THROW LogicalError(invalidCode)
+            ENDIF
+            IF !SELF:Left:IsTextOperand(textValue) .OR. !SELF:Right:IsTextOperand(patternValue)
+                THROW LogicalError(SqlErrorCode.InvalidFunctionArgument)
+            ENDIF
+            IF IsUnknown(textValue) .OR. IsUnknown(patternValue)
                 RETURN SqlTriState.Unknown
             ENDIF
-            VAR likeMatched := SqlLikeMatch(likeValue:ToString(), likePattern:ToString())
+            VAR text := textValue:ToString()
+            VAR pattern := patternValue:ToString()
+            IF SELF:Kind == SqlExpressionPlanKind.ContainsOp
+                RETURN IIF(pattern:Contains(text), SqlTriState.True, SqlTriState.False)
+            ENDIF
+            VAR likeMatched := SqlLikeMatch(text, pattern)
             IF SELF:Negated
                 likeMatched := !likeMatched
             ENDIF
@@ -664,13 +676,6 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN inRange
             ENDIF
             RETURN IIF(inRange == SqlTriState.True, SqlTriState.False, SqlTriState.True)
-        CASE SqlExpressionPlanKind.ContainsOp
-            VAR needle := SELF:Left:Value()
-            VAR haystack := SELF:Right:Value()
-            IF IsUnknown(needle) .OR. IsUnknown(haystack)
-                RETURN SqlTriState.Unknown
-            ENDIF
-            RETURN IIF(haystack:ToString():Contains(needle:ToString()), SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.Quantified
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC

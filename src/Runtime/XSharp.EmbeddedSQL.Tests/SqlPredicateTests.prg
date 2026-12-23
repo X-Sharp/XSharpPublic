@@ -88,5 +88,44 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Unknown conditions fall through", TRUE, {{2,4}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PredicateOperandTypes(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR pred_src (id I, txt C(5), qty I NULL, flag L, mark I)
+                INSERT INTO pred_src VALUES (1,'abc',.NULL.,.T.,0)
+                CREATE CURSOR pred_values (seq I, fl L)
+                INSERT INTO pred_values VALUES (1,.T.)
+                FOREACH VAR expr IN <STRING>{"id=.T.", "flag==1", "id<flag", "id<>'1'", "id={^2020-01-01}", ;
+                    "id IN (.T.)", "id NOT IN (.F.,1)", "INLIST(id,flag)", "id BETWEEN .F. AND .T.", ;
+                    "id BETWEEN '1' AND '2'", "id IN (SELECT fl FROM pred_values)", ;
+                    "id=ANY (SELECT fl FROM pred_values)", "id<>ALL (SELECT fl FROM pred_values)"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(i"SELECT id FROM pred_src WHERE {expr} INTO CURSOR pred_out") })
+                    Check.Equal(107u, failure:SubCode)
+                NEXT
+                FOREACH VAR expr IN <STRING>{"id LIKE '1%'", "txt NOT LIKE id", "id $ txt", "txt $ flag", ;
+                    "qty LIKE '%'", "CAST(qty AS I) $ txt"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(i"SELECT id FROM pred_src WHERE {expr} INTO CURSOR pred_out") })
+                    Check.Equal(11u, failure:SubCode)
+                NEXT
+                FOREACH VAR expr IN <STRING>{"txt LIKE .NULL.", ".NULL. $ txt"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(i"SELECT id FROM pred_src WHERE {expr} INTO CURSOR pred_out") })
+                    Check.Equal(1833u, failure:SubCode)
+                NEXT
+                VAR rejected := Check.ThrowsAny<Error>({ =>
+                    UPDATE pred_src SET mark=1 WHERE id=.T.
+                })
+                Check.Equal(107u, rejected:SubCode)
+                rejected := Check.ThrowsAny<Error>({ =>
+                    DELETE FROM pred_src WHERE id LIKE '1%'
+                })
+                Check.Equal(11u, rejected:SubCode)
+                SELECT mark,DELETED() AS gone FROM pred_src WHERE id=1.0 AND flag=.T. AND ;
+                    (qty=.T. OR id IN (1,.F.)) AND INLIST(id,1,'bad') INTO CURSOR pred_out
+                VerifyTable(1, "Compatible pairs and short-circuiting", TRUE, {{0,FALSE}})
+                SELECT id FROM pred_src WHERE id=0 AND id=flag INTO CURSOR pred_out
+                Check.Equal(0, (INT)_TALLY)
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

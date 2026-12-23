@@ -86,9 +86,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         IF targetDbc == NULL_OBJECT
             IF !File.Exists(dbPath)
-                VAR missing := Error{"Database not found: " + databaseSpec}
-                missing:SubCode := 1u
-                THROW missing
+                THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Database not found: " + databaseSpec)
             ENDIF
             IF !DbcManager.Open(dbPath, !DbSchemaChange.Enabled, FALSE, FALSE)
                 THROW Error{"Could not open database: " + databaseSpec}

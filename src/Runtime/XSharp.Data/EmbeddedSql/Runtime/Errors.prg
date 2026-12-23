@@ -9,7 +9,42 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Query
 
+// VFP error numbers reported through Error:SubCode.
+INTERNAL ENUM SqlErrorCode AS DWORD
+    MEMBER FileNotFound := 1
+    MEMBER DataTypeMismatch := 9
+    MEMBER SyntaxError := 10
+    MEMBER InvalidFunctionArgument := 11
+    MEMBER VariableNotFound := 12
+    MEMBER NumericOverflow := 39
+    MEMBER InvalidFieldDefinition := 47
+    MEMBER TooFewInsertValues := 94
+    MEMBER RecordInUse := 130
+    MEMBER TooManyInsertValues := 1230
+    MEMBER FieldReferencedByIndex := 1531
+    MEMBER RelationshipDependency := 1577
+    MEMBER DatabaseTableRequired := 1580
+    MEMBER FieldDoesNotAcceptNull := 1581
+    MEMBER FieldRuleViolation := 1582
+    MEMBER RecordRuleViolation := 1583
+    MEMBER FileAccessDenied := 1705
+    MEMBER InvalidFieldWidthOrDecimals := 1713
+    MEMBER InvalidHavingClause := 1803
+    MEMBER InvalidGroupByClause := 1807
+    MEMBER InvalidWhereClause := 1833
+    MEMBER InvalidReferencedKey := 1882
+    MEMBER MultiplePrimaryKeys := 1883
+    MEMBER IndexUniquenessViolation := 1884
+    MEMBER TagNameTooLong := 1888
+    MEMBER CannotDetermineColumnType := 1890
+    MEMBER InsertSelectColumnCountMismatch := 2119
+    MEMBER CastDoesNotAcceptNull := 2159
+END ENUM
+
 INTERNAL STATIC CLASS SqlErrors
+    INTERNAL STATIC METHOD Create(code AS SqlErrorCode, message AS STRING) AS Error
+        RETURN Error{message} { SubCode := (DWORD)code }
+
     INTERNAL STATIC METHOD IsFatalOrStorageException(ex AS Exception) AS LOGIC
         IF ex == NULL
             RETURN FALSE

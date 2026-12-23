@@ -1,4 +1,5 @@
 ﻿USING System
+USING XSharp.RDD
 USING XSharp.TestSupport
 USING Xunit
 USING Check := Xunit.Assert
@@ -62,6 +63,55 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     FROM ce_rows o INTO CURSOR ce_result
                 VerifyTable(1, "Reuse after recovery", TRUE, {{"N"}})
                 Check.Equal(IIF(optimize .AND. !disabled, 1, 0), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD DeferredLogicalOperands(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                // The scan evaluates the residual alone. Per-row execution evaluates it under AND.
+                FOREACH VAR negate IN <LOGIC>{FALSE, TRUE}
+                    VAR operand := IIF(negate, "NOT IIF(a.id=1,.F.,1)", "IIF(a.id=1,.T.,1)")
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE EXISTS (SELECT a.id" + Matching + ;
+                        " AND " + operand + ") INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, operand, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal((DWORD)IIF(negate, 9u, 11u), failure:SubCode)
+                    UPDATE ce_rows SET id=1
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnknownSubCode(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                CREATE TABLE ce_probe FREE (id I)
+                INSERT INTO ce_probe VALUES (1)
+                VAR path := DBF()
+                DbCloseArea()
+                Check.True(CoreDb.UseArea(TRUE, TYPEOF(ReadFaultRdd), path, "ce_probe", FALSE, FALSE))
+                VAR driver := (ReadFaultRdd)RuntimeState.DataSession:CurrentWorkarea
+                VAR injected := Error{"Unexpected scan error"} { SubCode := 60001u }
+                // A fallback would silently consume this one-shot failure.
+                driver:OnSkip := { =>
+                    THROW injected
+                }
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(*) FROM ce_probe a WHERE a.id=o.id) AS hits ;
+                        FROM ce_rows o INTO CURSOR ce_result
+                } AS Action
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>(execute)
+                Check.Same(injected, failure)
+                Check.Equal(60001u, failure:SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("ce_result"))
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                execute()
+                VerifyTable(1, "Retry after scan error", TRUE, {{1}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarPlans") - before)
             })
             RETURN
 

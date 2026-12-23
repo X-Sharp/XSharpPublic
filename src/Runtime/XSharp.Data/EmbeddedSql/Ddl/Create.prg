@@ -29,13 +29,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             column:NextValue := EvaluateAutoIncrement(column:NextValueExpression)
         ENDIF
         IF column:NextValue == Int32.MinValue
-            THROW CreateKeyError(39u, "AUTOINC NEXTVALUE overflow")
+            THROW SqlErrors.Create(SqlErrorCode.NumericOverflow, "AUTOINC NEXTVALUE overflow")
         ENDIF
         IF column:StepExpression != NULL
             column:StepValue := EvaluateAutoIncrement(column:StepExpression)
         ENDIF
         IF column:StepValue < 1 .OR. column:StepValue > Byte.MaxValue
-            THROW CreateKeyError(11u, "AUTOINC STEP must be between 1 and 255")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFunctionArgument, "AUTOINC STEP must be between 1 and 255")
         ENDIF
         RETURN
 
@@ -52,18 +52,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             value := SqlExpressionExecutor.CompileValue(expression, context):Value()
         CATCH failure AS Error
             IF failure:Gencode == EG_NOVAR .OR. failure:SubCode == EDB_FIELDNAME
-                THROW CreateKeyError(12u, failure:Message)
+                THROW SqlErrors.Create(SqlErrorCode.VariableNotFound, failure:Message)
             ENDIF
             THROW
         END TRY
         IF IsNil(value) .OR. value:IsNull .OR. !value:IsNumeric
-            THROW CreateKeyError(11u, "AUTOINC requires a numeric value")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFunctionArgument, "AUTOINC requires a numeric value")
         ENDIF
         // VFP truncates to a signed 64-bit integer and keeps its low 32 bits.
         // Values outside that conversion's range yield zero on both targets.
         VAR number := Math.Truncate((REAL8)value)
         IF Double.IsNaN(number) .OR. Double.IsInfinity(number)
-            THROW CreateKeyError(39u, "AUTOINC numeric overflow")
+            THROW SqlErrors.Create(SqlErrorCode.NumericOverflow, "AUTOINC numeric overflow")
         ENDIF
         IF number >= 9223372036854775808.0 .OR. number < -9223372036854775808.0
             RETURN 0
@@ -74,13 +74,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD SchemaNumber(value AS USUAL) AS INT
         IF !value:IsNumeric .OR. (REAL8)value != (REAL8)(INT)value
-            THROW CreateKeyError(47u, "Invalid numeric field definition")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid numeric field definition")
         ENDIF
         RETURN (INT)value
 
     PRIVATE STATIC METHOD ReadArrayFieldType(col AS FoxColumnContext, descriptor AS STRING) AS VOID
         IF String.IsNullOrEmpty(descriptor) .OR. !"CVQNFIBYDTLMGW":Contains(descriptor:Substring(0, 1))
-            THROW CreateKeyError(47u, "Invalid field type: " + col:Alias)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid field type: " + col:Alias)
         ENDIF
         VAR kind := descriptor:Substring(0, 1)
         col:FieldType := RddFieldInfo.FindType(kind)
@@ -92,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // input before decoding the same descriptors that DBSTRUCT produces.
         IF descriptor:Length < 3 .OR. descriptor[1] != c':' .OR. ;
            descriptor:Substring(2):Any({ flag => "0NB+ZEU":IndexOf(flag) < 0 })
-            THROW CreateKeyError(47u, "Invalid field descriptor: " + descriptor)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid field descriptor: " + descriptor)
         ENDIF
         VAR decoded := RddFieldInfo{col:Alias, descriptor, 0, 0}
         col:Flags := decoded:Flags
@@ -101,12 +101,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ReadArrayColumn(names AS HashSet<STRING>, fieldName AS USUAL, fieldType AS USUAL, ;
         width AS USUAL, decimals AS USUAL) AS FoxColumnContext
         IF !fieldName:IsString .OR. !fieldType:IsString
-            THROW CreateKeyError(47u, "Expected field name and type")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Expected field name and type")
         ENDIF
         VAR col := FoxColumnContext{}
         col:Alias := fieldName:ToString():Trim()
         IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias)
-            THROW CreateKeyError(47u, "Invalid field name: " + col:Alias)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid field name: " + col:Alias)
         ENDIF
         col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
         col:Caption := col:Alias
@@ -114,13 +114,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         col:Length := SchemaNumber(width)
         col:Decimals := SchemaNumber(decimals)
         IF !SqlFieldDefinition.ValidSize(col)
-            THROW CreateKeyError(47u, "Invalid field width or decimals: " + col:Alias)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid field width or decimals: " + col:Alias)
         ENDIF
         RETURN col
 
     INTERNAL STATIC METHOD AddArrayColumn(table AS FoxCreateTableContext, col AS FoxColumnContext) AS VOID
         IF col:IsUnicode .AND. (col:FieldType != DbFieldType.Character .OR. col:IsBinary .OR. col:Length % 2 != 0)
-            THROW CreateKeyError(47u, "Unicode requires a nonbinary character field with an even byte width")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, ;
+                "Unicode requires a nonbinary character field with an even byte width")
         ENDIF
         IF col:IsAutoIncrement .AND. col:StepValue == 0
             col:NextValue := 1
@@ -132,28 +133,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ReadCreateArray(table AS FoxCreateTableContext, source AS USUAL) AS VOID
         IF !IsArray(source)
-            THROW CreateKeyError(47u, "Expected a field definition array")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Expected a field definition array")
         ENDIF
         VAR fields := (ARRAY)source
         IF ALen(fields) < 1 .OR. ALen(fields) > 255
-            THROW CreateKeyError(47u, "Expected 1 to 255 field definitions")
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Expected 1 to 255 field definitions")
         ENDIF
         VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR item IN fields:_internalList
             IF !IsArray(item)
-                THROW CreateKeyError(47u, "Expected a DbStruct row")
+                THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Expected a DbStruct row")
             ENDIF
             VAR row := (ARRAY)item
             VAR count := ALen(row)
             IF count < 4 .OR. count > 6 .OR. (count >= 5 .AND. !row[5]:IsString)
-                THROW CreateKeyError(47u, "Invalid DbStruct row")
+                THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid DbStruct row")
             ENDIF
             VAR col := ReadArrayColumn(names, row[1], row[2], row[3], row[4])
             IF count >= 5 .AND. !String.IsNullOrWhiteSpace((STRING)row[5])
                 VAR fieldAlias := row[5]:ToString():Trim()
                 IF fieldAlias:Length > 128 .OR. (!String.Equals(fieldAlias, col:Alias, StringComparison.OrdinalIgnoreCase) .AND. ;
                     !names:Add(fieldAlias))
-                    THROW CreateKeyError(47u, "Invalid field alias: " + fieldAlias)
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid field alias: " + fieldAlias)
                 ENDIF
                 col:Alias := fieldAlias
                 col:Caption := fieldAlias
@@ -162,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // Accept the user field flags, excluding the internal system-column bit.
                 VAR flags := SchemaNumber(row[6])
                 IF _AND(flags, 0x7E) != flags
-                    THROW CreateKeyError(47u, "Invalid DbStruct flags")
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidFieldDefinition, "Invalid DbStruct flags")
                 ENDIF
                 col:Flags |= (DBFFieldFlags)flags
             ENDIF
@@ -297,15 +298,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR primary := keys:FirstOrDefault({key => key:Primary})
         IF (database == NULL .OR. table:Free)
             IF keys:Any({key => !String.IsNullOrEmpty(key:ParentTable)})
-                THROW CreateKeyError(1580u, "REFERENCES requires a database table")
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "REFERENCES requires a database table")
             ENDIF
             IF primary != NULL
-                THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "PRIMARY KEY requires a database table")
             ENDIF
             IF recordProperties != NULL .OR. table:Columns:Any({col => !String.IsNullOrEmpty(col:RuleExpression)})
-                VAR failure := Error{"CHECK requires a database table or cursor"}
-                failure:SubCode := 1580u
-                THROW failure
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "CHECK requires a database table or cursor")
             ENDIF
             IF fieldProperties:Any({properties => properties != NULL})
                 THROW Error{"DEFAULT requires a database table or cursor"}
@@ -416,11 +415,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR parser := SQLParser.FromCommand(sCommand)
         LOCAL table AS FoxCreateTableContext
         IF !IIF(lCursor, parser:ParseCreateCursor(OUT table), parser:ParseCreateTable(OUT table))
-            THROW CreateKeyError(10u, "Syntax error in command: " + parser:Error + CRLF + sCommand)
+            THROW SqlErrors.Create(SqlErrorCode.SyntaxError, "Syntax error in command: " + parser:Error + CRLF + sCommand)
         ENDIF
         IF !String.IsNullOrEmpty(table:ArrayName)
             IF !XSharp.MemVar.TryGet(table:ArrayName, OUT VAR source)
-                THROW CreateKeyError(12u, "Variable not found: " + table:ArrayName)
+                THROW SqlErrors.Create(SqlErrorCode.VariableNotFound, "Variable not found: " + table:ArrayName)
             ENDIF
             IF readFields == NULL
                 ReadCreateArray(table, source)

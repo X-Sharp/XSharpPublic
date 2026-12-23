@@ -248,7 +248,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             valid := width >= 1 .AND. width <= 20 .AND. precision >= 0 .AND. precision < width
         CASE XTokenType.TYPE_DOUBLE
             IF castExpr:HasPrecision
-                THROW Error{"CAST to Double accepts only the number of decimal places"} { SubCode := 10u }
+                THROW SqlErrors.Create(SqlErrorCode.SyntaxError, ;
+                    "CAST to Double accepts only the number of decimal places")
             ENDIF
             width := 8
             precision := IIF(castExpr:HasWidth, castExpr:Width, (INT)RuntimeState.Decimals)
@@ -257,7 +258,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         END SWITCH
         IF !valid
-            THROW Error{"Field width or number of decimal places is invalid"} { SubCode := 1713u }
+            THROW SqlErrors.Create(SqlErrorCode.InvalidFieldWidthOrDecimals, ;
+                "Field width or number of decimal places is invalid")
         ENDIF
         LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG

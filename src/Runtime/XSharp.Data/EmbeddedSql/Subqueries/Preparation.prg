@@ -117,10 +117,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
-        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException .OR. ;
-            (failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err) .AND. ;
-             (err:SubCode == 9u .OR. err:SubCode == 11u .OR. err:SubCode == 1833u .OR. err:SubCode == 2159u .OR. ;
-              err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV))
+        IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)
+            VAR code := (SqlErrorCode)err:SubCode
+            RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
+                   code == SqlErrorCode.InvalidWhereClause .OR. code == SqlErrorCode.CastDoesNotAcceptNull .OR. ;
+                   err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV
+        ENDIF
+        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;

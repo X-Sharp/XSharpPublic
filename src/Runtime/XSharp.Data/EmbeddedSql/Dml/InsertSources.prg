@@ -95,7 +95,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
             IF insertedCount > 0
                 PositionRejectedInsert(targetRdd, ex)
-                VAR rejectedNull := ex IS Error VAR err .AND. err:SubCode == 1581u
+                VAR rejectedNull := ex IS Error VAR err .AND. ;
+                    (SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull
                 tally := IIF(rejectedNull, insertedCount - 1, insertedCount)
                 SetSqlTally(tally)
             ENDIF

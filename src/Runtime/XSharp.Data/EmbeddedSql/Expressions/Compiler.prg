@@ -39,24 +39,24 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
         // Check declared operands even when the source has no records. Dynamic
         // values and conditional branches are checked only when evaluated.
-        ValidateLogicalOperand(expression, context, 1833u)
+        ValidateLogicalOperand(expression, context, SqlErrorCode.InvalidWhereClause)
         RETURN CompileOperand(expression, context, facts, TRUE)
 
     PRIVATE STATIC METHOD ValidateLogicalOperand(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext, code AS DWORD) AS VOID
+        context AS SqlExpressionEvaluationContext, code AS SqlErrorCode) AS VOID
         VAR operand := SqlExpressionContext.Unwrap(expression)
         IF operand IS SqlLogicExpressionContext VAR logicExpr
-            ValidateLogicalOperand(logicExpr:Left, context, 11u)
-            ValidateLogicalOperand(logicExpr:Right, context, 11u)
+            ValidateLogicalOperand(logicExpr:Left, context, SqlErrorCode.InvalidFunctionArgument)
+            ValidateLogicalOperand(logicExpr:Right, context, SqlErrorCode.InvalidFunctionArgument)
         ELSEIF operand IS SqlPrefixExpressionContext VAR prefix .AND. ;
                SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
-            ValidateLogicalOperand(prefix:Expr, context, 9u)
-        ELSEIF operand IS SqlFunctionCallExpressionContext VAR fn .AND. code == 1833u .AND. ;
+            ValidateLogicalOperand(prefix:Expr, context, SqlErrorCode.DataTypeMismatch)
+        ELSEIF operand IS SqlFunctionCallExpressionContext VAR fn .AND. code == SqlErrorCode.InvalidWhereClause .AND. ;
                (fn:FunctionToken:Type == XTokenType.FN_IIF .OR. fn:FunctionToken:Type == XTokenType.FN_ICASE)
-            ValidateLogicalOperand(fn:Exprs[0], context, 11u)
+            ValidateLogicalOperand(fn:Exprs[0], context, SqlErrorCode.InvalidFunctionArgument)
         ELSEIF operand IS SqlLiteralExpressionContext VAR literal
             IF literal:Token:Type != XTokenType.TRUE_CONST .AND. literal:Token:Type != XTokenType.FALSE_CONST .AND. ;
-               (literal:Token:Type != XTokenType.NULL .OR. code == 1833u)
+               (literal:Token:Type != XTokenType.NULL .OR. code == SqlErrorCode.InvalidWhereClause)
                 THROW SqlExpressionPlan.LogicalError(code)
             ENDIF
         ELSEIF operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext
@@ -115,8 +115,10 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
 
             IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
-                THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"} ;
-                    { SubCode := IIF(context:CompilingHaving, 1803u, 1807u) }
+                VAR code := IIF(context:CompilingHaving, ;
+                    SqlErrorCode.InvalidHavingClause, SqlErrorCode.InvalidGroupByClause)
+                THROW SqlErrors.Create(code, ;
+                    "Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate")
             ENDIF
         ENDIF
 

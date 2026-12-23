@@ -144,9 +144,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         IF message != NULL .AND. targetRdd:EvalBlock(message) IS STRING VAR custom
                             reason := custom
                         ENDIF
-                        VAR failure := Error{reason}
-                        failure:SubCode := IIF(table:Mode == FoxAlterMode.AlterTable, 1583u, 1582u)
-                        THROW failure
+                        VAR code := IIF(table:Mode == FoxAlterMode.AlterTable, ;
+                            SqlErrorCode.RecordRuleViolation, SqlErrorCode.FieldRuleViolation)
+                        THROW SqlErrors.Create(code, reason)
                     ENDIF
                 ENDIF
                 IF wasDeleted

@@ -1290,9 +1290,16 @@ PUBLIC CLASS SqlSafetyTests
             PRIVATE absentDb := Path.Combine(SetDefault(), "missing", "cascade_catalog.dbc")
             CREATE CURSOR feed (id I)
             INSERT INTO feed VALUES (1)
-            Check.ThrowsAny<Exception>({ =>
+            VAR missing := Check.ThrowsAny<Error>({ =>
                 SELECT id FROM feed INTO TABLE unwanted DATABASE (absentDb)
             })
+            Check.Equal(1u, missing:SubCode)
+            Check.Contains("Database not found", missing:Message)
+            missing := Check.ThrowsAny<Error>({ =>
+                DROP TABLE unwanted
+            })
+            Check.Equal(1u, missing:SubCode)
+            Check.Contains("Could not drop table", missing:Message)
             Check.Same(original, DbcManager.ActiveDatabase)
             Check.Null(original:FindTable("unwanted"))
             Check.False(File.Exists(Path.Combine(SetDefault(), "unwanted.dbf")))

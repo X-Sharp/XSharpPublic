@@ -6,6 +6,7 @@
 USING System
 USING System.Collections.Generic
 USING System.Text
+USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 
@@ -376,9 +377,7 @@ INTERNAL CLASS SqlExpressionPlan
         VAR spec := (SqlCastExpressionContext)SELF:Source
         IF IsUnknown(rawValue)
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
-                VAR failure := Error{"CAST expression does not accept NULL values"}
-                failure:SubCode := 2159u
-                THROW failure
+                THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
             ENDIF
             RETURN SqlValue.NullValue
         ENDIF
@@ -462,7 +461,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.FN_ICASE
             // Only the selected result is evaluated. NULL conditions fall through.
             FOR VAR i := 0 TO SELF:Items:Count - 2 STEP 2
-                IF SELF:Items[i]:Evaluate(11u) == SqlTriState.True
+                IF SELF:Items[i]:Evaluate(SqlErrorCode.InvalidFunctionArgument) == SqlTriState.True
                     RETURN SELF:Items[i + 1]:Value()
                 ENDIF
             NEXT
@@ -483,7 +482,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF SELF:Items:Count == 2
                 VAR declared := SELF:Items[1]:Value()
                 IF UsualType(declared) != __UsualType.Logic
-                    THROW LogicalError(11u)
+                    THROW LogicalError(SqlErrorCode.InvalidFunctionArgument)
                 ENDIF
                 IF (LOGIC)declared .AND. IsUnknown(value)
                     RETURN SELF:NullType
@@ -566,40 +565,40 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN operationEvalBlock:Eval()
 
-    INTERNAL STATIC METHOD LogicalError(code AS DWORD) AS Error
+    INTERNAL STATIC METHOD LogicalError(code AS SqlErrorCode) AS Error
         LOCAL message := "SQL: WHERE clause is invalid" AS STRING
-        IF code == 11u
+        IF code == SqlErrorCode.InvalidFunctionArgument
             message := "Function argument value, type, or count is invalid"
-        ELSEIF code == 9u
+        ELSEIF code == SqlErrorCode.DataTypeMismatch
             message := "Data type mismatch"
         ENDIF
-        RETURN Error{message} { SubCode := code }
+        RETURN SqlErrors.Create(code, message)
 
-    INTERNAL METHOD Evaluate(invalidCode := 1833u AS DWORD) AS SqlTriState
+    INTERNAL METHOD Evaluate(invalidCode := SqlErrorCode.InvalidWhereClause AS SqlErrorCode) AS SqlTriState
         SWITCH SELF:Kind
         CASE SqlExpressionPlanKind.NotOp
-            VAR state := SELF:Left:Evaluate(9u)
+            VAR state := SELF:Left:Evaluate(SqlErrorCode.DataTypeMismatch)
             IF state == SqlTriState.Unknown
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF(state == SqlTriState.True, SqlTriState.False, SqlTriState.True)
         CASE SqlExpressionPlanKind.AndOp
-            VAR leftState := SELF:Left:Evaluate(11u)
+            VAR leftState := SELF:Left:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF leftState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
-            VAR rightState := SELF:Right:Evaluate(11u)
+            VAR rightState := SELF:Right:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF rightState == SqlTriState.False
                 RETURN SqlTriState.False
             ENDIF
             RETURN IIF(leftState == SqlTriState.Unknown .OR. rightState == SqlTriState.Unknown, ;
                 SqlTriState.Unknown, SqlTriState.True)
         CASE SqlExpressionPlanKind.OrOp
-            VAR leftOrState := SELF:Left:Evaluate(11u)
+            VAR leftOrState := SELF:Left:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF leftOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF
-            VAR rightOrState := SELF:Right:Evaluate(11u)
+            VAR rightOrState := SELF:Right:Evaluate(SqlErrorCode.InvalidFunctionArgument)
             IF rightOrState == SqlTriState.True
                 RETURN SqlTriState.True
             ENDIF

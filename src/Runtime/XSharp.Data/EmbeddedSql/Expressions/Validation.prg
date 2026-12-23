@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
 
@@ -100,7 +101,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD UngroupedCorrelationError() AS Error
-        RETURN Error{"Correlated subquery references must appear in GROUP BY"} { SubCode := 1807u }
+        RETURN SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, ;
+            "Correlated subquery references must appear in GROUP BY")
 
     // Keep the parser syntax-focused. VFP rejects logical special-function
     // results when used with arithmetic operators; validate that semantic
@@ -169,7 +171,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. fn:FunctionToken:Type == XTokenType.FN_NVL) .AND. ;
                SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[0]) .AND. ;
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[1]))
-                THROW Error{"Cannot determine datatype of SQL column"} { SubCode := 1890u }
+                THROW SqlErrors.Create(SqlErrorCode.CannotDetermineColumnType, "Cannot determine datatype of SQL column")
             ENDIF
             ValidateNestedSubqueries(expression, nextScope, query)
         NEXT

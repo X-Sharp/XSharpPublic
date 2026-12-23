@@ -216,6 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF projIdx > 0
                     plan:OrderCodeBlocks:Add(NULL)
                 ELSE
+                    ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
                     plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
                         orderItem:Expression, expressionContext))
                 ENDIF

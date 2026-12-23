@@ -225,5 +225,52 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal("nameleft->id", column:ToResolvedString(scope):Trim())
             }, FALSE)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RejectMissingColumnsBeforeExecution(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_orders (oid I, hit I)
+                CREATE CURSOR nb_allowed (aid I)
+                CREATE CURSOR nb_keep (marker I)
+                INSERT INTO nb_keep VALUES (77)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO nb_orders VALUES (1,0)
+                        INSERT INTO nb_orders VALUES (2,0)
+                        INSERT INTO nb_allowed VALUES (2)
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"absent FROM nb_orders WHERE oid=0", ;
+                        "o.absent FROM nb_orders o WHERE o.oid=0", "COUNT(absent) FROM nb_orders", ;
+                        "oid FROM nb_orders WHERE .T. OR absent=1", "IIF(.T.,oid,absent) FROM nb_orders", ;
+                        "oid FROM nb_orders JOIN nb_allowed ON oid=nb_allowed.absent", ;
+                        "oid FROM nb_orders ORDER BY absent", "COUNT(*) FROM nb_orders GROUP BY absent"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + clause + " INTO CURSOR nb_keep") })
+                        Check.Equal(1806u, failure:SubCode)
+                    NEXT
+                    _TALLY := 77
+                    VAR rejected := Check.ThrowsAny<Error>({ =>
+                        UPDATE nb_orders SET hit=1 WHERE oid=1 OR nb_orders.absent=3
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    rejected := Check.ThrowsAny<Error>({ =>
+                        UPDATE nb_orders SET hit=IIF(oid=1,7,absent)
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    rejected := Check.ThrowsAny<Error>({ =>
+                        DELETE FROM nb_orders WHERE oid=1 OR absent=3
+                    })
+                    Check.Equal(1806u, rejected:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                NEXT
+                DbSelectArea("nb_keep")
+                VerifyTable(1, "Missing source columns preserve the destination", TRUE, {{77}})
+                SELECT oid,hit,DELETED() AS gone FROM nb_orders ORDER BY oid INTO CURSOR nb_check
+                VerifyTable(2, "No partial writes", TRUE, {{1,0,FALSE},{2,0,FALSE}})
+                LOCAL wanted := 2 AS INT
+                UPDATE nb_orders SET hit=1 WHERE oid=wanted
+                Check.Equal(2, wanted)
+                Check.Equal(1, (INT)_TALLY)
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

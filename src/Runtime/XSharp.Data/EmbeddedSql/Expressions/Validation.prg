@@ -13,6 +13,44 @@ USING XSharp.Parsers
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    // Bind names after opening the sources, before an empty scan or a short-circuit
+    // can hide a missing column. Do not evaluate the expressions themselves.
+    PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope) AS VOID
+        SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
+            ValidateColumns(expression, scope, IIF(allowAlias, query, NULL))
+            RETURN FALSE
+        }, FALSE, SqlBranchPass.ColumnBinding)
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateColumns(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+        output := NULL AS FoxSelectContext) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field
+            IF output != NULL .AND. SqlExpressionAnalysis.TrySelectAlias(field, output, OUT VAR _)
+                RETURN
+            ENDIF
+            IF !field:IsMemoryVariable(scope) .AND. SqlAliasScope.TryResolveName(field, scope, OUT VAR table)
+                IF SqlWorkarea.TryGetRdd(table)?:FieldIndex(field:Name) > 0
+                    RETURN
+                ENDIF
+            ELSEIF String.IsNullOrEmpty(field:Table) .OR. field:IsMemoryVariable(scope)
+                IF field:Name:StartsWith("[", StringComparison.Ordinal) .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                    RETURN
+                ENDIF
+            ELSEIF XSharp.MemVar.TryGet(field:Table, OUT VAR _)
+                // A caller object property shares the alias.column syntax.
+                RETURN
+            ENDIF
+            THROW MissingColumn(field:Name)
+        ENDIF
+        expression:ForEachChild({ child => ValidateColumns(child, scope, output) })
+        RETURN
+
+    PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")
+
     PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
         IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
             RETURN

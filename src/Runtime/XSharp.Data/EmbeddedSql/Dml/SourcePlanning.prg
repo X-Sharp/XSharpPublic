@@ -140,12 +140,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sources:OuterState := CreateOuterJoinRuntimeState(sourceContext, sources:TargetIndex, NULL)
         ENDIF
 
+        VAR bindingScope := SqlAliasScope{aliases}
+        FOREACH VAR joinContext IN sourceContext:Joins
+            ValidateColumns(joinContext:OnClause, bindingScope)
+        NEXT
         VAR previousWhere := sourceContext:WhereClause
         TRY
             // SET expressions can change the rows that qualify for a later target.
             sourceContext:WhereClause := NULL
             IF !hasVolatileExpressions .AND. whereClause != NULL .AND. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
-                VAR candidate := CandidatePredicate(whereClause, SqlAliasScope{aliases})
+                VAR candidate := CandidatePredicate(whereClause, bindingScope)
                 IF sources:OuterState == NULL .OR. candidate == whereClause
                     sourceContext:WhereClause := candidate
                 ENDIF

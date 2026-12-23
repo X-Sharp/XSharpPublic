@@ -91,6 +91,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
         FOR VAR i := 1 TO facts:Length
+            ValidateColumns(updateContext:ValueList[i - 1], plan:OuterScope:AliasScope)
             facts[i] := SqlExpressionAnalysis.Analyze(updateContext:ValueList[i - 1])
             setSubqueryCount += facts[i]:SubqueryCount
         NEXT
@@ -107,7 +108,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:Expression := expression
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
-                THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
+                THROW MissingColumn(assignment:ColumnName)
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF analysis:ContainsSubquery

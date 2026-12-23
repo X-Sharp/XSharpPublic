@@ -30,6 +30,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER FileAccessDenied := 1705
     MEMBER InvalidFieldWidthOrDecimals := 1713
     MEMBER InvalidHavingClause := 1803
+    MEMBER ColumnNotFound := 1806
     MEMBER InvalidGroupByClause := 1807
     MEMBER InvalidWhereClause := 1833
     MEMBER InvalidReferencedKey := 1882

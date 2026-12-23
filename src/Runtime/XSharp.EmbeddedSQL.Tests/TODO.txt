@@ -1,4 +1,5 @@
-[P1][SQL] Support NVL() and EVL() in shared SQL expressions without XSharp.VFP.
+[P1][SQL] Support NVL() and EVL() without XSharp.VFP and require exactly two arguments in shared SQL expressions.
+[P1][SQL] Resolve NVL() and EVL() result width and nullability differences with VFP 9 for typed fields, longer fallbacks and untyped NULLs.
 [P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
 [P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
 [P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
@@ -6,7 +7,7 @@
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
-[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
+[P2][TESTS] Extend the VFP 9 fixtures to cover gaps in syntax, values, ordering, NULLs, errors, _TALLY and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
 [P3][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
@@ -64,10 +65,19 @@
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
-[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code, then enable DBFNTX memo output for SELECT INTO TABLE.
+[P1][RDD] Stop DBF navigation when GoCold() fails, preserving the original error, record position, pending edits and index consistency for retry.
+[P1][SQL][RDD] Test failed writes during SELECT source navigation and result positioning across DBF, DBFNTX, DBFCDX and DBFVFP, checking rows and _TALLY after retry.
+[P1][RDD] Propagate DBF header lock, header write, EOF marker and truncation failures through Flush() and Close() before SQL publishes staged tables.
 [P1][RDD] Prevent temporary DBFVFP cursors containing Memo and Blob fields from overwriting existing FPT files on physical creation.
-[P1][RDD] Restore binary compatibility for precompiled DBF, DBFNTX and DBFCDX subclasses using the protected FileStream field DBF._oStream.
-[P1][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
+[P1][SQL][RDD] Preserve unrelated FPT and CDX files during temporary cursor replacement, ALTER TABLE and failure cleanup.
+[P1][RDD] Report failed or truncated FPT and DBT reads without returning blank or partial memo values, preserving valid empty memos and NULLs.
+[P1][RDD] Propagate memo write, seek, header and pointer update failures in shared DBF and DBT code without masking errors during unlock.
+[P1][RDD] Bound FPT header lock retries and release acquired locks on every failure path.
+[P1][SQL][RDD] Prevent silent truncation of DBFNTX text memos containing the DBT terminator CHR(26).
+[P1][SQL][RDD] Enable DBFNTX memo output for SELECT INTO TABLE once write failures and unrepresentable payloads are handled safely.
+[P1][SQL][RDD] Preserve M NOCPTRANS payload bytes through INSERT, UPDATE and SELECT while retaining the raw FPT block API.
+[P1][SQL][RDD] Store and retrieve DBFVFP Blob (W) payloads through memo storage instead of treating input bytes as block numbers.
+[P2][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
 [P2][RDD] Support durable schema changes for classic DBF drivers, including DBT companions and schema streams.
 [P2][SQL][RDD] Preserve and rebuild structural and external indexes during classic table schema changes.
 [P2][DBC] Support simultaneous databases with the same filename in different directories.

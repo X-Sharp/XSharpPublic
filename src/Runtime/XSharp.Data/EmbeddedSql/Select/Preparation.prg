@@ -29,6 +29,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL VolatileTop AS Nullable<LOGIC>
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
+    INTERNAL Qualification AS SqlExpressionPlan
     INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
@@ -87,7 +88,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF state:AggregateMode
             PrepareGroupCorrelations(state)
         ENDIF
-        IF wherePlan:HasWhereClause .AND. !childCorrelationScope:HasVolatileExpressions
+        IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
             PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         state:AccessPlan := PrepareSelectAccessPlan(state, aliasScope, multiTableWhereCandidates)
@@ -179,6 +180,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
+        IF plan:NeedsPerRowSubqueryRefresh
+            plan:Qualification := ScalarQualification(selectCtx:WhereClause, REF plan:ThreeValueWhere, whereFacts, childCorrelationScope)
+        ENDIF
         RETURN
 END CLASS
 

@@ -14,6 +14,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// are separate scopes; only the subquery's value expression is visited here.
 INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
+    INTERNAL ScalarSubquery AS SqlSubqueryExpressionContext
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsSqlOperation AS LOGIC
     INTERNAL ContainsFunction AS LOGIC
@@ -102,8 +103,11 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         IF expression == NULL
             RETURN
         ENDIF
-        IF expression IS SqlSubqueryExpressionContext
+        IF expression IS SqlSubqueryExpressionContext VAR subquery
             facts:SubqueryCount++
+            IF subquery:IsScalar()
+                facts:ScalarSubquery := subquery
+            ENDIF
             facts:ContainsSubquery := TRUE
             facts:ContainsPotentiallyVolatileOperation := TRUE
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;

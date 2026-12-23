@@ -17,14 +17,16 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD StableDmlTarget(target AS IRdd) AS LOGIC
+        RETURN DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
+            target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
+            target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
+
     // Only the target is checked after write callbacks. A secondary alias may have been reopened.
     PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
         VAR scope := plan:OuterScope
         VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
-        IF target != NULL .AND. !plan:HasWhereSubquery .AND. CanOptimizeSubqueries(scope) .AND. ;
-           DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
-           target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
-           target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
+        IF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. CanOptimizeSubqueries(scope) .AND. StableDmlTarget(target)
             context:DirectFieldScope := scope:AliasScope
         ENDIF
         RETURN context
@@ -34,7 +36,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF whereClause == NULL
             RETURN
         ENDIF
-        IF plan:HasWhereSubquery
+        IF plan:WhereFacts:ContainsSubquery
             IF hasSetSubquery
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
             ENDIF
@@ -52,7 +54,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 plan:CandidateClause := candidate
             ENDIF
         ENDIF
-        plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext)
+        plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext, plan:WhereFacts)
+        IF plan:WhereNeedsSubqueryRefresh
+            plan:Qualification := ScalarQualification(whereClause, REF plan:WherePlan, plan:WhereFacts, plan:OuterScope)
+        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
@@ -123,11 +128,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
         SqlWriteTarget.Position(targetRdd, targetRecord)
-        IF plan:WhereNeedsSubqueryRefresh
-            SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                plan:SubqueryResults)
-        ENDIF
-        VAR matches := plan:WherePlan:Evaluate() == SqlTriState.True
+        VAR matches := IIF(plan:WhereNeedsSubqueryRefresh, ;
+            MatchesCorrelatedWhere(whereClause, plan:OuterScope, plan:SubqueryResults, plan:Qualification, plan:WherePlan), ;
+            MatchesPredicate(plan:WherePlan))
         SqlWriteTarget.Check(targetRdd)
         RETURN matches
 END CLASS

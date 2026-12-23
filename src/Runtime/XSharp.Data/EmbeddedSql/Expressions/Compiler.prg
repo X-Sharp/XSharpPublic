@@ -17,8 +17,8 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD CompileValue(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        RETURN CompileOperand(expression, context)
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts) AS SqlExpressionPlan
+        RETURN CompileOperand(expression, context, facts)
 
     // Optional plans can fall back to ordinary execution on expression compilation errors.
     INTERNAL STATIC METHOD TryCompileValue(expression AS SqlExpressionContext, ;
@@ -32,8 +32,11 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         END TRY
 
     INTERNAL STATIC METHOD CompilePredicate(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        RETURN CompilePredicateNode(expression, context)
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts) AS SqlExpressionPlan
+        IF !context:UseSqlComparison
+            RETURN CompilePredicateNode(expression, context)
+        ENDIF
+        RETURN CompileOperand(expression, context, facts, TRUE)
 
     PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan, ;
@@ -123,7 +126,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         RETURN found
 
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;
+        logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
         IF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
             RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
         ENDIF
@@ -143,7 +147,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
         ENDIF
         IF context:DirectFieldScope != NULL
-            VAR fieldPlan := SqlFieldBinding.BindSelectField(expression, context:DirectFieldScope)
+            VAR fieldPlan := SqlFieldBinding.BindSelectField(expression, context:DirectFieldScope, logicalOnly)
             IF fieldPlan != NULL
                 RETURN fieldPlan
             ENDIF
@@ -161,8 +165,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF
-        VAR facts := SqlExpressionAnalysis.Analyze(expression)
-        IF facts:ContainsNullSensitiveOperation .OR. facts:ContainsSubquery
+        facts ??= SqlExpressionAnalysis.Analyze(expression)
+        IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery
             RETURN CompilePredicateNode(expression, context)
         ENDIF
         LOCAL source := expression:ToResolvedString(context:TableAliases) AS STRING
@@ -324,13 +328,17 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 node:UseExactMembership := TRUE
                 CompileMembership(node, functionCall:Exprs[0], functionCall:Exprs, context)
             ELSE
+                IF (functionCall:FunctionToken:Type == XTokenType.FN_IIF .AND. functionCall:Exprs:Count != 3) .OR. ;
+                   (functionCall:FunctionToken:Type == XTokenType.FN_ICASE .AND. functionCall:Exprs:Count < 2)
+                    THROW Error{"Invalid argument count for " + functionCall:FunctionToken:Text}
+                ENDIF
                 node:Kind := SqlExpressionPlanKind.FunctionCall
                 node:FunctionToken := functionCall:FunctionToken
                 node:Items := List<SqlExpressionPlan>{functionCall:Exprs:Count}
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                IF !SqlFunctionMetadata.IsSqlScalar(functionCall)
+                IF !SqlExpressionAnalysis.UsesSqlEvaluator(functionCall)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

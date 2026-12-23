@@ -30,7 +30,6 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
@@ -183,18 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
-        IF whereFacts:ContainsNullSensitiveOperation .OR. ;
-           whereFacts:ContainsSubquery .OR. ;
-           whereFacts:ContainsNegatedMembership .OR. ;
-           expressionContext:NullExtendedTables != NULL
-            plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
-                selectCtx:WhereClause, expressionContext)
-        ELSEIF expressionContext:DirectFieldScope != NULL
-            plan:ThreeValueWhere := SqlFieldBinding.BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
-        ENDIF
-        IF plan:ThreeValueWhere == NULL
-            plan:WhereCodeBlock := MCompile(selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases))
-        ENDIF
+        plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
         RETURN
 END CLASS
 

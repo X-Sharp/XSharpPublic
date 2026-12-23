@@ -345,12 +345,12 @@ INTERNAL CLASS SqlExpressionPlan
         LOCAL tLen := text:Length AS INT
         LOCAL pLen := pattern:Length AS INT
         DO WHILE tIdx < tLen
-            IF pIdx < pLen .AND. (pattern[pIdx] == c'_' .OR. pattern[pIdx] == text[tIdx])
-                tIdx++
-                pIdx++
-            ELSEIF pIdx < pLen .AND. pattern[pIdx] == c'%'
+            IF pIdx < pLen .AND. pattern[pIdx] == c'%'
                 starIdx := pIdx
                 matchIdx := tIdx
+                pIdx++
+            ELSEIF pIdx < pLen .AND. (pattern[pIdx] == c'_' .OR. pattern[pIdx] == text[tIdx])
+                tIdx++
                 pIdx++
             ELSEIF starIdx >= 0
                 pIdx := starIdx + 1
@@ -437,6 +437,18 @@ INTERNAL CLASS SqlExpressionPlan
             THROW Error{"SQL function expression has no function token"}
         ENDIF
         SWITCH SELF:FunctionToken:Type
+        CASE XTokenType.FN_IIF
+        CASE XTokenType.FN_ICASE
+            // Only the selected result is evaluated. NULL conditions fall through.
+            FOR VAR i := 0 TO SELF:Items:Count - 2 STEP 2
+                IF SELF:Items[i]:Evaluate() == SqlTriState.True
+                    RETURN SELF:Items[i + 1]:Value()
+                ENDIF
+            NEXT
+            IF SELF:Items:Count % 2 == 1
+                RETURN SELF:Items[SELF:Items:Count - 1]:Value()
+            ENDIF
+            RETURN SqlValue.NullValue
         CASE XTokenType.FN_DTOT
         CASE XTokenType.FN_TTOD
             VAR argument := SELF:Items[0]:Value()

@@ -17,7 +17,6 @@ INTERNAL CLASS SqlUpdateAssignment
     INTERNAL ColumnName AS STRING
     INTERNAL Field AS RddFieldInfo
     INTERNAL Expression AS SqlExpressionContext
-    INTERNAL Evaluator AS CODEBLOCK
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL NeedsSubqueryRefresh AS LOGIC
 END CLASS
@@ -108,18 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, plan:OuterScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
             ENDIF
-            IF analysis:ContainsSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
-                assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
-            ELSEIF evaluationContext:DirectFieldScope != NULL
-                assignment:ValuePlan := SqlFieldBinding.BindSelectField(expression, evaluationContext:DirectFieldScope)
-            ENDIF
-            IF assignment:ValuePlan == NULL
-                VAR assignmentText := expression:ToResolvedString(plan:OuterScope:AliasScope)
-                assignment:Evaluator := MCompile(assignmentText)
-                IF assignment:Evaluator == NULL
-                    THROW Error{"Could not compile UPDATE assignment: " + assignmentText}
-                ENDIF
-            ENDIF
+            assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext, analysis)
             plan:Assignments:Add(assignment)
         NEXT
 
@@ -183,16 +171,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR record := (LONG)targetRdd:RecNo
         SqlWriteTarget.WriteRecord(targetRdd, { =>
             FOREACH VAR assignment IN plan:Assignments
-                LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
                     SqlEngine.PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
                 ENDIF
-                IF assignment:ValuePlan != NULL
-                    value := assignment:ValuePlan:Value()
-                ELSE
-                    value := assignment:Evaluator:Eval()
-                ENDIF
+                VAR value := assignment:ValuePlan:Value()
                 SqlWriteTarget.Check(targetRdd, record)
                 VAR converted := SingleAssignmentValue(assignment:Field, value)
                 __FieldSet(assignment:ColumnName, SqlValue.FromField(converted))

@@ -111,7 +111,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
         LOCAL writeRdd := outputPlan:WriteRdd AS IRdd
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
-        LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
         LOCAL hasWhereClause := state:AccessPlan:RequiresWhereEvaluation AS LOGIC
         LOCAL needsWhereSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
@@ -180,11 +179,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                IF threeValueWhere != NULL
-                    includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
-                ELSE
-                    includeRecord := whereCodeBlock:Eval()
-                ENDIF
+                includeRecord := MatchesPredicate(threeValueWhere)
             ENDIF
 
             IF includeRecord .AND. hasRowHaving
@@ -228,10 +223,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 IF indexedOrder != NULL
                     sourceValues[i] := indexedOrder:ProjectionValue((INT)i)
-                ELSEIF projection:Evaluator != NULL
-                    sourceValues[i] := projection:Evaluator:Value()
                 ELSE
-                    sourceValues[i] := &(projection:ResolvedExpression)
+                    sourceValues[i] := projection:Evaluator:Value()
                 ENDIF
             NEXT
 

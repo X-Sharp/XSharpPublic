@@ -22,7 +22,6 @@ INTERNAL CLASS SqlSelectProjection
     INTERNAL OutputName AS STRING
     INTERNAL LongOutputName AS STRING
     INTERNAL FieldDefinition AS SqlFieldDefinition
-    INTERNAL ResolvedExpression AS STRING
     INTERNAL Evaluator AS SqlExpressionPlan
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL NeedsDynamicType AS LOGIC
@@ -84,10 +83,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR expression := projection:Expression
             projection:OutputName := outputNames[projectionIndex]
             projection:LongOutputName := longOutputNames[projectionIndex]
-            VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
-            IF !expressionFacts:ContainsSubquery
-                projection:ResolvedExpression := expression:ToResolvedString(effectiveAliases)
-            ENDIF
 
             LOCAL fieldInfo := projection:FieldDefinition AS SqlFieldDefinition
             LOCAL sourceTable := NULL AS STRING

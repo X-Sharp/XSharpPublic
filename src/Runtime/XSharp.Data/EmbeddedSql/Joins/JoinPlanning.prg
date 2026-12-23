@@ -164,7 +164,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate
         VAR refresh := PrepareSubqueryExpression(expression, scope, ;
             SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
-        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompileValue(expression, context), IIF(refresh, expression, NULL)}
+        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompilePredicate(expression, context), IIF(refresh, expression, NULL)}
 
     PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS SqlJoinLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID

@@ -21,6 +21,8 @@ Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT` and `TTOD`
 - X# keeps the host `=` comparison for `INLIST` and accepts more than 25 list items. VFP 9 SQL uses SET ANSI for string membership regardless of SET EXACT and rejects a 26th list item with error 1230. Use the SQL `IN` operator for SQL string comparisons in X#.
 - X# infers nullable DateTime, Date and Numeric columns for `DTOT(.NULL.)`, `TTOD(.NULL.)` and `ROUND(.NULL., 0)`, respectively, even for empty results. VFP 9 can reject projections of untyped NULL with error 1890. A NULL in a typed field propagates through these functions.
 
+X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in UPDATE assignments. VFP 9 rejects these infix forms in SET. String comparisons in assignments follow SET ANSI.
+
 ## Numeric projections and overflow
 
 Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.

@@ -15,9 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
-    INTERNAL RequiresSqlValuePlan AS LOGIC
-    INTERNAL ContainsNullSensitiveOperation AS LOGIC
-    INTERNAL ContainsNegatedMembership AS LOGIC
+    INTERNAL ContainsSqlOperation AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
 END CLASS
 
@@ -62,66 +60,40 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             RETURN Empty
         ENDIF
         VAR facts := SqlExpressionFacts{}
-        Visit(expression, facts, FALSE)
+        Visit(expression, facts)
         RETURN facts
 
-    PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts, ;
-        negated := FALSE AS LOGIC) AS VOID
+    INTERNAL STATIC METHOD UsesSqlEvaluator(callExpr AS SqlFunctionCallExpressionContext) AS LOGIC
+        RETURN SqlFunctionMetadata.IsSqlScalar(callExpr) .OR. ;
+            callExpr:FunctionToken:Type == XTokenType.FN_IIF .OR. callExpr:FunctionToken:Type == XTokenType.FN_ICASE
+
+    PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
-        LOCAL childNegated := negated AS LOGIC
-        IF expression IS SqlSubqueryExpressionContext VAR subquery
+        IF expression IS SqlSubqueryExpressionContext
             facts:SubqueryCount++
             facts:ContainsSubquery := TRUE
             facts:ContainsPotentiallyVolatileOperation := TRUE
-            IF subquery:IsIn()
-                facts:ContainsNullSensitiveOperation := TRUE
-                IF negated
-                    facts:ContainsNegatedMembership := TRUE
-                ENDIF
-            ENDIF
-            childNegated := FALSE
-        ELSEIF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
-            // The SQL parser accepts .NULL. even when the host macro compiler does not.
-            facts:ContainsNullSensitiveOperation := TRUE
-            facts:RequiresSqlValuePlan := TRUE
-        ELSEIF expression IS SqlBetweenExpressionContext VAR rangeExpression
-            facts:ContainsNullSensitiveOperation := TRUE
-            facts:RequiresSqlValuePlan := facts:RequiresSqlValuePlan .OR. rangeExpression:IsFunctionCall
-            childNegated := FALSE
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
-               expression IS SqlCastExpressionContext
-            facts:ContainsNullSensitiveOperation := TRUE
-            facts:RequiresSqlValuePlan := facts:RequiresSqlValuePlan .OR. expression IS SqlCastExpressionContext
-            childNegated := FALSE
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            IF prefix:Op != NULL .AND. (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
-                facts:ContainsNullSensitiveOperation := TRUE
-                childNegated := TRUE
-            ENDIF
-        ELSEIF expression IS SqlAggregateExpressionContext
-            childNegated := FALSE
-        ELSEIF expression IS SqlInListExpressionContext
-            facts:ContainsNullSensitiveOperation := TRUE
-            IF negated
-                facts:ContainsNegatedMembership := TRUE
-            ENDIF
-            childNegated := FALSE
+               expression IS SqlBetweenExpressionContext .OR. expression IS SqlInListExpressionContext .OR. ;
+               expression IS SqlCastExpressionContext .OR. ;
+               (expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL) .OR. ;
+               (expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
+                (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK))
+            facts:ContainsSqlOperation := TRUE
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF SqlFunctionMetadata.IsSqlScalar(functionCall)
-                facts:ContainsNullSensitiveOperation := TRUE
-                facts:RequiresSqlValuePlan := TRUE
+            IF UsesSqlEvaluator(functionCall)
+                facts:ContainsSqlOperation := TRUE
             ENDIF
-            childNegated := FALSE
         ELSEIF expression IS SqlSimpleExpressionContext
             facts:ContainsPotentiallyVolatileOperation := TRUE
         ENDIF
-        expression:ForEachChild({ child => Visit(child, facts, childNegated) })
+        expression:ForEachChild({ child => Visit(child, facts) })
         RETURN
 END CLASS
 

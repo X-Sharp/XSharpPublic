@@ -24,6 +24,16 @@ namespace Microsoft.CodeAnalysis.CSharp
     /// </summary>
     internal partial class Binder
     {
+        /// <summary>
+        /// The generated method _InitProperties of a DEFINE CLASS has an assignment for each property with a value.
+        /// Skip the properties that belong to the class itself: these have an initializer.
+        /// </summary>
+        private bool XsSkipFoxInitProperty(ExpressionStatementSyntax node)
+        {
+            return node.GetFoxInitPropertyName() is { } name
+                && !SourceMemberContainerTypeSymbol.XsSetsInheritedProperty(ContainingType, (CSharpSyntaxNode)node.Parent.Parent.Parent, name);
+        }
+
 
         private BoundExpression BindXsQualifiedName(QualifiedNameSyntax node, BindingDiagnosticBag diagnostics)
         {

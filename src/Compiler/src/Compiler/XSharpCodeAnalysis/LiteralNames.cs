@@ -174,6 +174,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string RTCompilerOptionFox3 = "CompilerOptionFox3";
         internal const string RTCompilerOptionOvf = "CompilerOptionOvf";
         internal const string AddObject = "AddObject";
+        internal const string FoxInitProperties = "_InitProperties";
         internal const string GetProperty = "_GetProperty";
         internal const string SetProperty = "_SetProperty";
 

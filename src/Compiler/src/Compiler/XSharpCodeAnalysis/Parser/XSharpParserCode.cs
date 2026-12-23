@@ -1255,6 +1255,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public partial class FoxclassContext : IPartialPropertyContext, ITypeContext
         {
 #if !VSPARSER
+            /// <summary>Names of the properties that are not generated when a base class already has them</summary>
+            internal HashSet<string> InheritableProperties { get; } = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             readonly TypeData _data = new();
             public TypeData TypeData => _data;
             List<IMethodContext> partialProperties = null;

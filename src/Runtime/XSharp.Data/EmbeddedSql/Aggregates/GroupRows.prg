@@ -81,20 +81,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             context:Groups[index] := NULL
             groupScope:CurrentGroup := group
 
-            IF havingPlan != NULL
-                IF state:HavingNeedsSubqueryRefresh
-                    RefreshGroupSubquery(state, group, selectCtx:HavingClause)
-                ENDIF
-                IF !MatchesPredicate(havingPlan)
-                    LOOP
-                ENDIF
+            IF havingPlan != NULL .AND. !MatchesPredicate(havingPlan)
+                LOOP
             ENDIF
 
             VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-                IF projections[selectIndex]:HasCorrelatedSubquery
-                    RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
-                ENDIF
                 resultValues[selectIndex + 1] := projections[selectIndex]:Value()
             NEXT
 
@@ -107,9 +99,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF orderOrdinals[orderIndex + 1] > 0
                         sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
                     ELSE
-                        IF state:OutputPlan:OrderNeedsSubqueryRefresh[orderIndex + 1]
-                            RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
-                        ENDIF
                         sortValues[orderIndex + 1] := orderPlans[orderIndex]:Value()
                     ENDIF
                 NEXT

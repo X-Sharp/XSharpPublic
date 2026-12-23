@@ -50,12 +50,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN groupItem
 
-    PRIVATE STATIC METHOD RefreshGroupSubquery(state AS SqlSelectExecutionState, group AS SqlAggregateGroup, ;
-        expression AS SqlExpressionContext) AS VOID
-        IF group:SourceRecordNumbers != NULL .AND. group:SourceRecordNumbers:Length == state:TableNames:Count
-            PositionJoinSources(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
+    // Aliases compile to their original expression. Refresh that node on its first
+    // read in a group, or on every input row when evaluating an aggregate argument.
+    INTERNAL STATIC METHOD RefreshGroupSubquery(expression AS SqlSubqueryExpressionContext, result AS SqlSubqueryResult) AS VOID
+        VAR state := result:GroupState
+        VAR group := state:GroupScope:CurrentGroup
+        IF group != NULL
+            IF group == result:LastGroup
+                RETURN
+            ENDIF
+            IF group:SourceRecordNumbers != NULL
+                PositionJoinSources(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
+            ENDIF
         ENDIF
-        PrepareSubqueryExpression(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+        PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+        result:LastGroup := group
         RETURN
 
     // Keep the original argument for result names and metadata.
@@ -122,7 +131,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
             context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
-                evaluationContext:TableAliases, selectCtx:DerivedTables)
+                evaluationContext:TableAliases, selectCtx:DerivedTables, evaluationContext:SubqueryResults)
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
                 context:SetInput(i + 1, evaluator)
@@ -195,22 +204,36 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    // Even a decorrelated lookup may read the first source row of the group.
     PRIVATE STATIC METHOD PrepareGroupCorrelations(state AS SqlSelectExecutionState) AS VOID
-        VAR context := state:AggregationContext
         VAR query := state:SelectContext
-        VAR scope := state:ChildCorrelationScope
-        state:HavingNeedsSubqueryRefresh := HasCorrelatedProjectionSubquery(query:HavingClause, scope)
-        context:NeedsSourcePositions := state:HavingNeedsSubqueryRefresh
-        FOREACH VAR projection IN state:OutputPlan:Projections
-            projection:HasCorrelatedSubquery := HasCorrelatedProjectionSubquery(projection:Expression, scope)
-            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. projection:HasCorrelatedSubquery
+        FOREACH VAR expression IN query:SelectList
+            RegisterGroupSubqueries(state, expression)
         NEXT
-        VAR orderRefresh := state:OutputPlan:OrderNeedsSubqueryRefresh
-        FOR VAR i := 1 TO orderRefresh:Length
-            orderRefresh[i] := HasCorrelatedProjectionSubquery(query:OrderByClause[i - 1]:Expression, scope)
-            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. orderRefresh[i]
+        RegisterGroupSubqueries(state, query:HavingClause)
+        FOREACH VAR item IN query:OrderByClause
+            RegisterGroupSubqueries(state, item:Expression)
         NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD RegisterGroupSubqueries(state AS SqlSelectExecutionState, expression AS SqlExpressionContext, ;
+        inputRow := FALSE AS LOGIC) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        VAR rowScope := inputRow .OR. expression IS SqlAggregateExpressionContext
+        expression:ForEachChild({ child => RegisterGroupSubqueries(state, child, rowScope) })
+        IF expression IS SqlSubqueryExpressionContext VAR node .AND. HasExternalSubqueryReference(node:Subquery, state:ChildCorrelationScope)
+            IF !rowScope
+                // Duplicate and derived sources have distinct work areas only after binding.
+                VAR query := state:SelectContext
+                IF (query:GroupByItems:Count > 0 .OR. node:IsScalar()) .AND. ;
+                   HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
+                    THROW UngroupedCorrelationError()
+                ENDIF
+                state:AggregationContext:NeedsSourcePositions := TRUE
+            ENDIF
+            state:SubqueryResults:GetOrCreate(node):GroupState := state
+        ENDIF
         RETURN
 END CLASS
 

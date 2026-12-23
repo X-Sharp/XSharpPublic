@@ -21,21 +21,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Resolve fixed numeric operands once, before the aggregate scan. Dynamic
     // expressions keep their existing fallback until a type can be inferred.
     PRIVATE STATIC METHOD AggregateOperand(argument AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
+        subqueryResults AS SqlSubqueryResultStore) AS SqlFieldDefinition
         VAR operand := SqlExpressionContext.Unwrap(argument)
         IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. ;
-           operand IS SqlLiteralExpressionContext .OR. operand IS SqlCastExpressionContext
-            RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, NULL, schemaCache)
+           operand IS SqlLiteralExpressionContext .OR. operand IS SqlCastExpressionContext .OR. operand IS SqlSubqueryExpressionContext
+            RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, subqueryResults, schemaCache)
         ENDIF
         RETURN NULL
 
     PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS LOGIC
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
         IF functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG
             RETURN FALSE
         ENDIF
-        VAR definition := AggregateOperand(argument, aliases, derivedTables, schemaCache)
+        VAR definition := AggregateOperand(argument, aliases, derivedTables, NULL, subqueryResults)
         RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
 
     INTERNAL STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
@@ -123,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
-            VAR arg := AggregateOperand(aggregateExpression:Argument, aliases, derivedTables, schemaCache)
+            VAR arg := AggregateOperand(aggregateExpression:Argument, aliases, derivedTables, schemaCache, subqueryResults)
             IF arg != NULL
                 SWITCH arg:FieldType
                 CASE DbFieldType.Currency

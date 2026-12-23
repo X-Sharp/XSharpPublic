@@ -48,6 +48,8 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
     INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
     INTERNAL InMemoryPlanUnavailable AS LOGIC
+    INTERNAL GroupState AS SqlSelectExecutionState
+    INTERNAL LastGroup AS SqlAggregateGroup
 
     INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
 END CLASS
@@ -78,6 +80,9 @@ INTERNAL CLASS SqlSubqueryResultStore
 
     INTERNAL METHOD GetRequired(expression AS SqlSubqueryExpressionContext, kind AS STRING) AS SqlSubqueryResult
         IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:IsPrepared
+            IF result:GroupState != NULL
+                SqlEngine.RefreshGroupSubquery(expression, result)
+            ENDIF
             RETURN result
         ENDIF
         THROW InvalidOperationException{kind + " subquery has not been prepared for execution"}

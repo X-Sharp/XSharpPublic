@@ -8,7 +8,7 @@ For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work
 
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.
 
-The normal test run replays all 116 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+The normal test run replays all 124 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
 
 The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
@@ -500,6 +500,8 @@ SELECT * FROM Customers INTO CURSOR QUERYRESULT READWRITE
 ```
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
+
+X# accepts correlated subqueries directly in grouped `HAVING` and `ORDER BY` expressions. VFP 9 rejects these forms with error 1810. A projected scalar subquery referenced by its alias in `HAVING` works in both engines.
 
 X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
 

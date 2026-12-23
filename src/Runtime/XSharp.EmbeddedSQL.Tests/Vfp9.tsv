@@ -91,6 +91,14 @@ OFF	select id from samples where txt in (select upper(alltrim(s.txt)) from sampl
 OFF	select id from samples where txt not in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|3.000000000000|5.000000000000
 OFF	select id from samples where txt in (select cast(alltrim(s.txt) as c(4)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 OFF	select id from precisionrows where id=(select max(cast(1.40 as n(6,0))) from samples) into cursor actual readwrite	1|I:4:0|1.000000000000
+OFF	select (select count(*) from samples i where i.txt==p.txt and i.id=1) as hits from samples p group by p.txt having hits>0 into cursor actual readwrite	1|N:10:0|1.000000000000
+OFF	select (select count(*) from samples i where i.txt==p.txt and i.id=1) as hits from samples p group by p.txt having hits=0 into cursor actual readwrite	3|N:10:0|0.000000000000|0.000000000000|0.000000000000
+OFF	select sum((select count(*) from samples i where i.txt==p.txt and i.id=1)) as val from samples p group by p.txt order by val into cursor actual readwrite	4|N:16:0|0.000000000000|0.000000000000|0.000000000000|2.000000000000
+OFF	select sum((select count(*) from samples i where i.txt==p.txt and i.id=1)) as val from samples p into cursor actual readwrite	1|N:16:0|2.000000000000
+OFF	select (select count(*) from precisionrows i where i.id=q.id and i.id=1) as val from samples p, samples q group by p.id into cursor actual readwrite	ERR1807
+OFF	select (select count(*) from precisionrows i where i.id=q.id and i.id=1) as val from samples p, samples q group by q.id order by val into cursor actual readwrite	5|N:10:0|0.000000000000|0.000000000000|0.000000000000|0.000000000000|1.000000000000
+OFF	select (select count(*) from precisionrows i where i.id=p.id and i.id=1) as hits from samples p group by p.id having hits+1>1 into cursor actual readwrite	1|N:10:0|1.000000000000
+OFF	select cast(sum((select count(*) from precisionrows i where i.id=p.id and i.id<3)) as i) as val from samples p group by p.id order by val into cursor actual readwrite	5|I:4:0|0.000000000000|0.000000000000|0.000000000000|1.000000000000|1.000000000000
 ON	select id from samples where txt = "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt == "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt = "ab" order by id into cursor actual readwrite	1|I:4:0|3.000000000000

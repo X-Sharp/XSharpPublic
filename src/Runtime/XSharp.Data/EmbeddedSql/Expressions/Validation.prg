@@ -82,7 +82,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF expression == NULL
             RETURN
         ENDIF
-        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope, outputQuery) })
+        // Aggregate arguments read the input row, before any grouping restrictions apply.
+        VAR childOutput := IIF(expression IS SqlAggregateExpressionContext, NULL, outputQuery)
+        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope, childOutput) })
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
            subqueryExpression:Subquery != NULL
             VAR child := subqueryExpression:Subquery
@@ -91,11 +93,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outputQuery != NULL .AND. (outputQuery:GroupByItems:Count > 0 .OR. ;
                (subqueryExpression:IsScalar() .AND. HasExternalSubqueryReference(child, parentScope) .AND. IsAggregateSelect(outputQuery))) .AND. ;
                HasUngroupedOuterReferenceInQuery(child, outputQuery, parentScope:AliasScope)
-                THROW Error{"Correlated subquery references must appear in GROUP BY"}
+                THROW UngroupedCorrelationError()
             ENDIF
             ValidateSelectSubqueries(child, parentScope)
         ENDIF
         RETURN
+
+    PRIVATE STATIC METHOD UngroupedCorrelationError() AS Error
+        RETURN Error{"Correlated subquery references must appear in GROUP BY"} { SubCode := 1807u }
 
     // Keep the parser syntax-focused. VFP rejects logical special-function
     // results when used with arithmetic operators; validate that semantic

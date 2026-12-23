@@ -35,22 +35,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
         RETURN outerScope != NULL .AND. outerScope:AliasScope:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _)
 
-    PRIVATE STATIC METHOD HasCorrelatedProjectionSubquery(expression AS SqlExpressionContext, ;
-        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:Subquery != NULL
-            IF HasCorrelatedProjectionSubquery(subqueryExpression:ValueExpression, outerScope) .OR. ;
-               HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
-                RETURN TRUE
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasCorrelatedProjectionSubquery(child, outerScope) })
-        RETURN found
-
     PRIVATE STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
         RETURN query:GroupByItems:Count > 0 .OR. CollectSelectAggregates(query):Count > 0
 

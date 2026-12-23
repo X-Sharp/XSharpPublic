@@ -1,4 +1,5 @@
 ﻿USING System
+USING System.Collections.Generic
 USING XSharp.TestSupport
 USING Xunit
 USING Check := Xunit.Assert
@@ -49,6 +50,81 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         NEXT
                     NEXT
                 NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD GroupAliases(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR sql := "SELECT p.bucket, (SELECT COUNT(*) FROM gc_keys i WHERE i.code=p.bucket AND i.code=1) AS hits" + Grouped
+                __SqlSelect(sql + " HAVING hits>0 ORDER BY hits INTO CURSOR gc_out")
+                VerifyTable(1, "HAVING reads the current group's scalar", TRUE, {{1,1}})
+                __SqlSelect(sql + " HAVING hits=0 INTO CURSOR gc_out")
+                VerifyTable(1, "Missing matches do not inherit the previous count", TRUE, {{2,0}})
+                __SqlSelect(sql + " ORDER BY hits+1 INTO CURSOR gc_out")
+                VerifyTable(2, "Composite ORDER BY uses the projection alias", TRUE, {{2,0}, {1,1}})
+
+                DifferentialTests.Calls := List<INT>{}
+                TRY
+                    SELECT p.bucket, (SELECT SqlParityProbe(i.code) FROM gc_keys i WHERE i.code=p.bucket) AS score ;
+                        FROM gc_rows p GROUP BY p.bucket HAVING score>0 AND score<3 ORDER BY score+1 DESC INTO CURSOR gc_out
+                    VerifyTable(2, "One correlated value per group across all output clauses", TRUE, {{2,2}, {1,1}})
+                    Check.Equal(2, DifferentialTests.Calls:Count)
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AggregateInputs(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR total := "SUM((SELECT COUNT(*) FROM gc_keys i WHERE i.code=p.bucket AND i.code=1))"
+                __SqlSelect("SELECT p.bucket, " + total + " AS hits" + Grouped + " ORDER BY 1 INTO CURSOR gc_out")
+                VerifyTable(2, "Repeated outer rows each contribute to the sum", TRUE, {{1,2}, {2,0}})
+                __SqlSelect("SELECT " + total + " AS hits FROM gc_rows p INTO CURSOR gc_out")
+                VerifyTable(1, "Global sum of correlated counts", TRUE, {{2}})
+                __SqlSelect("SELECT " + total + " AS hits FROM gc_rows p WHERE .F. INTO CURSOR gc_out")
+                VerifyTable(1, "An empty global sum remains NULL", TRUE, {{NULL}})
+                __SqlSelect("SELECT p.bucket, " + total + " AS hits FROM gc_rows p WHERE .F. GROUP BY p.bucket INTO CURSOR gc_out")
+                VerifyTable(0, "Empty input creates no groups", TRUE)
+
+                // The first group has two different quantities. Only the second row contributes to hits.
+                SELECT p.bucket, SUM((SELECT COUNT(*) FROM gc_keys i WHERE i.code=p.qty AND i.code=1)) AS hits, ;
+                    COUNT((SELECT i.code FROM gc_keys i WHERE i.code<p.qty)) AS foundrows ;
+                    FROM gc_rows p GROUP BY p.bucket ORDER BY 1 INTO CURSOR gc_out
+                VerifyTable(2, "Aggregate inputs can reference non-key fields", TRUE, {{1,1,1}, {2,0,1}})
+                Reject("SELECT " + total + " + (SELECT COUNT(*) FROM gc_keys i WHERE i.code=p.qty)" + Grouped)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelfJoinSources(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR scalar := "(SELECT COUNT(*) FROM gc_keys i WHERE i.code=q.bucket AND i.code=1)"
+                VAR source := " FROM gc_rows p, gc_rows q GROUP BY p.bucket"
+                __SqlSelect("SELECT p.bucket, q.bucket AS otherkey, " + scalar + " AS hits" + source + ;
+                    ", q.bucket ORDER BY 1,2 INTO CURSOR gc_out")
+                VerifyTable(4, "Both source occurrences are grouped", TRUE, {{1,1,1}, {1,2,0}, {2,1,1}, {2,2,0}})
+                Reject("SELECT p.bucket, " + scalar + " AS hits" + source)
+                Reject("SELECT p.bucket" + source + " HAVING " + scalar + ">0")
+                Reject("SELECT p.bucket" + source + " ORDER BY " + scalar)
+                Reject("SELECT p.bucket" + source + " HAVING EXISTS (SELECT i.code FROM gc_keys i WHERE " + ;
+                    "EXISTS (SELECT 1 FROM gc_keys j WHERE j.code=q.bucket))")
+
+                CREATE CURSOR gc_out (marker I)
+                INSERT INTO gc_out VALUES (77)
+                VAR original := RuntimeState.Workareas:CurrentWorkarea
+                DbSelectArea("gc_keys")
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                VAR sql := "SELECT p.bucket, " + scalar + " AS hits" + source + " INTO CURSOR gc_out"
+                VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                Check.Contains("GROUP BY", failure:Message)
+                Check.Equal("GC_KEYS", Alias():ToUpperInvariant())
+                Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                DbSelectArea("gc_out")
+                Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                VerifyTable(1, "Invalid correlation preserves the previous cursor", TRUE, {{77}})
             })
             RETURN
 

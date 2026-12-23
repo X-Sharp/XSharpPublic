@@ -373,7 +373,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     PrepareSamples()
                     VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9.tsv"))
                     XunitAssert.StartsWith("v2 Visual FoxPro 09.", lines[1])
-                    XunitAssert.Equal(117, lines:Length)
+                    XunitAssert.Equal(125, lines:Length)
                     FOR VAR n := 2 TO lines:Length
                         VAR parts := lines[n]:Split((CHAR)9)
                         RuntimeState.SetValue(Set.SqlAnsi, parts[1] == "ON")

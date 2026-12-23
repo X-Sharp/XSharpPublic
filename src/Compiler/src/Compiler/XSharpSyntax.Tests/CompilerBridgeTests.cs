@@ -302,6 +302,111 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>
+        /// XSharp.g4 parameter, identifier: a type keyword is a parameter name in the dialects without TYPE(value) conversions, also
+        /// without a type behind it (INT in F(INT) is the name). In the other dialects both parsers reject it.
+        /// </summary>
+        [Theory]
+        [InlineData("FUNCTION F(date AS INT) AS INT\r\nRETURN date\r\n")]
+        [InlineData("FUNCTION F(string AS INT, long REF INT) AS INT\r\nRETURN string + long\r\n")]
+        [InlineData("FUNCTION F(array) AS USUAL\r\nRETURN array\r\n")]
+        [InlineData("FUNCTION F(x AS INT, usual := 1 AS INT) AS INT\r\nRETURN usual\r\n")]
+        [InlineData("FUNCTION F(code AS INT) AS INT\r\nRETURN code\r\n")]
+        [InlineData("DELEGATE D(INT, x AS INT) AS VOID\r\n")]
+        [InlineData("_DLL FUNCTION F(INT, STRING) AS INT PASCAL:USER32.F\r\n")]
+        [InlineData("CLASS C\r\nMETHOD M(date AS INT) AS INT\r\nRETURN date\r\nEND CLASS\r\n")]
+        public void TypeKeywordAsParameterName_SameAsAntlr(string source)
+        {
+            foreach (var dialect in new[] { "FoxPro", "XPP", "Harbour" })
+            {
+                var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.False(fe.AntlrError, dialect + " " + source);
+                var bridged = TryParse(fe, out var reason);
+                Assert.True(bridged != null, dialect + " " + source + reason);
+                Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+            }
+            foreach (var dialect in new[] { "Core", "VO", "Vulcan" })
+            {
+                var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.Equal(fe.AntlrError, fe.NewError);
+                // CODE, short for CODEBLOCK, is a keyword only in the dialects that abbreviate keywords
+                Assert.True(fe.AntlrError || source.Contains("(code AS"), dialect + " " + source);
+            }
+        }
+
+        /// <summary>
+        /// XSharp.g4 identifier: the names of codeblock, lambda and anonymous method parameters, variables, fields, type parameters
+        /// and Windows API declarations follow the same rule as a parameter's (<see cref="TypeKeywordAsParameterName_SameAsAntlr"/>).
+        /// A row runs in the dialects without TYPE(value) conversions, <paramref name="foxOnly"/> in FoxPro only, and the other
+        /// dialects must agree about the error.
+        /// </summary>
+        [Theory]
+        [InlineData("x := {|date| date}")]
+        [InlineData("x := {|a, array| ALen(array)}")]
+        [InlineData("x := {|string AS STRING| string}")]
+        [InlineData("x := {|a AS INT, date REF INT| date}")]
+        [InlineData("x := {date => date}")]
+        [InlineData("x := {a, date => date}")]
+        [InlineData("x := {date AS INT => date}")]
+        [InlineData("x := {date, 1}")]
+        [InlineData("x := DELEGATE(date AS INT) { date := 1 }")]
+        [InlineData("x := DELEGATE(a AS INT, date REF INT) { date := 1 }")]
+        [InlineData("FOREACH date AS INT IN y\r\nNEXT")]
+        [InlineData("FOREACH date IN y\r\nNEXT")]
+        [InlineData("FOREACH VAR date IN y\r\nNEXT")]
+        [InlineData("FOR EACH date AS INT IN y\r\nNEXT", true)]
+        [InlineData("FOR LOCAL date := 1 AS INT UPTO 3\r\nNEXT")]
+        [InlineData("FOR LOCAL array := 1 AS INT UPTO 3\r\nNEXT")]
+        [InlineData("STATIC LOCAL array AS INT")]
+        [InlineData("BEGIN USING LOCAL array := y AS C\r\nEND USING")]
+        [InlineData("LOCAL ARRAY array[3]", true)]
+        [InlineData("VAR (date, b) := y")]
+        [InlineData("LOCAL (a AS INT, date AS INT) := y")]
+        [InlineData("LOCAL a, date AS INT")]
+        [InlineData("LOCAL CONST date := 1 AS INT")]
+        [InlineData("FIELD a, date IN string")]
+        [InlineData("TRY\r\nx()\r\nCATCH date AS Exception\r\nEND TRY")]
+        [InlineData("TRY\r\nx()\r\nCATCH date\r\nEND TRY")]
+        [InlineData("TRY\r\nx()\r\nCATCH TO date\r\nEND TRY")]
+        [InlineData("BEGIN SEQUENCE\r\nx()\r\nRECOVER USING date\r\nEND SEQUENCE")]
+        [InlineData("SWITCH y\r\nCASE date AS C\r\nx()\r\nCASE string AS C WHEN TRUE\r\nx()\r\nEND SWITCH")]
+        [InlineData("x := f(a, OUT date AS INT)")]
+        [InlineData("x := FROM date IN y LET string := 1 SELECT date")]
+        [InlineData("x := &date")]
+        [InlineData("x := y:&date")]
+        [InlineData("x := date::a")]
+        public void TypeKeywordAsName_SameAsAntlr(string statement, bool foxOnly = false)
+            => TypeKeywordAsName("FUNCTION F() AS VOID\r\n" + statement + "\r\nRETURN\r\n", foxOnly);
+
+        /// <summary><see cref="TypeKeywordAsName_SameAsAntlr"/> for the names outside a body.</summary>
+        [Theory]
+        [InlineData("CLASS C<date>\r\nEND CLASS")]
+        [InlineData("CLASS C<T> WHERE date IS CLASS\r\nEND CLASS")]
+        [InlineData("[A(date := 1)] CLASS C\r\nEND CLASS")]
+        [InlineData("VOSTRUCT S\r\nMEMBER date AS INT\r\nMEMBER DIM string[3] AS INT")]
+        [InlineData("DECLARE INTEGER date IN user32", true)]
+        [InlineData("DECLARE date IN user32", true)]
+        [InlineData("DECLARE INTEGER F IN date AS string INTEGER array, STRING @date", true)]
+        public void TypeKeywordAsEntityName_SameAsAntlr(string source, bool foxOnly = false) => TypeKeywordAsName(source + "\r\n", foxOnly);
+
+        private static void TypeKeywordAsName(string source, bool foxOnly)
+        {
+            foreach (var dialect in foxOnly ? new[] { "FoxPro" } : new[] { "FoxPro", "XPP", "Harbour" })
+            {
+                var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.False(fe.AntlrError, dialect + " " + source);
+                var bridged = TryParse(fe, out var reason);
+                Assert.True(bridged != null, dialect + " " + source + reason);
+                Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+            }
+            foreach (var dialect in new[] { "Core", "VO", "Vulcan" })
+            {
+                var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                // there VAR (date, b) := y is no designation: ANTLR reports it, the new parser reads a call of a function named var
+                Assert.True(fe.AntlrError == fe.NewError || source.Contains("VAR ("), dialect + " " + source);
+            }
+        }
+
         [Theory]
         [InlineData("x := TYPEOF(Dictionary<INT,>)")]
         [InlineData("x := TYPEOF(Dictionary<,INT>)")]

@@ -1178,7 +1178,7 @@ namespace XSharp.Syntax.InternalSyntax
                 case XsSyntaxKind.DIM:
                     return true;
                 default:
-                    return IsIdentifierLike(next);
+                    return IsIdentifierAt(offset + 1);
             }
         }
 
@@ -1247,7 +1247,7 @@ namespace XSharp.Syntax.InternalSyntax
             int i = offset + 1;
             while (true)
             {
-                if (!IsIdentifierLike(PeekKind(i)))
+                if (!IsIdentifierAt(i))
                 {
                     return false;
                 }
@@ -1366,7 +1366,7 @@ namespace XSharp.Syntax.InternalSyntax
         private VariableDeclaratorSyntax ParseVariableDeclarator(bool anyKeywordAsName = false, bool implied = false)
         {
             var modifiers = _pool.Allocate<XsGreenToken>();
-            while (CurrentKind is XsSyntaxKind.CONST or XsSyntaxKind.DIM && IsIdentifierLike(PeekKind(1)))
+            while (CurrentKind is XsSyntaxKind.CONST or XsSyntaxKind.DIM && IsIdentifierAt(1))
             {
                 modifiers.Add(EatToken());
             }
@@ -1580,7 +1580,7 @@ namespace XSharp.Syntax.InternalSyntax
         private bool IsForeachVariableAt(int offset)
         {
             var kind = PeekKind(offset);
-            return IsIdentifierLike(kind) && (kind != XsSyntaxKind.IN || PeekKind(offset + 1) == XsSyntaxKind.IN);
+            return IsIdentifierAt(offset) && (kind != XsSyntaxKind.IN || PeekKind(offset + 1) == XsSyntaxKind.IN);
         }
 
         /// <summary>
@@ -1661,7 +1661,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 identifier = EatIdentifier();
             }
-            else if (IsIdentifierLike(CurrentKind) && !IsCatchFilterKeyword())
+            else if (IsIdentifierAt(0) && !IsCatchFilterKeyword())
             {
                 identifier = EatToken();
             }
@@ -1853,7 +1853,7 @@ namespace XSharp.Syntax.InternalSyntax
             XsGreenToken? identifier = null;
             XsGreenToken? asKeyword = null;
             TypeSyntax? type = null;
-            if (IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.AS)
+            if (IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.AS)
             {
                 kind = XsSyntaxKind.TypeCaseSwitchSection;
                 identifier = EatToken();

@@ -346,7 +346,7 @@ namespace XSharp.Syntax.InternalSyntax
                 // XSharp.g4: primary #ctorCall with datatype #arrayOfType: ARRAY OF INT {5} [initializer]
                 return ParseObjectCreation(ParseType());
             }
-            if (IsIdentifierLike(kind) && PeekKind(1) == XsSyntaxKind.COLONCOLON)
+            if (IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.COLONCOLON)
             {
                 // XSharp.g4: primary #typeExpression with aliasedName #globalQualifiedName / #aliasQualifiedName: GLOBAL::Name,
                 // alias::Name. GLOBAL is the alias here, never the GLOBAL entity (IsEntityKeywordAt wants a name
@@ -1425,7 +1425,7 @@ namespace XSharp.Syntax.InternalSyntax
                             varKeyword = EatToken();                                        // OUT VAR name
                             identifier = EatToken();
                         }
-                        else if (IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.AS)
+                        else if (IsIdentifierAt(0) && PeekKind(1) == XsSyntaxKind.AS)
                         {
                             identifier = EatToken();                                        // OUT name AS type
                             asKeyword = EatToken();
@@ -1481,7 +1481,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 while (true)
                 {
-                    if (!IsIdentifierLike(PeekKind(i)))
+                    if (!IsIdentifierAt(i))
                     {
                         return false;
                     }
@@ -1564,7 +1564,7 @@ namespace XSharp.Syntax.InternalSyntax
                     return true;
                 case XsSyntaxKind.LPAREN:
                     return PeekKind(i + 2) == XsSyntaxKind.RPAREN ? PeekKind(i + 3) == XsSyntaxKind.LCURLY
-                        : IsIdentifierLike(PeekKind(i + 2)) && IsParameterDeclMod(PeekKind(i + 3));
+                        : IsIdentifierAt(i + 2) && IsParameterDeclMod(PeekKind(i + 3));
                 default:
                     return false;
             }
@@ -1733,9 +1733,9 @@ namespace XSharp.Syntax.InternalSyntax
             XsGreenToken? closePipe = null;
             if (openPipe.Kind == XsSyntaxKind.PIPE)
             {
-                if (IsIdentifierLike(CurrentKind))
+                if (IsIdentifierAt(0))
                 {
-                    ParseLambdaParameters(parameters);                                      // lambdaParameterList: {|a, b|, {|a AS INT|, {|a REF INT|
+                    ParseLambdaParameters(parameters);                                     // lambdaParameterList: {|a, b|, {|a AS INT|, {|a REF INT|
                 }
                 closePipe = EatToken(XsSyntaxKind.PIPE);
             }

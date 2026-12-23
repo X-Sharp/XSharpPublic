@@ -290,6 +290,12 @@ namespace Microsoft.CodeAnalysis.CSharp
             var argCount = analyzedArguments.Arguments.Count;
             if (argCount == 0 || argCount > 2)
                 return null;
+            // Foo(@n) is always a call. The code for normal calls assigns the new value back to the variable.
+            for (int i = 0; i < argCount; i++)
+            {
+                if (analyzedArguments.RefKind(i) != RefKind.None)
+                    return null;
+            }
             var arg = analyzedArguments.Arguments[0];
             if (!arg.Type.IsPossibleArrayIndex())
             {
@@ -395,20 +401,94 @@ namespace Microsoft.CodeAnalysis.CSharp
                 {
 
                     var strName = maes.Name.Identifier.Text.Trim();       // DoSomething
-                    var name = ConstantValue.Create(strName);
-                    var args = new List<BoundExpression>();
-                    if (!Compilation.Options.HasOption(CompilerOption.LateBinding, node))
-                    {
-                        diagnostics.Add(new CSDiagnostic(new CSDiagnosticInfo(ErrorCode.WRN_UndeclaredMember, idVar.Type, strName, "property or method", "call"), node.Location));
-                    }
-                    args.Add(idVar);
-                    args.Add(new BoundLiteral(node, name, Compilation.GetSpecialType(SpecialType.System_String)));
-                    args.AddRange(analyzedArguments.Arguments);
-                    var type = new BoundTypeExpression(node, null, Compilation.GetWellKnownType(WellKnownType.XSharp_VFP_Functions));
-                    return MakeInvocationExpression(node, type, ReservedNames.FoxIVarGetOrSend, args.ToImmutableArray(), diagnostics);
+                    return MakeFoxIVarGetOrSend(node, idVar, strName, analyzedArguments, diagnostics);
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// Generate __IVarGetOrSend(receiver, name, args): the runtime decides if this calls a method or reads an element.
+        /// </summary>
+        private BoundExpression MakeFoxIVarGetOrSend(SyntaxNode node, BoundExpression receiver, string memberName,
+            AnalyzedArguments analyzedArguments, BindingDiagnosticBag diagnostics)
+        {
+            if (!Compilation.Options.HasOption(CompilerOption.LateBinding, node))
+            {
+                diagnostics.Add(new CSDiagnostic(new CSDiagnosticInfo(ErrorCode.WRN_UndeclaredMember, receiver.Type, memberName, "property or method", "call"), node.Location));
+            }
+            var args = new List<BoundExpression>();
+            args.Add(receiver);
+            args.Add(new BoundLiteral(node, ConstantValue.Create(memberName), Compilation.GetSpecialType(SpecialType.System_String)));
+            foreach (var arg in analyzedArguments.Arguments)
+            {
+                // A method can have parameters of any type, so pass the arguments as USUAL.
+                // Otherwise a string in a USUAL is converted to a number, and 2.5 becomes 2.
+                if (arg.Type is null || arg.Type.IsUsualType())
+                {
+                    args.Add(arg);
+                }
+                else
+                {
+                    args.Add(CreateConversion(arg, Compilation.UsualType(), diagnostics));
+                }
+            }
+            var type = new BoundTypeExpression(node, null, Compilation.GetWellKnownType(WellKnownType.XSharp_VFP_Functions));
+            return MakeInvocationExpression((ExpressionSyntax)node, type, ReservedNames.FoxIVarGetOrSend, args.ToImmutableArray(), diagnostics);
+        }
+
+        /// <summary>
+        /// FoxPro allows [] for method calls: oCollection.Item[1] is the same as oCollection.Item(1).
+        /// </summary>
+        /// <returns>The call, or null when this must be bound as an element access</returns>
+        private BoundExpression TryBindFoxProBracketCall(ElementAccessExpressionSyntax node, BoundExpression receiver, BindingDiagnosticBag diagnostics)
+        {
+            if (Compilation.Options.Dialect != XSharpDialect.FoxPro || node.XGenerated)
+                return null;
+            if (node.Expression is not MemberAccessExpressionSyntax memberAccess ||
+                memberAccess.Kind() != SyntaxKind.SimpleMemberAccessExpression)
+                return null;
+            var isMethod = receiver is BoundMethodGroup group && group.Methods.Length > 0;
+            // The indexes of an element access must be adjusted when /az is used. __IVarGetOrSend() does not do that.
+            var isLateBound = receiver is BoundDynamicMemberAccess dynamicMember &&
+                (dynamicMember.Receiver.Type.IsUsualType() || dynamicMember.Receiver.Type.IsObjectType()) &&
+                !Compilation.Options.HasOption(CompilerOption.ArrayZero, node);
+            if (!isMethod && !isLateBound)
+                return null;
+            if (IsWrittenElement(node))
+                return null;
+
+            var analyzedArguments = AnalyzedArguments.GetInstance();
+            try
+            {
+                BindArgumentsAndNames(node.ArgumentList, diagnostics, analyzedArguments);
+                if (isMethod)
+                {
+                    return BindInvocationExpression(node, node.Expression, GetName(node.Expression), receiver, analyzedArguments, diagnostics);
+                }
+                var member = (BoundDynamicMemberAccess)receiver;
+                return MakeFoxIVarGetOrSend(node, member.Receiver, member.Name, analyzedArguments, diagnostics);
+            }
+            finally
+            {
+                analyzedArguments.Free();
+            }
+        }
+
+        /// <summary>
+        /// Is this element assigned or passed by reference? Then it cannot be a method call.
+        /// </summary>
+        private static bool IsWrittenElement(ElementAccessExpressionSyntax node)
+        {
+            return node.Parent switch
+            {
+                AssignmentExpressionSyntax assignment => assignment.Left == node,
+                PostfixUnaryExpressionSyntax postfix => postfix.Kind() is SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression,
+                PrefixUnaryExpressionSyntax prefix => prefix.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression or SyntaxKind.AddressOfExpression,
+                ArgumentSyntax argument => argument.RefKindKeyword.Kind() != SyntaxKind.None,
+                RefExpressionSyntax => true,
+                _ => false,
+            };
         }
         /// <summary>
         /// oForm.Pages(2), _SCREEN.Forms(1), oColl("key"): in FoxPro a property or field that holds an indexed

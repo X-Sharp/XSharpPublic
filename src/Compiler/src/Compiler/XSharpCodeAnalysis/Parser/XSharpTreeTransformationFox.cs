@@ -986,6 +986,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.ExitMethodCall(context);
             return;
         }
+        public override void ExitArrayAccess([NotNull] XP.ArrayAccessContext context)
+        {
+            // FoxPro allows [] for method calls: oCollection.Remove[1]
+            // Here we handle the cases that cannot be an array element: a statement, and an argument by reference.
+            // The binder decides about the other cases.
+            if (context.Expr.Get<ExpressionSyntax>() is MemberAccessExpressionSyntax member && context.ArgList != null)
+            {
+                var elements = context.ArgList.Get<BracketedArgumentListSyntax>();
+                var items = new ArgumentSyntax[elements.Arguments.Count];
+                for (int i = 0; i < items.Length; i++)
+                {
+                    items[i] = elements.Arguments[i];
+                    if (items[i].Expression is PrefixUnaryExpressionSyntax { OperatorToken.Kind: SyntaxKind.AmpersandToken, XNode: XP.PrefixExpressionContext prefix } byRef &&
+                        prefix.Op.Type == XP.ADDROF)
+                    {
+                        // @name, see also ExitNamedArgument
+                        items[i] = _syntaxFactory.Argument(null, SyntaxFactory.MakeToken(SyntaxKind.RefKeyword, prefix.Op.Text), byRef.Operand);
+                    }
+                }
+                var argList = MakeArgumentList(items);
+                context.HasRefArguments = HasRefArguments(argList, context);
+                if (context.HasRefArguments || context.Parent is XP.ExpressionStmtContext || context.Parent is XP.FoxexpressionStmtContext)
+                {
+                    context.Put(_syntaxFactory.InvocationExpression(member, argList));
+                    return;
+                }
+            }
+            base.ExitArrayAccess(context);
+        }
         public override void ExitFoxclsvars([NotNull] XP.FoxclsvarsContext context)
         {
             context.SetSequencePoint(context.Member.end);

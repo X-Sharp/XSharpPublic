@@ -112,6 +112,30 @@ namespace XSharp.Syntax.Tests
         [Theory, MemberData(nameof(Strings))]
         public void Strings_SameAsAntlr(XSharpDialect dialect, string text) => AssertSameAsAntlr(text, OptionsFor(dialect));
 
+        /// <summary>A '[' starts a string or an index: the value of a #define, behind STORE and a blank, and the neighbouring cases.</summary>
+        public static IEnumerable<object[]> Brackets() => InEveryDialect(
+            // #define
+            "#define X [?*<>|]\r\n", "#define X[1]\r\n", "#define X \"a\" + [,] + [b]\r\n", "#define X [Done: ] + ;\r\n  [b ] + ;\r\n  [\"%\"]\r\n",
+            "#define X a[1]\r\n", "#define X a [1]\r\n", "#define X(a) a[1]\r\n", "#define X {[a], [b]}[1]\r\n", "#define X [open\r\n", "#define [a]\r\n",
+            "#define X RETURN [a]\r\n", "#undef X [a]\r\n", "#define X [a]\r\ny := x[1]\r\n", "x #define X [a]\r\n",
+            // the other directives keep '[' as the bracket of an optional group
+            "#command X [<a>] => Y([b], <a>)\r\n", "#define X [a]\r\n#xtranslate X [<a>] => Y\r\n", "#ifdef X [a]\r\n#endif\r\n",
+            // STORE
+            "STORE [\"] TO x\r\n", "store [x y] TO z\r\n", "Store\t['] TO x\r\n", "STORE[1] := 7\r\n", "STORE[1] = 7\r\n", "@@STORE [a] TO x\r\n",
+            "x := STORE [1]\r\n", "o.STORE [1]\r\n", "y := 1\r\nSTORE [a] TO x\r\n", "y := 1 ; STORE [a] TO x\r\n", "IF x\r\nSTORE [a] TO y\r\nENDIF\r\n",
+            "STORE ;\r\n[a] TO x\r\n", "STORES [1]\r\n", "STORE [open\r\n", "#command X => STORE [a] TO b\r\n",
+            "\uFEFFSTORE [a] TO x\r\n");
+
+        [Theory, MemberData(nameof(Brackets))]
+        public void Brackets_SameAsAntlr(XSharpDialect dialect, string text)
+        {
+            var options = OptionsFor(dialect);
+            AssertSameAsAntlr(text, options);
+            AssertSameAsAntlr(text, (XSharpParseOptions)options.WithMacroScript(true));
+            AssertSameAsAntlr(text, XSharpParseOptions.Default.WithXSharpSpecificOptions(
+                new XSharpSpecificCompilationOptions { Dialect = dialect, ModernSyntax = true }));
+        }
+
         public static IEnumerable<object[]> Comments() => InEveryDialect(
             "// x", "&& x", "* x\r\n", "NOTE x\r\n", "/* a\r\n b */ y", "/// doc\r\n");
 

@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN FALSE
                 ENDIF
                 TRY
-                    VAR tableStruct := ReadSqlSchema(rdd)
+                    VAR tableStruct := SqlCursorSchema.Read(rdd)
                     FOR LOCAL col := 1 AS INT TO tableStruct:Length
                         defs:Add(tableStruct[col])
                     NEXT

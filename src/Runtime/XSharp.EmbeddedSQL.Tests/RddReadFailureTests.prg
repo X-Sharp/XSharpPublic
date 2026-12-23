@@ -1084,6 +1084,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, "after"), InlineData(TRUE, "after")];
+        [InlineData(FALSE, "order"), InlineData(TRUE, "order")];
+        PUBLIC METHOD OrderedReadAndRestoreFailure(aggregate AS LOGIC, restoreFault AS STRING) AS VOID
+            WithOptimization(FALSE, { =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                DbGoTo(2)
+                LOCAL execute := { =>
+                    IF aggregate
+                        SELECT MAX(id) AS largest FROM faultrows INTO CURSOR orderedresult
+                    ELSE
+                        SELECT id FROM faultrows ORDER BY id DESC INTO CURSOR orderedresult
+                    ENDIF
+                } AS Action
+                driver:Fault := "bottom"
+                driver:NextFault := restoreFault
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<AggregateException>(execute)
+                Check.Equal(2, failure:InnerExceptions:Count)
+                Check.IsType<RddError>(failure:InnerExceptions[0])
+                Check.IsType<IOException>(failure:InnerExceptions[1])
+                Check.Equal(2, driver:Hits)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("orderedresult"))
+                Check.Same(driver, RuntimeState.DataSession:CurrentWorkarea)
+                Check.Equal(0, (INT)IndexOrd())
+                Check.Equal(2, (INT)RecNo())
+                execute()
+                IF aggregate
+                    VerifyTable(1, "Retry MAX after combined failure", TRUE, {{3}})
+                ELSE
+                    VerifyTable(3, "Retry ORDER BY after combined failure", TRUE, {{3},{2},{1}})
+                ENDIF
+            })
+            RETURN
+
         [Theory, InlineData("reject"), InlineData("ignore"), InlineData("after")];
         PUBLIC METHOD OrderedReadFocusFailure(operation AS STRING) AS VOID
             WithOptimization(FALSE, { =>

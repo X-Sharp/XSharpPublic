@@ -114,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"Scalar subquery must return exactly one column"}
         ENDIF
         SqlWorkarea.SelectAreaFast(cursor:Area)
-        result:ResultFieldDefinition := ReadSqlField(cursor, 1)
+        result:ResultFieldDefinition := SqlCursorSchema.ReadField(cursor, 1)
         SqlWorkarea.GoTopChecked(cursor)
         result:Value := NULL
         IF !cursor:EoF

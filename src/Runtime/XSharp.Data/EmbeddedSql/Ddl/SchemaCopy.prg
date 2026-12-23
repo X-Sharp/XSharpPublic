@@ -49,7 +49,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR sourceRdd := SqlWorkarea.GetRddRequired(sourceAlias, "ALTER TABLE source")
             VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "ALTER TABLE stage")
 
-            SqlEngine.ApplyCursorFieldNames(targetRdd, targetFields)
+            SqlCursorSchema.ApplyFieldNames(targetRdd, targetFields)
             VAR predicate := SqlEngine.CompileDeclaredCheck(column:RuleExpression)
             VAR message := CompileRuleValue(targetRdd, column:RuleText)
             VAR initial := CompileRuleValue(targetRdd, column:DefaultValue)

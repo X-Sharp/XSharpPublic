@@ -156,11 +156,11 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 VAR copyRows := cloneRdd == NULL
                 IF copyRows
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
+                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(baseRdd), TRUE, cloneAlias)
                 ENDIF
                 VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY
-                    SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
+                    SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
                     IF copyRows
                         CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF

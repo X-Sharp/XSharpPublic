@@ -308,12 +308,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:OutputPlan:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
-            TRY
-                MaterializeSelectRows(state, NULL)
-                RETURN !rows:Abandoned
-            FINALLY
-                rows:Restore()
-            END TRY
+            MaterializeWithOrder(state, NULL, rows, FALSE)
+            RETURN !rows:Abandoned
         })
         IF !success
             state:AccessPlan:RowSource := scan

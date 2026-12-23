@@ -79,12 +79,38 @@ INTERNAL STATIC CLASS SqlCursor
         ENDIF
         RETURN created
 
+    INTERNAL STATIC METHOD AppendResult(resultRdd AS IRdd, fieldList AS SqlFieldDefinition[], sourceValues AS USUAL[]) AS VOID
+        SqlWorkarea.AppendChecked(resultRdd, TRUE)
+        FOR LOCAL i := 1 AS INT TO sourceValues:Length
+            // Explicitly set the null bit; append defaults vary by field type and RDD.
+            VAR fieldType := fieldList[i]:FieldType
+            VAR val := sourceValues[i]
+            IF IsNil(val) .OR. val:IsNull
+                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
+            ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
+                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
+            ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
+                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
+                    System.Globalization.CultureInfo.InvariantCulture))
+            ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
+                VAR d := (DATE)val
+                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
+            ELSEIF fieldType == DbFieldType.Number .AND. UsualType(val) == __UsualType.String .AND. ;
+                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
+                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
+                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
+            ELSE
+                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
+            ENDIF
+        NEXT
+        RETURN
+
     INTERNAL STATIC METHOD GetStorage(rdd AS IRdd) AS OBJECT
         RETURN IIF(rdd IS Workarea, rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
 
     INTERNAL STATIC METHOD TryOpenCursorReader(source AS Workarea, aliasName AS STRING) AS LOGIC
         // A snapshot preserves the reduced row set of a scoped or partial order.
-        VAR order := SqlIndexHelper.GetOrderIntDirect(source, DBOI_NUMBER)
+        VAR order := SqlWorkarea.CurrentOrder(source)
         IF order > 0 .AND. !(source IS IDbIndexCapabilities VAR caps .AND. caps:HasCompleteOrderCoverage(order, FALSE, OUT VAR _))
             RETURN FALSE
         ENDIF
@@ -96,9 +122,7 @@ INTERNAL STATIC CLASS SqlCursor
             VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
             VAR owned := SqlOwnedCursor{reader}
             TRY
-                IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
-                    SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
-                ENDIF
+                SqlWorkarea.SetOrderChecked(reader, order)
                 reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
                 SqlWorkarea.GoTopChecked(reader)
             CATCH failure AS Exception

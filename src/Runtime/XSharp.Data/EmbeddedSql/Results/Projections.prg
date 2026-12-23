@@ -40,7 +40,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
         schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition[]
         IF !schemaCache:TryGetValue(tableName, OUT VAR structure)
-            structure := ReadSqlSchema(SqlWorkarea.GetRddRequired(tableName, "schema inspection"))
+            structure := SqlCursorSchema.Read(SqlWorkarea.GetRddRequired(tableName, "schema inspection"))
             schemaCache[tableName] := structure
         ENDIF
         RETURN structure

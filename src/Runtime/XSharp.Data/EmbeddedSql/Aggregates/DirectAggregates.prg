@@ -221,9 +221,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
             VAR visited := 0
+            VAR focus := SqlOrderScope{}
+            LOCAL readFailure := NULL AS Exception
             TRY
                 IF pair:TemporaryOrder != 0
-                    SqlWorkarea.SetOrderChecked(rdd, pair:TemporaryOrder)
+                    focus:Activate(rdd, pair:TemporaryOrder, FALSE)
                 ENDIF
                 IF !TryReadIndexEndpoint(rdd, context, pair, fromTop, probe, Math.Min(limit, budget), REF visited, OUT pair:FirstValue)
                     RETURN FALSE
@@ -234,13 +236,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN FALSE
                 ENDIF
                 budget -= visited
+            CATCH failure AS Exception
+                readFailure := failure
+                THROW
             FINALLY
                 IF probe != NULL
                     System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveMinMaxRows, visited)
                 ENDIF
-                IF pair:TemporaryOrder != 0
-                    SqlWorkarea.SetOrderChecked(rdd, 0)
-                ENDIF
+                focus:Restore(readFailure)
             END TRY
         NEXT
 

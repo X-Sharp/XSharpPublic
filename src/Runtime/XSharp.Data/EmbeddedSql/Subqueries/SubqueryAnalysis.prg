@@ -32,30 +32,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         expression:ForEachChild({ child => found := found .OR. HasCorrelatedInSubquery(child, outerScope) })
         RETURN found
 
-    PRIVATE STATIC METHOD ContainsTableValue(aliases AS IDictionary<STRING,STRING>, tableName AS STRING) AS LOGIC
-        IF aliases == NULL .OR. String.IsNullOrEmpty(tableName)
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR candidate IN aliases:Values
-            IF candidate:Equals(tableName, StringComparison.OrdinalIgnoreCase)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD ContainsTableValueInScope(scope AS SqlAliasScope, tableName AS STRING) AS LOGIC
-        IF scope == NULL .OR. String.IsNullOrEmpty(tableName)
-            RETURN FALSE
-        ENDIF
-        LOCAL current := scope AS SqlAliasScope
-        DO WHILE current != NULL
-            IF ContainsTableValue(current:TableAliases, tableName)
-                RETURN TRUE
-            ENDIF
-            current := current:Parent
-        ENDDO
-        RETURN FALSE
-
     PRIVATE STATIC METHOD IsInnerSelectAlias(fieldName AS STRING, query AS FoxSelectContext) AS LOGIC
         IF query == NULL .OR. query:FieldSelectionList == NULL .OR. String.IsNullOrEmpty(fieldName)
             RETURN FALSE
@@ -68,31 +44,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD IsUnboundMemoryVariableDependency(dependency AS STRING, ;
-        innerAliases AS IDictionary<STRING,STRING>, ;
-        localShadow := NULL AS SqlAliasScope, ;
-        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
-        IF !String.Equals(dependency, "m", StringComparison.OrdinalIgnoreCase)
-            RETURN FALSE
-        ENDIF
-        IF innerAliases != NULL .AND. ;
-           (innerAliases:ContainsKey(dependency) .OR. ContainsTableValue(innerAliases, dependency))
-            RETURN FALSE
-        ENDIF
-        IF localShadow != NULL .AND. ;
-           (localShadow:ContainsAliasKey(dependency) .OR. ContainsTableValueInScope(localShadow, dependency))
-            RETURN FALSE
-        ENDIF
-        IF outerScope != NULL .AND. ;
-           (outerScope:AliasScope:ContainsAliasKey(dependency) .OR. ContainsTableValueInScope(outerScope:AliasScope, dependency))
-            RETURN FALSE
-        ENDIF
-        RETURN !Used(dependency)
-
     PRIVATE STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
-        RETURN outerScope != NULL .AND. ;
-               (outerScope:AliasScope:ContainsAliasKey(qualifier) .OR. ;
-                ContainsTableValueInScope(outerScope:AliasScope, qualifier))
+        RETURN outerScope != NULL .AND. outerScope:AliasScope:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _)
 
     PRIVATE STATIC METHOD HasCorrelatedProjectionSubquery(expression AS SqlExpressionContext, ;
         outerScope := NULL AS SqlCorrelationScope) AS LOGIC
@@ -215,19 +168,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF localShadow != NULL .AND. localShadow:ContainsAliasKey(qualifier)
             RETURN TRUE
         ENDIF
-        IF IsUnboundMemoryVariableDependency(qualifier, innerAliases, localShadow, outerScope)
-            RETURN TRUE
-        ENDIF
         // When an enclosing query explicitly owns the qualifier (e.g., outer FROM emp
         // vs inner FROM emp m referencing emp.Id), treat it as correlated rather
         // than matching the inner table's backing name.
         IF outerScope != NULL .AND. outerScope:AliasScope:ContainsAliasKey(qualifier)
             RETURN FALSE
         ENDIF
-        IF ContainsTableValue(innerAliases, qualifier)
+        IF SqlAliasScope.HasTableName(innerAliases, qualifier) .OR. ;
+           (localShadow != NULL .AND. localShadow:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _))
             RETURN TRUE
         ENDIF
-        RETURN localShadow != NULL .AND. ContainsTableValueInScope(localShadow, qualifier)
+        // The m. prefix denotes a variable only when no scope or open work area owns it.
+        RETURN SqlAliasScope.IsMemoryVariable(qualifier, innerAliases) .AND. ;
+               !IsOuterScopeQualifier(qualifier, outerScope) .AND. !Used(qualifier)
 
     PRIVATE STATIC METHOD HasExternalSubqueryDependency(expression AS SqlExpressionContext, ;
             aliases AS IDictionary<STRING,STRING>, ;

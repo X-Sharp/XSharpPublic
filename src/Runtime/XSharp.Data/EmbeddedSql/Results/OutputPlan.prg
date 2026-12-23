@@ -117,7 +117,7 @@ INTERNAL CLASS SqlSelectOutputPlan
         RETURN rowsToWrite
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
-        SqlEngine.AppendSelectResult(rdd, SELF:FieldList, values)
+        SqlCursor.AppendResult(rdd, SELF:FieldList, values)
         SELF:WrittenRowCount++
         RETURN
 

@@ -76,7 +76,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := SqlEngine.ReadSqlSchema(cursorRdd)
+            VAR fieldList := SqlCursorSchema.Read(cursorRdd)
             LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
             LOCAL colCount := fieldList:Length AS INT
 
@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 FOR LOCAL columnIndex := 1 AS INT TO colCount
                     rowValues[columnIndex] := SqlValue.FromField(cursorRdd:GetValue(columnIndex))
                 NEXT
-                SqlEngine.AppendSelectResult(targetRdd, fieldList, rowValues)
+                SqlCursor.AppendResult(targetRdd, fieldList, rowValues)
                 IF rowIndex < rowCount
                     SqlWorkarea.SkipChecked(cursorRdd, 1)
                 ENDIF

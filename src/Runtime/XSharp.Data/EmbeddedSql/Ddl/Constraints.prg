@@ -192,9 +192,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlWorkarea.ThrowRddError("CREATE key", rdd:Alias)
             ENDIF
         NEXT
-        VAR noOrder := DbOrderInfo{}
-        noOrder:Order := 0
-        rdd:OrderListFocus(noOrder)
+        SqlWorkarea.SetOrderChecked(rdd, 0)
         RETURN
 
     PRIVATE STATIC METHOD ResolveCreateRelations(database AS DbcDatabase, keys AS List<FoxKeyContext>, creating := NULL AS STRING) AS List<DatabasePropertyCollection>

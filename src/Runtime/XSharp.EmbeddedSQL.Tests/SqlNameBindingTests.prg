@@ -53,6 +53,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SubqueryQualifiers(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nameparent (id I)
+                INSERT INTO nameparent VALUES (1)
+                INSERT INTO nameparent VALUES (2)
+                CREATE CURSOR namechild (id I)
+                INSERT INTO namechild VALUES (2)
+                CREATE CURSOR nameother (id I)
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT p.id FROM nameparent p WHERE EXISTS (SELECT nameother.* FROM namechild c) INTO CURSOR nameout
+                })
+                Check.Contains("Invalid alias specification", failure:Message)
+                failure := Check.ThrowsAny<Error>({ =>
+                    SELECT p.id FROM nameparent p WHERE EXISTS (SELECT nameother.id FROM namechild c) INTO CURSOR nameout
+                })
+                Check.Contains("Unknown table alias in subquery", failure:Message)
+                SELECT namechild.id FROM nameparent namechild WHERE EXISTS ;
+                    (SELECT c.id FROM namechild c WHERE c.id = namechild.id) INTO CURSOR nameout
+                VerifyTable(1, "The explicit outer alias wins over the inner table name", TRUE, {{2}})
+            }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD AmbiguousNames() AS VOID
             RunInEmbeddedSqlScope({ =>

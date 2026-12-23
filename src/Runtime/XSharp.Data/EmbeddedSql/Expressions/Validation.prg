@@ -62,7 +62,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF expression IS SqlWildcardExpressionContext VAR wildcard
             IF !String.IsNullOrEmpty(wildcard:Table) .AND. ;
                !innerAliases:ContainsKey(wildcard:Table) .AND. ;
-               !ContainsTableValue(innerAliases, wildcard:Table)
+               !SqlAliasScope.HasTableName(innerAliases, wildcard:Table)
                 THROW Error{"Invalid alias specification: " + wildcard:Table}
             ENDIF
             RETURN

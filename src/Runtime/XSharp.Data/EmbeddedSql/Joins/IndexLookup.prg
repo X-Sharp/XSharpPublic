@@ -276,10 +276,9 @@ INTERNAL CLASS SqlJoinIndexLookup
         VAR count := SqlJoinCount{}
         VAR field := bounds:RangeField
         VAR order := bounds:OrderNumber
-        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
+        IF order <= 0 .OR. !SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
-                IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != order .OR. ;
-                   !SqlIndexHelper.HasCompleteKeyCoverage(order, records)
+                IF SetDeleted() .OR. !SqlIndexHelper.HasCompleteKeyCoverage(order, records)
                     RETURN FALSE
                 ENDIF
                 VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SqlCdxProbe.SmallCandidateLimit, ;

@@ -128,7 +128,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL restoreNames := NULL AS Action<IRdd>
         LOCAL recordRules := NULL AS DatabasePropertyCollection
         IF temporary
-            VAR originalSchema := SqlEngine.ReadSqlSchema(rdd)
+            VAR originalSchema := SqlCursorSchema.Read(rdd)
             candidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
             LOCAL hasCustomTags := FALSE AS LOGIC
             VAR count := Convert.ToInt32(rdd:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
@@ -146,10 +146,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 recordRules := originalRules:RecordRuleProperties
             ENDIF
             IF candidateTags:Count != 0 .OR. hasCustomTags
-                restoreNames := { cursor => SqlEngine.ApplyCursorFieldNames(cursor, originalSchema) }
+                restoreNames := { cursor => SqlCursorSchema.ApplyFieldNames(cursor, originalSchema) }
             ENDIF
             restoreCursor := { restored =>
-                SqlEngine.ApplyCursorFieldNames(restored, originalSchema)
+                SqlCursorSchema.ApplyFieldNames(restored, originalSchema)
                 FOR LOCAL position := 1 AS INT TO properties:Length
                     restored:GetField(position):Properties := properties[position]
                 NEXT

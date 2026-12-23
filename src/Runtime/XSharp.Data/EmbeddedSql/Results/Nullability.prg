@@ -107,7 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF schemaCache == NULL
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            RETURN IIF(rdd != NULL, ReadSqlField(rdd, fieldPosition), NULL)
+            RETURN IIF(rdd != NULL, SqlCursorSchema.ReadField(rdd, fieldPosition), NULL)
         ENDIF
         // Wildcards populate the whole schema before individual fields are requested.
         IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             fields := SqlFieldDefinition[]{rdd:FieldCount}
             schemaCache[tableName] := fields
         ENDIF
-        fields[fieldPosition] ??= ReadSqlField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
+        fields[fieldPosition] ??= SqlCursorSchema.ReadField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
         RETURN fields[fieldPosition]
 END CLASS
 

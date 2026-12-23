@@ -148,8 +148,8 @@ INTERNAL SEALED CLASS SqlFieldDefinition
         RETURN
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ReadSqlField(rdd AS IRdd, position AS INT) AS SqlFieldDefinition
+INTERNAL STATIC CLASS SqlCursorSchema
+    INTERNAL STATIC METHOD ReadField(rdd AS IRdd, position AS INT) AS SqlFieldDefinition
         VAR field := rdd:GetField(position)
         IF field != NULL
             RETURN SqlFieldDefinition{field:Name, field:FieldTypeStr, field:Length, field:Decimals, ;
@@ -163,21 +163,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             scope:Restore()
         END TRY
 
-    INTERNAL STATIC METHOD ReadSqlSchema(rdd AS IRdd) AS SqlFieldDefinition[]
+    INTERNAL STATIC METHOD Read(rdd AS IRdd) AS SqlFieldDefinition[]
         VAR fields := SqlFieldDefinition[]{rdd:FieldCount}
         FOR LOCAL position := 1 AS INT TO fields:Length
-            fields[position] := ReadSqlField(rdd, position)
+            fields[position] := ReadField(rdd, position)
         NEXT
         RETURN fields
 
-    PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]
-        VAR fields := SqlFieldDefinition[]{ALen(schema)}
-        FOR LOCAL position := 1 AS INT TO fields:Length
-            fields[position] := SqlFieldDefinition.FromLegacy(schema[position])
-        NEXT
-        RETURN fields
-
-    INTERNAL STATIC METHOD CopyCursorFieldNames(source AS IRdd, target AS IRdd) AS VOID
+    INTERNAL STATIC METHOD CopyFieldNames(source AS IRdd, target AS IRdd) AS VOID
         IF source:FieldCount != target:FieldCount
             THROW ArgumentException{"Cursor field counts do not match.", NAMEOF(target)}
         ENDIF
@@ -195,7 +188,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD ApplyCursorFieldNames(rdd AS IRdd, fields AS IEnumerable<SqlFieldDefinition>) AS VOID
+    INTERNAL STATIC METHOD ApplyFieldNames(rdd AS IRdd, fields AS IEnumerable<SqlFieldDefinition>) AS VOID
         VAR names := List<STRING>{rdd:FieldCount}
         LOCAL needsMapping := FALSE AS LOGIC
         FOREACH VAR field IN fields
@@ -263,7 +256,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             names:Add(name, position)
         ENDIF
         RETURN
+END CLASS
 
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD TryWidenFieldDefinitions(firstField AS SqlFieldDefinition, secondField AS SqlFieldDefinition, ;
         merged OUT SqlFieldDefinition) AS LOGIC
         merged := NULL

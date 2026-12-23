@@ -39,8 +39,8 @@ END CLASS
 /// </summary>
 PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
 
-    INTERNAL STATIC METHOD GetOrderIntDirect(oRdd AS IRdd, nOrdinal AS DWORD) AS LONG
-        VAR info := DbOrderInfo{}
+    INTERNAL STATIC METHOD GetOrderIntDirect(oRdd AS IRdd, nOrdinal AS DWORD, info := NULL AS DbOrderInfo) AS LONG
+        info ??= DbOrderInfo{}
         VAR raw := oRdd:OrderInfo(nOrdinal, info)
         IF raw == NULL .AND. info:Result != NULL
             raw := info:Result

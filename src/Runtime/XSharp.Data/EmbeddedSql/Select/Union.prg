@@ -53,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 cursors:Add(SqlOwnedCursor{branchRdd})
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
-                VAR branchStruct := ReadSqlSchema(branchRdd)
+                VAR branchStruct := SqlCursorSchema.Read(branchRdd)
 
                 IF branchIndex == 0
                     mergedStruct := branchStruct
@@ -99,7 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
             result := SqlOwnedCursor{resultRdd}
-            ApplyCursorFieldNames(resultRdd, mergedStruct)
+            SqlCursorSchema.ApplyFieldNames(resultRdd, mergedStruct)
             LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
             IF streamAll
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWorkarea.GoTopChecked(source)
                     DO WHILE !source:EoF
                         ReadNextUnionRow(source, values)
-                        AppendSelectResult(resultRdd, mergedStruct, values)
+                        SqlCursor.AppendResult(resultRdd, mergedStruct, values)
                         rowCount++
                     ENDDO
                 NEXT
@@ -117,7 +117,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
             ELSE
                 FOREACH VAR row IN unionRows
-                    AppendSelectResult(resultRdd, mergedStruct, row)
+                    SqlCursor.AppendResult(resultRdd, mergedStruct, row)
                 NEXT
             ENDIF
 
@@ -179,7 +179,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN left:CompareTo(right)
         })
         FOREACH VAR orderedRow IN orderedRows
-            AppendSelectResult(resultRdd, firstStruct, unionRows[orderedRow])
+            SqlCursor.AppendResult(resultRdd, firstStruct, unionRows[orderedRow])
         NEXT
         RETURN
 

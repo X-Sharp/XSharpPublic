@@ -233,7 +233,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             rdd:GetField(index):Properties := fieldProperties[index]
                         ENDIF
                     NEXT
-                    SqlEngine.ApplyCursorFieldNames(rdd, fields)
+                    SqlCursorSchema.ApplyFieldNames(rdd, fields)
                     CompileCreateRules(rdd, oTable)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                     CreateSqlTags(rdd, cFullPath, keys)
@@ -341,7 +341,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             driver:CheckStagedMemo(staged, swap:NewFile)
             SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
-            SqlEngine.ApplyCursorFieldNames(staged, fields)
+            SqlCursorSchema.ApplyFieldNames(staged, fields)
             CompileCreateRules(staged, table)
             IF swap:Durable .AND. keys:Count != 0
                 CreateSqlTags(staged, swap:NewFile, keys)

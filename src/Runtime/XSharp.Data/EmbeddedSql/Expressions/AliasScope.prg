@@ -53,6 +53,9 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         tableName := qualifier
         RETURN TRUE
 
+    INTERNAL STATIC METHOD HasTableName(aliases AS IDictionary<STRING,STRING>, qualifier AS STRING) AS LOGIC
+        RETURN aliases != NULL .AND. !String.IsNullOrEmpty(qualifier) .AND. TryMatchTable(aliases, qualifier, OUT VAR _)
+
     PRIVATE STATIC METHOD TryMatchTable(aliases AS IDictionary<STRING,STRING>, qualifier AS STRING, ;
         tableName OUT STRING) AS LOGIC
         FOREACH VAR candidate IN aliases:Values

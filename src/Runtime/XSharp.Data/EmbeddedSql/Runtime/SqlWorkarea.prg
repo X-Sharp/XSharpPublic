@@ -87,16 +87,20 @@ INTERNAL STRUCTURE SqlOrderScope
     PRIVATE _rdd AS IRdd
     PRIVATE _savedOrder AS LONG
     PRIVATE _notify AS LOGIC
+    PRIVATE _activated AS LOGIC
+    PRIVATE _request AS DbOrderInfo
 
     INTERNAL METHOD TryActivate(rdd AS IRdd, order AS LONG, notify AS LOGIC) AS LOGIC
-        VAR current := SqlWorkarea.CurrentOrder(rdd)
+        SELF:_request := DbOrderInfo{}
+        VAR current := SqlWorkarea.CurrentOrder(rdd, SELF:_request)
         IF current == order
             RETURN TRUE
         ENDIF
         SELF:_rdd := rdd
         SELF:_savedOrder := current
         SELF:_notify := notify
-        RETURN SqlWorkarea.TrySetOrder(rdd, order, notify)
+        SELF:_activated := SqlWorkarea.TrySetOrder(rdd, order, notify, SELF:_request)
+        RETURN SELF:_activated
 
     INTERNAL METHOD Activate(rdd AS IRdd, order AS LONG, notify AS LOGIC) AS VOID
         IF !SELF:TryActivate(rdd, order, notify)
@@ -106,8 +110,11 @@ INTERNAL STRUCTURE SqlOrderScope
 
     INTERNAL METHOD Restore(readFailure := NULL AS Exception) AS VOID
         TRY
-            IF SELF:_rdd != NULL .AND. SqlWorkarea.CurrentOrder(SELF:_rdd) != SELF:_savedOrder
-                SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_savedOrder, SELF:_notify)
+            // Restore a successful silent switch before asking the driver for the order again.
+            // Check failed switches and notifying paths first to avoid spurious changes.
+            IF SELF:_rdd != NULL .AND. ((SELF:_activated .AND. !SELF:_notify) .OR. ;
+               SqlWorkarea.CurrentOrder(SELF:_rdd, SELF:_request) != SELF:_savedOrder)
+                SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_savedOrder, SELF:_notify, SELF:_request)
             ENDIF
         CATCH failure AS Exception WHEN readFailure != NULL
             THROW AggregateException{readFailure, failure}
@@ -227,16 +234,28 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN FALSE
 
-    INTERNAL STATIC METHOD CurrentOrder(rdd AS IRdd) AS LONG
+    // A direct probe can switch twice per key. Reuse its request, clearing all
+    // driver output before inspecting the current tag or selecting another.
+    PRIVATE STATIC METHOD OrderRequest(info AS DbOrderInfo, number := NULL AS OBJECT) AS DbOrderInfo
+        info ??= DbOrderInfo{}
+        info:Order := number
+        info:BagName := NULL
+        info:Expression := NULL
+        info:AllTags := FALSE
+        info:Result := NULL
+        RETURN info
+
+    INTERNAL STATIC METHOD CurrentOrder(rdd AS IRdd, request := NULL AS DbOrderInfo) AS LONG
         RuntimeState.LastRddError := NULL
-        VAR number := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        VAR number := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER, OrderRequest(request))
         IF RuntimeState.LastRddError != NULL
             ThrowRddError("Get index order", rdd:Alias)
         ENDIF
         RETURN number
 
     // Procedural switches raise OrderChanged. Direct probes must stay silent.
-    INTERNAL STATIC METHOD TrySetOrder(rdd AS IRdd, number AS LONG, notify AS LOGIC) AS LOGIC
+    INTERNAL STATIC METHOD TrySetOrder(rdd AS IRdd, number AS LONG, notify AS LOGIC, ;
+        request := NULL AS DbOrderInfo) AS LOGIC
         RuntimeState.LastRddError := NULL
         LOCAL focused AS LOGIC
         IF notify
@@ -249,15 +268,17 @@ INTERNAL STATIC CLASS SqlWorkarea
                 THROW RddError{"Index work area changed: " + rdd:Alias}
             ENDIF
         ELSE
-            focused := rdd:OrderListFocus(DbOrderInfo{}{Order := number})
+            request := OrderRequest(request, number)
+            focused := rdd:OrderListFocus(request)
         ENDIF
         IF RuntimeState.LastRddError != NULL
             ThrowRddError("Set index order", rdd:Alias)
         ENDIF
-        RETURN focused .AND. CurrentOrder(rdd) == number
+        RETURN focused .AND. CurrentOrder(rdd, request) == number
 
-    INTERNAL STATIC METHOD SetOrderChecked(rdd AS IRdd, number AS LONG, notify := FALSE AS LOGIC) AS VOID
-        IF !TrySetOrder(rdd, number, notify)
+    INTERNAL STATIC METHOD SetOrderChecked(rdd AS IRdd, number AS LONG, notify := FALSE AS LOGIC, ;
+        request := NULL AS DbOrderInfo) AS VOID
+        IF !TrySetOrder(rdd, number, notify, request)
             THROW RddError{"Set index order failed on work area: " + rdd:Alias}
         ENDIF
         RETURN

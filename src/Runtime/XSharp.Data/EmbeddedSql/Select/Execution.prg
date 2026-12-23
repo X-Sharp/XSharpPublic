@@ -62,10 +62,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
             ENDIF
         ENDIF
+        MaterializeWithOrder(state, subquery, indexedOrder, outcome == SqlOrderedOutcome.AggregateReady)
+        RETURN
+
+    PRIVATE STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+        indexedOrder AS SqlSelectIndexRows, aggregateReady AS LOGIC) AS VOID
+        LOCAL readFailure := NULL AS Exception
         TRY
-            MaterializeSelectRows(state, subquery, outcome == SqlOrderedOutcome.AggregateReady)
+            MaterializeSelectRows(state, subquery, aggregateReady)
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
         FINALLY
-            indexedOrder?:Restore()
+            indexedOrder?:Restore(readFailure)
         END TRY
         RETURN
 
@@ -91,7 +100,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN continueProcessing
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        aggregateReady := FALSE AS LOGIC) AS VOID
+        aggregateReady AS LOGIC) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS IList<STRING>

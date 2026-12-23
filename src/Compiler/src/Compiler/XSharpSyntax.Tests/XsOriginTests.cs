@@ -1750,6 +1750,20 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void CondAccess_ElementBinding_Parts()
+        {
+            // Core: in the other dialects [1] behind the ? is a string
+            var tree = Bridge("FUNCTION F(o AS OBJECT) AS VOID\r\n? o?[1], o?[2, 3]:N\r\n", "Core");
+            var bindings = All<XP.BindArrayAccessContext>(tree).ToList();
+            Assert.Equal(new[] { 1, 2 }, bindings.Select(b => b.ArgList._Args.Count));
+            foreach (var b in bindings)
+            {
+                var o = b.XsOrigin!;
+                Assert.Same(b.ArgList.XsNode, o.Node(o.Red<ElementBindingExpressionSyntax>().Arguments[0], XsRole.Arguments));
+            }
+        }
+
+        [Fact]
         public void Iif_Parts()
         {
             // the iifExpression and its iif are both built from the invocation node; omitted expressions have no context

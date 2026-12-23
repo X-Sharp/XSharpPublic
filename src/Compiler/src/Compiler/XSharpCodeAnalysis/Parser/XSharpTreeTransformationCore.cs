@@ -9040,6 +9040,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitBindArrayAccess([NotNull] XP.BindArrayAccessContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerBindArrayAccess(context.XsNode);
+                return;
+            }
             context.Put(_syntaxFactory.ElementBindingExpression(
                 context.ArgList?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList()
             ));

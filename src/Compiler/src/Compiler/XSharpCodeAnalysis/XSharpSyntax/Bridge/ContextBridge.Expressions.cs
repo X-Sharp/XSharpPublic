@@ -1177,9 +1177,14 @@ namespace XSharp.Syntax.Bridge
                     }
                 case ElementBindingExpressionSyntax eb:
                     {
-                        var ctx = Enter<XP.BindArrayAccessContext>(parent);
+                        var ctx = Origin(Enter<XP.BindArrayAccessContext>(parent), eb, _pos);
                         Match(ctx, eb.OpenBracketToken);
+                        int argsAt = _pos;
                         ctx.ArgList = BracketedArgumentList(ctx, eb.Arguments);
+                        if (eb.Arguments.Count > 0)
+                        {
+                            Child(ctx.ArgList, eb.Arguments[0]!, argsAt, XsRole.Arguments);
+                        }
                         Match(ctx, eb.CloseBracketToken);
                         return Exit(ctx);
                     }

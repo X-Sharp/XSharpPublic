@@ -3122,6 +3122,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>The name of a member binding node (<c>:Name</c> right after the <c>?</c>).</summary>
         private static XP.SimpleNameContext BindMemberName(XsOrigin o) => o.Context<XP.SimpleNameContext>(o.Red<XS.MemberBindingExpressionSyntax>().Name);
 
+        /// <summary>An element binding node (<c>[i]</c> right after the <c>?</c>).</summary>
+        private void LowerBindArrayAccess(XsNode n)
+        {
+            var o = n.Origin;
+            var eb = o.Red<XS.ElementBindingExpressionSyntax>();
+            n.Put(_syntaxFactory.ElementBindingExpression(eb.Arguments.Count == 0
+                ? EmptyBracketedArgumentList()
+                : o.Node(eb.Arguments[0], XsRole.Arguments).Get<BracketedArgumentListSyntax>()));
+        }
+
         /// <summary>The <c>iif</c> context of an <c>iifExpression</c>: both are built from the IIF node.</summary>
         private static XP.IifContext IifOf(XsOrigin o) => o.Own<XP.IifContext>(XsRole.Value);
 

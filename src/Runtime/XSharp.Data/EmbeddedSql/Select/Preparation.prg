@@ -116,7 +116,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR projectionRefresh := PrepareProjectionSubqueries(selectCtx, childCorrelationScope, subqueryResults)
         LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
-            subqueryResults, aliasScope, projectionRefresh, nullExtendedTables) AS List<SqlSelectProjection>
+            subqueryResults, aliasScope, projectionRefresh, nullExtendedTables, state:SubqueryOutput) AS List<SqlSelectProjection>
         IF resolvedLongFieldNames != NULL
             resolvedLongFieldNames:Clear()
             FOREACH VAR projection IN projections

@@ -28,6 +28,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL InferredFieldDefinition AS SqlFieldDefinition
+    INTERNAL Conversion AS SqlFieldDefinition
     INTERNAL IsDistinct AS LOGIC
     INTERNAL CanStopEarly AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap

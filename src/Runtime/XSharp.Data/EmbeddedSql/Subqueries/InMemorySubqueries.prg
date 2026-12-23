@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN FALSE
                 ENDIF
                 IF inferredFieldDef == NULL
-                    inferredFieldDef := InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables)
+                    inferredFieldDef := SubqueryOutputField(projExpr, InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables))
                 ENDIF
                 IF inferredFieldDef == NULL
                     RETURN FALSE
@@ -168,6 +168,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
             InferredFieldDefinition := inferredFieldDef, ;
+            Conversion := SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef), ;
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
@@ -331,7 +332,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
-                result:Value := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+                result:Value := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
@@ -362,7 +363,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggGroup:AddRow(plan:AggregationContext)
                 RETURN FALSE
             ENDIF
-            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            VAR val := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
             IF matches == 0
                 matches := 1
                 scalarValue := val

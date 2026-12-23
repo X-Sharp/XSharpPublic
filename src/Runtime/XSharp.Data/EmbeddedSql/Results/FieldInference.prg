@@ -23,7 +23,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD AggregateOperand(argument AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         VAR operand := SqlExpressionContext.Unwrap(argument)
-        IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. operand IS SqlLiteralExpressionContext
+        IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. ;
+           operand IS SqlLiteralExpressionContext .OR. operand IS SqlCastExpressionContext
             RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, NULL, schemaCache)
         ENDIF
         RETURN NULL
@@ -149,7 +150,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 (membershipSchemaExpression:IsIn() .OR. membershipSchemaExpression:IsQuantified()))
             RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            IF prefixExpression:Op:Type == XTokenType.NOT
+            IF SqlExpressionAnalysis.CanonicalOperator(prefixExpression:Op:Type) == XTokenType.NOT
                 RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
@@ -222,13 +223,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END SWITCH
         RETURN NULL
 
-    PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
+    INTERNAL STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
         LOCAL width := 0 AS INT
         LOCAL precision := 0 AS INT
+        VAR valid := TRUE
         SWITCH castExpr:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
         CASE XTokenType.TYPE_VARCHAR
-            width := IIF(castExpr:HasWidth, Math.Min(254, Math.Max(1, castExpr:Width)), 10)
+            width := IIF(castExpr:HasWidth, castExpr:Width, 1)
+            valid := width >= 1 .AND. width <= 254 .AND. (!castExpr:HasPrecision .OR. castExpr:Precision == 0)
         CASE XTokenType.TYPE_MEMO
             width := 4
         CASE XTokenType.TYPE_INTEGER
@@ -243,14 +246,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             width := 1
         CASE XTokenType.TYPE_NUMERIC
         CASE XTokenType.TYPE_FLOAT
-            width := IIF(castExpr:HasWidth, Math.Min(20, Math.Max(1, castExpr:Width)), 10)
-            precision := IIF(castExpr:HasPrecision, Math.Min(width - 1, Math.Max(0, castExpr:Precision)), 0)
+            width := IIF(castExpr:HasWidth, castExpr:Width, 10)
+            precision := IIF(castExpr:HasPrecision, castExpr:Precision, 0)
+            valid := width >= 1 .AND. width <= 20 .AND. precision >= 0 .AND. precision < width
         CASE XTokenType.TYPE_DOUBLE
+            IF castExpr:HasPrecision
+                THROW Error{"CAST to Double accepts only the number of decimal places"} { SubCode := 10u }
+            ENDIF
             width := 8
-            precision := IIF(castExpr:HasWidth, Math.Max(0, castExpr:Width), IIF(castExpr:HasPrecision, Math.Max(0, castExpr:Precision), 2))
+            precision := IIF(castExpr:HasWidth, castExpr:Width, (INT)RuntimeState.Decimals)
+            valid := precision >= 0 .AND. precision <= 18
         OTHERWISE
             RETURN NULL
         END SWITCH
+        IF !valid
+            THROW Error{"Field width or number of decimal places is invalid"} { SubCode := 1713u }
+        ENDIF
         LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG
         RETURN SqlFieldDefinition{NULL, castExpr:TargetType, width, precision, NULL, flags}

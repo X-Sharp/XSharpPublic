@@ -30,6 +30,7 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
     INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL SubqueryOutput AS SqlSubqueryCursorExecution
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan
@@ -82,6 +83,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
+            VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery}
             IF subquery != NULL .AND. !CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
@@ -91,7 +93,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(selectCtx, subquery, sourceWorkAreaScope, outerScope, ;
+            ExecuteSelectCore(state, subquery, sourceWorkAreaScope, outerScope, ;
                 resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
@@ -102,9 +104,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
+    PRIVATE STATIC METHOD ExecuteSelectCore(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
         resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
+        VAR selectCtx := state:SelectContext
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
             RETURN
@@ -121,8 +124,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"No tables specified in SELECT statement"}
         ENDIF
 
-        VAR state := SqlSelectExecutionState{}
-        state:SelectContext := selectCtx
         state:HasOuterJoin := hasOuterJoin
         state:HasStarSelection := ContainsWildcardSelection(selectCtx:SelectList)
         state:SourceWorkAreaScope := sourceWorkAreaScope

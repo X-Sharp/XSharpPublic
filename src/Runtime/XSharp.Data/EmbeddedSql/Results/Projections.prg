@@ -23,6 +23,7 @@ INTERNAL CLASS SqlSelectProjection
     INTERNAL LongOutputName AS STRING
     INTERNAL FieldDefinition AS SqlFieldDefinition
     INTERNAL Evaluator AS SqlExpressionPlan
+    INTERNAL Conversion AS SqlFieldDefinition
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL NeedsDynamicType AS LOGIC
     INTERNAL IsNullable AS LOGIC
@@ -32,6 +33,49 @@ INTERNAL CLASS SqlSelectProjection
         SELF:Alias := alias
         SELF:FieldDefinition := fieldDefinition
         RETURN
+
+    // Apply the column's precision only at the projection boundary. Arithmetic and
+    // HAVING must still see the unrounded aggregate or CAST operand.
+    INTERNAL STATIC METHOD NumericConversion(expression AS SqlExpressionContext, column AS SqlFieldDefinition) AS SqlFieldDefinition
+        IF column == NULL
+            RETURN NULL
+        ENDIF
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlAggregateExpressionContext VAR agg .AND. agg:FunctionToken:Type == XTokenType.AVG
+            IF column:FieldType == DbFieldType.Integer
+                RETURN column
+            ENDIF
+        ELSEIF !(operand IS SqlCastExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. ;
+                 operand IS SqlPrefixExpressionContext .OR. operand IS SqlFunctionCallExpressionContext)
+            RETURN NULL
+        ENDIF
+        IF column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
+            RETURN column
+        ENDIF
+        RETURN NULL
+
+    INTERNAL STATIC METHOD ConvertValue(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
+        IF column != NULL .AND. value:IsNumeric
+            IF column:FieldType == DbFieldType.Integer
+                RETURN Math.Truncate((REAL8)value)
+            ENDIF
+            IF column:Decimals <= 15
+                RETURN Math.Round((REAL8)value, column:Decimals, MidpointRounding.AwayFromZero)
+            ENDIF
+        ENDIF
+        RETURN value
+
+    INTERNAL STATIC METHOD PadCharacter(value AS USUAL, width AS INT) AS USUAL
+        IF width > 0 .AND. (value:IsString .OR. UsualType(value) == __UsualType.Memo)
+            VAR text := value:ToString()
+            IF text:Length < width
+                RETURN text:PadRight(width)
+            ENDIF
+        ENDIF
+        RETURN value
+
+    INTERNAL METHOD Value() AS USUAL
+        RETURN ConvertValue(SELF:Evaluator:Value(), SELF:Conversion)
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
@@ -47,7 +91,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         fieldList OUT SqlFieldDefinition[], subqueryResults AS SqlSubqueryResultStore, ;
         effectiveAliases AS SqlAliasScope, projectionRefresh AS LOGIC[], ;
-        nullExtendedTables AS Dictionary<STRING,LOGIC>) AS List<SqlSelectProjection>
+        nullExtendedTables AS Dictionary<STRING,LOGIC>, subquery AS SqlSubqueryCursorExecution) AS List<SqlSelectProjection>
         IF selectCtx:SelectList:Count == 0
             THROW Error{"No columns specified in SELECT list"}
         ENDIF
@@ -93,7 +137,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 fieldInfo := InferScalarProjectionFieldDefinition(expression, effectiveAliases, ;
                     selectCtx:DerivedTables, subqueryResults, schemaCache)
             ENDIF
+            IF subquery != NULL
+                fieldInfo := SubqueryOutputField(expression, fieldInfo, subquery:Kind)
+            ENDIF
             projection:FieldDefinition := fieldInfo
+            projection:Conversion := SqlSelectProjection.NumericConversion(expression, fieldInfo)
 
             LOCAL projectionNullable AS LOGIC
             IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext

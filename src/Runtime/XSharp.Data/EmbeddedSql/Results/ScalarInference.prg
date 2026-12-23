@@ -17,9 +17,29 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    /// Determine whether a SELECT projection may produce NULL. LEFT JOIN's
-    /// temporary source copies already mark NULL-extended fields nullable, so
-    /// this uses the same metadata path for preserved and optional sides.
+    // A materialized subquery must preserve the same expression value as a direct scan.
+    PRIVATE STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+        kind := SqlInMemorySubqueryKind.Scalar AS SqlInMemorySubqueryKind) AS SqlFieldDefinition
+        IF column == NULL
+            RETURN NULL
+        ENDIF
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF column:FieldType == DbFieldType.Character .AND. operand IS SqlFunctionCallExpressionContext VAR callExpr
+            SWITCH callExpr:FunctionToken:Type
+            CASE XTokenType.FN_ALLTRIM
+            CASE XTokenType.FN_LTRIM
+            CASE XTokenType.FN_RTRIM
+            CASE XTokenType.FN_TRIM
+                RETURN SqlFieldDefinition{column:Name, "V", column:Width, 0, column:Alias, (LONG)column:Flags}
+            END SWITCH
+        ENDIF
+        // Membership compares the unrounded expression. A scalar result takes the declared scale.
+        IF kind == SqlInMemorySubqueryKind.ValueList .AND. !(operand IS SqlAggregateExpressionContext) .AND. ;
+           SqlSelectProjection.NumericConversion(operand, column) != NULL
+            RETURN SqlFieldDefinition{column:Name, "B", 8, 0, column:Alias, (LONG)column:Flags}
+        ENDIF
+        RETURN column
+
     PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition
         IF query:SelectList:Count != 1
@@ -36,7 +56,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR merged := InferScalarProjectionFieldDefinition(query:SelectList[0], ;
                 branchScope, query:DerivedTables)
             IF merged == NULL .OR. query:UnionBranches == NULL .OR. query:UnionBranches:Count == 0
-                RETURN merged
+                RETURN SubqueryOutputField(query:SelectList[0], merged)
             ENDIF
             FOREACH VAR branch IN query:UnionBranches
                 IF branch:SelectList:Count != 1 .OR. !OpenScalarInferenceTables(branch, openedTables)

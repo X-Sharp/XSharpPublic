@@ -297,6 +297,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Items:Add(CompileOperand(betweenExpr:UpperExpression, context))
         ELSEIF expression IS SqlCastExpressionContext VAR castExpr
             node:Kind := SqlExpressionPlanKind.CastOp
+            node:CastField := SqlEngine.InferCastFieldDefinition(castExpr)
             node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists

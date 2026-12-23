@@ -296,16 +296,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             IF !hasMatch
                 RETURN SqlValue.NullValue
             ENDIF
-            IF SELF:_padCharWidth > 0 .AND. !IsNil(matchedValue) .AND. !matchedValue:IsNull
-                VAR valType := UsualType(matchedValue)
-                IF valType == __UsualType.String .OR. valType == __UsualType.Memo
-                    VAR text := matchedValue:ToString()
-                    IF text:Length < SELF:_padCharWidth
-                        matchedValue := text:PadRight(SELF:_padCharWidth)
-                    ENDIF
-                ENDIF
-            ENDIF
-            RETURN matchedValue
+            RETURN SqlSelectProjection.PadCharacter(matchedValue, SELF:_padCharWidth)
         ENDIF
 
         IF SELF:_isStatic

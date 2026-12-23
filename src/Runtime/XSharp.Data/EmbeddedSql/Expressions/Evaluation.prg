@@ -54,6 +54,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
+    INTERNAL CastField AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
     INTERNAL Source AS SqlExpressionContext
@@ -378,20 +379,15 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
-            VAR strC := rawValue:ToString()
-            LOCAL targetWidth := IIF(spec:HasWidth, Math.Max(0, spec:Width), strC:Length) AS INT
-            IF strC:Length > targetWidth
-                RETURN strC:Substring(0, targetWidth)
-            ELSEIF strC:Length < targetWidth
-                RETURN strC:PadRight(targetWidth)
-            ENDIF
-            RETURN strC
         CASE XTokenType.TYPE_VARCHAR
-            VAR strV := rawValue:ToString()
-            IF spec:HasWidth .AND. strV:Length > spec:Width
-                RETURN strV:Substring(0, Math.Max(0, spec:Width))
+            VAR text := rawValue:ToString()
+            VAR width := SELF:CastField:Width
+            IF text:Length > width
+                RETURN text:Substring(0, width)
+            ELSEIF text:Length < width .AND. spec:TargetTypeToken == XTokenType.TYPE_CHAR
+                RETURN text:PadRight(width)
             ENDIF
-            RETURN strV
+            RETURN text
         CASE XTokenType.TYPE_MEMO
             RETURN rawValue:ToString()
         CASE XTokenType.TYPE_INTEGER
@@ -399,11 +395,8 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.TYPE_NUMERIC
         CASE XTokenType.TYPE_FLOAT
         CASE XTokenType.TYPE_DOUBLE
-            LOCAL numVal := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture) AS REAL8
-            IF spec:HasPrecision
-                numVal := Math.Round(numVal, spec:Precision, MidpointRounding.AwayFromZero)
-            ENDIF
-            RETURN numVal
+            // VFP applies the target scale on projection. Predicates and arithmetic retain the full value.
+            RETURN Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
         CASE XTokenType.TYPE_CURRENCY
             RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
         CASE XTokenType.TYPE_LOGICAL

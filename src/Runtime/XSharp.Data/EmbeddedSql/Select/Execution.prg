@@ -224,7 +224,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF indexedOrder != NULL
                     sourceValues[i] := indexedOrder:ProjectionValue((INT)i)
                 ELSE
-                    sourceValues[i] := projection:Evaluator:Value()
+                    sourceValues[i] := projection:Value()
                 ENDIF
             NEXT
 

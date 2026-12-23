@@ -26,7 +26,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR keyValues := context:LookupKey
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
-            keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
+            VAR plan := context:GroupCodeBlocks[keyIndex - 1]
+            VAR value := plan:Value()
+            IF plan:CastField != NULL
+                value := SqlSelectProjection.ConvertValue(value, SqlSelectProjection.NumericConversion(plan:Source, plan:CastField))
+            ENDIF
+            keyValues[keyIndex] := value
         NEXT
         AccumulateGroupRow(context:GetGroup(keyValues), context, tableNames, outerJoinState)
         RETURN
@@ -71,16 +76,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
         ENDIF
 
-        VAR integerAverages := LOGIC[]{selectCount}
-        LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
-        FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-            VAR selExpr := selectCtx:SelectList[selectIndex]
-            IF SqlExpressionContext.Unwrap(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
-                    agg:FunctionToken:Type == XTokenType.AVG .AND. SqlExpressionContext.Unwrap(agg:Argument) IS SqlNameExpressionContext
-                VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
-                integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
-            ENDIF
-            selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
+        VAR projections := state:OutputPlan:Projections
+        FOREACH VAR projection IN projections
+            projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, evalContext)
         NEXT
 
         LOCAL orderOrdinals := INT[]{orderCount} AS INT[]
@@ -123,11 +121,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF context:CorrelatedSelect[selectIndex + 1]
                     RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
                 ENDIF
-                VAR projected := selectPlans[selectIndex + 1]:Value()
-                IF integerAverages[selectIndex + 1] .AND. projected:IsNumeric
-                    projected := Math.Truncate((REAL8)projected)
-                ENDIF
-                resultValues[selectIndex + 1] := projected
+                resultValues[selectIndex + 1] := projections[selectIndex]:Value()
             NEXT
 
             LOCAL sortValues := NULL AS USUAL[]

@@ -27,6 +27,8 @@ X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in 
 
 Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
 
+Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
+
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 
 ## SQL targets and failed result replacement
@@ -122,6 +124,8 @@ reports. Calling `SYS(3054)` raises `NotImplementedException`.
 On DBFVFP, either assignment error consumes the reserved AUTOINC values, adds no row and leaves the target at EOF. Unknown columns and incorrect value counts fail before reservation and leave the target position unchanged.
 
 ## INSERT SELECT and FROM ARRAY conversions
+
+X# accepts an empty one-dimensional array as a batch of zero rows and sets `_TALLY` to zero. An empty row inside a nested array is an error. Earlier rows remain inserted and the invalid row consumes no AUTOINC value.
 
 Both forms preserve explicit NULLs in nullable fields and apply defaults
 to omitted fields. A NULL in a nonnullable field raises error 1581, even

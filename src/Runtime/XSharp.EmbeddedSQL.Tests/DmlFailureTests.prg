@@ -809,6 +809,77 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD EmptyArrayBatch() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I DEFAULT 42, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                INSERT INTO destrows (id) VALUES (10)
+                INSERT INTO destrows (id) VALUES (20)
+                DbGoTop()
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                dest:Found := TRUE
+                CREATE CURSOR callerrows (marker I)
+                LOCAL emptyRows := __Array{0u, TRUE} AS ARRAY
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                INSERT INTO destrows FROM ARRAY emptyRows
+                XunitAssert.Equal(0, (INT)_TALLY)
+                XunitAssert.Equal(0, (INT)RuntimeState.Tally)
+                RuntimeState.Tally := 9
+                XunitAssert.ThrowsAny<Error>({ => __SqlInsertFromArrayCommon("destrows", NULL_ARRAY) })
+                XunitAssert.ThrowsAny<Error>({ => __SqlInsertFromArrayCommon("missingrows", emptyRows) })
+                XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                XunitAssert.True(__SqlInsertFromArrayCommon("destrows", emptyRows))
+                XunitAssert.Equal(0, (INT)RuntimeState.Tally)
+                XunitAssert.Equal("CALLERROWS", Alias())
+                XunitAssert.Equal(2, (INT)dest:RecCount)
+                XunitAssert.Equal(1, (INT)dest:RecNo)
+                XunitAssert.True(dest:Found)
+
+                DIMENSION batch[1,2]
+                batch[1,1] := 30
+                batch[1,2] := 40
+                INSERT INTO destrows FROM ARRAY batch
+                XunitAssert.Equal(1, (INT)_TALLY)
+                SELECT destrows
+                XunitAssert.Equal(30, (INT)FieldGet(1))
+                XunitAssert.Equal(40, (INT)FieldGet(2))
+                XunitAssert.Equal(14, (INT)FieldGet(3))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD EmptyNestedRow(first AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I DEFAULT 42, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                CREATE CURSOR callerrows (marker I)
+                LOCAL batch := {{1,9},{2},{3},{4}} AS ARRAY
+                batch[IIF(first, 1, 3)] := __Array{0u, TRUE}
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows FROM ARRAY batch
+                })
+                XunitAssert.Equal(IIF(first, 5, 2), (INT)_TALLY)
+                XunitAssert.Equal(IIF(first, 9, 2), (INT)RuntimeState.Tally)
+                XunitAssert.Equal("CALLERROWS", Alias())
+                SELECT destrows
+                XunitAssert.Equal(IIF(first, 0, 2), (INT)RecCount())
+                IF !first
+                    DbGoTop()
+                    XunitAssert.Equal(1, (INT)FieldGet(1))
+                    XunitAssert.Equal(9, (INT)FieldGet(2))
+                    DbSkip()
+                    XunitAssert.Equal(2, (INT)FieldGet(1))
+                    XunitAssert.Equal(42, (INT)FieldGet(2))
+                ENDIF
+                LOCAL oneRow := {5} AS ARRAY
+                INSERT INTO destrows FROM ARRAY oneRow
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(IIF(first, 10, 14), (INT)FieldGet(3))
+            }, FALSE)
+            RETURN
+
         // VFP 9.0.7423 counts successful rows for error 1581 in both forms.
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchInsertNull(disabled AS LOGIC) AS VOID

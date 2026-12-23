@@ -109,6 +109,79 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CastValues(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_cast (id I, qty N(8,4) NULL)
+                INSERT INTO xp_cast VALUES (1, 1.25)
+                INSERT INTO xp_cast VALUES (2, 2.75)
+                INSERT INTO xp_cast VALUES (3, .NULL.)
+                SELECT id, CAST(qty AS N(6)), CAST(qty AS N(6,0)), CAST(qty AS F(6,1)), ;
+                    CAST(qty AS B(0)), CAST(qty AS N(6,1)) + 0.0000, CAST(qty AS F(6,0)) + 0.0000 ;
+                    FROM xp_cast ORDER BY id INTO CURSOR xp_out
+                VerifyTable(3, "Only projected numeric and float values take the declared scale", TRUE, ;
+                    {{1,1,1,1.3,1.25,1.25,1.25}, {2,3,3,2.8,2.75,2.75,2.75}, {3,NULL,NULL,NULL,NULL,NULL,NULL}})
+
+                FOREACH VAR target IN <STRING>{"N(6)", "N(6,0)", "F(6)", "F(6,1)", "B(0)", ;
+                        "N(20,15)", "N(20,16)", "F(20,17)", "N(20,18)", "F(20,19)", "B(18)"}
+                    __SqlSelect(i"SELECT id FROM xp_cast WHERE CAST(qty AS {target}) = 1.25 INTO CURSOR xp_out")
+                    VerifyTable(1, target, TRUE, {{1}})
+                NEXT
+                SELECT AVG(CAST(qty AS N(6,1))), AVG(CAST(qty AS I)), AVG(CAST(qty AS B(5))), AVG(CAST(qty AS I)) * 2 ;
+                    FROM xp_cast INTO CURSOR xp_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "N", 16, 2, TRUE)
+                VerifySchemaColumn(schema, 2, "I", 4, 0, TRUE)
+                VerifySchemaColumn(schema, 3, "B", 8, 5, TRUE)
+                VerifyTable(1, "AVG uses raw arguments and the cast type", TRUE, {{2,1,2,3}})
+                SELECT (SELECT AVG(CAST(c.qty AS I)) FROM xp_cast c) * 2 AS doubled ;
+                    FROM xp_cast k WHERE k.id = 1 INTO CURSOR xp_out
+                VerifyTable(1, "Scalar AVG returns the projected integer", TRUE, {{2}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CastDimensions(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                VAR saved := RuntimeState.Decimals
+                TRY
+                    Set(Set.Decimals, 5)
+                    SELECT CAST('AB' AS C), CAST('AB' AS VARCHAR), CAST(qty AS N), CAST(qty AS FLOAT), CAST(qty AS B), ;
+                        LEN(CAST('AB' AS C)), LEN(CAST('AB' AS V)), LEN(CAST('A' AS C(4))), LEN(CAST('A' AS V(4))) ;
+                        FROM xp_rows WHERE id = 2 INTO CURSOR xp_out
+                    VAR schema := DbStruct()
+                    VerifySchemaColumn(schema, 1, "C", 1, 0, FALSE)
+                    VerifySchemaColumn(schema, 2, "V", 1, 0, FALSE)
+                    VerifySchemaColumn(schema, 3, "N", 10, 0, TRUE)
+                    VerifySchemaColumn(schema, 4, "F", 10, 0, TRUE)
+                    VerifySchemaColumn(schema, 5, "B", 8, 5, TRUE)
+                    VerifyTable(1, "Default CAST widths and fixed padding", TRUE, {{"A","A",2,2,2,1,1,4,1}})
+                FINALLY
+                    Set(Set.Decimals, saved)
+                END TRY
+
+                CREATE CURSOR xp_empty (qty N(6,2) NULL)
+                SELECT CAST(qty AS N(20,18)), CAST(qty AS F(20,16)), CAST(qty AS B(18)) FROM xp_empty INTO CURSOR xp_out
+                VAR emptySchema := DbStruct()
+                VerifySchemaColumn(emptySchema, 1, "N", 20, 18, TRUE)
+                VerifySchemaColumn(emptySchema, 2, "F", 20, 16, TRUE)
+                VerifySchemaColumn(emptySchema, 3, "B", 8, 18, TRUE)
+                FOREACH VAR invalid IN <STRING>{"C(0)", "V(255)", "C(3,2)", "N(0)", "N(21,2)", ;
+                        "N(20,20)", "F(6,6)", "B(19)", "B(8,2)"}
+                    VAR failure := Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT CAST(qty AS {invalid}) FROM xp_empty INTO CURSOR xp_bad")
+                    })
+                    Check.Equal((DWORD)IIF(invalid == "B(8,2)", 10u, 1713u), failure:SubCode)
+                    Check.False(Used("xp_bad"))
+                NEXT
+                VAR predicate := Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT qty FROM xp_empty WHERE CAST(qty AS N(3,3)) = 0 INTO CURSOR xp_bad")
+                })
+                Check.Equal(1713u, predicate:SubCode)
+                Check.False(Used("xp_bad"))
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD AssignmentOperators(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR xp_text (id I, label V(12) NULL, pat V(6) NULL, lhs L NULL, rhs L NULL, ;

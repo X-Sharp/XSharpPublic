@@ -159,7 +159,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            orderFieldIndices[orderIndex + 1] := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
+            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
+            orderFieldIndices[orderIndex + 1] := fieldIndex
+            // Compare fixed-width text at the merged width, including secondary key ties.
+            VAR column := firstStruct[fieldIndex]
+            IF column:FieldType == DbFieldType.Character
+                FOREACH VAR row IN unionRows
+                    row[fieldIndex] := SqlSelectProjection.PadCharacter(row[fieldIndex], column:Width)
+                NEXT
+            ENDIF
         NEXT
 
         VAR orderedRows := List<INT>{unionRows:Count}

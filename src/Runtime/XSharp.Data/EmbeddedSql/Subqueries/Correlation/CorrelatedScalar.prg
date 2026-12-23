@@ -346,9 +346,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
+                VAR conversion := SqlSelectProjection.NumericConversion(item:Aggregate, item:Definition)
                 VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
                 FOREACH VAR group IN context:Groups
-                    values:Add(group:KeyValues, group:Value(slot, kind))
+                    values:Add(group:KeyValues, SqlSelectProjection.ConvertValue(group:Value(slot, kind), conversion))
                 NEXT
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
                 item:Evaluator := SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, NULL, missing, TRUE, TRUE}
@@ -462,6 +463,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF isAggregate .AND. SqlAggregateState.IsCount(aggFunction)
             defaultValue := 0
         ENDIF
+        LOCAL conversion := NULL AS SqlFieldDefinition
+        IF aggFunction == XTokenType.AVG .OR. (!isAggregate .AND. !(projExpr IS SqlNameExpressionContext))
+            VAR field := InferScalarProjectionFieldDefinition(projExpr, subquery:TableAliases, subquery:DerivedTables)
+            conversion := SqlSelectProjection.NumericConversion(projExpr, field)
+        ENDIF
         IF directCount
             // A successful CDX count fills this same map and bypasses the row callback.
             scan:Counts := values
@@ -473,11 +479,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
-                values[entry:Key] := entry:Value:Result(TRUE, aggFunction)
+                values[entry:Key] := SqlSelectProjection.ConvertValue(entry:Value:Result(TRUE, aggFunction), conversion)
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;
-                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, deduplicateValues, values, REF multiRowKeys) })
+                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, conversion, deduplicateValues, values, REF multiRowKeys) })
         ENDIF
 
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
@@ -513,10 +519,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;
-        valuePlan AS SqlExpressionPlan, deduplicateValues AS LOGIC, values AS Dictionary<USUAL[], USUAL>, ;
+        valuePlan AS SqlExpressionPlan, conversion AS SqlFieldDefinition, deduplicateValues AS LOGIC, ;
+        values AS Dictionary<USUAL[], USUAL>, ;
         multiRowKeys REF HashSet<USUAL[]>) AS VOID
         // The ordinary scan evaluates all projections before reporting cardinality.
-        VAR nextVal := NormalizeInMemorySubqueryValue(valuePlan:Value())
+        VAR nextVal := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(valuePlan:Value(), conversion))
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
             RETURN
         ENDIF

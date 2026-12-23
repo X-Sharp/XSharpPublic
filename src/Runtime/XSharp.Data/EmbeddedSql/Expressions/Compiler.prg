@@ -158,7 +158,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
         ENDIF
         facts ??= SqlExpressionAnalysis.Analyze(expression)
-        IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery
+        // A physical M->field needs to be evaluated before the macro binder resolves overloads.
+        IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery .OR. ;
+           (facts:ContainsFunction .AND. SqlAliasScope.HasTableName(context:TableAliases, "M"))
             RETURN CompilePredicateNode(expression, context)
         ENDIF
         LOCAL source := expression:ToResolvedString(context:TableAliases) AS STRING

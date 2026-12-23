@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
         joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
         VAR candidate := plan:CandidateClause
-        IF candidate != NULL
+        IF candidate != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
             VAR predicate := IIF(whereClause == candidate, plan:WherePlan, NULL)
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF

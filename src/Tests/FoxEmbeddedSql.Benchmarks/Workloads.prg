@@ -1814,7 +1814,9 @@ FUNCTION RushmoreInListBenchmark(warmups AS INT, iterations AS INT) AS VOID
 
 FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_like_bench (Id I, Code C(10))
+    VAR saved := RuntimeState.CollationMode
     TRY
+        RuntimeState.CollationMode := CollationMode.Ordinal
         FOR LOCAL rowIndex := 1 AS INT TO 20000
             LOCAL bucket := (rowIndex % 500):ToString("D3") AS STRING
             INSERT INTO rm_like_bench VALUES (rowIndex, "P" + bucket + "_" + (rowIndex % 100):ToString("D2"))
@@ -1831,6 +1833,7 @@ FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ReportBenchmark(query, "RmLikeBenchResult", warmups, iterations, ;
             { => VerifyResultCount(40) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "LikePrefixSeeks", 1) })
     FINALLY
+        RuntimeState.CollationMode := saved
         IF Used("rm_like_bench")
             USE IN rm_like_bench
         ENDIF

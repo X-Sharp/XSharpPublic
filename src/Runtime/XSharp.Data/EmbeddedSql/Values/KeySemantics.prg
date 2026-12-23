@@ -29,7 +29,7 @@ INTERNAL STATIC CLASS SqlKeySemantics
         fieldType := NULL
         fieldLength := 0
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF rdd == NULL
+        IF rdd == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN FALSE
         ENDIF
         VAR fieldPosition := rdd:FieldIndex(fieldName)

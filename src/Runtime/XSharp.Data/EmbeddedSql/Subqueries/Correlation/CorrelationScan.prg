@@ -45,8 +45,8 @@ END CLASS
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
         RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
-            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableDbfSource(rdd) .AND. ;
-            SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd) .AND. rdd:RecCount == scope:OuterCount
+            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableProbeSource(rdd) .AND. ;
+            rdd:RecCount == scope:OuterCount
 
     PRIVATE STATIC METHOD CollectCorrelationRange(rdd AS IRdd, bounds AS SqlRangeBounds, rows AS List<LONG>) AS LOGIC
         // Avoid last-key seeks over unbounded duplicate runs. For (low, high] let WHERE discard low.

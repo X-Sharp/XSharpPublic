@@ -696,6 +696,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Observe("SELECT t.id FROM targets t WHERE EXISTS (SELECT keyid FROM lookups l WHERE l.keyid=t.grp)", report)
             Observe("SELECT id FROM targets WHERE grp IN (SELECT keyid FROM lookups WHERE delta>5)", report)
             Observe("SELECT id FROM targets WHERE grp=1 OR SqlParityProbe(id)=3", report)
+            Observe("SELECT t.grp,AVG(t.qty) AS mean,AVG(t.qty)*2 AS doubled FROM targets t GROUP BY grp ORDER BY mean,1", report)
+            Observe("SELECT t.id, (SELECT AVG(l.delta) FROM lookups l WHERE l.keyid=t.grp)*2 AS mean FROM targets t WHERE t.id<=5 ORDER BY 1", report)
+            Observe("SELECT id, IIF(qty IS NULL,0,CAST(qty AS I NOT NULL)) AS restored FROM targets WHERE txt LIKE 'A%' ORDER BY id", report)
             Observe("SELECT id FROM targets WHERE CAST(qty AS I NOT NULL)>0", report, 2159u)
             RETURN
 
@@ -730,6 +733,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             NEXT
             DbGoTo(startRecord)
             Observe("UPDATE targets SET grp=grp+1 WHERE grp=2 AND qty IS NOT NULL", report, 0u, lastGroupRow)
+            Observe("UPDATE targets SET qty=IIF(qty IS NULL,0,CAST(qty AS I NOT NULL)) WHERE id=7", report, 0u, 7)
             Observe("UPDATE targets SET qty=lookups.delta FROM lookups WHERE targets.grp=lookups.keyid", report)
             Observe("UPDATE targets SET id=100 WHERE id IN (3,4)", report, 1884u)
             XunitAssert.Equal(IIF(transactional, 2, 0), TxnLevel())

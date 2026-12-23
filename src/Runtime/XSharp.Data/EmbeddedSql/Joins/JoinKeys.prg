@@ -37,7 +37,7 @@ END CLASS
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
         VAR rdd := SqlWorkarea.TryGetRdd(table)
-        RETURN SqlSourceStability.IsBuiltinDbf(rdd) .AND. !SqlSourceStability.IsMemoryVariableAlias(rdd) .AND. SqlSourceStability.IsStableDbfSource(rdd, FALSE)
+        RETURN SqlSourceStability.IsBuiltinDbf(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd, FALSE)
 
     // Only the hash key may omit a comparison. The predicate still checks every candidate.
     PRIVATE STATIC METHOD PrepareHashJoinKeys(keys REF List<SqlEqualityKeyFieldPair>, requireComplete := FALSE AS LOGIC) AS LOGIC

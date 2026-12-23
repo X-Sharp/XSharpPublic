@@ -137,7 +137,7 @@ INTERNAL STATIC CLASS SqlFieldBinding
             RETURN NULL
         ENDIF
         rdd := SqlWorkarea.TryGetRdd(tableName)
-        VAR pos := IIF(rdd != NULL, rdd:FieldIndex(name:Name), 0)
+        VAR pos := IIF(rdd != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(rdd), rdd:FieldIndex(name:Name), 0)
         VAR field := IIF(pos > 0, rdd:GetField(pos), NULL)
         // A later memo read can fail even in a simple field projection or IS NULL test.
         IF field == NULL .OR. field:IsMemo .OR. field:FieldType == DbFieldType.Blob .OR. field:FieldType == DbFieldType.Unknown

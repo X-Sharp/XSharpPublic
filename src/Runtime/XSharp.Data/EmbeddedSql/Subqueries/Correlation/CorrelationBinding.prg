@@ -71,9 +71,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD StableCorrelationSources(outerRdd AS IRdd, innerRdd AS IRdd) AS LOGIC
         IF Object.ReferenceEquals(outerRdd, innerRdd) .OR. SetDeleted() .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
-           !SqlSourceStability.IsStableDbfSource(outerRdd) .OR. !SqlSourceStability.IsStableDbfSource(innerRdd) .OR. ;
-           SqlSourceStability.IsMemoryVariableAlias(outerRdd) .OR. SqlSourceStability.IsMemoryVariableAlias(innerRdd) .OR. ;
-           !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+           !SqlSourceStability.IsStableProbeSource(outerRdd) .OR. !SqlSourceStability.IsStableProbeSource(innerRdd)
             RETURN FALSE
         ENDIF
         VAR storage := SqlCursor.GetStorage(outerRdd)
@@ -167,9 +165,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valid := TRUE AS LOGIC
         expression:ForEachChild({ child => valid := valid .AND. AreInnerScalarExpressionFieldsValid(child, innerAliases, innerTable, innerRdd) })
         RETURN valid
-
-    PRIVATE STATIC METHOD ContainsInSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
 END CLASS
 
 END NAMESPACE

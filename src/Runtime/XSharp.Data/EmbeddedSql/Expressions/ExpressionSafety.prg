@@ -39,7 +39,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         results := NULL AS SqlSubqueryResultStore, singleTable := FALSE AS LOGIC) AS SqlExpressionContext
         VAR predicate := SqlExpressionContext.Unwrap(expression)
-        IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. !(predicate IS SqlSubqueryExpressionContext)
+        IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. ;
+           !(predicate IS SqlSubqueryExpressionContext) .AND. !(predicate IS SqlLikeExpressionContext)
             RETURN expression
         ENDIF
         IF CanSkipPredicate(predicate, aliases, SqlPredicateUse.Candidate, results)
@@ -78,10 +79,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             VAR leftType := SafeOperandType(comparison:Left, aliases, purpose, results)
             VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
-            // A join probe must not bypass a failing floating-point conversion to Decimal.
-            IF aliases:TableAliases:Count > 1 .AND. SqlKeySemantics.IsCurrencyFloatPair(leftType, rightType) .AND. ;
-               SqlExpressionContext.Unwrap(comparison:Left) IS SqlNameExpressionContext .AND. SqlExpressionContext.Unwrap(comparison:Right) IS SqlNameExpressionContext
-                RETURN FALSE
+            // Even a single-table comparison can fail converting a floating-point operand to Decimal.
+            IF SqlKeySemantics.IsCurrencyFloatPair(leftType, rightType)
+                VAR operand := IIF(leftType == "Y", comparison:Right, comparison:Left)
+                VAR literal := SqlExpressionAnalysis.IndexLiteral(operand, TRUE)
+                RETURN literal != NULL .AND. Decimal.TryParse(literal:Token:Text, System.Globalization.NumberStyles.Float, ;
+                    System.Globalization.CultureInfo.InvariantCulture, OUT VAR _)
             ENDIF
             RETURN (SqlKeySemantics.IsNumeric(leftType) .AND. SqlKeySemantics.IsNumeric(rightType)) .OR. ;
                 (leftType == rightType .AND. SqlKeySemantics.SupportsEquality(leftType)) .OR. ;
@@ -115,7 +118,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlKeySemantics.SupportsOrderedKey(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
                 SqlKeySemantics.IsBoundLiteral(field, bounds:LowerExpression) .AND. SqlKeySemantics.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
-            RETURN SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
+            // The prefix scan stops at the first ordinal mismatch. A linguistic index can interleave AB, abc, ABC.
+            RETURN RuntimeState.CollationMode == CollationMode.Ordinal .AND. ;
+                SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
                 SafeOperandType(pattern:PatternExpression, aliases, purpose) == "C"
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext
             RETURN SafeOperandType(expression, aliases, purpose) == "L"

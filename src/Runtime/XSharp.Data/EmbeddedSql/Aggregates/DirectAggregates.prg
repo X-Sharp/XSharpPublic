@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
-            IF field == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(context:SourceRdds[1])
+            IF field == NULL
                 RETURN
             ENDIF
             IF isCount

@@ -131,6 +131,12 @@ INTERNAL STATIC CLASS SqlResidualPredicate
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD CanUseEqualityBitmap(rdd AS IRdd, area OUT Workarea) AS LOGIC
+        area := rdd ASTYPE Workarea
+        RETURN RuntimeState.Optimize .AND. SqlSourceStability.IsStableFieldSource(rdd, FALSE) .AND. ;
+            !area:BoF .AND. (area:Exclusive .OR. (LOGIC)DbInfo(DBI_ISTEMPORARY)) .AND. ;
+            SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .AND. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0
+
     PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         aliases AS IDictionary<STRING,STRING>) AS RecordBitmap
         LOCAL expression := SqlExpressionContext.Unwrap(selectCtx:WhereClause) AS SqlExpressionContext
@@ -147,10 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         TRY
-            IF !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
-               ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
-               (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. area:HasActiveFilter
+            IF !CanUseEqualityBitmap(rdd, OUT VAR area)
                 RETURN NULL
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
@@ -179,7 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         LOCAL expression := SqlExpressionContext.Unwrap(selectCtx:WhereClause) AS SqlExpressionContext
-        IF !(expression IS SqlPrefixExpressionContext VAR negation) .OR. negation:Op:Type != XTokenType.NOT
+        IF !(expression IS SqlPrefixExpressionContext VAR negation) .OR. SqlExpressionAnalysis.CanonicalOperator(negation:Op:Type) != XTokenType.NOT
             RETURN FALSE
         ENDIF
 
@@ -187,10 +190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         TRY
-            IF !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
-               ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
-               (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. area:HasActiveFilter
+            IF !CanUseEqualityBitmap(rdd, OUT VAR area)
                 RETURN FALSE
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
@@ -377,7 +377,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
-            aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableDbfSource(rdd) .AND. ;
+            aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableFieldSource(rdd) .AND. ;
             SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !HasVolatileOutput(query, plan) .AND. ;
             !HasVolatileTop(query, plan)
 
@@ -385,7 +385,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;
         aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
         points := NULL AS SqlSelectIndexTerm, plan := NULL AS SqlSelectWherePlan) AS SqlSelectBitmapResult
-        IF candidate == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
+        IF candidate == NULL .OR. !RuntimeState.Optimize .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
         VAR fullPredicate := candidate == query:WhereClause

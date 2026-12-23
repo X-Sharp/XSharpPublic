@@ -23,14 +23,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
             (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
 
+    // A branch of a UNION may execute independently once its caller owns the merge.
+    PRIVATE STATIC METHOD HasSimpleSubqueryOutput(query AS FoxSelectContext, ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
+        RETURN query:DerivedTables:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+            query:OrderByClause:Count == 0 .AND. (ignoreUnionBranches .OR. query:UnionBranches:Count == 0) .AND. ;
+            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+
+    PRIVATE STATIC METHOD HasNestedProjection(query AS FoxSelectContext) AS LOGIC
+        RETURN query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+
     PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
-        IF query:DerivedTables:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
-           query:OrderByClause:Count != 0 .OR. query:UnionBranches:Count != 0 .OR. ;
-           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+        IF !HasSimpleSubqueryOutput(query)
             RETURN FALSE
         ENDIF
         IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:IsDistinct .AND. !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+            RETURN !query:IsDistinct .AND. !HasNestedProjection(query)
         ENDIF
         RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
             SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)

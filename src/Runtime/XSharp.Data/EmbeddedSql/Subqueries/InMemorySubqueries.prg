@@ -48,28 +48,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
-           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
-           query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
-           query:OrderByClause:Count != 0 .OR. (!ignoreUnionBranches .AND. query:UnionBranches:Count != 0) .OR. ;
-           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+           query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !HasSimpleSubqueryOutput(query, ignoreUnionBranches)
             RETURN FALSE
         ENDIF
         VAR rawInnerTable := (STRING)query:TableList[0]
         IF !Used(rawInnerTable)
             RETURN FALSE
         ENDIF
-        IF query:WhereClause != NULL .AND. ContainsInSubqueryExpression(query:WhereClause)
+        IF SqlExpressionAnalysis.Analyze(query:WhereClause):ContainsSubquery
             RETURN FALSE
         ENDIF
         IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:SelectList:Any({ item => ContainsInSubqueryExpression(item) })
+            RETURN !HasNestedProjection(query)
         ENDIF
         IF query:SelectList:Count != 1
             RETURN FALSE
         ENDIF
         VAR projExpr := query:SelectList[0]
         RETURN projExpr != NULL .AND. !(projExpr IS SqlWildcardExpressionContext) .AND. ;
-               !ContainsInSubqueryExpression(projExpr)
+               !SqlExpressionAnalysis.Analyze(projExpr):ContainsSubquery
 
     PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
@@ -185,10 +182,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR rawInnerTable := (STRING)query:TableList[0]
-        LOCAL collides := correlated .AND. outerScope != NULL .AND. ;
-            outerScope:CollectAllTableNames():Contains(rawInnerTable) AS LOGIC
-
-        IF !collides
+        VAR reserved := IIF(correlated .AND. outerScope != NULL, outerScope:CollectAllTableNames(), NULL)
+        IF reserved == NULL .OR. !IsSourceTableName(reserved, rawInnerTable)
             VAR cachedPlan := result:InMemoryPlan
             IF cachedPlan == NULL
                 IF !SqlWorkAreaScope.TryEnter(rawInnerTable, OUT VAR buildAreaScope, OUT VAR buildRdd)
@@ -213,7 +208,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{query}
         TRY
-            sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames(), !outerScope:IsDml)
+            sourceWorkAreaScope:OpenDuplicateSources(reserved, !outerScope:IsDml)
             VAR inheritedNulls := outerScope:BuildInheritedNullExtendedTables(query:TableList)
             VAR innerTable := (STRING)query:TableList[0]
             VAR aliasScope := SqlAliasScope{query:TableAliases, outerScope:AliasScope}

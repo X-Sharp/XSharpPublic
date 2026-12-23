@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
-        IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableDbfSource(rdd) .OR. ;
+        IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
@@ -194,7 +194,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
-           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan) .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
+           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount

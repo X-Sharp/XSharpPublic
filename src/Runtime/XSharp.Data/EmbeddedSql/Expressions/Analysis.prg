@@ -16,6 +16,7 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsSqlOperation AS LOGIC
+    INTERNAL ContainsFunction AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
 END CLASS
 
@@ -111,6 +112,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 CanonicalOperator(prefix:Op:Type) == XTokenType.NOT)
             facts:ContainsSqlOperation := TRUE
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            facts:ContainsFunction := TRUE
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF

@@ -45,7 +45,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     __SqlSelect(ordering + " INTO CURSOR gc_out")
                     VerifyTable(2, ordering, TRUE, {{2}, {1}})
                     FOREACH VAR sql IN <STRING>{projection, havingSql, ordering}
-                        FOREACH VAR field IN <STRING>{"p.qty", "gc_rows.qty", "qty"}
+                        FOREACH VAR field IN <STRING>{"p.qty", "qty"}
                             Reject(sql:Replace("i.code = p.bucket", "i.code = " + field))
                         NEXT
                     NEXT
@@ -133,7 +133,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             WithRows(disabled, { =>
                 SELECT p.bucket + 1 AS plusone, (SELECT COUNT(*) FROM gc_keys i WHERE i.code = gc_rows.bucket + 1) AS hits ;
                     FROM gc_rows p GROUP BY 1 ORDER BY 1 INTO CURSOR gc_out
-                VerifyTable(2, "Complete outer key using the physical name", TRUE, {{2,1}, {3,0}})
+                VerifyTable(2, "Physical qualifier is independent of the group", TRUE, {{2,0}, {3,0}})
+                SELECT p.bucket + 1 AS plusone, (SELECT COUNT(*) FROM gc_keys i WHERE i.code - 1 = p.bucket) AS hits ;
+                    FROM gc_rows p GROUP BY p.bucket ORDER BY 1 INTO CURSOR gc_out
+                VerifyTable(2, "Correlated grouped key", TRUE, {{2,1}, {3,0}})
                 Reject("SELECT (SELECT COUNT(*) FROM gc_keys i WHERE i.code = p.bucket) FROM gc_rows p GROUP BY p.bucket + 1")
 
                 CREATE CURSOR gc_local (qty I)

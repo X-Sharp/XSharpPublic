@@ -8,6 +8,7 @@ USING System
 USING System.Collections
 USING System.Collections.Generic
 USING XSharp.Data.Query
+USING XSharp.Data.Sql
 USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -15,10 +16,17 @@ BEGIN NAMESPACE XSharp.Parsers
 // A duplicate source has a temporary work area but retains its original table
 // name for lexical lookup. Keep those names out of the explicit alias keys.
 INTERNAL SEALED CLASS SqlBoundSourceAliases INHERIT Dictionary<STRING,STRING>
+    INTERNAL INITONLY Sources AS SqlSourceWorkAreaScope
     INTERNAL INITONLY Original AS Dictionary<STRING,STRING>
 
-    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>)
+    INTERNAL CONSTRUCTOR(sources AS SqlSourceWorkAreaScope)
+        SUPER(StringComparer.OrdinalIgnoreCase)
+        SELF:Sources := sources
+        RETURN
+
+    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, sources AS SqlSourceWorkAreaScope)
         SUPER(aliases, aliases:Comparer)
+        SELF:Sources := sources
         SELF:Original := aliases
         RETURN
 END CLASS
@@ -31,10 +39,12 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
 
     PUBLIC INITONLY TableAliases AS IDictionary<STRING,STRING>
     PUBLIC INITONLY Parent AS SqlAliasScope
+    INTERNAL Sources AS SqlSourceWorkAreaScope
 
     PUBLIC CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, parent := NULL AS SqlAliasScope)
         SELF:TableAliases := IIF(tableAliases != NULL, tableAliases, EmptyAliases)
         SELF:Parent := parent
+        SELF:Sources := parent?:Sources ?? (tableAliases ASTYPE SqlBoundSourceAliases)?:Sources
         RETURN
 
     INTERNAL STATIC METHOD IsMemoryVariable(qualifier AS STRING, aliases AS IDictionary<STRING,STRING>) AS LOGIC
@@ -75,7 +85,7 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
                 RETURN TRUE
             ENDIF
         NEXT
-        IF aliases IS SqlBoundSourceAliases VAR bound
+        IF aliases IS SqlBoundSourceAliases VAR bound .AND. bound:Original != NULL
             FOREACH VAR source IN bound:Original
                 IF String.Equals(source:Value, qualifier, StringComparison.OrdinalIgnoreCase)
                     tableName := bound[source:Key]
@@ -90,6 +100,11 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
     INTERNAL STATIC METHOD TryResolveName(name AS SqlNameExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         tableName OUT STRING, ambiguousTables := NULL AS IList<STRING>) AS LOGIC
         IF !String.IsNullOrEmpty(name:Table)
+            VAR sources := IIF(aliases IS SqlAliasScope VAR lexical, lexical:Sources, ;
+                (aliases ASTYPE SqlBoundSourceAliases)?:Sources)
+            IF sources?:WorkAreaFields != NULL .AND. sources:WorkAreaFields:TryGetValue(name, OUT tableName)
+                RETURN TRUE
+            ENDIF
             RETURN TryResolveQualifier(name:Table, aliases, OUT tableName)
         ENDIF
         IF aliases IS SqlAliasScope VAR scope
@@ -185,6 +200,9 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
             RETURN FALSE
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
+            IF SELF:Sources?:WorkAreaFields != NULL .AND. SELF:Sources:WorkAreaFields:TryGetValue(nameExpr, OUT tableName)
+                RETURN TRUE
+            ENDIF
             RETURN SELF:TryResolveQualifiedTable(nameExpr:Table, OUT tableName, OUT scopeDepth)
         ENDIF
         RETURN SELF:TryResolveUnqualifiedTable(nameExpr:Name, OUT tableName, OUT scopeDepth, throwOnAmbiguous)

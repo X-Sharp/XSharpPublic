@@ -91,7 +91,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
         FOR VAR i := 1 TO facts:Length
-            ValidateColumns(updateContext:ValueList[i - 1], plan:OuterScope:AliasScope)
             facts[i] := SqlExpressionAnalysis.Analyze(updateContext:ValueList[i - 1])
             setSubqueryCount += facts[i]:SubqueryCount
         NEXT

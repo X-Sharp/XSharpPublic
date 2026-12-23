@@ -109,8 +109,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("JOIN je_rows a ON " + Probe + " WHERE a.id = 1", TRUE)
                 Verify("JOIN je_rows a ON o.id = a.grp AND " + Probe + " WHERE " + EqualKey, TRUE)
                 // Per-pair correlated results are refreshed before evaluating ON.
+                INSERT INTO je_other VALUES (2)
+                DbSelectArea("je_rows")
                 VAR refresh := "je_rows a ON " + EqualKey + " AND EXISTS (SELECT b.id FROM je_other b WHERE " + ;
-                    "CAST(je_rows.id + 2147483646.0 AS I) > 0)"
+                    "b.id=a.id AND CAST(b.id + 2147483646.0 AS I) > 0)"
                 Verify("JOIN " + refresh, TRUE)
                 Verify("LEFT JOIN " + refresh, TRUE)
             })

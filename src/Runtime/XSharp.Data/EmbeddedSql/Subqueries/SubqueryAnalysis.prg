@@ -63,7 +63,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpr
-            ownerOnly := !(allowAliases .AND. SqlExpressionAnalysis.TrySelectAlias(nameExpr, query, OUT VAR _)) .AND. ;
+            ownerOnly := (String.IsNullOrEmpty(nameExpr:Table) .OR. scope:ContainsAliasKey(nameExpr:Table)) .AND. ;
+                !(allowAliases .AND. SqlExpressionAnalysis.TrySelectAlias(nameExpr, query, OUT VAR _)) .AND. ;
                 scope:TryResolveField(nameExpr, OUT VAR _, OUT VAR depth, FALSE) .AND. depth == ownerDepth
             IF !ownerOnly
                 RETURN FALSE

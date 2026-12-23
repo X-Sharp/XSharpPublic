@@ -33,7 +33,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
-            ValidateColumns(expression, scope, IIF(allowAlias, query, NULL))
+            ValidateColumns(expression, scope, IIF(allowAlias, query, NULL), allowAlias)
             RETURN FALSE
         }, TRUE, SqlBranchPass.ColumnBinding)
         IF scope:Parent != NULL .AND. query:WhereClause != NULL
@@ -51,12 +51,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             IF !field:IsMemoryVariable(scope) .AND. SqlAliasScope.TryResolveName(field, scope, OUT VAR table)
-                IF projection .AND. scope:Parent != NULL .AND. ;
-                   scope:TryResolveField(field, OUT VAR _, OUT VAR depth) .AND. depth > 0
-                    IF String.IsNullOrEmpty(field:Table)
+                VAR qualified := !String.IsNullOrEmpty(field:Table)
+                IF (qualified .OR. (projection .AND. scope:Parent != NULL)) .AND. ;
+                   scope:TryResolveField(field, OUT VAR _, OUT VAR depth) .AND. depth >= 0 .AND. ;
+                   ((projection .AND. depth > 0) .OR. (qualified .AND. !scope:ContainsAliasKey(field:Table)))
+                    IF !qualified
                         THROW MissingColumn(field:Name)
                     ELSEIF !Used(field:Table)
                         THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Alias '" + field:Table + "' is not found.")
+                    ELSEIF String.Equals(field:Table, scope:Sources?:DmlTarget, StringComparison.OrdinalIgnoreCase)
+                        THROW MissingColumn(field:Name)
+                    ENDIF
+                    IF !SqlCommandPolicy.RequiresOpenAliases
+                        scope:Sources?:BindWorkAreaField(field)
                     ENDIF
                 ENDIF
                 IF SqlWorkarea.TryGetRdd(table)?:FieldIndex(field:Name) > 0
@@ -69,6 +76,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF XSharp.MemVar.TryGet(field:Table, OUT VAR _)
                 // A caller object property shares the alias.column syntax.
                 RETURN
+            ELSE
+                THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Alias '" + field:Table + "' is not found.")
             ENDIF
             THROW MissingColumn(field:Name)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR nested
@@ -210,8 +219,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             IF !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                !IsLocalSubqueryQualifier(nameExpression:Table, innerAliases, NULL, outerScope) .AND. ;
-               !IsOuterScopeQualifier(nameExpression:Table, outerScope)
-                THROW Error{"Unknown table alias in subquery: " + nameExpression:Table}
+               !IsOuterScopeQualifier(nameExpression:Table, outerScope) .AND. ;
+               (SqlAliasScope.IsMemoryVariable(nameExpression:Table, innerAliases) .OR. ;
+                (!Used(nameExpression:Table) .AND. !XSharp.MemVar.TryGet(nameExpression:Table, OUT VAR _)))
+                THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Unknown table alias in subquery: " + nameExpression:Table)
             ENDIF
             RETURN
         ENDIF

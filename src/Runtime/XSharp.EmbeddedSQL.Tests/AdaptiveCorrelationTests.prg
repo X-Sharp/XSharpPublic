@@ -295,10 +295,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(secondCount + "r.Twin = k.Id UNION SELECT COUNT(*)" + ByTwin + " AS Merged" + suffix, {{3,3}})
                 BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(*) FROM broad_rows r WHERE r.Twin = k.Id AND r.Id = k.Item) AS Hits," + ;
                     " (SELECT SUM(r.MaybeId) FROM broad_rows r WHERE r.Id = k.Item AND r.Twin = k.Id) AS Total" + suffix, {{2,4}})
-                // The explicit outer alias shadows the inner table's physical name.
+                // WHERE binds the outer alias. The projection reads the original work area.
                 VAR shadow := " FROM broad_rows r WHERE r.Twin = broad_rows.Id)"
                 BroadRangeTests.VerifyRows("SELECT (SELECT COUNT(*)" + shadow + " AS Hits, (SELECT SUM(broad_rows.Id)" + ;
-                    shadow + " AS Total FROM corr_keys broad_rows WHERE broad_rows.Seq = 1", {{3,6}})
+                    shadow + " AS Total FROM corr_keys broad_rows WHERE broad_rows.Seq = 1", {{3,3}})
                 VAR sql := prefix + minimum + suffix
                 BroadRangeTests.VerifyRows(sql + " AND SqlVolatileProbe(k.Seq) = 1", {{3,1}})
                 CREATE CURSOR corr_other (Id I, Twin I NULL)

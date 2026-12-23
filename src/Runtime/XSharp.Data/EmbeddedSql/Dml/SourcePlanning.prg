@@ -80,12 +80,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // DELETE has only comma sources. Its parser does not build an ON expression tree.
         RETURN update == NULL .OR. HasSafeJoinPredicates(query, SqlAliasScope{aliases}, query:TableList:Count > 2)
 
+    // Bind before a join moves any source off its starting record.
+    PRIVATE STATIC METHOD ValidateDmlColumns(aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext, ;
+        whereClause AS SqlExpressionContext, source AS FoxSelectContext) AS VOID
+        VAR scope := SqlAliasScope{aliases}
+        IF source != NULL
+            FOREACH VAR joinContext IN source:Joins
+                ValidateColumns(joinContext:OnClause, scope)
+            NEXT
+        ENDIF
+        IF update != NULL
+            FOREACH VAR value IN update:ValueList
+                ValidateColumns(value, scope)
+            NEXT
+        ENDIF
+        ValidateColumns(whereClause, scope)
+        RETURN
+
     PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
         whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
         hasVolatileExpressions OUT LOGIC, update AS FoxUpdateContext) AS SqlDmlSources
-        aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        aliases := SqlBoundSourceAliases{sourceWorkAreaScope}
         hasVolatileExpressions := !HasStableDmlExpressions(sourceContext, whereClause, update)
 
         targetInfo:Target := SqlWriteTarget.Open(targetInfo:TargetArea, commandName)
@@ -93,10 +110,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"Could not open " + commandName + " target table: " + targetInfo:TargetArea}
         ENDIF
         VAR actualTarget := targetInfo:Target:Alias
+        sourceWorkAreaScope:DmlTarget := actualTarget
         targetInfo:TargetArea := actualTarget
         aliases[targetInfo:TargetAlias] := actualTarget
 
         IF sourceContext == NULL
+            ValidateDmlColumns(aliases, update, whereClause, NULL)
             RETURN NULL
         ENDIF
 
@@ -127,6 +146,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
         ENDIF
 
+        ValidateDmlColumns(aliases, update, whereClause, sourceContext)
+        hasVolatileExpressions := hasVolatileExpressions .OR. sourceWorkAreaScope:WorkAreaFields != NULL
+
         // Single-table statements (including aliased single-table FROM target t) use the fast single-table path.
         IF sourceContext:TableList:Count == 1 .AND. targetInfo:TargetSourceIndex == 0
             RETURN NULL
@@ -140,16 +162,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sources:OuterState := CreateOuterJoinRuntimeState(sourceContext, sources:TargetIndex, NULL)
         ENDIF
 
-        VAR bindingScope := SqlAliasScope{aliases}
-        FOREACH VAR joinContext IN sourceContext:Joins
-            ValidateColumns(joinContext:OnClause, bindingScope)
-        NEXT
         VAR previousWhere := sourceContext:WhereClause
         TRY
             // SET expressions can change the rows that qualify for a later target.
             sourceContext:WhereClause := NULL
             IF !hasVolatileExpressions .AND. whereClause != NULL .AND. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
-                VAR candidate := CandidatePredicate(whereClause, bindingScope)
+                VAR candidate := CandidatePredicate(whereClause, SqlAliasScope{aliases})
                 IF sources:OuterState == NULL .OR. candidate == whereClause
                     sourceContext:WhereClause := candidate
                 ENDIF

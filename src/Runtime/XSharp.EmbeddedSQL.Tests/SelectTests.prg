@@ -4336,8 +4336,10 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ENDIF
     END TRY
 
+    DbSelectArea("nested_parent")
+    DbGoTo(2)
     SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT nested_parent.Id FROM nested_child c WHERE c.Id > 0) ORDER BY p.Id
-    VerifyTable(4, "Correlated IN projecting an outer column should match non-NULL outer rows when inner is non-empty", TRUE, {{1}, {2}, {3}, {4}})
+    VerifyTable(1, "IN projecting the starting work-area record", TRUE, {{2}})
 
     IF Used("nested_parent")
         USE IN nested_parent
@@ -8133,9 +8135,9 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         SET DELETED OFF
 
         // 2. Correlation in subquery SELECT list (and non-stale memoization guard).
-        SELECT c.CustId, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax ;
+        SELECT c.CustId, (SELECT MAX(o.Amt) FROM ecs_ord o WHERE o.Cid = c.CustId) - c.Discount AS NetMax ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
-        VerifyTable(4, "Correlated subquery SELECT list should evaluate outer column expressions", TRUE, ;
+        VerifyTable(4, "Correlated scalar and outer column arithmetic", TRUE, ;
             {{1, 75.00}, {2, 110.00}, {3, 200.00}, {4, .NULL.}})
 
         CREATE CURSOR ecs_memo_p (Id I, KeyVal I, Bonus I)
@@ -8143,12 +8145,14 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         INSERT INTO ecs_memo_p VALUES (2, 10, 20)
         CREATE CURSOR ecs_memo_c (KeyVal I, Amt I)
         INSERT INTO ecs_memo_c VALUES (10, 100)
+        DbSelectArea("ecs_memo_p")
+        DbGoTop()
         VAR memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
         SELECT p.Id, (SELECT SUM(c.Amt) + ecs_memo_p.Bonus FROM ecs_memo_c c WHERE c.KeyVal = p.KeyVal) AS Total ;
             FROM ecs_memo_p p ORDER BY p.Id INTO CURSOR ecs_res
         Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
-        VerifyTable(2, "Subquery with SELECT-list outer reference must not return stale memoized values", TRUE, ;
-            {{1, 105}, {2, 120}})
+        VerifyTable(2, "A physical qualifier stays on the original work-area record", TRUE, ;
+            {{1, 105}, {2, 105}})
 
         SELECT c.CustId, (SELECT ecs_cust.Name FROM ecs_ord o WHERE o.Cid = c.CustId AND o.OrdId < 0) AS OutName ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
@@ -8157,14 +8161,20 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
             {{1, .NULL.}, {2, .NULL.}, {3, .NULL.}, {4, .NULL.}})
 
         // 3. Correlation in subquery HAVING, grouped name shadowing, inner alias in HAVING, and outer row-level HAVING.
+        VAR badHaving := Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT c.CustId FROM ecs_cust c ;
+                WHERE EXISTS (SELECT o.Cid FROM ecs_ord o GROUP BY o.Cid HAVING o.Cid = c.CustId AND SUM(o.Amt) > c.MinAmt) ;
+                ORDER BY c.CustId INTO CURSOR ecs_res
+        })
+        Xunit.Assert.Equal(13u, badHaving:SubCode)
         SELECT c.CustId FROM ecs_cust c ;
-            WHERE EXISTS (SELECT o.Cid FROM ecs_ord o GROUP BY o.Cid HAVING o.Cid = c.CustId AND SUM(o.Amt) > c.MinAmt) ;
+            WHERE c.MinAmt < (SELECT SUM(o.Amt) FROM ecs_ord o WHERE o.Cid = c.CustId GROUP BY o.Cid) ;
             ORDER BY c.CustId INTO CURSOR ecs_res
-        VerifyTable(2, "Correlated subquery HAVING should compare group aggregate against outer column", TRUE, {{1}, {3}})
+        VerifyTable(2, "Correlated aggregate compared with outer column", TRUE, {{1}, {3}})
 
-        SELECT c.CustId, (SELECT SUM(o.Amt) FROM ecs_ord o GROUP BY o.Cid HAVING o.Cid = c.CustId) AS SumAmt ;
+        SELECT c.CustId, (SELECT SUM(o.Amt) FROM ecs_ord o WHERE o.Cid = c.CustId GROUP BY o.Cid HAVING SUM(o.Amt)>0) AS SumAmt ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
-        VerifyTable(4, "Correlated scalar subquery with correlation only in HAVING should match", TRUE, ;
+        VerifyTable(4, "Correlated scalar subquery with grouped HAVING should match", TRUE, ;
             {{1, 140.00}, {2, 120.00}, {3, 200.00}, {4, .NULL.}})
 
         CREATE CURSOR ecs_grp_p (Id I)
@@ -8174,9 +8184,9 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         INSERT INTO ecs_grp_c VALUES (1, 10)
         INSERT INTO ecs_grp_c VALUES (1, 20)
         SELECT p.Id FROM ecs_grp_p p ;
-            WHERE EXISTS (SELECT Id FROM ecs_grp_c GROUP BY Id HAVING Id = p.Id AND COUNT(*) = 2) ;
+            WHERE EXISTS (SELECT Id FROM ecs_grp_c WHERE Id = p.Id GROUP BY Id HAVING COUNT(*) = 2) ;
             ORDER BY p.Id INTO CURSOR ecs_res
-        VerifyTable(1, "Outer column p.Id in HAVING must not bind to inner unqualified GROUP BY Id slot", TRUE, {{1}})
+        VerifyTable(1, "Outer column p.Id in WHERE must not bind to inner unqualified GROUP BY Id slot", TRUE, {{1}})
 
         SELECT c.CustId FROM ecs_cust c ;
             WHERE (SELECT SUM(o.Amt) AS MinAmt FROM ecs_ord o WHERE o.Cid = c.CustId GROUP BY o.Cid HAVING MinAmt > 150) IS NOT NULL ;
@@ -8298,22 +8308,22 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         VerifyTable(1, "Three-level self-table correlation should isolate all three work areas", TRUE, {{1}})
 
         SELECT c.CustId FROM ecs_cust c LEFT JOIN ecs_ord o ON o.Cid = c.CustId ;
-            WHERE EXISTS (SELECT 1 FROM ecs_item i WHERE EXISTS (SELECT 1 FROM ecs_u1 u WHERE ecs_ord.OrdId IS NULL AND u.Cid = 1)) ;
+            WHERE NOT EXISTS (SELECT 1 FROM ecs_item i WHERE EXISTS (SELECT 1 FROM ecs_u1 u WHERE u.Cid = o.Cid)) ;
             ORDER BY c.CustId INTO CURSOR ecs_res
-        VerifyTable(1, "Grandparent LEFT JOIN NULL-extended state should propagate to nested subqueries", TRUE, {{4}})
+        VerifyTable(2, "Grandparent LEFT JOIN NULL-extended state should propagate to nested subqueries", TRUE, {{3},{4}})
 
         // 7. QueryOptimizer outer-table index safety in single-table correlated subquery.
         DbSelectArea("ecs_cust")
         INDEX ON Grp TAG Grp
         OrdSetFocus(0)
-        SELECT c.CustId, (SELECT MAX(o.OrdId) FROM ecs_ord o WHERE o.Cid = c.CustId AND ecs_cust.Grp = 20) AS MaxOrd ;
+        SELECT c.CustId, (SELECT MAX(o.OrdId) FROM ecs_ord o WHERE o.Cid = c.CustId AND o.Cid + 17 = c.Grp) AS MaxOrd ;
             FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
         VerifyTable(4, "Indexed outer-table predicate inside correlated subquery must not hijack inner bitmap", TRUE, ;
             {{1, .NULL.}, {2, .NULL.}, {3, 104}, {4, .NULL.}})
 
         // 8. Re-executing the same parsed FoxSelectContext twice should stay clean (no AST mutation).
         VAR parsed := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect( ;
-            "SELECT c.CustId, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax " + ;
+            "SELECT c.CustId, (SELECT MAX(o.Amt) FROM ecs_ord o WHERE o.Cid = c.CustId) - c.Discount AS NetMax " + ;
             "FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res")
         XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(parsed)
         VerifyTable(4, "First execution of parsed correlated query should match", TRUE, ;
@@ -8364,7 +8374,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
 
         FOREACH VAR badGroupedSql IN <STRING>{ ;
-            "SELECT c.Grp, (SELECT MAX(o.Amt) - ecs_cust.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o GROUP BY o.Cid HAVING SUM(o.Amt) > c.MinAmt) AS BadHav FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o INNER JOIN ecs_item i ON o.OrdId = i.Oid AND i.Region = c.Region) AS BadOn FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
             "SELECT c.Grp, (SELECT TOP 1 o.Amt FROM ecs_ord o ORDER BY ABS(o.Amt - c.MinAmt)) AS BadOrd FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
@@ -8476,7 +8486,7 @@ FUNCTION TestInMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC)
         // 3. Compound aggregate scalar, COUNT(DISTINCT), Currency SUM/AVG, and empty-match defaults.
         inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
         SELECT o.Id, ;
-            (SELECT MAX(i.Amt) - ims_outer.Discount FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS NetMax, ;
+            (SELECT MAX(i.Amt) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) - o.Discount AS NetMax, ;
             (SELECT COUNT(*) + 1 FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS CntPlus, ;
             (SELECT NVL(SUM(i.Amt), 0) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS SafeSum, ;
             (SELECT COUNT(DISTINCT i.Amt) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS DistCnt, ;
@@ -8880,7 +8890,7 @@ FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) 
         VerifyTable(5, "Mixed UNION + UNION ALL correlated scalar should memoize accurately", TRUE, ;
             {{1, 100.00}, {2, 100.00}, {3, 500.00}, {4, 500.00}, {5, 300.00}})
 
-        // Negative memoization guard: unkeyed outer column in branch 1 SELECT list must NOT memoize.
+        // A work-area reference is independent of the UNION correlation keys.
         memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
         SELECT m.RowId, ;
             (SELECT a.Amt + cu_memo_outer.Extra FROM cu_a a WHERE a.Cid = m.K1 ;
@@ -8888,8 +8898,8 @@ FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) 
              SELECT b.Amt + cu_memo_outer.Extra FROM cu_b b WHERE b.Code = m.K2) AS Adjusted ;
             FROM cu_memo_outer m ORDER BY m.RowId INTO CURSOR cu_res
         Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
-        VerifyTable(5, "UNION scalar with unkeyed outer column in SELECT list must not return stale memoized values", TRUE, ;
-            {{1, 110.00}, {2, 120.00}, {3, 530.00}, {4, 540.00}, {5, 350.00}})
+        VerifyTable(5, "UNION branches read the same initial work-area record", TRUE, ;
+            {{1, 150.00}, {2, 150.00}, {3, 550.00}, {4, 550.00}, {5, 350.00}})
 
         // 5. SET DELETED ON with correlated UNION EXISTS / IN / scalar.
         DELETE FROM cu_b WHERE Cid = 99

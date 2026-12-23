@@ -29,6 +29,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
     PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
     PRIVATE _originalAliases AS Dictionary<STRING,STRING>
+    INTERNAL DmlTarget AS STRING
+    INTERNAL WorkAreaFields AS Dictionary<SqlNameExpressionContext,STRING>
+    PRIVATE _fixedAreas AS Dictionary<STRING,SqlOwnedCursor>
     PRIVATE _dmlSources AS SqlSelectSourceSet
 
     INTERNAL METHOD OpenDmlSource(tableName AS STRING) AS VOID
@@ -124,13 +127,51 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         entry:Clone := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
         SELF:_entries:Add(entry)
 
-        IF SELF:_originalAliases == NULL
-            SELF:_originalAliases := SELF:_owner:TableAliases
-            SELF:_owner:TableAliases := SqlBoundSourceAliases{SELF:_originalAliases}
-        ENDIF
+        SELF:BindAliases()
         entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
         claimedAreas:Add(entry:Clone:Rdd:Area)
+        RETURN
+
+    PRIVATE METHOD BindAliases() AS VOID
+        IF SELF:_originalAliases == NULL
+            SELF:_originalAliases := SELF:_owner:TableAliases
+            SELF:_owner:TableAliases := SqlBoundSourceAliases{SELF:_originalAliases, SELF}
+        ENDIF
+        RETURN
+
+    // A work-area reference reads the starting record even as the SQL reader moves.
+    INTERNAL METHOD BindWorkAreaField(field AS SqlNameExpressionContext) AS VOID
+        SELF:_fixedAreas ??= Dictionary<STRING,SqlOwnedCursor>{StringComparer.OrdinalIgnoreCase}
+        IF !SELF:_fixedAreas:TryGetValue(field:Table, OUT VAR fixedArea)
+            VAR original := SqlWorkarea.GetRddRequired(field:Table, "SQL work area")
+            VAR saved := SqlWorkAreaScope.Capture()
+            TRY
+                VAR copy := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(original), TRUE, SqlTemporaryNames.NewAlias("WA"))
+                fixedArea := SqlOwnedCursor{copy}
+                SELF:_fixedAreas:Add(field:Table, fixedArea)
+                SqlCursorSchema.CopyFieldNames(original, copy)
+                IF !original:EoF
+                    CopyRow(original, copy)
+                    SqlWorkarea.GoTopChecked(copy)
+                ENDIF
+            FINALLY
+                saved:Restore()
+            END TRY
+        ENDIF
+        IF SELF:DmlTarget == NULL
+            SELF:BindAliases()
+        ENDIF
+        SELF:WorkAreaFields ??= Dictionary<SqlNameExpressionContext,STRING>{}
+        SELF:WorkAreaFields[field] := fixedArea:Rdd:Alias
+        RETURN
+
+    PRIVATE STATIC METHOD CopyRow(source AS IRdd, target AS IRdd) AS VOID
+        SqlWorkarea.AppendChecked(target, TRUE)
+        FOR LOCAL col := 1 AS INT TO source:FieldCount
+            VAR val := source:GetValue(col)
+            SqlWorkarea.PutValueChecked(target, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
+        NEXT
         RETURN
 
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
@@ -192,7 +233,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE STATIC METHOD CopySnapshotRows(baseRdd AS IRdd, cloneRdd AS IRdd, physical AS LOGIC) AS VOID
         VAR saved := SqlRecordPosition{baseRdd}
         TRY
-            LOCAL fieldCount := baseRdd:FieldCount AS INT
             IF physical
                 // UPDATE FROM needs the original physical record numbers and deletion flags.
                 SqlWorkarea.GoToChecked(baseRdd, 1)
@@ -200,11 +240,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 SqlWorkarea.GoTopChecked(baseRdd)
             ENDIF
             DO WHILE !baseRdd:EoF
-                SqlWorkarea.AppendChecked(cloneRdd, TRUE)
-                FOR LOCAL col := 1 AS INT TO fieldCount
-                    VAR val := baseRdd:GetValue(col)
-                    SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
-                NEXT
+                CopyRow(baseRdd, cloneRdd)
                 IF physical
                     IF baseRdd:Deleted .AND. !cloneRdd:Delete()
                         SqlWorkarea.ThrowRddError("Copy deleted row", cloneRdd:Alias)
@@ -228,6 +264,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             entry:Clone:TryClose(REF failures)
         NEXT
         SELF:_entries:Clear()
+        IF SELF:_fixedAreas != NULL
+            FOREACH VAR fixedArea IN SELF:_fixedAreas:Values
+                fixedArea:TryClose(REF failures)
+            NEXT
+            SELF:_fixedAreas := NULL
+        ENDIF
         IF SELF:_originalAliases != NULL
             SELF:_owner:TableAliases := SELF:_originalAliases
             SELF:_originalAliases := NULL

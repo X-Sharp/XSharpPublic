@@ -36,7 +36,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF whereClause == NULL
             RETURN
         ENDIF
-        ValidateColumns(whereClause, plan:OuterScope:AliasScope)
         IF plan:WhereFacts:ContainsSubquery
             IF hasSetSubquery
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}

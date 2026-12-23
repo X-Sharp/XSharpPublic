@@ -36,7 +36,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO nb_rows VALUES (1, 1)
                 INSERT INTO nb_rows VALUES (2, 1)
                 INSERT INTO nb_rows VALUES (3, 2)
-                VAR inner := " FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp)"
+                VAR inner := " FROM nb_rows q WHERE q.id=1 AND q.grp=p.grp)"
                 VAR sql := "SELECT p.id, (SELECT COUNT(*)" + inner + " AS hits, (SELECT q.id" + inner + ;
                     " AS item FROM nb_rows p ORDER BY 1 INTO CURSOR nb_out"
                 VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
@@ -44,8 +44,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbSelectArea("nb_rows")
                     DbGoTo(pass)
                     FoxEmbeddedSQL.ExecuteSelect(query)
-                    VerifyTable(3, "Nearest physical source survives a separate reader", TRUE, {{1,1,1}, {2,1,1}, {3,0,NULL}})
+                    VerifyTable(3, "Explicit alias survives a separate reader", TRUE, {{1,1,1}, {2,1,1}, {3,0,NULL}})
                     Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                    SELECT p.id, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp) AS hits ;
+                        FROM nb_rows p ORDER BY 1 INTO CURSOR nb_out
+                    VAR hits := IIF(pass == 1, 2, 0)
+                    VerifyTable(3, "Physical name is independent of both readers", TRUE, {{1,hits},{2,hits},{3,hits/2}})
                 NEXT
                 FOREACH VAR predicate IN <STRING>{"EXISTS", "p.grp IN"}
                     __SqlSelect("SELECT p.id FROM nb_rows p WHERE " + predicate + " (SELECT q.id" + inner + ;
@@ -53,11 +57,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTable(2, predicate, TRUE, {{1}, {2}})
                 NEXT
                 SELECT p.id, (SELECT COUNT(*) FROM nb_rows q WHERE q.grp=p.grp AND EXISTS ;
-                    (SELECT r.id FROM nb_rows r WHERE nb_rows.id=1 AND r.grp=q.grp)) AS hits ;
+                    (SELECT r.id FROM nb_rows r WHERE r.id=1 AND r.grp=q.grp)) AS hits ;
                     FROM nb_rows p ORDER BY 1 INTO CURSOR nb_out
-                VerifyTable(3, "The nearest of three readers owns the physical name", TRUE, {{1,2}, {2,2}, {3,0}})
-                SELECT p.grp, (SELECT COUNT(*) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp) AS hits, ;
-                    SUM((SELECT SUM(q.id) FROM nb_rows q WHERE nb_rows.id=1 AND q.grp=p.grp)) AS total ;
+                VerifyTable(3, "The innermost of three readers uses its own alias", TRUE, {{1,2}, {2,2}, {3,0}})
+                SELECT p.grp, (SELECT COUNT(*) FROM nb_rows q WHERE q.id=1 AND q.grp=p.grp) AS hits, ;
+                    SUM((SELECT SUM(q.id) FROM nb_rows q WHERE q.id=1 AND q.grp=p.grp)) AS total ;
                     FROM nb_rows p GROUP BY p.grp ORDER BY 1 INTO CURSOR nb_out
                 VerifyTable(2, "Grouped output and aggregate inputs use the same source", TRUE, {{1,1,2}, {2,0,NULL}})
 
@@ -189,10 +193,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT p.id FROM nameparent p WHERE EXISTS (SELECT nameother.* FROM namechild c) INTO CURSOR nameout
                 })
                 Check.Contains("Invalid alias specification", failure:Message)
-                failure := Check.ThrowsAny<Error>({ =>
-                    SELECT p.id FROM nameparent p WHERE EXISTS (SELECT nameother.id FROM namechild c) INTO CURSOR nameout
-                })
-                Check.Contains("Unknown table alias in subquery", failure:Message)
+                SELECT p.id FROM nameparent p WHERE EXISTS (SELECT nameother.id FROM namechild c) INTO CURSOR nameout
+                VerifyTable(2, "Open work area in EXISTS projection", TRUE, {{1},{2}})
                 SELECT namechild.id FROM nameparent namechild WHERE EXISTS ;
                     (SELECT c.id FROM namechild c WHERE c.id = namechild.id) INTO CURSOR nameout
                 VerifyTable(1, "The explicit outer alias wins over the inner table name", TRUE, {{2}})
@@ -312,6 +314,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Local and outer fields can be compared", TRUE, {{2}})
                 SELECT o.oid FROM nb_orders o WHERE oid IN (SELECT aid AS oid FROM nb_keys) INTO CURSOR nb_out
                 VerifyTable(1, "Local projection with a shadowing alias", TRUE, {{2}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD StatementWorkAreaNames(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_orders (oid I, amt I)
+                INSERT INTO nb_orders VALUES (1,10)
+                INSERT INTO nb_orders VALUES (2,20)
+                CREATE CURSOR nb_keys (aid I, threshold I)
+                INSERT INTO nb_keys VALUES (2,12)
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect("SELECT o.oid, nb_orders.amt FROM nb_orders o ORDER BY 1 INTO CURSOR nb_out")
+                FOR VAR pass := 1 TO 2
+                    DbSelectArea("nb_orders")
+                    DbGoTo(pass)
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(2, "Physical qualifier uses the starting record", TRUE, {{1,pass*10},{2,pass*10}})
+                    SELECT oid FROM nb_orders WHERE oid IN (SELECT nb_orders.oid FROM nb_keys) INTO CURSOR nb_out
+                    VerifyTable(1, "Projected work area is independent", TRUE, {{pass}})
+                    SELECT o.oid FROM nb_orders o WHERE EXISTS (SELECT 1 FROM nb_keys WHERE aid=nb_orders.oid) INTO CURSOR nb_out
+                    Check.Equal(IIF(pass == 1, 0, 2), (INT)_TALLY)
+                NEXT
+                SELECT oid FROM nb_orders WHERE EXISTS (SELECT 1 FROM nb_keys WHERE aid=nb_orders.oid) INTO CURSOR nb_out
+                VerifyTable(1, "Unaliased WHERE correlation", TRUE, {{2}})
+                FOREACH VAR predicate IN <STRING>{"oid IN (SELECT nb_orders.oid FROM nb_keys)", ;
+                    "EXISTS (SELECT nb_orders.amt FROM nb_keys)", ;
+                    "oid IN (SELECT aid FROM nb_keys GROUP BY aid HAVING nb_orders.amt>0)"}
+                    Check.Equal(1806u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE nb_orders SET amt=99 WHERE " + predicate) }):SubCode)
+                    Check.Equal(1806u, Check.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM nb_orders WHERE " + predicate) }):SubCode)
+                NEXT
+                Check.Equal(1806u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE nb_orders SET amt=(SELECT nb_orders.oid FROM nb_keys)") }):SubCode)
+                Check.Equal(1806u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE o SET amt=99 FROM nb_orders o WHERE nb_orders.oid=1") }):SubCode)
+                Check.Equal(13u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT ghost.amt FROM nb_orders") }):SubCode)
+                SELECT oid,amt,DELETED() AS gone FROM nb_orders ORDER BY oid INTO CURSOR nb_out
+                VerifyTable(2, "Rejected references leave the target intact", TRUE, {{1,10,FALSE},{2,20,FALSE}})
+                UPDATE o SET amt=nb_keys.threshold FROM nb_orders o WHERE o.oid=1
+                SELECT oid,amt FROM nb_orders ORDER BY oid INTO CURSOR nb_out
+                VerifyTable(2, "External alias remains visible", TRUE, {{1,12},{2,20}})
+                INSERT INTO nb_keys VALUES (1,11)
+                DbSelectArea("nb_keys")
+                DbGoTop()
+                UPDATE nb_orders SET amt=nb_keys.threshold FROM nb_orders,nb_keys k WHERE oid=k.aid
+                SELECT oid,amt FROM nb_orders ORDER BY oid INTO CURSOR nb_out
+                VerifyTable(2, "Aliased secondary source keeps the original position", TRUE, {{1,12},{2,12}})
             }, disabled)
             RETURN
     END CLASS

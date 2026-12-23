@@ -1050,26 +1050,34 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxclassvars([NotNull] XP.FoxclassvarsContext context)
         {
-            var varType = getDataType(context.DataType);
-            varType.XCanBeVoStruct = true;
+            context.CsNode = createClassVars(context, null);
+        }
+
+        private List<MemberDeclarationSyntax> createClassVars(XP.FoxclassvarsContext context, Dictionary<string, XP.FoxfieldContext> fieldInits)
+        {
             var list = new List<MemberDeclarationSyntax>();
             foreach (var varCtx in context._Vars)
             {
                 string varName = varCtx.GetText();
+                XP.FoxfieldContext fieldInit = null;
+                fieldInits?.TryGetValue(varName, out fieldInit);
+                var init = fieldInit?.Initializer.Expr.Get<ExpressionSyntax>();
+                var varType = getDataType(context.DataType ?? fieldInit?.DataType);
+                varType.XCanBeVoStruct = true;
                 if (context.Fld != null)
                 {
-                    var fielddecl = createField(varCtx, varName, varType, context.Modifiers, context.Attributes, null);
+                    var fielddecl = createField(varCtx, varName, varType, context.Modifiers, context.Attributes, init);
                     fielddecl.XNode = context;
                     list.Add(fielddecl);
                 }
                 else
                 {
-                    var propdecl = createProperty(varCtx, varName, varType, context.Modifiers, context.Attributes, null);
+                    var propdecl = createProperty(varCtx, varName, varType, context.Modifiers, context.Attributes, init);
                     propdecl.XNode = context;
                     list.Add(propdecl);
                 }
             }
-            context.CsNode = list;
+            return list;
         }
 
         public override void EnterFoxmethod([NotNull] XP.FoxmethodContext context)
@@ -1240,6 +1248,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         members.Add(prop);
                 }
             }
+            // A property can be declared and initialized on separate lines:
+            //    PROTECTED Name
+            //    Name = "value"
+            // Collect the initializers. When there is more than one for the same name then the last one is used, like in VFP
+            var fieldInits = new Dictionary<string, XP.FoxfieldContext>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mCtx in context._Members)
+            {
+                if (mCtx is XP.FoxclsfieldContext cfi)
+                {
+                    fieldInits[cfi.Member.Initializer.Name.GetText()] = cfi.Member;
+                }
+            }
             // Collect list of FieldNames from clsvarscontext to prevent generating properties twice
             foreach (var mCtx in context._Members)
             {
@@ -1249,6 +1269,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     foreach (var v in mem._Vars)
                     {
                         fieldNames.Add(v.GetText().ToLowerInvariant());
+                    }
+                    if (fieldInits.Count > 0)
+                    {
+                        mem.CsNode = createClassVars(mem, fieldInits);
                     }
                     if (mem.CsNode is List<MemberDeclarationSyntax> list)
                     {
@@ -1278,6 +1302,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     else
                     {
                         // field is declared and initialized. No need to generate a second property or field.
+                        // The initializer was added to the declaration above
                     }
                 }
                 else if (mCtx is XP.FoximplementsContext fic)

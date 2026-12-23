@@ -157,11 +157,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, plan AS SqlSelectOutputPlan, ;
-        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
-        expressionContext AS SqlExpressionEvaluationContext, orderNeedsRefresh AS LOGIC[]) AS VOID
-        plan:FieldList := fieldList
-        plan:Projections := projections
+    PRIVATE STATIC METHOD PrepareSelectOutputPlan(state AS SqlSelectExecutionState, ;
+        expressionContext AS SqlExpressionEvaluationContext) AS VOID
+        VAR selectCtx := state:SelectContext
+        VAR plan := state:OutputPlan
+        VAR projections := plan:Projections
+        IF !state:AggregateMode
+            CompileProjectionEvaluators(projections, expressionContext)
+        ENDIF
         LOCAL dynamicCount := 0 AS INT
         FOREACH VAR projection IN projections
             IF projection:NeedsDynamicType
@@ -180,12 +183,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
 
+        // Compile grouped expressions after aggregate input sharing has finalized the slots.
+        // TOP belongs to the source scope and must be checked before ORDER BY.
+        IF state:AggregateMode
+            state:GroupScope := SqlGroupEvaluationScope{selectCtx, state:AggregationContext}
+            expressionContext := SqlExpressionEvaluationContext{state:ChildCorrelationScope:AliasScope, ;
+                state:SubqueryResults, state:GroupScope, expressionContext:NullExtendedTables, TRUE}
+        ENDIF
+        IF selectCtx:HavingClause != NULL
+            state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
+        ENDIF
+        IF state:AggregateMode
+            CompileProjectionEvaluators(projections, expressionContext)
+        ENDIF
         plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
-        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
-        plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
+        plan:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
-        IF plan:HasOrderBy .AND. !aggregateMode
+        IF plan:HasOrderBy
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
                 VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)

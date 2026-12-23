@@ -58,7 +58,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN projectionRefresh
 
     PRIVATE STATIC METHOD PrepareSelectInput(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
-        expressionEvaluationContext AS SqlExpressionEvaluationContext, projections AS List<SqlSelectProjection>, ;
+        expressionEvaluationContext AS SqlExpressionEvaluationContext, ;
         topLevel AS LOGIC, cursorOutput AS LOGIC) AS VOID
         VAR selectCtx := state:SelectContext
         VAR tableNames := state:TableNames
@@ -81,16 +81,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
             PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
-        VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, state:HasStarSelection)
-        LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
-        IF aggregateMode
-            PrepareGroupCorrelations(aggregationContext, selectCtx, childCorrelationScope)
-        ENDIF
         state:WherePlan := wherePlan
         state:JoinPlan := joinPlan
-        state:AggregationContext := aggregationContext
+        state:AggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, state:HasStarSelection)
+        IF state:AggregateMode
+            PrepareGroupCorrelations(state)
+        ENDIF
         IF wherePlan:HasWhereClause .AND. !childCorrelationScope:HasVolatileExpressions
-            PrepareOrderedRange(state, aliasScope, projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
+            PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         state:AccessPlan := PrepareSelectAccessPlan(state, aliasScope, multiTableWhereCandidates)
         RETURN
@@ -141,25 +139,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:ChildCorrelationScope := childCorrelationScope
         state:SubqueryResults := subqueryResults
         state:HavingNeedsSubqueryRefresh := havingNeedsRefresh
-        PrepareSelectInput(state, aliasScope, expressionEvaluationContext, projections, outerScope == NULL, subquery == NULL)
-        VAR aggregateMode := state:AggregateMode
-        CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
-
         VAR outputPlan := state:OutputPlan
-        PrepareSelectOutputPlan(selectCtx, outputPlan, fieldList, projections, ;
-            aggregateMode, expressionEvaluationContext, orderNeedsRefresh)
+        outputPlan:FieldList := fieldList
+        outputPlan:Projections := projections
+        outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
+        PrepareSelectInput(state, aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
+        PrepareSelectOutputPlan(state, expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
            !CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL
         ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
             CreateSelectOutputCursor(outputPlan)
-        ENDIF
-
-        state:HasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode
-        IF state:HasRowHaving
-            state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate( ;
-                selectCtx:HavingClause, expressionEvaluationContext)
         ENDIF
         RETURN
 

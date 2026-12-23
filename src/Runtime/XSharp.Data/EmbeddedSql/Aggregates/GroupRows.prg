@@ -57,42 +57,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:TopRows
-        VAR subqueryResults := state:SubqueryResults
         // Accumulation is complete. Only the ordered group list is needed for projection.
         context:GroupsByKey := NULL
         context:LookupKey := NULL
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
-        VAR nullExtendedTables := state:OuterJoinState?:NullExtendedTables ?? state:ChildCorrelationScope:NullExtendedTables
-        VAR effectiveAliases := state:ChildCorrelationScope:AliasScope
-
-        // Precompile HAVING, SELECT, and ORDER BY plans once per query using
-        // group-key and aggregate-slot readers (zero per-group MCompile calls).
-        VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, subqueryResults, groupScope, nullExtendedTables, TRUE}
-
-        LOCAL havingPlan := NULL AS SqlExpressionPlan
-        IF selectCtx:HavingClause != NULL
-            havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
-        ENDIF
-
+        VAR groupScope := state:GroupScope
+        VAR havingPlan := state:HavingCodeBlock
         VAR projections := state:OutputPlan:Projections
-        FOREACH VAR projection IN projections
-            projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, evalContext)
-        NEXT
-
-        LOCAL orderOrdinals := INT[]{orderCount} AS INT[]
-        LOCAL orderPlans := SqlExpressionPlan[]{orderCount} AS SqlExpressionPlan[]
-        FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            VAR orderExpr := selectCtx:OrderByClause[orderIndex]:Expression
-            VAR ordinal := ResolveOrderByProjectionIndex(orderExpr, state:OutputPlan:Projections)
-            IF ordinal > 0
-                orderOrdinals[orderIndex + 1] := ordinal
-            ELSE
-                orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
-            ENDIF
-        NEXT
-
+        VAR orderOrdinals := state:OutputPlan:OrderProjectionIndices
+        VAR orderPlans := state:OutputPlan:OrderCodeBlocks
         VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
@@ -108,17 +82,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL
-                IF context:CorrelatedHaving
+                IF state:HavingNeedsSubqueryRefresh
                     RefreshGroupSubquery(state, group, selectCtx:HavingClause)
                 ENDIF
-                IF havingPlan:Evaluate() != SqlTriState.True
+                IF !MatchesPredicate(havingPlan)
                     LOOP
                 ENDIF
             ENDIF
 
             VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-                IF context:CorrelatedSelect[selectIndex + 1]
+                IF projections[selectIndex]:HasCorrelatedSubquery
                     RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
                 ENDIF
                 resultValues[selectIndex + 1] := projections[selectIndex]:Value()
@@ -133,10 +107,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF orderOrdinals[orderIndex + 1] > 0
                         sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
                     ELSE
-                        IF context:CorrelatedOrder[orderIndex + 1]
+                        IF state:OutputPlan:OrderNeedsSubqueryRefresh[orderIndex + 1]
                             RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
                         ENDIF
-                        sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
+                        sortValues[orderIndex + 1] := orderPlans[orderIndex]:Value()
                     ENDIF
                 NEXT
             ELSEIF implicitOrder

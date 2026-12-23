@@ -196,19 +196,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     // Even a decorrelated lookup may read the first source row of the group.
-    PRIVATE STATIC METHOD PrepareGroupCorrelations(context AS SqlSelectAggregationContext, ;
-        query AS FoxSelectContext, scope AS SqlCorrelationScope) AS VOID
-        context:CorrelatedHaving := HasCorrelatedProjectionSubquery(query:HavingClause, scope)
-        context:NeedsSourcePositions := context:CorrelatedHaving
-        context:CorrelatedSelect := LOGIC[]{query:SelectList:Count}
-        FOR VAR i := 1 TO context:CorrelatedSelect:Length
-            context:CorrelatedSelect[i] := HasCorrelatedProjectionSubquery(query:SelectList[i - 1], scope)
-            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. context:CorrelatedSelect[i]
+    PRIVATE STATIC METHOD PrepareGroupCorrelations(state AS SqlSelectExecutionState) AS VOID
+        VAR context := state:AggregationContext
+        VAR query := state:SelectContext
+        VAR scope := state:ChildCorrelationScope
+        state:HavingNeedsSubqueryRefresh := HasCorrelatedProjectionSubquery(query:HavingClause, scope)
+        context:NeedsSourcePositions := state:HavingNeedsSubqueryRefresh
+        FOREACH VAR projection IN state:OutputPlan:Projections
+            projection:HasCorrelatedSubquery := HasCorrelatedProjectionSubquery(projection:Expression, scope)
+            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. projection:HasCorrelatedSubquery
         NEXT
-        context:CorrelatedOrder := LOGIC[]{query:OrderByClause:Count}
-        FOR VAR i := 1 TO context:CorrelatedOrder:Length
-            context:CorrelatedOrder[i] := HasCorrelatedProjectionSubquery(query:OrderByClause[i - 1]:Expression, scope)
-            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. context:CorrelatedOrder[i]
+        VAR orderRefresh := state:OutputPlan:OrderNeedsSubqueryRefresh
+        FOR VAR i := 1 TO orderRefresh:Length
+            orderRefresh[i] := HasCorrelatedProjectionSubquery(query:OrderByClause[i - 1]:Expression, scope)
+            context:NeedsSourcePositions := context:NeedsSourcePositions .OR. orderRefresh[i]
         NEXT
         RETURN
 END CLASS

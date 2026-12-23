@@ -280,7 +280,7 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
 
     // rev decreases with each group. Ascending order evicts a row on every offer after the first ten.
-    FOREACH VAR ordering IN <STRING>{"2", "2 DESC", "MIN(grp)"}
+    FOREACH VAR ordering IN <STRING>{"2", "total", "2 DESC", "MIN(grp)"}
         VAR query := "SELECT TOP 10 id, SUM(rev) AS total FROM exact_rows GROUP BY id ORDER BY " + ordering
         Console.WriteLine("  " + query)
         ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
@@ -289,7 +289,7 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
             VerifyTopRows(count)
             FOR VAR n := 1 TO count
                 DbGoTo(n)
-                VAR expected := IIF(ties, 1 + (n - 1) * 100, IIF(ordering == "2", 20001 - n, n))
+                VAR expected := IIF(ties, 1 + (n - 1) * 100, IIF(ordering == "2 DESC", n, 20001 - n))
                 IF (INT)FieldGet(1) != expected .OR. (INT)FieldGet(2) != 20001 - expected
                     THROW Exception{i"Unexpected grouped TOP row {n}"}
                 ENDIF

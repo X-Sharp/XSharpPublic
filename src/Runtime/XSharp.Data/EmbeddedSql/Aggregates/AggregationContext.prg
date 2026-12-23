@@ -31,9 +31,6 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
     INTERNAL Groups AS List<SqlAggregateGroup>
     INTERNAL SourceRdds AS IRdd[]
-    INTERNAL CorrelatedSelect AS LOGIC[]
-    INTERNAL CorrelatedOrder AS LOGIC[]
-    INTERNAL CorrelatedHaving AS LOGIC
     INTERNAL NeedsSourcePositions AS LOGIC
     INTERNAL GroupedCountOnly AS LOGIC
     INTERNAL HasCount AS LOGIC

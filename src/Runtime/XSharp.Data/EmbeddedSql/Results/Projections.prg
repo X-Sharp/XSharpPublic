@@ -266,10 +266,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlFieldDefinition{projection:OutputName, "C", 50, 0, outputAlias, defaultFlags}
 
     PRIVATE STATIC METHOD CompileProjectionEvaluators(projections AS IList<SqlSelectProjection>, ;
-        aggregateMode AS LOGIC, context AS SqlExpressionEvaluationContext) AS VOID
-        IF aggregateMode
-            RETURN
-        ENDIF
+        context AS SqlExpressionEvaluationContext) AS VOID
         FOREACH VAR projection IN projections
             projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
         NEXT

@@ -69,6 +69,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     INTERNAL IsLiteral AS LOGIC
+    INTERNAL ConstantArithmetic AS LOGIC
     INTERNAL ReuseList AS LOGIC
     INTERNAL LiteralList AS LOGIC
     PRIVATE _literalValue AS USUAL
@@ -410,7 +411,7 @@ INTERNAL CLASS SqlExpressionPlan
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
         CASE XTokenType.TYPE_VARCHAR
-            VAR text := SqlEngine.CastText(rawValue, SELF:CastInput)
+            VAR text := SqlEngine.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
             VAR width := SELF:CastField:Width
             IF text:Length > width
                 RETURN text:Substring(0, width)
@@ -419,7 +420,7 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN text
         CASE XTokenType.TYPE_MEMO
-            RETURN SqlEngine.CastText(rawValue, SELF:CastInput)
+            RETURN SqlEngine.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
         CASE XTokenType.TYPE_DATE
         CASE XTokenType.TYPE_DATETIME
             VAR withTime := spec:TargetTypeToken == XTokenType.TYPE_DATETIME

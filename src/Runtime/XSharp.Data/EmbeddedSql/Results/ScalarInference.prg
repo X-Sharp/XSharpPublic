@@ -29,14 +29,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Membership uses raw row expressions but compares constants and aggregates at the projected scale.
         IF kind == SqlInMemorySubqueryKind.ValueList .AND. !(operand IS SqlAggregateExpressionContext) .AND. ;
-           SqlSelectProjection.NumericConversion(operand, column) != NULL .AND. !IsConstantCast(operand)
+           SqlSelectProjection.NumericConversion(operand, column) != NULL .AND. !IsConstantProjection(operand)
             RETURN SqlFieldDefinition{column:Name, "B", 8, 0, column:Alias, (LONG)column:Flags}
         ENDIF
         RETURN column
 
-    PRIVATE STATIC METHOD IsConstantCast(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionContext.Unwrap(expression) IS SqlCastExpressionContext VAR castExpr .AND. ;
-            SqlExpressionAnalysis.IsConstantArithmetic(castExpr:Expr)
+    PRIVATE STATIC METHOD IsConstantProjection(expression AS SqlExpressionContext) AS LOGIC
+        IF expression IS SqlCastExpressionContext VAR castExpr
+            expression := castExpr:Expr
+        ENDIF
+        RETURN SqlExpressionAnalysis.IsConstantArithmetic(expression)
 
     // Preserve the actual expression length through a temporary cursor. Explicit casts and
     // fixed-width fields already carry their padding, even inside another expression.

@@ -40,7 +40,11 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
         IF expression IS SqlBinaryExpressionContext VAR binary
             RETURN IsConstantArithmetic(binary:Left) .AND. IsConstantArithmetic(binary:Right)
         ENDIF
-        RETURN IsIndexLiteral(expression)
+        IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
+           (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
+            RETURN IsConstantArithmetic(prefix:Expr)
+        ENDIF
+        RETURN expression IS SqlLiteralExpressionContext
 
     INTERNAL STATIC METHOD IsNullLiteralExpression(expression AS SqlExpressionContext) AS LOGIC
         VAR unwrapped := SqlExpressionContext.Unwrap(expression)

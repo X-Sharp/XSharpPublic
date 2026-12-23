@@ -64,7 +64,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN Double.Parse(amount + parts["exponent"]:Value, NumberStyles.Float, CultureInfo.InvariantCulture)
 
-    INTERNAL STATIC METHOD CastText(value AS USUAL, source AS SqlFieldDefinition) AS STRING
+    INTERNAL STATIC METHOD CastText(value AS USUAL, source AS SqlFieldDefinition, constantArithmetic AS LOGIC) AS STRING
         IF value:IsLogic
             RETURN IIF((LOGIC)value, "T", "F")
         ELSEIF value:IsDate
@@ -82,7 +82,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF value:IsCurrency
             RETURN Convert.ToDecimal(value:Value, CultureInfo.InvariantCulture):ToString("F4", CultureInfo.InvariantCulture):Replace(c'.', (CHAR)RuntimeState.DecimalSep)
         ELSEIF value:IsNumeric .AND. source != NULL .AND. SqlKeySemantics.IsNumeric(source:TypeCode)
-            RETURN VfpNumericText.Format((REAL8)value, 40, source:Decimals):TrimStart()
+            VAR scale := IIF(constantArithmetic .AND. value:IsFloat, Math.Max((INT)RuntimeState.Decimals, (INT)source:Decimals), (INT)source:Decimals)
+            RETURN VfpNumericText.Format((REAL8)value, 40, scale):TrimStart()
         ENDIF
         RETURN value:ToString()
 

@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING System.Globalization
 USING System.Linq
 USING XSharp.Data
 USING XSharp.Data.Query
@@ -266,6 +267,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG
         RETURN SqlFieldDefinition{NULL, castExpr:TargetType, width, precision, NULL, flags}
 
+    // A divisor below one can require more integer digits than the dividend.
+    // Read literal tokens only. Inferring a schema must not evaluate expressions.
+    PRIVATE STATIC METHOD ConstantDivisionWidth(expression AS SqlBinaryExpressionContext, width AS INT, ;
+        scale AS INT, decimals AS INT) AS INT
+        VAR digits := width - scale - IIF(scale > 0, 1, 0)
+        IF decimals > scale .AND. Double.TryParse(SqlExpressionAnalysis.IndexLiteral(expression:Right, TRUE)?:Token:Text, ;
+           NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR divisor) .AND. divisor > 0 .AND. divisor < 1 .AND. ;
+           Double.TryParse(SqlExpressionAnalysis.IndexLiteral(expression:Left, TRUE)?:Token:Text, ;
+           NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR dividend)
+            VAR quotient := dividend / divisor
+            IF quotient >= 1
+                digits := Math.Max(digits, (INT)Math.Floor(Math.Log10(quotient)) + 1)
+            ENDIF
+        ENDIF
+        RETURN digits + decimals + IIF(decimals > 0, 1, 0)
+
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
@@ -312,13 +329,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS
-                numericWidth := Math.Max(leftWidth - leftDecimals, rightWidth - rightDecimals) + numericDecimals + 1
+                VAR sign := IIF(opType == XTokenType.MINUS, 1, 0)
+                numericWidth := Math.Max(leftWidth - leftDecimals, rightWidth - rightDecimals + sign) + numericDecimals + 1
             ELSEIF opType == XTokenType.MULT
-                numericWidth := leftWidth + rightWidth
-                numericDecimals := Math.Min(10, leftDecimals + rightDecimals)
+                numericWidth := leftWidth + rightWidth + IIF(leftDecimals == 0 .OR. rightDecimals == 0, 1, 0)
+                numericDecimals := Math.Min(18, leftDecimals + rightDecimals)
             ELSEIF opType == XTokenType.DIV
-                numericDecimals := Math.Max(4, Math.Max(leftDecimals, rightDecimals))
-                numericWidth := Math.Max(numericWidth, leftWidth + numericDecimals + 1)
+                // The runtime quotient retains full precision. Only a projected
+                // constant uses the sum of the literal scales, including zero.
+                IF SqlExpressionAnalysis.IsConstantArithmetic(expression)
+                    numericDecimals := Math.Min(18, leftDecimals + rightDecimals)
+                    numericWidth := ConstantDivisionWidth(expression, leftWidth, leftDecimals, numericDecimals)
+                ELSE
+                    numericDecimals := Math.Min(18, Math.Max((INT)RuntimeState.Decimals + 2, numericDecimals))
+                    numericWidth := leftWidth - leftDecimals + rightWidth - rightDecimals + numericDecimals - ;
+                        IIF(leftDecimals > 0 .OR. rightDecimals > 0, 1, 0)
+                ENDIF
             ENDIF
             numericWidth := Math.Min(20, Math.Max(numericDecimals + IIF(numericDecimals > 0, 2, 1), numericWidth))
             RETURN SqlFieldDefinition{NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}

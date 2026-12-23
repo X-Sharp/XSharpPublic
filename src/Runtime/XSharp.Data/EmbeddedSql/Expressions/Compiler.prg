@@ -395,6 +395,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 node:CastInput := SqlEngine.InferScalarProjectionFieldDefinition(castExpr:Expr, context:TableAliases, ;
                     context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
             ENDIF
+            node:ConstantArithmetic := SqlExpressionContext.Unwrap(castExpr:Expr) IS SqlBinaryExpressionContext .AND. ;
+                SqlExpressionAnalysis.IsConstantArithmetic(castExpr:Expr)
             node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists

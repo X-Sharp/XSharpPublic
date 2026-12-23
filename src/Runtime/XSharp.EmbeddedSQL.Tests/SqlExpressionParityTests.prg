@@ -221,5 +221,57 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.True(Deleted())
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ArithmeticDimensions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_calc (id I, qty N(7,2) NULL, hit I)
+                INSERT INTO xp_calc VALUES (1,2,0)
+                INSERT INTO xp_calc VALUES (2,.NULL.,0)
+                CREATE CURSOR xp_one (k I)
+                INSERT INTO xp_one VALUES (1)
+                VAR saved := RuntimeState.Decimals
+                TRY
+                    VAR query := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect("SELECT 2/3,2.0/3,2.00/3,2.000/3,2.0/3.00,2/3.00," + ;
+                        "(2/3)*3,2/3+0.0,-(2.0/3),CAST(2/3 AS C(10)),CAST(2/3 AS N(8,4)),id/3,qty/3 " + ;
+                        "FROM xp_calc WHERE id=1 INTO CURSOR xp_out")
+                    FOREACH VAR places IN <INT>{0,2,5}
+                        Set(Set.Decimals, places)
+                        XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(query)
+                        VAR schema := DbStruct()
+                        VerifySchemaColumn(schema, 1, "N", 1, 0, FALSE)
+                        VerifySchemaColumn(schema, 2, "N", 3, 1, FALSE)
+                        VerifySchemaColumn(schema, 5, "N", 5, 3, FALSE)
+                        VerifySchemaColumn(schema, 7, "N", 3, 0, FALSE)
+                        VerifySchemaColumn(schema, 12, "N", 14+places, 2+places, FALSE)
+                        VerifySchemaColumn(schema, 13, "N", 7+places, 2+places, TRUE)
+                        VAR display := IIF(places == 0, "1", IIF(places == 2, "0.67", "0.66667"))
+                        VerifyTable(1, "Only the final projection rounds", TRUE, {{1,0.7,0.67,0.667,0.667,0.67,2,0.7,-0.7, ;
+                            PadR(display,10),0.6667,Round(1.0/3,places+2),Round(2.0/3,places+2)}})
+                    NEXT
+                    Set(Set.Decimals, 2)
+                    SELECT 2.00+3.0,2.00-3.0,2.00*3.0,2.00/3.0/7,1/0.01,CAST(2.0/3 AS C(6)),CAST(4/2 AS C(6)), ;
+                        CAST(2.000/3 AS C(6)),CAST(2 AS I)/3 FROM xp_one INTO CURSOR xp_out
+                    VAR dimensions := DbStruct()
+                    VerifySchemaColumn(dimensions, 1, "N", 5, 2, FALSE)
+                    VerifySchemaColumn(dimensions, 2, "N", 6, 2, FALSE)
+                    VerifySchemaColumn(dimensions, 3, "N", 7, 3, FALSE)
+                    VerifySchemaColumn(dimensions, 4, "N", 5, 3, FALSE)
+                    VerifySchemaColumn(dimensions, 5, "N", 6, 2, FALSE)
+                    VerifyTable(1, "Constant dimensions and character conversion", TRUE, {{5,-1,6,0.095,100,"0.67  ","2     ","0.667 ",0.6667}})
+                    SELECT id FROM xp_calc WHERE id=2/3 INTO CURSOR xp_out
+                    VerifyTable(0, "Direct comparisons retain the full quotient", TRUE)
+                    FOREACH VAR op IN <STRING>{"=", "IN", "= ANY", "= ALL"}
+                        __SqlSelect("SELECT id FROM xp_calc WHERE id " + op + " (SELECT 2/3 FROM xp_one) INTO CURSOR xp_out")
+                        VerifyTable(1, "Constant subquery " + op, TRUE, {{1}})
+                    NEXT
+                    UPDATE xp_calc SET hit=1 WHERE id IN (SELECT 2/3 FROM xp_one)
+                    SELECT id,qty/3,hit FROM xp_calc ORDER BY 1 INTO CURSOR xp_out
+                    VerifyTable(2, "DML membership and NULL division", TRUE, {{1,0.6667,1},{2,NULL,0}})
+                FINALLY
+                    Set(Set.Decimals, saved)
+                END TRY
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

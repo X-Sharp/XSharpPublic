@@ -95,5 +95,73 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.False(Used("ao_out"))
             }, disabled)
             RETURN
+
+        PRIVATE STATIC METHOD ExpectError(sql AS STRING, code AS DWORD) AS VOID
+            VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql + " INTO CURSOR ao_bad") })
+            Check.True(failure:SubCode == code, i"{sql} returned {failure:SubCode} ({failure:Message})")
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AggregateValidation(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_keys (id I, hit I)
+                INSERT INTO ao_keys VALUES (1,0)
+                CREATE CURSOR ao_values (id I, txt C(5) NULL, flag L)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO ao_values VALUES (1,'abc',.T.)
+                        INSERT INTO ao_values VALUES (2,.NULL.,.F.)
+                    ENDIF
+                    FOREACH VAR item IN <STRING>{"SUM(txt)", "AVG(flag)", "SUM(DISTINCT txt)", ;
+                        "AVG(UPPER(txt))", "SUM(id=1)", "SUM(CAST(.NULL. AS C(4)))", "AVG({^2020-01-02})"}
+                        ExpectError("SELECT " + item + " FROM ao_values", 1811u)
+                        ExpectError("SELECT " + item + " FROM ao_values WHERE id=0 GROUP BY id", 1811u)
+                    NEXT
+                    FOREACH VAR item IN <STRING>{"COUNT(.NULL.)", "CNT(.NULL.)", "COUNT(DISTINCT .NULL.)", ;
+                        "SUM(.NULL.)", "AVG((.NULL.))", "MIN(.NULL.)", "MAX(.NULL.)"}
+                        ExpectError("SELECT " + item + " FROM ao_values", 1890u)
+                    NEXT
+                    ExpectError("SELECT k.id FROM ao_keys k WHERE k.id=(SELECT AVG(v.txt) FROM ao_values v WHERE v.id=k.id)", 1811u)
+                    ExpectError("SELECT id FROM ao_keys WHERE EXISTS (SELECT COUNT(*) FROM ao_values)", 1825u)
+                    ExpectError("SELECT id FROM ao_keys WHERE EXISTS (SELECT SUM(txt) FROM ao_values)", 1825u)
+                    ExpectError("SELECT id FROM ao_keys WHERE EXISTS (SELECT id FROM ao_values UNION ALL SELECT COUNT(*) FROM ao_values)", 1825u)
+                    Check.False(Used("ao_bad"))
+                    SELECT COUNT(CAST(.NULL. AS I)), SUM(CAST(.NULL. AS I)), AVG(CAST(.NULL. AS I)) ;
+                        FROM ao_values INTO CURSOR ao_out
+                    VerifyTable(1, "Typed NULLs retain their argument types", TRUE, {{0,NULL,NULL}})
+                NEXT
+                VAR rejected := Check.ThrowsAny<Error>({ =>
+                    UPDATE ao_keys SET hit=(SELECT SUM(txt) FROM ao_values)
+                })
+                Check.Equal(1811u, rejected:SubCode)
+                SELECT hit FROM ao_keys INTO CURSOR ao_out
+                VerifyTable(1, "Failed aggregate leaves rows intact", TRUE, {{0}})
+                SELECT COUNT(DISTINCT id), SUM(DISTINCT id), MIN(DISTINCT txt), MAX(DISTINCT txt) ;
+                    FROM ao_values INTO CURSOR ao_out
+                VerifyTable(1, "Independent DISTINCT aggregates", TRUE, {{2,3,"abc  ","abc  "}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OrdinalValidation(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_values (id I)
+                INSERT INTO ao_values VALUES (1)
+                CREATE CURSOR ao_bad (marker I)
+                INSERT INTO ao_bad VALUES (77)
+                ExpectError("SELECT id FROM ao_values ORDER BY 0", 1808u)
+                ExpectError("SELECT id FROM ao_values GROUP BY id ORDER BY 2", 1808u)
+                ExpectError("SELECT id FROM ao_values GROUP BY 2", 1807u)
+                ExpectError("SELECT SUM(id) FROM ao_values GROUP BY 1", 1846u)
+                ExpectError("SELECT AVG(id) AS mean FROM ao_values GROUP BY mean", 1846u)
+                DbSelectArea("ao_bad")
+                VerifyTable(1, "Ordinary validation preserves the target", TRUE, {{77}})
+                ExpectError("SELECT id FROM ao_values UNION ALL SELECT id FROM ao_values ORDER BY 2", 1808u)
+                Check.False(Used("ao_bad"))
+                ExpectError("SELECT id FROM ao_values UNION SELECT id FROM ao_values ORDER BY absent", 1806u)
+                SELECT id FROM ao_values GROUP BY 1 ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(1, "Valid ordinals", TRUE, {{1}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

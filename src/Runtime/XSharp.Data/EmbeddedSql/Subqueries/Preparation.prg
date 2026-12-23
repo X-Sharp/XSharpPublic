@@ -181,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         NEXT
         IF existsAggregates:Count > 0
-            THROW Error{"Aggregate expressions in EXISTS subqueries are not supported"}
+            THROW SqlErrors.Create(SqlErrorCode.InvalidSubquery, "Aggregate expressions in EXISTS subqueries are not supported")
         ENDIF
         RETURN
 
@@ -189,7 +189,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR existsQuery := expression:Subquery
-        ValidateNoAggregatesInExistsQuery(existsQuery)
 
         VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL

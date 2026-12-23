@@ -36,7 +36,11 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidHavingClause := 1803
     MEMBER ColumnNotFound := 1806
     MEMBER InvalidGroupByClause := 1807
+    MEMBER InvalidOrderByClause := 1808
+    MEMBER NonNumericAggregate := 1811
+    MEMBER InvalidSubquery := 1825
     MEMBER InvalidWhereClause := 1833
+    MEMBER GroupByAggregate := 1846
     MEMBER InvalidReferencedKey := 1882
     MEMBER MultiplePrimaryKeys := 1883
     MEMBER IndexUniquenessViolation := 1884

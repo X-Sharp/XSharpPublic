@@ -18,6 +18,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope) AS VOID
         FOREACH VAR item IN query:SelectList
             ValidateColumns(item, scope, NULL, TRUE)
+            IF SqlExpressionContext.Unwrap(item) IS SqlAggregateExpressionContext VAR aggregate .AND. !aggregate:IsStar
+                VAR argument := aggregate:Argument
+                IF SqlExpressionAnalysis.IsNullLiteralExpression(argument)
+                    THROW UnknownColumnType()
+                ENDIF
+                VAR kind := aggregate:FunctionToken:Type
+                IF SqlAggregateState.IsTotal(kind)
+                    VAR column := InferScalarProjectionFieldDefinition(argument, scope, query:DerivedTables)
+                    IF column != NULL .AND. !SqlKeySemantics.IsNumeric(column:TypeCode)
+                        THROW SqlAggregateState.NumericOperandError(kind)
+                    ENDIF
+                ENDIF
+            ENDIF
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
             ValidateColumns(expression, scope, IIF(allowAlias, query, NULL))
@@ -59,6 +72,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             THROW MissingColumn(field:Name)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR nested
+            IF nested:IsExists()
+                ValidateNoAggregatesInExistsQuery(nested:Subquery)
+            ENDIF
             ValidateNestedColumns(nested:Subquery, scope)
         ENDIF
         expression:ForEachChild({ child => ValidateColumns(child, scope, output, projection) })
@@ -130,6 +146,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             expression:ForEachChild({ child => depth := Math.Max(depth, CorrelationDepth(child, scope)) })
         ENDIF
         RETURN depth
+
+    PRIVATE STATIC METHOD UnknownColumnType() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.CannotDetermineColumnType, "Cannot determine datatype of SQL column")
 
     PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
         RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")
@@ -292,7 +311,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. fn:FunctionToken:Type == XTokenType.FN_NVL) .AND. ;
                SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[0]) .AND. ;
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[1]))
-                THROW SqlErrors.Create(SqlErrorCode.CannotDetermineColumnType, "Cannot determine datatype of SQL column")
+                THROW UnknownColumnType()
             ENDIF
             ValidateNestedSubqueries(expression, nextScope, query)
         NEXT

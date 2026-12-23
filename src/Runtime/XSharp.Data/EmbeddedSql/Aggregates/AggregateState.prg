@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -26,6 +27,9 @@ INTERNAL CLASS SqlAggregateState
 
     INTERNAL STATIC METHOD IsTotal(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.SUM .OR. kind == XTokenType.AVG
+
+    INTERNAL STATIC METHOD NumericOperandError(kind AS XTokenType) AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.NonNumericAggregate, i"{kind} requires a numeric expression")
 
     INTERNAL STATIC METHOD IsSupported(kind AS XTokenType) AS LOGIC
         RETURN IsCount(kind) .OR. IsTotal(kind) .OR. kind == XTokenType.MIN .OR. kind == XTokenType.MAX
@@ -72,7 +76,7 @@ INTERNAL CLASS SqlAggregateState
                 ENDIF
                 SELF:Count++
             ELSE
-                THROW Error{i"{SELF:FunctionType} requires a numeric expression"}
+                THROW NumericOperandError(SELF:FunctionType)
             ENDIF
             RETURN
         ENDIF

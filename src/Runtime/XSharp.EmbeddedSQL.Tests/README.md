@@ -412,6 +412,10 @@ COUNT FOR txt = "AB" TO lnCount
 
 VFP and X# return IDs 1 and 2 with optimization enabled or disabled. In VFP, the xBase count is 1. Embedded SELECT uses index-based candidate pruning and evaluates remaining predicates with SQL comparison rules.
 
+## DISTINCT aggregates
+
+X# supports several DISTINCT aggregates in one SELECT, including `MIN(DISTINCT ...)` and `MAX(DISTINCT ...)`. VFP 9 reports error 1819 for these forms. For portable queries, omit DISTINCT from MIN and MAX and compute other DISTINCT aggregates in separate queries.
+
 ## Ties at the ordered TOP cutoff
 
 X# includes every row tied on the `ORDER BY` keys at the cutoff for both `TOP n` and `TOP n PERCENT`. In Visual FoxPro 9.0.7423, `SET ENGINEBEHAVIOR` controls that behavior. Modes 70-80 include ties, and modes 81-90 stop at the requested row count. VFP 9 defaults to mode 90.

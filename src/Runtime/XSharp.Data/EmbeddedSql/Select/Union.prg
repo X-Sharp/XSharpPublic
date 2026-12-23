@@ -223,11 +223,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF ordinal >= 1 .AND. ordinal <= schema:Length
                 RETURN ordinal
             ENDIF
-            THROW Error{"UNION ORDER BY ordinal is outside the result column range"}
+            THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, "UNION ORDER BY ordinal is outside the result column range")
         ENDIF
         IF !(SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext VAR nameExpression) .OR. ;
             !String.IsNullOrEmpty(nameExpression:Table)
-            THROW Error{"UNION ORDER BY must refer to a result column or ordinal: " + expression:ToString()}
+            THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, ;
+                "UNION ORDER BY must refer to a result column or ordinal: " + expression:ToString())
         ENDIF
         VAR requestedName := nameExpression:Name
         FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
@@ -239,7 +240,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN fieldIndex
             ENDIF
         NEXT
-        THROW Error{"UNION ORDER BY must refer to a result column or ordinal: " + requestedName}
+        THROW MissingColumn(requestedName)
 
 END CLASS
 

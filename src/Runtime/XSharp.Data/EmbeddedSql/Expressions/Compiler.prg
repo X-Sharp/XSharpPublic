@@ -391,6 +391,10 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlCastExpressionContext VAR castExpr
             node:Kind := SqlExpressionPlanKind.CastOp
             node:CastField := SqlEngine.InferCastFieldDefinition(castExpr)
+            IF !SqlExpressionAnalysis.IsNullLiteralExpression(castExpr:Expr)
+                node:CastInput := SqlEngine.InferScalarProjectionFieldDefinition(castExpr:Expr, context:TableAliases, ;
+                    context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
+            ENDIF
             node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists

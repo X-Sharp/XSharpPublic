@@ -377,7 +377,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE DbFieldType.Date
         CASE DbFieldType.DateTime
             IF !value:IsDate .AND. !value:IsDateTime
-                VAR stamp := ParseInsertDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
+                VAR stamp := ParseSqlDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
                 IF target == DbFieldType.Date
                     RETURN DATE{stamp}
                 ENDIF

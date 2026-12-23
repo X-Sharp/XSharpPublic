@@ -24,6 +24,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER RecordInUse := 130
     MEMBER TooManyInsertValues := 1230
     MEMBER FieldReferencedByIndex := 1531
+    MEMBER UnsupportedConversion := 1532
     MEMBER RelationshipDependency := 1577
     MEMBER DatabaseTableRequired := 1580
     MEMBER FieldDoesNotAcceptNull := 1581

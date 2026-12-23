@@ -58,6 +58,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL NullType AS STRING
     INTERNAL PropagateNull AS LOGIC
     INTERNAL CastField AS SqlFieldDefinition
+    INTERNAL CastInput AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
     INTERNAL Source AS SqlExpressionContext
@@ -382,10 +383,25 @@ INTERNAL CLASS SqlExpressionPlan
         ENDDO
         RETURN pIdx == pLen
 
+    INTERNAL METHOD ValidateCastInput() AS VOID
+        IF SELF:CastInput != NULL
+            VAR input := SELF:CastInput:TypeCode
+            VAR target := SELF:CastField:TypeCode
+            IF ((input == "D" .OR. input == "T") .AND. (target == "L" .OR. SqlKeySemantics.IsNumeric(target))) .OR. ;
+               ((target == "D" .OR. target == "T") .AND. (input == "L" .OR. SqlKeySemantics.IsNumeric(input)))
+                THROW UnsupportedCast()
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD UnsupportedCast() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.UnsupportedConversion, "Type conversion is not supported.")
+
     PRIVATE METHOD EvaluateCast() AS USUAL
         VAR rawValue := SELF:Left:Value()
         VAR spec := (SqlCastExpressionContext)SELF:Source
         IF IsUnknown(rawValue)
+            SELF:ValidateCastInput()
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
                 THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
             ENDIF
@@ -394,7 +410,7 @@ INTERNAL CLASS SqlExpressionPlan
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
         CASE XTokenType.TYPE_VARCHAR
-            VAR text := rawValue:ToString()
+            VAR text := SqlEngine.CastText(rawValue, SELF:CastInput)
             VAR width := SELF:CastField:Width
             IF text:Length > width
                 RETURN text:Substring(0, width)
@@ -403,41 +419,52 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN text
         CASE XTokenType.TYPE_MEMO
-            RETURN rawValue:ToString()
-        CASE XTokenType.TYPE_INTEGER
-            RETURN Convert.ToInt32(Math.Truncate(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)))
-        CASE XTokenType.TYPE_NUMERIC
-        CASE XTokenType.TYPE_FLOAT
-        CASE XTokenType.TYPE_DOUBLE
-            // VFP applies the target scale on projection. Predicates and arithmetic retain the full value.
-            RETURN Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE XTokenType.TYPE_CURRENCY
-            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE XTokenType.TYPE_LOGICAL
-            IF UsualType(rawValue) == __UsualType.Logic
-                RETURN (LOGIC)rawValue
+            RETURN SqlEngine.CastText(rawValue, SELF:CastInput)
+        CASE XTokenType.TYPE_DATE
+        CASE XTokenType.TYPE_DATETIME
+            VAR withTime := spec:TargetTypeToken == XTokenType.TYPE_DATETIME
+            IF rawValue:IsDate
+                VAR day := (DATE)rawValue
+                IF !withTime
+                    RETURN day
+                ENDIF
+                RETURN IIF(day:IsEmpty, DateTime.MinValue, (DateTime)day)
+            ENDIF
+            IF !rawValue:IsDateTime .AND. !IsTextType(UsualType(rawValue))
+                THROW UnsupportedCast()
+            ENDIF
+            VAR stamp := IIF(rawValue:IsDateTime, (DateTime)rawValue, SqlEngine.ParseSqlDate(rawValue:ToString(), withTime))
+            IF withTime
+                RETURN stamp
+            ENDIF
+            RETURN DATE{stamp}
+        END SWITCH
+        IF rawValue:IsDate .OR. rawValue:IsDateTime
+            THROW UnsupportedCast()
+        ENDIF
+        IF spec:TargetTypeToken == XTokenType.TYPE_LOGICAL
+            IF rawValue:IsLogic
+                RETURN rawValue
             ELSEIF rawValue:IsNumeric
                 RETURN Convert.ToDouble(rawValue:Value) != 0.0
             ENDIF
-            RETURN !String.IsNullOrEmpty(rawValue:ToString():Trim())
-        CASE XTokenType.TYPE_DATE
-            IF UsualType(rawValue) == __UsualType.Date
-                RETURN (DATE)rawValue
-            ELSEIF UsualType(rawValue) == __UsualType.DateTime
-                RETURN DATE{(System.DateTime)rawValue}
-            ENDIF
-            RETURN CToD(rawValue:ToString())
-        CASE XTokenType.TYPE_DATETIME
-            IF UsualType(rawValue) == __UsualType.DateTime
-                RETURN (System.DateTime)rawValue
-            ELSEIF UsualType(rawValue) == __UsualType.Date
-                VAR d := (DATE)rawValue
-                RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
-            ENDIF
-            RETURN SqlDateTime.Parse(rawValue:ToString())
-        OTHERWISE
-            RETURN rawValue
-        END SWITCH
+            VAR flag := rawValue:ToString()
+            RETURN flag:Length == 0 .OR. flag:StartsWith("T", StringComparison.OrdinalIgnoreCase) .OR. ;
+                flag:StartsWith("Y", StringComparison.OrdinalIgnoreCase) .OR. flag:StartsWith(".T.", StringComparison.OrdinalIgnoreCase)
+        ENDIF
+        VAR money := spec:TargetTypeToken == XTokenType.TYPE_CURRENCY
+        IF IsTextType(UsualType(rawValue))
+            rawValue := SqlEngine.CastNumber(rawValue:ToString(), money)
+        ENDIF
+        IF money
+            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+        ENDIF
+        VAR number := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+        IF spec:TargetTypeToken == XTokenType.TYPE_INTEGER
+            RETURN Convert.ToInt32(Math.Truncate(number))
+        ENDIF
+        // N, F and B apply the target scale on projection, after arithmetic and predicates.
+        RETURN number
 
     PRIVATE STATIC METHOD IsBlankValue(value AS USUAL) AS LOGIC
         SWITCH UsualType(value)

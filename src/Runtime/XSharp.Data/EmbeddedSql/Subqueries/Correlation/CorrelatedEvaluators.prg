@@ -197,7 +197,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
     PRIVATE _staticMultiRow AS LOGIC
     PRIVATE _branches AS SqlCorrelatedScalarEvaluator[]
     PRIVATE _deduplicateValues AS LOGIC
-    PRIVATE _padCharWidth AS INT
+    PRIVATE _mergedField AS SqlFieldDefinition
     INTERNAL PROPERTY IsCardinalitySafe AS LOGIC AUTO
 
     INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, values AS Dictionary<USUAL[], USUAL>, ;
@@ -219,10 +219,10 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
         SELF:IsCardinalitySafe := !staticMultiRow
         RETURN
 
-    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedScalarEvaluator[], deduplicateValues AS LOGIC, padCharWidth AS INT)
+    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedScalarEvaluator[], deduplicateValues AS LOGIC, mergedField AS SqlFieldDefinition)
         SELF:_branches := branches
         SELF:_deduplicateValues := deduplicateValues
-        SELF:_padCharWidth := padCharWidth
+        SELF:_mergedField := mergedField
         SELF:IsCardinalitySafe := FALSE
         RETURN
 
@@ -296,7 +296,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             IF !hasMatch
                 RETURN SqlValue.NullValue
             ENDIF
-            RETURN SqlSelectProjection.PadCharacter(matchedValue, SELF:_padCharWidth)
+            RETURN SqlSelectProjection.UnionValue(matchedValue, SELF:_mergedField)
         ENDIF
 
         IF SELF:_isStatic

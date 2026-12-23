@@ -175,6 +175,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
 
+        // Collect every projected row so the UNION can decide cardinality after duplicate removal.
+        tempResult:ResultFieldDefinition := InferScalarProjectionFieldDefinition(branch:SelectList[0], branch:TableAliases, branch:DerivedTables)
         IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
             RETURN FALSE
         ENDIF
@@ -230,12 +232,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        LOCAL padCharWidth := 0 AS INT
-        IF mergedField != NULL .AND. ;
-           String.Equals(mergedField:TypeCode, "C", StringComparison.OrdinalIgnoreCase)
-            padCharWidth := mergedField:Width
-        ENDIF
-
         VAR evaluators := List<SqlCorrelatedScalarEvaluator>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
             VAR branch := UnionBranchAt(subquery, branchIndex)
@@ -254,7 +250,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
-        RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, padCharWidth}
+        RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, mergedField}
 
     // Only adjacent, independently valid scalar aggregates over the same physical
     // sources can share a scan. Keep indexed probes and their candidate cache intact.
@@ -464,7 +460,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             defaultValue := 0
         ENDIF
         LOCAL conversion := NULL AS SqlFieldDefinition
-        IF aggFunction == XTokenType.AVG .OR. (!isAggregate .AND. !(projExpr IS SqlNameExpressionContext))
+        IF !(projExpr IS SqlNameExpressionContext) .AND. (!isAggregate .OR. !SqlAggregateState.IsCount(aggFunction))
             VAR field := InferScalarProjectionFieldDefinition(projExpr, subquery:TableAliases, subquery:DerivedTables)
             conversion := SqlSelectProjection.NumericConversion(projExpr, field)
         ENDIF

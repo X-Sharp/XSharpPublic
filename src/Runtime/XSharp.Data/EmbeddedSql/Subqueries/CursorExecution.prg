@@ -21,6 +21,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Query AS FoxSelectContext
     INTERNAL Result AS SqlSubqueryResult
     INTERNAL Kind AS SqlInMemorySubqueryKind
+    INTERNAL TextValues AS List<USUAL>
     INTERNAL Alias AS STRING
     PRIVATE _cursor AS SqlOwnedCursor
     PRIVATE _previousTarget AS STRING
@@ -86,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !result:IsPrepared
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
-                    ReadScalarSubquery(cursor, result)
+                    ReadScalarSubquery(cursor, result, execution:TextValues)
                 CASE SqlInMemorySubqueryKind.Exists
                     IF cursor == NULL
                         THROW Error{"EXISTS subquery did not produce a result cursor"}
@@ -94,7 +95,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWorkarea.GoTopChecked(cursor)
                     result:HasRows := !cursor:EoF
                 CASE SqlInMemorySubqueryKind.ValueList
-                    ReadValueListSubquery(cursor, result, shortKind)
+                    IF execution:TextValues != NULL
+                        result:Values := execution:TextValues
+                    ELSE
+                        ReadValueListSubquery(cursor, result, shortKind)
+                    ENDIF
                 END SWITCH
                 result:IsPrepared := TRUE
             ENDIF
@@ -109,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult) AS VOID
+    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult, textValues AS List<USUAL>) AS VOID
         IF cursor == NULL .OR. cursor:FieldCount != 1
             THROW Error{"Scalar subquery must return exactly one column"}
         ENDIF
@@ -118,7 +123,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlWorkarea.GoTopChecked(cursor)
         result:Value := NULL
         IF !cursor:EoF
-            result:Value := SqlValue.FromField(cursor:GetValue(1))
+            result:Value := IIF(textValues != NULL, textValues[0], SqlValue.FromField(cursor:GetValue(1)))
             SqlWorkarea.SkipChecked(cursor, 1)
             IF !cursor:EoF
                 THROW Error{"Scalar subquery returned more than one record"}

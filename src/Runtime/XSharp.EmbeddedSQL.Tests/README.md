@@ -8,7 +8,7 @@ For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work
 
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.
 
-The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+The normal test run replays all 116 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
 
 The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
@@ -27,7 +27,7 @@ X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in 
 
 Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
 
-Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
+Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. Membership compares row-dependent numeric expressions at full precision. Constant casts and aggregate results use their projected scale. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
 
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 

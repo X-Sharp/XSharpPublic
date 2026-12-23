@@ -80,6 +80,17 @@ OFF	select sum(id) as val from samples where amount is null into cursor actual r
 OFF	select avg(id) as val from samples into cursor actual readwrite	1|I:4:0|3.000000000000
 OFF	select avg(id) as val from samples where id<0 into cursor actual readwrite	1|I:4:0|NULL
 OFF	select avg(id) as val from samples where amount is null into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select cast((select min(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|-10.000000000000
+OFF	select cast((select max(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|30.000000000000
+OFF	select cast((select sum(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|30.000000000000
+OFF	select cast((select sum(cast(s.amount as n(6,0))) from samples s where s.id=p.id)*10 as i) as val from precisionrows p order by p.id into cursor actual readwrite	5|I:4:0|10.000000000000|-10.000000000000|NULL|30.000000000000|0.000000000000
+OFF	select cast((select sum(cast(amount as n(6,0)))*100 from samples) as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|256.000000000000
+OFF	select len((select upper(alltrim(txt)) from samples where id=1)) as val from precisionrows where id=1 into cursor actual readwrite	1|N:10:0|2.000000000000
+OFF	select len((select upper(alltrim(s.txt)) from samples s where s.id=p.id)) as val from precisionrows p order by p.id into cursor actual readwrite	5|N:10:0|2.000000000000|3.000000000000|2.000000000000|2.000000000000|1.000000000000
+OFF	select id from samples where txt in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	3|I:4:0|1.000000000000|2.000000000000|4.000000000000
+OFF	select id from samples where txt not in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|3.000000000000|5.000000000000
+OFF	select id from samples where txt in (select cast(alltrim(s.txt) as c(4)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+OFF	select id from precisionrows where id=(select max(cast(1.40 as n(6,0))) from samples) into cursor actual readwrite	1|I:4:0|1.000000000000
 ON	select id from samples where txt = "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt == "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt = "ab" order by id into cursor actual readwrite	1|I:4:0|3.000000000000
@@ -91,6 +102,8 @@ ON	select a.id as val from samples a join samples b on a.txt=b.txt order by val 
 ON	select sum(amount) as val from samples group by txt having count(*)>1 into cursor actual readwrite	1|N:16:2|3.800000000000
 ON	select id from samples where txt <> "ABC" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|3.000000000000|4.000000000000|5.000000000000
 ON	select id from samples where txt <= "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt not in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	3|I:4:0|2.000000000000|3.000000000000|5.000000000000
 GENERAL	select id from samples where txt = "AB" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000
 GENERAL	select id from samples where txt == "AB" order by id into cursor actual readwrite	3|I:4:0|1.000000000000|3.000000000000|4.000000000000
 GENERAL	select id from samples where txt = "ab" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000

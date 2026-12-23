@@ -24,21 +24,52 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR operand := SqlExpressionContext.Unwrap(expression)
-        IF column:FieldType == DbFieldType.Character .AND. operand IS SqlFunctionCallExpressionContext VAR callExpr
-            SWITCH callExpr:FunctionToken:Type
+        IF column:FieldType == DbFieldType.Character .AND. HasVariableTextResult(operand)
+            RETURN SqlFieldDefinition{column:Name, "V", column:Width, 0, column:Alias, (LONG)column:Flags}
+        ENDIF
+        // Membership uses raw row expressions but compares constants and aggregates at the projected scale.
+        IF kind == SqlInMemorySubqueryKind.ValueList .AND. !(operand IS SqlAggregateExpressionContext) .AND. ;
+           SqlSelectProjection.NumericConversion(operand, column) != NULL .AND. !IsConstantCast(operand)
+            RETURN SqlFieldDefinition{column:Name, "B", 8, 0, column:Alias, (LONG)column:Flags}
+        ENDIF
+        RETURN column
+
+    PRIVATE STATIC METHOD IsConstantCast(expression AS SqlExpressionContext) AS LOGIC
+        RETURN SqlExpressionContext.Unwrap(expression) IS SqlCastExpressionContext VAR castExpr .AND. ;
+            SqlExpressionAnalysis.IsConstantArithmetic(castExpr:Expr)
+
+    // Preserve the actual expression length through a temporary cursor. Explicit casts and
+    // fixed-width fields already carry their padding, even inside another expression.
+    PRIVATE STATIC METHOD HasVariableTextResult(expression AS SqlExpressionContext) AS LOGIC
+        expression := SqlExpressionContext.Unwrap(expression)
+        IF expression IS SqlLiteralExpressionContext VAR literal
+            RETURN literal:Token:Type == XTokenType.STRING_CONST .AND. literal:DecodeString():Length == 0
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
+            RETURN HasVariableTextResult(aggregate:Argument)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
+            RETURN HasVariableTextResult(binary:Left) .OR. HasVariableTextResult(binary:Right)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
+            SWITCH fn:FunctionToken:Type
+            CASE XTokenType.FN_UPPER
+            CASE XTokenType.FN_LOWER
+            CASE XTokenType.FN_PROPER
+            CASE XTokenType.FN_LEFT
+            CASE XTokenType.FN_RIGHT
+            CASE XTokenType.FN_REPLICATE
+            CASE XTokenType.FN_SUBSTR
+                RETURN fn:Exprs:Count > 0 .AND. HasVariableTextResult(fn:Exprs[0])
             CASE XTokenType.FN_ALLTRIM
             CASE XTokenType.FN_LTRIM
             CASE XTokenType.FN_RTRIM
             CASE XTokenType.FN_TRIM
-                RETURN SqlFieldDefinition{column:Name, "V", column:Width, 0, column:Alias, (LONG)column:Flags}
+            CASE XTokenType.FN_IIF
+            CASE XTokenType.FN_ICASE
+            CASE XTokenType.FN_NVL
+            CASE XTokenType.FN_EVL
+                RETURN TRUE
             END SWITCH
         ENDIF
-        // Membership compares the unrounded expression. A scalar result takes the declared scale.
-        IF kind == SqlInMemorySubqueryKind.ValueList .AND. !(operand IS SqlAggregateExpressionContext) .AND. ;
-           SqlSelectProjection.NumericConversion(operand, column) != NULL
-            RETURN SqlFieldDefinition{column:Name, "B", 8, 0, column:Alias, (LONG)column:Flags}
-        ENDIF
-        RETURN column
+        RETURN FALSE
 
     PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition

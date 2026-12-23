@@ -41,8 +41,11 @@ INTERNAL CLASS SqlSelectProjection
             RETURN NULL
         ENDIF
         VAR operand := SqlExpressionContext.Unwrap(expression)
-        IF operand IS SqlAggregateExpressionContext VAR agg .AND. agg:FunctionToken:Type == XTokenType.AVG
-            IF column:FieldType == DbFieldType.Integer
+        IF operand IS SqlAggregateExpressionContext VAR agg
+            IF SqlAggregateState.IsCount(agg:FunctionToken:Type)
+                RETURN NULL
+            ENDIF
+            IF agg:FunctionToken:Type == XTokenType.AVG .AND. column:FieldType == DbFieldType.Integer
                 RETURN column
             ENDIF
         ELSEIF !(operand IS SqlCastExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. ;
@@ -65,7 +68,17 @@ INTERNAL CLASS SqlSelectProjection
         ENDIF
         RETURN value
 
-    INTERNAL STATIC METHOD PadCharacter(value AS USUAL, width AS INT) AS USUAL
+    // Each UNION arm has already projected its values. Widening can change the final storage type.
+    INTERNAL STATIC METHOD UnionValue(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
+        IF column?:FieldType == DbFieldType.Character
+            RETURN PadCharacter(value, column:Width)
+        ENDIF
+        IF column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float
+            RETURN ConvertValue(value, column)
+        ENDIF
+        RETURN value
+
+    PRIVATE STATIC METHOD PadCharacter(value AS USUAL, width AS INT) AS USUAL
         IF width > 0 .AND. (value:IsString .OR. UsualType(value) == __UsualType.Memo)
             VAR text := value:ToString()
             IF text:Length < width

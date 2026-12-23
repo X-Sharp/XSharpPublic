@@ -161,11 +161,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
             VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
             orderFieldIndices[orderIndex + 1] := fieldIndex
-            // Compare fixed-width text at the merged width, including secondary key ties.
+            // Compare at the merged width and scale, including secondary key ties.
             VAR column := firstStruct[fieldIndex]
-            IF column:FieldType == DbFieldType.Character
+            IF column:FieldType == DbFieldType.Character .OR. column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
                 FOREACH VAR row IN unionRows
-                    row[fieldIndex] := SqlSelectProjection.PadCharacter(row[fieldIndex], column:Width)
+                    row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], column)
                 NEXT
             ENDIF
         NEXT

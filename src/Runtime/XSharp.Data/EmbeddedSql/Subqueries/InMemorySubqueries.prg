@@ -101,6 +101,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF aggregates:Count > 0
                     RETURN FALSE
                 ENDIF
+                IF inferredFieldDef == NULL .AND. IsConstantCast(projExpr)
+                    inferredFieldDef := InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables)
+                ENDIF
             ELSE
                 IF aggregates:Count > 0 .AND. ;
                    HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
@@ -368,7 +371,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN FALSE
         CASE SqlInMemorySubqueryKind.ValueList
-            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            VAR val := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
             IF distinctValues == NULL .OR. distinctValues:Add(val)
                 values:Add(val)
             ENDIF

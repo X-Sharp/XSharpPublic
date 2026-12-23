@@ -333,6 +333,12 @@ INTERNAL STRUCTURE SqlFunctionInference
             ENDIF
         CASE XTokenType.FN_SUBSTR
             IF argCount == 3 .AND. TryWidth(args[2], OUT VAR subWidth)
+                IF SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR start) .AND. start > 0
+                    VAR source := SELF:Argument(args[0])
+                    IF source?:FieldType == DbFieldType.Character
+                        subWidth := Math.Min(subWidth, Math.Max(1, source:Width - start + 1))
+                    ENDIF
+                ENDIF
                 RETURN Definition("C", subWidth)
             ELSEIF argCount == 2 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(args[1], OUT VAR startPos) .AND. startPos >= 1
                 VAR source := SELF:Argument(args[0])

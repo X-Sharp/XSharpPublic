@@ -231,7 +231,7 @@ sequenceDiagram
     R-->>O: Supply the expression value
 ```
 
-[Eligibility](Subqueries/Eligibility.prg) governs which evaluations may be skipped, shared or moved. Preserve scalar cardinality errors, empty sets, NULL-sensitive membership and the evaluation order of volatile expressions. [Correlation scans](Subqueries/Correlation/CorrelationScan.prg) and specialized probes must respect the enclosing scope. A nested SELECT is a separate query even when it reads the same physical table.
+[Eligibility](Subqueries/Eligibility.prg) governs which evaluations may be skipped, shared or moved. Preserve scalar cardinality errors, empty sets, NULL-sensitive membership and the evaluation order of volatile expressions. [Correlation scans](Subqueries/Correlation/CorrelationScan.prg) and specialized probes must respect the enclosing scope. A nested SELECT is a separate query even when it reads the same physical table. [Projection conversions](Results/Projections.prg) apply a scalar's declared scale before it leaves the SELECT. UNION converts each branch before deduplication, then applies the merged field definition. [Subquery output](Results/ScalarInference.prg) preserves row-dependent membership precision and variable text length across cursor and in-memory paths.
 
 ### INSERT, UPDATE and DELETE
 

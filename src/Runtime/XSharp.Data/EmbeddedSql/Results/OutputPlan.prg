@@ -70,6 +70,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
+    INTERNAL TextSubquery AS SqlSubqueryCursorExecution
 
     INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
@@ -118,6 +119,11 @@ INTERNAL CLASS SqlSelectOutputPlan
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
         SqlCursor.AppendResult(rdd, SELF:FieldList, values)
+        // DBFVFP trims trailing spaces when reading VARCHAR. Preserve the logical value
+        // in output order after DISTINCT, sorting and TOP have selected the rows.
+        IF SELF:TextSubquery != NULL .AND. (SELF:WrittenRowCount == 0 .OR. SELF:TextSubquery:Kind == SqlInMemorySubqueryKind.ValueList)
+            SELF:TextSubquery:TextValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
+        ENDIF
         SELF:WrittenRowCount++
         RETURN
 

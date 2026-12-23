@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outerScope:CanProbeCorrelation)
         ENDIF
 
-        IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR _)
+        IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR mergedField)
             RETURN NULL
         ENDIF
 
@@ -135,7 +135,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
             VAR branch := UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
-                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression, branch, outerScope)
+                VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression, branch, outerScope, FALSE, mergedField)
                 IF branchEval == NULL
                     RETURN NULL
                 ENDIF
@@ -161,7 +161,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF tempResult:Values != NULL .AND. tempResult:Values:Count > 0
                     VAR staticBucket := SqlMembershipBucket{}
                     FOREACH VAR val IN tempResult:Values
-                        staticBucket:Add(val)
+                        staticBucket:Add(SqlSelectProjection.UnionValue(val, mergedField))
                     NEXT
                     evaluators:Add(SqlCorrelatedInEvaluator{staticBucket})
                 ENDIF
@@ -174,7 +174,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedInEvaluator{evaluators:ToArray()}
 
     PRIVATE STATIC METHOD TryCreateSingleBranchCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
-        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedInEvaluator
+        subquery AS FoxSelectContext, outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC, ;
+        mergedField := NULL AS SqlFieldDefinition) AS SqlCorrelatedInEvaluator
         IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:HavingClause != NULL .OR. subquery:OrderByClause:Count != 0 .OR. ;
@@ -249,7 +250,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 bucket := SqlMembershipBucket{order}
                 buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
             ENDIF
-            bucket:Add(rowValues[1])
+            bucket:Add(IIF(mergedField == NULL, rowValues[1], SqlSelectProjection.UnionValue(rowValues[1], mergedField)))
         })
         IF order != XTokenType.EQ
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.QuantifiedExtrema)

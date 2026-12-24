@@ -13,6 +13,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         METHOD CreateObjectTest AS VOID
             LOCAL oErr := CreateObject("Exception") AS USUAL
             Assert.Equal( "Exception", (STRING) IVarGet(oErr, "Class") )
+            Assert.Equal( "Exception", (STRING) IVarGet(oErr, "Name") )
             Assert.Equal( "Exception", (STRING) IVarGet(oErr, "BaseClass") )
             Assert.Equal( 0, (INT) IVarGet(oErr, "ErrorNo") )
             Assert.Equal( 0, (INT) IVarGet(oErr, "LineNo") )
@@ -27,6 +28,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         METHOD SubClassNamesTest AS VOID
             LOCAL oErr := MyExc{} AS USUAL
             Assert.Equal( "Myexc", (STRING) IVarGet(oErr, "Class") )
+            Assert.Equal( "Myexc", (STRING) IVarGet(oErr, "Name") )
             Assert.Equal( "Exception", (STRING) IVarGet(oErr, "BaseClass") )
             Assert.Equal( "Exception", (STRING) IVarGet(oErr, "ParentClass") )
 

@@ -31,6 +31,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	PARTIAL CLASS Container INHERIT System.Windows.Forms.UserControl
 
 
+         #include "VFPObject.xh"
          #include "VFPProperties.xh"
 		 #include "ControlProperties.xh"
 		 #include "FontProperties.xh"

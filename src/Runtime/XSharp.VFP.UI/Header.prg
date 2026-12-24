@@ -28,6 +28,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// </summary>
 	CLASS Header INHERIT System.Windows.Forms.DataGridViewColumnHeaderCell
 
+		#include "VFPObject.xh"
+
 		CONSTRUCTOR(  )
 			SUPER()
 			RETURN

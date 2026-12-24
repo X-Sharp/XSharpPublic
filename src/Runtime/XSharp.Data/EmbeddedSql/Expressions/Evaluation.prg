@@ -463,7 +463,7 @@ INTERNAL CLASS SqlExpressionPlan
             rawValue := SqlEngine.CastNumber(rawValue:ToString(), money)
         ENDIF
         IF money
-            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+            RETURN SqlCurrency.FromNumber(rawValue)
         ENDIF
         VAR number := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
         IF spec:TargetTypeToken == XTokenType.TYPE_INTEGER
@@ -594,6 +594,16 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         IF IsUnknown(arguments[1]) .OR. (!unary .AND. IsUnknown(arguments[2]))
             RETURN SqlValue.NullValue
+        ENDIF
+        IF !unary .AND. (arguments[1]:IsCurrency .OR. arguments[2]:IsCurrency) .AND. ;
+           arguments[1]:IsNumeric .AND. arguments[2]:IsNumeric
+            SWITCH SELF:OperatorToken:Type
+            CASE XTokenType.PLUS
+            CASE XTokenType.MINUS
+            CASE XTokenType.MULT
+            CASE XTokenType.DIV
+                RETURN SqlCurrency.Calculate(arguments[1], arguments[2], SELF:OperatorToken:Type)
+            END SWITCH
         ENDIF
         IF SELF:ValueEvaluator != NULL
             RETURN SELF:ValueEvaluator:Eval(arguments)

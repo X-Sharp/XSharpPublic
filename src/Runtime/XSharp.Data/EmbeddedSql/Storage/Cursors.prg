@@ -90,8 +90,7 @@ INTERNAL STATIC CLASS SqlCursor
             ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
                 SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
             ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
-                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
-                    System.Globalization.CultureInfo.InvariantCulture))
+                SqlWorkarea.PutValueChecked(resultRdd, i, SqlCurrency.FromNumber(val))
             ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
                 VAR d := (DATE)val
                 SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))

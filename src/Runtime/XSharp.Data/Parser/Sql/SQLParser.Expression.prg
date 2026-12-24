@@ -11,6 +11,7 @@ USING System.Globalization
 USING System.Linq
 USING System.Text
 USING XSharp.Data.Query
+USING XSharp.Data.Sql
 using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -640,11 +641,11 @@ PARTIAL CLASS SQLParser
         CATCH AS FormatException
             THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Invalid Currency literal")
         CATCH AS OverflowException
-            THROW SqlErrors.Create(SqlErrorCode.CurrencyOutOfRange, "Currency value is out of range")
+            THROW SqlCurrency.OutOfRange()
         END TRY
-        amount := Math.Round(amount, 4, MidpointRounding.AwayFromZero)
-        IF amount > 922337203685477.5807m
-            THROW SqlErrors.Create(SqlErrorCode.CurrencyOutOfRange, "Currency value is out of range")
+        amount := SqlCurrency.RoundOperand(amount)
+        IF amount > SqlCurrency.Limit
+            THROW SqlCurrency.OutOfRange()
         ENDIF
         // Preserve the original spelling, but render the signed, rounded amount
         // in the form accepted by the host macro compiler.

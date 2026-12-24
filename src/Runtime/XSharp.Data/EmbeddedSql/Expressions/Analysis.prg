@@ -18,6 +18,7 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsSqlOperation AS LOGIC
     INTERNAL ContainsFunction AS LOGIC
+    INTERNAL ContainsArithmetic AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
 END CLASS
 
@@ -135,6 +136,8 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                (functionCall:Exprs:Count > 0 .AND. SqlFunctionInference.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type))
                 facts:ContainsSqlOperation := TRUE
             ENDIF
+        ELSEIF expression IS SqlBinaryExpressionContext
+            facts:ContainsArithmetic := TRUE
         ELSEIF expression IS SqlSimpleExpressionContext
             facts:ContainsPotentiallyVolatileOperation := TRUE
         ENDIF

@@ -71,10 +71,9 @@ INTERNAL CLASS SqlAggregateState
             ENDIF
             IF value:IsNumeric
                 IF SELF:IsCurrency
-                    SELF:CurrencyTotal += (System.Decimal)(CURRENCY)value
-                    IF SELF:CurrencyTotal > 922337203685477.5807m .OR. ;
-                       SELF:CurrencyTotal < -922337203685477.5808m
-                        THROW OverflowException{"Currency value is out of range."}
+                    SELF:CurrencyTotal += SqlCurrency.Operand(value)
+                    IF !SqlCurrency.InRange(SELF:CurrencyTotal)
+                        THROW SqlCurrency.OutOfRange()
                     ENDIF
                 ELSE
                     SELF:NumericTotal += (FLOAT)value

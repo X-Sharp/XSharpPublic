@@ -149,6 +149,18 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
         RETURN found
 
+    // A whole-expression macro can choose different overloads for literal
+    // and field operands. Keep Currency arithmetic in the SQL evaluator.
+    PRIVATE STATIC METHOD HasCurrencyOperand(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS LOGIC
+        IF expression IS SqlLiteralExpressionContext VAR literal
+            RETURN literal:Token:Type == XTokenType.DOLLAR
+        ELSEIF expression IS SqlNameExpressionContext
+            RETURN InferNullType(expression, context) == "Y"
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasCurrencyOperand(child, context) })
+        RETURN found
+
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;
         logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
@@ -211,6 +223,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         facts ??= SqlExpressionAnalysis.Analyze(expression)
         // A physical M->field needs to be evaluated before the macro binder resolves overloads.
         IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery .OR. ;
+           (facts:ContainsArithmetic .AND. HasCurrencyOperand(expression, context)) .OR. ;
            (facts:ContainsFunction .AND. SqlAliasScope.HasTableName(context:TableAliases, "M"))
             RETURN CompilePredicateNode(expression, context)
         ENDIF

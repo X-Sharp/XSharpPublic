@@ -4,7 +4,9 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Query
 USING XSharp.Internal
+USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
@@ -47,6 +49,65 @@ INTERNAL STATIC CLASS VfpNumericText
         RETURN STRING{c'*', width}
 END CLASS
 
+// VFP converts each operand to Currency before the operation. Conversion
+// rounds ties away from zero, multiplication and division round to even.
+INTERNAL STATIC CLASS SqlCurrency
+    INTERNAL CONST Limit := 922337203685477.5807m AS System.Decimal
+
+    // The literal parser limits the unsigned magnitude. Stored Currency
+    // and arithmetic results use the full signed 64-bit range.
+    INTERNAL STATIC METHOD InRange(amount AS System.Decimal) AS LOGIC
+        RETURN amount >= -922337203685477.5808m .AND. amount <= Limit
+
+    INTERNAL STATIC METHOD OutOfRange() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.CurrencyOutOfRange, "Currency value is out of range.")
+
+    INTERNAL STATIC METHOD RoundOperand(value AS System.Decimal) AS System.Decimal
+        RETURN Math.Round(value, 4, MidpointRounding.AwayFromZero)
+
+    INTERNAL STATIC METHOD Operand(value AS USUAL) AS System.Decimal
+        IF value:IsCurrency
+            RETURN ((CURRENCY)value:Value):Value
+        ENDIF
+        RETURN RoundOperand(System.Convert.ToDecimal(value:Value, CultureInfo.InvariantCulture))
+
+    INTERNAL STATIC METHOD FromNumber(value AS USUAL) AS CURRENCY
+        TRY
+            VAR amount := Operand(value)
+            IF InRange(amount)
+                RETURN (CURRENCY)amount
+            ENDIF
+        CATCH AS OverflowException
+            NOP
+        END TRY
+        THROW SqlErrors.Create(SqlErrorCode.NumericOverflow, "Numeric overflow. Data was lost.")
+
+    INTERNAL STATIC METHOD Calculate(left AS USUAL, right AS USUAL, op AS XTokenType) AS CURRENCY
+        TRY
+            VAR a := Operand(left)
+            VAR b := Operand(right)
+            IF InRange(a) .AND. InRange(b)
+                LOCAL amount AS System.Decimal
+                SWITCH op
+                CASE XTokenType.PLUS
+                    amount := a + b
+                CASE XTokenType.MINUS
+                    amount := a - b
+                CASE XTokenType.MULT
+                    amount := Math.Round(a * b, 4, MidpointRounding.ToEven)
+                OTHERWISE
+                    amount := Math.Round(a / b, 4, MidpointRounding.ToEven)
+                END SWITCH
+                IF InRange(amount)
+                    RETURN (CURRENCY)amount
+                ENDIF
+            ENDIF
+        CATCH AS ArithmeticException
+            NOP
+        END TRY
+        THROW OutOfRange()
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     // CAST reads a decimal prefix. Currency accepts a leading dollar sign
     // and stops before an exponent.
@@ -60,7 +121,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR amount := parts["amount"]:Value
         IF money
-            RETURN Decimal.Parse(amount, NumberStyles.Float, CultureInfo.InvariantCulture)
+            IF Decimal.TryParse(amount, NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR number) .AND. ;
+               SqlCurrency.InRange(SqlCurrency.RoundOperand(number))
+                RETURN number
+            ENDIF
+            RETURN 0
         ENDIF
         RETURN Double.Parse(amount + parts["exponent"]:Value, NumberStyles.Float, CultureInfo.InvariantCulture)
 
@@ -263,10 +328,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN newVal
             ENDIF
             IF newVal:IsNumeric
-                RETURN (CURRENCY)System.Convert.ToDecimal(newVal:Value, CultureInfo.InvariantCulture)
+                RETURN SqlCurrency.FromNumber(newVal)
             ENDIF
             IF Decimal.TryParse(newVal:ToString():Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, OUT VAR parsedDecimal)
-                RETURN (CURRENCY)parsedDecimal
+                RETURN SqlCurrency.FromNumber(parsedDecimal)
             ENDIF
             RETURN (CURRENCY)0
         CASE DbFieldType.Logic

@@ -89,9 +89,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{1,(CURRENCY)0.0003m,(CURRENCY)-0.0003m,(CURRENCY)0.0001m}, {4,NULL,NULL,(CURRENCY)0.0001m}})
                 INSERT INTO ao_cost VALUES (9, m.large)
                 INSERT INTO ao_cost VALUES (9, m.large)
-                Check.ThrowsAny<OverflowException>({ =>
+                Check.Equal(1988u, Check.ThrowsAny<Error>({ =>
                     SELECT SUM(NVL(amt,amt)) FROM ao_cost WHERE grp=9 INTO CURSOR ao_out
-                })
+                }):SubCode)
                 Check.False(Used("ao_out"))
             }, disabled)
             RETURN

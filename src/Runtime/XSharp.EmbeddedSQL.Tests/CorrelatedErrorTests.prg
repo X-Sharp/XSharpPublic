@@ -254,8 +254,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR area := RuntimeState.Workareas:CurrentWorkarea
                 VAR count := RuntimeState.Workareas:OpenAliases:Count
                 _TALLY := 77
-                VAR failure := Check.ThrowsAny<OverflowException>(execute)
-                Check.Contains("Currency value is out of range.", failure:Message)
+                VAR failure := Check.ThrowsAny<Error>(execute)
+                Check.Equal(1988u, failure:SubCode)
                 Check.Equal(scans, SqlOptimizationCount("SharedCorrelationScans"))
                 Check.Equal(77, (INT)_TALLY)
                 Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)

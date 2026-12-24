@@ -358,5 +358,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Explicit Currency aliases", TRUE, {{$1,$0}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CurrencyArithmetic(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_rate (id I, rate N(10,5) NULL, dbl B(5) NULL, cash Y NULL)
+                INSERT INTO xp_rate VALUES (1,0.00004,0.00004,$10000)
+                INSERT INTO xp_rate VALUES (2,0.00005,0.00005,$10000)
+                INSERT INTO xp_rate VALUES (3,0.00006,0.00006,$10000)
+                INSERT INTO xp_rate VALUES (4,-0.00005,-0.00005,$10000)
+                INSERT INTO xp_rate VALUES (5,.NULL.,.NULL.,$10000)
+                SELECT id,rate*cash,cash*rate,dbl*cash,cash*dbl,CAST(rate AS Y)*10000 FROM xp_rate ORDER BY id INTO CURSOR xp_out
+                VerifyTable(5, "Currency operands are converted before multiplication", TRUE, ;
+                    {{1,$0,$0,$0,$0,$0},{2,$1,$1,$1,$1,$1},{3,$1,$1,$1,$1,$1},{4,-$1,-$1,-$1,-$1,-$1},{5,NULL,NULL,NULL,NULL,NULL}})
+                SELECT SUM(rate*cash),AVG(cash*dbl) FROM xp_rate WHERE id<4 INTO CURSOR xp_out
+                VerifyTable(1, "Currency totals", TRUE, {{$2,$0.6667}})
+                FOREACH VAR product IN <STRING>{"rate*cash","cash*rate","dbl*cash","cash*dbl","rate*$10000","$10000*rate"}
+                    __SqlSelect("SELECT id FROM xp_rate WHERE " + product + ">=1 ORDER BY id INTO CURSOR xp_out")
+                    VerifyTable(2, product, TRUE, {{2},{3}})
+                NEXT
+                __SqlSelect("SELECT $1+0.00005,0.00005-$1,$10000/1.00005,$0.0001*0.5,$0.0003/2,$0.0005/2," + ;
+                    "CAST(1.23445 AS Y),CAST('-1.23445' AS Y),0.00004*$10000,$10000*0.00005 FROM xp_rate WHERE id=1 INTO CURSOR xp_out")
+                VerifyTable(1, "Operand and result rounding", TRUE, {{$1.0001,-$0.9999,$9999.0001,$0,$0.0002,$0.0002,$1.2345,-$1.2345,$0,$1}})
+                __SqlSelect("SELECT -$922337203685477.5807-$0.0001,CAST('9999999999999999' AS Y) FROM xp_rate WHERE id=1 INTO CURSOR xp_out")
+                VerifyTable(1, "Signed result range and overflowing text", TRUE, {{(CURRENCY)-922337203685477.5808m,$0}})
+                Check.Equal(39u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT CAST(9999999999999999 AS Y) FROM xp_rate INTO CURSOR xp_out") }):SubCode)
+                FOREACH VAR expr IN <STRING>{"$1/0","$1/0.00004","-$922337203685477.5807-$0.0002","$500000000000000*2","$922337203685477.5807+$0.0001"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + expr + " FROM xp_rate INTO CURSOR xp_out") })
+                    Check.Equal(1988u, failure:SubCode)
+                NEXT
+                Check.Equal(39u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE xp_rate SET cash=9999999999999999") }):SubCode)
+                CREATE CURSOR xp_copy (id I, val Y NULL)
+                INSERT INTO xp_copy SELECT id,rate FROM xp_rate
+                SELECT id,val FROM xp_copy ORDER BY id INTO CURSOR xp_out
+                VerifyTable(5, "Batch Currency assignments", TRUE, {{1,$0},{2,$0.0001},{3,$0.0001},{4,-$0.0001},{5,NULL}})
+                UPDATE xp_rate SET cash=rate*cash WHERE rate*cash>=1
+                Check.Equal(2, (INT)_TALLY)
+                DELETE FROM xp_rate WHERE rate*cash<0
+                Check.Equal(1, (INT)_TALLY)
+                SELECT id,cash FROM xp_rate WHERE id<4 ORDER BY id INTO CURSOR xp_out
+                VerifyTable(3, "Currency writes", TRUE, {{1,$10000},{2,$1},{3,$1}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

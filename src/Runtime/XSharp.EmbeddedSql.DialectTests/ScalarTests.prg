@@ -25,6 +25,18 @@ FUNCTION CheckScalarProjections() AS VOID
     SELECT stamp + 1 AS tomorrow FROM scalar_src WHERE id = 2 INTO CURSOR scalar_time
     Assert.Equal(System.DateTime{2024, 3, 1, 12, 34, 56}, (System.DateTime)FieldGet(1))
     DbCloseArea()
+    CREATE CURSOR scalar_fp (dbl B(6), flt F(12,6))
+    INSERT INTO scalar_fp VALUES (1.234567, 1.234567)
+    SELECT dbl+0 AS dbval, flt+0 AS flval FROM scalar_fp INTO CURSOR scalar_scale
+    VAR fpFields := DbStruct()
+    FOR VAR pos := 1 TO 2
+        Assert.Equal(20, (INT)fpFields[pos,3])
+        Assert.Equal(4, (INT)fpFields[pos,4])
+        Assert.Equal((REAL8)1.2346, (REAL8)FieldGet(pos), 6)
+    NEXT
+    DbCloseArea()
+    DbCloseArea("scalar_fp")
+    DbSelectArea("scalar_src")
     Assert.Equal(System.DateTime{2024, 3, 1}, DTOT(SToD("20240229")))
     SELECT id, ISNULL(UPPER(opt)) AS missing, NVL(INT(qty),99) AS amount ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_nulls

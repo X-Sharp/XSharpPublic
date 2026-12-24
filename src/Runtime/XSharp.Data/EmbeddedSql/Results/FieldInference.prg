@@ -303,7 +303,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
-        VAR dialectField := SqlDialectEvaluator.Current:ArithmeticField(expression, leftDefinition, rightDefinition)
+        VAR dialect := SqlDialectEvaluator.Current
+        VAR dialectField := dialect:ArithmeticField(expression, leftDefinition, rightDefinition)
         IF dialectField != NULL
             RETURN dialectField
         ENDIF
@@ -329,12 +330,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
             LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
-            IF (leftType != "N" .AND. leftType != "I") .OR. ;
-               (rightType != "N" .AND. rightType != "I")
+            VAR hasDouble := leftType == "B" .OR. rightType == "B"
+            VAR floating := hasDouble .OR. leftType == "F" .OR. rightType == "F"
+            IF (floating .AND. !dialect:PreserveFloatScale(opType)) .OR. leftType == "Y" .OR. rightType == "Y"
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS
-                VAR sign := IIF(opType == XTokenType.MINUS, 1, 0)
+                VAR sign := IIF(opType == XTokenType.MINUS .AND. !floating, 1, 0)
                 numericWidth := Math.Max(leftWidth - leftDecimals, rightWidth - rightDecimals + sign) + numericDecimals + 1
             ELSEIF opType == XTokenType.MULT
                 numericWidth := leftWidth + rightWidth + IIF(leftDecimals == 0 .OR. rightDecimals == 0, 1, 0)
@@ -351,7 +353,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         IIF(leftDecimals > 0 .OR. rightDecimals > 0, 1, 0)
                 ENDIF
             ENDIF
-            numericWidth := Math.Min(20, Math.Max(numericDecimals + IIF(numericDecimals > 0, 2, 1), numericWidth))
+            // Double's eight bytes describe storage, not the printable width.
+            numericWidth := IIF(hasDouble, 20, Math.Min(20, Math.Max(numericDecimals + IIF(numericDecimals > 0, 2, 1), numericWidth)))
             RETURN SqlFieldDefinition{NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         IF (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS)

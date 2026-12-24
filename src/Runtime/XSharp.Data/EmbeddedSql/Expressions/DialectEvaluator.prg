@@ -28,6 +28,9 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         RETURN NULL
 
+    INTERNAL VIRTUAL METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
+        RETURN FALSE
+
     INTERNAL VIRTUAL METHOD ArithmeticField(expression AS SqlBinaryExpressionContext, ;
         lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition
         RETURN NULL
@@ -50,6 +53,9 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
             RETURN {|a,b| TemporalOperation(a, b, TRUE)}
         END SWITCH
         RETURN NULL
+
+    INTERNAL OVERRIDE METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
+        RETURN op == XTokenType.PLUS .OR. op == XTokenType.MINUS .OR. op == XTokenType.MULT .OR. op == XTokenType.DIV
 
     INTERNAL OVERRIDE METHOD ArithmeticField(expression AS SqlBinaryExpressionContext, ;
         lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition

@@ -161,5 +161,59 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 END TRY
             }, disabled)
             RETURN
+
+        PRIVATE STATIC METHOD VerifyPreciseRows() AS VOID
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal((REAL8)1.234567, (REAL8)FieldGet(1), 6)
+            DbSkip()
+            Check.Equal((REAL8)1.234568, (REAL8)FieldGet(1), 6)
+            DbCloseArea()
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FloatingPointPrecision(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fp_src (id I, dbl B(6), flt F(12,6), amt N(12,6))
+                INSERT INTO fp_src VALUES (1,1.234567,1.234567,1.234567)
+                INSERT INTO fp_src VALUES (2,1.234568,1.234568,1.234568)
+                SELECT dbl+0, flt+0, dbl*amt, flt*amt, flt-flt, dbl/2, flt/2, dbl+$1 FROM fp_src WHERE id=1 INTO CURSOR fp_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "N", 20, 6, FALSE)
+                VerifySchemaColumn(schema, 2, "N", 13, 6, FALSE)
+                VerifySchemaColumn(schema, 3, "N", 20, 12, FALSE)
+                VerifySchemaColumn(schema, 4, "N", 20, 12, FALSE)
+                VerifySchemaColumn(schema, 5, "N", 13, 6, FALSE)
+                VerifySchemaColumn(schema, 6, "N", 20, 6, FALSE)
+                VerifySchemaColumn(schema, 7, "N", 12, 6, FALSE)
+                VerifySchemaColumn(schema, 8, "Y", 8, 4, FALSE)
+                Check.Equal((REAL8)1.524155677489, (REAL8)FieldGet(3), 12)
+                Check.Equal((REAL8)1.524155677489, (REAL8)FieldGet(4), 12)
+                DbCloseArea()
+                CREATE CURSOR fp_dest (id I, val N(12,6))
+                INSERT INTO fp_dest VALUES (1,0)
+                INSERT INTO fp_dest VALUES (2,0)
+                FOREACH VAR col IN <STRING>{"dbl","flt"}
+                    VAR expr := col + "+0"
+                    __SqlSelect("SELECT DISTINCT " + expr + " FROM fp_src ORDER BY 1 INTO CURSOR fp_out")
+                    VerifyPreciseRows()
+                    __SqlSelect("SELECT id FROM fp_src WHERE " + expr + "<1.2345675 INTO CURSOR fp_out")
+                    VerifyTable(1, "Raw predicate", TRUE, {{1}})
+                    __SqlSelect("SELECT v FROM (SELECT " + expr + " AS v FROM fp_src) d ORDER BY 1 INTO CURSOR fp_out")
+                    VerifyPreciseRows()
+                    __SqlSelect("SELECT SUM(" + expr + ") FROM fp_src INTO CURSOR fp_out")
+                    Check.Equal((REAL8)2.469135, (REAL8)FieldGet(1), 6)
+                    DbCloseArea()
+                    UPDATE fp_dest SET val=0
+                    __SqlUpdate("UPDATE fp_dest SET val=(SELECT s." + expr + " FROM fp_src s WHERE s.id=fp_dest.id)")
+                    SELECT val FROM fp_dest ORDER BY id INTO CURSOR fp_out
+                    VerifyPreciseRows()
+                NEXT
+                SELECT CAST(NULL AS B(6))+flt FROM fp_src WHERE id=1 INTO CURSOR fp_out
+                VerifyTable(1, "Typed NULL", TRUE, {{NULL}})
+                SELECT dbl*amt FROM fp_src WHERE .F. INTO CURSOR fp_out
+                VerifySchemaColumn(DbStruct(), 1, "N", 20, 12, FALSE)
+                VerifyTable(0, "Empty input keeps precision", TRUE)
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

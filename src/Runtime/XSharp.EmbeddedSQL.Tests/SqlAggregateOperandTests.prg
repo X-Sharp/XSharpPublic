@@ -205,5 +205,36 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Scalar functions and nested aggregates remain valid", TRUE, {{1,FALSE},{2,FALSE}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD GroupedClauseErrors(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_values (id I, grp I, qty I)
+                VAR sql := "SELECT grp,COUNT(*) AS hits FROM ao_values GROUP BY grp"
+                FOR VAR pass := 1 TO 2
+                    CREATE CURSOR ao_bad (marker I)
+                    INSERT INTO ao_bad VALUES (77)
+                    IF pass == 2
+                        INSERT INTO ao_values VALUES (1,1,1)
+                        INSERT INTO ao_values VALUES (2,1,2)
+                        INSERT INTO ao_values VALUES (3,2,3)
+                    ENDIF
+                    FOREACH VAR ordering IN <STRING>{"qty","ao_values.qty","qty+1","ABS(qty)","grp,qty DESC","3"}
+                        ExpectError(sql+" ORDER BY "+ordering, 1808u)
+                    NEXT
+                    ExpectError(sql+" ORDER BY missing", 1806u)
+                    ExpectError(sql+" HAVING qty>0 ORDER BY id", 1803u)
+                    ExpectError("SELECT grp,qty FROM ao_values GROUP BY grp ORDER BY id", 1807u)
+                    ExpectError("SELECT COUNT(*) FROM ao_values ORDER BY qty", 1808u)
+                    ExpectError("SELECT grp,MAX(id) AS qty FROM ao_values GROUP BY grp ORDER BY qty", 1808u)
+                    DbSelectArea("ao_bad")
+                    VerifyTable(1, "Grouped validation preserves the target", TRUE, {{77}})
+                NEXT
+                SELECT grp,MAX(id) AS qty FROM ao_values GROUP BY grp ORDER BY 2 DESC INTO CURSOR ao_out
+                VerifyTable(2, "Ordinal takes the projected value", TRUE, {{2,3},{1,2}})
+                SELECT grp,MAX(id) AS biggest FROM ao_values GROUP BY grp HAVING MAX(id)>0 ORDER BY biggest DESC INTO CURSOR ao_out
+                VerifyTable(2, "Unambiguous alias remains valid", TRUE, {{2,3},{1,2}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

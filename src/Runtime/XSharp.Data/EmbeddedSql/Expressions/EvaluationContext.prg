@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 
@@ -21,7 +22,7 @@ INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL DirectFieldScope AS SqlAliasScope
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL GroupScope AS SqlGroupEvaluationScope
-    INTERNAL CompilingHaving AS LOGIC
+    INTERNAL GroupColumnError := SqlErrorCode.InvalidGroupByClause AS SqlErrorCode
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
 
     INTERNAL CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, ;

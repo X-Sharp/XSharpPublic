@@ -197,9 +197,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 state:SubqueryResults, state:GroupScope, expressionContext:NullExtendedTables, TRUE}
         ENDIF
         IF selectCtx:HavingClause != NULL
-            expressionContext:CompilingHaving := TRUE
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidHavingClause
             state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
-            expressionContext:CompilingHaving := FALSE
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
         ENDIF
         IF state:AggregateMode
             CompileProjectionEvaluators(projections, expressionContext)
@@ -209,6 +209,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
         IF plan:HasOrderBy
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
                 VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections, selectCtx:TableAliases)
@@ -221,6 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         orderItem:Expression, expressionContext))
                 ENDIF
             NEXT
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
         ENDIF
         RETURN
 END CLASS

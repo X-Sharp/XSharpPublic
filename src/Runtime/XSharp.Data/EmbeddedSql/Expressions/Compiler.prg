@@ -115,9 +115,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
 
             IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
-                VAR code := IIF(context:CompilingHaving, ;
-                    SqlErrorCode.InvalidHavingClause, SqlErrorCode.InvalidGroupByClause)
-                THROW SqlErrors.Create(code, ;
+                THROW SqlErrors.Create(context:GroupColumnError, ;
                     "Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate")
             ENDIF
         ENDIF

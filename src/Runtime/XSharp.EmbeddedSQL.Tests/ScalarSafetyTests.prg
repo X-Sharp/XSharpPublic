@@ -102,10 +102,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 PRIVATE wanted := 7
                 VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
                 VAR executions := SqlOptimizationCount("ScalarExecutions")
-                // SPACE has dynamic width. The first result opens m, so the next row must
+                // ABS needs the host evaluator and keeps the width dynamic. Opening m must
                 // validate m.wanted again even though it repeats the first key.
                 VAR failure := Check.ThrowsAny<Error>({ =>
-                    SELECT SPACE(o.seq) AS filler FROM sc_outer o WHERE 7 = ;
+                    SELECT SPACE(ABS(o.seq)) AS filler FROM sc_outer o WHERE 7 = ;
                         (SELECT a.grp FROM sc_left a WHERE a.id = o.id AND a.grp = m.wanted GROUP BY a.grp) INTO CURSOR m
                 })
                 Check.Contains("Unknown table alias in subquery", failure:Message)

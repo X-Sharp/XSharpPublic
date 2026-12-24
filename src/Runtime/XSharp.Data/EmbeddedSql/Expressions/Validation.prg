@@ -101,6 +101,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF !SqlExpressionAnalysis.IsNullLiteralExpression(arg)
                         ValidateProjectionType(arg, scope, query, needsType .AND. ;
                             (kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. kind == XTokenType.FN_ABS))
+                        IF fox .AND. needsType
+                            SqlVfpDialectEvaluator.ValidateDimension(kind, i, arg, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
+                        ENDIF
                         VAR accepted := SqlFunctionInference.ArgumentTypes(kind, i)
                         IF fox .AND. accepted != NULL
                             VAR field := InferScalarProjectionFieldDefinition(arg, scope, query:DerivedTables)

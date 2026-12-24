@@ -1,0 +1,177 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING XSharp.Data.Query
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+// FoxPro sizes character expressions before the scan. Use the declared field
+// width through TRIM and case conversions, and sample only safe operands.
+INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
+    PRIVATE STATIC METHOD Dimension(inference AS SqlFunctionInference, expr AS SqlExpressionContext, amount OUT INT) AS LOGIC
+        IF SqlExpressionAnalysis.TryExtractIntLiteral(expr, OUT amount)
+            RETURN TRUE
+        ENDIF
+        IF inference:TrySample(expr, OUT VAR value, TRUE)
+            IF SqlExpressionPlan.IsUnknown(value)
+                amount := 0
+                RETURN TRUE
+            ENDIF
+            IF value:IsNumeric
+                amount := (INT)Math.Max((REAL8)Int32.MinValue, Math.Min((REAL8)Int32.MaxValue, Math.Truncate((REAL8)value)))
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        RETURN FALSE
+
+    INTERNAL STATIC METHOD ValidateDimension(kind AS XTokenType, index AS INT, arg AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
+        SWITCH kind
+        CASE XTokenType.FN_STR
+            IF index > 0 .AND. Dimension(inference, arg, OUT VAR format) .AND. (format < 0 .OR. format > IIF(index == 1, 237, 18))
+                THROW SqlErrors.Create(SqlErrorCode.InvalidStrFormat, "Width or decimal place argument is invalid.")
+            ENDIF
+        CASE XTokenType.FN_REPLICATE
+        CASE XTokenType.FN_SPACE
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
+            IF index == IIF(kind == XTokenType.FN_SPACE, 0, 1) .AND. Dimension(inference, arg, OUT VAR size) .AND. size < 0
+                IF kind == XTokenType.FN_REPLICATE
+                    THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
+                ENDIF
+                THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+            ENDIF
+        END SWITCH
+        RETURN
+
+    PRIVATE STATIC METHOD TextWidth(inference AS SqlFunctionInference, expr AS SqlExpressionContext, field AS SqlFieldDefinition) AS INT
+        IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
+            IF SqlExpressionContext.Unwrap(expr) IS SqlLiteralExpressionContext VAR literal
+                RETURN literal:DecodeString():Length
+            ENDIF
+            RETURN field:Width
+        ENDIF
+        IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value, TRUE)
+            RETURN value:ToString():Length
+        ENDIF
+        RETURN -1
+
+    PRIVATE STATIC METHOD SizedText(width AS INT, source := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
+        RETURN SqlFunctionInference.Definition(IIF(source?:FieldType == DbFieldType.VarChar, "V", "C"), Math.Max(1, Math.Min(254, width)))
+
+    INTERNAL OVERRIDE METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
+        VAR args := fn:Exprs
+        VAR kind := fn:FunctionToken:Type
+        SWITCH kind
+        CASE XTokenType.FN_SPACE
+            IF args?:Count == 1 .AND. Dimension(inference, args[0], OUT VAR spaces)
+                RETURN SizedText(spaces)
+            ENDIF
+        CASE XTokenType.FN_STR
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_REPLICATE
+        CASE XTokenType.FN_SUBSTR
+        CASE XTokenType.FN_STUFF
+            IF args == NULL .OR. args:Count < 2 .OR. !Dimension(inference, args[1], OUT VAR size)
+                RETURN NULL
+            ENDIF
+            SWITCH kind
+            CASE XTokenType.FN_STR
+            CASE XTokenType.FN_PADR
+            CASE XTokenType.FN_PADL
+            CASE XTokenType.FN_PADC
+                RETURN SizedText(size)
+            END SWITCH
+            VAR source := inference:Argument(args[0])
+            IF kind == XTokenType.FN_LEFT .OR. kind == XTokenType.FN_RIGHT
+                RETURN SizedText(size, source)
+            ENDIF
+            VAR width := TextWidth(inference, args[0], source)
+            IF width < 0
+                RETURN NULL
+            ENDIF
+            IF kind == XTokenType.FN_REPLICATE
+                RETURN SizedText(Math.Min(254, width) * Math.Max(0, Math.Min(254, size)), source)
+            ENDIF
+            VAR count := width
+            IF args:Count > 2 .AND. !Dimension(inference, args[2], OUT count)
+                RETURN NULL
+            ENDIF
+            VAR available := Math.Max(0, width - (Math.Max(1, size) - 1))
+            IF kind == XTokenType.FN_SUBSTR
+                RETURN SizedText(IIF(size < 1, 0, Math.Min(count, available)), source)
+            ENDIF
+            IF args:Count == 4
+                VAR inserted := TextWidth(inference, args[3], inference:Argument(args[3]))
+                IF inserted >= 0
+                    RETURN SizedText(width - Math.Min(available, Math.Max(0, count)) + inserted, source)
+                ENDIF
+            ENDIF
+        CASE XTokenType.FN_STRTRAN
+            IF args != NULL .AND. args:Count >= 2 .AND. args:Count <= 5
+                RETURN TranslationField(fn, inference)
+            ENDIF
+        END SWITCH
+        RETURN NULL
+
+    PRIVATE STATIC METHOD TranslationField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
+        VAR args := fn:Exprs
+        VAR expr := SqlExpressionContext.Unwrap(args[0])
+        DO WHILE expr IS SqlFunctionCallExpressionContext VAR trim .AND. trim:Exprs?:Count == 1
+            SWITCH trim:FunctionToken:Type
+            CASE XTokenType.FN_ALLTRIM
+            CASE XTokenType.FN_TRIM
+            CASE XTokenType.FN_LTRIM
+            CASE XTokenType.FN_RTRIM
+                expr := SqlExpressionContext.Unwrap(trim:Exprs[0])
+            OTHERWISE
+                RETURN NULL
+            END SWITCH
+        ENDDO
+        IF !inference:TrySample(expr, OUT VAR value, TRUE) .OR. !value:IsString .OR. ;
+           !inference:TrySample(args[1], OUT VAR search, TRUE) .OR. !search:IsString
+            RETURN NULL
+        ENDIF
+        VAR source := inference:Argument(args[0])
+        VAR width := TextWidth(inference, args[0], source)
+        VAR inserted := 0
+        IF args:Count >= 3
+            inserted := TextWidth(inference, args[2], inference:Argument(args[2]))
+        ENDIF
+        VAR start := 1
+        VAR count := Int32.MaxValue
+        IF width < 0 .OR. inserted < 0 .OR. (args:Count >= 4 .AND. !Dimension(inference, args[3], OUT start)) .OR. ;
+           (args:Count >= 5 .AND. !Dimension(inference, args[4], OUT count))
+            RETURN NULL
+        ENDIF
+        // Count non-overlapping replacements without allocating the expanded text.
+        VAR text := (STRING)value
+        VAR needle := (STRING)search
+        VAR offset := 0
+        DO WHILE needle:Length > 0 .AND. count > 0
+            offset := text:IndexOf(needle, offset, StringComparison.Ordinal)
+            IF offset < 0
+                EXIT
+            ENDIF
+            offset += needle:Length
+            start--
+            IF start <= 0
+                width += inserted - needle:Length
+                count--
+            ENDIF
+        ENDDO
+        RETURN SizedText(width, source)
+END CLASS
+
+END NAMESPACE

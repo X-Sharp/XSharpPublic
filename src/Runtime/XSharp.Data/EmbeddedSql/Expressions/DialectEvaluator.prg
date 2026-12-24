@@ -28,6 +28,9 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         RETURN NULL
 
+    INTERNAL VIRTUAL METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
+        RETURN NULL
+
     INTERNAL VIRTUAL METHOD NumericFunctionWidth(kind AS XTokenType, width AS INT) AS INT
         RETURN width
 
@@ -50,7 +53,7 @@ END CLASS
 
 // SQL-local VFP compatibility. Retire each override when the corresponding
 // runtime operator and its projection metadata agree with VFP.
-INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
+INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
     INTERNAL OVERRIDE METHOD RequiresOperand(code AS STRING) AS LOGIC
         RETURN code == "T" .OR. code == "D" .OR. code == "X" .OR. SUPER:RequiresOperand(code)
 

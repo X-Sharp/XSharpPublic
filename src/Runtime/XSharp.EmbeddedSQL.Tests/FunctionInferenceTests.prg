@@ -8,13 +8,90 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CharacterWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sizes (id I, txt C(6), v V(4), note M)
+                INSERT INTO sizes VALUES (1,"abc","abc","abcdef")
+                INSERT INTO sizes VALUES (2,"ab","ab","ab")
+                INSERT INTO sizes VALUES (3,"axy","axy","axy")
+                INDEX ON id TAG byid DESCENDING
+                DbGoTo(3)
+                FOREACH VAR predicate IN <STRING>{"id=2","id<0"}
+                    __SqlSelect("SELECT LEFT(txt,id) AS a, RIGHT(txt,2+id) AS b, SUBSTR(txt,id+1) AS c, " + ;
+                        "SUBSTR(txt,1,id) AS d, SPACE(id+1) AS e, STR(id,id+2) AS f, PADR(txt,id) AS g, " + ;
+                        "PADL(txt,id+2) AS h, PADC(txt,id+3) AS j, REPLICATE(ALLTRIM(txt),id) AS k, " + ;
+                        "STUFF(txt,3,9,'X') AS l, STRTRAN(ALLTRIM(txt),'a','long') AS m, " + ;
+                        "STRTRAN(txt,' ','xx',2,1) AS n, STRTRAN(txt,'ab','X') AS o, " + ;
+                        "LEFT(v,8) AS p, SUBSTR(v,2) AS q, REPLICATE(note,2) AS r " + ;
+                        "FROM sizes WHERE " + predicate + " INTO CURSOR fn_out")
+                    VAR schema := DbStruct()
+                    VAR i := 0
+                    FOREACH VAR width IN <INT>{1,3,5,1,2,3,1,3,4,6,3,9,7,5,8,3,12}
+                        i++
+                        VerifySchemaColumn(schema,i,IIF(i==15 .OR. i==16,"V","C"),width,0,FALSE)
+                    NEXT
+                    DbCloseArea()
+                NEXT
+                SELECT LEFT(txt,SqlDynamicThrowUdf(id)) AS unsafe FROM sizes WHERE id<0 INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"C",50,0,TRUE)
+                DbCloseArea()
+                SELECT DISTINCT LEFT(txt,id) AS val FROM sizes WHERE id>1 ORDER BY val INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"C",1,0,FALSE)
+                VerifyTable(1,"Truncate before DISTINCT",TRUE,{{"a"}})
+                SELECT TOP 1 d.val FROM (SELECT SUBSTR(txt,1,id) AS val FROM sizes WHERE id>1) d ;
+                    ORDER BY d.val INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"C",1,0,FALSE)
+                VerifyTable(2,"TOP retains ties after projection",TRUE,{{"a"},{"a"}})
+                SELECT MAX(PADR(txt,id)) AS val FROM sizes GROUP BY id ORDER BY id INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"C",1,0,TRUE)
+                VerifyTable(3,"Grouped width",TRUE,{{"a"},{"a"},{"a"}})
+                CREATE CURSOR dest (val C(6))
+                INSERT INTO dest SELECT LEFT(txt,id) FROM sizes WHERE id=2
+                SELECT val FROM dest UNION ALL SELECT LEFT(txt,id) FROM sizes WHERE id=3 INTO CURSOR fn_out
+                VerifyTable(2,"Insert and union consume projected text",TRUE,{{"a"},{"a"}})
+                SELECT LEN((SELECT LEFT(txt,id) FROM sizes WHERE id=2)) AS n FROM dest INTO CURSOR fn_out
+                VerifyTable(1,"Scalar width",TRUE,{{1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CharacterLimits(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sizes (id I NULL, txt C(6))
+                SELECT LEFT(txt,id), SUBSTR(txt,8), SPACE(0), REPLICATE(txt,0), SPACE(256) FROM sizes INTO CURSOR fn_out
+                FOR VAR i := 1 TO 5
+                    VerifySchemaColumn(DbStruct(),i,"C",IIF(i==5,254,1),0,i==1)
+                NEXT
+                DbCloseArea()
+                INSERT INTO sizes VALUES (.NULL.,"abc")
+                SELECT LEFT(txt,id), SUBSTR(txt,1,id), SPACE(id) FROM sizes INTO CURSOR fn_out
+                FOR VAR i := 1 TO 3
+                    VerifySchemaColumn(DbStruct(),i,"C",1,0,TRUE)
+                NEXT
+                VerifyTable(1,"NULL dimensions",TRUE,{{NULL,NULL,NULL}})
+                FOREACH VAR expr IN <STRING>{"SPACE(-1)","PADL(txt,-1)","STR(id,238)","STR(id,5,-1)","REPLICATE(txt,-1)"}
+                    VAR code := IIF(expr:StartsWith("STR"),1908u,IIF(expr:StartsWith("REP"),1903u,11u))
+                    Check.Equal((DWORD)code, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM sizes WHERE .F. INTO CURSOR fn_out")
+                    }):SubCode)
+                NEXT
+                FOREACH VAR expr IN <STRING>{"SPACE(256)","REPLICATE('ab',128)","PADL(txt,256)"}
+                    Check.Equal(1903u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM sizes INTO CURSOR fn_out")
+                    }):SubCode)
+                    Check.False(Used("fn_out"))
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NestedFields(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR fn_rows (id I, txt C(6), amount N(6,2), price Y, opt C(5) NULL)
                 INSERT INTO fn_rows VALUES (1, "Ab", 1.25, $2.50, .NULL.)
                 FOREACH VAR predicate IN <STRING>{"id < 0", "id = 1"}
                     SELECT LEFT(UPPER(txt), 254) AS ShortTxt, ;
-                        REPLICATE('ab', 127) AS LastChar, REPLICATE('abc', 85) AS FirstMemo, ;
+                        REPLICATE('ab', 127) AS LastChar, REPLICATE('abc', 85) AS Capped, ;
                         ROUND(ABS(amount), 12) AS WideNum, ROUND(price, 2) AS MoneyVal, ;
                         ICASE(id = 1, IIF(id > 0, PADR('x', 3), 'hello'), id = 2, 'word', 'longest') AS WithDef, ;
                         ICASE(id = 1, .NULL., id = 2, 'word') AS NoDef, ;
@@ -22,9 +99,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         LOWER(NVL(opt, 'missing')) AS Coalesced ;
                         FROM fn_rows WHERE &predicate INTO CURSOR fn_out
                     VAR schema := DbStruct()
-                    VerifySchemaColumn(schema, 1, "C", 6, 0, FALSE)
+                    VerifySchemaColumn(schema, 1, "C", 254, 0, FALSE)
                     VerifySchemaColumn(schema, 2, "C", 254, 0, FALSE)
-                    VerifySchemaColumn(schema, 3, "M", 4, 0, FALSE)
+                    VerifySchemaColumn(schema, 3, "C", 254, 0, FALSE)
                     VerifySchemaColumn(schema, 4, "N", 12, 10, FALSE)
                     VerifySchemaColumn(schema, 5, "Y", 8, 4, FALSE)
                     VerifySchemaColumn(schema, 6, "C", 3, 0, FALSE)
@@ -35,7 +112,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     IF !Eof()
                         Check.Equal("AB", AllTrim((STRING)FieldGet(1)))
                         Check.Equal(254, ((STRING)FieldGet(2)):Length)
-                        Check.Equal(255, ((STRING)FieldGet(3)):Length)
+                        Check.Equal(254, ((STRING)FieldGet(3)):Length)
                         Check.Equal(1.25, Convert.ToDouble(FieldGet(4)))
                         Check.Equal("x", AllTrim((STRING)FieldGet(6)))
                         Check.True(IsNull(FieldGet(7)))
@@ -134,7 +211,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR schema := DbStruct()
                 VerifySchemaColumn(schema, 1, "N", 20, 0, FALSE)
                 VerifySchemaColumn(schema, 2, "N", 20, 10, FALSE)
-                VerifySchemaColumn(schema, 3, "C", 50, 0, FALSE)
+                VerifySchemaColumn(schema, 3, "C", 1, 0, FALSE)
                 VerifySchemaColumn(schema, 4, "C", 50, 0, TRUE)
                 Check.Equal(0, (INT)_TALLY)
                 DbCloseArea()

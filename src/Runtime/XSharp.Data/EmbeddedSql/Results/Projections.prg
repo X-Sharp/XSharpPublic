@@ -29,6 +29,7 @@ INTERNAL STRUCTURE SqlProjectionBinding
     INTERNAL MembershipType AS STRING
     INTERNAL CheckValues AS LOGIC
     PRIVATE _conversion AS SqlFieldDefinition
+    PRIVATE _checkLength AS LOGIC
 
     INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         membership := FALSE AS LOGIC, incompatible := FALSE AS LOGIC)
@@ -40,6 +41,9 @@ INTERNAL STRUCTURE SqlProjectionBinding
                 SELF:TypeState := IIF(incompatible, SqlProjectionType.Incompatible, SqlProjectionType.Unknown)
             ENDIF
         ENDIF
+        SELF:_checkLength := !membership .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+            (column?:FieldType == DbFieldType.Character .OR. column?:FieldType == DbFieldType.VarChar) .AND. ;
+            SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext
         SELF:_conversion := IIF(membership, SqlSelectProjection.NumericConversion(expression, column), ;
             SqlSelectProjection.ProjectionConversion(expression, column))
         RETURN
@@ -54,6 +58,9 @@ INTERNAL STRUCTURE SqlProjectionBinding
             ELSE
                 value := SqlVfpDialectEvaluator.ConditionalValue(value, SELF:Column)
             ENDIF
+        ENDIF
+        IF SELF:_checkLength .AND. value:IsString .AND. ((STRING)value):Length > 255
+            THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
         ENDIF
         RETURN SqlSelectProjection.ConvertValue(value, SELF:_conversion)
 END STRUCTURE

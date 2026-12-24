@@ -54,6 +54,8 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER IndexUniquenessViolation := 1884
     MEMBER TagNameTooLong := 1888
     MEMBER CannotDetermineColumnType := 1890
+    MEMBER StringTooLong := 1903
+    MEMBER InvalidStrFormat := 1908
     MEMBER CurrencyOutOfRange := 1988
     MEMBER InsertSelectColumnCountMismatch := 2119
     MEMBER CastDoesNotAcceptNull := 2159

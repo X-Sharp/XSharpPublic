@@ -30,7 +30,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         SELF:_schemaCache := schemaCache
         RETURN
 
-    PRIVATE METHOD Argument(expression AS SqlExpressionContext) AS SqlFieldDefinition
+    INTERNAL METHOD Argument(expression AS SqlExpressionContext) AS SqlFieldDefinition
         RETURN SqlEngine.InferScalarProjectionFieldDefinition(expression, SELF:_aliases, SELF:_derivedTables, ;
             SELF:_subqueryResults, SELF:_schemaCache)
 
@@ -284,7 +284,8 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.MAX
             RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible), NULL)
         END SWITCH
-        RETURN SELF:NumericField(tokenType, args, argCount) ?? SELF:CharacterField(tokenType, args, argCount)
+        RETURN SELF:NumericField(tokenType, args, argCount) ?? ;
+            SqlDialectEvaluator.Current:CharacterField(functionCall, SELF) ?? SELF:CharacterField(tokenType, args, argCount)
 
     PRIVATE STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING
         SWITCH tokenType
@@ -306,7 +307,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         END SWITCH
         RETURN NULL
 
-    // VFP sizes conditional results from physical record one, even if WHERE
+    // VFP sizes expressions from physical record one, even if WHERE
     // excludes it. Never run a callback, subquery or arbitrary macro to get a width.
     PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING, arithmetic AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)

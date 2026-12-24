@@ -467,5 +467,57 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Only literal wildcard rows were changed", TRUE, {{1,1,FALSE},{2,0,TRUE}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporalArithmetic(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ar_time (id I, stamp T NULL, baseval T, dayval D)
+                VAR origin := System.DateTime{2024, 2, 29, 23, 59, 59}
+                INSERT INTO ar_time VALUES (1, m.origin, m.origin, {^2024-02-29})
+                INSERT INTO ar_time VALUES (2, NULL, m.origin, {^2024-02-29})
+                SELECT t.stamp+1, 1 + t.stamp, t.stamp-0.5, (t.stamp+1.5)-t.baseval, ;
+                    t.dayval-0.6, t.dayval+1.9, t.dayval-{^2024-02-28} FROM ar_time t WHERE id=1 INTO CURSOR ar_out
+                Check.Equal(origin:AddSeconds(1), (System.DateTime)FieldGet(1))
+                Check.Equal(origin:AddSeconds(1), (System.DateTime)FieldGet(2))
+                Check.Equal(origin:AddSeconds(-1), (System.DateTime)FieldGet(3))
+                Check.Equal(2, (INT)FieldGet(4))
+                Check.True((DATE)FieldGet(5) == {^2024-02-28})
+                Check.True((DATE)FieldGet(6) == {^2024-03-01})
+                Check.Equal(1, (INT)FieldGet(7))
+                VAR fields := DbStruct()
+                Check.Equal(20, (INT)fields[4,3])
+                Check.Equal(0, (INT)fields[4,4])
+                DbCloseArea()
+                SELECT stamp+1,stamp-baseval FROM ar_time WHERE id=2 INTO CURSOR ar_out
+                VerifyTable(1, "NULL temporal operands", TRUE, {{NULL,NULL}})
+                SELECT CAST(stamp AS T)+1, {^2024-03-01 00:00:00}-stamp, ;
+                    {^2024-02-29 23:59:59}+1, {/:}+1, stamp-{/:} FROM ar_time WHERE id=1 INTO CURSOR ar_out
+                Check.Equal(origin:AddSeconds(1), (System.DateTime)FieldGet(1))
+                Check.Equal(1, (INT)FieldGet(2))
+                Check.Equal(origin:AddSeconds(1), (System.DateTime)FieldGet(3))
+                Check.True(Empty(FieldGet(4)))
+                Check.Equal(0, (INT)FieldGet(5))
+                DbCloseArea()
+                FOREACH VAR expr IN <STRING>{"stamp-dayval","dayval-stamp","stamp+stamp","stamp+$1","1-stamp"}
+                    VAR sql := "SELECT " + expr + " FROM ar_time WHERE .F. INTO CURSOR ar_bad"
+                    Check.Equal(107u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                NEXT
+                DbSelectArea("ar_time")
+                INDEX ON stamp TAG idxstamp
+                SELECT id FROM ar_time WHERE stamp={^2024-03-01 00:00:00}-1 INTO CURSOR ar_out
+                VerifyTable(1, "Index bound in seconds", TRUE, {{1}})
+                SELECT a.id FROM ar_time a JOIN ar_time b ON a.stamp+1=b.baseval+1 WHERE b.id=2 INTO CURSOR ar_out
+                VerifyTable(1, "Join offsets", TRUE, {{1}})
+                SELECT SUM((stamp+60)-baseval) FROM ar_time GROUP BY dayval INTO CURSOR ar_out
+                VerifyTable(1, "Aggregate of seconds", TRUE, {{60}})
+                UPDATE ar_time SET stamp=stamp+1 WHERE stamp-baseval=0
+                Check.Equal(1, (INT)_TALLY)
+                DELETE FROM ar_time WHERE stamp-baseval=1
+                Check.Equal(1, (INT)_TALLY)
+                SET DELETED OFF
+                SELECT id, DELETED() FROM ar_time ORDER BY id INTO CURSOR ar_out
+                VerifyTable(2, "Temporal writes", TRUE, {{1,TRUE},{2,FALSE}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

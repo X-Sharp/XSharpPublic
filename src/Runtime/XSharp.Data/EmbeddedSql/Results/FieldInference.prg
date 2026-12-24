@@ -303,6 +303,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
+        VAR dialectField := SqlDialectEvaluator.Current:ArithmeticField(expression, leftDefinition, rightDefinition)
+        IF dialectField != NULL
+            RETURN dialectField
+        ENDIF
         VAR leftType := FieldTypeCode(leftDefinition)
         VAR rightType := FieldTypeCode(rightDefinition)
         VAR opType := expression:Op:Type

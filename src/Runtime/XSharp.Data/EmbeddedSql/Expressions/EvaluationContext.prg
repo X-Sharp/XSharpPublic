@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// Supplies expression rendering details and per-execution subquery results to
 /// the SQL expression executor.
 INTERNAL CLASS SqlExpressionEvaluationContext
+    INTERNAL INITONLY Dialect := SqlDialectEvaluator.Current AS SqlDialectEvaluator
     INTERNAL CheckTarget AS IRdd
     INTERNAL UseSqlComparison := TRUE AS LOGIC
     INTERNAL ReuseValues AS LOGIC

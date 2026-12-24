@@ -7872,6 +7872,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         DbGoTop()
         Xunit.Assert.True((DATE)FieldGet(1) == {^2025-01-17})
         Xunit.Assert.Equal(9, Convert.ToInt32(FieldGet(2)))
+        Xunit.Assert.Equal(stamp1:AddSeconds(60), (System.DateTime)FieldGet(3))
         Xunit.Assert.Equal((CURRENCY)51.00m, (CURRENCY)FieldGet(4))
         Xunit.Assert.Equal(300, ((STRING)FieldGet(8)):Length)
         Xunit.Assert.True(IsNull(FieldGet(9)))

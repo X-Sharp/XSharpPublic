@@ -148,15 +148,19 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         RETURN found
 
     // A whole-expression macro can choose different overloads for literal
-    // and field operands. Keep Currency arithmetic in the SQL evaluator.
-    PRIVATE STATIC METHOD HasCurrencyOperand(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS LOGIC
+    // and field operands. Keep dialect-sensitive operations in SQL.
+    PRIVATE STATIC METHOD NeedsSqlArithmetic(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS LOGIC
         IF expression IS SqlLiteralExpressionContext VAR literal
-            RETURN literal:Token:Type == XTokenType.DOLLAR
+            RETURN context:Dialect:RequiresToken(literal:Token:Type)
         ELSEIF expression IS SqlNameExpressionContext
-            RETURN InferNullType(expression, context) == "Y"
+            RETURN context:Dialect:RequiresOperand(InferNullType(expression, context))
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary .AND. context:Dialect:RequiresToken(binary:Op:Type)
+            RETURN TRUE
+        ELSEIF expression IS SqlFunctionCallExpressionContext .AND. context:Dialect:RequiresOperand("X")
+            RETURN TRUE
         ENDIF
         LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasCurrencyOperand(child, context) })
+        expression:ForEachChild({ child => found := found .OR. NeedsSqlArithmetic(child, context) })
         RETURN found
 
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
@@ -221,7 +225,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         facts ??= SqlExpressionAnalysis.Analyze(expression)
         // A physical M->field needs to be evaluated before the macro binder resolves overloads.
         IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery .OR. ;
-           (facts:ContainsArithmetic .AND. HasCurrencyOperand(expression, context)) .OR. ;
+           (facts:ContainsArithmetic .AND. NeedsSqlArithmetic(expression, context)) .OR. ;
            (facts:ContainsFunction .AND. SqlAliasScope.HasTableName(context:TableAliases, "M"))
             RETURN CompilePredicateNode(expression, context)
         ENDIF
@@ -465,7 +469,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:OperatorToken := arithmeticExpression:Op
             node:Left := CompileOperand(arithmeticExpression:Left, context)
             node:Right := CompileOperand(arithmeticExpression:Right, context)
-            node:ValueEvaluator := CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
+            node:ValueEvaluator := context:Dialect:BindOperation(arithmeticExpression:Op:Type) ?? ;
+                CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
         ELSEIF expression IS SqlPrefixExpressionContext VAR valuePrefix
             node:Kind := SqlExpressionPlanKind.Prefix
             node:OperatorToken := valuePrefix:Op

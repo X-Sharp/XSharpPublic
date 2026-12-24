@@ -393,6 +393,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF binaryExpr:Op == NULL .OR. !binaryExpr:Op:Type:IsArithmeticOperator()
                 RETURN FALSE
             ENDIF
+            useSql := useSql .OR. RuntimeState.Dialect == XSharpDialect.FoxPro
             RETURN IsInvariantExpression(binaryExpr:Left, tableAliases, REF useSql) .AND. ;
                    IsInvariantExpression(binaryExpr:Right, tableAliases, REF useSql)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpr

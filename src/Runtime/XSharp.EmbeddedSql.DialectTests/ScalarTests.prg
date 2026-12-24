@@ -21,6 +21,10 @@ STATIC FUNCTION CreateScalarRows() AS VOID
 
 FUNCTION CheckScalarProjections() AS VOID
     CreateScalarRows()
+    // Host dialects retain X# DateTime offsets in days.
+    SELECT stamp + 1 AS tomorrow FROM scalar_src WHERE id = 2 INTO CURSOR scalar_time
+    Assert.Equal(System.DateTime{2024, 3, 1, 12, 34, 56}, (System.DateTime)FieldGet(1))
+    DbCloseArea()
     Assert.Equal(System.DateTime{2024, 3, 1}, DTOT(SToD("20240229")))
     SELECT id, ISNULL(UPPER(opt)) AS missing, NVL(INT(qty),99) AS amount ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_nulls

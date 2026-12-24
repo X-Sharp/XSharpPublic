@@ -10,6 +10,41 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Choice := "IIF(id=1,'a',IIF(id=2,'ac','ab'))" AS STRING
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnionVarchar(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_keys (id I)
+                INSERT INTO sp_keys VALUES (1)
+                CREATE CURSOR sp_data (id I, txt C(6))
+                INSERT INTO sp_data VALUES (1,"A")
+                VAR emptyArm := "SELECT CAST(txt AS V(8)) FROM sp_data WHERE id=9"
+                FOREACH VAR op IN <STRING>{" UNION ALL ", " UNION "}
+                    FOREACH VAR reverse IN <LOGIC>{FALSE,TRUE}
+                        VAR fixedArm := "SELECT d.txt FROM sp_data d WHERE d.id=p.id"
+                        VAR variableArm := "SELECT CAST('A  ' AS V(6)) FROM sp_data"
+                        VAR padded := IIF(reverse, emptyArm + op + fixedArm, fixedArm + op + emptyArm)
+                        VAR varying := IIF(reverse, emptyArm + op + variableArm, variableArm + op + emptyArm)
+                        __SqlSelect(i"SELECT LEN(({padded})) AS fixedLen, LEN(({varying})) AS varLen FROM sp_keys p INTO CURSOR sp_out")
+                        VerifyTable(1,"Keep fixed padding and explicit variable blanks",TRUE,{{6,3}})
+                    NEXT
+                NEXT
+                SELECT LEN((SELECT CAST('   ' AS V(6)) AS val FROM sp_data UNION ALL ;
+                        SELECT txt FROM sp_data WHERE id=9 UNION ALL SELECT txt FROM sp_data WHERE id=9 ORDER BY 1)) AS blankLen, ;
+                    LEN((SELECT CAST('A  ' AS V(6)) FROM sp_data UNION SELECT CAST('A' AS V(6)) FROM sp_data)) AS firstLen, ;
+                    LEN((SELECT CAST('' AS V(6)) FROM sp_data UNION ALL SELECT txt FROM sp_data WHERE id=9)) AS emptyLen, ;
+                    ISNULL((SELECT CAST(.NULL. AS V(6)) FROM sp_data UNION ALL SELECT txt FROM sp_data WHERE id=9)) AS missing ;
+                    FROM sp_keys INTO CURSOR sp_out
+                VerifyTable(1,"Ordering, deduplication, empty text and NULL",TRUE,{{3,3,0,TRUE}})
+                SELECT LEN((SELECT CAST('A'+CHR(9)+' ' AS V(6)) FROM sp_data UNION ALL ;
+                    SELECT txt FROM sp_data WHERE id=9 UNION ALL SELECT txt FROM sp_data WHERE id=9)) AS n ;
+                    FROM sp_keys INTO CURSOR sp_out
+                VerifyTable(1,"Intermediate widening keeps tabs and spaces",TRUE,{{3}})
+                SELECT id FROM sp_keys p WHERE 'A' IN (SELECT d.txt FROM sp_data d WHERE d.id=p.id ;
+                    UNION SELECT CAST('A  ' AS V(6)) FROM sp_data) INTO CURSOR sp_out
+                VerifyTable(1,"Membership still ignores trailing blanks",TRUE,{{1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CharacterKeys(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sp_data (id I)
@@ -74,7 +109,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     LEN((SELECT ALLTRIM(d.txt) FROM sp_data d WHERE d.id=p.id UNION ALL ;
                         SELECT CAST(e.txt AS M) FROM sp_var e WHERE e.id=9)) AS memoLen ;
                     FROM sp_keys p INTO CURSOR sp_out
-                VerifyTable(1, "Merged Varchar and Memo widths", TRUE, {{1,6}})
+                VerifyTable(1, "Merged Varchar and Memo widths", TRUE, {{6,6}})
                 Check.Equal(34u, Check.ThrowsAny<Error>({ =>
                     __SqlSelect("SELECT (" + fixedArm + " UNION SELECT CAST(txt AS M) FROM sp_var WHERE id=9) FROM sp_keys p INTO CURSOR sp_out")
                 }):SubCode)

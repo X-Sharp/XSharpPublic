@@ -20,7 +20,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD UnionBranchAt(query AS FoxSelectContext, index AS INT) AS FoxSelectContext
         RETURN IIF(index == 0, query, query:UnionBranches[index - 1])
 
-    PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
+    PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR cursors := List<SqlOwnedCursor>{selectCtx:UnionBranches:Count + 1}
@@ -38,6 +38,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Finish reading all branches before closing an existing destination.
         VAR streamAll := original:Rdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
             lastDistinct == 0 .AND. optimize
+        // Preserve Varchar expressions only for a single-column subquery.
+        // Ordinary UNION cursors keep their normal RDD storage semantics.
+        VAR capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
+            RuntimeState.Dialect == XSharpDialect.FoxPro
+        VAR rawBranches := IIF(capture .AND. streamAll, List<USUAL>[]{selectCtx:UnionBranches:Count + 1}, NULL)
         VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
         // Streaming skips the row buffer but must still apply intermediate
         // conversions, e.g. N(6,0) UNION ALL B(0) UNION ALL N(6,2).
@@ -52,7 +57,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branchIndex == 0
                     branch:TargetDatabase := selectCtx:TargetDatabase
                 ENDIF
-                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL))
+                VAR output := IIF(capture, SqlSelectOutputPlan{} { CaptureVarchar := TRUE }, NULL)
+                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output)
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 cursors:Add(SqlOwnedCursor{branchRdd})
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
@@ -69,6 +75,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                 ENDIF
                 IF streamAll
+                    IF capture
+                        rawBranches[branchIndex + 1] := output:RawValues
+                    ENDIF
                     IF branchIndex > 0 .AND. branchIndex < selectCtx:UnionBranches:Count
                         intermediate:Add((SqlFieldDefinition[])mergedStruct:Clone())
                     ENDIF
@@ -78,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlWorkarea.GoTopChecked(branchRdd)
                 DO WHILE !branchRdd:EoF
                     VAR values := USUAL[]{branchStruct:Length}
-                    ReadNextUnionRow(branchRdd, values, mergedStruct)
+                    ReadNextUnionRow(branchRdd, values, mergedStruct, output?:RawValues)
                     unionRows:Add(values)
                 ENDDO
                 IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
@@ -111,30 +120,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
             result := SqlOwnedCursor{resultRdd}
             SqlCursorSchema.ApplyFieldNames(resultRdd, mergedStruct)
-            LOCAL rowCount := IIF(streamAll, 0, unionRows:Count) AS LONG
+            VAR plan := SqlSelectOutputPlan{}{FieldList := mergedStruct}
+            IF capture
+                plan:CaptureSubquery(subquery)
+            ENDIF
             IF streamAll
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
                 VAR values := USUAL[]{mergedStruct:Length}
                 FOR VAR branchIndex := 0 TO cursors:Count - 1
                     VAR source := cursors[branchIndex]:GetRddRequired()
+                    VAR raw := IIF(capture, rawBranches[branchIndex + 1], NULL)
                     SqlWorkarea.GoTopChecked(source)
                     DO WHILE !source:EoF
-                        ReadNextUnionRow(source, values, mergedStruct, intermediate, branchIndex)
-                        SqlCursor.AppendResult(resultRdd, mergedStruct, values)
-                        rowCount++
+                        ReadNextUnionRow(source, values, mergedStruct, raw, intermediate, branchIndex)
+                        plan:AppendRow(resultRdd, values)
                     ENDDO
                 NEXT
             ELSEIF selectCtx:OrderByClause:Count > 0
-                WriteOrderedUnionRows(resultRdd, mergedStruct, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
+                WriteOrderedUnionRows(resultRdd, plan, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
             ELSE
                 FOREACH VAR row IN unionRows
-                    SqlCursor.AppendResult(resultRdd, mergedStruct, row)
+                    plan:AppendRow(resultRdd, row)
                 NEXT
             ENDIF
 
             SqlWorkarea.SelectAreaFast(resultRdd:Area)
             SqlWorkarea.GoTopChecked(resultRdd)
-            SetSqlTally(rowCount)
+            SetSqlTally(plan:WrittenRowCount)
         CATCH failure AS Exception
             statementFailure := failure
             result:TryClose(REF failures)
@@ -164,13 +176,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rows:RemoveRange(write, rows:Count - write)
         RETURN
 
-    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS SqlFieldDefinition[], ;
+    // Blank padding is insignificant for ordering, but remains part of the value.
+    PRIVATE STATIC METHOD UnionOrderKey(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
+        IF column:FieldType == DbFieldType.VarChar .AND. value:IsString
+            RETURN ((STRING)value):TrimEnd(c' ')
+        ENDIF
+        RETURN value
+
+    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, plan AS SqlSelectOutputPlan, ;
         unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
         longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
+            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, plan:FieldList, longFieldNames)
             orderFieldIndices[orderIndex + 1] := fieldIndex
         NEXT
 
@@ -183,7 +202,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR b := unionRows[right]
             FOR VAR i := 1 TO orderCount
                 VAR field := orderFieldIndices[i]
-                VAR difference := SqlSelectResultRowComparer.CompareKeyValues(a[field], b[field])
+                VAR column := plan:FieldList[field]
+                VAR difference := SqlSelectResultRowComparer.CompareKeyValues(UnionOrderKey(a[field], column), UnionOrderKey(b[field], column))
                 IF difference != 0
                     RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
                 ENDIF
@@ -191,14 +211,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN left:CompareTo(right)
         })
         FOREACH VAR orderedRow IN orderedRows
-            SqlCursor.AppendResult(resultRdd, firstStruct, unionRows[orderedRow])
+            plan:AppendRow(resultRdd, unionRows[orderedRow])
         NEXT
         RETURN
 
     PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
-        intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
+        raw AS List<USUAL>, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
         FOR LOCAL fieldIndex := 1 AS INT TO values:Length
-            VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
+            VAR fieldValue := IIF(raw == NULL, SqlValue.FromField(branchRdd:GetValue(fieldIndex)), raw[(INT)branchRdd:RecNo - 1])
             IF IsNil(fieldValue) .OR. fieldValue:IsNull
                 values[fieldIndex] := NULL
                 LOOP

@@ -150,10 +150,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL
         ENDIF
-        IF subquery == NULL .AND. state:SubqueryOutput != NULL .AND. state:SubqueryOutput:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
-           fieldList:Length == 1 .AND. (fieldList[1]:FieldType == DbFieldType.VarChar .OR. state:SubqueryOutput:Result:MembershipType != NULL)
-            outputPlan:RawSubquery := state:SubqueryOutput
-            state:SubqueryOutput:RawValues := List<USUAL>{}
+        IF subquery == NULL
+            outputPlan:CaptureSubquery(state:SubqueryOutput)
         ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
             CreateSelectOutputCursor(outputPlan)

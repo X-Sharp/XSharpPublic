@@ -142,7 +142,7 @@ INTERNAL CLASS SqlSelectProjection
         IF column?:FieldType == DbFieldType.Character
             RETURN PadCharacter(value, column:Width)
         ENDIF
-        IF column?:FieldType == DbFieldType.VarChar .AND. value:IsString
+        IF column?:FieldType == DbFieldType.VarChar .AND. value:IsString .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
             RETURN ((STRING)value):TrimEnd(c' ')
         ENDIF
         IF column?:FieldType == DbFieldType.Currency .AND. value:IsNumeric .AND. !value:IsCurrency

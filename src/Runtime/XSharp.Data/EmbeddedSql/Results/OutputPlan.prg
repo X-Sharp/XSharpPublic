@@ -70,7 +70,23 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
-    INTERNAL RawSubquery AS SqlSubqueryCursorExecution
+    INTERNAL CaptureVarchar AS LOGIC
+    INTERNAL RawValues AS List<USUAL>
+    PRIVATE _scalar AS LOGIC
+    PRIVATE _mixed AS LOGIC
+
+    INTERNAL METHOD CaptureSubquery(subquery AS SqlSubqueryCursorExecution) AS VOID
+        IF SELF:CaptureVarchar .AND. SELF:FieldList:Length == 1 .AND. SELF:FieldList[1]:FieldType == DbFieldType.VarChar
+            SELF:RawValues := List<USUAL>{}
+        ELSEIF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. SELF:FieldList:Length == 1
+            SELF:_mixed := subquery:Result:MembershipType != NULL
+            IF SELF:_mixed .OR. SELF:FieldList[1]:FieldType == DbFieldType.VarChar
+                SELF:_scalar := subquery:Kind == SqlInMemorySubqueryKind.Scalar
+                SELF:RawValues := List<USUAL>{}
+                subquery:RawValues := SELF:RawValues
+            ENDIF
+        ENDIF
+        RETURN
 
     INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
@@ -119,12 +135,12 @@ INTERNAL CLASS SqlSelectOutputPlan
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
         // A mixed membership list cannot be stored in a single typed DBF column.
-        IF SELF:RawSubquery == NULL .OR. SELF:RawSubquery:Result:MembershipType == NULL
+        IF !SELF:_mixed
             SqlCursor.AppendResult(rdd, SELF:FieldList, values)
         ENDIF
         // Preserve mixed values and VARCHAR trailing spaces after DISTINCT, sorting and TOP.
-        IF SELF:RawSubquery != NULL .AND. (SELF:WrittenRowCount == 0 .OR. SELF:RawSubquery:Kind == SqlInMemorySubqueryKind.ValueList)
-            SELF:RawSubquery:RawValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
+        IF SELF:RawValues != NULL .AND. (SELF:WrittenRowCount == 0 .OR. !SELF:_scalar)
+            SELF:RawValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
         ENDIF
         SELF:WrittenRowCount++
         RETURN

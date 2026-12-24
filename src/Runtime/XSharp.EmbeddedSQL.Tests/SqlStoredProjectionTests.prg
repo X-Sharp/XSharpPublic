@@ -427,5 +427,104 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 DbCloseArea()
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalPaths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I)
+                INSERT INTO sp_data VALUES (1)
+                INSERT INTO sp_data VALUES (2)
+                INDEX ON id TAG byid
+                DbGoTo(2)
+                FOREACH VAR sql IN <STRING>{ ;
+                    "SELECT DISTINCT IIF(id=1,'2',id) AS mixed FROM sp_data", ;
+                    "SELECT TOP 1 IIF(id=1,id,'x') AS mixed FROM sp_data ORDER BY id", ;
+                    "SELECT IIF(id=1,id,'x') AS mixed FROM sp_data GROUP BY id HAVING id=1", ;
+                    "SELECT IIF(id=1,id,'x') AS mixed FROM sp_data GROUP BY id HAVING .F.", ;
+                    "SELECT mixed FROM (SELECT IIF(id=1,'a',id) AS mixed FROM sp_data) d", ;
+                    "SELECT IIF(id=1,'a',id) AS mixed FROM sp_data UNION ALL SELECT 'a' FROM sp_data"}
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql + " INTO CURSOR sp_out") })
+                    Check.Equal(9u, failure:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("sp_out"))
+                    Check.Equal(2, (INT)RecNo())
+                NEXT
+                SELECT IIF(id=1,id,'x') AS mixed FROM sp_data WHERE id=1 GROUP BY id HAVING .T. INTO CURSOR sp_out
+                VerifyTable(1, "WHERE removes incompatible rows before grouping", TRUE, {{1}})
+                SELECT IIF(id=1,id,SqlDynamicThrowUdf(id)) AS safeval FROM sp_data ;
+                    GROUP BY id HAVING id=1 INTO CURSOR sp_out
+                VerifyTable(1, "Rejected groups never call user functions", TRUE, {{1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalSubqueries(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I)
+                CREATE CURSOR sp_key (kid I)
+                FOR VAR n := 1 TO 3
+                    INSERT INTO sp_data VALUES (n)
+                    INSERT INTO sp_key VALUES (n)
+                NEXT
+                DbSelectArea("sp_data")
+                DbGoTo(3)
+                FOREACH VAR sql IN <STRING>{ ;
+                    "SELECT (SELECT IIF(id=1,id,'x') FROM sp_data WHERE id=2) AS mixed FROM sp_key WHERE kid=1", ;
+                    "SELECT (SELECT IIF(id=1,id,'x') FROM sp_data WHERE id=kid) AS mixed FROM sp_key WHERE kid=1", ;
+                    "SELECT (SELECT ICASE(id=2,'x',id) FROM sp_data WHERE id=kid) AS mixed FROM sp_key ORDER BY kid", ;
+                    "SELECT (SELECT id FROM sp_data WHERE id=kid UNION ALL SELECT IIF(id=1,id,'x') FROM sp_data WHERE id=2) AS mixed FROM sp_key WHERE kid=1"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql + " INTO CURSOR sp_out") })
+                    Check.Equal(9u, failure:SubCode)
+                    Check.Equal(3, (INT)RecNo())
+                    Check.False(Used("sp_out"))
+                NEXT
+                SELECT (SELECT IIF(id=1,id,'x') FROM sp_data WHERE id=1) AS directval, ;
+                    (SELECT IIF(id=1,id,'x') FROM sp_data WHERE id=kid) AS textval, ;
+                    (SELECT IIF(id=1,'a',id) FROM sp_data WHERE id=kid) AS numval, ;
+                    (SELECT IIF(id=1,'a','longer') FROM sp_data WHERE id=kid) AS longval ;
+                    FROM sp_key WHERE kid=2 INTO CURSOR sp_out
+                VerifyTable(1, "Only correlated scalars bind against blank inner fields", TRUE, {{1,"x",2,"longer"}})
+                SELECT (SELECT IIF(id=1,'a',id) FROM sp_data WHERE id=kid UNION ALL ;
+                    SELECT id FROM sp_data WHERE id=99) AS mixed FROM sp_key WHERE kid=2 INTO CURSOR sp_out
+                VerifyTable(1, "A scalar UNION checks each reached branch", TRUE, {{2}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalWrites(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I)
+                CREATE CURSOR sp_dst (kid I, qty I, txt C(5))
+                CREATE CURSOR sp_ins (txt C(5))
+                FOR VAR n := 1 TO 3
+                    INSERT INTO sp_data VALUES (n)
+                    INSERT INTO sp_dst VALUES (n,0,'old')
+                NEXT
+                _TALLY := 77
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    INSERT INTO sp_ins SELECT IIF(id=1,'a',id) FROM sp_data
+                }):SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                DbSelectArea("sp_ins")
+                Check.Equal(0, (INT)RecCount())
+                DbSelectArea("sp_dst")
+                DbGoTo(3)
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    UPDATE sp_dst SET qty=(SELECT IIF(id=2,'x',id) FROM sp_data WHERE id=kid)
+                }):SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Equal(3, (INT)RecNo())
+                SELECT qty FROM sp_dst INTO CURSOR sp_out
+                VerifyTable(3, "A scalar projection failure precedes all writes", TRUE, {{0},{0},{0}})
+                UPDATE sp_dst SET qty=(SELECT IIF(id=2,'x',id) FROM sp_data WHERE id=kid) WHERE kid<>2
+                Check.Equal(2, (INT)_TALLY)
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    UPDATE sp_dst SET txt=IIF(kid=1,'a',kid)
+                }):SubCode)
+                SELECT qty,txt FROM sp_dst ORDER BY kid INTO CURSOR sp_out
+                VerifyTable(3, "Direct assignment errors keep earlier writes", TRUE, {{1,"a"},{0,"old"},{3,"old"}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

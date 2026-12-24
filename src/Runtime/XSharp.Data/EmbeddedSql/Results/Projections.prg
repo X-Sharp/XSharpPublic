@@ -190,7 +190,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         fieldList OUT SqlFieldDefinition[], subqueryResults AS SqlSubqueryResultStore, ;
         effectiveAliases AS SqlAliasScope, projectionRefresh AS LOGIC[], ;
-        nullExtendedTables AS Dictionary<STRING,LOGIC>, subquery AS SqlSubqueryCursorExecution) AS List<SqlSelectProjection>
+        nullExtendedTables AS Dictionary<STRING,LOGIC>, subquery AS SqlSubqueryCursorExecution, ;
+        outerScope AS SqlCorrelationScope) AS List<SqlSelectProjection>
         IF selectCtx:SelectList:Count == 0
             THROW Error{"No columns specified in SELECT list"}
         ENDIF
@@ -221,6 +222,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         fieldList := SqlFieldDefinition[]{projections:Count}
 
+        VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
+        VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
+        inference:SampleBlank := !membership .AND. outerScope != NULL .AND. ;
+            (subquery != NULL .OR. HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
             VAR expression := projection:Expression
@@ -232,8 +237,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF fieldInfo == NULL
                 fieldInfo := ResolveSourceFieldDefinition(expression, schemaCache, effectiveAliases, OUT sourceTable)
             ENDIF
-            VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
-            VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
             projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
             fieldInfo := projection:Binding:Column
             IF membership

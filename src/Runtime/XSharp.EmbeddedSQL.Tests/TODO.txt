@@ -4,7 +4,6 @@
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P2][SELECT] Preserve Varchar trailing spaces across materialized projections, derived tables and UNION conversions. Investigate SQL and RDD storage boundaries separately.
-[P2][SELECT] Validate mixed-type IIF and ICASE projection results against VFP error 9, including dynamic field inference and cursor storage conversions.
 [P2][RDD] Investigate DBFVFP Numeric and Float decoding against SQL literals, including cent boundaries, indexed qualification and writes. See README.
 [P3][SELECT] Investigate arithmetic IS NULL and IS NOT NULL filters that depend on the first physical record in VFP. Consider documenting deterministic X# behavior.
 [P3][SELECT] Check scientific-notation literal scales in arithmetic projections. VFP varies the scale with the exponent, while X# infers B(8).

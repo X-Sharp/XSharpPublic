@@ -65,6 +65,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR groupScope := state:GroupScope
         VAR havingPlan := state:HavingCodeBlock
         VAR projections := state:OutputPlan:Projections
+        // VFP checks the grouped column before HAVING removes the row.
+        // Keep callbacks and subqueries on the accepted-row path.
+        VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
+            p:Binding:CheckValues .AND. IsStableForReuse(p:Expression, FALSE) }))
         VAR orderOrdinals := state:OutputPlan:OrderProjectionIndices
         VAR orderPlans := state:OutputPlan:OrderCodeBlocks
         VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
@@ -82,6 +86,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL .AND. !MatchesPredicate(havingPlan)
+                FOREACH VAR projection IN rejectedChecks
+                    projection:Value()
+                NEXT
                 LOOP
             ENDIF
 

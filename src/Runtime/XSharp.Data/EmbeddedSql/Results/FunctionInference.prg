@@ -16,6 +16,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Recursive metadata inference shares the caller's bindings and schema cache.
 // A function with no static definition keeps the runtime projection fallback.
 INTERNAL STRUCTURE SqlFunctionInference
+    INTERNAL SampleBlank AS LOGIC
     PRIVATE INITONLY _aliases AS IDictionary<STRING,STRING>
     PRIVATE INITONLY _derivedTables AS Dictionary<STRING,FoxSelectContext>
     PRIVATE INITONLY _subqueryResults AS SqlSubqueryResultStore
@@ -351,7 +352,10 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         TRY
             IF table != NULL .AND. source:RecCount > 0
-                SqlWorkarea.GoToChecked(source, 1)
+                // A correlated scalar binds its conditional against the inner
+                // source's blank record, independently of the first matching key.
+                VAR blank := SELF:SampleBlank .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                SqlWorkarea.GoToChecked(source, IIF(blank, 0, 1))
             ENDIF
             value := SqlExpressionExecutor.CompileValue(expression, context):Value()
             RETURN TRUE

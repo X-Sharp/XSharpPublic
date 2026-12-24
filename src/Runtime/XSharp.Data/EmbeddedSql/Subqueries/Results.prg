@@ -16,6 +16,7 @@ INTERNAL ENUM SqlInMemorySubqueryKind
     MEMBER Exists := 0
     MEMBER Scalar := 1
     MEMBER ValueList := 2
+    MEMBER ScalarBranch := 3
 END ENUM
 
 /// Cached compiled plan for evaluating a simple single-table subquery in memory

@@ -71,7 +71,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !Used(branchTable)
             RETURN FALSE
         ENDIF
-        VAR branchScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
+        VAR inference := BranchInference(branch, outerScope)
         FOREACH VAR item IN branch:SelectList
             IF item IS SqlWildcardExpressionContext VAR wildcard
                 IF !String.IsNullOrEmpty(wildcard:Table) .AND. !branch:TableAliases:ContainsKey(wildcard:Table)
@@ -89,7 +89,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     areaScope:Restore()
                 END TRY
             ELSE
-                VAR fieldDef := InferScalarProjectionFieldDefinition(item, branchScope, branch:DerivedTables)
+                VAR fieldDef := inference:ProjectionField(item, OUT VAR _, OUT VAR _)
                 IF fieldDef == NULL
                     RETURN FALSE
                 ENDIF

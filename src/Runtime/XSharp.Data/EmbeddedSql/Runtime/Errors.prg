@@ -59,6 +59,14 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER CastDoesNotAcceptNull := 2159
 END ENUM
 
+// A scalar result that cannot form a column fails before UPDATE starts writing.
+INTERNAL SEALED CLASS SqlProjectionError INHERIT Error
+    INTERNAL CONSTRUCTOR()
+        SUPER("Data type mismatch")
+        SELF:SubCode := (DWORD)SqlErrorCode.DataTypeMismatch
+        RETURN
+END CLASS
+
 INTERNAL STATIC CLASS SqlErrors
     INTERNAL STATIC METHOD Create(code AS SqlErrorCode, message AS STRING) AS Error
         RETURN Error{message} { SubCode := (DWORD)code }

@@ -197,7 +197,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         TRY
                             PrepareUpdateScalar(plan)
                             match:Scalar := plan:SetResult:Value
-                        CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)
+                        CATCH failure AS Exception WHEN !(failure IS SqlProjectionError) .AND. IsSubqueryCalculationError(failure)
                             // Assignment errors belong to WriteRecord. Keep earlier writes and
                             // the original exception without evaluating the scalar twice.
                             match:Failure := ExceptionDispatchInfo.Capture(failure)

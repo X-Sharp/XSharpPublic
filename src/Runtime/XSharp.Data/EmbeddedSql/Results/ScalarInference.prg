@@ -73,6 +73,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
+    // An independent UNION arm shares the outer scope for work-area isolation
+    // but still samples its own first physical record.
+    PRIVATE STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
+        VAR aliases := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
+        VAR inference := SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL}
+        inference:SampleBlank := outerScope != NULL .AND. HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
+        RETURN inference
+
     PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition
         IF query:SelectList:Count != 1
@@ -85,8 +93,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !OpenInferenceTables(query, openedTables)
                 RETURN NULL
             ENDIF
-            VAR branchScope := SqlAliasScope{query:TableAliases, outerScope?:AliasScope}
-            VAR inference := SqlFunctionInference{branchScope, query:DerivedTables, NULL, NULL}
+            VAR inference := BranchInference(query, outerScope)
             VAR merged := inference:ProjectionField(query:SelectList[0], OUT VAR _, OUT VAR _)
             IF merged == NULL .OR. query:UnionBranches == NULL .OR. query:UnionBranches:Count == 0
                 RETURN SubqueryOutputField(query:SelectList[0], merged)
@@ -95,8 +102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branch:SelectList:Count != 1 .OR. !OpenInferenceTables(branch, openedTables)
                     RETURN NULL
                 ENDIF
-                VAR nextScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
-                inference := SqlFunctionInference{nextScope, branch:DerivedTables, NULL, NULL}
+                inference := BranchInference(branch, outerScope)
                 VAR nextDef := inference:ProjectionField(branch:SelectList[0], OUT VAR _, OUT VAR _)
                 IF nextDef == NULL .OR. !TryUnionField(merged, nextDef, OUT merged)
                     RETURN NULL

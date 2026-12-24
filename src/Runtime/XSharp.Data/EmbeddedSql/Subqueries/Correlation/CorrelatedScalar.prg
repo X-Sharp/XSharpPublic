@@ -176,8 +176,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // Collect every projected row so the UNION can decide cardinality after duplicate removal.
-        tempResult:ResultFieldDefinition := InferScalarProjectionFieldDefinition(branch:SelectList[0], branch:TableAliases, branch:DerivedTables)
-        IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
+        IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ScalarBranch, NULL, FALSE, tempResult, TRUE)
             RETURN FALSE
         ENDIF
         VAR values := tempResult:Values
@@ -467,7 +466,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR binding := SqlProjectionBinding{}
         IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
-            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL}
+            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL}{SampleBlank := TRUE}
             binding := BindProjection(projExpr, NULL, inference, TRUE)
             IF !CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
                 RETURN NULL

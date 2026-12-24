@@ -119,7 +119,7 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
                 RETURN value
             ENDIF
         END SWITCH
-        THROW SqlExpressionPlan.LogicalError(SqlErrorCode.DataTypeMismatch)
+        THROW SqlProjectionError{}
 
     INTERNAL OVERRIDE METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN op == XTokenType.PLUS .OR. op == XTokenType.MINUS .OR. op == XTokenType.MULT .OR. op == XTokenType.DIV

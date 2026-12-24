@@ -30,13 +30,13 @@ namespace XSharp.Syntax
     /// not allowed by the options, such as the keyword of a memvar statement without the memvar option in a Compiler mode
     /// parse, or the first token of an Ide mode UDC line on which no rule of the rule set matches) reports ERR_ParserError (XS9002)
     /// on the token.</item>
-    /// <item>A <see cref="XsSyntaxKind.CommandTextTrivia"/> (the rest of an END line that a standard-header command removes) reports
-    /// nothing.</item>
+    /// <item>A <see cref="XsSyntaxKind.CommandTextTrivia"/> (a ';' in front of a statement, the rest of an END line that a standard-header
+    /// command removes) reports nothing.</item>
     /// <item>A broken directive line the native lex dropped or found (<see cref="XsSyntaxTree.DirectiveErrors"/>,
     /// not a mark in the tree: the lex records it and an incremental reparse moves it) reports one error on the line, its code per
     /// kind (<see cref="CreateDirective"/>); not on a lexer-only tree.</item>
     /// <item>A <see cref="XsSyntaxKind.NestingTooDeepTrivia"/> (the rest of a member beyond the parser's nesting budget) reports
-    /// ERR_ParserError (XS9002, "Parser: nesting deeper than 100 levels; ...") at its first token, also as the one token of a skipped
+    /// ERR_ParserError (XS9002, "Parser: the code is nested too deeply here; ...") at the token at which the limit was hit, also as the one token of a skipped
     /// entity (a whole member), which then reports nothing else.</item>
     /// </list>
     /// Because the diagnostics are a function of the tree, a tree assembled from reused and re-parsed green nodes
@@ -314,12 +314,13 @@ namespace XSharp.Syntax
             return null;
         }
 
-        /// <summary>The XS9002 of a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/>: at its first token (the trivia has no leading white space), no wider than its first line.</summary>
+        /// <summary>The XS9002 of a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/>: at the token at which the limit was hit (<see cref="InternalSyntax.XsGreenTrivia.MarkOffset"/>), up to the end of its line.</summary>
         private static Mark TooDeepMark(SyntaxTrivia trivia)
         {
             var text = trivia.ToFullString();
-            int eol = text.IndexOfAny(new[] { '\r', '\n' });
-            var span = TrimmedSpan(eol >= 0 ? text.Substring(0, eol) : text, trivia.FullSpan.Start);
+            int start = trivia.UnderlyingNode is InternalSyntax.XsGreenTrivia green ? green.MarkOffset : 0;
+            int eol = text.IndexOfAny(new[] { '\r', '\n' }, start);
+            var span = TrimmedSpan(text.Substring(start, (eol >= 0 ? eol : text.Length) - start), trivia.FullSpan.Start + start);
             return new Mark(span, ErrorCode.ERR_ParserError, InternalSyntax.XsLanguageParser.NestingTooDeepMessage);
         }
 

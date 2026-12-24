@@ -130,12 +130,12 @@ namespace XSharp.Syntax.Tests
         public void MainProgram_NestingBeyondBudget_OneDiagnostic()
         {
             var sb = new System.Text.StringBuilder("LOCAL x\r\n");
-            for (int i = 0; i < 150; i++)
+            for (int i = 0; i < 700; i++)
             {
                 sb.Append("IF x\r\n");
             }
             sb.Append("? 1\r\n");
-            for (int i = 0; i < 150; i++)
+            for (int i = 0; i < 700; i++)
             {
                 sb.Append("ENDIF\r\n");
             }
@@ -150,7 +150,7 @@ namespace XSharp.Syntax.Tests
                     foreach (var mode in Modes)
                     {
                         var tree = Parse(source, mode);
-                        Assert.Single(tree.GetParseDiagnostics(), d => d.Id == "XS9002" && d.GetMessage().Contains("nesting deeper than 100 levels"));
+                        Assert.Single(tree.GetParseDiagnostics(), d => d.Id == "XS9002" && d.GetMessage().Contains("the code is nested too deeply"));
                         Assert.Equal("g", Assert.IsType<FunctionDeclarationSyntax>(tree.Root.Members.Last()).Identifier.Text);
                     }
                 }

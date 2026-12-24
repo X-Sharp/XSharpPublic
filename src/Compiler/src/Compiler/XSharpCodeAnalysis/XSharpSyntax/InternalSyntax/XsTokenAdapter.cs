@@ -304,7 +304,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// The compiler's HasMemVars (XSharpParser.HasMemVars: <c>Options.HasOption(CompilerOption.MemVars, context, PragmaOptions)</c>)
         /// for a statement that starts at each green token: <paramref name="sources"/> holds, per green token index, the lexer token
-        /// that <see cref="Convert(IList{IToken}, string, bool[], List{IToken}, List{int})"/> made it from (null for a synthesized end-of-file
+        /// that <see cref="Convert(IList{IToken}, string, bool[], List{IToken}, List{int}, bool)"/> made it from (null for a synthesized end-of-file
         /// token), so the table is in step with the green tokens whatever the conversion folds into trivia (the EOS of an excluded
         /// line, preprocessor lines, ...). Each entry is <see cref="CSharpParseOptions.HasOption2"/> with that lexer token and the
         /// preprocessor's pragma options, so a <c>#pragma options("memvar", on | off | default)</c> line (or an options pop) above the
@@ -872,9 +872,10 @@ namespace XSharp.Syntax.InternalSyntax
                 case XSharpLexer.WS:
                 case XSharpLexer.NL:
                     return IsLineBreakOnly(TextOf(t)) ? XsSyntaxKind.EndOfLineTrivia : XsSyntaxKind.WhitespaceTrivia;
+                case XSharpLexer.SEMI:
+                    // a ';' statement delimiter at the start of a statement ends nothing: '; a := 1', ';;'
+                    return XsSyntaxKind.CommandTextTrivia;
                 default:
-                    // Anything else the lexer put on the hidden channel (for example a ';' statement delimiter at the
-                    // start of a statement) is text that the parser ignores.
                     return XsSyntaxKind.SkippedTokensTrivia;
             }
         }

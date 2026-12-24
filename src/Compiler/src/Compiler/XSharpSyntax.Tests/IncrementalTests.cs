@@ -944,6 +944,40 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>
+        /// Edits that change how lines far in front of them read: whether an IF(cond, a, b) is a block depends on the END lines behind it,
+        /// and a ';' in front of a statement is trivia. Each edit is made, compared and undone.
+        /// </summary>
+        [Theory]
+        [InlineData("VO")]
+        [InlineData("FoxPro")]
+        public void Incremental_ConditionalCallAndSemicolon_EqualsFullParse(string dialect)
+        {
+            const string Function = "FUNCTION One(c)\r\nIF(c, a(), b())\r\nx()\r\nIF c\r\nIF(c, a(), b())\r\ny()\r\nENDIF\r\nRETURN 1\r\n";
+            const string Class = "CLASS K\r\nMETHOD M(c)\r\nIF(c, a(), )\r\nTRY\r\nIF(c, a(), b())\r\nx()\r\nCATCH\r\nx()\r\nEND TRY\r\nRETURN 1\r\n"
+                + "PROPERTY P AS INT\r\nGET\r\nIF(c, a(), b())\r\nRETURN 1\r\nEND GET\r\nEND PROPERTY\r\nEND CLASS\r\n";
+            const string Source = Function + Class + "FUNCTION Two(c)\r\n; x()\r\nRETURN 2\r\n";
+            string[] inserts = { "ENDIF\r\n", "END\r\n", "IF(c, a(), b())\r\n", "IF c\r\n", "ELSE\r\n", ";", "; x()\r\n", ";;\r\n", "FUNCTION New(c)\r\n", "IF(c, G<INT,STRING>(1), b())\r\n" };
+            var options = XSharp.Syntax.Shared.LexParity.OptionsFor(dialect, null, noStdDef: false);
+            foreach (var mode in new[] { XsParseMode.Ide, XsParseMode.Compiler })
+            {
+                var tree = XsSyntaxTree.ParseText(SourceText.From(Source), options, mode);
+                for (int line = 0; line < tree.Text.Lines.Count - 1; line++)
+                {
+                    var at = tree.Text.Lines[line];
+                    foreach (var insert in inserts)
+                    {
+                        var changed = Edit(tree, at.Start, 0, insert);
+                        AssertEqualsFullParse(changed, options);
+                        AssertEqualsFullParse(Edit(changed, at.Start, insert.Length, ""), options);
+                    }
+                    var without = Edit(tree, at.Start, at.EndIncludingLineBreak - at.Start, "");
+                    AssertEqualsFullParse(without, options);
+                    AssertEqualsFullParse(Edit(without, at.Start, 0, tree.Text.ToString(at.SpanIncludingLineBreak)), options);
+                }
+            }
+        }
+
         [Fact]
         public void Incremental_NoChange_ReusesRoot()
         {

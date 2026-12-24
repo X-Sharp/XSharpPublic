@@ -97,7 +97,8 @@ Guidelines that the existing code follows:
 - **Both modes**: `XsParseMode.Ide` (editor text, UDC lines still present) and `XsParseMode.Compiler` (preprocessed).
   Parse tests run both.
 - **Nesting**: anything that can nest (blocks, expressions, types) goes through the nesting budget (`EnterLevel`,
-  `MaxNestingDepth` 100, `NestingTooDeepException`). Do not write a recursive helper that bypasses it; deep
+  `MaxNestingDepth`, `NestingTooDeepException`). A construct takes the more levels the more stack the steps behind the parser
+  need for it (the constants below `MaxNestingDepth`). Do not write a recursive helper that bypasses it; deep
   input must give a diagnostic, never a stack overflow (see the `DepthLimit_*` tests).
 - **Tokens and errors**: consume with the helpers of `XsLanguageParser.cs` — `EatToken()`, `EatToken(kind)` (a missing
   token when the kind does not match), `EatIdentifier()`, `EatEos()` (the end of statement, with the rest of the line as

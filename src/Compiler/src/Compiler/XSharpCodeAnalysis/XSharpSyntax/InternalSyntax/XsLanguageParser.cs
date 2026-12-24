@@ -60,8 +60,8 @@ namespace XSharp.Syntax.InternalSyntax
         /// </param>
         /// <param name="sliceStart">The absolute position of the first token's full span in the text the oracle reads (the slice start of
         /// an incremental parse; 0 for a whole file).</param>
-        /// <param name="initialDepth">The nesting levels in front of the first token (<see cref="MaxNestingDepth"/>): the number of containers
-        /// (namespaces, types) around the members of an incremental slice, 0 for a whole file.</param>
+        /// <param name="initialDepth">The nesting levels in front of the first token (<see cref="MaxNestingDepth"/>): <see cref="MemberLevels"/>
+        /// for each container (namespace, type) around the members of an incremental slice, 0 for a whole file.</param>
         public XsLanguageParser(ImmutableArray<XsGreenToken> tokens, CSharpParseOptions options, XsParseMode mode = XsParseMode.Ide, bool[]? memvarsAt = null,
             IXsUdcOracle? udc = null, bool skipBodies = false, int sliceStart = 0, int initialDepth = 0)
         {
@@ -334,31 +334,100 @@ namespace XSharp.Syntax.InternalSyntax
         // ---------------------------------------------------------------------------------------------------------
 
         /// <summary>
-        /// The nesting levels one member may use, all kinds together. A level is counted (<see cref="EnterLevel"/>)
-        /// by every call of:
+        /// The nesting levels one member may use, all kinds together. Levels are taken (<see cref="EnterLevel"/>) by every call of:
         /// <list type="bullet">
-        /// <item><see cref="ParseMember"/>: each member, so a namespace or type adds one level for its members, and a FUNCTION or METHOD
-        /// itself is one level;</item>
+        /// <item><see cref="ParseMember"/>: each member (<see cref="MemberLevels"/>), so a namespace or type adds its levels for its
+        /// members, and a FUNCTION or METHOD itself takes them;</item>
         /// <item><see cref="ParseStatementBlock"/>: each statement block, the body of an entity, accessor, local function or block lambda
-        /// as well as each block of IF, DO WHILE, FOR, ...;</item>
+        /// as well as each block of IF, DO WHILE, FOR, ... (<see cref="BlockLevels"/>, more for some statements);</item>
         /// <item><see cref="ParseSubExpression"/>: each expression and operand parsed by recursion (a prefix operand, the right operand of
         /// a binary operator, the expression inside parentheses, a codeblock's or lambda's expression, an argument); the operators of a
-        /// flat chain are parsed by a loop (ParseBinaryTail, ParsePostfixExpression) and add no level (N7);</item>
+        /// flat chain are parsed by a loop (ParseBinaryTail, ParsePostfixExpression) and take no level;</item>
         /// <item>each generic argument list (<see cref="ParseTypeArgumentList"/>, <see cref="ScanTypeArgumentList"/>) and tuple type
         /// (<see cref="ParseTupleType"/>, <see cref="ScanTupleType"/>);</item>
+        /// <item>a codeblock, lambda, anonymous method, argument list, literal array, macro, query, or nested object or collection
+        /// initializer, on top of the expressions in it;</item>
         /// <item>the other recursions that pass none of the above: a cast operand (<see cref="TryParseCast"/>), the right side of an
-        /// alias (a-&gt;b), a bound expression (a?:b?:c), a query continuation (<see cref="ParseQueryBody"/>), a nested object or
-        /// collection initializer, and the AWAIT look-ahead (<see cref="IsAwaitOperatorAt"/>).</item>
+        /// alias (a-&gt;b), a bound expression (a?:b?:c), a query continuation (<see cref="ParseQueryBody"/>) and the AWAIT look-ahead
+        /// (<see cref="IsAwaitOperatorAt"/>).</item>
         /// </list>
-        /// So the body of a top-level FUNCTION starts at level 2 (the member, its statement block), RETURN 1 in it at level 3, and
-        /// the members of a top-level CLASS at level 2. At the limit <see cref="EnterLevel"/> throws <see cref="NestingTooDeepException"/>,
-        /// which the innermost member body (<see cref="ParseMemberBody"/>) or member (<see cref="ParseMember"/>) catches: the rest of
-        /// that body or member becomes one <see cref="XsSyntaxKind.NestingTooDeepTrivia"/> (XS9002). The count depends only on the text,
-        /// never on the stack, the thread or the build, so full and incremental parses agree (the incremental parser starts a slice at
-        /// the depth of its containers, <c>initialDepth</c>). The most expensive level (a generic argument list in Debug, about 2.6 KB
-        /// of stack) times 100 fits the 1 MB stack of every Visual Studio thread that parses; <see cref="EnsureStack"/> stays the backstop.
+        /// At the limit <see cref="EnterLevel"/> throws <see cref="NestingTooDeepException"/>, which the innermost member body
+        /// (<see cref="ParseMemberBody"/>) or member (<see cref="ParseMember"/>) catches: the rest of that body or member becomes one
+        /// <see cref="XsSyntaxKind.NestingTooDeepTrivia"/> (XS9002). The count depends only on the text, never on the stack, the thread or
+        /// the build, so full and incremental parses agree (the incremental parser starts a slice at the depth of its containers,
+        /// <c>initialDepth</c>).
+        /// <para>
+        /// The limit protects the process: the parser and the bridge check the stack (<see cref="EnsureStack"/>), but the steps behind
+        /// them (tree transformation, binder, lowering, code generation) recurse once or more per nesting without a check, and a stack
+        /// overflow there ends xsc, the compiler server or MSBuild. So a construct takes the more levels the more stack these steps
+        /// need for it: at the limit each kind compiles on a thread with a 1 MB stack, with debug code too (NestingLimitTests);
+        /// an AWAIT or YIELD counts the blocks around it once more (<see cref="CheckSuspendLevels"/>). The
+        /// .NET build needs more stack than the .NET Framework build and sets most of the levels. Within the limit are 545 nested
+        /// parentheses, 360 IF blocks, 215 calls, 155 literal arrays, 120 codeblocks and 45 aliases, queries or lambdas in call
+        /// arguments, each in the one around it.
+        /// </para>
         /// </summary>
-        internal const int MaxNestingDepth = 100;
+        internal const int MaxNestingDepth = 1100;
+
+        /// <summary>The levels of a member (a namespace or type around other members included).</summary>
+        internal const int MemberLevels = 3;
+
+        /// <summary>The levels of a statement block; FOREACH, SEQUENCE and the statements of <see cref="GuardedBlockLevels"/> take more.</summary>
+        private const int BlockLevels = 3;
+
+        /// <summary>The levels of a block of TRY, SWITCH, WITH, BEGIN LOCK, BEGIN USING and the other BEGIN blocks.</summary>
+        private const int GuardedBlockLevels = 4;
+
+        /// <summary>The levels of a FOREACH block.</summary>
+        private const int ForeachLevels = 7;
+
+        /// <summary>The levels of a block of BEGIN SEQUENCE.</summary>
+        private const int SequenceLevels = 9;
+
+        /// <summary>
+        /// The levels that a block takes for an AWAIT or YIELD in it, instead of its own: the code of an async method or iterator is
+        /// rewritten once more, and each block around the AWAIT or YIELD needs stack for it (<see cref="CheckSuspendLevels"/>).
+        /// </summary>
+        private const int SuspendBlockLevels = 5, SuspendGuardedBlockLevels = 15;
+
+        /// <summary>The levels of an expression or operand.</summary>
+        private const int ExpressionLevels = 2;
+
+        /// <summary>The levels of an operand that is no expression of its own: the right side of a binary operator.</summary>
+        private const int OperandLevels = 1;
+
+        /// <summary>The levels of the operand of a cast.</summary>
+        private const int CastLevels = 4;
+
+        /// <summary>The levels of a codeblock, lambda or anonymous method, on top of those of its block or expressions.</summary>
+        private const int LambdaLevels = 7;
+
+        /// <summary>The levels a codeblock, lambda or anonymous method takes on top of <see cref="LambdaLevels"/> in the arguments of a call.</summary>
+        private const int ArgumentLambdaLevels = 9;
+
+        /// <summary>The levels of an argument list (call, constructor call, index) or the elements of a literal array, on top of those of each argument.</summary>
+        private const int ArgumentsLevels = 3;
+
+        /// <summary>The levels of a macro, &amp;(expr), and of a late-bound member, o.(expr).</summary>
+        private const int MacroLevels = 3;
+
+        /// <summary>The levels of the right side of an alias (a-&gt;b), whose expression becomes lambdas in the arguments of a runtime call.</summary>
+        private const int AliasLevels = 21;
+
+        /// <summary>The levels of a query, on top of those of the expressions in it.</summary>
+        private const int QueryLevels = 19;
+
+        /// <summary>The levels of a literal array, on top of those of its element list.</summary>
+        private const int LiteralArrayLevels = 2;
+
+        /// <summary>The levels of an object or collection initializer, on top of those of its values.</summary>
+        private const int InitializerLevels = 4;
+
+        /// <summary>The levels of a generic argument list.</summary>
+        private const int TypeArgumentLevels = 6;
+
+        /// <summary>The levels of a tuple type.</summary>
+        private const int TupleTypeLevels = 4;
 
         /// <summary>The nesting levels in use (<see cref="MaxNestingDepth"/>).</summary>
         private int _depth;
@@ -380,20 +449,36 @@ namespace XSharp.Syntax.InternalSyntax
             public int TokenIndex { get; }
         }
 
-        /// <summary>Takes one nesting level (<see cref="MaxNestingDepth"/>); throws <see cref="NestingTooDeepException"/> when none is left. Pair it with <see cref="LeaveLevel"/> in a finally.</summary>
-        private void EnterLevel()
+        /// <summary>
+        /// Takes <paramref name="levels"/> nesting levels (<see cref="MaxNestingDepth"/>); throws <see cref="NestingTooDeepException"/> when
+        /// fewer are left. Pair it with <see cref="LeaveLevel"/> in a finally. A look-ahead gives the <paramref name="offset"/> of its token
+        /// from the cursor, for the place of the error.
+        /// </summary>
+        private void EnterLevel(int levels, int offset = 0)
         {
-            if (_depth >= MaxNestingDepth)
+            if (_depth + levels > MaxNestingDepth)
+            {
+                throw new NestingTooDeepException(_index + offset);
+            }
+            _depth += levels;
+        }
+
+        private void LeaveLevel(int levels) => _depth -= levels;
+
+        /// <summary>The levels that the open statement blocks take in addition for an AWAIT or YIELD (<see cref="SuspendBlockLevels"/>).</summary>
+        private int _suspendLevels;
+
+        /// <summary>At an AWAIT or YIELD: throws <see cref="NestingTooDeepException"/> when the blocks around it are nested too deeply for it.</summary>
+        private void CheckSuspendLevels()
+        {
+            if (_depth + _suspendLevels > MaxNestingDepth)
             {
                 throw new NestingTooDeepException(_index);
             }
-            _depth++;
         }
 
-        private void LeaveLevel() => _depth--;
-
         /// <summary>The message argument of the XS9002 of a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/>.</summary>
-        internal const string NestingTooDeepMessage = "nesting deeper than 100 levels; the rest of this member is not parsed";
+        internal const string NestingTooDeepMessage = "the code is nested too deeply here; split the expression or move code to another function (this member is not parsed)";
 
         /// <summary>
         /// The parser state that a <see cref="NestingTooDeepException"/> leaves behind unrestored (the parser has no try/finally for it):
@@ -406,6 +491,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 Index = p._index;
                 Depth = p._depth;
+                SuspendLevels = p._suspendLevels;
                 FoldLog = foldLog;
                 OpenCheckpoints = p._openCheckpoints;
                 BodyBlockBase = p._bodyBlockBase;
@@ -415,6 +501,7 @@ namespace XSharp.Syntax.InternalSyntax
                 ForHeaderDepth = p._forHeaderDepth;
                 QueryDepth = p._queryDepth;
                 TypeOperandDepth = p._typeOperandDepth;
+                InArguments = p._inArguments;
                 ValueIsName = p._valueIsName;
                 UnclosedBlockStop = p._unclosedBlockStop;
                 BlockTerminators = p._blockTerminators.Count;
@@ -425,10 +512,10 @@ namespace XSharp.Syntax.InternalSyntax
                 FullBodies = p.FullBodies;
             }
 
-            public readonly int Index, Depth, FoldLog, OpenCheckpoints, BodyBlockBase, ForHeaderDepth, QueryDepth, TypeOperandDepth, ValueIsName,
+            public readonly int Index, Depth, SuspendLevels, FoldLog, OpenCheckpoints, BodyBlockBase, ForHeaderDepth, QueryDepth, TypeOperandDepth, ValueIsName,
                 UnclosedBlockStop, BlockTerminators, BlockStarts, LocalFunctionDepth, OpenTypes, SkippedBodies, FullBodies;
             public readonly BodyKind BodyBlockKind;
-            public readonly bool InTypeMember, InFoxClass;
+            public readonly bool InTypeMember, InFoxClass, InArguments;
         }
 
         /// <summary>Opens a checkpoint (folds are logged from here on) and returns the state at the cursor; close it with <see cref="CloseCheckpoint"/> on both paths.</summary>
@@ -445,6 +532,7 @@ namespace XSharp.Syntax.InternalSyntax
             _openCheckpoints = state.OpenCheckpoints;
             _index = state.Index;
             _depth = state.Depth;
+            _suspendLevels = state.SuspendLevels;
             _bodyBlockBase = state.BodyBlockBase;
             _bodyBlockKind = state.BodyBlockKind;
             _inTypeMember = state.InTypeMember;
@@ -452,6 +540,7 @@ namespace XSharp.Syntax.InternalSyntax
             _forHeaderDepth = state.ForHeaderDepth;
             _queryDepth = state.QueryDepth;
             _typeOperandDepth = state.TypeOperandDepth;
+            _inArguments = state.InArguments;
             _valueIsName = state.ValueIsName;
             _unclosedBlockStop = state.UnclosedBlockStop;
             _blockTerminators.RemoveRange(state.BlockTerminators, _blockTerminators.Count - state.BlockTerminators);
@@ -467,15 +556,26 @@ namespace XSharp.Syntax.InternalSyntax
         /// <see cref="XsSyntaxKind.NestingTooDeepTrivia"/> (as <see cref="AddSkippedTokens(List{XsGreenToken}, XsGreenToken)"/>: the leading
         /// trivia of the first token stays ordinary trivia, so the trivia and its diagnostic start at the first token). Skipped-tokens
         /// trivia that recovery left on these tokens becomes text of the new trivia (one diagnostic). A single token is put into the trivia of
-        /// a missing EOS. Null when the range has no token with text.
+        /// a missing EOS. Null when the range has no token with text. The trivia records the place of token <paramref name="limitIndex"/>, at
+        /// which the limit was hit, for its diagnostic.
         /// </summary>
-        private XsGreenToken? FoldAsTooDeep(int start)
+        private XsGreenToken? FoldAsTooDeep(int start, int limitIndex)
         {
+            int markOffset = 0;
             var tokens = new List<XsGreenToken>(_index - start);
             for (int i = start; i < _index; i++)
             {
                 if (!_tokens[i].IsMissing)
                 {
+                    // the text of the trivia starts behind the leading trivia of the first token
+                    if (i < limitIndex)
+                    {
+                        markOffset += tokens.Count == 0 ? _tokens[i].FullWidth - _tokens[i].GetLeadingTriviaWidth() : _tokens[i].FullWidth;
+                    }
+                    else if (i == limitIndex && tokens.Count > 0)
+                    {
+                        markOffset += _tokens[i].GetLeadingTriviaWidth();
+                    }
                     tokens.Add(_tokens[i]);
                 }
             }
@@ -489,7 +589,7 @@ namespace XSharp.Syntax.InternalSyntax
                 carrier = tokens[tokens.Count - 1];
                 tokens.RemoveAt(tokens.Count - 1);
             }
-            return AddSkippedTokens(tokens, carrier, XsSyntaxKind.NestingTooDeepTrivia);
+            return AddSkippedTokens(tokens, carrier, XsSyntaxKind.NestingTooDeepTrivia, markOffset);
         }
 
         /// <summary>
@@ -621,7 +721,8 @@ namespace XSharp.Syntax.InternalSyntax
             => AddSkippedTokens(skipped, token, XsSyntaxKind.SkippedTokensTrivia);
 
         /// <param name="triviaKind">The kind of the trivia the skipped text becomes (<see cref="EatEos(XsSyntaxKind)"/>).</param>
-        private static XsGreenToken AddSkippedTokens(List<XsGreenToken> skipped, XsGreenToken token, XsSyntaxKind triviaKind)
+        /// <param name="markOffset"><see cref="XsGreenTrivia.MarkOffset"/> of that trivia.</param>
+        private static XsGreenToken AddSkippedTokens(List<XsGreenToken> skipped, XsGreenToken token, XsSyntaxKind triviaKind, int markOffset = 0)
         {
             skipped.RemoveAll(t => t.IsMissing);    // the missing EOS of an unclosed block lambda (EatToken) has no text
             if (skipped.Count == 0)
@@ -642,7 +743,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 sb.Append(skipped[i].ToFullString());
             }
-            trivia.Add(new XsGreenTrivia(triviaKind, sb.ToString()));
+            trivia.Add(new XsGreenTrivia(triviaKind, sb.ToString(), markOffset));
             return PrependTrivia(trivia, token);
         }
 

@@ -234,6 +234,25 @@ namespace XSharp.Syntax.Bridge
                 string.Equals(u.SourceName, m.SourceName, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// The message argument of the XS9002 of a file whose nesting is within the parser's limit (XsLanguageParser.MaxNestingDepth) but
+        /// needs more stack than the thread has left (a thread with less than 1 MB, or a caller deep in its own stack). It is reported at
+        /// the first token of the file: the stack can run out in any step from the parser to the transformation, which know no place.
+        /// </summary>
+        internal const string StackTooSmallMessage = "the code is nested too deeply for the stack of this thread; split the expression or move code to another function (the file is not compiled)";
+
+        private static IToken? FirstToken(IList<IToken> tokens)
+        {
+            foreach (var token in tokens)
+            {
+                if (token.Channel == TokenConstants.DefaultChannel)
+                {
+                    return token;
+                }
+            }
+            return tokens.Count > 0 ? tokens[0] : null;
+        }
+
         /// <summary>The length from which <see cref="UnexpectedText"/> cuts the text of unexpected tokens.</summary>
         internal const int MaxUnexpectedText = 40;
 
@@ -329,7 +348,9 @@ namespace XSharp.Syntax.Bridge
             }
             catch (InsufficientExecutionStackException)
             {
-                reason = "nesting too deep for the bridge";
+                // no fallback: ANTLR recurses too and does not check the stack, so it could end the process
+                reason = "nesting too deep for the stack";
+                syntaxErrors = new List<ParseErrorData> { new ParseErrorData(FirstToken(tokens), ErrorCode.ERR_ParserError, StackTooSmallMessage) };
                 return null;
             }
             catch (Exception e)

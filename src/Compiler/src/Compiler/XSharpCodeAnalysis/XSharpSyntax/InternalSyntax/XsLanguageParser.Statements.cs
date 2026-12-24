@@ -6,6 +6,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Syntax.InternalSyntax;
 using GreenNode = Microsoft.CodeAnalysis.GreenNode;
@@ -24,19 +25,27 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// Parses statements until end of file or until <see cref="CurrentBlockEndKind"/> satisfies
-        /// <paramref name="isTerminator"/> or the terminator of an enclosing block. The terminator is not consumed. One nesting level
-        /// (<see cref="MaxNestingDepth"/>).
+        /// <paramref name="isTerminator"/> or the terminator of an enclosing block. The terminator is not consumed. Takes
+        /// <paramref name="levels"/> nesting levels (<see cref="MaxNestingDepth"/>). With <paramref name="suspends"/> the statement of the
+        /// block awaits by itself (FOREACH AWAIT, BEGIN USING AWAIT): it counts as an AWAIT in the block, also when the block is empty.
         /// </summary>
-        public StatementBlockSyntax ParseStatementBlock(Func<XsSyntaxKind, bool> isTerminator)
+        public StatementBlockSyntax ParseStatementBlock(Func<XsSyntaxKind, bool> isTerminator, int levels = BlockLevels, bool suspends = false)
         {
-            EnterLevel();
+            int suspendLevels = (levels == BlockLevels ? SuspendBlockLevels : SuspendGuardedBlockLevels) - levels;
+            EnterLevel(levels);
+            _suspendLevels += suspendLevels;
             try
             {
+                if (suspends)
+                {
+                    CheckSuspendLevels();
+                }
                 return ParseStatementBlockCore(isTerminator);
             }
             finally
             {
-                LeaveLevel();
+                _suspendLevels -= suspendLevels;
+                LeaveLevel(levels);
             }
         }
 
@@ -334,7 +343,7 @@ namespace XSharp.Syntax.InternalSyntax
                 case XsSyntaxKind.RETURN:                                                   // 631 returnStmt
                     return ParseReturn();
                 case XsSyntaxKind.IF:                                                       // 618 ifStmt
-                    return ParseIf();
+                    return IsIfStatementStart() ? ParseIf() : ParseExpressionStatement();   // 'IF(c, a(), b())': 1050 iif, an expression
                 case XsSyntaxKind.WHILE:                                                    // 603 whileStmt
                     return ParseDoWhile();
                 case XsSyntaxKind.DO:
@@ -963,6 +972,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private YieldStatementSyntax ParseYield()
         {
+            CheckSuspendLevels();
             var yieldKeyword = EatToken();
             if (CurrentKind != XsSyntaxKind.RETURN)
             {
@@ -1620,7 +1630,7 @@ namespace XSharp.Syntax.InternalSyntax
             var inKeyword = EatToken(XsSyntaxKind.IN);
             var container = ParseExpression();
             var eos = EatEos();
-            var statements = ParseStatementBlock(IsForEnd);
+            var statements = ParseStatementBlock(IsForEnd, ForeachLevels, suspends: awaitKeyword != null);
             var end = ParseEndClause(XsSyntaxKind.NEXT, XsSyntaxKind.NEXT, XsSyntaxKind.ENDFOR);
             return XsSyntaxFactory.ForeachStatement(foreachKeyword, forKeyword, eachKeyword, awaitKeyword, varKeyword, mKeyword, mDot, identifier, asKeyword, type, inKeyword,
                 container, eos, statements, end);
@@ -1641,13 +1651,13 @@ namespace XSharp.Syntax.InternalSyntax
         {
             var tryKeyword = EatToken();
             var eos = EatEos();
-            var block = ParseStatementBlock(IsTryBlockEnd);
+            var block = ParseStatementBlock(IsTryBlockEnd, GuardedBlockLevels);
             var catches = _pool.Allocate<CatchClauseSyntax>();
             while (CurrentKind == XsSyntaxKind.CATCH)
             {
                 catches.Add(ParseCatchClause());
             }
-            var finallyClause = CurrentKind == XsSyntaxKind.FINALLY ? ParseFinallyClause(IsTryEnd) : null;
+            var finallyClause = CurrentKind == XsSyntaxKind.FINALLY ? ParseFinallyClause(IsTryEnd, GuardedBlockLevels) : null;
             var end = ParseEndClause(XsSyntaxKind.END, XsSyntaxKind.ENDTRY, XsSyntaxKind.END);
             return XsSyntaxFactory.TryStatement(tryKeyword, eos, block, _pool.ToListAndFree(catches), finallyClause, end);
         }
@@ -1685,7 +1695,7 @@ namespace XSharp.Syntax.InternalSyntax
                 filter = ParseExpression();
             }
             var eos = EatEos();
-            var block = ParseStatementBlock(IsTryBlockEnd);
+            var block = ParseStatementBlock(IsTryBlockEnd, GuardedBlockLevels);
             return XsSyntaxFactory.CatchClause(catchKeyword, toKeyword, mKeyword, mDot, identifier, asKeyword, type, whenKeyword, filter, eos, block);
         }
 
@@ -1694,11 +1704,11 @@ namespace XSharp.Syntax.InternalSyntax
             => CurrentKind == XsSyntaxKind.WHEN && !IsEndOfStatementKind(PeekKind(1)) && PeekKind(1) is not (XsSyntaxKind.AS or XsSyntaxKind.WHEN);
 
         /// <summary>FINALLY eos block (XSharp.g4 tryStmt and seqStmt); the block stops at <paramref name="isEnd"/>.</summary>
-        private FinallyClauseSyntax ParseFinallyClause(Func<XsSyntaxKind, bool> isEnd)
+        private FinallyClauseSyntax ParseFinallyClause(Func<XsSyntaxKind, bool> isEnd, int levels)
         {
             var finallyKeyword = EatToken();
             var eos = EatEos();
-            return XsSyntaxFactory.FinallyClause(finallyKeyword, eos, ParseStatementBlock(isEnd));
+            return XsSyntaxFactory.FinallyClause(finallyKeyword, eos, ParseStatementBlock(isEnd, levels));
         }
 
         private static bool IsSequenceBlockEnd(XsSyntaxKind kind)
@@ -1719,13 +1729,13 @@ namespace XSharp.Syntax.InternalSyntax
             var beginKeyword = EatToken();
             var sequenceKeyword = EatToken();
             var eos = EatEos();
-            var block = ParseStatementBlock(IsSequenceBlockEnd);
+            var block = ParseStatementBlock(IsSequenceBlockEnd, SequenceLevels);
             RecoverClauseSyntax? recover = null;
             if (CurrentKind == XsSyntaxKind.RECOVER)
             {
                 recover = ParseRecoverClause();
             }
-            var finallyClause = CurrentKind == XsSyntaxKind.FINALLY ? ParseFinallyClause(IsSequenceEnd) : null;
+            var finallyClause = CurrentKind == XsSyntaxKind.FINALLY ? ParseFinallyClause(IsSequenceEnd, SequenceLevels) : null;
             var end = ParseEndClause(XsSyntaxKind.END, XsSyntaxKind.ENDSEQUENCE, XsSyntaxKind.END);
             return XsSyntaxFactory.SequenceStatement(beginKeyword, sequenceKeyword, eos, block, recover, finallyClause, end);
         }
@@ -1742,7 +1752,7 @@ namespace XSharp.Syntax.InternalSyntax
                 identifier = EatIdentifier();
             }
             var eos = EatEos();
-            return XsSyntaxFactory.RecoverClause(recoverKeyword, usingKeyword, identifier, eos, ParseStatementBlock(IsRecoverBlockEnd));
+            return XsSyntaxFactory.RecoverClause(recoverKeyword, usingKeyword, identifier, eos, ParseStatementBlock(IsRecoverBlockEnd, SequenceLevels));
         }
 
         private static bool IsRepeatEnd(XsSyntaxKind kind) => kind == XsSyntaxKind.UNTIL;
@@ -1850,7 +1860,7 @@ namespace XSharp.Syntax.InternalSyntax
                 var otherwiseKeyword = EatToken();
                 var otherwiseEos = EatEos();
                 return XsSyntaxFactory.SwitchSection(XsSyntaxKind.OtherwiseSwitchSection, null, otherwiseKeyword, null, null, null, null, null, null,
-                    otherwiseEos, ParseStatementBlock(IsSwitchSectionEnd));
+                    otherwiseEos, ParseStatementBlock(IsSwitchSectionEnd, GuardedBlockLevels));
             }
             var caseKeyword = EatToken();
             var kind = XsSyntaxKind.CaseSwitchSection;
@@ -1878,7 +1888,7 @@ namespace XSharp.Syntax.InternalSyntax
             }
             var eos = EatEos();
             return XsSyntaxFactory.SwitchSection(kind, caseKeyword, null, value, identifier, asKeyword, type, whenKeyword, filter, eos,
-                ParseStatementBlock(IsSwitchSectionEnd));
+                ParseStatementBlock(IsSwitchSectionEnd, GuardedBlockLevels));
         }
 
         /// <summary>XSharp.g4 blockTokens (702): the keywords of BEGIN SCOPE / CHECKED / UNCHECKED / UNSAFE ... END [blockTokens].</summary>
@@ -1922,7 +1932,8 @@ namespace XSharp.Syntax.InternalSyntax
                     expression = ParseExpression();
                     break;
                 case XsSyntaxKind.UsingStatement:
-                    if (CurrentKind == XsSyntaxKind.AWAIT && !IsEndOfStatementKind(PeekKind(1)) && !ContinuesAsName(PeekKind(1), callContinues: false))
+                    if (CurrentKind == XsSyntaxKind.AWAIT
+                        && (PeekKind(1) is XsSyntaxKind.LOCAL or XsSyntaxKind.VAR or XsSyntaxKind.IMPLIED || IsAwaitOperatorAt(0)))
                     {
                         awaitKeyword = EatToken();
                     }
@@ -1940,7 +1951,7 @@ namespace XSharp.Syntax.InternalSyntax
                     break;
             }
             var eos = EatEos();
-            var block = ParseStatementBlock(k => IsBlockStatementEnd(k, keywordKind));
+            var block = ParseStatementBlock(k => IsBlockStatementEnd(k, keywordKind), GuardedBlockLevels, suspends: awaitKeyword != null);
             var end = ParseEndClause(XsSyntaxKind.END, k => IsBlockStatementEnd(k, keywordKind));
             return XsSyntaxFactory.BlockStatement(kind, beginKeyword, keyword, awaitKeyword, expression, declaration, eos, block, end);
         }
@@ -2005,7 +2016,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// starts the implicit member of a nested WITH (WITH .Length inside WITH c, C969), which ANTLR's prediction takes as the
         /// withBlock when its END WITH follows. Ide mode decides on the blank. Compiler mode
         /// follows ANTLR's verdict instead: WITH followed by ':', '.' or '(' (with or without a blank: ANTLR sees no white
-        /// space) is the statement only when an END line for it follows (<see cref="HasWithEndAhead"/>): with :x := 1 alone is the
+        /// space) is the statement only when an END line for it follows (<see cref="HasEndAhead"/>): with :x := 1 alone is the
         /// assignment to with:x, WITH (o) ... END WITH a WITH on the parenthesized o (probes a04..a07).
         /// </summary>
         private bool IsWithStatementStart()
@@ -2013,7 +2024,7 @@ namespace XSharp.Syntax.InternalSyntax
             var next = PeekKind(1);
             if (_mode == XsParseMode.Compiler && next is XsSyntaxKind.COLON or XsSyntaxKind.DOT or XsSyntaxKind.LPAREN)
             {
-                return HasWithEndAhead();
+                return HasEndAhead(IsWithEnd);
             }
             if (next is XsSyntaxKind.COLON or XsSyntaxKind.DOT)
             {
@@ -2022,7 +2033,7 @@ namespace XSharp.Syntax.InternalSyntax
             return !ContinuesAsName(next, callContinues: true);
         }
 
-        /// <summary>What a line means for the block nesting scan of <see cref="HasWithEndAhead"/>.</summary>
+        /// <summary>What a line means for the block nesting scan of <see cref="HasEndAhead"/>.</summary>
         private enum BlockLine
         {
             /// <summary>Any other line.</summary>
@@ -2119,45 +2130,209 @@ namespace XSharp.Syntax.InternalSyntax
             => PeekKind(offset) is XsSyntaxKind.ENDFUNC or XsSyntaxKind.ENDPROC
                 || (PeekKind(offset) == XsSyntaxKind.END && PeekKind(offset + 1) is XsSyntaxKind.FUNCTION or XsSyntaxKind.PROCEDURE);
 
+        /// <summary>What an IF line is by itself (<see cref="IfLineAt"/>).</summary>
+        private enum IfLine
+        {
+            /// <summary>The ifStmt: no conditional call.</summary>
+            Block,
+            /// <summary>IF(cond, a, b) at the start of the line: the ifStmt with a condition in parentheses of three expressions, or an expression.</summary>
+            Either,
+            /// <summary>An expression statement: IF(cond, a, ) with an empty argument, or an expression list IF(cond, a, b), c.</summary>
+            Expression,
+        }
+
         /// <summary>
-        /// Speculative scan (nothing is consumed) standing in for ANTLR's full-context prediction of a WITH that would start at the cursor
-        /// (Compiler mode, <see cref="IsWithStatementStart"/>; probes w01..w05, x01..x12, r01..r12,
-        /// s01..s09). It models the blocks that are open at the cursor as the parse sees them: the would-be WITH block innermost, then the
-        /// statement blocks on <see cref="_blockTerminators"/> down to the innermost body block (<see cref="_bodyBlockBase"/>: an entity
-        /// body, an accessor body, a local function body or a block lambda body, <see cref="ParseBodyBlock"/>). The lines behind the
-        /// current one are read in order; on a line outside nested statements (depth 0, nested ones by <see cref="BlockLineAt"/>) the
-        /// innermost open block is asked first, with its own terminator predicate, as <see cref="IsAtBlockTerminator"/> does in the parse:
-        /// <list type="bullet">
-        /// <item>while the WITH is open, a line it ends on (<see cref="IsWithEnd"/>: a lone END, END WITH, ENDWITH) closes it; a line any
-        /// block below it ends on (an ELSE, an ENDIF, END GET, the body's END line or the next member, '}') makes it no WITH: its block
-        /// would stop there without its END (w01..w03, s01, s02, s06, s09);</item>
-        /// <item>then each enclosing statement block in turn: a line its predicate holds on is its END line (t is lowered) or a middle line
-        /// (ELSE, CASE, CATCH ...: it stays open); a line an outer block ends on first means that block loses its END (x06, r01: the lone
-        /// END was the IF's);</item>
-        /// <item>when every enclosing block is closed, the body itself must end on a line it can end on (<see cref="IsBodyEndLineAtCursor"/>:
-        /// any for an entity body, also the end of the file; the accessor's END line; END FUNCTION of a local function; the lambda's
-        /// '}'), so the WITH did not take the END line the body needs (x01, x07, s04, s07: the WITH; a GET body whose lone END the WITH
-        /// took: no WITH).</item>
-        /// </list>
-        /// A member boundary inside nested statements makes it no WITH; a nested local function is a block whose END FUNCTION / END
-        /// PROCEDURE / ENDFUNC / ENDPROC closes it and is no member boundary. Without an open block (a parser that parses single statements)
-        /// only the WITH end is looked for.
+        /// The kind of the IF line at token <paramref name="offset"/> (nothing is consumed): XSharp.g4 618 ifStmt and 1050 iif, which
+        /// takes the keyword IF as well as IIF, start alike when three expressions in parentheses follow (<c>IF(cond, a(), b())</c>).
         /// </summary>
-        private bool HasWithEndAhead()
+        private IfLine IfLineAt(int offset)
+        {
+            int i = offset + 1;
+            if (PeekKind(i) != XsSyntaxKind.LPAREN)
+            {
+                return IfLine.Block;
+            }
+            int commas = 1;                 // bit n: the parentheses have a reading with n commas (n <= 2)
+            bool emptyArgument = false;
+            int depth = 0;
+            int curly = 0;
+            bool inQuery = false;
+            bool inOrderBy = false;
+            while (true)
+            {
+                var kind = PeekKind(i);
+                switch (kind)
+                {
+                    case XsSyntaxKind.LPAREN:
+                    case XsSyntaxKind.LBRKT:
+                        depth++;
+                        break;
+                    case XsSyntaxKind.LCURLY:
+                        depth++;
+                        curly++;
+                        break;
+                    case XsSyntaxKind.RBRKT:
+                        depth--;
+                        break;
+                    case XsSyntaxKind.RCURLY:
+                        depth--;
+                        curly--;
+                        break;
+                    case XsSyntaxKind.COMMA when depth == 1 && !inOrderBy:
+                        commas <<= 1;
+                        emptyArgument |= PeekKind(i + 1) is XsSyntaxKind.COMMA or XsSyntaxKind.RPAREN;
+                        break;
+                    case XsSyntaxKind.FROM when depth == 1 && IsQueryStartAt(i):
+                        inQuery = true;
+                        break;
+                    case XsSyntaxKind.ORDERBY or XsSyntaxKind.SELECT or XsSyntaxKind.GROUP when depth == 1:
+                        inOrderBy = inQuery && kind == XsSyntaxKind.ORDERBY;    // its orderings, up to the SELECT or GROUP
+                        break;
+                    case XsSyntaxKind.LT or XsSyntaxKind.ASTYPE or XsSyntaxKind.IS when depth == 1:
+                        int end = SkipTypeWithCommas(i);
+                        if (kind == XsSyntaxKind.LT && IsIdentifierLike(PeekKind(i - 1))
+                            && PeekKind(end) is XsSyntaxKind.LPAREN or XsSyntaxKind.LCURLY or XsSyntaxKind.COLON or XsSyntaxKind.DOT)
+                        {
+                            // a < b, c > (d) is a generic call or two comparisons (also with an array, or with :P and .P in a WITH block)
+                            commas |= commas << CommasOfTypeArguments(i, end);
+                        }
+                        i = end;
+                        continue;
+                    case XsSyntaxKind.RPAREN:
+                        depth--;
+                        break;
+                    case XsSyntaxKind.EndOfFileToken:
+                    case XsSyntaxKind.EOS when curly == 0:      // the statements of a block lambda have their own ends
+                        return IfLine.Block;
+                }
+                i++;
+                if (depth <= 0)
+                {
+                    break;
+                }
+            }
+            if ((commas & 0b100) == 0)
+            {
+                return IfLine.Block;
+            }
+            if (emptyArgument)
+            {
+                return IfLine.Expression;
+            }
+            while (true)
+            {
+                var kind = PeekKind(i);
+                switch (kind)
+                {
+                    case XsSyntaxKind.LPAREN:
+                    case XsSyntaxKind.LBRKT:
+                    case XsSyntaxKind.LCURLY:
+                        depth++;
+                        break;
+                    case XsSyntaxKind.RPAREN:
+                    case XsSyntaxKind.RBRKT:
+                    case XsSyntaxKind.RCURLY:
+                        depth--;
+                        break;
+                    case XsSyntaxKind.COMMA when depth == 0:
+                        return IfLine.Expression;
+                    case XsSyntaxKind.LT or XsSyntaxKind.ASTYPE or XsSyntaxKind.IS when depth == 0:
+                        i = SkipTypeWithCommas(i);
+                        continue;
+                    case XsSyntaxKind.THEN when depth == 0:
+                        return IfLine.Block;
+                    case XsSyntaxKind.EndOfFileToken:
+                    case XsSyntaxKind.EOS when depth <= 0:
+                        return IfLine.Either;
+                }
+                i++;
+            }
+        }
+
+        /// <summary>
+        /// The offset behind the type at token <paramref name="offset"/> of an expression, when one starts there: the commas of generic
+        /// arguments separate no arguments of the IF(cond, a, b) around it. A '&lt;' starts generic arguments by the rule that makes a name
+        /// in an expression generic (<see cref="IsAtGenericArgumentsInExpression"/>), or the element type of a literal array
+        /// (&lt;Pair&lt;INT, STRING&gt;&gt;{ ... }); behind ASTYPE and IS stands a type. Otherwise the offset of the next token (a comparison).
+        /// </summary>
+        private int SkipTypeWithCommas(int offset)
+        {
+            int end = offset + 1;
+            if (PeekKind(offset) != XsSyntaxKind.LT)
+            {
+                return ScanType(ref end) ? end : offset + 1;
+            }
+            if (!ScanTypeArgumentList(offset, out end))
+            {
+                return offset + 1;
+            }
+            bool isType = IsIdentifierLike(PeekKind(offset - 1))
+                ? IsGenericNameFollower(PeekKind(end)) || IsArrayRanksBeforeBraceAt(end)
+                : PeekKind(end) == XsSyntaxKind.LCURLY;
+            return isType ? end : offset + 1;
+        }
+
+        /// <summary>
+        /// The commas between the generic arguments from the '&lt;' at token <paramref name="offset"/> up to <paramref name="end"/>, the
+        /// nested lists included and array ranks not; 3 stands for more (<see cref="IfLineAt"/> looks for two).
+        /// </summary>
+        private int CommasOfTypeArguments(int offset, int end)
+        {
+            int commas = 0;
+            int brackets = 0;
+            for (int i = offset; i < end && commas < 3; i++)
+            {
+                switch (PeekKind(i))
+                {
+                    case XsSyntaxKind.LBRKT:
+                        brackets++;
+                        break;
+                    case XsSyntaxKind.RBRKT:
+                        brackets--;
+                        break;
+                    case XsSyntaxKind.COMMA when brackets == 0:
+                        commas++;
+                        break;
+                }
+            }
+            return commas;
+        }
+
+        /// <summary>
+        /// The IF at the start of a statement is the statement keyword (618 ifStmt), not the conditional call IF(cond, a, b) as an
+        /// expression statement (<see cref="IfLineAt"/>). ANTLR's prediction reads the whole body and takes the ifStmt, the first
+        /// alternative, when the body has an END line for it: <see cref="HasEndAhead"/>. The same in both modes.
+        /// </summary>
+        private bool IsIfStatementStart() => IfLineAt(0) switch
+        {
+            IfLine.Block => true,
+            IfLine.Expression => false,
+            _ => HasSpareIfEnd() && HasEndAhead(IsIfBlockEnd),
+        };
+
+        /// <summary>
+        /// The lines behind the current one have an END line that is left over when every nested statement and every open block has
+        /// its own: the simple condition that an IF(cond, a, b) without a block fails in front of the exact <see cref="HasEndAhead"/>.
+        /// It reads the lines up to the end of the member, so the cost of many such lines in one body grows with their square
+        /// (some thousand of them take seconds, as with ANTLR).
+        /// </summary>
+        private bool HasSpareIfEnd() => SpareEnds() > 0;
+
+        /// <summary>
+        /// The END lines from the cursor to the end of the member, less one for each nested statement and each block open at the cursor:
+        /// at most so many IF(cond, a, b) lines can be statement blocks.
+        /// </summary>
+        private int SpareEnds()
         {
             int start = _index;
-            int depth = 0;
-            bool withOpen = true;
             int body = _blockTerminators.Count > 0 ? Math.Min(_bodyBlockBase, _blockTerminators.Count - 1) : -1;
-            int top = _blockTerminators.Count - 1;      // the innermost open enclosing block once the WITH is closed
-            int localFunctions = 0;                     // the local functions among the nested blocks (their END FUNCTION closes them)
+            int spare = body < 0 ? 0 : -(_blockTerminators.Count - 1 - body);
             bool inTypeMember = _inTypeMember;
             try
             {
                 int i = 0;
                 while (true)
                 {
-                    // to the start of the next line
                     _index = start;
                     while (PeekKind(i) is not (XsSyntaxKind.EOS or XsSyntaxKind.EndOfFileToken))
                     {
@@ -2165,81 +2340,24 @@ namespace XSharp.Syntax.InternalSyntax
                     }
                     if (PeekKind(i) == XsSyntaxKind.EndOfFileToken)
                     {
-                        // an entity body may end at the end of the file (its END line is optional), the other bodies need theirs
-                        return !withOpen && top <= body && _bodyBlockKind == BodyKind.Entity;
+                        return spare;
                     }
                     i++;
-                    _index = start + i;
-                    var kind = BlockEndKindAtCursor();
-                    if (depth > 0)
+                    var line = BlockLineAt(i);
+                    if (line is BlockLine.WithEnd or BlockLine.OtherEnd || IsLocalFunctionEndAt(i))
                     {
-                        _index = start;
-                        if (localFunctions > 0 && IsLocalFunctionEndAt(i))
-                        {
-                            // the END line of a nested local function closes it and is no member boundary (IsInLocalFunctionBody)
-                            localFunctions--;
-                            depth--;
-                            continue;
-                        }
-                        _index = start + i;
-                        if (IsAtMemberBoundary(inBody: true, inTypeMember))
-                        {
-                            return false;
-                        }
-                        _index = start;
-                        var nested = BlockLineAt(i);
-                        depth += nested == BlockLine.Opener ? 1 : nested is BlockLine.WithEnd or BlockLine.OtherEnd ? -1 : 0;
-                        if (nested == BlockLine.Opener && IsLocalFunctionStartAt(i))
-                        {
-                            localFunctions++;
-                        }
+                        spare++;
                         continue;
                     }
-                    if (withOpen)
+                    _index = start + i;
+                    if (IsAtMemberBoundary(inBody: true, inTypeMember))
                     {
-                        if (IsWithEnd(kind))
-                        {
-                            withOpen = false;       // the WITH's END line; then the enclosing blocks, then the body's own end
-                            if (body < 0)
-                            {
-                                return true;        // no block model (a parser of single statements)
-                            }
-                            continue;
-                        }
-                        if (FirstTerminatedBlock(kind, top, body) >= 0)
-                        {
-                            return false;           // a block below the WITH ends here: the WITH would have no END line
-                        }
-                    }
-                    else if (top > body)
-                    {
-                        int ended = FirstTerminatedBlock(kind, top, body);
-                        if (ended == top)
-                        {
-                            _index = start;
-                            if (BlockLineAt(i) != BlockLine.Middle)
-                            {
-                                top--;              // the END line of the innermost enclosing block
-                            }
-                            continue;
-                        }
-                        if (ended >= 0)
-                        {
-                            return false;           // an outer block ends before the inner one got its END line
-                        }
-                    }
-                    else if (_blockTerminators[body](kind))
-                    {
-                        return IsBodyEndLineAtCursor(kind);     // every block is closed: the body must end on a line it can end on
+                        return spare;
                     }
                     _index = start;
-                    if (BlockLineAt(i) == BlockLine.Opener)
+                    if (line == BlockLine.Opener && (PeekKind(i) != XsSyntaxKind.IF || IfLineAt(i) == IfLine.Block))
                     {
-                        depth++;
-                        if (IsLocalFunctionStartAt(i))
-                        {
-                            localFunctions++;
-                        }
+                        spare--;
                     }
                 }
             }
@@ -2250,8 +2368,216 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
+        /// Speculative scan (nothing is consumed) standing in for ANTLR's full-context prediction of a statement block that would start at
+        /// the cursor and end on a line of <paramref name="isEnd"/>: a WITH (Compiler mode, <see cref="IsWithStatementStart"/>)
+        /// or an IF(cond, a, b) (<see cref="IsIfStatementStart"/>). It models the blocks that are
+        /// open at the cursor as the parse sees them: the would-be block innermost, then the statement blocks on
+        /// <see cref="_blockTerminators"/> down to the innermost body block (<see cref="_bodyBlockBase"/>: an entity
+        /// body, an accessor body, a local function body or a block lambda body, <see cref="ParseBodyBlock"/>). The lines behind the
+        /// current one are read in order; on a line outside nested statements (nested ones by <see cref="BlockLineAt"/>) the
+        /// innermost open block is asked first, with its own terminator predicate, as <see cref="IsAtBlockTerminator"/> does in the parse:
+        /// <list type="bullet">
+        /// <item>while the block is open, a line it ends on (WITH: a lone END, END WITH, ENDWITH) closes it, a middle line of it (ELSE of
+        /// an IF) keeps it open; a line any block below it ends on (an ELSE, an ENDIF, END GET, the body's END line or the next member,
+        /// '}') makes it no block: it would stop there without its END;</item>
+        /// <item>then each enclosing statement block in turn: a line its predicate holds on is its END line (Top is lowered) or a middle line
+        /// (ELSE, CASE, CATCH ...: it stays open); a line an outer block ends on first means that block loses its END (the lone
+        /// END was the IF's);</item>
+        /// <item>when every enclosing block is closed, the body itself must end on a line it can end on (<see cref="IsBodyEndLineAtCursor"/>:
+        /// any for an entity body, also the end of the file; the accessor's END line; END FUNCTION of a local function; the lambda's
+        /// '}'), so the block did not take the END line the body needs (a GET body whose lone END the WITH
+        /// took: no WITH).</item>
+        /// </list>
+        /// A member boundary inside nested statements makes it no block; a nested local function is a block whose END FUNCTION / END
+        /// PROCEDURE / ENDFUNC / ENDPROC closes it and is no member boundary. Without an open block (a parser that parses single statements)
+        /// only the block's end is looked for. A nested line IF(cond, a, b) that can be both (<see cref="IfLine.Either"/>) is read both ways:
+        /// the scan keeps a set of states, and one that gets to the end makes the block.
+        /// </summary>
+        private bool HasEndAhead(Func<XsSyntaxKind, bool> isEnd)
+        {
+            int start = _index;
+            int body = _blockTerminators.Count > 0 ? Math.Min(_bodyBlockBase, _blockTerminators.Count - 1) : -1;
+            bool inTypeMember = _inTypeMember;
+            int spareEnds = -1;                         // read when the first IF(cond, a, b) line needs it
+            var states = new List<ScanState> { new ScanState("", open: true, _blockTerminators.Count - 1) };
+            var next = new List<ScanState>();
+            try
+            {
+                int i = 0;
+                while (states.Count > 0)
+                {
+                    // to the start of the next line
+                    _index = start;
+                    while (PeekKind(i) is not (XsSyntaxKind.EOS or XsSyntaxKind.EndOfFileToken))
+                    {
+                        i++;
+                    }
+                    if (PeekKind(i) == XsSyntaxKind.EndOfFileToken)
+                    {
+                        // an entity body may end at the end of the file (its END line is optional), the other bodies need theirs
+                        return _bodyBlockKind == BodyKind.Entity && states.Exists(s => !s.Open && s.Top <= body && s.Nested.Length == 0);
+                    }
+                    i++;
+                    var line = BlockLineAt(i);
+                    bool localFunction = line == BlockLine.Opener && IsLocalFunctionStartAt(i);
+                    bool localFunctionEnd = IsLocalFunctionEndAt(i);
+                    var ifLine = PeekKind(i) == XsSyntaxKind.IF ? IfLineAt(i) : IfLine.Block;
+                    _index = start + i;
+                    var kind = BlockEndKindAtCursor();
+                    next.Clear();
+                    foreach (var state in states)
+                    {
+                        if (state.Nested.Length > 0)
+                        {
+                            if (localFunctionEnd && state.Nested.IndexOf(NestedLocalFunction) >= 0)
+                            {
+                                // the END line of a nested local function closes it and is no member boundary (IsInLocalFunctionBody)
+                                next.Add(state.WithNested(state.Nested.Substring(0, state.Nested.Length - 1)));
+                                continue;
+                            }
+                            if (IsAtMemberBoundary(inBody: true, inTypeMember))
+                            {
+                                continue;
+                            }
+                            char innermost = state.Nested[state.Nested.Length - 1];
+                            if (line == BlockLine.Middle)
+                            {
+                                if (innermost != NestedEitherIf || IsIfBlockEnd(kind))
+                                {
+                                    next.Add(state);
+                                }
+                                continue;
+                            }
+                            if (line is BlockLine.WithEnd or BlockLine.OtherEnd)
+                            {
+                                if (innermost == NestedEitherIf ? IsIfBlockEnd(kind) : innermost == NestedIf || kind != XsSyntaxKind.ENDIF)
+                                {
+                                    next.Add(state.WithNested(state.Nested.Substring(0, state.Nested.Length - 1)));
+                                }
+                                continue;
+                            }
+                        }
+                        else if (state.Open)
+                        {
+                            if (isEnd(kind))
+                            {
+                                if (line == BlockLine.Middle)
+                                {
+                                    next.Add(state);    // the ELSE or ELSEIF of the IF
+                                    continue;
+                                }
+                                if (body < 0)
+                                {
+                                    return true;        // no block model (a parser of single statements)
+                                }
+                                next.Add(new ScanState("", open: false, state.Top));    // its END line; then the enclosing blocks, then the body's own end
+                                continue;
+                            }
+                            if (FirstTerminatedBlock(kind, state.Top, body) >= 0)
+                            {
+                                continue;               // a block below ends here: the block would have no END line
+                            }
+                        }
+                        else if (state.Top > body)
+                        {
+                            int ended = FirstTerminatedBlock(kind, state.Top, body);
+                            if (ended == state.Top)
+                            {
+                                // the END line or a middle line of the innermost enclosing block
+                                next.Add(line == BlockLine.Middle ? state : new ScanState("", open: false, state.Top - 1));
+                                continue;
+                            }
+                            if (ended >= 0)
+                            {
+                                continue;               // an outer block ends before the inner one got its END line
+                            }
+                        }
+                        else if (_blockTerminators[body](kind))
+                        {
+                            if (IsBodyEndLineAtCursor(kind))
+                            {
+                                return true;            // every block is closed: the body must end on a line it can end on
+                            }
+                            continue;
+                        }
+                        if (line != BlockLine.Opener || ifLine != IfLine.Block)
+                        {
+                            next.Add(state);
+                        }
+                        if (line == BlockLine.Opener && ifLine != IfLine.Expression)
+                        {
+                            char nested = localFunction ? NestedLocalFunction : ifLine == IfLine.Either ? NestedEitherIf
+                                : kind == XsSyntaxKind.IF ? NestedIf : NestedBlock;
+                            if (nested == NestedEitherIf)
+                            {
+                                if (spareEnds < 0)
+                                {
+                                    _index = start;
+                                    spareEnds = Math.Max(0, SpareEnds());
+                                    _index = start + i;
+                                }
+                                if (state.Nested.Split(NestedEitherIf).Length > spareEnds)
+                                {
+                                    continue;           // more blocks than END lines
+                                }
+                            }
+                            next.Add(state.WithNested(state.Nested + nested));
+                        }
+                    }
+                    if (ifLine == IfLine.Either || next.Count > 1)
+                    {
+                        states = next.Distinct().Take(MaxScanStates).ToList();
+                    }
+                    else
+                    {
+                        (states, next) = (next, states);
+                    }
+                }
+                return false;
+            }
+            finally
+            {
+                _index = start;
+            }
+        }
+
+        /// <summary>The nested blocks of a <see cref="ScanState"/>: an IF, an IF(cond, a, b) read as a statement, a local function, any other.</summary>
+        private const char NestedIf = 'I', NestedEitherIf = 'E', NestedLocalFunction = 'F', NestedBlock = 'B';
+
+        /// <summary>The states <see cref="HasEndAhead"/> follows at most (the readings with the fewest nested blocks first).</summary>
+        private const int MaxScanStates = 256;
+
+        /// <summary>One reading of the lines so far in <see cref="HasEndAhead"/>.</summary>
+        private readonly struct ScanState : IEquatable<ScanState>
+        {
+            public ScanState(string nested, bool open, int top)
+            {
+                Nested = nested;
+                Open = open;
+                Top = top;
+            }
+
+            /// <summary>The nested blocks open at the line, innermost last.</summary>
+            public readonly string Nested;
+
+            /// <summary>The block the scan is for has not ended.</summary>
+            public readonly bool Open;
+
+            /// <summary>The innermost open enclosing block (index on <see cref="_blockTerminators"/>).</summary>
+            public readonly int Top;
+
+            public ScanState WithNested(string nested) => new ScanState(nested, Open, Top);
+
+            public bool Equals(ScanState other) => Nested == other.Nested && Open == other.Open && Top == other.Top;
+
+            public override bool Equals(object? obj) => obj is ScanState other && Equals(other);
+
+            public override int GetHashCode() => (Nested.GetHashCode() * 397) ^ (Top * 2 + (Open ? 1 : 0));
+        }
+
+        /// <summary>
         /// The highest index from <paramref name="top"/> down to <paramref name="body"/> whose block terminator holds for the line at the
-        /// cursor (<paramref name="kind"/> from <see cref="BlockEndKindAtCursor"/>), -1 when none does (<see cref="HasWithEndAhead"/>).
+        /// cursor (<paramref name="kind"/> from <see cref="BlockEndKindAtCursor"/>), -1 when none does (<see cref="HasEndAhead"/>).
         /// </summary>
         private int FirstTerminatedBlock(XsSyntaxKind kind, int top, int body)
         {
@@ -2286,7 +2612,7 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// <see cref="ParseStatementBlock"/> for a body of <paramref name="kind"/>: records its index as <see cref="_bodyBlockBase"/>, the
-        /// bottom of the block model of <see cref="HasWithEndAhead"/>, and its kind.
+        /// bottom of the block model of <see cref="HasEndAhead"/>, and its kind.
         /// </summary>
         private StatementBlockSyntax ParseBodyBlock(BodyKind kind, Func<XsSyntaxKind, bool> isTerminator)
         {
@@ -2304,7 +2630,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// The line at the cursor, on which the innermost body's terminator holds (<paramref name="kind"/> from
         /// <see cref="BlockEndKindAtCursor"/>), is a line the body can end on without a diagnostic: any (the next member, END FUNCTION ...)
         /// for an entity body, the accessor's END line for an accessor (Compiler mode), END FUNCTION / END PROCEDURE for a local function,
-        /// the '}' for a block lambda (<see cref="HasWithEndAhead"/>).
+        /// the '}' for a block lambda (<see cref="HasEndAhead"/>).
         /// </summary>
         private bool IsBodyEndLineAtCursor(XsSyntaxKind kind) => _bodyBlockKind switch
         {
@@ -2331,7 +2657,7 @@ namespace XSharp.Syntax.InternalSyntax
                 type = ParseType();
             }
             var eos = EatEos();
-            var block = ParseStatementBlock(IsWithEnd);
+            var block = ParseStatementBlock(IsWithEnd, GuardedBlockLevels);
             var end = ParseEndClause(XsSyntaxKind.END, XsSyntaxKind.ENDWITH, XsSyntaxKind.END);
             return XsSyntaxFactory.WithStatement(withKeyword, expression, asKeyword, type, eos, block, end);
         }

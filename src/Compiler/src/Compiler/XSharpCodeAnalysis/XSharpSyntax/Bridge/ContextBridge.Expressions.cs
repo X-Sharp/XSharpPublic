@@ -47,32 +47,59 @@ namespace XSharp.Syntax.Bridge
             return Exit(outer);
         }
 
+        /// <summary>
+        /// XSharp.g4 #binaryExpression with the binary expressions on its left side: a + b + c + ... is as deep as it has operators, so it
+        /// is built by a loop, as the parser, ANTLR and the binder handle it (thousands of operators in generated code are no nesting).
+        /// </summary>
+        private XP.ExpressionContext Binary(ParserRuleContext parent, BinaryExpressionSyntax outermost)
+        {
+            int at = _pos;      // all of them start at the leftmost operand
+            var open = new Stack<(XP.BinaryExpressionContext Context, BinaryExpressionSyntax Node)>();
+            for (var node = outermost; ; node = (BinaryExpressionSyntax)node.Left)
+            {
+                var ctx = Origin(Enter<XP.BinaryExpressionContext>(parent), node, at);
+                open.Push((ctx, node));
+                parent = ctx;
+                if (node.Left is not BinaryExpressionSyntax left || TypeOf(left.OperatorToken) == XSharpLexer.ALIAS)
+                {
+                    ctx.Left = ChildExpr(ctx, node.Left);
+                    break;
+                }
+            }
+            while (true)
+            {
+                var (ctx, b) = open.Pop();
+                if ((XsSyntaxKind)b.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
+                {
+                    // '>' '>' (one RSHIFT token in the new tree): Op=GT Gt=GT
+                    ctx.Op = MatchPairFirst(ctx, b.OperatorToken);
+                    ctx.Gt = MatchPairSecond(ctx);
+                }
+                else
+                {
+                    ctx.Op = Match(ctx, b.OperatorToken);
+                }
+                ctx.Right = ChildExpr(ctx, b.Right);
+                var done = Exit(ctx);
+                if (open.Count == 0)
+                {
+                    return done;
+                }
+                open.Peek().Context.Left = Child(done, b, at);
+            }
+        }
+
         /// <summary>XSharp.g4 <c>expression</c>.</summary>
         private XP.ExpressionContext Expr(ParserRuleContext parent, ExpressionSyntax expr)
         {
-            // deep input: InsufficientExecutionStackException, a fallback to ANTLR in the compiler (CompilerBridge.TryParse)
+            // deep input: InsufficientExecutionStackException, an error in the compiler (CompilerBridge.TryParse)
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             switch (expr)
             {
                 case BinaryExpressionSyntax b when TypeOf(b.OperatorToken) == XSharpLexer.ALIAS:
                     return Aliased(parent, b);
                 case BinaryExpressionSyntax b:
-                    {
-                        var ctx = Origin(Enter<XP.BinaryExpressionContext>(parent), b, _pos);
-                        ctx.Left = ChildExpr(ctx, b.Left);
-                        if ((XsSyntaxKind)b.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
-                        {
-                            // '>' '>' (one RSHIFT token in the new tree): Op=GT Gt=GT
-                            ctx.Op = MatchPairFirst(ctx, b.OperatorToken);
-                            ctx.Gt = MatchPairSecond(ctx);
-                        }
-                        else
-                        {
-                            ctx.Op = Match(ctx, b.OperatorToken);
-                        }
-                        ctx.Right = ChildExpr(ctx, b.Right);
-                        return Exit(ctx);
-                    }
+                    return Binary(parent, b);
                 case AssignmentExpressionSyntax a:
                     {
                         var ctx = Origin(Enter<XP.AssignmentExpressionContext>(parent), a, _pos);

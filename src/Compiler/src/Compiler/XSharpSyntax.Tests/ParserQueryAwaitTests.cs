@@ -307,9 +307,20 @@ namespace XSharp.Syntax.Tests
         }
 
         /// <summary>
-        /// AWAIT is a name when the token behind it continues an expression: an assignment, a binary or postfix
-        /// operator, ':', '.', '[', '->' or the end of the expression. ANTLR reads the same for all but '-', '+', '^' and ':' (where it
-        /// takes AWAIT with a prefix or implicit-member operand); both readings parse without an error.
+        /// AWAIT is the operator, as in ANTLR, in front of a token that continues an expression but also starts an operand: a prefix
+        /// operator and the ':' or '.' of an implicit member (WITH, SELF).
+        /// </summary>
+        [Theory]
+        [InlineData("await:Foo()", "Await[Invocation[ImplicitMember(:)[Name], Args(0)]]")]
+        [InlineData("AWAIT :Foo()", "Await[Invocation[ImplicitMember(:)[Name], Args(0)]]")]
+        [InlineData("AWAIT .Foo()", "Await[Invocation[ImplicitMember(.)[Name], Args(0)]]")]
+        [InlineData("x := await - 1", "Assignment[Name, Await[Unary(-)[Literal]]]")]
+        [InlineData("x := await ++n", "Assignment[Name, Await[Unary(++)[Name]]]")]
+        public void Await_PrefixOrImplicitMemberOperand(string line, string shape) => Assert.Equal(shape, Shape(line));
+
+        /// <summary>
+        /// AWAIT is a name when the token behind it continues an expression and cannot start an operand: an assignment, a binary or
+        /// postfix operator, '[', '->' or the end of the expression, and in front of a '.' without white space (the lexer makes it a name).
         /// </summary>
         [Fact]
         public void Await_StaysName()
@@ -321,11 +332,9 @@ namespace XSharp.Syntax.Tests
             Assert.Equal("Invocation[Name, Args(1)]", Shape("Foo(await)"));
             Assert.Equal("Assignment[Name, ElementAccess[Name, Args(1)]]", Shape("x := await[1]"));
             Assert.Equal("Assignment[Name, MemberAccess(.)[Name, Name]]", Shape("x := await.Foo"));
-            Assert.Equal("Invocation[MemberAccess(:)[Name, Name], Args(0)]", Shape("await:Foo()"));
             Assert.Equal("Postfix(++)[Name]", Shape("await++"));
             Assert.Equal("Assignment[Name, Binary(*)[Name, Literal]]", Shape("x := await * 2"));
             Assert.Equal("Assignment[Name, Binary(==)[Name, Literal]]", Shape("x := await == 1"));
-            Assert.Equal("Assignment[Name, Binary(-)[Name, Literal]]", Shape("x := await - 1"));
             Assert.Equal("Assignment[Name, Binary(&)[Name, Literal]]", Shape("x := await & 1"));
             Assert.Equal("Assignment[Name, Is[Name, INT]]", Shape("x := await IS INT"));
             Assert.Equal("Assignment[Name, Binary(->)[Name, Name]]", Shape("x := await->x"));

@@ -114,18 +114,18 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// The FoxPro main program at the cursor (<see cref="IsAtFoxMainProgramStart"/>): a body up to the first member boundary, as
         /// the body of a function at file level (<see cref="ParseEntityBody"/>: the nesting budget, the block terminators, the UDC
-        /// statement decision and the skim apply), one nesting level for the member as <see cref="ParseMember"/> takes it.
+        /// statement decision and the skim apply), the nesting levels of the member as <see cref="ParseMember"/> takes it.
         /// </summary>
         private FoxMainProgramSyntax ParseFoxMainProgram()
         {
-            EnterLevel();
+            EnterLevel(MemberLevels);
             try
             {
                 return XsSyntaxFactory.FoxMainProgram(ParseEntityBody());
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(MemberLevels);
             }
         }
 
@@ -156,7 +156,7 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 return null;
             }
-            // The member is one nesting level (MaxNestingDepth). A NestingTooDeepException that no body of the member caught
+            // The member takes nesting levels (MaxNestingDepth). A NestingTooDeepException that no body of the member caught
             // (ParseMemberBody: a deep header, a deep field or GLOBAL initializer, nested namespaces or types beyond the budget, also this
             // member itself when no level is left for it) ends here: the member becomes one run of tokens (ParseTooDeepMember)
             int start = _index;
@@ -164,24 +164,24 @@ namespace XSharp.Syntax.InternalSyntax
             try
             {
                 MemberDeclarationSyntax member;
-                EnterLevel();
+                EnterLevel(MemberLevels);
                 try
                 {
                     member = ParseMemberAt(inClass, xppMember, foxForm);
                 }
                 finally
                 {
-                    LeaveLevel();
+                    LeaveLevel(MemberLevels);
                 }
                 CloseCheckpoint();
                 return member;
             }
-            catch (NestingTooDeepException)
+            catch (NestingTooDeepException limit)
             {
                 RestoreState(state);
                 _inTypeMember = inClass;            // as ParseMemberAt sets them for a skipped member (IsAtMemberBoundary)
                 _inFoxClass = foxForm != null;
-                var member = ParseTooDeepMember(start);
+                var member = ParseTooDeepMember(start, limit.TokenIndex);
                 _inTypeMember = state.InTypeMember;
                 _inFoxClass = state.InFoxClass;
                 CloseCheckpoint();
@@ -1047,10 +1047,10 @@ namespace XSharp.Syntax.InternalSyntax
                 CloseCheckpoint();
                 return block;
             }
-            catch (NestingTooDeepException)
+            catch (NestingTooDeepException limit)
             {
                 RestoreState(state);
-                var block = ParseTooDeepBody(kind, terminator);
+                var block = ParseTooDeepBody(kind, terminator, limit.TokenIndex);
                 CloseCheckpoint();
                 return block;
             }
@@ -1062,9 +1062,9 @@ namespace XSharp.Syntax.InternalSyntax
         /// <paramref name="terminator"/> on the stack). A LOCAL FUNCTION / LOCAL PROCEDURE line opens a local function, whose END FUNCTION /
         /// END PROCEDURE (also ENDFUNC, ENDPROC) the scan passes as the parse does (<see cref="IsInLocalFunctionBody"/>). The tokens become
         /// one <see cref="UnparsedStatementsSyntax"/> with one token that carries them as a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/>
-        /// (<see cref="FoldAsTooDeep"/>): one XS9002 at the first token of the body. An empty body (nothing in front of the terminator) stays empty.
+        /// (<see cref="FoldAsTooDeep"/>): one XS9002 at token <paramref name="limitIndex"/>, which is nested too deeply. An empty body (nothing in front of the terminator) stays empty.
         /// </summary>
-        private StatementBlockSyntax ParseTooDeepBody(BodyKind kind, System.Func<XsSyntaxKind, bool> terminator)
+        private StatementBlockSyntax ParseTooDeepBody(BodyKind kind, System.Func<XsSyntaxKind, bool> terminator, int limitIndex)
         {
             int start = _index;
             int outer = _bodyBlockBase;
@@ -1110,7 +1110,7 @@ namespace XSharp.Syntax.InternalSyntax
                 _localFunctionDepth = outerLocalFunctions;
             }
             SyntaxList<StatementSyntax> statements = default;
-            if (FoldAsTooDeep(start) is { } carrier)
+            if (FoldAsTooDeep(start, limitIndex) is { } carrier)
             {
                 var tokens = _pool.Allocate<XsGreenToken>();
                 tokens.Add(carrier);

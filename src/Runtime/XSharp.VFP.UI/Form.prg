@@ -236,7 +236,10 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 #include "Anchor.xh"
 
+// A Form does not have a ControlSource, but it stores the bindings of its controls
+#define NO_CONTROLSOURCE_PROPERTY
 #include "ControlSource.xh"
+#undef NO_CONTROLSOURCE_PROPERTY
 
 		/// <summary>
 		/// The <see cref="XSharp.VFP.UI.DataEnvironment"/> that manages cursors (work areas) for this form. Set by generated code before <see cref="Load"/> fires.
@@ -249,11 +252,6 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		/// binding sources. Also calls <c>ApplyRecordSource()</c> on any <see cref="Grid"/> controls.
 		/// </summary>
 		METHOD DoBindings( ) AS VOID
-			LOCAL ds AS OBJECT
-			LOCAL sourceName AS STRING
-			LOCAL fieldName AS STRING
-			LOCAL sender AS System.Windows.Forms.Control
-			LOCAL cursor AS DbCursor
 			//
 			IF SELF:DataEnvironment != NULL .AND. SELF:DataEnvironment:DataSource != NULL
 				IF SELF:BindingDefinition == NULL
@@ -265,35 +263,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 				ENDIF
 				//
 				FOREACH VAR bindingInfo IN SELF:BindingDefinition
-					ds := SELF:DataEnvironment:DataSource
-					fieldName := bindingInfo:Value
-					sender := bindingInfo:Key
-					// Do we have a DataSource Name ?
-					IF fieldName:IndexOf(".") > 0
-						sourceName := fieldName:Substring(0,fieldName:IndexOf("."))
-						cursor := SELF:DataEnvironment[ sourceName ]
-						IF cursor != NULL
-							ds := cursor:BindingSource
-						ENDIF
-						fieldName := fieldName:Substring(fieldName:IndexOf(".")+1)
-					ENDIF
-					IF ds != NULL
-						LOCAL propName AS STRING
-						DO CASE
-						CASE sender IS System.Windows.Forms.CheckBox
-							propName := "Checked"
-						CASE sender IS System.Windows.Forms.NumericUpDown
-							propName := "Value"
-						CASE sender IS System.Windows.Forms.ComboBox
-							propName := "SelectedValue"
-						CASE sender IS System.Windows.Forms.ListBox
-							propName := "SelectedValue"
-						OTHERWISE
-							propName := "Text"
-						END CASE
-						sender:DataBindings:Add( Binding{ propName, ds , fieldName } )
-					ENDIF
+					SELF:_BindControl( bindingInfo:Key, bindingInfo:Value )
 				NEXT
+				SELF:_bindingsDone := TRUE
 				// Apply Grid RecordSources now that tables are open.
 				// VFP grids with no explicit RecordSource (auto-column mode) implicitly use the
 				// first cursor in the DataEnvironment — replicate that behaviour here.
@@ -305,6 +277,60 @@ BEGIN NAMESPACE XSharp.VFP.UI
 						grid:ApplyRecordSource()
 					ENDIF
 				NEXT
+			ENDIF
+
+		PRIVATE _bindingsDone AS LOGIC
+
+		/// <summary>
+		/// Bind one control to a field of the <see cref="DataEnvironment"/>.
+		/// </summary>
+		PRIVATE METHOD _BindControl( sender AS System.Windows.Forms.Control, fieldName AS STRING ) AS VOID
+			LOCAL ds := SELF:DataEnvironment:DataSource AS OBJECT
+			// Do we have a DataSource Name ?
+			IF fieldName:IndexOf(".") > 0
+				VAR sourceName := fieldName:Substring(0,fieldName:IndexOf("."))
+				VAR cursor := SELF:DataEnvironment[ sourceName ]
+				IF cursor != NULL
+					ds := cursor:BindingSource
+				ENDIF
+				fieldName := fieldName:Substring(fieldName:IndexOf(".")+1)
+			ENDIF
+			IF ds == NULL
+				RETURN
+			ENDIF
+			IF sender IS IVFPBoundValue VAR oBound
+				sender:DataBindings:Add( oBound:CreateBinding( ds, fieldName ) )
+				RETURN
+			ENDIF
+			LOCAL propName AS STRING
+			DO CASE
+			CASE sender IS System.Windows.Forms.CheckBox
+				propName := "Checked"
+			CASE sender IS System.Windows.Forms.NumericUpDown
+				propName := "Value"
+			CASE sender IS System.Windows.Forms.ComboBox
+				propName := "SelectedValue"
+			CASE sender IS System.Windows.Forms.ListBox
+				propName := "SelectedValue"
+			OTHERWISE
+				propName := "Text"
+			END CASE
+			sender:DataBindings:Add( Binding{ propName, ds , fieldName } )
+
+		/// <summary>
+		/// Called when the <c>ControlSource</c> of a control changes. Before <see cref="DoBindings"/> there is nothing to do,
+		/// after that the old binding of the control is replaced.
+		/// </summary>
+		INTERNAL METHOD RebindControl( sender AS System.Windows.Forms.Control, fieldName AS STRING ) AS VOID
+			IF SELF:_bindingsDone .AND. SELF:DataEnvironment != NULL
+				sender:DataBindings:Clear()
+				IF ! String.IsNullOrEmpty( fieldName )
+					// The program may have moved to another record: show the current one, like VFP
+					IF fieldName:IndexOf(".") > 0
+						SELF:DataEnvironment[ fieldName:Substring( 0, fieldName:IndexOf(".") ) ]?:Sync()
+					ENDIF
+					SELF:_BindControl( sender, fieldName )
+				ENDIF
 			ENDIF
 
 		/// <summary>

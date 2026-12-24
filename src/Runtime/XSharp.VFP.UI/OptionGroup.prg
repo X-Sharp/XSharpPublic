@@ -24,7 +24,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 /// <see cref="BackStyle"/> (0=Transparent, 1=Opaque) controls background rendering.
 /// </summary>
 	PUBLIC PARTIAL CLASS OptionGroup ;
-			INHERIT System.Windows.Forms.UserControl
+			INHERIT System.Windows.Forms.UserControl IMPLEMENTS IVFPBoundValue
 
 		#include "ControlProperties.xh"
 
@@ -148,28 +148,13 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		END PROPERTY
 
-		/// <summary>
-		/// 1-based index of the currently selected <see cref="OptionButton"/>, or 0 when none is selected.<br/>
-		/// Setting selects the button at that index; out-of-range values are silently ignored.
-		/// Typed as <c>USUAL</c> so ControlSource binding (which passes <c>USUAL</c>) works without a cast.
-		/// Fires <see cref="vfpProgrammaticChange"/> on assignment.
-		/// </summary>
-		PRIVATE _value AS INT
-		PUBLIC PROPERTY Value AS USUAL
-			GET
-				RETURN SELF:_value
-			END GET
-			SET
-				LOCAL nVal AS INT
-				nVal := (INT) VALUE
-				IF nVal >= 1 .AND. nVal <= SELF:buttons:Count
-					SELF:_value := nVal
-					SELF:buttons[nVal - 1]:Checked := TRUE
-				ENDIF
-				// Programmatic change (set from code, not user interaction)
-				SELF:OnVFPProgrammaticChange(SELF, System.EventArgs.Empty)
-			END SET
-		END PROPERTY
+#include "GroupValue.xh"
+
+		PRIVATE METHOD _SelectButton( nButton AS INT ) AS VOID
+			SELF:_value := nButton
+			FOR VAR i := 1 TO SELF:buttons:Count
+				SELF:buttons[ i - 1 ]:Checked := ( i == nButton )
+			NEXT
 
 		// ── ProgrammaticChange ────────────────────────────────────────────────
 		PRIVATE _VFPProgrammaticChange AS VFPOverride
@@ -187,8 +172,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		PRIVATE METHOD OnButtonCheckedChanged( sender AS OBJECT, e AS System.EventArgs ) AS VOID
 			LOCAL rb AS OptionButton
 			rb := (OptionButton) sender
-			IF rb:Checked
+			IF rb:Checked .AND. ! SELF:_isProgrammatic
 				SELF:_value := (INT) rb:Tag
+				SELF:_OnBoundValueChanged()
 				SELF:OnVFPInteractiveChange( SELF, e )
 			ENDIF
 

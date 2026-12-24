@@ -25,7 +25,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// <see cref="BackStyle"/> (0=Transparent, 1=Opaque) controls background rendering.
 	/// </summary>
 	PUBLIC PARTIAL CLASS CommandGroup ;
-	INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner
+	INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner, IVFPBoundValue
 
 		#include "ControlProperties.xh"
 
@@ -144,23 +144,11 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		END PROPERTY
 
-		/// <summary>
-		/// 1-based index of the last clicked <see cref="CommandButton"/>, or 0 before any button has been clicked.<br/>
-		/// Setting programmatically stores the value and fires <see cref="vfpProgrammaticChange"/>;
-		/// it does not visually activate a button (command buttons have no persistent checked state).
-		/// </summary>
-		PRIVATE _value AS INT
-		PUBLIC PROPERTY Value AS INT
-			GET
-				RETURN SELF:_value
-			END GET
-			SET
-				SELF:_value := VALUE
-				// Programmatic change: CommandButton has no CheckedState — just store value
-				NOP
-				SELF:OnVFPProgrammaticChange(SELF, System.EventArgs.Empty)
-			END SET
-		END PROPERTY
+#include "GroupValue.xh"
+
+		PRIVATE METHOD _SelectButton( nButton AS INT ) AS VOID
+			// A CommandButton has no checked state. Like in VFP the first button is the default when there is no such button
+			SELF:_value := IIF( nButton == 0 .AND. SELF:buttons:Count > 0, 1, nButton )
 
 		// ── ProgrammaticChange ────────────────────────────────────────────────
 		PRIVATE _VFPProgrammaticChange AS VFPOverride
@@ -186,6 +174,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			LOCAL btn AS System.Windows.Forms.Control
 			btn := (System.Windows.Forms.Control) sender
 			SELF:_value := (INT) btn:Tag
+			SELF:_OnBoundValueChanged()
 			SELF:OnVFPInteractiveChange( SELF, e )
 
 		/// <summary>

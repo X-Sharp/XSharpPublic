@@ -15854,7 +15854,7 @@ namespace XSharp.Syntax.InternalSyntax
 
     /// <summary>
     /// The FoxPro CAST(expr AS type [(width [, decimals])] [[NOT] NULL]) (XSharp.g4 primary #foxCastExpression). The type is either
-    /// TypeToken, with Width and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
+    /// TypeToken, with TypeWidth and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
     /// CAST(x AS N(10,2)), CAST(x AS (cType)). TypeOpenParenToken and TypeCloseParenToken are the parentheses of both forms.
     /// </summary>
     internal sealed partial class FoxCastExpressionSyntax : ExpressionSyntax
@@ -15866,7 +15866,7 @@ namespace XSharp.Syntax.InternalSyntax
         internal readonly XsGreenToken? typeToken;
         internal readonly XsGreenToken? typeOpenParenToken;
         internal readonly ExpressionSyntax? target;
-        internal readonly ExpressionSyntax? width;
+        internal readonly ExpressionSyntax? typeWidth;
         internal readonly XsGreenToken? commaToken;
         internal readonly ExpressionSyntax? decimals;
         internal readonly XsGreenToken? typeCloseParenToken;
@@ -15874,7 +15874,7 @@ namespace XSharp.Syntax.InternalSyntax
         internal readonly XsGreenToken? nullKeyword;
         internal readonly XsGreenToken closeParenToken;
 
-        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? typeWidth, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
           : base(kind, diagnostics, annotations)
         {
             this.SlotCount = 14;
@@ -15901,10 +15901,10 @@ namespace XSharp.Syntax.InternalSyntax
                 this.AdjustFlagsAndWidth(target);
                 this.target = target;
             }
-            if (width != null)
+            if (typeWidth != null)
             {
-                this.AdjustFlagsAndWidth(width);
-                this.width = width;
+                this.AdjustFlagsAndWidth(typeWidth);
+                this.typeWidth = typeWidth;
             }
             if (commaToken != null)
             {
@@ -15935,7 +15935,7 @@ namespace XSharp.Syntax.InternalSyntax
             this.closeParenToken = closeParenToken;
         }
 
-        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+        internal FoxCastExpressionSyntax(XsSyntaxKind kind, XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? typeWidth, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
           : base(kind)
         {
             this.SlotCount = 14;
@@ -15962,10 +15962,10 @@ namespace XSharp.Syntax.InternalSyntax
                 this.AdjustFlagsAndWidth(target);
                 this.target = target;
             }
-            if (width != null)
+            if (typeWidth != null)
             {
-                this.AdjustFlagsAndWidth(width);
-                this.width = width;
+                this.AdjustFlagsAndWidth(typeWidth);
+                this.typeWidth = typeWidth;
             }
             if (commaToken != null)
             {
@@ -16003,7 +16003,7 @@ namespace XSharp.Syntax.InternalSyntax
         public XsGreenToken? TypeToken => this.typeToken;
         public XsGreenToken? TypeOpenParenToken => this.typeOpenParenToken;
         public ExpressionSyntax? Target => this.target;
-        public ExpressionSyntax? Width => this.width;
+        public ExpressionSyntax? TypeWidth => this.typeWidth;
         public XsGreenToken? CommaToken => this.commaToken;
         public ExpressionSyntax? Decimals => this.decimals;
         public XsGreenToken? TypeCloseParenToken => this.typeCloseParenToken;
@@ -16021,7 +16021,7 @@ namespace XSharp.Syntax.InternalSyntax
                 4 => this.typeToken,
                 5 => this.typeOpenParenToken,
                 6 => this.target,
-                7 => this.width,
+                7 => this.typeWidth,
                 8 => this.commaToken,
                 9 => this.decimals,
                 10 => this.typeCloseParenToken,
@@ -16033,11 +16033,11 @@ namespace XSharp.Syntax.InternalSyntax
 
         internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.FoxCastExpressionSyntax(this, parent, position);
 
-        public FoxCastExpressionSyntax Update(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+        public FoxCastExpressionSyntax Update(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? typeWidth, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
         {
-            if (castKeyword != this.CastKeyword || openParenToken != this.OpenParenToken || expression != this.Expression || asKeyword != this.AsKeyword || typeToken != this.TypeToken || typeOpenParenToken != this.TypeOpenParenToken || target != this.Target || width != this.Width || commaToken != this.CommaToken || decimals != this.Decimals || typeCloseParenToken != this.TypeCloseParenToken || notKeyword != this.NotKeyword || nullKeyword != this.NullKeyword || closeParenToken != this.CloseParenToken)
+            if (castKeyword != this.CastKeyword || openParenToken != this.OpenParenToken || expression != this.Expression || asKeyword != this.AsKeyword || typeToken != this.TypeToken || typeOpenParenToken != this.TypeOpenParenToken || target != this.Target || typeWidth != this.TypeWidth || commaToken != this.CommaToken || decimals != this.Decimals || typeCloseParenToken != this.TypeCloseParenToken || notKeyword != this.NotKeyword || nullKeyword != this.NullKeyword || closeParenToken != this.CloseParenToken)
             {
-                var newNode = XsSyntaxFactory.FoxCastExpression(castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, width, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
+                var newNode = XsSyntaxFactory.FoxCastExpression(castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, typeWidth, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
                 var diags = GetDiagnostics();
                 if (diags?.Length > 0)
                     newNode = newNode.WithDiagnosticsGreen(diags);
@@ -16051,10 +16051,10 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
-            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.width, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, diagnostics, GetAnnotations());
+            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.typeWidth, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, diagnostics, GetAnnotations());
 
         internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
-            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.width, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, GetDiagnostics(), annotations);
+            => new FoxCastExpressionSyntax(this.Kind, this.castKeyword, this.openParenToken, this.expression, this.asKeyword, this.typeToken, this.typeOpenParenToken, this.target, this.typeWidth, this.commaToken, this.decimals, this.typeCloseParenToken, this.notKeyword, this.nullKeyword, this.closeParenToken, GetDiagnostics(), annotations);
     }
 
     /// <summary>
@@ -21066,7 +21066,7 @@ namespace XSharp.Syntax.InternalSyntax
             return new TupleExpressionSyntax(XsSyntaxKind.TupleExpression, tupleKeyword, openBraceToken, arguments.Node, closeBraceToken);
         }
 
-        public static FoxCastExpressionSyntax FoxCastExpression(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? width, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
+        public static FoxCastExpressionSyntax FoxCastExpression(XsGreenToken castKeyword, XsGreenToken openParenToken, ExpressionSyntax expression, XsGreenToken asKeyword, XsGreenToken? typeToken, XsGreenToken? typeOpenParenToken, ExpressionSyntax? target, ExpressionSyntax? typeWidth, XsGreenToken? commaToken, ExpressionSyntax? decimals, XsGreenToken? typeCloseParenToken, XsGreenToken? notKeyword, XsGreenToken? nullKeyword, XsGreenToken closeParenToken)
         {
 #if DEBUG
             if (castKeyword == null) throw new ArgumentNullException(nameof(castKeyword));
@@ -21076,7 +21076,7 @@ namespace XSharp.Syntax.InternalSyntax
             if (closeParenToken == null) throw new ArgumentNullException(nameof(closeParenToken));
 #endif
 
-            return new FoxCastExpressionSyntax(XsSyntaxKind.FoxCastExpression, castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, width, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
+            return new FoxCastExpressionSyntax(XsSyntaxKind.FoxCastExpression, castKeyword, openParenToken, expression, asKeyword, typeToken, typeOpenParenToken, target, typeWidth, commaToken, decimals, typeCloseParenToken, notKeyword, nullKeyword, closeParenToken);
         }
 
         public static DeclarationExpressionSyntax DeclarationExpression(CoreSyntax.SyntaxList<XsGreenToken> keywords, XsGreenToken openParenToken, CoreSyntax.SeparatedSyntaxList<VariableDeclaratorSyntax> variables, XsGreenToken closeParenToken)
@@ -30155,7 +30155,7 @@ namespace XSharp.Syntax
 
     /// <summary>
     /// The FoxPro CAST(expr AS type [(width [, decimals])] [[NOT] NULL]) (XSharp.g4 primary #foxCastExpression). The type is either
-    /// TypeToken, with Width and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
+    /// TypeToken, with TypeWidth and Decimals behind it, or Target, an expression in parentheses that gives the type at run time:
     /// CAST(x AS N(10,2)), CAST(x AS (cType)). TypeOpenParenToken and TypeCloseParenToken are the parentheses of both forms.
     /// </summary>
     /// <remarks>
@@ -30168,7 +30168,7 @@ namespace XSharp.Syntax
     {
         private ExpressionSyntax? expression;
         private ExpressionSyntax? target;
-        private ExpressionSyntax? width;
+        private ExpressionSyntax? typeWidth;
         private ExpressionSyntax? decimals;
 
         internal FoxCastExpressionSyntax(InternalSyntax.XsGreenNode green, SyntaxNode? parent, int position)
@@ -30204,7 +30204,7 @@ namespace XSharp.Syntax
 
         public ExpressionSyntax? Target => GetRed(ref this.target, 6);
 
-        public ExpressionSyntax? Width => GetRed(ref this.width, 7);
+        public ExpressionSyntax? TypeWidth => GetRed(ref this.typeWidth, 7);
 
         public SyntaxToken CommaToken
         {
@@ -30251,7 +30251,7 @@ namespace XSharp.Syntax
             {
                 2 => GetRed(ref this.expression, 2)!,
                 6 => GetRed(ref this.target, 6),
-                7 => GetRed(ref this.width, 7),
+                7 => GetRed(ref this.typeWidth, 7),
                 9 => GetRed(ref this.decimals, 9),
                 _ => null,
             };
@@ -30261,7 +30261,7 @@ namespace XSharp.Syntax
             {
                 2 => this.expression,
                 6 => this.target,
-                7 => this.width,
+                7 => this.typeWidth,
                 9 => this.decimals,
                 _ => null,
             };

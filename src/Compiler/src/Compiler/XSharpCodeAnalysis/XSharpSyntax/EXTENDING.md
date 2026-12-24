@@ -60,7 +60,8 @@ classes, `XsSyntaxFactory`). Example:
    for parts (clauses, lists). Reuse an existing node when the construct is a variant of one (an extra optional token
    field is cheaper than a new node everywhere downstream).
 2. Fields keep **every** token, including keywords and the end-of-statement token (`Eos`): the tree is full fidelity,
-   `Root.ToFullString()` must give the source back byte for byte. Optional parts are `Optional="true"`. Token fields have
+   `Root.ToFullString()` must give the source back byte for byte. No field may have the name of a member of `GreenNode` or
+   `SyntaxNode` (`Width`, `Kind`, `Parent`): it would hide it (CS0108, CS0114). Optional parts are `Optional="true"`. Token fields have
    no `<Kind>` restriction (X# spells many constructs several ways; the parser decides).
 3. Add the node kind by hand to `XsSyntaxKind.cs` after `FirstNodeKind = 1000` (the generator does not create kinds; the
    build fails when one is missing). Never renumber existing kinds.

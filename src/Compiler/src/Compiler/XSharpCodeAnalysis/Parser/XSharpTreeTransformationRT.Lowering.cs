@@ -723,7 +723,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 o.Token(c.OlePublicKeyword));
         }
 
-        /// <summary>The parts of a FoxPro method (<see cref="MemberParts"/>), from the node or the context.</summary>
+        /// <summary>The parts of a FoxPro method (<see cref="XSharpTreeTransformationCore.MemberParts"/>), from the node or the context.</summary>
         protected static MemberParts FoxmethodParts(XP.FoxmethodContext context)
         {
             var o = context.XsOrigin;
@@ -915,7 +915,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 o.Context<XP.EosContext>(p.Eos));
         }
 
-        /// <summary>The parts of an XBase++ METHOD implementation (<see cref="MemberParts"/>, with the class name before the colon), from the node or the context.</summary>
+        /// <summary>The parts of an XBase++ METHOD implementation (<see cref="XSharpTreeTransformationCore.MemberParts"/>, with the class name before the colon), from the node or the context.</summary>
         protected static MemberParts XppmethodParts(XP.XppmethodContext context)
         {
             var o = context.XsOrigin;
@@ -942,7 +942,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return WithSignature(parts, o);
         }
 
-        /// <summary>The parts of an XBase++ INLINE METHOD (<see cref="MemberParts"/>, the keyword is INLINE), from the node or the context.</summary>
+        /// <summary>The parts of an XBase++ INLINE METHOD (<see cref="XSharpTreeTransformationCore.MemberParts"/>, the keyword is INLINE), from the node or the context.</summary>
         protected static MemberParts XppinlineMethodParts(XP.XppinlineMethodContext context)
         {
             var o = context.XsOrigin;

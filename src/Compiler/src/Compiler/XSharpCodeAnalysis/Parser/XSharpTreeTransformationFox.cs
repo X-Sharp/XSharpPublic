@@ -907,7 +907,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var args = MakeArgumentList(
                 MakeArgument(o.Node(fc.Expression).Get<ExpressionSyntax>()),
                 MakeArgument(type),
-                MakeArgument(o.NodeOpt(fc.Width)?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)),
+                MakeArgument(o.NodeOpt(fc.TypeWidth)?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)),
                 MakeArgument(o.NodeOpt(fc.Decimals)?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)));
             n.Put(GenerateMethodCall(ReservedNames.FoxCast, args));
         }

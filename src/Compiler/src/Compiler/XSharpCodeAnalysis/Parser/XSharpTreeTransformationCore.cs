@@ -1096,11 +1096,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         }
         /// <summary>
-        /// An old style assignment statement 'x = <expr>' is parsed as a comparison. Because '=' has the
+        /// An old style assignment statement 'x = &lt;expr&gt;' is parsed as a comparison. Because '=' has the
         /// precedence of the relational operators, 'x = a AND b' is parsed as '(x = a) AND b',
-        /// 'x = a > b' as '(x = a) > b', 'x = a $ b' as '(x = a) $ b' and 'x = y = z' as '(x = y) = z'.
+        /// 'x = a &gt; b' as '(x = a) &gt; b', 'x = a $ b' as '(x = a) $ b' and 'x = y = z' as '(x = y) = z'.
         /// Find the '=' at the bottom of the left spine of the expression and rebuild the rest of the spine
-        /// around its right operand: returns the value to assign (a AND b, a > b, y = z) and the
+        /// around its right operand: returns the value to assign (a AND b, a &gt; b, y = z) and the
         /// target in lhs (x), or null when the expression is not an old style assignment.
         /// </summary>
         protected ExpressionSyntax RebuildOldStyleAssignment(ExpressionSyntax expr, out ExpressionSyntax lhs)

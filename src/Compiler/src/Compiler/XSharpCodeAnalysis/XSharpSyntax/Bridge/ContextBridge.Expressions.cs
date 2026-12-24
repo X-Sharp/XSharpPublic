@@ -437,9 +437,9 @@ namespace XSharp.Syntax.Bridge
                         {
                             inner.Target = ChildExpr(inner, fc.Target);
                         }
-                        if (fc.Width != null)
+                        if (fc.TypeWidth != null)
                         {
-                            inner.Width = ChildExpr(inner, fc.Width);
+                            inner.Width = ChildExpr(inner, fc.TypeWidth);
                         }
                         MatchOpt(inner, fc.CommaToken);
                         if (fc.Decimals != null)

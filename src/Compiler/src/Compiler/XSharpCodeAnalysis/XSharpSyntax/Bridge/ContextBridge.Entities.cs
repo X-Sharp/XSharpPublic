@@ -340,7 +340,7 @@ namespace XSharp.Syntax.Bridge
             {
                 // the modifiers have no node: keyed by their token, lowered from the parameter
                 int modsAt = _pos;
-                ctx.Modifiers = Child(Origin(ParameterDeclMods(ctx, p.AsKeyword, p.ConstKeyword), p, at), p.AsKeyword, modsAt);
+                ctx.Modifiers = Child(Origin(ParameterDeclMods(ctx, p.AsKeyword, p.ConstKeyword), p, at), p.AsKeyword!, modsAt);
                 int typeAt = _pos;
                 ctx.Type = Child(Datatype(ctx, p.Type!), p.Type!, typeAt);
             }
@@ -1469,7 +1469,7 @@ namespace XSharp.Syntax.Bridge
                 }
                 if (Present(acc.Eos))
                 {
-                    a.end = ChildEos(a, acc.Eos);
+                    a.end = ChildEos(a, acc.Eos!);
                 }
                 Exit(a);
                 ctx._propertyAccessor = a;

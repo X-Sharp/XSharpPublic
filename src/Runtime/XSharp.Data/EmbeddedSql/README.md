@@ -143,6 +143,8 @@ The FoxPro policy handles Date and DateTime offsets in days and seconds respecti
 | Projection | Apply the result type, width and scale before DISTINCT, ordering by an output column and publishing the result. A scalar subquery delivers a projected value. Membership keeps its own comparison rules. |
 | Storage | The cursor writer maps output values to the physical fields. The RDD owns byte encoding and decoding. Check both the expression and a cursor round trip when diagnosing loss of precision or padding. |
 
+`SqlEngine.BindProjection` prepares a `SqlProjectionBinding` for each output expression. It carries the column definition, conversion and optional membership type. Keep unknown metadata separate from incompatible branches. Both can require a runtime value, but only the latter establishes a conflict between known types. Cursor projections, in-memory subqueries and correlated lookups call `Project` at the same boundary.
+
 For conditional metadata, `SqlFunctionInference.PreferredArgument` can inspect physical record one independently of WHERE. It restricts sampling to safe expressions on a stable source and restores the position. Never call user functions, read a subquery or evaluate an unused branch just to choose a column definition. Preserve runtime inference when safe sampling is unavailable.
 
 ## State and ownership

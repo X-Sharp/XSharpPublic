@@ -95,34 +95,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
-        LOCAL membershipType := NULL AS STRING
-        LOCAL inferredFieldDef := existingFieldDef AS SqlFieldDefinition
+        VAR binding := SqlProjectionBinding{}
 
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, aggregates)
-            IF kind == SqlInMemorySubqueryKind.ValueList
-                IF aggregates:Count > 0
-                    RETURN FALSE
-                ENDIF
-                IF inferredFieldDef == NULL
-                    inferredFieldDef := SubqueryOutputField(projExpr, ;
-                        InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables), kind)
-                    IF inferredFieldDef == NULL
-                        membershipType := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}:MembershipType(projExpr)
-                    ENDIF
-                ENDIF
+            VAR membership := kind == SqlInMemorySubqueryKind.ValueList
+            IF aggregates:Count > 0 .AND. (membership .OR. ;
+               HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd))
+                RETURN FALSE
+            ENDIF
+            // A scalar UNION supplies each arm's output field and collects its
+            // projected values before deciding cardinality. Ordinary IN keeps raw text.
+            IF existingFieldDef != NULL
+                binding := SqlProjectionBinding{projExpr, existingFieldDef}
             ELSE
-                IF aggregates:Count > 0 .AND. ;
-                   HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd)
-                    RETURN FALSE
-                ENDIF
-                IF inferredFieldDef == NULL
-                    inferredFieldDef := SubqueryOutputField(projExpr, InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables))
-                ENDIF
-                IF inferredFieldDef == NULL
+                binding := BindProjection(projExpr, NULL, SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}, TRUE, membership)
+            ENDIF
+            IF !membership
+                IF binding:Column == NULL
                     RETURN FALSE
                 ENDIF
                 IF aggregates:Count > 0
@@ -131,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
-            IF !CanBypassSubqueryStorage(projExpr, inferredFieldDef, aliasScope) .OR. ;
+            IF !CanBypassSubqueryStorage(projExpr, binding:Column, aliasScope) .OR. ;
                !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
@@ -172,9 +165,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        // A scalar UNION supplies each arm's output field and collects all its
-        // projected values before deciding cardinality. Ordinary IN keeps raw text.
-        VAR projectValue := kind == SqlInMemorySubqueryKind.Scalar .OR. existingFieldDef != NULL
         plan := SqlInMemorySubqueryPlan{} { ;
             InnerTable := innerTable, ;
             BoundSource := IIF(evalContext:DirectFieldScope != NULL, innerRdd, NULL), ;
@@ -182,10 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValuePlan := valuePlan, ;
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
-            InferredFieldDefinition := inferredFieldDef, ;
-            MembershipType := membershipType, ;
-            Conversion := IIF(projectValue, SqlSelectProjection.ProjectionConversion(query:SelectList[0], inferredFieldDef), ;
-                SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef)), ;
+            Binding := binding, ;
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
@@ -347,7 +334,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
-                result:Value := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
+                result:Value := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
@@ -356,11 +343,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 result:Value := scalarValue
             ENDIF
             IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := plan:InferredFieldDefinition
+                result:ResultFieldDefinition := plan:Binding:Column
             ENDIF
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryScalarExecutions)
         CASE SqlInMemorySubqueryKind.ValueList
-            result:MembershipType := plan:MembershipType
+            result:MembershipType := plan:Binding:MembershipType
             result:Values := values
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
         END SWITCH
@@ -379,7 +366,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggGroup:AddRow(plan:AggregationContext)
                 RETURN FALSE
             ENDIF
-            VAR val := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
+            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             IF matches == 0
                 matches := 1
                 scalarValue := val
@@ -389,7 +376,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN FALSE
         CASE SqlInMemorySubqueryKind.ValueList
-            VAR val := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(plan:ValuePlan:Value(), plan:Conversion))
+            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             IF distinctValues == NULL .OR. distinctValues:Add(val)
                 values:Add(val)
             ENDIF

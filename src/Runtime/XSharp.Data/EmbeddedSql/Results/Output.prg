@@ -71,8 +71,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF inferred == NULL
                 LOOP
             ENDIF
-            projection:FieldDefinition := inferred
-            projection:NeedsDynamicType := FALSE
+            projection:Binding:Column := inferred
+            projection:Binding:TypeState := SqlProjectionType.Known
             outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
             outputPlan:UnresolvedDynamicCount--
         NEXT

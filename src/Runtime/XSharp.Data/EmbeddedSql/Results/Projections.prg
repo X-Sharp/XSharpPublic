@@ -16,22 +16,52 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL ENUM SqlProjectionType
+    MEMBER Known
+    MEMBER Unknown
+    MEMBER Incompatible
+END ENUM
+
+// One binding per output expression, shared by cursor and direct execution.
+INTERNAL STRUCTURE SqlProjectionBinding
+    INTERNAL Column AS SqlFieldDefinition
+    INTERNAL TypeState AS SqlProjectionType
+    INTERNAL MembershipType AS STRING
+    PRIVATE _conversion AS SqlFieldDefinition
+
+    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+        membership := FALSE AS LOGIC, incompatible := FALSE AS LOGIC)
+        SELF:Column := column
+        IF column == NULL
+            VAR item := SqlExpressionContext.Unwrap(expression)
+            IF !(item IS SqlAggregateExpressionContext VAR agg .AND. ;
+               (SqlAggregateState.IsCount(agg:FunctionToken:Type) .OR. SqlAggregateState.IsTotal(agg:FunctionToken:Type)))
+                SELF:TypeState := IIF(incompatible, SqlProjectionType.Incompatible, SqlProjectionType.Unknown)
+            ENDIF
+        ENDIF
+        SELF:_conversion := IIF(membership, SqlSelectProjection.NumericConversion(expression, column), ;
+            SqlSelectProjection.ProjectionConversion(expression, column))
+        RETURN
+
+    INTERNAL METHOD Project(value AS USUAL) AS USUAL
+        RETURN SqlSelectProjection.ConvertValue(value, SELF:_conversion)
+END STRUCTURE
+
 INTERNAL CLASS SqlSelectProjection
     INTERNAL Expression AS SqlExpressionContext
     INTERNAL Alias AS STRING
     INTERNAL OutputName AS STRING
     INTERNAL LongOutputName AS STRING
-    INTERNAL FieldDefinition AS SqlFieldDefinition
+    INTERNAL Binding AS SqlProjectionBinding
     INTERNAL Evaluator AS SqlExpressionPlan
-    INTERNAL Conversion AS SqlFieldDefinition
     INTERNAL HasCorrelatedSubquery AS LOGIC
-    INTERNAL NeedsDynamicType AS LOGIC
+    INTERNAL PROPERTY NeedsDynamicType AS LOGIC GET SELF:Binding:TypeState != SqlProjectionType.Known
     INTERNAL IsNullable AS LOGIC
 
     INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, alias AS STRING, fieldDefinition AS SqlFieldDefinition)
         SELF:Expression := expression
         SELF:Alias := alias
-        SELF:FieldDefinition := fieldDefinition
+        SELF:Binding:Column := fieldDefinition
         RETURN
 
     // Apply the column's precision only at the projection boundary. Arithmetic and
@@ -115,7 +145,7 @@ INTERNAL CLASS SqlSelectProjection
         RETURN value
 
     INTERNAL METHOD Value() AS USUAL
-        RETURN ConvertValue(SELF:Evaluator:Value(), SELF:Conversion)
+        RETURN SELF:Binding:Project(SELF:Evaluator:Value())
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
@@ -127,6 +157,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             schemaCache[tableName] := structure
         ENDIF
         RETURN structure
+
+    PRIVATE STATIC METHOD BindProjection(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+        inference AS SqlFunctionInference, subquery := FALSE AS LOGIC, membership := FALSE AS LOGIC) AS SqlProjectionBinding
+        VAR incompatible := FALSE
+        IF column == NULL
+            column := inference:ProjectionField(expression, OUT incompatible)
+        ENDIF
+        IF subquery
+            column := SubqueryOutputField(expression, column, ;
+                IIF(membership, SqlInMemorySubqueryKind.ValueList, SqlInMemorySubqueryKind.Scalar))
+        ENDIF
+        VAR binding := SqlProjectionBinding{expression, column, membership, incompatible}
+        IF membership .AND. column == NULL
+            binding:MembershipType := inference:MembershipType(expression)
+        ENDIF
+        RETURN binding
 
     PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         fieldList OUT SqlFieldDefinition[], subqueryResults AS SqlSubqueryResultStore, ;
@@ -145,11 +191,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOREACH VAR projection IN projections
             expressions:Add(projection:Expression)
             LOCAL longAlias := projection:Alias AS STRING
-            IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
-               !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias) .AND. ;
-               !String.Equals(projection:FieldDefinition:Alias, projection:FieldDefinition:Alias:Trim(), StringComparison.Ordinal)
+            IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:Binding:Column != NULL .AND. ;
+               !String.IsNullOrWhiteSpace(projection:Binding:Column:Alias) .AND. ;
+               !String.Equals(projection:Binding:Column:Alias, projection:Binding:Column:Alias:Trim(), StringComparison.Ordinal)
                 // Wildcard expressions already use the field alias. Only explicit aliases trim whitespace.
-                longAlias := projection:FieldDefinition:Alias
+                longAlias := projection:Binding:Column:Alias
                 longAliases ??= List<STRING>{aliases}
             ENDIF
             aliases:Add(projection:Alias)
@@ -168,25 +214,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             projection:OutputName := outputNames[projectionIndex]
             projection:LongOutputName := longOutputNames[projectionIndex]
 
-            LOCAL fieldInfo := projection:FieldDefinition AS SqlFieldDefinition
+            LOCAL fieldInfo := projection:Binding:Column AS SqlFieldDefinition
             LOCAL sourceTable := NULL AS STRING
             IF fieldInfo == NULL
                 fieldInfo := ResolveSourceFieldDefinition(expression, schemaCache, effectiveAliases, OUT sourceTable)
             ENDIF
-            IF fieldInfo == NULL
-                fieldInfo := InferScalarProjectionFieldDefinition(expression, effectiveAliases, ;
-                    selectCtx:DerivedTables, subqueryResults, schemaCache)
+            VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
+            VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
+            projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
+            fieldInfo := projection:Binding:Column
+            IF membership
+                subquery:Result:MembershipType := projection:Binding:MembershipType
             ENDIF
-            IF subquery != NULL
-                fieldInfo := SubqueryOutputField(expression, fieldInfo, subquery:Kind)
-                IF fieldInfo == NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList
-                    VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
-                    subquery:Result:MembershipType := inference:MembershipType(expression)
-                ENDIF
-            ENDIF
-            projection:FieldDefinition := fieldInfo
-            projection:Conversion := IIF(subquery?:Kind == SqlInMemorySubqueryKind.ValueList, ;
-                SqlSelectProjection.NumericConversion(expression, fieldInfo), SqlSelectProjection.ProjectionConversion(expression, fieldInfo))
 
             LOCAL projectionNullable AS LOGIC
             IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext
@@ -195,15 +234,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 projectionNullable := IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)
             ENDIF
             projection:IsNullable := projectionNullable
-            IF fieldInfo == NULL
-                VAR unwrapped := SqlExpressionContext.Unwrap(expression)
-                LOCAL isFixedNumericAggregate := unwrapped IS SqlAggregateExpressionContext VAR agg .AND. ;
-                    (agg:FunctionToken:Type == XTokenType.COUNT .OR. agg:FunctionToken:Type == XTokenType.CNT .OR. ;
-                     agg:FunctionToken:Type == XTokenType.SUM .OR. agg:FunctionToken:Type == XTokenType.AVG) AS LOGIC
-                IF !isFixedNumericAggregate
-                    projection:NeedsDynamicType := TRUE
-                ENDIF
-            ENDIF
             fieldList[projectionIndex + 1] := BuildProjectionOutputField(projection, fieldInfo, projectionNullable)
         NEXT
         RETURN projections

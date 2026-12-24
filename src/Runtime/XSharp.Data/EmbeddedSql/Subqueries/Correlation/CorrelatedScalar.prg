@@ -345,10 +345,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
-                VAR conversion := SqlSelectProjection.ProjectionConversion(item:Aggregate, item:Definition)
+                VAR binding := SqlProjectionBinding{item:Aggregate, item:Definition}
                 VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
                 FOREACH VAR group IN context:Groups
-                    values:Add(group:KeyValues, SqlSelectProjection.ConvertValue(group:Value(slot, kind), conversion))
+                    values:Add(group:KeyValues, binding:Project(group:Value(slot, kind)))
                 NEXT
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
                 item:Evaluator := SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, NULL, missing, TRUE, TRUE}
@@ -465,13 +465,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF isAggregate .AND. SqlAggregateState.IsCount(aggFunction)
             defaultValue := 0
         ENDIF
-        LOCAL conversion := NULL AS SqlFieldDefinition
+        VAR binding := SqlProjectionBinding{}
         IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
-            VAR field := InferScalarProjectionFieldDefinition(projExpr, subquery:TableAliases, subquery:DerivedTables)
-            IF !CanBypassSubqueryStorage(projExpr, field, subquery:TableAliases)
+            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL}
+            binding := BindProjection(projExpr, NULL, inference, TRUE)
+            IF !CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
                 RETURN NULL
             ENDIF
-            conversion := SqlSelectProjection.ProjectionConversion(projExpr, SubqueryOutputField(projExpr, field))
         ENDIF
         IF directCount
             // A successful CDX count fills this same map and bypasses the row callback.
@@ -484,11 +484,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
-                values[entry:Key] := SqlSelectProjection.ConvertValue(entry:Value:Result(TRUE, aggFunction), conversion)
+                values[entry:Key] := binding:Project(entry:Value:Result(TRUE, aggFunction))
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;
-                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, conversion, deduplicateValues, values, REF multiRowKeys) })
+                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, binding, deduplicateValues, values, REF multiRowKeys) })
         ENDIF
 
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
@@ -524,11 +524,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;
-        valuePlan AS SqlExpressionPlan, conversion AS SqlFieldDefinition, deduplicateValues AS LOGIC, ;
+        valuePlan AS SqlExpressionPlan, binding AS SqlProjectionBinding, deduplicateValues AS LOGIC, ;
         values AS Dictionary<USUAL[], USUAL>, ;
         multiRowKeys REF HashSet<USUAL[]>) AS VOID
         // The ordinary scan evaluates all projections before reporting cardinality.
-        VAR nextVal := NormalizeInMemorySubqueryValue(SqlSelectProjection.ConvertValue(valuePlan:Value(), conversion))
+        VAR nextVal := NormalizeInMemorySubqueryValue(binding:Project(valuePlan:Value()))
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
             RETURN
         ENDIF

@@ -224,7 +224,18 @@ INTERNAL STRUCTURE SqlFunctionInference
     PRIVATE STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
 
+    INTERNAL METHOD ProjectionField(expression AS SqlExpressionContext, incompatible OUT LOGIC) AS SqlFieldDefinition
+        IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
+            RETURN SELF:Infer(fn, OUT incompatible)
+        ENDIF
+        incompatible := FALSE
+        RETURN SELF:Argument(expression)
+
     INTERNAL METHOD Infer(functionCall AS SqlFunctionCallExpressionContext) AS SqlFieldDefinition
+        RETURN SELF:Infer(functionCall, OUT VAR _)
+
+    PRIVATE METHOD Infer(functionCall AS SqlFunctionCallExpressionContext, incompatible OUT LOGIC) AS SqlFieldDefinition
+        incompatible := FALSE
         IF functionCall:FunctionToken == NULL
             RETURN NULL
         ENDIF
@@ -258,7 +269,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_ICASE
         CASE XTokenType.MIN
         CASE XTokenType.MAX
-            RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args), NULL)
+            RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible), NULL)
         END SWITCH
         RETURN SELF:NumericField(tokenType, args, argCount) ?? SELF:CharacterField(tokenType, args, argCount)
 
@@ -377,7 +388,8 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN NULL
 
-    PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS SqlFieldDefinition
+    PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, incompatible OUT LOGIC) AS SqlFieldDefinition
+        incompatible := FALSE
         VAR sampled := FALSE
         VAR preferred := -1
         LOCAL chosen := NULL AS SqlFieldDefinition
@@ -410,6 +422,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             IF merged == NULL
                 merged := Definition(branch:TypeCode, branch:Width, branch:Decimals)
             ELSEIF !SqlEngine.TryWidenFieldDefinitions(merged, branch, OUT merged)
+                incompatible := TRUE
                 RETURN NULL
             ENDIF
         NEXT
@@ -471,7 +484,7 @@ INTERNAL STRUCTURE SqlFunctionInference
                     RETURN SqlDialectEvaluator.Current:ArithmeticField(XTokenType.MOD, args[0], args[1], ;
                         SELF:Argument(args[0]), SELF:Argument(args[1]))
                 ENDIF
-                RETURN SELF:Widen(tokenType, args) ?? Definition("N", 20, 4)
+                RETURN SELF:Widen(tokenType, args, OUT VAR _) ?? Definition("N", 20, 4)
             ENDIF
         END SWITCH
         RETURN NULL

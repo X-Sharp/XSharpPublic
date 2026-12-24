@@ -247,29 +247,25 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 		[Fact, Trait("Category", "Date")];
 		METHOD CoNDateTest() AS VOID
-			LOCAL d1918 AS DATE
-			LOCAL d2018 AS DATE
-			LOCAL dtest AS DATE
-			LOCAL nEpoch := SetEpoch()
-			SetEpoch(1900)
-			d2018 := ConDate(2018,03,15)
-			d1918 := ConDate(1918,03,15)
-			dtest := ConDate(18,3,15)
-			Assert.Equal(d1918, dtest)
-			SetEpoch(2000)
-			dtest := ConDate(18,3,15)
-			Assert.Equal(d2018, dtest)
-			SetEpoch(1917)
-			dtest := ConDate(18,3,15)	// should be 1918
-			Assert.Equal(d1918, dtest)
-			SetEpoch(1917)
-			dtest := ConDate(18,3,15) // should be 1918
-			SetEpoch(1918)
-			Assert.Equal(d1918, dtest)
-			dtest := ConDate(18,3,15) // should be 1918
-			SetEpoch(1919)
-			Assert.Equal(d2018, dtest)
-			SetEpoch(nEpoch)
+			VAR oldEpoch := SetEpoch(1900)
+			TRY
+				Assert.Equal(1900.03.15, ConDate(0,3,15))
+				Assert.Equal(1918.03.15, ConDate(18,3,15))
+				SetEpoch(1917)
+				Assert.Equal(1918.03.15, ConDate(18,3,15))
+				SetEpoch(1918)
+				Assert.Equal(2017.03.15, ConDate(17,3,15))
+				Assert.Equal(1918.03.15, ConDate(18,3,15))
+				Assert.Equal(1919.03.15, ConDate(19,3,15))
+				SetEpoch(1919)
+				Assert.Equal(2018.03.15, ConDate(18,3,15))
+				Assert.Equal(1918.03.15, ConDate(1918,3,15))
+				SetEpoch(2000)
+				Assert.Equal(2000.02.29, ConDate(0,2,29))
+				Assert.Equal(2018.03.15, ConDate(18,3,15))
+			FINALLY
+				SetEpoch(oldEpoch)
+			END TRY
 		RETURN
 		[Fact, Trait("Category", "Date")];
 		METHOD Date2BinTest() AS VOID

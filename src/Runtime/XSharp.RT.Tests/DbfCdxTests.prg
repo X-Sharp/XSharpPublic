@@ -4940,36 +4940,56 @@ RETURN
 
 		[Fact, Trait("Category", "DBF")];
 		METHOD TestMemoCdx() AS VOID
-			LOCAL cDbf AS STRING
-			cDbf := GetTempFileName()
+			// FlexArea marks the last padding byte in diagnostic builds only.
+#ifdef DEBUG
+			LOCAL CONST padByte := 0xAF AS BYTE
+#else
+			LOCAL CONST padByte := 0 AS BYTE
+#endif
+			LOCAL CONST tokenSize := 8 AS INT
+			VAR cDbf := GetTempFileName()
+			VAR fpt := cDbf + ".fpt"
+			VAR oldArea := VoDbGetSelect()
+			VAR oldRdd := RddSetDefault("DBFCDX")
+			TRY
+				DbfTests.CreateDatabase(cDbf, {{"CFIELD","C",1,0},{"MFIELD","M",10,0}})
+				VAR bytes := System.IO.File.ReadAllBytes(fpt)
+				Assert.Equal(0, (INT)bytes[bytes:Length])
+				// FPT headers store the block size at offset 6 in big-endian order.
+				VAR blockSize := bytes[7] * 256 + bytes[8]
+				VAR capacity := blockSize - tokenSize
+				Assert.True(capacity > 3)
+				FOREACH VAR payload IN <STRING>{"123", STRING{c'A', capacity}, STRING{c'B', capacity + 1}}
+					VAR offset := bytes:Length
+					Assert.True(DbUseArea(TRUE,,cDbf))
+					TRY
+						Assert.True(DbAppend())
+						FieldPut(2, payload)
+					FINALLY
+						DbCloseArea()
+					END TRY
 
-			LOCAL FUNCTION GetLastByte() AS INT
-				LOCAL aBytes AS BYTE[]
-				aBytes := System.IO.File.ReadAllBytes(cDbf + ".fpt")
-				RETURN aBytes[aBytes:Length]
-			END FUNCTION
+					bytes := System.IO.File.ReadAllBytes(fpt)
+					Assert.Equal(offset + IIF(payload:Length > capacity, 2, 1) * blockSize, bytes:Length)
+					Assert.Equal(payload:Length, System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(bytes, offset + 4)))
+					Assert.Equal(payload, Encoding.ASCII:GetString(bytes, offset + tokenSize, payload:Length))
+					IF payload:Length != capacity
+						Assert.Equal(padByte, bytes[bytes:Length])
+					ENDIF
 
-			RddSetDefault("DBFCDX")
-
-			DbfTests.CreateDatabase(cDbf, {{"CFIELD","C",1,0},{"MFIELD","M",10,0}} )
-			Assert.Equal(0, GetLastByte())
-
-			DbUseArea( TRUE ,,cDBF )
-			DbAppend()
-			FieldPut(2,"123")
-			DbCloseArea()
-
-			Assert.Equal(175, GetLastByte())
-
-			DbUseArea( TRUE ,,cDBF )
-			DbGoBottom()
-			LOCAL c123 AS STRING
-			c123 := FieldGet(2)
-			Assert.Equal(3, c123:Length)
-			Assert.Equal("123", c123)
-			DbCloseArea()
-
-			Assert.Equal(175, GetLastByte())
+					Assert.True(DbUseArea(TRUE,,cDbf))
+					TRY
+						DbGoBottom()
+						Assert.Equal(payload, (STRING)FieldGet(2))
+					FINALLY
+						DbCloseArea()
+					END TRY
+					Assert.Equal(bytes, System.IO.File.ReadAllBytes(fpt))
+				NEXT
+			FINALLY
+				RddSetDefault(oldRdd)
+				VoDbSetSelect((INT)oldArea)
+			END TRY
 		RETURN
 
 

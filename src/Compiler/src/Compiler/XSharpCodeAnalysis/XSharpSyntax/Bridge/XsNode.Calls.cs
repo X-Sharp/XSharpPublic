@@ -109,7 +109,7 @@ namespace XSharp.Syntax.Bridge
                     return ContextBridge.IsAccessMember(im) ? Shape.AccessMember : Shape.None;
                 case Green.InvocationExpressionSyntax inv:
                     // not DEFAULT, TYPEOF, IIF, a cast, a conversion or an intrinsic (ContextBridge.Invocation)
-                    return IsBound(inv) ? Shape.BoundMethodCall : ContextBridge.IsMethodCall(inv) ? Shape.MethodCall : Shape.None;
+                    return IsBound(inv) ? Shape.BoundMethodCall : ContextBridge.IsMethodCall(inv, Origin.Table.Dialect) ? Shape.MethodCall : Shape.None;
                 case Green.ObjectCreationExpressionSyntax oc:
                     return ContextBridge.IsDelegateCtor(oc, out _) ? Shape.None : Shape.CtorCall;
                 case Green.DoStatementSyntax:

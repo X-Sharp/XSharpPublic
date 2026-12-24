@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Antlr4.Runtime;
+using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
@@ -55,11 +56,15 @@ namespace XSharp.Syntax.Bridge
         private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XSharpParserRuleContext> _contexts =
             new Dictionary<(GreenNode, int, XsRole), XSharpParserRuleContext>();
 
-        internal XsLowerTable(IReadOnlyList<IToken> tokens, IToken eof)
+        internal XsLowerTable(IReadOnlyList<IToken> tokens, IToken eof, XSharpDialect dialect)
         {
             _tokens = tokens;
             _eof = eof;
+            Dialect = dialect;
         }
+
+        /// <summary>The dialect of the file: it decides which rule some nodes are (TYPE(x) is a conversion or a call).</summary>
+        internal XSharpDialect Dialect { get; }
 
         private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XsNode> _nodes =
             new Dictionary<(GreenNode, int, XsRole), XsNode>();

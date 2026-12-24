@@ -635,7 +635,7 @@ namespace XSharp.Syntax.Bridge
         /// Does <see cref="Invocation"/> build a <c>methodCall</c> for <paramref name="inv"/>, not a rule of its own (DEFAULT, TYPEOF,
         /// SIZEOF, IIF, CHECKED, a VO cast or conversion, an intrinsic, an xBase function)? The same decisions as Invocation.
         /// </summary>
-        internal static bool IsMethodCall(InvocationExpressionSyntax inv)
+        internal static bool IsMethodCall(InvocationExpressionSyntax inv, XSharpDialect dialect)
         {
             if (inv.Expression is LiteralExpressionSyntax literal && TypeOf(literal.Token) == XSharpLexer.NULL)
             {
@@ -675,14 +675,13 @@ namespace XSharp.Syntax.Bridge
                         }
                         break;
                     case XSharpLexer.PTR:
-                        if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
-                            !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                        if (IsPtrCastArgs(args, dialect))
                         {
                             return false;
                         }
                         break;
                 }
-                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out _))
+                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionCall(args, dialect, out _))
                 {
                     return false;
                 }
@@ -695,9 +694,9 @@ namespace XSharp.Syntax.Bridge
         /// <c>__CASTCLASS(TYPE, x)</c>, <c>DATE(_CAST, x)</c>), a <c>voConversionExpression</c> (<c>TYPE(x)</c>) or none (a method call or
         /// another rule of its own). The same decisions as Invocation.
         /// </summary>
-        internal static XCastForm CastFormOf(InvocationExpressionSyntax inv)
+        internal static XCastForm CastFormOf(InvocationExpressionSyntax inv, XSharpDialect dialect)
         {
-            if (inv.Expression is not NameExpressionSyntax callee || IsMethodCall(inv))
+            if (inv.Expression is not NameExpressionSyntax callee || IsMethodCall(inv, dialect))
             {
                 return XCastForm.None;
             }
@@ -732,8 +731,7 @@ namespace XSharp.Syntax.Bridge
                     }
                     break;
                 case XSharpLexer.PTR:
-                    if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
-                        !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                    if (IsPtrCastArgs(args, dialect))
                     {
                         // voCastPtrExpression
                         return XCastForm.None;
@@ -745,7 +743,7 @@ namespace XSharp.Syntax.Bridge
                     // TYPE(_CAST, x) or an xFunctionExpression
                     return IsConversionArgs(args, out cast) && cast ? XCastForm.VoCast : XCastForm.None;
             }
-            if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out cast))
+            if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionCall(args, dialect, out cast))
             {
                 return cast ? XCastForm.VoCast : XCastForm.VoConversion;
             }
@@ -854,8 +852,7 @@ namespace XSharp.Syntax.Bridge
                         }
                         break;
                     case XSharpLexer.PTR:
-                        if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
-                            !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                        if (IsPtrCastArgs(args, _options.Dialect))
                         {
                             // PTR LPAREN Type=datatype COMMA Expr=expression RPAREN #voCastPtrExpression
                             int at = _pos;
@@ -918,7 +915,7 @@ namespace XSharp.Syntax.Bridge
                             return Exit(ctx);
                         }
                 }
-                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out bool cast))
+                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionCall(args, _options.Dialect, out bool cast))
                 {
                     return VoConversion(parent, inv, callee.Identifier, type, cast);
                 }
@@ -1014,6 +1011,23 @@ namespace XSharp.Syntax.Bridge
             }
             return false;
         }
+
+        /// <summary>
+        /// Is TYPE(...) a cast or conversion in <paramref name="dialect"/>? Where a type keyword is a name (<see cref="TypeAsNumber"/>)
+        /// TYPE(expr) is a call: ANTLR takes <c>nameExpression</c>, which comes before <c>voConversionExpression</c>. TYPE(_CAST, expr)
+        /// is a cast everywhere (_CAST is no name).
+        /// </summary>
+        private static bool IsConversionCall(CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args, XSharpDialect dialect, out bool cast)
+            => IsConversionArgs(args, out cast) && (cast || TypeAsNumber(dialect));
+
+        /// <summary>
+        /// Is PTR(...) with these arguments a <c>voCastPtrExpression</c> (<c>PTR LPAREN Type=datatype COMMA Expr=expression RPAREN</c>)?
+        /// Where PTR is a name (<see cref="TypeAsNumber"/>) it is a call. ANTLR takes the <c>voCastPtrExpression</c> there too when the
+        /// first argument is a type and no expression (<c>PTR(INT PTR, x)</c>, <c>PTR(INT[], x)</c>); the new parser gives an error for it.
+        /// </summary>
+        private static bool IsPtrCastArgs(CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args, XSharpDialect dialect)
+            => TypeAsNumber(dialect) && args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                !(args[0]!.Expression is NameExpressionSyntax first && TypeOf(first.Identifier) == XSharpLexer.CAST);
 
         private XP.ExpressionContext VoConversion(ParserRuleContext parent, InvocationExpressionSyntax inv, XsGreenToken? typeToken, int type, bool cast)
         {

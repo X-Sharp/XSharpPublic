@@ -75,7 +75,7 @@ namespace XSharp.Syntax.Bridge
                 case Green.CastExpressionSyntax:
                     return CastKind.TypeCast;
                 case Green.InvocationExpressionSyntax inv:
-                    switch (ContextBridge.CastFormOf(inv))
+                    switch (ContextBridge.CastFormOf(inv, Origin.Table.Dialect))
                     {
                         case XCastForm.VoCast:
                             return CastKind.VoCast;

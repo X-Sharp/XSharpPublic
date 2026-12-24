@@ -29,6 +29,20 @@ X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in 
 
 VFP 9 can call a user function twice on the starting record while preparing an `UPDATE` or `DELETE`, even in a branch the scan skips. X# checks built-in predicates on the starting record when safe. It skips this extra check for predicates containing user functions, object properties or subqueries to avoid repeating side effects. An error in such a predicate can surface during the scan after earlier rows have changed.
 
+## Known runtime differences
+
+The following functions use XSharp.VFP. The differences also occur outside embedded SQL.
+
+- `CHRTRAN('aba','ab','ba')` returns `aaa` in X# and `bab` in VFP 9. The runtime applies successive replacements, so a replacement can itself be translated or deleted.
+- `BINTOC(1,'B')` and `BINTOC(1,'F')` have the expected lengths but different byte representations. X# accepts some invalid flags, including `'Z'`, for which VFP reports error 11.
+- One-argument `TRANSFORM(.NULL.)` returns the four characters `NULL` in X# and the six characters `.NULL.` in VFP. This affects lengths, comparisons and projected text.
+
+## Numeric and Float comparisons
+
+DBFVFP can read a stored Numeric or Float value one floating-point step above or below the corresponding SQL literal. This also affects ordinary two-decimal fields. With zero FloatDelta, an `N(12,2)` value of `1.14` can fail `n = 1.14` and satisfy `n > 1.14`. An `F(12,2)` value of `1.36` can satisfy `f < 1.36`. VFP 9 excludes both boundary values from those strict inequalities.
+
+This can change which rows UPDATE or DELETE modifies. It also affects ranges and IN lists. The discrepancy was reproduced with and without indexes and SQL optimizations. Changing the projected scale does not correct a predicate evaluated on the original field value.
+
 ## Numeric projections and overflow
 
 Currency literals such as `$12.50`, `-$1.25` and `$-1.25` project as `Y(8,4)`. X# rounds halfway values away from zero at four decimal places and reports error 1988 if the rounded magnitude exceeds `922337203685477.5807`. Between character expressions, `$` still tests for a substring.

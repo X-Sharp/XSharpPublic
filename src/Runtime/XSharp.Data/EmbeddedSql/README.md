@@ -129,6 +129,22 @@ flowchart TD
 3. **Bind names.** Use `SqlAliasScope` for lexical lookup. Search explicit aliases across scopes before matching underlying table names from the innermost scope out. Duplicate readers retain the original table name for lookup. In FoxPro SELECT, a physical qualifier hidden by an alias and a qualified outer work area in a nested projection or HAVING read the starting record. `SqlSourceWorkAreaScope` owns the temporary row and its execution-only field bindings. A DML target cannot use that fallback. Local fields take precedence over conflicting output aliases in GROUP BY, HAVING and ORDER BY. Only use the open-work-area fallback in contexts that allow it. Keep the special `m.` qualifier distinct from a bound alias. Syntax compatibility methods delegate runtime lookup to the binding layer.
 4. **Compile and evaluate.** Use `SqlExpressionExecutor.CompileValue` for projections and assignments and `CompilePredicate` for filters and joins. Both use the same expression facts to choose direct fields, SQL operations or host macros. The compiler and field inference use [`SqlDialectEvaluator`](Expressions/DialectEvaluator.prg) for dialect-specific arithmetic. Its stateless FoxPro subclass isolates temporary VFP compatibility rules. Keep host macros as the default and route affected index bounds through the same expression compiler. The compiler and field inference share the NULL propagation rules for host functions. Predicate compilation checks declared operands and the evaluator validates dynamic values when reached. IIF and ICASE evaluate conditions in order and only evaluate the chosen result. [`SqlGroupExpression.Matches`](Aggregates/GroupExpressions.prg) identifies a group key by structure and binding. Redundant parentheses are harmless. Operand order, decoded string case and cast options matter. Comparing rendered SQL can conflate different expressions.
 
+### Dialect and result boundaries
+
+`SqlExpressionEvaluationContext` captures the stateless [dialect evaluator](Expressions/DialectEvaluator.prg) when a plan is built. The base policy retains host operators. Only `XSharpDialect.FoxPro` selects `SqlVfpDialectEvaluator`. Keep execution state, samples and field bindings off both this singleton and reusable syntax nodes.
+
+For an operator override, check the whole path. `RequiresToken` and `RequiresOperand` keep an enclosing macro from bypassing the SQL node. `BindOperation` supplies the implementation after SQL NULL propagation. `ArithmeticField` and `PreserveFloatScale` describe the projected result. `ValidateArithmetic` can detect errors before a scan or a write. Invariant index bounds must use the same semantics as residual predicates.
+
+The FoxPro policy handles Date and DateTime offsets in days and seconds respectively, divisor-signed modulo for both spellings, powers and Float/Double projection precision. Review these overrides when host semantics change. Keep host scalar functions in the runtime unless SQL needs control of evaluation order or SQL-specific behavior. SQL still owns the column definition for a host result.
+
+| Boundary | Responsibility |
+| --- | --- |
+| Expression | Evaluate the selected branch once. Predicates, group keys, function arguments and aggregate inputs consume the expression value. An explicit CAST controls its own conversion. |
+| Projection | Apply the result type, width and scale before DISTINCT, ordering by an output column and publishing the result. A scalar subquery delivers a projected value. Membership keeps its own comparison rules. |
+| Storage | The cursor writer maps output values to the physical fields. The RDD owns byte encoding and decoding. Check both the expression and a cursor round trip when diagnosing loss of precision or padding. |
+
+For conditional metadata, `SqlFunctionInference.PreferredArgument` can inspect physical record one independently of WHERE. It restricts sampling to safe expressions on a stable source and restores the position. Never call user functions, read a subquery or evaluate an unused branch just to choose a column definition. Preserve runtime inference when safe sampling is unavailable.
+
 ## State and ownership
 
 When adding state, first decide how long it must live and who releases it. A single parsed query can run again after an error. A callback can start another command or replace an alias while the current command is running.

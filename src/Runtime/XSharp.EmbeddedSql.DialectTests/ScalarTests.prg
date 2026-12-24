@@ -104,6 +104,24 @@ FUNCTION CheckScalarProjections() AS VOID
     Assert.Equal(8, (INT)FieldGet(4))
     Assert.True((LOGIC)FieldGet(5))
 
+    // Host dialects retain dynamic mixed columns and numeric widening.
+    SELECT IIF(id=1,'A',id) AS mixed, ICASE(id=1,'B',id) AS choices, ;
+        IIF(id=1,1,2.50) AS amount, IIF(id=1,qty,id) AS optionalval, ;
+        IIF(id>0,id,1/(id-id)) AS guarded FROM scalar_src ORDER BY id INTO CURSOR scalar_mixed
+    Assert.Equal(3, RuntimeState.Tally)
+    fields := DbStruct()
+    Assert.Equal(2, (INT)fields[3,4])
+    Assert.Equal("A", (STRING)FieldGet(1))
+    Assert.Equal("B", (STRING)FieldGet(2))
+    Assert.Same(DBNull.Value, RuntimeState.Workareas:CurrentWorkarea:GetValue(4))
+    DbSkip()
+    Assert.Equal("2", (STRING)FieldGet(1))
+    Assert.Equal("2", (STRING)FieldGet(2))
+    Assert.Equal((REAL8)2.5, (REAL8)FieldGet(3))
+    Assert.Equal(2, (INT)FieldGet(4))
+    Assert.Equal(2, (INT)FieldGet(5))
+    DbCloseArea()
+
     SELECT nVl(opt, 'missing') AS bynull, eVl(opt, 'missing') AS byempty, ISBLANK(opt) AS blanked, ;
         VARTYPE(opt) AS actual, VARTYPE(opt, .T.) AS declared, ;
         ICASE(ISNULL(opt), 2, ISBLANK(opt), 3, 1) AS chosen, ICASE(id = 1, id) AS firstonly ;

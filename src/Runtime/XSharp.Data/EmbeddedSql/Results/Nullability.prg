@@ -92,8 +92,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
         // The join state already includes all locally nullable and inherited sources.
-        IF !aliases:TryResolveField(expression, OUT VAR table, OUT VAR _, FALSE) .OR. ;
-           nullExtendedTables?:ContainsKey(table) == TRUE
+        IF !aliases:TryResolveField(expression, OUT VAR table, OUT VAR _, FALSE)
+            RETURN !String.IsNullOrEmpty(expression:Table) .OR. ;
+                   !expression:TryResolveVariableOrConstant(OUT VAR _, OUT VAR isConstant) .OR. !isConstant
+        ENDIF
+        IF nullExtendedTables?:ContainsKey(table) == TRUE
             RETURN TRUE
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(table)

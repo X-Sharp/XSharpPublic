@@ -187,7 +187,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN
                 ENDIF
             ELSEIF String.IsNullOrEmpty(field:Table) .OR. field:IsMemoryVariable(scope)
-                IF field:Name:StartsWith("[", StringComparison.Ordinal) .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                IF field:Name:StartsWith("[", StringComparison.Ordinal) .OR. field:TryResolveVariableOrConstant(OUT VAR _, OUT VAR _)
                     RETURN
                 ENDIF
             ELSEIF XSharp.MemVar.TryGet(field:Table, OUT VAR _)

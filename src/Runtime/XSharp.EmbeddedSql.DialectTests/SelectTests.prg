@@ -174,6 +174,29 @@ PUBLIC CLASS SelectTests
         RETURN value * 2
 
     [Fact];
+    PUBLIC METHOD LogicalConstants() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            CREATE CURSOR litrows (flag L)
+            INSERT INTO litrows VALUES (.T.)
+            UPDATE litrows SET flag = FALSE WHERE flag = TRUE
+            SELECT TrUe AS val, EMPTY(fAlSe) AS nested FROM litrows WHERE flag = FALSE INTO CURSOR litout
+            Assert.Equal(1, (INT)RecCount())
+            Assert.True((LOGIC)FieldGet(1))
+            Assert.True((LOGIC)FieldGet(2))
+            DbCloseArea()
+            VAR sql := "SELECT FaLs AS val, EMPTY(FALS) AS nested FROM litrows INTO CURSOR litout"
+            IF RuntimeState.Dialect == XSharpDialect.VO .OR. RuntimeState.Dialect == XSharpDialect.Harbour
+                __SqlSelectCommon(sql)
+                Assert.False((LOGIC)FieldGet(1))
+                Assert.True((LOGIC)FieldGet(2))
+            ELSE
+                VAR failure := Assert.ThrowsAny<Error>({ => __SqlSelectCommon(sql) })
+                Assert.Equal(1806u, failure:SubCode)
+            ENDIF
+        })
+        RETURN
+
+    [Fact];
     PUBLIC METHOD ScalarProjections() AS VOID
         SELF:RunWithDriver("DBFVFP", { path => CheckScalarProjections() })
         RETURN

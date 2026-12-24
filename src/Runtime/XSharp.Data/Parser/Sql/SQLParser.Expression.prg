@@ -47,6 +47,9 @@ PARTIAL CLASS SQLParser
         promotedWords:Add("ESCAPE", XTokenType.ESCAPE)
         promotedWords:Add("ALL", XTokenType.ALL)
         promotedWords:Add("SOME", XTokenType.SOME)
+        promotedWords:Add("TRUE", XTokenType.TRUE_CONST)
+        promotedWords:Add("FALSE", XTokenType.FALSE_CONST)
+        promotedWords:Add("FALS", XTokenType.FALSE_CONST)
         FOR VAR i := XTokenType.FIRST_PROMOTED_WORD+1 TO XTokenType.LAST_PROMOTED_WORD-1
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
             promotedWords:Add(name, i)
@@ -78,6 +81,21 @@ PARTIAL CLASS SQLParser
         castTypeTokens:Add("M", XTokenType.TYPE_MEMO)
         castTypeTokens:Add("MEMO", XTokenType.TYPE_MEMO)
         RETURN
+
+    // Keep these as identifiers until the source fields and variables are known.
+    INTERNAL STATIC METHOD LookupLogicalConstant(name AS STRING) AS XTokenType
+        IF name == NULL .OR. (name:Length != 4 .AND. name:Length != 5) .OR. ;
+           !promotedWords:TryGetValue(name, OUT VAR kind) .OR. ;
+           (kind != XTokenType.TRUE_CONST .AND. kind != XTokenType.FALSE_CONST)
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        // Only dialects with four-letter keyword abbreviations accept FALS.
+        IF kind == XTokenType.FALSE_CONST .AND. name:Length == 4 .AND. ;
+           RuntimeState.Dialect != XSharpDialect.FoxPro .AND. RuntimeState.Dialect != XSharpDialect.VO .AND. ;
+           RuntimeState.Dialect != XSharpDialect.Harbour
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        RETURN kind
 
     STATIC METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
         IF specialFunctions:TryGetValue(strValue, OUT VAR number)

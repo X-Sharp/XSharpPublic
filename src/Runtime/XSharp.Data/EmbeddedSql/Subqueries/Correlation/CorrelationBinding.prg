@@ -158,7 +158,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
                        innerRdd:FieldIndex(field:Name) > 0
             ENDIF
-            RETURN innerRdd:FieldIndex(field:Name) > 0 .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+            RETURN innerRdd:FieldIndex(field:Name) > 0 .OR. field:TryResolveVariableOrConstant(OUT VAR _, OUT VAR _)
         ELSEIF expression IS SqlSubqueryExpressionContext
             RETURN FALSE
         ENDIF

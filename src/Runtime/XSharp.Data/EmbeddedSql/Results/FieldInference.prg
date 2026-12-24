@@ -68,8 +68,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN GetTableStructField(sourceTable, fieldPosition, schemaCache)
                 ENDIF
             ELSEIF String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-                   XSharp.MemVar.TryGet(nameExpression:Name, OUT VAR unqualifiedMemVal)
-                RETURN InferFieldDefinitionFromRuntimeValue(unqualifiedMemVal)
+                   nameExpression:TryResolveVariableOrConstant(OUT VAR value, OUT VAR _)
+                RETURN InferFieldDefinitionFromRuntimeValue(value)
             ENDIF
             RETURN NULL
         ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression

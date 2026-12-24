@@ -14,6 +14,10 @@ The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, t
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
+## Logical constants
+
+Embedded SQL accepts the X# logical constants `TRUE` and `FALSE` in all supported dialects. FoxPro, VO and Harbour also accept `FALS`. These names are case-insensitive. A matching field or variable takes precedence. Use `.T.` and `.F.` for unambiguous constants and for compatibility with Visual FoxPro 9.
+
 ## Shared scalar functions
 
 Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `NVL`, `EVL`, `IIF`, `ICASE`, `ISBLANK` and `VARTYPE` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.

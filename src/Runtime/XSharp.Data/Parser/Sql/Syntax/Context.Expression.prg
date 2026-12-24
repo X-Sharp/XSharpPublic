@@ -224,6 +224,22 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
     METHOD IsMemoryVariable(tableAliases AS IDictionary<STRING,STRING>) AS LOGIC
         RETURN SqlAliasScope.IsMemoryVariable(SELF:Table, tableAliases)
 
+    // Called after field lookup. An explicit memory variable never falls back to a literal.
+    INTERNAL METHOD TryResolveVariableOrConstant(value OUT USUAL, isConstant OUT LOGIC) AS LOGIC
+        isConstant := FALSE
+        IF XSharp.MemVar.TryGet(Name, OUT value)
+            RETURN TRUE
+        ENDIF
+        IF !String.IsNullOrEmpty(Table)
+            RETURN FALSE
+        ENDIF
+        VAR kind := SQLParser.LookupLogicalConstant(Name)
+        isConstant := kind != XTokenType.UNRECOGNIZED
+        IF isConstant
+            value := kind == XTokenType.TRUE_CONST
+        ENDIF
+        RETURN isConstant
+
     METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
         RETURN SqlAliasScope.TryResolveQualifier(SELF:Table, tableAliases, OUT tableName)
 
@@ -240,9 +256,14 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ENDIF
         IF !String.IsNullOrEmpty(tableName)
             sb:Append(tableName):Append("->")
+        ELSEIF SELF:TryResolveVariableOrConstant(OUT VAR value, OUT VAR isConstant) .AND. isConstant
+            // The macro compiler does not recognize all host abbreviations.
+            AppendLiteralValue(sb, value)
+            RETURN
         ENDIF
         // The macro compiler recognizes these operators and literals even after ->.
-        IF !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
+        IF SQLParser.LookupLogicalConstant(Name) != XTokenType.UNRECOGNIZED .OR. ;
+           !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
            (kind == XTokenType.AND .OR. kind == XTokenType.OR .OR. kind == XTokenType.NOT .OR. kind == XTokenType.NULL)
             sb:Append("@@")
         ENDIF

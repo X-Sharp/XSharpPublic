@@ -538,6 +538,42 @@ FUNCTION TestPreProcessor(sc AS XSharp.Runtime.MacroCompiler) AS VOID
 
     RETURN
 
+/// <summary>A name in a command that is also a keyword: behind '->', ':' and '.' and in front of '.'</summary>
+FUNCTION TestUDCNames(sc AS XSharp.Runtime.MacroCompiler) AS VOID
+    DbCreate("TestName",{{"DATE","C",10,0}})
+    TestMacro(sc, e"#command GETNAME <x> => x := <x>\nDbUseArea(TRUE,,'TestName')\nDbAppend()\nFieldPut(1, 'abc')\nGETNAME TestName->Date\nDbCloseArea()\nRETURN Trim(x)", Args(), "abc", typeof(STRING))
+    TestMacro(sc, e"#command SETNAME <x> TO <v> => <x> := <v>\nPARAMETERS o\nSETNAME o:Date TO 'abc'\nRETURN o:Date", Args(KeywordNames{}), "abc", typeof(STRING))
+    TestMacro(sc, e"#command GETNAME <x> => RETURN <x>\nPARAMETERS o\nGETNAME o.Default", Args(KeywordNames{}), "default", typeof(STRING))
+    TestMacro(sc, e"#command GETNAME <x> => RETURN <x>\nGETNAME Default.Value", Args(), 42, typeof(INT))
+    RETURN
+
+/// <summary>Relative file names in a command</summary>
+FUNCTION TestUDCFileNames(sc AS XSharp.Runtime.MacroCompiler) AS VOID
+    VAR dir := System.IO.Directory.GetCurrentDirectory()
+    System.IO.Directory.CreateDirectory("sub")
+    System.IO.File.Copy("Test.dbf", e"sub\\Test.dbf", TRUE)
+    FOREACH VAR name IN <STRING>{"Test", e".\\Test", e"sub\\Test"}
+        TestMacro(sc, "USE " + name + e"\nx := LastRec()\nCLOSE\nRETURN x", Args(), 10, typeof(INT))
+    NEXT
+    // names with ..\ from the sub folder: they do not depend on the name of the folder the tests run in
+    System.IO.Directory.SetCurrentDirectory("sub")
+    TRY
+        FOREACH VAR name IN <STRING>{e"..\\Test", e"..\\sub\\Test", e"..\\sub\\Test.dbf"}
+            TestMacro(sc, "USE " + name + e"\nx := LastRec()\nCLOSE\nRETURN x", Args(), 10, typeof(INT))
+        NEXT
+        TestMacro(sc, e"ERASE ..\\sub\\Test.dbf\nRETURN System.IO.File.Exists('Test.dbf')", Args(), FALSE, typeof(LOGIC))
+    FINALLY
+        System.IO.Directory.SetCurrentDirectory(dir)
+    END TRY
+    RETURN
+
+// a file name of a command, in every dialect
+FUNCTION TestUDCFileNameMarker(sc AS XSharp.Runtime.MacroCompiler) AS VOID
+    FOREACH VAR name IN <STRING>{"Test", "Test.dbf", e".\\Test", e"sub\\Test", e"..\\Test", e"..\\sub\\Test.dbf"}
+        TestMacro(sc, e"#command GETFILE <(f)> => RETURN <(f)>\nGETFILE " + name, Args(), name, typeof(STRING))
+    NEXT
+    RETURN
+
 FUNCTION TestUDC(sc AS XSharp.Runtime.MacroCompiler) AS VOID
     // Create test data file for the UDC test
     DbCreate("Test",{{"TEST1","C",10,0},{"TEST2","C",10,0}})
@@ -567,8 +603,15 @@ FUNCTION TestUDC(sc AS XSharp.Runtime.MacroCompiler) AS VOID
     "CLOSE",;
     "RETURN true"}), Args(1), TRUE, typeof(LOGIC))
 
+    TestMacro(sc, e"USE TEST\nREPLACE Test1 WITH Test->Test2\nx := Test->Test1\nREPLACE Test1 WITH StrZero(1,10,0)\nCLOSE\nRETURN x", Args(), "AAAAAAAAAA", typeof(STRING))
+    TestUDCNames(sc)
+    TestUDCFileNames(sc)
+    TestUDCFileNameMarker(sc)
+
     XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
     sc := CreateFoxScriptCompiler()
+    TestUDCNames(sc)
+    TestUDCFileNameMarker(sc)
     TestMacro(sc, String.Join(e"\n",<STRING>{;
     "LPARAMETERS fileName",;
     "LOCAL recCount",;

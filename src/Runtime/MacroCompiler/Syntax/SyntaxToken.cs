@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -264,7 +264,9 @@ namespace XSharp.MacroCompiler.Syntax
         internal int StopIndex => End - 1;
         internal int Position => Start;
         internal bool FromInclude;
-        internal Token Original;
+        // the token that the editor shows, for the shared preprocessor: never null, the token itself when there is no other
+        internal Token Original { get => _original ?? this; set => _original = value; }
+        private Token _original;
         internal string TextWithTrivia => (LeadingWhitespace ?? string.Empty) + Text;
         public override string ToString() => ( !string.IsNullOrEmpty(Value) ? Value : TokenAttr.TokenText(Type) ) ;
         internal CompilationError Error(ErrorCode e, params object[] args) => Compilation.Error(this, e, args);

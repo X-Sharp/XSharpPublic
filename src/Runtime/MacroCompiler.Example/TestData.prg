@@ -193,6 +193,17 @@ GLOBAL UU AS USUAL
             RETURN SUPER:ToString():Replace("MacroCompilerExample.","")
         END STRUCT
 
+    /// <summary>Members whose names are keywords</summary>
+    CLASS KeywordNames
+        PROPERTY @@Date AS STRING AUTO
+        PROPERTY @@Default AS STRING GET "default"
+    END CLASS
+
+    /// <summary>A class whose name is a keyword</summary>
+    CLASS @@Default
+        STATIC PROPERTY Value AS INT GET 42
+    END CLASS
+
     CLASS TestWithItem
         METHOD Item()
             RETURN 42

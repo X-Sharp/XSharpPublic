@@ -2159,6 +2159,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 current = start + 2;
             }
+#if MACROCOMPILER
+            // the lexer of the macro compiler has no DOTDOT: it returns two DOT tokens
+            else if (t1.Type == XSharpLexer.DOT && t2.Type == XSharpLexer.DOT && t3.Type == XSharpLexer.BACKSLASH
+                && t2.Start == t1.Start + 1 && t3.Start == t2.Start + 1)    // ..\ .....
+            {
+                current = start + 3;
+            }
+#endif
             else if (t1.Type == XSharpLexer.BACKSLASH && t2.Type == XSharpLexer.BACKSLASH && IsFilenamePart(t3)
                 && t2.Start == t1.Start + t1.Text.Length && t3.Start == t2.Start + t2.Text.Length)    // \\Computer\ID .....
             {

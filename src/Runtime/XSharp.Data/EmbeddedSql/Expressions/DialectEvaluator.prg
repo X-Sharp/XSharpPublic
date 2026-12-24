@@ -35,6 +35,9 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
         RETURN NULL
 
+    INTERNAL VIRTUAL METHOD ProjectNumber(value AS REAL8, scale AS INT) AS REAL8
+        RETURN Math.Round(value, scale, MidpointRounding.AwayFromZero)
+
     INTERNAL VIRTUAL METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, inference AS SqlFunctionInference) AS SqlFieldDefinition
         RETURN NULL
 

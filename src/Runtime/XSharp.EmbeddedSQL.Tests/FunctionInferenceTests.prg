@@ -389,6 +389,37 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ProjectionRounding(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR scale_src (id I, qty I)
+                INSERT INTO scale_src VALUES (1,0)
+                INSERT INTO scale_src VALUES (2,0)
+                SELECT CAST(1.005 AS N(7,2)), CAST(-1.005 AS F(7,2)), CAST(0.575 AS N(7,2)), ;
+                    CAST(10.075 AS N(7,2)), CAST(1.0049949 AS N(7,2)), CAST(1.004995 AS N(7,2)), ;
+                    CAST(-1.004995 AS N(7,2)), CAST(1.00499999 AS N(7,2)), ROUND(1.00499999,2) ;
+                    FROM scale_src WHERE id=1 INTO CURSOR scale_out
+                VerifyTable(1,"Guard digits at the projection boundary",TRUE,{{1.01,-1.01,0.58,10.08,1.00,1.01,-1.01,1.01,1.00}})
+                SELECT CAST(0.4995 AS N(3,0)), CAST(1.04995 AS N(6,1)), CAST(-1.00004995 AS N(9,4)), ;
+                    CAST(1.0000004995 AS N(10,6)), CAST(.NULL. AS N(7,2)) FROM scale_src WHERE id=1 INTO CURSOR scale_out
+                VerifyTable(1,"Guard digits relative to scale",TRUE,{{1,1.1,-1.0001,1.000001,NULL}})
+                SELECT DISTINCT CAST(IIF(id=1,1.005,1.01) AS N(7,2)) AS val FROM scale_src INTO CURSOR scale_out
+                VerifyTable(1,"Distinct after rounding",TRUE,{{1.01}})
+                SELECT CAST(1.005 AS N(7,2)) AS val FROM scale_src UNION SELECT CAST(1.01 AS N(7,2)) FROM scale_src INTO CURSOR scale_out
+                VerifyTable(1,"Union after rounding",TRUE,{{1.01}})
+                SELECT TOP 1 CAST(IIF(id=1,1.005,1.01) AS N(7,2)) AS val FROM scale_src ORDER BY val INTO CURSOR scale_out
+                VerifyTable(2,"Top includes projected ties",TRUE,{{1.01},{1.01}})
+                CREATE CURSOR scale_key (k I)
+                INSERT INTO scale_key VALUES (1)
+                UPDATE scale_src SET qty=42 WHERE 1.01=(SELECT CAST(1.005 AS N(7,2)) FROM scale_key)
+                Check.Equal(2,(INT)_TALLY)
+                DELETE FROM scale_src WHERE id=(SELECT CAST(1.005 AS N(7,2)) FROM scale_key)
+                Check.Equal(0,(INT)_TALLY)
+                SELECT qty FROM scale_src INTO CURSOR scale_out
+                VerifyTable(2,"Scalar result controls writes",TRUE,{{42},{42}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NumericWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR amounts (id I, amount N(9,2) NULL, price Y, txt C(3))

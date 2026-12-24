@@ -144,7 +144,7 @@ INTERNAL CLASS SqlSelectProjection
                 RETURN Math.Truncate((REAL8)value)
             ENDIF
             IF column:Decimals <= 15
-                RETURN Math.Round((REAL8)value, column:Decimals, MidpointRounding.AwayFromZero)
+                RETURN SqlDialectEvaluator.Current:ProjectNumber((REAL8)value, column:Decimals)
             ENDIF
         ENDIF
         RETURN value

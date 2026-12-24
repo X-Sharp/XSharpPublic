@@ -455,6 +455,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
+        IF !isAggregate
+            valuePlan:ValidateProjection()
+        ENDIF
         VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}
         LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
         LOCAL defaultValue := SqlValue.NullValue AS USUAL

@@ -404,5 +404,51 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Retry with one scalar per key", TRUE, {{1,2},{2,NULL}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD EmptyCastProjections(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_orders (id I, qty I NULL)
+                INSERT INTO ce_orders VALUES (1,10)
+                INSERT INTO ce_orders VALUES (2,20)
+                CREATE CURSOR ce_keys (kid I)
+                FOR VAR pass := 1 TO 3
+                    IF pass == 2
+                        INSERT INTO ce_keys VALUES (1)
+                    ELSEIF pass == 3
+                        DbSelectArea("ce_keys")
+                        INDEX ON kid TAG bykid
+                        SET ORDER TO 0
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"", " AND kid=ce_orders.id"}
+                        VAR inner := "(SELECT CAST(kid AS D) FROM ce_keys WHERE kid=999" + clause + ")"
+                        FOREACH VAR op IN <STRING>{"=", "IN", "NOT IN", "= ANY", "<> ALL"}
+                            VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_orders WHERE id " + op + " " + inner + ;
+                                " INTO CURSOR ce_out") })
+                            Check.Equal(1532u, failure:SubCode)
+                            Check.False(Used("ce_out"))
+                        NEXT
+                        DbSelectArea("ce_orders")
+                        DbGoTo(2)
+                        _TALLY := 17
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ce_orders SET qty=99 WHERE id NOT IN " + inner) }):SubCode)
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ce_orders SET qty=" + inner) }):SubCode)
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM ce_orders WHERE id NOT IN " + inner) }):SubCode)
+                        Check.Equal(17, (INT)_TALLY)
+                        Check.Equal("CE_ORDERS", Alias():ToUpperInvariant())
+                    NEXT
+                    SELECT id,qty,DELETED() AS gone FROM ce_orders ORDER BY id INTO CURSOR ce_out
+                    VerifyTable(2, "Invalid empty projections cannot change rows", TRUE, {{1,10,FALSE},{2,20,FALSE}})
+                NEXT
+                VAR before := SqlOptimizationCount("InMemoryValueListExecutions")
+                SELECT id FROM ce_orders WHERE id NOT IN (SELECT CAST(kid AS I NOT NULL) FROM ce_keys WHERE kid=999) INTO CURSOR ce_out
+                VerifyTable(2, "Valid empty cast list", TRUE, {{1},{2}})
+                IF !disabled
+                    VerifySqlOptimization("InMemoryValueListExecutions", before)
+                ENDIF
+                SELECT IIF(id>0,qty,CAST(id AS D)) AS chosen FROM ce_orders INTO CURSOR ce_out
+                VerifyTable(2, "Unreached casts remain conditional", TRUE, {{10},{20}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

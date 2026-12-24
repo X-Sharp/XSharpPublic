@@ -126,6 +126,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
+            valuePlan:ValidateProjection()
         ENDIF
 
         LOCAL wherePlan := NULL AS SqlExpressionPlan

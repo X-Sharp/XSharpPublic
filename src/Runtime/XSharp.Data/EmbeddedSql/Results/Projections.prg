@@ -307,9 +307,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context AS SqlExpressionEvaluationContext) AS VOID
         FOREACH VAR projection IN projections
             projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
-            IF projection:Evaluator:Kind == SqlExpressionPlanKind.CastOp
-                projection:Evaluator:ValidateCastInput()
-            ENDIF
+            projection:Evaluator:ValidateProjection()
         NEXT
         RETURN
 END CLASS

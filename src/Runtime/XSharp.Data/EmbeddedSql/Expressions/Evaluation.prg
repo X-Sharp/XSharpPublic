@@ -385,8 +385,10 @@ INTERNAL CLASS SqlExpressionPlan
         ENDDO
         RETURN pIdx == pLen
 
-    INTERNAL METHOD ValidateCastInput() AS VOID
-        IF SELF:CastInput != NULL
+    // Validate the projected value even on an empty scan. Nested casts
+    // remain subject to the evaluation order of their enclosing expression.
+    INTERNAL METHOD ValidateProjection() AS VOID
+        IF SELF:Kind == SqlExpressionPlanKind.CastOp .AND. SELF:CastInput != NULL
             VAR input := SELF:CastInput:TypeCode
             VAR target := SELF:CastField:TypeCode
             IF ((input == "D" .OR. input == "T") .AND. (target == "L" .OR. SqlKeySemantics.IsNumeric(target))) .OR. ;
@@ -403,7 +405,7 @@ INTERNAL CLASS SqlExpressionPlan
         VAR rawValue := SELF:Left:Value()
         VAR spec := (SqlCastExpressionContext)SELF:Source
         IF IsUnknown(rawValue)
-            SELF:ValidateCastInput()
+            SELF:ValidateProjection()
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
                 THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
             ENDIF

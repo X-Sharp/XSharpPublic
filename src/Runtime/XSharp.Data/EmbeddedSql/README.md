@@ -135,13 +135,17 @@ flowchart TD
 
 For an operator override, check the whole path. `RequiresToken` and `RequiresOperand` keep an enclosing macro from bypassing the SQL node. `BindOperation` supplies the implementation after SQL NULL propagation. `ArithmeticField` and `PreserveFloatScale` describe the projected result. `ValidateArithmetic` can detect errors before a scan or a write. Invariant index bounds must use the same semantics as residual predicates.
 
-The FoxPro policy handles Date and DateTime offsets in days and seconds respectively, divisor-signed modulo for both spellings, powers and Float/Double projection precision. Review these overrides when host semantics change. Keep host scalar functions in the runtime unless SQL needs control of evaluation order or SQL-specific behavior. SQL still owns the column definition for a host result. `NumericFunctionWidth` sets the FoxPro widths for CEILING and SIGN to 20 and for HOUR, MINUTE and SEC to 3, with zero decimals.
+The FoxPro policy handles Date and DateTime offsets in days and seconds respectively, divisor-signed modulo for both spellings, powers and Float/Double projection precision. Review these overrides when host semantics change. Keep host scalar functions in the runtime unless SQL needs control of evaluation order or SQL-specific behavior. SQL still owns the column definition for a host result. `NumericFunctionField` uses the input definition for INT and preserves Currency for INT, FLOOR and CEILING. ASC uses width 4, HOUR, MINUTE and SEC use 3, and SIGN and non-Currency FLOOR and CEILING use 20. `AggregateOperand` distinguishes the width and scale used in a larger expression from the standalone aggregate column. Keep the aggregate value unrounded until projection.
+
+`CharacterField` in `Results/CharacterInference.prg` combines declared text widths with safe dimension samples from `SqlFunctionInference.TrySample`. Sampling uses physical record one independently of filtering and restores the source position. Keep arbitrary host functions, callbacks and volatile operations out of inference. Leave unresolved expressions on the dynamic projection path.
 
 | Boundary | Responsibility |
 | --- | --- |
 | Expression | Evaluate the selected branch once. Predicates, group keys, function arguments and aggregate inputs consume the expression value. An explicit CAST controls its own conversion. |
 | Projection | Apply the result type, width and scale before DISTINCT, ordering by an output column and publishing the result. A scalar subquery delivers a projected value. Membership keeps its own comparison rules. |
 | Storage | The cursor writer maps output values to the physical fields. The RDD owns byte encoding and decoding. Check both the expression and a cursor round trip when diagnosing loss of precision or padding. |
+
+For a FoxPro UNION, widening Character to Varchar preserves existing blanks. Ordering and duplicate removal can ignore those blanks without rewriting the value. `SqlSelectOutputPlan` retains single-column Varchar subquery values through branch conversion and final ordering. A materialized cursor or derived table still depends on the RDD returning the stored length.
 
 `SqlEngine.BindProjection` prepares a `SqlProjectionBinding` for each output expression. It carries the column definition, conversion and optional membership type. Keep unknown metadata separate from incompatible branches. Both can require a runtime value, but only the latter establishes a conflict between known types. Cursor projections, in-memory subqueries and correlated lookups call `Project` at the same boundary.
 

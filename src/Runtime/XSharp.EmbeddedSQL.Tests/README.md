@@ -14,6 +14,26 @@ The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, t
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
+## Expression NULL tests
+
+X# evaluates `IS NULL`, `IS NOT NULL` and `ISNULL()` on each row. This also applies to expressions such as `amount + 1 IS NULL`, `ISNULL(amount > 1)` and `ISNULL(txt + 'a')`.
+
+VFP 9 can reuse an expression's initial NULL status. SELECT can depend on physical record one even after repositioning. UPDATE and DELETE can depend on the starting record. With the values 1.25, -1.50, 0 and NULL, X# updates only the fourth row for `WHERE amount + 1 IS NULL`. VFP can update no rows when starting on the first record. For `DELETE ... WHERE amount + 1 IS NOT NULL`, X# deletes the first three rows and VFP can delete none when starting on the last record. This also affects `_TALLY`. Test the field directly with `amount IS NULL` when that expresses the intended condition.
+
+## Additional SELECT syntax
+
+X# accepts the following forms that VFP 9 rejects.
+
+- The select list can contain predicates such as `id IN (1,2)`, `txt LIKE 'a%'` and `amount BETWEEN 1 AND 2` (VFP error 36).
+- Grouped queries can use `ORDER BY COUNT(*)` or `ORDER BY grp + 0` (errors 1300 and 1808). Use an output alias or ordinal for portability.
+- HAVING accepts IN and EXISTS subqueries (error 1810) and a logical aggregate such as `HAVING MIN(flag)` (error 1803).
+
+## Character widths and Varchar spaces
+
+In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first physical record even when WHERE excludes it. Later rows can be truncated before DISTINCT or ORDER BY. Use an explicit width for predictable output. SQL leaves expressions that would require calling user code during inference to runtime evaluation.
+
+When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP can still trim trailing spaces on read, including when a cursor or derived table has been materialized.
+
 ## Logical constants
 
 Embedded SQL accepts the X# logical constants `TRUE` and `FALSE` in all supported dialects. FoxPro, VO and Harbour also accept `FALS`. These names are case-insensitive. A matching field or variable takes precedence. Use `.T.` and `.F.` for unambiguous constants and for compatibility with Visual FoxPro 9.

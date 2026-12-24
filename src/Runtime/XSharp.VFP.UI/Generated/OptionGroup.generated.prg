@@ -4,6 +4,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	PARTIAL CLASS OptionGroup  IMPLEMENTS IVFPControl, IVFPOwner
 #define VFP_CONTROLCOUNT_OVERRIDE
 #include "VFPControl.xh"
+#define VFP_NAMED_MEMBERS   // __NamedMembers() is in OptionGroup.prg
 #include "VFPContainer.xh"
 #include "VFPPropertiesDynamic.xh"
 

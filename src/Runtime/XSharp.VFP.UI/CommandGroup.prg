@@ -5,6 +5,7 @@
 // See License.txt in the project root for license information.
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.ComponentModel
 USING System.Data
@@ -92,6 +93,16 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		PRIVATE buttons AS List<CommandButton>
 
+		// oGroup.Command1 or, when the button has another name, oGroup.cmdName
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR aMembers := List<NameValuePair>{}
+			FOREACH oButton AS CommandButton IN SELF:buttons
+				IF ! String.IsNullOrEmpty( oButton:Name )
+					aMembers:Add( NameValuePair{ oButton:Name, oButton } )
+				ENDIF
+			NEXT
+			RETURN aMembers
+
 		/// <summary>
 		/// Optional factory delegate used to create <see cref="CommandButton"/> instances.<br/>
 		/// Set by generated code when the VFP form uses a custom <c>MemberClass</c> for the buttons.
@@ -125,11 +136,11 @@ BEGIN NAMESPACE XSharp.VFP.UI
 						btn := IIF(SELF:ButtonFactory != NULL, SELF:ButtonFactory:Invoke(), CommandButton{})
 						btn:AutoSize := TRUE
 						btn:Location := System.Drawing.Point{6, 11 + (i-1)*(21+6)}
-						btn:Name := "Command" + i:ToString()
+						btn:Name := SELF:__FreeMemberName( "Command" )
 						btn:Size := System.Drawing.Size{79, 21}
 						btn:TabIndex := i - 1
 						btn:TabStop := TRUE
-						btn:Text := "Command" + i:ToString()
+						btn:Text := btn:Name
 						btn:UseVisualStyleBackColor := TRUE
 						btn:Tag := i
 						// Click is hidden by CommandButton's callable-PEM method (see ControlEventHandlers.xh) —

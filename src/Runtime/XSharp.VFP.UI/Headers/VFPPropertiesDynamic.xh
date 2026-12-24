@@ -26,7 +26,12 @@
     /// Returns <c>.T.</c> if the dynamic property named <paramref name="cPropertyName"/> exists on this object.
     /// </summary>
     METHOD HasProperty(cPropertyName AS STRING) AS LOGIC
-         RETURN _Properties:HasProperty(cPropertyName)
+         #ifdef VFP_NAMED_MEMBERS
+         IF SELF:__FindNamedMember(cPropertyName) != NULL
+            RETURN TRUE
+         ENDIF
+         #endif
+         RETURN SELF:Properties:HasProperty(cPropertyName)
 
 
 #endif

@@ -38,11 +38,47 @@
 
     virtual method NoIvarGet(cName as string) as usual
         self:__InitProperties()
+        #ifdef VFP_NAMED_MEMBERS
+        // The class has members that are found by their name, such as oGrid.Column1
+        if ! _Properties:HasProperty(cName)
+            var oMember := self:__FindNamedMember(cName)
+            if oMember != null
+                return oMember
+            endif
+        endif
+        #endif
         return _Properties:NoIvarGet(cName)
+
+    #ifdef VFP_NAMED_MEMBERS
+    // The class has a method __NamedMembers() that returns the members that are found by their name
+    private method __FindNamedMember(cName as string) as object
+        foreach var oMember in self:__NamedMembers()
+            if String.Compare(oMember:Name, cName, StringComparison.OrdinalIgnoreCase) == 0
+                return oMember:Value
+            endif
+        next
+        return null
+
+    // Like in VFP a new member gets the first name that is free, such as Column1 or Page2
+    private method __FreeMemberName(cPrefix as string) as string
+        var nMember := 1
+        do while self:__FindNamedMember(cPrefix + nMember:ToString()) != null
+            nMember += 1
+        enddo
+        return cPrefix + nMember:ToString()
+    #endif
 
     virtual method GetPropertyNames() as string[]
         self:__InitProperties()
+        #ifdef VFP_NAMED_MEMBERS
+        var aNames := System.Collections.Generic.List<string>{_Properties:GetPropertyNames()}
+        foreach var oMember in self:__NamedMembers()
+            aNames:Add(oMember:Name)
+        next
+        return aNames:ToArray()
+        #else
         return _Properties:GetPropertyNames()
+        #endif
 
     /// <summary>
     /// Called by the late-bound Send() when the method does not exist. In VFP oObj.Name(n) on a property

@@ -5,6 +5,7 @@
 // See License.txt in the project root for license information.
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.Windows.Forms
 USING System.Drawing
@@ -21,7 +22,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// <see cref="PageHeight"/>, <see cref="PageWidth"/>.<br/>
 	/// Fires VFP <c>Activate</c> and <c>Deactivate</c> on each <see cref="Page"/> when the selection changes.
 	/// </summary>
-	PARTIAL CLASS PageFrame INHERIT System.Windows.Forms.TabControl
+	PARTIAL CLASS PageFrame INHERIT System.Windows.Forms.TabControl IMPLEMENTS IDynamicProperties, IDynamicProperties2
 
 		// Note: VFPObject.xh and VFPProperties.xh are provided by PageFrame.generated.prg
 		// (via VFPContainer.xh) — do not include them again here.
@@ -75,6 +76,16 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			END SET
 		END PROPERTY
 
+		// oPageFrame.Page1 or, when the page has another name, oPageFrame.pgName
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR aMembers := List<NameValuePair>{}
+			FOREACH oPage AS System.Windows.Forms.TabPage IN SELF:TabPages
+				IF ! String.IsNullOrEmpty( oPage:Name )
+					aMembers:Add( NameValuePair{ oPage:Name, oPage } )
+				ENDIF
+			NEXT
+			RETURN aMembers
+
 		// ── PageCount ────────────────────────────────────────────────────────
 		/// <summary>
 		/// Number of pages (tabs). Setting a larger value adds new <see cref="Page"/> instances with default captions; setting a smaller value removes pages from the end.
@@ -86,8 +97,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			SET
 				DO WHILE SELF:TabPages:Count < VALUE
 					VAR pg := Page{}
-					pg:Caption := "Page" + (SELF:TabPages:Count + 1):ToString()
-					pg:Name := pg:Caption
+					pg:Name := SELF:__FreeMemberName( "Page" )
+					pg:Caption := pg:Name
 					SELF:TabPages:Add( (System.Windows.Forms.TabPage) pg )
 				ENDDO
 				DO WHILE SELF:TabPages:Count > VALUE .AND. VALUE >= 0

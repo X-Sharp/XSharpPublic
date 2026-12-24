@@ -7,6 +7,7 @@
 
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.Text
 USING System.Windows.Forms
@@ -56,6 +57,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 					fieldName := fieldName:Substring(fieldName:IndexOf(".") + 1)
 				ENDIF
 				SELF:DataPropertyName := fieldName
+				IF fieldName:Length > 0 .AND. SELF:HeaderCell IS Header VAR oHeader .AND. oHeader:_HasDefaultCaption
+					oHeader:_SetFieldCaption( fieldName )
+				ENDIF
 			END SET
 		END PROPERTY
 
@@ -200,6 +204,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 				RETURN (Header)SELF:HeaderCell
 			ENDIF
 			VAR oHeader := Header{ SELF:HeaderCell }
+			oHeader:Name := "Header1"
 			SELF:HeaderCell := oHeader
 			RETURN oHeader
 		END GET
@@ -207,6 +212,20 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			SELF:HeaderCell := VALUE
 		END SET
 		END PROPERTY
+
+		/// <summary>Is this a column that was created by the grid itself, because of ColumnCount?</summary>
+		INTERNAL _IsNew AS LOGIC
+
+		INTERNAL METHOD _SetDefaultHeader() AS VOID
+			SELF:_IsNew := TRUE
+			SELF:Header:_SetDefaultCaption()
+
+		// oColumn.Header1
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR oHeader := SELF:Header
+			VAR aMembers := List<NameValuePair>{}
+			aMembers:Add( NameValuePair{ IIF( String.IsNullOrEmpty( oHeader:Name ), "Header1", oHeader:Name ), oHeader } )
+			RETURN aMembers
 
 		// ── Format / InputMask ───────────────────────────────────────────────
 		/// <summary>

@@ -162,6 +162,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache, TRUE)
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
+                VAR negated := SqlDialectEvaluator.Current:NegatedField(innerDef)
+                IF negated != NULL
+                    RETURN negated
+                ENDIF
                 VAR innerType := FieldTypeCode(innerDef)
                 IF innerType == "N"
                     LOCAL w := Math.Min(20, (INT)innerDef:Width + 1) AS INT

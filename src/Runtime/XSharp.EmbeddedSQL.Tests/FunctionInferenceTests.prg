@@ -188,7 +188,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifySchemaColumn(schema, 1, "C", 254, 0, FALSE)
                     VerifySchemaColumn(schema, 2, "C", 254, 0, FALSE)
                     VerifySchemaColumn(schema, 3, "C", 254, 0, FALSE)
-                    VerifySchemaColumn(schema, 4, "N", 12, 10, FALSE)
+                    VerifySchemaColumn(schema, 4, "N", 17, 12, FALSE)
                     VerifySchemaColumn(schema, 5, "Y", 8, 4, FALSE)
                     VerifySchemaColumn(schema, 6, "C", 3, 0, FALSE)
                     VerifySchemaColumn(schema, 7, "C", 4, 0, TRUE)
@@ -296,7 +296,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     FROM fn_rows WHERE id < 0 INTO CURSOR fn_out
                 VAR schema := DbStruct()
                 VerifySchemaColumn(schema, 1, "N", 20, 0, FALSE)
-                VerifySchemaColumn(schema, 2, "N", 20, 10, FALSE)
+                VerifySchemaColumn(schema, 2, "N", 20, 12, FALSE)
                 VerifySchemaColumn(schema, 3, "C", 1, 0, FALSE)
                 Check.Equal(0, (INT)_TALLY)
                 DbCloseArea()
@@ -332,6 +332,59 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     UNION ALL SELECT PADR(LOWER(LEFT(txt, 2)), 7) FROM fn_src WHERE grp = 2 INTO CURSOR fn_out
                 VerifySchemaColumn(DbStruct(), 1, "C", 7, 0, FALSE)
                 VerifyTable(2, "Widen function results across UNION branches", TRUE, {{"C"}, {"cc"}})
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyNumericDimensions(schema AS ARRAY) AS VOID
+            VAR widths := <INT>{10,17,20,11,4,14,13,20,20,10,12}
+            VAR scales := <INT>{0,9,12,2,2,2,2,2,2,0,0}
+            FOR VAR i := 1 TO widths:Length
+                VerifySchemaColumn(schema,i,"N",widths[i],scales[i],FALSE)
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NumericDimensions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nums (id I, amount N(9,2))
+                INSERT INTO nums VALUES (1,1.25)
+                INSERT INTO nums VALUES (2,1.50)
+                FOREACH VAR predicate IN <STRING>{"id=2","id<0"}
+                    __SqlSelect("SELECT ROUND(amount,id-1), ROUND(amount,9), ROUND(amount,12), VAL('1.234567'), " + ;
+                        "SQRT(2), SQRT(id), EXP(id), LOG(id), LOG10(id), ABS(id), -id " + ;
+                        "FROM nums WHERE " + predicate + " INTO CURSOR fn_out")
+                    VerifyNumericDimensions(DbStruct())
+                    IF RecCount()>0
+                        Check.Equal(2,Convert.ToInt32(FieldGet(1)))
+                        Check.True(Math.Abs((REAL8)FieldGet(4) - 1.23) < 0.000001)
+                    ENDIF
+                    DbCloseArea()
+                NEXT
+                SELECT SQRT(id) AS n FROM nums WHERE id<0 UNION ALL SELECT CAST(1 AS N(5,2)) FROM nums WHERE id=1 INTO CURSOR fn_out
+                VerifyTable(1,"Empty numeric arm",TRUE,{{1}})
+                SELECT CAST(1 AS N(5,2)) AS n FROM nums WHERE id=1 UNION ALL SELECT SQRT(id) FROM nums WHERE id<0 INTO CURSOR fn_out
+                VerifyTable(1,"Trailing empty numeric arm",TRUE,{{1}})
+                VAR saved := RuntimeState.Decimals
+                TRY
+                    RuntimeState.Decimals := 4u
+                    SELECT VAL('1.234567'), SQRT(amount), EXP(id), LOG10(amount), ROUND(amount,19), ;
+                        ROUND(amount,-1), ABS(CAST(amount AS F(7,3))), ABS(CAST(amount AS B(3))) ;
+                        FROM nums WHERE .F. INTO CURSOR fn_out
+                    VAR fields := DbStruct()
+                    VerifySchemaColumn(fields,1,"N",13,4,FALSE)
+                    VerifySchemaColumn(fields,2,"N",11,4,FALSE)
+                    VerifySchemaColumn(fields,3,"N",15,4,FALSE)
+                    VerifySchemaColumn(fields,4,"N",20,4,FALSE)
+                    VerifySchemaColumn(fields,5,"N",20,18,FALSE)
+                    VerifySchemaColumn(fields,6,"N",10,0,FALSE)
+                    VerifySchemaColumn(fields,7,"N",7,3,FALSE)
+                    VerifySchemaColumn(fields,8,"N",20,3,FALSE)
+                    DbCloseArea()
+                FINALLY
+                    RuntimeState.Decimals := saved
+                END TRY
+                SELECT DISTINCT ROUND(1.234567,id) AS val FROM nums INTO CURSOR fn_out
+                VerifyTable(1,"Sampled scale",TRUE,{{1.2}})
             }, disabled)
             RETURN
 

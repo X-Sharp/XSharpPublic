@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
@@ -32,6 +33,12 @@ INTERNAL CLASS SqlDialectEvaluator
         RETURN NULL
 
     INTERNAL VIRTUAL METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
+        RETURN NULL
+
+    INTERNAL VIRTUAL METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, inference AS SqlFunctionInference) AS SqlFieldDefinition
+        RETURN NULL
+
+    INTERNAL VIRTUAL METHOD NegatedField(operand AS SqlFieldDefinition) AS SqlFieldDefinition
         RETURN NULL
 
     INTERNAL VIRTUAL METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition

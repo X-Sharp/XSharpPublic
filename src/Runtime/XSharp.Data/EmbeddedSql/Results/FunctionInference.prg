@@ -285,7 +285,8 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.MAX
             RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible), NULL)
         END SWITCH
-        RETURN SELF:NumericField(tokenType, args, argCount) ?? ;
+        RETURN SqlDialectEvaluator.Current:NumericResult(tokenType, args, SELF) ?? ;
+            SELF:NumericField(tokenType, args, argCount) ?? ;
             SqlDialectEvaluator.Current:CharacterField(functionCall, SELF) ?? SELF:CharacterField(tokenType, args, argCount)
 
     PRIVATE STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING

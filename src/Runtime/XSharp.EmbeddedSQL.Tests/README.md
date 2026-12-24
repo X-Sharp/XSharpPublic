@@ -30,7 +30,7 @@ X# accepts the following forms that VFP 9 rejects.
 
 ## Character widths and Varchar spaces
 
-In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first physical record even when WHERE excludes it. Later rows can be truncated before DISTINCT or ORDER BY. Use an explicit width for predictable output. SQL leaves expressions that would require calling user code during inference to runtime evaluation.
+In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first physical record even when WHERE excludes it. Later rows can be truncated before DISTINCT or ORDER BY. Use an explicit width for predictable output.
 
 When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP can still trim trailing spaces on read, including when a cursor or derived table has been materialized.
 
@@ -43,7 +43,7 @@ Embedded SQL accepts the X# logical constants `TRUE` and `FALSE` in all supporte
 Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `NVL`, `EVL`, `IIF`, `ICASE`, `ISBLANK` and `VARTYPE` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.
 
 - `NVL` and `EVL` evaluate both arguments. `NVL` substitutes for NULL. `EVL` substitutes for an empty value and preserves NULL. `IIF` and `ICASE` evaluate only the chosen result. `VARTYPE(expr, .T.)` reports a known declared type for a NULL value.
-- VFP 9 can size character results from the branch selected on the first physical record, even when a filter excludes it. This can truncate later values. Use an explicit `CAST` for a fixed width. X# retains the wider inferred definition when choosing a branch would require calling user code, reading multiple sources or repositioning an unsafe source.
+- VFP 9 can size character results from the branch selected on the first physical record, even when a filter excludes it. This can truncate later values. Use an explicit `CAST` for a fixed width. X# retains the wider inferred definition when sampling would require reading multiple sources or repositioning an unsafe source.
 - In the FoxPro dialect, a projected `IIF`, `ICASE`, `NVL` or `EVL` can raise error 9 when a later value conflicts with the selected column type. Correlated scalar subqueries sample blank inner fields. A separate UNION arm with no outer references uses its own first record. If there is no common type and safe sampling is unavailable, the first non-NULL result sets the type. Explicit casts, function arguments, aggregate inputs and membership comparisons consume the selected value directly.
 - X# keeps sufficient numeric width and scale for both branches. VFP 9 can choose `N(1,0)` for `NVL(price, 0)` when the first price is NULL and display asterisks for later prices. X# also keeps an inferred type for `IIF` and `ICASE` when the selected branch is an untyped NULL. VFP 9 can report error 1890.
 - SQL `IN` and `NOT IN` stop evaluating list expressions at the first match. A NULL item leaves later matches reachable. `INLIST` evaluates every argument.

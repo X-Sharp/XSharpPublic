@@ -56,7 +56,7 @@ BEGIN NAMESPACE XSharp.VFP.Exceptions
         PROPERTY StackLevel     AS LONG   AUTO := 0
         PROPERTY UserValue      AS USUAL  AUTO := ""
 
-        PROPERTY Name           AS STRING AUTO := ""
+        PROPERTY Name           AS STRING AUTO := FoxClassInfo.Get(SELF:GetType()):Name
         PROPERTY @@Class        AS STRING GET FoxClassInfo.Get(SELF:GetType()):Name
         PROPERTY BaseClass      AS STRING GET "Exception"
         PROPERTY ParentClass    AS STRING GET FoxClassInfo.Get(SELF:GetType()):ParentClass

@@ -42,15 +42,18 @@ end class
 /// The default values of the VFP properties Name, Class, BaseClass, ParentClass and ClassLibrary for a type.
 /// Like in VFP the names start with an upper case letter, the rest is lower case: Myclass for the class MyClass.
 /// </summary>
-internal sealed class XSharp.VFP.FoxClassInfo
+/// <remarks>For internal use, also by XSharp.VFP.UI.</remarks>
+/// <exclude/>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)];
+public sealed class XSharp.VFP.FoxClassInfo
     private static cache := ConcurrentDictionary<System.Type, FoxClassInfo>{} as ConcurrentDictionary<System.Type, FoxClassInfo>
 
-    internal property Name          as string auto get private set
-    internal property BaseClass     as string auto get private set
-    internal property ParentClass   as string auto get private set
-    internal property ClassLibrary  as string auto get private set
+    public property Name          as string auto get private set
+    public property BaseClass     as string auto get private set
+    public property ParentClass   as string auto get private set
+    public property ClassLibrary  as string auto get private set
 
-    internal static method Get(type as System.Type) as FoxClassInfo
+    public static method Get(type as System.Type) as FoxClassInfo
         local info as FoxClassInfo
         if ! cache:TryGetValue(type, out info)
             info := FoxClassInfo{type}

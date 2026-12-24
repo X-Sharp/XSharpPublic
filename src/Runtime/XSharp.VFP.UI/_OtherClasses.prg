@@ -19,6 +19,13 @@ PARTIAL CLASS CursorAdapter
 END CLASS
 
 /// <summary>
+/// The VFP compatible Control class: CREATEOBJECT("Control") creates an object of this class.
+/// The name is different because of the class System.Windows.Forms.Control.
+/// </summary>
+CLASS FoxControl INHERIT Container
+END CLASS
+
+/// <summary>
 /// The VFP compatible Line class.
 /// </summary>
 PARTIAL CLASS Line
@@ -27,12 +34,20 @@ END CLASS
 /// The VFP compatible ProjectHook class.
 /// </summary>
 PARTIAL CLASS ProjectHook
+	/// <summary>
+	/// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+	/// </summary>
+	PROPERTY Name AS STRING AUTO := ""
 END CLASS
 
 /// <summary>
 /// The VFP compatible Session class.
 /// </summary>
 PARTIAL CLASS Session
+	/// <summary>
+	/// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+	/// </summary>
+	PROPERTY Name AS STRING AUTO := ""
 END CLASS
 
 /// <summary>
@@ -95,12 +110,20 @@ END CLASS
 /// The VFP compatible XMLAdapter class.
 /// </summary>
 PARTIAL CLASS XMLAdapter
+	/// <summary>
+	/// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+	/// </summary>
+	PROPERTY Name AS STRING AUTO := ""
 END CLASS
 
 /// <summary>
 /// The VFP compatible XMLAdapter class.
 /// </summary>
 PARTIAL CLASS XMLField
+	/// <summary>
+	/// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+	/// </summary>
+	PROPERTY Name AS STRING AUTO := ""
 END CLASS
 
 
@@ -108,6 +131,10 @@ END CLASS
 /// The VFP compatible XMLAdapter class.
 /// </summary>
 PARTIAL CLASS XMLTable
+	/// <summary>
+	/// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+	/// </summary>
+	PROPERTY Name AS STRING AUTO := ""
 END CLASS
 
 

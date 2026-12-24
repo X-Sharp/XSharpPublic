@@ -294,23 +294,32 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 
 		// ── UpClick / DownClick / InteractiveChange / ProgrammaticChange ────────
 
-		PRIVATE _lastSpinnerValue  AS System.Decimal
 		PRIVATE _isProgrammatic    AS LOGIC
 
 		/// <summary>
-		/// Detects the direction of change to dispatch <see cref="UpClick"/> or <see cref="DownClick"/>, then fires <c>vfpInteractiveChange</c> for user-initiated edits.
+		/// Fires <c>vfpInteractiveChange</c> for user-initiated edits.
 		/// </summary>
-		PROTECTED METHOD OnValueChanged( e AS System.EventArgs ) AS VOID
+		PROTECTED OVERRIDE METHOD OnValueChanged( e AS System.EventArgs ) AS VOID
 			SUPER:OnValueChanged( e )
-			IF SUPER:Value > _lastSpinnerValue
-				SELF:UpClick()
-			ELSEIF SUPER:Value < _lastSpinnerValue
-				SELF:DownClick()
-			ENDIF
-			_lastSpinnerValue := SUPER:Value
 			IF !_isProgrammatic
 				SELF:OnVFPInteractiveChange( SELF, e )
 			ENDIF
+		END METHOD
+
+		/// <summary>
+		/// The user clicks the up arrow, or presses the up key: fires <see cref="UpClick"/>.
+		/// </summary>
+		OVERRIDE METHOD UpButton() AS VOID STRICT
+			SUPER:UpButton()
+			SELF:UpClick()
+		END METHOD
+
+		/// <summary>
+		/// The user clicks the down arrow, or presses the down key: fires <see cref="DownClick"/>.
+		/// </summary>
+		OVERRIDE METHOD DownButton() AS VOID STRICT
+			SUPER:DownButton()
+			SELF:DownClick()
 		END METHOD
 
 		// ── vfpUpClick ───────────────────────────────────────────────────────
@@ -328,7 +337,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 			ENDIF
 
 		/// <summary>
-		/// Fires the <c>vfpUpClick</c> event. Called automatically when the value increases via the up arrow.
+		/// Fires the <c>vfpUpClick</c> event. Called automatically when the user clicks the up arrow.
 		/// </summary>
 		METHOD UpClick() AS VOID STRICT
 			SELF:OnVFPUpClick()
@@ -349,7 +358,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 			ENDIF
 
 		/// <summary>
-		/// Fires the <c>vfpDownClick</c> event. Called automatically when the value decreases via the down arrow.
+		/// Fires the <c>vfpDownClick</c> event. Called automatically when the user clicks the down arrow.
 		/// </summary>
 		METHOD DownClick() AS VOID STRICT
 			SELF:OnVFPDownClick()
@@ -424,11 +433,12 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 
 		CONSTRUCTOR()
 			SUPER()
-			SELF:SetStyle( ControlStyles.SupportsTransparentBackColor, true)
-            SELF:BackColor := Color.Transparent
+			// A NumericUpDown does not support a transparent background: BackColor would throw an exception
             SELF:Size := Size{100,24}
-            _lastSpinnerValue := SUPER:Value
-            // Initialise keyboard limits to match arrow limits (0..100)
+            // The default limits of Windows Forms are 0 and 100, VFP has (almost) no limits
+            SUPER:Maximum := (System.Decimal) Int32.MaxValue
+            SUPER:Minimum := - (System.Decimal) Int32.MaxValue
+            // Initialise keyboard limits to match arrow limits
             SELF:_keyboardHigh := SUPER:Maximum
             SELF:_keyboardLow  := SUPER:Minimum
 

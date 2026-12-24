@@ -102,6 +102,21 @@ CLASS CursorAdapter
 
     property DbConnection                   as DbConnection get _Connection
 
+    /// <summary>Name of the VFP base class this object is derived from: <c>Cursoradapter</c>.</summary>
+    property BaseClass as string get FoxClassInfo.Get(SELF:GetType()):BaseClass
+
+    /// <summary>Name of the class of this object. Like in VFP, the first letter is upper case and the rest is lower case.</summary>
+    property @@Class as string get FoxClassInfo.Get(SELF:GetType()):Name
+
+    /// <summary>Name of the class that the class of this object inherits from, empty for a base class.</summary>
+    property ParentClass as string get FoxClassInfo.Get(SELF:GetType()):ParentClass
+
+    /// <summary>Path of the assembly where the class of this object is defined, empty for a base class.</summary>
+    property ClassLibrary as string get FoxClassInfo.Get(SELF:GetType()):ClassLibrary
+
+    /// <summary>Developer comment for the object.</summary>
+    property Comment as string auto := ""
+
     [Obsolete];
     property ADOCodePage                    as long auto
 
@@ -379,6 +394,7 @@ CLASS CursorAdapter
 #endregion
 
     CONSTRUCTOR()
+        SELF:Name               := FoxClassInfo.Get(SELF:GetType()):Name
         SELF:BatchUpdateCount   := 1
         SELF:FetchSize          := 100
         SELF:MaxRecords         := -1

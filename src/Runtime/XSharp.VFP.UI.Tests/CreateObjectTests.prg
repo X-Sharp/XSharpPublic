@@ -128,8 +128,9 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
             oSpinner:Value := -5000
             Assert.Equal( -5000, (INT) oSpinner:Value )
             oSpinner:SpinnerHighValue := 10
-            oSpinner:Value := 5000
-            Assert.Equal( 10, (INT) oSpinner:Value )
+            // Like in VFP this limit is only for the arrows
+            oSpinner:Value := 50
+            Assert.Equal( 50, (INT) oSpinner:Value )
         END METHOD
 
         [Fact, Trait("Category", "CreateObject")];

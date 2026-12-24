@@ -22,7 +22,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 	/// SelectOnEntry, and the VFP events UpClick, DownClick, InteractiveChange, ProgrammaticChange.<br/>
 	/// Format codes K (select on entry) and Z (blank when zero) are supported.
 	/// </summary>
-	PARTIAL CLASS Spinner INHERIT System.Windows.Forms.NumericUpDown
+	PARTIAL CLASS Spinner INHERIT System.Windows.Forms.NumericUpDown IMPLEMENTS IVFPBoundValue
 		// Common properties that all VFP Objects support
 		#include "Headers/VFPObject.xh"
 
@@ -114,13 +114,26 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		END PROPERTY
 
 		/// <summary>
-		/// Upper bound for the spinner arrow buttons. Maps to <see cref="System.Windows.Forms.NumericUpDown.Maximum"/>.
+		/// Upper bound for the spinner arrow buttons. Like in VFP this limit is not used for a value that is typed or assigned in code.
 		/// </summary>
-		PROPERTY SpinnerHighValue AS FLOAT GET (FLOAT) SUPER:Maximum SET SUPER:Maximum := (System.Decimal) VALUE
+		PROPERTY SpinnerHighValue AS FLOAT GET _ToFloat(SELF:_spinnerHigh) SET SELF:_spinnerHigh := (System.Decimal) VALUE
 		/// <summary>
-		/// Lower bound for the spinner arrow buttons. Maps to <see cref="System.Windows.Forms.NumericUpDown.Minimum"/>.
+		/// Lower bound for the spinner arrow buttons. Like in VFP this limit is not used for a value that is typed or assigned in code.
 		/// </summary>
-		PROPERTY SpinnerLowValue AS FLOAT GET (FLOAT) SUPER:Minimum SET SUPER:Minimum := (System.Decimal) VALUE
+		PROPERTY SpinnerLowValue AS FLOAT GET _ToFloat(SELF:_spinnerLow) SET SELF:_spinnerLow := (System.Decimal) VALUE
+
+		PRIVATE _spinnerHigh AS System.Decimal
+		PRIVATE _spinnerLow  AS System.Decimal
+
+		/// <summary>
+		/// Convert to a FLOAT with the number of decimals of the value, so TRANSFORM() shows 7 and not 7.00
+		/// </summary>
+		PRIVATE STATIC METHOD _ToFloat(nValue AS System.Decimal) AS FLOAT
+			LOCAL nDecimals := 0 AS INT
+			DO WHILE nDecimals < 15 .AND. System.Decimal.Round(nValue, nDecimals) != nValue
+				nDecimals += 1
+			ENDDO
+			RETURN FLOAT{ (REAL8) nValue, 0, nDecimals }
 
 		PRIVATE _keyboardHigh AS System.Decimal
 		PRIVATE _keyboardLow  AS System.Decimal
@@ -132,7 +145,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		/// </summary>
 		PROPERTY KeyboardHighValue AS FLOAT
 			GET
-				RETURN (FLOAT) SELF:_keyboardHigh
+				RETURN _ToFloat(SELF:_keyboardHigh)
 			END GET
 			SET
 				SELF:_keyboardHigh := (System.Decimal) VALUE
@@ -146,7 +159,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		/// </summary>
 		PROPERTY KeyboardLowValue AS FLOAT
 			GET
-				RETURN (FLOAT) SELF:_keyboardLow
+				RETURN _ToFloat(SELF:_keyboardLow)
 			END GET
 			SET
 				SELF:_keyboardLow := (System.Decimal) VALUE
@@ -200,41 +213,87 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 
 		/// <summary>
 		/// The current numeric value of the spinner as a VFP USUAL (returned as FLOAT).<br/>
-		/// Accepts INT, FLOAT, DECIMAL and LOGIC (.T.=1, .F.=0) on set; the value is silently
-		/// clamped to [<see cref="SpinnerLowValue"/>, <see cref="SpinnerHighValue"/>].
+		/// Accepts all numeric types, LOGIC (.T.=1, .F.=0) and strings on set; other values are ignored.
+		/// Like in VFP the limits for the arrows and for typing are not used here.
 		/// Fires <c>vfpProgrammaticChange</c> after each programmatic assignment.
 		/// </summary>
 		NEW PROPERTY Value AS USUAL
 			GET
-				RETURN (FLOAT) SUPER:Value
+				RETURN _ToFloat(SUPER:Value)
 			END GET
 			SET
 				LOCAL dec AS System.Decimal
 				DO CASE
 				CASE IsLogic(VALUE)
 					dec := IIF( (LOGIC)VALUE, 1m, 0m )
-				CASE IsFloat(VALUE)
-					dec := (System.Decimal)(FLOAT) VALUE
-				CASE IsLong(VALUE)
-					dec := (System.Decimal)(LONG) VALUE
-				OTHERWISE
-					TRY
-						dec := System.Decimal.Parse( Str(VALUE) )
-					CATCH
+				CASE IsNumeric(VALUE)
+					dec := (System.Decimal) VALUE
+				CASE IsString(VALUE)
+					IF ! System.Decimal.TryParse( (STRING) VALUE, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, OUT dec )
 						RETURN
-					END TRY
+					ENDIF
+				OTHERWISE
+					RETURN
 				END CASE
-				IF dec < SUPER:Minimum
-					dec := SUPER:Minimum
-				ELSEIF dec > SUPER:Maximum
-					dec := SUPER:Maximum
-				ENDIF
 				_isProgrammatic := TRUE
-				SUPER:Value := dec
-				_isProgrammatic := FALSE
+				TRY
+					SUPER:Value := dec
+				FINALLY
+					_isProgrammatic := FALSE
+				END TRY
 				SELF:OnVFPProgrammaticChange()
 			END SET
 		END PROPERTY
+
+		/// <summary>
+		/// For the data binding only: Windows Forms can't assign <see cref="Value"/>, because its type is USUAL.
+		/// </summary>
+		[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)];
+		[EditorBrowsable(EditorBrowsableState.Never)];
+		[Browsable(FALSE)];
+		PROPERTY BoundValue AS System.Decimal
+			GET
+				RETURN SUPER:Value
+			END GET
+			SET
+				_isProgrammatic := TRUE
+				TRY
+					SUPER:Value := VALUE
+				FINALLY
+					_isProgrammatic := FALSE
+				END TRY
+			END SET
+		END PROPERTY
+
+		/// <summary>
+		/// Windows Forms uses this event to detect that <see cref="BoundValue"/> has changed.
+		/// </summary>
+		[EditorBrowsable(EditorBrowsableState.Never)];
+		[Browsable(FALSE)];
+		EVENT BoundValueChanged AS System.EventHandler
+
+		/// <summary>
+		/// Create the binding between the value and a field. Like in VFP the field changes immediately with the value.
+		/// </summary>
+		METHOD IVFPBoundValue.CreateBinding( oSource AS OBJECT, cField AS STRING ) AS System.Windows.Forms.Binding
+			VAR oBinding := System.Windows.Forms.Binding{ nameof(BoundValue), oSource, cField, TRUE, DataSourceUpdateMode.OnPropertyChanged }
+			oBinding:Format += { sender, e => SELF:_BindingFormat( e ) }
+			oBinding:Parse  += { sender, e => SELF:_BindingParse( e ) }
+			RETURN oBinding
+
+		PRIVATE METHOD _BindingFormat( e AS ConvertEventArgs ) AS VOID
+			LOCAL uValue AS USUAL
+			uValue := e:Value
+			// A NULL value, or a field that is not numeric, shows 0
+			e:Value := IIF( IsNumeric(uValue), (System.Decimal) uValue, 0m )
+
+		PRIVATE METHOD _BindingParse( e AS ConvertEventArgs ) AS VOID
+			// e:DesiredType is the type of the field
+			IF e:DesiredType == TYPEOF(FLOAT)
+				e:Value := _ToFloat( SUPER:Value )
+			ELSE
+				e:Value := Convert.ChangeType( SUPER:Value, e:DesiredType )
+			ENDIF
 
 		PRIVATE _format        AS STRING
 		PRIVATE _inputMask     AS STRING
@@ -301,6 +360,9 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		/// </summary>
 		PROTECTED OVERRIDE METHOD OnValueChanged( e AS System.EventArgs ) AS VOID
 			SUPER:OnValueChanged( e )
+			IF SELF:BoundValueChanged != NULL
+				SELF:BoundValueChanged( SELF, e )
+			ENDIF
 			IF !_isProgrammatic
 				SELF:OnVFPInteractiveChange( SELF, e )
 			ENDIF
@@ -310,7 +372,7 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		/// The user clicks the up arrow, or presses the up key: fires <see cref="UpClick"/>.
 		/// </summary>
 		OVERRIDE METHOD UpButton() AS VOID STRICT
-			SUPER:UpButton()
+			SELF:_Step( SUPER:Increment )
 			SELF:UpClick()
 		END METHOD
 
@@ -318,9 +380,24 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 		/// The user clicks the down arrow, or presses the down key: fires <see cref="DownClick"/>.
 		/// </summary>
 		OVERRIDE METHOD DownButton() AS VOID STRICT
-			SUPER:DownButton()
+			SELF:_Step( - SUPER:Increment )
 			SELF:DownClick()
 		END METHOD
+
+		/// <summary>
+		/// Change the value for the arrows, but not beyond <see cref="SpinnerHighValue"/> and <see cref="SpinnerLowValue"/>.
+		/// </summary>
+		PRIVATE METHOD _Step( nStep AS System.Decimal ) AS VOID
+			IF SELF:UserEdit
+				SELF:ParseEditText()
+			ENDIF
+			VAR nValue := SUPER:Value + nStep
+			IF nStep > 0 .AND. nValue > SELF:_spinnerHigh
+				nValue := Math.Max( SUPER:Value, SELF:_spinnerHigh )
+			ELSEIF nStep < 0 .AND. nValue < SELF:_spinnerLow
+				nValue := Math.Min( SUPER:Value, SELF:_spinnerLow )
+			ENDIF
+			SUPER:Value := nValue
 
 		// ── vfpUpClick ───────────────────────────────────────────────────────
 		PRIVATE _VFPUpClick AS VFPOverride
@@ -435,12 +512,15 @@ BEGIN NAMESPACE  XSharp.VFP.UI
 			SUPER()
 			// A NumericUpDown does not support a transparent background: BackColor would throw an exception
             SELF:Size := Size{100,24}
-            // The default limits of Windows Forms are 0 and 100, VFP has (almost) no limits
-            SUPER:Maximum := (System.Decimal) Int32.MaxValue
-            SUPER:Minimum := - (System.Decimal) Int32.MaxValue
+            // The default limits of Windows Forms are 0 and 100. In VFP the value itself has no limits,
+            // there are only limits for the arrows and for typing
+            SUPER:Maximum := System.Decimal.MaxValue
+            SUPER:Minimum := System.Decimal.MinValue
+            SELF:_spinnerHigh := (System.Decimal) Int32.MaxValue
+            SELF:_spinnerLow  := - (System.Decimal) Int32.MaxValue
             // Initialise keyboard limits to match arrow limits
-            SELF:_keyboardHigh := SUPER:Maximum
-            SELF:_keyboardLow  := SUPER:Minimum
+            SELF:_keyboardHigh := SELF:_spinnerHigh
+            SELF:_keyboardLow  := SELF:_spinnerLow
 
 	END CLASS
 END NAMESPACE // xsVFPLibrary

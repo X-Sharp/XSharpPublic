@@ -1,0 +1,121 @@
+﻿// GroupValue.xh
+
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+
+// The Value of an OptionGroup and a CommandGroup, and the data binding of this value.
+// The class must have a list "buttons", and a method _SelectButton( nButton AS INT ) that is called when code changes the value.
+
+PRIVATE _value AS INT
+PRIVATE _valueIsCaption AS LOGIC
+PRIVATE _isProgrammatic AS LOGIC
+
+/// <summary>
+/// The selected button. Like in VFP this is the number of the button (1 = first button, 0 = none), or the caption of the button
+/// when a string was assigned or when the group is bound to a character field.<br/>
+/// Fires <see cref="vfpProgrammaticChange"/> on assignment.
+/// </summary>
+PUBLIC PROPERTY Value AS USUAL
+	GET
+		IF SELF:_valueIsCaption
+			RETURN SELF:_CaptionOf( SELF:_value )
+		ENDIF
+		RETURN SELF:_value
+	END GET
+	SET
+		SELF:_SetValue( VALUE )
+		SELF:_OnBoundValueChanged()
+		SELF:OnVFPProgrammaticChange(SELF, System.EventArgs.Empty)
+	END SET
+END PROPERTY
+
+PRIVATE METHOD _SetValue( uValue AS USUAL ) AS VOID
+	LOCAL nButton := 0 AS INT
+	IF IsString( uValue )
+		SELF:_valueIsCaption := TRUE
+		VAR cCaption := ((STRING) uValue):TrimEnd()
+		FOR VAR i := 1 TO SELF:buttons:Count
+			IF cCaption != "" .AND. String.Equals( SELF:_CaptionOf( i ), cCaption, StringComparison.Ordinal )
+				nButton := i
+				EXIT
+			ENDIF
+		NEXT
+	ELSE
+		SELF:_valueIsCaption := FALSE
+		IF IsNumeric( uValue )
+			VAR nValue := System.Math.Truncate( (REAL8) uValue )
+			IF nValue >= 1 .AND. nValue <= SELF:buttons:Count
+				nButton := (INT) nValue
+			ENDIF
+		ENDIF
+	ENDIF
+	SELF:_isProgrammatic := TRUE
+	TRY
+		SELF:_SelectButton( nButton )
+	FINALLY
+		SELF:_isProgrammatic := FALSE
+	END TRY
+
+/// <summary>
+/// The caption of a button, without the marker for the hot key
+/// </summary>
+PRIVATE METHOD _CaptionOf( nButton AS INT ) AS STRING
+	IF nButton < 1 .OR. nButton > SELF:buttons:Count
+		RETURN ""
+	ENDIF
+	VAR cText := SELF:buttons[ nButton - 1 ]:Text:Replace( e"\\<", "" )
+	RETURN cText:Replace( "&&", e"\x01" ):Replace( "&", "" ):Replace( e"\x01", "&" ):TrimEnd()
+
+/// <summary>
+/// For the data binding only: Windows Forms can't assign <see cref="Value"/>, because its type is USUAL.
+/// </summary>
+[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)];
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)];
+[System.ComponentModel.Browsable(FALSE)];
+PROPERTY BoundValue AS OBJECT
+	GET
+		IF SELF:_valueIsCaption
+			RETURN SELF:_CaptionOf( SELF:_value )
+		ENDIF
+		RETURN SELF:_value
+	END GET
+	SET
+		LOCAL uValue AS USUAL
+		uValue := VALUE
+		SELF:_SetValue( uValue )
+	END SET
+END PROPERTY
+
+/// <summary>
+/// Windows Forms uses this event to detect that <see cref="BoundValue"/> has changed.
+/// </summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)];
+[System.ComponentModel.Browsable(FALSE)];
+EVENT BoundValueChanged AS System.EventHandler
+
+PRIVATE METHOD _OnBoundValueChanged() AS VOID
+	IF SELF:BoundValueChanged != NULL
+		SELF:BoundValueChanged( SELF, System.EventArgs.Empty )
+	ENDIF
+
+/// <summary>
+/// Create the binding between the value and a field. Like in VFP the field changes immediately with the value.
+/// </summary>
+METHOD IVFPBoundValue.CreateBinding( oSource AS OBJECT, cField AS STRING ) AS System.Windows.Forms.Binding
+	VAR oBinding := System.Windows.Forms.Binding{ nameof(BoundValue), oSource, cField, TRUE, System.Windows.Forms.DataSourceUpdateMode.OnPropertyChanged }
+	oBinding:Parse += { sender, e => SELF:_BindingParse( e ) }
+	RETURN oBinding
+
+PRIVATE METHOD _BindingParse( e AS System.Windows.Forms.ConvertEventArgs ) AS VOID
+	// e:DesiredType is the type of the field. A caption in a numeric field becomes 0, a number in a character field becomes a string
+	IF e:DesiredType == TYPEOF(STRING)
+		e:Value := IIF( SELF:_valueIsCaption, SELF:_CaptionOf( SELF:_value ), SELF:_value:ToString() )
+	ELSE
+		VAR nValue := IIF( SELF:_valueIsCaption, 0, SELF:_value )
+		IF e:DesiredType == TYPEOF(FLOAT)
+			e:Value := (FLOAT) nValue
+		ELSE
+			e:Value := Convert.ChangeType( nValue, e:DesiredType )
+		ENDIF
+	ENDIF

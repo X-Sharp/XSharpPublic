@@ -22,5 +22,35 @@ METHOD SetBinding( sender AS System.Windows.Forms.Control, bindingInfo AS STRING
 	IF SELF:BindingDefinition == NULL
 		SELF:BindingDefinition := System.Collections.Generic.Dictionary<System.Windows.Forms.Control,STRING>{}
 	ENDIF
-	SELF:BindingDefinition:Add( sender, bindingInfo )
+	// The last ControlSource of a control is the one that counts
+	SELF:BindingDefinition[sender] := bindingInfo
+
+#ifndef NO_CONTROLSOURCE_PROPERTY
+PRIVATE _controlSource AS STRING
+/// <summary>
+/// VFP ControlSource: <c>"alias.fieldname"</c> or <c>"fieldname"</c>, the data field that this control is bound to.<br/>
+/// Before the form has bound its controls (<c>DoBindings</c>) the value is only stored. After that, the control is bound immediately.
+/// An empty string removes the binding.
+/// </summary>
+[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)];
+[EditorBrowsable(EditorBrowsableState.Never)];
+[Bindable(false)];
+[Browsable(false)];
+PROPERTY ControlSource AS STRING
+	GET
+		RETURN SELF:_controlSource
+	END GET
+	SET
+		SELF:_controlSource := VALUE
+		IF ! String.IsNullOrEmpty(VALUE)
+			SELF:SetBinding(SELF, VALUE)
+		ELSEIF SELF:BindingDefinition != NULL
+			SELF:BindingDefinition:Remove(SELF)
+		ENDIF
+		IF SELF:FindForm() IS XSharp.VFP.UI.Form VAR oForm
+			oForm:RebindControl(SELF, VALUE)
+		ENDIF
+	END SET
+END PROPERTY
+#endif
 

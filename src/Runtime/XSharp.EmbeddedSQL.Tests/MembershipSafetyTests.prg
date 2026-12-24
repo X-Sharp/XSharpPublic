@@ -91,5 +91,50 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
             })
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MixedConditionalMembership(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR mm_outer (id I, qty I)
+                INSERT INTO mm_outer VALUES (1,10)
+                INSERT INTO mm_outer VALUES (2,20)
+                INSERT INTO mm_outer VALUES (3,30)
+                CREATE CURSOR mm_inner (kid I)
+                FOR VAR i := 1 TO 20
+                    INSERT INTO mm_inner VALUES (i)
+                NEXT
+                SELECT id FROM mm_outer WHERE id IN (SELECT IIF(kid=2,'2',kid) FROM mm_inner) ORDER BY id INTO CURSOR mm_out
+                VerifyTable(2, "Mixed membership", TRUE, {{1},{3}})
+                SELECT id FROM mm_outer WHERE id NOT IN (SELECT DISTINCT ICASE(kid=1,kid,kid=2,'x',kid) FROM mm_inner) INTO CURSOR mm_out
+                VerifyTable(1, "Incompatible values do not match", TRUE, {{2}})
+                SELECT id FROM mm_outer WHERE id NOT IN (SELECT IIF(kid=2,NULL,kid) FROM mm_inner) INTO CURSOR mm_out
+                VerifyTable(0, "Real NULL still propagates", TRUE)
+                SELECT id FROM mm_outer WHERE id IN (SELECT IIF(kid=1,1,'2') FROM mm_inner WHERE kid=id) INTO CURSOR mm_out
+                VerifyTable(1, "Correlated sample precedes filtering", TRUE, {{1}})
+                SELECT id FROM mm_outer WHERE id = ANY (SELECT IIF(kid=2,'2',kid) FROM mm_inner) ORDER BY id INTO CURSOR mm_out
+                VerifyTable(2, "ANY uses membership equality", TRUE, {{1},{3}})
+                SELECT id FROM mm_outer WHERE id <> ALL (SELECT IIF(kid=2,'2',kid) FROM mm_inner) INTO CURSOR mm_out
+                VerifyTable(1, "ALL uses membership inequality", TRUE, {{2}})
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM mm_outer WHERE id < ALL (SELECT IIF(kid=2,'2',kid) FROM mm_inner WHERE kid=2) INTO CURSOR mm_bad
+                }):SubCode)
+                Check.Equal(107u, Check.ThrowsAny<Error>({ =>
+                    UPDATE mm_outer SET qty=0 WHERE id IN (SELECT IIF(kid=1,'1',kid) FROM mm_inner WHERE kid>1)
+                }):SubCode)
+                Check.Equal(107u, Check.ThrowsAny<Error>({ =>
+                    DELETE FROM mm_outer WHERE id NOT IN (SELECT IIF(kid=1,'1',kid) FROM mm_inner)
+                }):SubCode)
+                UPDATE mm_outer SET qty=qty+1 WHERE id IN (SELECT IIF(kid=2,'2',kid) FROM mm_inner)
+                Check.Equal(2, (INT)_TALLY)
+                DELETE FROM mm_outer WHERE id NOT IN (SELECT IIF(kid=2,'2',kid) FROM mm_inner)
+                Check.Equal(1, (INT)_TALLY)
+                DbSelectArea("mm_outer")
+                FOR VAR i := 1 TO 3
+                    DbGoTo(i)
+                    Check.Equal(i == 2, Deleted())
+                    Check.Equal(i * 10 + IIF(i == 2, 0, 1), (INT)FieldGet(2))
+                NEXT
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

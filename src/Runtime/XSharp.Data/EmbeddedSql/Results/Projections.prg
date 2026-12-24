@@ -179,6 +179,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             IF subquery != NULL
                 fieldInfo := SubqueryOutputField(expression, fieldInfo, subquery:Kind)
+                IF fieldInfo == NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList
+                    VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
+                    subquery:Result:MembershipType := inference:MembershipType(expression)
+                ENDIF
             ENDIF
             projection:FieldDefinition := fieldInfo
             projection:Conversion := IIF(subquery?:Kind == SqlInMemorySubqueryKind.ValueList, ;

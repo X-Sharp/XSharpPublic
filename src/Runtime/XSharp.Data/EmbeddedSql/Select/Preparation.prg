@@ -151,9 +151,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             subquery := NULL
         ENDIF
         IF subquery == NULL .AND. state:SubqueryOutput != NULL .AND. state:SubqueryOutput:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
-           fieldList:Length == 1 .AND. fieldList[1]:FieldType == DbFieldType.VarChar
-            outputPlan:TextSubquery := state:SubqueryOutput
-            state:SubqueryOutput:TextValues := List<USUAL>{}
+           fieldList:Length == 1 .AND. (fieldList[1]:FieldType == DbFieldType.VarChar .OR. state:SubqueryOutput:Result:MembershipType != NULL)
+            outputPlan:RawSubquery := state:SubqueryOutput
+            state:SubqueryOutput:RawValues := List<USUAL>{}
         ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
             CreateSelectOutputCursor(outputPlan)

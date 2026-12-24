@@ -95,6 +95,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
+        LOCAL membershipType := NULL AS STRING
         LOCAL inferredFieldDef := existingFieldDef AS SqlFieldDefinition
 
         IF kind != SqlInMemorySubqueryKind.Exists
@@ -109,6 +110,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF inferredFieldDef == NULL
                     inferredFieldDef := SubqueryOutputField(projExpr, ;
                         InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables), kind)
+                    IF inferredFieldDef == NULL
+                        membershipType := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}:MembershipType(projExpr)
+                    ENDIF
                 ENDIF
             ELSE
                 IF aggregates:Count > 0 .AND. ;
@@ -179,6 +183,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
             InferredFieldDefinition := inferredFieldDef, ;
+            MembershipType := membershipType, ;
             Conversion := IIF(projectValue, SqlSelectProjection.ProjectionConversion(query:SelectList[0], inferredFieldDef), ;
                 SqlSelectProjection.NumericConversion(query:SelectList[0], inferredFieldDef)), ;
             IsDistinct := query:IsDistinct, ;
@@ -355,6 +360,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryScalarExecutions)
         CASE SqlInMemorySubqueryKind.ValueList
+            result:MembershipType := plan:MembershipType
             result:Values := values
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
         END SWITCH

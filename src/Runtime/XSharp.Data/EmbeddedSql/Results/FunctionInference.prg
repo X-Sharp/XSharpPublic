@@ -361,6 +361,21 @@ INTERNAL STRUCTURE SqlFunctionInference
         NEXT
         RETURN IIF(args:Count % 2 == 1, args:Count - 1, -1)
 
+    // A mixed conditional has no common DBF column. VFP checks the sampled
+    // branch against the outer operand but compares the actual values row by row.
+    INTERNAL METHOD MembershipType(expression AS SqlExpressionContext) AS STRING
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
+            VAR kind := fn:FunctionToken:Type
+            IF kind == XTokenType.FN_IIF .OR. kind == XTokenType.FN_ICASE
+                VAR selected := SELF:PreferredArgument(kind, fn:Exprs)
+                IF selected >= 0
+                    RETURN SELF:Argument(fn:Exprs[selected])?:TypeCode
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN NULL
+
     PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS SqlFieldDefinition
         VAR sampled := FALSE
         VAR preferred := -1

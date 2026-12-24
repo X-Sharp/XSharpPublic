@@ -70,7 +70,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
-    INTERNAL TextSubquery AS SqlSubqueryCursorExecution
+    INTERNAL RawSubquery AS SqlSubqueryCursorExecution
 
     INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
@@ -118,11 +118,13 @@ INTERNAL CLASS SqlSelectOutputPlan
         RETURN rowsToWrite
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
-        SqlCursor.AppendResult(rdd, SELF:FieldList, values)
-        // DBFVFP trims trailing spaces when reading VARCHAR. Preserve the logical value
-        // in output order after DISTINCT, sorting and TOP have selected the rows.
-        IF SELF:TextSubquery != NULL .AND. (SELF:WrittenRowCount == 0 .OR. SELF:TextSubquery:Kind == SqlInMemorySubqueryKind.ValueList)
-            SELF:TextSubquery:TextValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
+        // A mixed membership list cannot be stored in a single typed DBF column.
+        IF SELF:RawSubquery == NULL .OR. SELF:RawSubquery:Result:MembershipType == NULL
+            SqlCursor.AppendResult(rdd, SELF:FieldList, values)
+        ENDIF
+        // Preserve mixed values and VARCHAR trailing spaces after DISTINCT, sorting and TOP.
+        IF SELF:RawSubquery != NULL .AND. (SELF:WrittenRowCount == 0 .OR. SELF:RawSubquery:Kind == SqlInMemorySubqueryKind.ValueList)
+            SELF:RawSubquery:RawValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
         ENDIF
         SELF:WrittenRowCount++
         RETURN

@@ -252,7 +252,7 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN (DateTime)value
 
     INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, ;
-        useSqlComparison := TRUE AS LOGIC, exactMembership := FALSE AS LOGIC) AS SqlTriState
+        useSqlComparison := TRUE AS LOGIC, exactMembership := FALSE AS LOGIC, mixed := FALSE AS LOGIC) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
         ENDIF
@@ -289,6 +289,17 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN IIF(dateMatches, SqlTriState.True, SqlTriState.False)
         ENDIF
         IF useSqlComparison .AND. leftType != rightType .AND. !(leftValue:IsNumeric .AND. rightValue:IsNumeric)
+            IF mixed
+                SWITCH op
+                CASE XTokenType.EQ
+                CASE XTokenType.EEQ
+                    RETURN SqlTriState.False
+                CASE XTokenType.NEQ
+                CASE XTokenType.POUND
+                    RETURN SqlTriState.True
+                END SWITCH
+                THROW LogicalError(SqlErrorCode.DataTypeMismatch)
+            ENDIF
             THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
         ENDIF
         LOCAL matches := FALSE AS LOGIC
@@ -311,7 +322,19 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN IIF(matches, SqlTriState.True, SqlTriState.False)
 
-    PRIVATE METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, reusable AS LOGIC) AS SqlTriState
+    PRIVATE STATIC METHOD IsMixedMembership(candidate AS USUAL, result AS SqlSubqueryResult) AS LOGIC
+        VAR code := result?:MembershipType
+        IF code == NULL .OR. IsUnknown(candidate)
+            RETURN FALSE
+        ENDIF
+        IF (candidate:IsNumeric .AND. SqlKeySemantics.IsNumeric(code)) .OR. ;
+           (IsTextType(UsualType(candidate)) .AND. "CVM":Contains(code)) .OR. ;
+           ("DT":Contains(ValType(candidate)) .AND. "DT":Contains(code)) .OR. ValType(candidate) == code
+            RETURN TRUE
+        ENDIF
+        THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+
+    PRIVATE METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, reusable AS LOGIC, mixed := FALSE AS LOGIC) AS SqlTriState
         // A dynamic IN list supplies each operand only when comparison reaches it.
         VAR count := IIF(values == NULL, SELF:Items:Count, values:Count)
         IF count == 0
@@ -331,7 +354,7 @@ INTERNAL CLASS SqlExpressionPlan
             VAR value := IIF(values == NULL, SELF:Items[i]:Value(), values[i])
             IF IsUnknown(value)
                 hasNull := TRUE
-            ELSEIF CompareValues(candidate, value, XTokenType.EQ, TRUE, SELF:UseExactMembership) == SqlTriState.True
+            ELSEIF CompareValues(candidate, value, XTokenType.EQ, TRUE, SELF:UseExactMembership, mixed) == SqlTriState.True
                 RETURN MembershipResult(TRUE, hasNull, SELF:Negated)
             ENDIF
         NEXT
@@ -702,7 +725,7 @@ INTERNAL CLASS SqlExpressionPlan
                 IF inResult:InEvaluator != NULL
                     RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
                 ENDIF
-                RETURN SELF:MembershipState(candidate, inResult:Values, inResult:StaticValues)
+                RETURN SELF:MembershipState(candidate, inResult:Values, inResult:StaticValues, IsMixedMembership(candidate, inResult))
             ENDIF
             // INLIST evaluates its arguments eagerly. Literal-only SQL lists
             // can still share a complete buffer and the membership index.
@@ -781,6 +804,7 @@ INTERNAL CLASS SqlExpressionPlan
             LOCAL hasUnknown := FALSE AS LOGIC
             LOCAL isAll := SELF:Subquery:LeadingToken:Type == XTokenType.ALL AS LOGIC
             VAR result := SELF:SubqueryResults?:GetRequired(SELF:Subquery, "Quantified")
+            VAR mixed := IsMixedMembership(leftValue, result)
             VAR membershipOp := SELF:Op == IIF(isAll, XTokenType.NEQ, XTokenType.EQ)
             LOCAL remaining := 0 AS INT
             VAR order := XTokenType.EQ
@@ -820,7 +844,7 @@ INTERNAL CLASS SqlExpressionPlan
                         RETURN summary:Compare(leftValue, SELF:Op, isAll)
                     ENDIF
                 ENDIF
-                VAR comparison := CompareValues(leftValue, rightValue, SELF:Op)
+                VAR comparison := CompareValues(leftValue, rightValue, SELF:Op, TRUE, FALSE, mixed)
                 IF comparison == SqlTriState.Unknown
                     hasUnknown := TRUE
                     LOOP

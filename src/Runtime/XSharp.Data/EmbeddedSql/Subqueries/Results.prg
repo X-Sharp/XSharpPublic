@@ -27,6 +27,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL MembershipType AS STRING
     INTERNAL InferredFieldDefinition AS SqlFieldDefinition
     INTERNAL Conversion AS SqlFieldDefinition
     INTERNAL IsDistinct AS LOGIC
@@ -39,6 +40,7 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
     INTERNAL Value AS USUAL
     INTERNAL ResultFieldDefinition AS SqlFieldDefinition
+    INTERNAL MembershipType AS STRING
     INTERNAL Values AS IList<USUAL>
     INTERNAL StaticValues AS LOGIC
     INTERNAL IsPrepared AS LOGIC

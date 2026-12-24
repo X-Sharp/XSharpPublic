@@ -24,24 +24,17 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 			LOCAL cFileName_WithExt AS STRING
 			LOCAL cFileName_NoExt AS STRING
-			cFileName_NoExt := "DBCreate_Tests"
+			cFileName_NoExt := GetTempFileName()
 			cFileName_WithExt := cFileName_NoExt + ".dbf"
-			IF System.IO.File.Exists(cFileName_WithExt)
-				System.IO.File.Delete(cFileName_WithExt)
-			END IF
 			Assert.True(  DbCreate(cFileName_NoExt , aFields , "DBFCDX")  )
 			Assert.True(  System.IO.File.Exists(cFileName_WithExt) )
 
-			IF System.IO.File.Exists(cFileName_WithExt)
-				System.IO.File.Delete(cFileName_WithExt)
-			END IF
+			System.IO.File.Delete(cFileName_WithExt)
 			Assert.True(  DbCreate(cFileName_WithExt , aFields , "DBFCDX")  )
 			Assert.True(  System.IO.File.Exists(cFileName_WithExt) )
 
 			cFileName_WithExt := cFileName_NoExt + ".none"
-			IF System.IO.File.Exists(cFileName_WithExt)
-				System.IO.File.Delete(cFileName_WithExt)
-			END IF
+			System.IO.File.Delete(cFileName_WithExt)
 			Assert.True(  DbCreate(cFileName_WithExt , aFields , "DBFCDX")  )
 			Assert.True(  System.IO.File.Exists(cFileName_WithExt) )
 		RETURN
@@ -51,15 +44,18 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			LOCAL aFields AS ARRAY
 			LOCAL cFileName AS STRING
 			aFields := {{"TEST","C",10,0}}
-			cFileName := "DBAppend_Exclusive"
+			cFileName := GetTempFileName()
 
 			Assert.True(  DbCreate(cFileName , aFields , "DBFCDX")  )
 			Assert.True(  DbUseArea(,"DBFCDX",cFileName,,FALSE) )
-			Assert.True(  RecCount() == 0 )
-			Assert.True(  DbAppend() )
-			FieldPut(1 , "test")
-			Assert.True(  AllTrim(FieldGet(1)) == "test" )
-			Assert.True(  DbCloseArea() )
+			TRY
+				Assert.True(  RecCount() == 0 )
+				Assert.True(  DbAppend() )
+				FieldPut(1 , "test")
+				Assert.True(  AllTrim(FieldGet(1)) == "test" )
+			FINALLY
+				Assert.True( DbCloseArea() )
+			END TRY
 		RETURN
 
 		[Fact, Trait("Category", "DBFFuncs")];
@@ -67,15 +63,18 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			LOCAL aFields AS ARRAY
 			LOCAL cFileName AS STRING
 			aFields := {{"TEST","C",10,0}}
-			cFileName := "DBAppend_Shared"
+			cFileName := GetTempFileName()
 
 			Assert.True(  DbCreate(cFileName , aFields , "DBFCDX")  )
 			Assert.True(  DbUseArea(,"DBFCDX",cFileName,,TRUE) )
-			Assert.True(  RecCount() == 0 )
-			Assert.True(  DbAppend() )
-			FieldPut(1 , "test")
-			Assert.True(  AllTrim(FieldGet(1)) == "test" )
-			Assert.True(  DbCloseArea() )
+			TRY
+				Assert.True(  RecCount() == 0 )
+				Assert.True(  DbAppend() )
+				FieldPut(1 , "test")
+				Assert.True(  AllTrim(FieldGet(1)) == "test" )
+			FINALLY
+				Assert.True( DbCloseArea() )
+			END TRY
 		RETURN
 
 		[Fact, Trait("Category", "DBFFuncs")];
@@ -161,31 +160,35 @@ BEGIN NAMESPACE XSharp.RT.Tests
 		[Fact, Trait("Category", "DBF")];
 		METHOD AppendShared() AS VOID
 			LOCAL cDbf AS STRING
-			cDbf := GetTempFileName("testAppendShared")
-			FErase(cDbf + ".cdx")
+			cDbf := GetTempFileName()
 
 			RddSetDefault( "DBFCDX" )
 			DbCreate(cDbf , { {"TEST","C",10,0} })
 
 //			Appending in exclusive mode:
-			DbUseArea(, , cDbf , "alias2" , FALSE)
-			Assert.True( DbAppend() )
-			Assert.Equal( 1U , RecCount() )
-			FieldPut(1, "test") // ok
-			DbCloseArea()
+			Assert.True(DbUseArea(, , cDbf , "alias2" , FALSE))
+			TRY
+				Assert.True( DbAppend() )
+				Assert.Equal( 1U , RecCount() )
+				FieldPut(1, "test") // ok
+			FINALLY
+				DbCloseArea()
+			END TRY
 
 //			Appending in SHARED mode:
-			DbUseArea(, , cDbf , "alias2" , TRUE)
-			Assert.True( DbAppend() ) // returns true but does not append record
-			Assert.Equal( 2U , RecCount() ) // returns 1, wrong
-			DbCloseArea()
+			Assert.True(DbUseArea(, , cDbf , "alias2" , TRUE))
+			TRY
+				Assert.True( DbAppend() ) // returns true but does not append record
+				Assert.Equal( 2U , RecCount() ) // returns 1, wrong
+			FINALLY
+				DbCloseArea()
+			END TRY
 		RETURN
 
 		[Fact, Trait("Category", "DBF")];
 		METHOD AliasNameReuse() AS VOID
 			LOCAL cDbf AS STRING
-			cDbf := GetTempFileName("testdbf")
-			FErase(cDbf + ".cdx")
+			cDbf := GetTempFileName()
 
 			RddSetDefault( "DBFCDX" )
 
@@ -411,38 +414,39 @@ BEGIN NAMESPACE XSharp.RT.Tests
 		[Fact, Trait("Category", "DBF")];
 		METHOD DBContinue_test() AS VOID
 			LOCAL cDbf AS STRING
-			cDbf := __FUNCTION__
-			FErase(cDbf + ".cdx")
+			cDbf := GetTempFileName()
 
 			RddSetDefault("DBFCDX")
 
-			DbCreate(cDbf, {{"NFIELD","N",10,0}}, "DBFCDX", TRUE)
-			DbAppend()
-			FieldPut(1, 123)
-			DbAppend()
-			FieldPut(1, 456)
-			DbAppend()
-			FieldPut(1, 789)
+			Assert.True(DbCreate(cDbf, {{"NFIELD","N",10,0}}, "DBFCDX", TRUE))
+			TRY
+				DbAppend()
+				FieldPut(1, 123)
+				DbAppend()
+				FieldPut(1, 456)
+				DbAppend()
+				FieldPut(1, 789)
 
-			DbGoTop()
-			Assert.True( DbLocate({||_FIELD->NFIELD > 300} , , , , TRUE) ) // DBSCOPEREST
-			Assert.True( Found() )
-			Assert.Equal(456.0 , (FLOAT)  FieldGet(1) )
+				DbGoTop()
+				Assert.True( DbLocate({||_FIELD->NFIELD > 300} , , , , TRUE) ) // DBSCOPEREST
+				Assert.True( Found() )
+				Assert.Equal(456.0 , (FLOAT)  FieldGet(1) )
 
-//			DBContinue() returns TRUE (correct) but does not move record pointer at all
-			Assert.True( DbContinue() )
-			Assert.True( Found() )
-			Assert.Equal( 789.0 , (FLOAT)  FieldGet(1) )
+	//			DBContinue() returns TRUE (correct) but does not move record pointer at all
+				Assert.True( DbContinue() )
+				Assert.True( Found() )
+				Assert.Equal( 789.0 , (FLOAT)  FieldGet(1) )
 
-			Assert.True( DbContinue() )
-			Assert.False( Found() )
-			Assert.Equal( 0.0 , (FLOAT) FieldGet(1) )
+				Assert.True( DbContinue() )
+				Assert.False( Found() )
+				Assert.Equal( 0.0 , (FLOAT) FieldGet(1) )
 
-			Assert.True( DbContinue() )
-			Assert.False( Found() )
-			Assert.Equal( 0.0 , (FLOAT) FieldGet(1) )
-
-			DbCloseArea()
+				Assert.True( DbContinue() )
+				Assert.False( Found() )
+				Assert.Equal( 0.0 , (FLOAT) FieldGet(1) )
+			FINALLY
+				DbCloseArea()
+			END TRY
 		RETURN
 
 
@@ -1592,32 +1596,34 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 			DbCloseAll()
 
-			cDBF := __FUNCTION__
-			FErase(cDbf + ".cdx")
+			cDBF := GetTempFileName()
 
 		    aDbf := {{ "AGE" , "N" , 2 , 0 }}
 			DbCreate( cDBF , aDbf)
 
-			DbUseArea(,"DBFCDX",cDBF,,FALSE)
-			DbAppend()
-			DbAppend()
-			DbAppend()
-			DbCloseArea()
+			TRY
+				Assert.True(DbUseArea(,"DBFCDX",cDBF,,FALSE))
+				DbAppend()
+				DbAppend()
+				DbAppend()
+				DbCloseArea()
 
-			Assert.True( DbUseArea( TRUE ,"DBFCDX",cDBF,"AREA1" ,TRUE ) )// open shared
-			DbGoTop()
-			Assert.True( DbRLock ( RecNo() ) ) // lock first record
-			Assert.Equal( 1 , (INT) ALen ( DbRLockList() ) )
+				Assert.True( DbUseArea( TRUE ,"DBFCDX",cDBF,"AREA1" ,TRUE ) )// open shared
+				DbGoTop()
+				Assert.True( DbRLock ( RecNo() ) ) // lock first record
+				Assert.Equal( 1 , (INT) ALen ( DbRLockList() ) )
 
-			Assert.True( DbUseArea( TRUE ,"DBFCDX",cDBF,"AREA2" ,TRUE ) ) // open shared
-			DbGoBottom()
-			Assert.True( DbRLock ( RecNo() ) ) // lock last record
-			Assert.Equal( 1 , (INT) ALen ( DbRLockList() ) )
+				Assert.True( DbUseArea( TRUE ,"DBFCDX",cDBF,"AREA2" ,TRUE ) ) // open shared
+				DbGoBottom()
+				Assert.True( DbRLock ( RecNo() ) ) // lock last record
+				Assert.Equal( 1 , (INT) ALen ( DbRLockList() ) )
 
-			Assert.False( Flock() )
-			// what's the correct return value here??
-			// Assert.Equal( 0 , (INT) ALen ( DBRLockList() ) )
-			DbCloseAll()
+				Assert.False( Flock() )
+				// what's the correct return value here??
+				// Assert.Equal( 0 , (INT) ALen ( DBRLockList() ) )
+			FINALLY
+				DbCloseAll()
+			END TRY
 		RETURN
 
 
@@ -1632,10 +1638,8 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 			DbCloseAll()
 
-			cDBF := __FUNCTION__
-			FErase(cDbf + ".cdx")
+			cDBF := GetTempFileName()
 
-			RddSetDefault("DBFCDX")
 			Assert.True( IndexKey() == "")
 			Assert.True( IndexOrd() == 0)
 			Assert.True( IndexCount() == 0)
@@ -1646,20 +1650,22 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			aDbf := {{ "AGE" , "N" , 2 , 0 }}
 
 			DbCreate( cDBF , aDbf)
-			DbUseArea(,"DBFCDX",cDBF,,FALSE)
-			FOR i := 1 UPTO ALen ( aValues )
-				DbAppend()
-				FieldPut(1,aValues [i])
-			NEXT
-			DbCreateIndex( cDbf, "age" )
+			Assert.True(DbUseArea(,"DBFCDX",cDBF,,FALSE))
+			TRY
+				FOR i := 1 UPTO ALen ( aValues )
+					DbAppend()
+					FieldPut(1,aValues [i])
+				NEXT
+				DbCreateIndex( cDbf, "age" )
 
-			Assert.Equal( "age" , (STRING) IndexKey() )
-			Assert.True( IndexOrd() == 1 )
-			Assert.True( IndexCount() == 1 )
-			Assert.True( Upper(IndexExt()) == ".CDX")
-			Assert.True( DbOrderInfo(DBOI_INDEXEXT) == ".CDX")
-
-			DbCloseArea()
+				Assert.Equal( "age" , (STRING) IndexKey() )
+				Assert.True( IndexOrd() == 1 )
+				Assert.True( IndexCount() == 1 )
+				Assert.True( Upper(IndexExt()) == ".CDX")
+				Assert.True( DbOrderInfo(DBOI_INDEXEXT) == ".CDX")
+			FINALLY
+				DbCloseArea()
+			END TRY
 		RETURN
 
 
@@ -2202,24 +2208,29 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			aFields := { { "LAST" , "C" , 20 , 0 }}
 			aValues := { "b" , "c" , "d", "e" , "a" }
 
-			cDBF := __FUNCTION__
+			cDBF := GetTempFileName()
 			cIndex := cDbf
-			FErase ( cIndex + IndexExt() )
 
 			DbCreate( cDBF , AFields)
-			DbUseArea(,,cDBF)
-			FOR i := 1 UPTO ALen ( aValues )
-				DbAppend()
-				FieldPut ( 1 , aValues [ i ] )
-			NEXT
-			DbCreateOrder ( "ORDER1" , cIndex , "upper(LAST)" , { || Upper (_FIELD->LAST) } )
-			DbCloseAll()
+			Assert.True(DbUseArea(,,cDBF))
+			TRY
+				FOR i := 1 UPTO ALen ( aValues )
+					DbAppend()
+					FieldPut ( 1 , aValues [ i ] )
+				NEXT
+				DbCreateOrder ( "ORDER1" , cIndex , "upper(LAST)" , { || Upper (_FIELD->LAST) } )
+			FINALLY
+				DbCloseArea()
+			END TRY
 
 //			 When ".cdx" is added SetIndex() returns true
 //			 cIndex := cIndex + IndexExt()
-			DbUseArea(,,cDBF)
-			Assert.True( VoDbOrdListAdd(cIndex , NIL) ) // Returns FALSE, error
-			DbCloseAll()
+			Assert.True(DbUseArea(,,cDBF))
+			TRY
+				Assert.True( VoDbOrdListAdd(cIndex , NIL) ) // Returns FALSE, error
+			FINALLY
+				DbCloseArea()
+			END TRY
 		RETURN
 
 
@@ -6266,28 +6277,11 @@ RETURN
 			Assert.True( DbCloseArea() )
 		RETURN
 
-		STATIC PRIVATE METHOD GetTempFileName() AS STRING
-           STATIC nCounter AS LONG
-            ++nCounter
-		    RETURN GetTempFileName("testcdx"+NTrim(nCounter))
+        STATIC PRIVATE METHOD GetTempFileName() AS STRING
+            STATIC nCounter AS LONG
+            RETURN GetTempFileName("testcdx" + NTrim(System.Threading.Interlocked.Increment(REF nCounter)))
 
-		STATIC PRIVATE METHOD GetTempFileName(cFileName AS STRING) AS STRING
-			// we may want to put them to a specific folder etc
-            IF File(cFileName+".DBF")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".DBT")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".FPT")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".CDX")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".NTX")
-                FErase(FPathName())
-            ENDIF
-		    RETURN cFileName
+        STATIC PRIVATE METHOD GetTempFileName(cFileName AS STRING) AS STRING
+            RETURN DbfTests.GetTempFileName(cFileName)
 	END CLASS
 END NAMESPACE

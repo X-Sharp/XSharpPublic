@@ -47,31 +47,45 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 		[Fact, Trait("Category", "DBFFuncs")];
 		METHOD testInputBufferDeletedWhenClosed AS VOID
-            LOCAL cDbf AS STRING
-            LOCAL cCopy AS STRING
-            cDbf := "test.dbf"
-            cCopy := System.IO.Path.ChangeExtension(cDbf, "TMP")
-            RddSetDefault("DBFNTX")
+            VAR cDbf := GetTempFileName() + ".dbf"
+            VAR cCopy := System.IO.Path.ChangeExtension(cDbf, "TMP")
+            VAR oldRdd := RddSetDefault("DBFNTX")
+            VAR oldArea := VoDbGetSelect()
+            TRY
+                Assert.True(DbCreate(cDbf, {{"FLD","N",5,0}}))
+                Assert.True(DbUseArea(TRUE,,cDbf,"Test"))
+                TRY
+                    DbAppend()
+                    FieldPut(1,1)
+                    DbAppend()
+                    FieldPut(1,2)
+                FINALLY
+                    DbCloseArea("test")
+                END TRY
 
-            DbCreate(cDbf,{{"FLD","N",5,0}})
+                System.IO.File.Copy(cDbf, cCopy, TRUE)
+                Assert.True(DbUseArea(TRUE,,cDbf))
+                TRY
+                    Assert.Equal(1, (INT) FieldGet(1))
+                    FieldPut(1,3)
+                    Assert.Equal(3, (INT) FieldGet(1))
+                FINALLY
+                    DbCloseArea()
+                END TRY
 
-            DbUseArea(TRUE,,cDbf,"Test")
-            DbAppend()
-            FieldPut(1,1)
-            DbAppend()
-            FieldPut(1,2)
-            DbCloseArea("test")
-            System.IO.File.Copy(cDbf, cCopy, TRUE)
-            DbUseArea(TRUE,,cDbf)
-            Assert.Equal(1, (INT) FieldGet(1))
-            FieldPut(1,3)
-            Assert.Equal(3, (INT) FieldGet(1))
-            DbCloseArea()
-            System.IO.File.Copy(cCopy, cDbf, TRUE)
-            DbUseArea(TRUE,,cDbf)
-            // field 1 should be 1 and not 3
-            Assert.Equal(1, (INT) FieldGet(1))
-            DbCloseArea()
+                System.IO.File.Copy(cCopy, cDbf, TRUE)
+                Assert.True(DbUseArea(TRUE,,cDbf))
+                TRY
+                    // The input buffer must reflect the restored file.
+                    Assert.Equal(1, (INT) FieldGet(1))
+                FINALLY
+                    DbCloseArea()
+                END TRY
+            FINALLY
+                RddSetDefault(oldRdd)
+                VoDbSetSelect((INT)oldArea)
+                System.IO.File.Delete(cCopy)
+            END TRY
 
 
 		[Fact, Trait("Category", "DBFFuncs")];
@@ -189,7 +203,7 @@ BEGIN NAMESPACE XSharp.RT.Tests
 		[Fact, Trait("Category", "DBF")];
 		METHOD AppendShared() AS VOID
 			LOCAL cDbf AS STRING
-			cDbf := GetTempFileName("testAppendShared")
+			cDbf := GetTempFileName()
 			RddSetDefault( "DBFNTX" )
 			DbCreate(cDbf , { {"TEST","C",10,0} })
 
@@ -1563,52 +1577,6 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 	        RETURN
 
-
-		[Fact, Trait("Category", "DBF")];
-		METHOD LongOrderNames() AS VOID
-
-			LOCAL eDialect := RuntimeState.Dialect AS XSharpDialect
-			RuntimeState.Dialect := XSharpDialect.VO
-
-			LOCAL cDbf AS STRING
-			cDbf := GetTempFileName()
-			DbfTests.CreateDatabase(cDbf , { {"FLD","N",1,0} } )
-			DbUseArea(,"DBFCDX",cDbf)
-
-			DbAppend()
-			FieldPut(1,1)
-			DbAppend()
-			FieldPut(1,0)
-			DbAppend()
-			FieldPut(1,3)
-			DbAppend()
-			FieldPut(1,2)
-
-			Assert.True( DbCreateOrder("TESTa67890",,"FLD") )
-			Assert.True( DbSetOrder("TESTa67890") )
-			DbGoTop()
-			Assert.True( FieldGet(1) == 0)
-
-			Assert.True( DbSetOrder("TESTa67890dumy") )
-			DbGoTop()
-			Assert.True( FieldGet(1) == 0)
-
-
-			Assert.True( DbCreateOrder("TESTb67890abcde",,"-FLD") )
-
-			Assert.True( DbSetOrder("TESTb67890abcde") )
-			DbGoTop()
-			Assert.True( FieldGet(1) == 3)
-
-			Assert.True( DbSetOrder("TESTb67890") )
-			DbGoTop()
-			Assert.True( FieldGet(1) == 3 )
-
-			DbCloseArea()
-
-			RuntimeState.Dialect := eDialect
-
-
 		[Fact, Trait("Category", "DBF")];
 		METHOD DBFMEMO_HiddenRdd_NTX() AS VOID
 			LOCAL cFileName AS STRING
@@ -1741,31 +1709,25 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 
 
-		STATIC INTERNAL METHOD GetTempFileName() AS STRING
+        [Fact, Trait("Category", "DBFFuncs")];
+        METHOD ConcurrentTempFileNames() AS VOID
+            VAR names := STRING[]{32}
+            System.Threading.Tasks.Parallel.For(0, names:Length, { i AS INT => names[i + 1] := GetTempFileName() })
+            Assert.Equal(names:Length, HashSet<STRING>{names, StringComparer.OrdinalIgnoreCase}:Count)
+        RETURN
+
+        STATIC INTERNAL METHOD GetTempFileName() AS STRING
             STATIC nCounter AS LONG
-            ++nCounter
-		    RETURN GetTempFileName("testdbf"+NTrim(nCounter))
-		STATIC PRIVATE METHOD GetTempFileName(cFileName AS STRING) AS STRING
-			// we may want to put them to a specific folder etc
-		    IF File(cFileName+".DBF")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".DBT")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".FPT")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".CDX")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".NTX")
-                FErase(FPathName())
-            ENDIF
-            IF File(cFileName+".DBV")
-                FErase(FPathName())
-            ENDIF
-		    RETURN cFileName
+            VAR name := "testdbf" + NTrim(Interlocked.Increment(REF nCounter))
+            System.IO.File.Delete(name + ".DBV")
+            RETURN GetTempFileName(name)
+
+        STATIC INTERNAL METHOD GetTempFileName(cFileName AS STRING) AS STRING
+            FOREACH VAR ext IN <STRING>{".DBF", ".DBT", ".FPT", ".CDX", ".NTX"}
+                System.IO.File.Delete(cFileName + ext)
+            NEXT
+            RETURN cFileName
+
 		STATIC INTERNAL METHOD CreateDatabase(cFileName AS STRING, aFields AS ARRAY) AS VOID
 			CreateDatabase(cFileName, aFields , {}, FALSE)
 		STATIC INTERNAL METHOD CreateDatabase(cFileName AS STRING, aFields AS ARRAY, aValues AS ARRAY) AS VOID
@@ -1803,4 +1765,48 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 
 	END CLASS
+
+    [Collection("Runtime dialect")];
+    CLASS DbfDialectTests INHERIT DialectTestBase
+
+        [Fact, Trait("Category", "DBF")];
+        METHOD LongOrderNames() AS VOID
+            RuntimeState.Dialect := XSharpDialect.VO
+            VAR oldArea := VoDbGetSelect()
+            VAR cDbf := DbfTests.GetTempFileName()
+            DbfTests.CreateDatabase(cDbf, {{"FLD","N",1,0}})
+            Assert.True(DbUseArea(TRUE,"DBFCDX",cDbf))
+            TRY
+                DbAppend()
+                FieldPut(1,1)
+                DbAppend()
+                FieldPut(1,0)
+                DbAppend()
+                FieldPut(1,3)
+                DbAppend()
+                FieldPut(1,2)
+
+                Assert.True( DbCreateOrder("TESTa67890",,"FLD") )
+                Assert.True( DbSetOrder("TESTa67890") )
+                DbGoTop()
+                Assert.True( FieldGet(1) == 0)
+
+                Assert.True( DbSetOrder("TESTa67890dumy") )
+                DbGoTop()
+                Assert.True( FieldGet(1) == 0)
+
+                Assert.True( DbCreateOrder("TESTb67890abcde",,"-FLD") )
+
+                Assert.True( DbSetOrder("TESTb67890abcde") )
+                DbGoTop()
+                Assert.True( FieldGet(1) == 3)
+
+                Assert.True( DbSetOrder("TESTb67890") )
+                DbGoTop()
+                Assert.True( FieldGet(1) == 3 )
+            FINALLY
+                DbCloseArea()
+                VoDbSetSelect((INT)oldArea)
+            END TRY
+    END CLASS
 END NAMESPACE

@@ -34,79 +34,6 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			DbCloseArea()
 		RETURN
 
-
-        [Fact, Trait("Category", "DBF")];
-		METHOD DBFVFP_Recall() AS VOID
-			// https://github.com/X-Sharp/XSharpPublic/issues/1838
-			LOCAL cFileName AS STRING
-			cFileName := DbfTests.GetTempFileName()
-
-			RddSetDefault("DBFVFP")
-
-			DbCreate(cFileName, {{"TEST","N",6,0}})
-
-			LOCAL lDeleted := SetDeleted(TRUE) AS LOGIC
-			LOCAL eDialect := XSharp.RuntimeState.Dialect AS XSharp.XSharpDialect
-			XSharp.RuntimeState.Dialect := XSharp.XSharpDialect.FoxPro
-
-
-			DbCreate(cFileName, {{"FLD","N",5,0}})
-			DbUseArea(TRUE,,cFileName)
-
-			DbAppend();FieldPut(1,1)
-			DbAppend();FieldPut(1,2)
-			DbAppend();FieldPut(1,3)
-			DbAppend();FieldPut(1,4)
-			DbAppend();FieldPut(1,5)
-
-			// delete records 2,3,5
-			DbGoTop()
-			DbSkip()
-			DbDelete()
-			DbSkip()
-			DbDelete()
-			DbSkip(2)
-			DbDelete()
-			DbCloseArea()
-
-			DbUseArea(TRUE,"DBFVFP",cFileName)
-			DbGoTop()
-			RECALL NEXT 2
-
-			SetDeleted(FALSE)
-			DbGoTop()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.True( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.True( Deleted() )
-
-			SetDeleted(TRUE)
-
-			RECALL ALL
-
-			SetDeleted(FALSE)
-			DbGoTop()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-			DbSkip()
-			Assert.False( Deleted() )
-
-			DbCloseArea()
-
-			SetDeleted(lDeleted)
-			XSharp.RuntimeState.Dialect := eDialect
-		RETURN
-
         [Fact, Trait("Category", "DBF")];
 		METHOD DBFVFP_VariableIndexLength() AS VOID
 			// https://github.com/X-Sharp/XSharpPublic/issues/1837
@@ -248,4 +175,80 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			Assert.Equal("123", (string)FieldGet(1))
 			DbCloseArea()
 	END CLASS
+
+    [Collection("Runtime dialect")];
+    CLASS DbfVfpDialectTests INHERIT DialectTestBase
+
+        [Fact, Trait("Category", "DBF")];
+        METHOD DBFVFP_Recall() AS VOID
+            // https://github.com/X-Sharp/XSharpPublic/issues/1838
+            VAR cFileName := DbfTests.GetTempFileName()
+            VAR oldArea := VoDbGetSelect()
+            VAR oldRdd := RddSetDefault("DBFVFP")
+            VAR oldDeleted := SetDeleted(TRUE)
+            TRY
+                RuntimeState.Dialect := XSharpDialect.FoxPro
+                DbCreate(cFileName, {{"FLD","N",5,0}})
+                Assert.True(DbUseArea(TRUE,,cFileName))
+                TRY
+                    DbAppend();FieldPut(1,1)
+                    DbAppend();FieldPut(1,2)
+                    DbAppend();FieldPut(1,3)
+                    DbAppend();FieldPut(1,4)
+                    DbAppend();FieldPut(1,5)
+
+                    // delete records 2,3,5
+                    DbGoTop()
+                    DbSkip()
+                    DbDelete()
+                    DbSkip()
+                    DbDelete()
+                    DbSkip(2)
+                    DbDelete()
+                FINALLY
+                    DbCloseArea()
+                END TRY
+
+                Assert.True(DbUseArea(TRUE,"DBFVFP",cFileName))
+                TRY
+                    DbGoTop()
+                    RECALL NEXT 2
+
+                    SetDeleted(FALSE)
+                    DbGoTop()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.True( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.True( Deleted() )
+
+                    SetDeleted(TRUE)
+
+                    RECALL ALL
+
+                    SetDeleted(FALSE)
+                    DbGoTop()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                    DbSkip()
+                    Assert.False( Deleted() )
+                FINALLY
+                    DbCloseArea()
+                END TRY
+            FINALLY
+                SetDeleted(oldDeleted)
+                RddSetDefault(oldRdd)
+                VoDbSetSelect((INT)oldArea)
+            END TRY
+        RETURN
+    END CLASS
 END NAMESPACE

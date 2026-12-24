@@ -113,94 +113,6 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			Assert.Equal("-0001", StrZero(-1.2345678 , 5) )
 			Assert.Equal("-0002", StrZero(-1.99 , 5) )
 
-
-
-		[Fact, Trait("Category", "Val")];
-		METHOD ValTest() AS VOID
-        LOCAL u AS USUAL
-            RuntimeState.Dialect := XSharpDialect.VO
-            SetDecimalSep('.')
-            SetThousandSep(',')
-            SetDecimal(3)
-			u := Val("1.234")
-			Assert.Equal(1.234, (FLOAT) u)
-			SetDecimalSep(',')
-            SetThousandSep('.')
-			u := Val("1,234")
-			Assert.Equal(1.234, (FLOAT) u)
-            SetDecimalSep('.')
-            SetThousandSep(',')
-			u := Val("1.23E2")
-			Assert.Equal(123.0, (FLOAT) u)
-			u := Val("1.2345E2")
-			Assert.Equal(123.45, (FLOAT) u)
-
-			Assert.True(Val("0XEE") == 238)
-			Assert.True(Val("0xEE") == 238)
-			Assert.True(Val("0x100") == 256)
-			Assert.True(Val("0x1AE") == 430)
-
-			SetDecimalSep(',')
-            SetThousandSep('.')
-
-			u := Val("12,34")
-			Assert.Equal(12.34, (FLOAT) u)
-			u := Val("12.34")
-			Assert.Equal(12.34, (FLOAT) u)
-
-            SetDecimalSep('.')
-            SetThousandSep(',')
-
-			u := Val("12,34")
-			Assert.Equal(12, (INT) u) // idiotic VO behavior
-			u := Val("12.34")
-			Assert.Equal(12.34, (FLOAT) u)
-
-
-            SetDecimalSep('.')
-            SetThousandSep(',')
-
-            LOCAL cVal AS STRING
-            LOCAL uRet AS USUAL
-
-            cVal := "123456789"; uRet := Val(cVal)
-			Assert.Equal(cVal, AsString(uRet))
-			Assert.Equal(1, (INT) UsualType(uRet))
-
-            cVal := "1234567890"; uRet := Val(cVal)
-			Assert.Equal(cVal, AsString(uRet))
-			Assert.Equal(3, (INT) UsualType(uRet))
-
-            cVal := "- 123456789"; uRet := Val(cVal); cVal := "-123456789"
-			Assert.Equal(cVal, AsString(uRet))
-			Assert.Equal(3, (INT) UsualType(uRet))
-
-            cVal := "   - 123"; uRet := Val(cVal); cVal := "-123"
-			Assert.Equal(cVal, AsString(uRet))
-			Assert.Equal(1, (INT) UsualType(uRet))
-
-
-			Assert.Equal("123.456", AsString(Val("123.456")))
-			Assert.Equal("123.456", AsString(Val("123.456")))
-			Assert.Equal("123.456", AsString(Val("  123.456"  )))
-			Assert.Equal("-123.4567", AsString(Val(" - 123.4567")))
-
-			Assert.Equal( "  12345678901234567000", Str(Val("12345678901234567890"),22,-1) )
-			Assert.Equal( " -12345678901234567000", Str(Val("-12345678901234567890"),22,-1) )
-
-			Assert.Equal("255", AsString(Val("0xFF")))
-			Assert.Equal("-255", AsString(Val("-0xFF")))
-			Assert.Equal("-255", AsString(Val(" - 0xFF")))
-			Assert.Equal("65534", AsString(Val("0xFFFE")))
-			Assert.Equal("2147483648", AsString(Val(" 0X80000000")))
-
-            SetDecimalSep(',')
-            SetThousandSep('.')
-			Assert.Equal("123,456", AsString(Val("  123.456"  )))
-			Assert.Equal("123,456", AsString(Val("  123,456"  )))
-
-            Assert.True(Val(NULL) == 0)
-
 		[Fact, Trait("Category", "Val")];
 		METHOD ValTests2() AS VOID
 			SetDecimalSep(',')
@@ -453,6 +365,102 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 
 	END CLASS
+
+    [Collection("Runtime dialect")];
+    CLASS ConversionDialectTests INHERIT DialectTestBase
+
+        [Fact, Trait("Category", "Val")];
+        METHOD ValTest() AS VOID
+            LOCAL u AS USUAL
+            RuntimeState.Dialect := XSharpDialect.VO
+            VAR oldDecimalSep := SetDecimalSep('.')
+            VAR oldThousandSep := SetThousandSep(',')
+            VAR oldDecimals := SetDecimal(3)
+            TRY
+                u := Val("1.234")
+                Assert.Equal(1.234, (FLOAT) u)
+                SetDecimalSep(',')
+                SetThousandSep('.')
+                u := Val("1,234")
+                Assert.Equal(1.234, (FLOAT) u)
+                SetDecimalSep('.')
+                SetThousandSep(',')
+                u := Val("1.23E2")
+                Assert.Equal(123.0, (FLOAT) u)
+                u := Val("1.2345E2")
+                Assert.Equal(123.45, (FLOAT) u)
+
+                Assert.True(Val("0XEE") == 238)
+                Assert.True(Val("0xEE") == 238)
+                Assert.True(Val("0x100") == 256)
+                Assert.True(Val("0x1AE") == 430)
+
+                SetDecimalSep(',')
+                SetThousandSep('.')
+
+                u := Val("12,34")
+                Assert.Equal(12.34, (FLOAT) u)
+                u := Val("12.34")
+                Assert.Equal(12.34, (FLOAT) u)
+
+                SetDecimalSep('.')
+                SetThousandSep(',')
+
+                u := Val("12,34")
+                Assert.Equal(12, (INT) u) // idiotic VO behavior
+                u := Val("12.34")
+                Assert.Equal(12.34, (FLOAT) u)
+
+
+                SetDecimalSep('.')
+                SetThousandSep(',')
+
+                LOCAL cVal AS STRING
+                LOCAL uRet AS USUAL
+
+                cVal := "123456789"; uRet := Val(cVal)
+                Assert.Equal(cVal, AsString(uRet))
+                Assert.Equal(1, (INT) UsualType(uRet))
+
+                cVal := "1234567890"; uRet := Val(cVal)
+                Assert.Equal(cVal, AsString(uRet))
+                Assert.Equal(3, (INT) UsualType(uRet))
+
+                cVal := "- 123456789"; uRet := Val(cVal); cVal := "-123456789"
+                Assert.Equal(cVal, AsString(uRet))
+                Assert.Equal(3, (INT) UsualType(uRet))
+
+                cVal := "   - 123"; uRet := Val(cVal); cVal := "-123"
+                Assert.Equal(cVal, AsString(uRet))
+                Assert.Equal(1, (INT) UsualType(uRet))
+
+
+                Assert.Equal("123.456", AsString(Val("123.456")))
+                Assert.Equal("123.456", AsString(Val("123.456")))
+                Assert.Equal("123.456", AsString(Val("  123.456"  )))
+                Assert.Equal("-123.4567", AsString(Val(" - 123.4567")))
+
+                Assert.Equal( "  12345678901234567000", Str(Val("12345678901234567890"),22,-1) )
+                Assert.Equal( " -12345678901234567000", Str(Val("-12345678901234567890"),22,-1) )
+
+                Assert.Equal("255", AsString(Val("0xFF")))
+                Assert.Equal("-255", AsString(Val("-0xFF")))
+                Assert.Equal("-255", AsString(Val(" - 0xFF")))
+                Assert.Equal("65534", AsString(Val("0xFFFE")))
+                Assert.Equal("2147483648", AsString(Val(" 0X80000000")))
+
+                SetDecimalSep(',')
+                SetThousandSep('.')
+                Assert.Equal("123,456", AsString(Val("  123.456"  )))
+                Assert.Equal("123,456", AsString(Val("  123,456"  )))
+
+                Assert.True(Val(NULL) == 0)
+            FINALLY
+                SetDecimal(oldDecimals)
+                SetThousandSep(oldThousandSep)
+                SetDecimalSep(oldDecimalSep)
+            END TRY
+    END CLASS
 
 	// The tests in this collection replace ConversionHelpers.usCulture, so they must not run
 	// in parallel with any other test that calls Val() or Str()

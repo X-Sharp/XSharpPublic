@@ -549,31 +549,6 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			Assert.True(  ALen(  ACloneShallow({NULL_ARRAY,NULL_ARRAY}) ) == 2  )
 			Assert.True(  ACloneShallow({NULL_ARRAY})[1] == NULL_ARRAY  )
 
-
-		[Fact, Trait("Category", "Hacks")];
-		METHOD ArrayVOSpecialHandling() AS VOID
-            LOCAL aValues := {1,2,4} AS ARRAY
-            RuntimeState.Dialect := XSharpDialect.VO
-            EnableArrayIndexCheck(FALSE)
-            Assert.True( aValues[1,1] == NIL )
-            EnableArrayIndexCheck(TRUE)
-//            Assert.ThrowsAny<Error>({ =>aValues[1,1] == NIL})
-
-		[Fact, Trait("Category", "Hacks")];
-		METHOD ArrayXPPSpecialHandling() AS VOID
-            LOCAL aValues := {1,2,4} AS ARRAY
-            LOCAL eDialect AS XSharp.XSharpDialect
-            eDialect := RuntimeState.Dialect
-            RuntimeState.Dialect := XSharpDialect.XPP
-            Assert.True(  aValues[1,1] == TRUE)
-            Assert.True(  aValues[2,2] == TRUE)
-            Assert.True(  aValues[3,3] == TRUE)
-            aValues := {"a","bb","ccc"}
-            Assert.True(  aValues[1,1] == "a")
-            Assert.True(  aValues[2,2] == "b")
-            Assert.True(  aValues[3,3] == "c")
-            RuntimeState.Dialect := eDialect
-
         [Fact, Trait("Category", "Enumerator")];
         METHOD EnumeratorTest AS VOID
             LOCAL a AS ARRAY
@@ -618,6 +593,34 @@ BEGIN NAMESPACE XSharp.RT.Tests
             NEXT
             YIELD BREAK
 	END CLASS
+
+    [Collection("Runtime dialect")];
+    CLASS ArrayDialectTests INHERIT DialectTestBase
+
+        [Fact, Trait("Category", "Hacks")];
+        METHOD ArrayVOSpecialHandling() AS VOID
+            LOCAL aValues := {1,2,4} AS ARRAY
+            RuntimeState.Dialect := XSharpDialect.VO
+            VAR oldCheck := EnableArrayIndexCheck(FALSE)
+            TRY
+                Assert.True( aValues[1,1] == NIL )
+            FINALLY
+                EnableArrayIndexCheck(oldCheck)
+            END TRY
+
+        [Fact, Trait("Category", "Hacks")];
+        METHOD ArrayXPPSpecialHandling() AS VOID
+            LOCAL aValues := {1,2,4} AS ARRAY
+            RuntimeState.Dialect := XSharpDialect.XPP
+            Assert.True(  aValues[1,1] == TRUE)
+            Assert.True(  aValues[2,2] == TRUE)
+            Assert.True(  aValues[3,3] == TRUE)
+            aValues := {"a","bb","ccc"}
+            Assert.True(  aValues[1,1] == "a")
+            Assert.True(  aValues[2,2] == "b")
+            Assert.True(  aValues[3,3] == "c")
+    END CLASS
+
     CLASS IntegerSorter
         METHOD Eval(a,b)
             RETURN a <= b

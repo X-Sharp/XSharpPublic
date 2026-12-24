@@ -12,12 +12,6 @@ USING System.Text
 
 BEGIN NAMESPACE XSharp.VFP.UI
 
-	/// <summary>
-	/// The VFP compatible CursorAdapter class.
-	/// </summary>
-PARTIAL CLASS CursorAdapter
-END CLASS
-
 /// <summary>
 /// The VFP compatible Control class: CREATEOBJECT("Control") creates an object of this class.
 /// The name is different because of the class System.Windows.Forms.Control.

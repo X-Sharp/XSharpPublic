@@ -24,8 +24,7 @@ INTERNAL FUNCTION __SetDefaultName(oObject AS OBJECT) AS OBJECT
 /// <summary>
 /// The VFP base classes Cursor and Control have another name in XSharp.VFP.UI, because Windows Forms also has
 /// classes with these names. A class in the program with one of these names has priority.
-/// There are two CursorAdapter classes: the one in XSharp.Data works, the one in XSharp.VFP.UI is empty.
-/// Which of them FindClass() returns depends on the order in which the assemblies were loaded.
+/// CursorAdapter is in XSharp.Data. Older versions of XSharp.VFP.UI also have a class with this name, but that one is empty.
 /// </summary>
 INTERNAL FUNCTION __FindBaseClass(cClassName AS STRING) AS STRING
     LOCAL cResult AS STRING

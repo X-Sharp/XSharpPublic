@@ -31,7 +31,7 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN FALSE
 
-    INTERNAL VIRTUAL METHOD ArithmeticField(expression AS SqlBinaryExpressionContext, ;
+    INTERNAL VIRTUAL METHOD ArithmeticField(op AS XTokenType, leftExpr AS SqlExpressionContext, rightExpr AS SqlExpressionContext, ;
         lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition
         RETURN NULL
 END CLASS
@@ -43,10 +43,13 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         RETURN code == "T" .OR. code == "D" .OR. code == "X" .OR. SUPER:RequiresOperand(code)
 
     INTERNAL OVERRIDE METHOD RequiresToken(kind AS XTokenType) AS LOGIC
-        RETURN kind == XTokenType.DATE_CONST .OR. kind == XTokenType.DATETIME_CONST .OR. SUPER:RequiresToken(kind)
+        RETURN kind == XTokenType.DATE_CONST .OR. kind == XTokenType.DATETIME_CONST .OR. ;
+            kind == XTokenType.MOD .OR. SUPER:RequiresToken(kind)
 
     INTERNAL OVERRIDE METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         SWITCH kind
+        CASE XTokenType.MOD
+            RETURN {|a,b| Modulo(a, b)}
         CASE XTokenType.PLUS
             RETURN {|a,b| TemporalOperation(a, b, FALSE)}
         CASE XTokenType.MINUS
@@ -57,9 +60,14 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
     INTERNAL OVERRIDE METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN op == XTokenType.PLUS .OR. op == XTokenType.MINUS .OR. op == XTokenType.MULT .OR. op == XTokenType.DIV
 
-    INTERNAL OVERRIDE METHOD ArithmeticField(expression AS SqlBinaryExpressionContext, ;
+    INTERNAL OVERRIDE METHOD ArithmeticField(op AS XTokenType, leftExpr AS SqlExpressionContext, rightExpr AS SqlExpressionContext, ;
         lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition
-        VAR op := expression:Op:Type
+        IF lhs == NULL .OR. rhs == NULL
+            RETURN NULL
+        ENDIF
+        IF op == XTokenType.MOD
+            RETURN ModuloField(leftExpr, lhs, rhs)
+        ENDIF
         VAR a := lhs:TypeCode
         VAR b := rhs:TypeCode
         VAR firstDate := a == "D" .OR. a == "T"
@@ -84,6 +92,63 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
             THROW OperandMismatch()
         ENDIF
         RETURN NULL
+
+    PRIVATE STATIC METHOD ModuloField(dividend AS SqlExpressionContext, lhs AS SqlFieldDefinition, ;
+        rhs AS SqlFieldDefinition) AS SqlFieldDefinition
+        VAR code := lhs:TypeCode
+        IF !SqlKeySemantics.IsNumeric(code) .OR. !SqlKeySemantics.IsNumeric(rhs:TypeCode)
+            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+        ENDIF
+        IF code == "Y" .OR. (rhs:TypeCode == "Y" .AND. (code == "I" .OR. ;
+           (lhs:Decimals == 0 .AND. SqlExpressionAnalysis.IndexLiteral(dividend, TRUE) != NULL)))
+            RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        VAR width := IIF(code == "I", 12, IIF(code == "B", 20, Math.Min(lhs:Width + 1, 20)))
+        RETURN SqlFieldDefinition{NULL, "N", width, lhs:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+
+    // Check a safely sampled divisor even if WHERE removes the first record.
+    INTERNAL STATIC METHOD ValidateDivisor(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
+        IF inference:TrySample(expression, OUT VAR value, TRUE)
+            IF SqlExpressionPlan.IsUnknown(value)
+                // A typed NULL cast supplies a blank in VFP's metadata pass.
+                IF SqlExpressionContext.Unwrap(expression) IS SqlCastExpressionContext
+                    THROW ZeroDivisor()
+                ENDIF
+            ELSEIF value:IsNumeric .AND. (REAL8)value == 0
+                THROW ZeroDivisor()
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD ZeroDivisor() AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.DivisionByZero, "Cannot divide by 0.")
+
+    PRIVATE STATIC METHOD Modulo(a AS USUAL, b AS USUAL) AS USUAL
+        IF !a:IsNumeric .OR. !b:IsNumeric
+            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+        ENDIF
+        VAR divisor := (REAL8)b
+        IF divisor == 0
+            THROW ZeroDivisor()
+        ENDIF
+        VAR dividend := (REAL8)a
+        // Scientific notation may exceed Decimal's range in either direction.
+        IF Math.Abs(dividend) >= 1e28 .OR. Math.Abs(divisor) >= 1e28 .OR. ;
+           Math.Abs(divisor) < 1e-28 .OR. (dividend != 0 .AND. Math.Abs(dividend) < 1e-28)
+            VAR ratio := dividend / divisor
+            RETURN IIF(Double.IsInfinity(ratio), Math.IEEERemainder(dividend, divisor), dividend - Math.Floor(ratio) * divisor)
+        ENDIF
+        // Use the unrounded divisor even for a Currency dividend.
+        VAR x := IIF(a:IsCurrency, SqlCurrency.Operand(a), (System.Decimal)dividend)
+        VAR y := IIF(b:IsCurrency, SqlCurrency.Operand(b), (System.Decimal)divisor)
+        VAR remainder := System.Decimal.Remainder(x, y)
+        IF remainder != 0 .AND. (remainder < 0) != (y < 0)
+            remainder += y
+        ENDIF
+        IF a:IsCurrency .OR. (b:IsCurrency .AND. UsualType(a) == __UsualType.Long)
+            RETURN (CURRENCY)SqlCurrency.RoundOperand(remainder)
+        ENDIF
+        RETURN (REAL8)remainder
 
     PRIVATE STATIC METHOD OperandMismatch() AS Error
         RETURN SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")

@@ -20,6 +20,10 @@ INTERNAL STATIC CLASS SqlFunctionMetadata
         CASE XTokenType.FN_EVL
         CASE XTokenType.FN_ROUND
             minimum := 2
+        CASE XTokenType.FN_MOD
+            minimum := 2
+            maximum := 2
+            RETURN RuntimeState.Dialect == XSharpDialect.FoxPro
         CASE XTokenType.FN_IIF
         CASE XTokenType.BETWEEN
             minimum := 3

@@ -284,7 +284,7 @@ INTERNAL STRUCTURE SqlFunctionInference
 
     // VFP sizes conditional results from physical record one, even if WHERE
     // excludes it. Never run a callback, subquery or arbitrary macro to get a width.
-    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING) AS LOGIC
+    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING, arithmetic AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext
             RETURN TRUE
@@ -299,20 +299,21 @@ INTERNAL STRUCTURE SqlFunctionInference
                 RETURN FALSE
             ENDIF
         ELSEIF !(expression IS SqlCompareExpressionContext .OR. expression IS SqlIsNullExpressionContext .OR. ;
-                 expression IS SqlLogicExpressionContext .OR. expression IS SqlCastExpressionContext)
+                 expression IS SqlLogicExpressionContext .OR. expression IS SqlCastExpressionContext .OR. ;
+                 (arithmetic .AND. (expression IS SqlBinaryExpressionContext .OR. expression IS SqlPrefixExpressionContext)))
             RETURN FALSE
         ENDIF
         VAR sourceTable := table
         VAR safe := TRUE
-        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable) })
+        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable, arithmetic) })
         table := sourceTable
         RETURN safe
 
-    PRIVATE METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL) AS LOGIC
+    INTERNAL METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL, arithmetic := FALSE AS LOGIC) AS LOGIC
         value := NIL
         VAR aliases := (SELF:_aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:_aliases}
         LOCAL table := NULL AS STRING
-        IF !CanSample(expression, aliases, REF table)
+        IF !CanSample(expression, aliases, REF table, arithmetic)
             RETURN FALSE
         ENDIF
         VAR context := SqlExpressionEvaluationContext{aliases} { DirectFieldScope := aliases }
@@ -466,6 +467,10 @@ INTERNAL STRUCTURE SqlFunctionInference
             ENDIF
         CASE XTokenType.FN_MOD
             IF argCount == 2
+                IF SqlFunctionMetadata.TryGetSqlScalarArity(tokenType, OUT VAR _, OUT VAR _)
+                    RETURN SqlDialectEvaluator.Current:ArithmeticField(XTokenType.MOD, args[0], args[1], ;
+                        SELF:Argument(args[0]), SELF:Argument(args[1]))
+                ENDIF
                 RETURN SELF:Widen(tokenType, args) ?? Definition("N", 20, 4)
             ENDIF
         END SWITCH

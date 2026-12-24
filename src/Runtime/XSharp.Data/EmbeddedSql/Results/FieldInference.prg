@@ -304,7 +304,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR dialect := SqlDialectEvaluator.Current
-        VAR dialectField := dialect:ArithmeticField(expression, leftDefinition, rightDefinition)
+        VAR dialectField := dialect:ArithmeticField(expression:Op:Type, expression:Left, expression:Right, leftDefinition, rightDefinition)
         IF dialectField != NULL
             RETURN dialectField
         ENDIF

@@ -519,5 +519,64 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Temporal writes", TRUE, {{1,TRUE},{2,FALSE}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ModuloArithmetic(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ar_mod (id I, n I NULL, flag I)
+                INSERT INTO ar_mod VALUES (1,-5,0)
+                INSERT INTO ar_mod VALUES (2,-4,0)
+                INSERT INTO ar_mod VALUES (3,5,0)
+                INSERT INTO ar_mod VALUES (4,NULL,0)
+                SELECT id,n%2,MOD(n,2),n%(-2),MOD(n,-2) FROM ar_mod ORDER BY id INTO CURSOR ar_out
+                VerifySchemaColumn(DbStruct(), 2, "N", 12, 0, TRUE)
+                VerifySchemaColumn(DbStruct(), 3, "N", 12, 0, TRUE)
+                VerifyTable(4, "Divisor sign and NULLs", TRUE, {{1,1,1,-1,-1},{2,0,0,0,0},{3,1,1,-1,-1},{4,NULL,NULL,NULL,NULL}})
+                SELECT SUM(n%2),SUM(MOD(n,2)),COUNT(n%2) FROM ar_mod INTO CURSOR ar_out
+                VerifyTable(1, "Aggregates ignore NULL", TRUE, {{2,2,3}})
+                SELECT -5.01%2.00,MOD(1.25,-0.2),0.3%0.1,$1.2345%0.01,MOD($5.0001,2.00005), ;
+                    CAST(1.23456%$1 AS C(18)), 1e30%2, 1%1e-32 FROM ar_mod WHERE id=1 INTO CURSOR ar_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 2, "N", 5, 2, FALSE)
+                VerifySchemaColumn(schema, 4, "Y", 8, 4, FALSE)
+                Check.Equal((REAL8)0.99, (REAL8)FieldGet(1), 2)
+                Check.Equal((REAL8)-0.15, (REAL8)FieldGet(2), 2)
+                Check.Equal(0, (INT)FieldGet(3))
+                Check.Equal((CURRENCY)0.0045m, (CURRENCY)FieldGet(4))
+                Check.Equal((CURRENCY)1m, (CURRENCY)FieldGet(5))
+                Check.Equal("0.23456", ((STRING)FieldGet(6)):Trim())
+                Check.Equal(0, (INT)FieldGet(7))
+                Check.Equal(0, (INT)FieldGet(8))
+                DbCloseArea()
+                FOREACH VAR expr IN <STRING>{"n%0", "MOD(n,0)"}
+                    VAR sql := "SELECT " + expr + " FROM ar_mod WHERE id=1 INTO CURSOR ar_bad"
+                    Check.Equal(1307u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                NEXT
+                Check.Equal(11u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT MOD('x',2) FROM ar_mod WHERE .F. INTO CURSOR ar_bad") }):SubCode)
+                Check.Equal(1229u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT MOD(n) FROM ar_mod INTO CURSOR ar_bad") }):SubCode)
+                Check.Equal(1230u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT MOD(n,2,3) FROM ar_mod INTO CURSOR ar_bad") }):SubCode)
+                Check.Equal(1307u, Check.ThrowsAny<Error>({ =>
+                    UPDATE ar_mod SET flag=(SELECT n%(n+5) FROM ar_mod WHERE .F.)
+                }):SubCode)
+                Check.Equal(1307u, Check.ThrowsAny<Error>({ =>
+                    DELETE FROM ar_mod WHERE NOT EXISTS (SELECT MOD(n,0) FROM ar_mod WHERE .F.)
+                }):SubCode)
+                SELECT IIF(.F.,n%0,1), MOD(1,n) FROM ar_mod WHERE id=4 INTO CURSOR ar_out
+                VerifyTable(1, "Unreached and NULL operands", TRUE, {{1,NULL}})
+                DbSelectArea("ar_mod")
+                INDEX ON id TAG idxmod
+                SELECT id FROM ar_mod WHERE id=MOD(-5,2) INTO CURSOR ar_out
+                VerifyTable(1, "Modulo index bound", TRUE, {{1}})
+                SELECT id FROM ar_mod WHERE id IN (SELECT n%2 FROM ar_mod) INTO CURSOR ar_out
+                VerifyTable(1, "Projected membership", TRUE, {{1}})
+                UPDATE ar_mod SET flag=n%2 WHERE MOD(n,2)=1
+                Check.Equal(2, (INT)_TALLY)
+                DELETE FROM ar_mod WHERE n%(-2)=-1
+                Check.Equal(2, (INT)_TALLY)
+                SET DELETED OFF
+                SELECT flag, DELETED() FROM ar_mod ORDER BY id INTO CURSOR ar_out
+                VerifyTable(4, "Modulo writes", TRUE, {{1,TRUE},{0,FALSE},{1,TRUE},{0,FALSE}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

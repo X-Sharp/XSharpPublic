@@ -37,6 +37,11 @@ FUNCTION CheckScalarProjections() AS VOID
     DbCloseArea()
     DbCloseArea("scalar_fp")
     DbSelectArea("scalar_src")
+    SELECT -5%2 AS negmod, MOD(-5,2) AS fnmod, 5%(-2) AS posmod FROM scalar_src WHERE id = 2 INTO CURSOR scalar_mod
+    Assert.Equal(-1, (INT)FieldGet(1))
+    Assert.Equal(-1, (INT)FieldGet(2))
+    Assert.Equal(1, (INT)FieldGet(3))
+    DbCloseArea()
     Assert.Equal(System.DateTime{2024, 3, 1}, DTOT(SToD("20240229")))
     SELECT id, ISNULL(UPPER(opt)) AS missing, NVL(INT(qty),99) AS amount ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_nulls

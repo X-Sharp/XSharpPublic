@@ -7808,7 +7808,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             VerifySchemaColumn(s, 32, "N", 10, 0, FALSE)     // INT(...)
             VerifySchemaColumn(s, 33, "N", 9, 1, FALSE)      // ROUND(Price, 1)
             VerifySchemaColumn(s, 34, "N", 8, 2, FALSE)      // ABS(Price)
-            VerifySchemaColumn(s, 35, "N", 11, 0, FALSE)     // MOD(Id, 2)
+            VerifySchemaColumn(s, 35, "N", 12, 0, FALSE)     // MOD(Id, 2)
             VerifySchemaColumn(s, 36, "N", 10, 0, FALSE)     // RECNO()
             VerifySchemaColumn(s, 37, "L", 1, 0, FALSE)      // EMPTY(NullPrice)
             VerifySchemaColumn(s, 38, "L", 1, 0, FALSE)      // DELETED()

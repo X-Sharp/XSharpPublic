@@ -47,6 +47,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlExpressionAnalysis.IsNullLiteralExpression(binary:Left) .OR. SqlExpressionAnalysis.IsNullLiteralExpression(binary:Right)
                 RETURN
             ENDIF
+            IF fox .AND. binary:Op:Type == XTokenType.MOD
+                SqlVfpDialectEvaluator.ValidateDivisor(binary:Right, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
+            ENDIF
             VAR left := InferScalarProjectionFieldDefinition(binary:Left, scope, query:DerivedTables)
             VAR right := InferScalarProjectionFieldDefinition(binary:Right, scope, query:DerivedTables)
             IF fox .AND. left != NULL .AND. right != NULL .AND. ;
@@ -91,6 +94,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    (fox .AND. (SqlFunctionMetadata.IsSqlScalar(fn) .OR. SqlFunctionInference.IsKnownNullPropagatingFunction(kind)))
                 FOR VAR i := 0 TO fn:Exprs:Count - 1
                     VAR arg := fn:Exprs[i]
+                    IF fox .AND. needsType .AND. kind == XTokenType.FN_MOD .AND. SqlExpressionAnalysis.IsNullLiteralExpression(arg)
+                        THROW UnknownColumnType()
+                    ENDIF
                     IF !SqlExpressionAnalysis.IsNullLiteralExpression(arg)
                         ValidateProjectionType(arg, scope, query, needsType .AND. ;
                             (kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. kind == XTokenType.FN_ABS))
@@ -103,6 +109,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         ENDIF
                     ENDIF
                 NEXT
+                IF fox .AND. kind == XTokenType.FN_MOD
+                    SqlVfpDialectEvaluator.ValidateDivisor(fn:Exprs[1], SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
+                ENDIF
             ENDIF
         ENDIF
         RETURN

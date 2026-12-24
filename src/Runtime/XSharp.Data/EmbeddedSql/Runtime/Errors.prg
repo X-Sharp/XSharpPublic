@@ -25,8 +25,9 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER OperatorOperandMismatch := 107
     MEMBER RecordInUse := 130
     MEMBER TooFewArguments := 1229
-    MEMBER TooManyInsertValues := 1230
+    MEMBER TooManyArguments := 1230
     MEMBER MissingClosingParenthesis := 1300
+    MEMBER DivisionByZero := 1307
     MEMBER FieldReferencedByIndex := 1531
     MEMBER UnsupportedConversion := 1532
     MEMBER RelationshipDependency := 1577

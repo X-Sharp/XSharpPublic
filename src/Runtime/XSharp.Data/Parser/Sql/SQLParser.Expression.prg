@@ -542,6 +542,11 @@ PARTIAL CLASS SQLParser
         IF SqlFunctionMetadata.TryGetSqlScalarArity(functionToken:Type, OUT VAR minimum, OUT VAR maximum) .AND. ;
            (functionCall:Exprs:Count < minimum .OR. functionCall:Exprs:Count > maximum)
             SWITCH functionToken:Type
+            CASE XTokenType.FN_MOD
+                IF functionCall:Exprs:Count < minimum
+                    THROW SqlErrors.Create(SqlErrorCode.TooFewArguments, "Too few arguments.")
+                ENDIF
+                THROW SqlErrors.Create(SqlErrorCode.TooManyArguments, "Too many arguments.")
             CASE XTokenType.INLIST
                 THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
             CASE XTokenType.FN_ICASE

@@ -31,7 +31,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR count := columns:Length
             IF valuesList:Count != count
                 VAR tooFew := valuesList:Count < count
-                THROW SqlErrors.Create(IIF(tooFew, SqlErrorCode.TooFewInsertValues, SqlErrorCode.TooManyInsertValues), ;
+                THROW SqlErrors.Create(IIF(tooFew, SqlErrorCode.TooFewInsertValues, SqlErrorCode.TooManyArguments), ;
                     IIF(tooFew, "Not enough", "Too many") + " values specified for INSERT INTO " + sTable)
             ENDIF
             // VFP validates only the last assignment to a repeated column.

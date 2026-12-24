@@ -30,9 +30,9 @@ INTERNAL STRUCTURE SqlFunctionInference
         SELF:_schemaCache := schemaCache
         RETURN
 
-    INTERNAL METHOD Argument(expression AS SqlExpressionContext) AS SqlFieldDefinition
+    INTERNAL METHOD Argument(expression AS SqlExpressionContext, asOperand := TRUE AS LOGIC) AS SqlFieldDefinition
         RETURN SqlEngine.InferScalarProjectionFieldDefinition(expression, SELF:_aliases, SELF:_derivedTables, ;
-            SELF:_subqueryResults, SELF:_schemaCache)
+            SELF:_subqueryResults, SELF:_schemaCache, asOperand)
 
     // IIF and ICASE conditions do not contribute to the result type or nullability.
     PRIVATE STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
@@ -242,7 +242,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             RETURN field
         ENDIF
         incompatible := FALSE
-        RETURN SELF:Argument(expression)
+        RETURN SELF:Argument(expression, FALSE)
 
     INTERNAL METHOD Infer(functionCall AS SqlFunctionCallExpressionContext) AS SqlFieldDefinition
         RETURN SELF:Infer(functionCall, OUT VAR _)
@@ -467,7 +467,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_HOUR
         CASE XTokenType.FN_MINUTE
         CASE XTokenType.FN_SEC
-            RETURN IIF(argCount >= 1, Definition("N", SqlDialectEvaluator.Current:NumericFunctionWidth(tokenType, 2)), NULL)
+            RETURN IIF(argCount >= 1, SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 2), NULL)
         CASE XTokenType.FN_LEN
         CASE XTokenType.FN_RECNO
         CASE XTokenType.FN_RECCOUNT
@@ -477,10 +477,11 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_OCCURS
         CASE XTokenType.FN_ASC
         CASE XTokenType.FN_SIGN
+            RETURN SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 10)
         CASE XTokenType.FN_INT
         CASE XTokenType.FN_FLOOR
         CASE XTokenType.FN_CEILING
-            RETURN Definition("N", SqlDialectEvaluator.Current:NumericFunctionWidth(tokenType, 10))
+            RETURN SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 10, IIF(argCount == 1, SELF:Argument(args[0]), NULL))
         CASE XTokenType.FN_VAL
             RETURN IIF(argCount == 1, Definition("N", 20, 4), NULL)
         CASE XTokenType.FN_ABS

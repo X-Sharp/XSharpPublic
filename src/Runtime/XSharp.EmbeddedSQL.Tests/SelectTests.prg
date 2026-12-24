@@ -7805,7 +7805,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             VerifySchemaColumn(s, 29, "N", 2, 0, FALSE)      // DAY(...)
             VerifySchemaColumn(s, 30, "N", 10, 0, FALSE)     // LEN(...)
             VerifySchemaColumn(s, 31, "N", 20, 4, FALSE)     // VAL(...)
-            VerifySchemaColumn(s, 32, "N", 10, 0, FALSE)     // INT(...)
+            VerifySchemaColumn(s, 32, "N", 8, 0, FALSE)      // INT(Price)
             VerifySchemaColumn(s, 33, "N", 9, 1, FALSE)      // ROUND(Price, 1)
             VerifySchemaColumn(s, 34, "N", 8, 2, FALSE)      // ABS(Price)
             VerifySchemaColumn(s, 35, "N", 12, 0, FALSE)     // MOD(Id, 2)

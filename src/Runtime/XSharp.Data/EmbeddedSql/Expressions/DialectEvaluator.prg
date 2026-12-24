@@ -31,8 +31,14 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
         RETURN NULL
 
-    INTERNAL VIRTUAL METHOD NumericFunctionWidth(kind AS XTokenType, width AS INT) AS INT
-        RETURN width
+    INTERNAL VIRTUAL METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
+        RETURN SqlFunctionInference.Definition("N", width)
+
+    INTERNAL VIRTUAL METHOD AggregateOperand(field AS SqlFieldDefinition) AS SqlFieldDefinition
+        RETURN NULL
+
+    INTERNAL VIRTUAL METHOD SubtractionSign(expression AS SqlBinaryExpressionContext) AS INT
+        RETURN 1
 
     INTERNAL VIRTUAL METHOD ConditionalField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference, ;
         field AS SqlFieldDefinition, checkValues OUT LOGIC) AS SqlFieldDefinition
@@ -74,17 +80,43 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         END SWITCH
         RETURN NULL
 
-    INTERNAL OVERRIDE METHOD NumericFunctionWidth(kind AS XTokenType, width AS INT) AS INT
+    INTERNAL OVERRIDE METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
         SWITCH kind
         CASE XTokenType.FN_HOUR
         CASE XTokenType.FN_MINUTE
         CASE XTokenType.FN_SEC
-            RETURN 3
-        CASE XTokenType.FN_CEILING
+            width := 3
+        CASE XTokenType.FN_ASC
+            width := 4
         CASE XTokenType.FN_SIGN
-            RETURN 20
+            width := 20
+        CASE XTokenType.FN_INT
+        CASE XTokenType.FN_CEILING
+        CASE XTokenType.FN_FLOOR
+            IF operand?:FieldType == DbFieldType.Currency
+                RETURN SqlFunctionInference.Definition("Y", 8, 4)
+            ENDIF
+            IF kind != XTokenType.FN_INT .OR. operand?:FieldType == DbFieldType.Double
+                width := 20
+            ELSEIF operand?:FieldType == DbFieldType.Integer
+                width := 11
+            ELSEIF operand != NULL
+                width := operand:Width
+            ENDIF
         END SWITCH
-        RETURN width
+        RETURN SqlFunctionInference.Definition("N", width)
+
+    // Aggregate storage widths apply only to standalone results. In an
+    // expression VFP uses ten integer digits and the input's decimal scale.
+    INTERNAL OVERRIDE METHOD AggregateOperand(field AS SqlFieldDefinition) AS SqlFieldDefinition
+        IF field == NULL .OR. field:FieldType == DbFieldType.Currency .OR. !SqlKeySemantics.IsNumeric(field:TypeCode)
+            RETURN NULL
+        ENDIF
+        VAR scale := field:Decimals
+        RETURN SqlFunctionInference.Definition("N", IIF(scale == 0, 10, Math.Min(20, 11 + scale)), scale)
+
+    INTERNAL OVERRIDE METHOD SubtractionSign(expression AS SqlBinaryExpressionContext) AS INT
+        RETURN IIF(SqlExpressionAnalysis.IsConstantArithmetic(expression), 1, 0)
 
     // Only the result column has a fixed type. CAST, predicates and aggregate
     // arguments still consume the selected branch's original value.

@@ -251,6 +251,85 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NumericWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR amounts (id I, amount N(9,2) NULL, price Y, txt C(3))
+                LOCAL priceValue := (CURRENCY)(-2.25m) AS CURRENCY
+                INSERT INTO amounts VALUES (1,-13.75,priceValue,"A")
+                INSERT INTO amounts VALUES (2,.NULL.,$0.00,"B")
+                FOREACH VAR predicate IN <STRING>{"id>0","id<0"}
+                    SELECT ASC(txt), FLOOR(amount), INT(amount), INT(id), INT(-1.23), INT(price), ;
+                        INT(CAST(amount AS F(7,2))), INT(CAST(amount AS B(3))), ;
+                        FLOOR(price), CEILING(price), amount-amount, 1-2, INT(amount+0.25) ;
+                        FROM amounts WHERE &predicate ORDER BY id INTO CURSOR fn_out
+                    VAR schema := DbStruct()
+                    VerifySchemaColumn(schema,1,"N",4,0,FALSE)
+                    VerifySchemaColumn(schema,2,"N",20,0,TRUE)
+                    VerifySchemaColumn(schema,3,"N",9,0,TRUE)
+                    VerifySchemaColumn(schema,4,"N",11,0,FALSE)
+                    VerifySchemaColumn(schema,5,"N",5,0,FALSE)
+                    VerifySchemaColumn(schema,6,"Y",8,4,FALSE)
+                    VerifySchemaColumn(schema,7,"N",7,0,TRUE)
+                    VerifySchemaColumn(schema,8,"N",20,0,TRUE)
+                    VerifySchemaColumn(schema,9,"Y",8,4,FALSE)
+                    VerifySchemaColumn(schema,10,"Y",8,4,FALSE)
+                    VerifySchemaColumn(schema,11,"N",10,2,TRUE)
+                    VerifySchemaColumn(schema,12,"N",3,0,FALSE)
+                    VerifySchemaColumn(schema,13,"N",10,0,TRUE)
+                    IF predicate == "id>0"
+                        VerifyTable(2,"Scalar operand widths",TRUE, ;
+                            {{65,-14,-13,1,-1,-2,-13,-13,-3,-2,0,-1,-13},{66,NULL,NULL,2,-1,0,NULL,NULL,0,0,NULL,-1,NULL}})
+                    ELSE
+                        Check.Equal(0,(INT)_TALLY)
+                        DbCloseArea()
+                    ENDIF
+                NEXT
+                SELECT INT(amount) AS val FROM amounts WHERE id=1 UNION ALL SELECT INT(-1.23) FROM amounts WHERE id=2 INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"N",9,0,TRUE)
+                VerifyTable(2,"Widen truncated numbers",TRUE,{{-13},{-1}})
+                FOREACH VAR expr IN <STRING>{"ASC(1)","FLOOR('bad')","INT('bad')"}
+                    Check.Equal(11u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM amounts WHERE .F. INTO CURSOR fn_out")
+                    }):SubCode)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AggregateWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR amounts (id I, amount N(9,2) NULL)
+                INSERT INTO amounts VALUES (1,1.25)
+                INSERT INTO amounts VALUES (2,1.50)
+                INSERT INTO amounts VALUES (3,.NULL.)
+                SELECT AVG(amount), AVG(amount)+0, AVG(amount)/2, SUM(amount)+0, MAX(amount)-MIN(amount), ;
+                    MAX(id)-MIN(id), 1-COUNT(*), ABS(AVG(amount)), INT(AVG(amount)), -AVG(amount), ;
+                    MIN(CAST(amount AS F(7,3)))+1, AVG(CAST(amount AS N(6,0)))+1 FROM amounts INTO CURSOR fn_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema,1,"N",16,2,TRUE)
+                VerifySchemaColumn(schema,2,"N",14,2,TRUE)
+                VerifySchemaColumn(schema,3,"N",15,4,TRUE)
+                VerifySchemaColumn(schema,4,"N",14,2,TRUE)
+                VerifySchemaColumn(schema,5,"N",14,2,TRUE)
+                VerifySchemaColumn(schema,6,"N",11,0,TRUE)
+                VerifySchemaColumn(schema,7,"N",11,0,FALSE)
+                VerifySchemaColumn(schema,8,"N",13,2,TRUE)
+                VerifySchemaColumn(schema,9,"N",13,0,TRUE)
+                VerifySchemaColumn(schema,10,"N",14,2,TRUE)
+                VerifySchemaColumn(schema,11,"N",15,3,TRUE)
+                VerifySchemaColumn(schema,12,"N",11,0,TRUE)
+                VerifyTable(1,"Aggregate arithmetic precedes projection",TRUE,{{1.38,1.38,0.6875,2.75,0.25,2,-2,1.38,1,-1.38,2.25}})
+                SELECT d.val FROM (SELECT AVG(amount)/2 AS val FROM amounts GROUP BY id) d INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"N",15,4,TRUE)
+                Check.Equal(3,(INT)_TALLY)
+                DbCloseArea()
+                SELECT (SELECT SUM(amount)+0 FROM amounts WHERE id<0) AS val FROM amounts WHERE id=1 INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(),1,"N",14,2,TRUE)
+                VerifyTable(1,"Empty aggregate expression",TRUE,{{NULL}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ScalarWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR fn_rows (id I, amount N(15,2) NULL, stamp T NULL)
@@ -276,7 +355,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 SELECT INT(id) AS whole, MONTH(stamp) AS mo, SIGN(0) AS zero FROM fn_rows WHERE id=1 INTO CURSOR fn_out
                 VAR fields := DbStruct()
-                VerifySchemaColumn(fields, 1, "N", 10, 0, FALSE)
+                VerifySchemaColumn(fields, 1, "N", 11, 0, FALSE)
                 VerifySchemaColumn(fields, 2, "N", 2, 0, TRUE)
                 VerifySchemaColumn(fields, 3, "N", 20, 0, FALSE)
                 VerifyTable(1, "Neighbouring functions keep their own widths", TRUE, {{1,1,0}})

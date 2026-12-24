@@ -32,14 +32,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS IDictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>, asOperand := FALSE AS LOGIC) AS SqlFieldDefinition
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             IF subqueryResults != NULL .AND. subqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
                 RETURN scalarResult:ResultFieldDefinition
             ENDIF
             RETURN SqlFieldDefinition.FromLegacy(scalarExpression:ResultFieldDefinition)
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
+            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache, asOperand)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             IF derivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                derivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
@@ -114,6 +114,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, ;
                 derivedTables, subqueryResults, schemaCache)
+            IF asOperand
+                VAR nested := SqlDialectEvaluator.Current:AggregateOperand(arg)
+                IF nested != NULL
+                    RETURN nested
+                ENDIF
+            ENDIF
             IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX .OR. ;
                (arg != NULL .AND. !SqlKeySemantics.IsNumeric(arg:TypeCode))
                 RETURN arg
@@ -154,7 +160,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlExpressionAnalysis.CanonicalOperator(prefixExpression:Op:Type) == XTokenType.NOT
                 RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
+            VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache, TRUE)
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
                 VAR innerType := FieldTypeCode(innerDef)
                 IF innerType == "N"
@@ -294,8 +300,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         LOCAL leftIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Left) AS LOGIC
         LOCAL rightIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Right) AS LOGIC
-        VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache))
-        VAR rightDefinition := IIF(rightIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults, schemaCache))
+        VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache, TRUE))
+        VAR rightDefinition := IIF(rightIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults, schemaCache, TRUE))
         IF leftIsNull .AND. rightDefinition != NULL
             RETURN SqlFieldDefinition{NULL, FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL
@@ -336,7 +342,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS
-                VAR sign := IIF(opType == XTokenType.MINUS .AND. !floating, 1, 0)
+                VAR sign := IIF(opType == XTokenType.MINUS .AND. !floating, dialect:SubtractionSign(expression), 0)
                 numericWidth := Math.Max(leftWidth - leftDecimals, rightWidth - rightDecimals + sign) + numericDecimals + 1
             ELSEIF opType == XTokenType.MULT
                 numericWidth := leftWidth + rightWidth + IIF(leftDecimals == 0 .OR. rightDecimals == 0, 1, 0)

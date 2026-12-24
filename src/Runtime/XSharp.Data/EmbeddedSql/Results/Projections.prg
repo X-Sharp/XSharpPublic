@@ -100,6 +100,10 @@ INTERNAL CLASS SqlSelectProjection
                  operand IS SqlPrefixExpressionContext .OR. operand IS SqlFunctionCallExpressionContext)
             RETURN NULL
         ENDIF
+        IF column:FieldType == DbFieldType.Currency .AND. operand IS SqlFunctionCallExpressionContext .AND. ;
+           RuntimeState.Dialect == XSharpDialect.FoxPro
+            RETURN column
+        ENDIF
         IF column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
             RETURN column
         ENDIF
@@ -128,6 +132,9 @@ INTERNAL CLASS SqlSelectProjection
                 RETURN PadCharacter(value, column:Width)
             ENDIF
         ELSEIF value:IsNumeric
+            IF column:FieldType == DbFieldType.Currency
+                RETURN IIF(value:IsCurrency, value, SqlCurrency.FromNumber(value))
+            ENDIF
             IF column:FieldType == DbFieldType.Integer
                 RETURN Math.Truncate((REAL8)value)
             ENDIF
@@ -145,10 +152,7 @@ INTERNAL CLASS SqlSelectProjection
         IF column?:FieldType == DbFieldType.VarChar .AND. value:IsString .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
             RETURN ((STRING)value):TrimEnd(c' ')
         ENDIF
-        IF column?:FieldType == DbFieldType.Currency .AND. value:IsNumeric .AND. !value:IsCurrency
-            RETURN SqlCurrency.FromNumber(value)
-        ENDIF
-        IF column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float
+        IF column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float .OR. column?:FieldType == DbFieldType.Currency
             RETURN ConvertValue(value, column)
         ENDIF
         RETURN value

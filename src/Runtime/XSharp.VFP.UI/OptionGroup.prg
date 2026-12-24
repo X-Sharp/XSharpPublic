@@ -5,6 +5,7 @@
 // See License.txt in the project root for license information.
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.ComponentModel
 USING System.Data
@@ -24,7 +25,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 /// <see cref="BackStyle"/> (0=Transparent, 1=Opaque) controls background rendering.
 /// </summary>
 	PUBLIC PARTIAL CLASS OptionGroup ;
-			INHERIT System.Windows.Forms.UserControl IMPLEMENTS IVFPBoundValue
+			INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPBoundValue
 
 		#include "ControlProperties.xh"
 
@@ -93,6 +94,16 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		PRIVATE buttons AS List<OptionButton>
 
+		// oGroup.Option1 or, when the button has another name, oGroup.cmdName
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR aMembers := List<NameValuePair>{}
+			FOREACH oButton AS OptionButton IN SELF:buttons
+				IF ! String.IsNullOrEmpty( oButton:Name )
+					aMembers:Add( NameValuePair{ oButton:Name, oButton } )
+				ENDIF
+			NEXT
+			RETURN aMembers
+
 		/// <summary>
 		/// Optional factory delegate used to create <see cref="OptionButton"/> instances.<br/>
 		/// Set by generated code when the VFP form uses a custom <c>MemberClass</c> for the buttons.
@@ -129,10 +140,10 @@ BEGIN NAMESPACE XSharp.VFP.UI
 						VAR btnH := rb:PreferredSize:Height
 						IF btnH == 0 ; btnH := 21 ; ENDIF
 						rb:Location := System.Drawing.Point{6, 11 + (i-1)*(btnH+6)}
-						rb:Name := "Option" + i:ToString()
+						rb:Name := SELF:__FreeMemberName( "Option" )
 						rb:TabIndex := i - 1
 						rb:TabStop := TRUE
-						rb:Text := "Option" + i:ToString()
+						rb:Text := rb:Name
 						rb:UseVisualStyleBackColor := TRUE
 						// Wire CheckedChanged so Value tracks the selected button
 						rb:Tag := i

@@ -18,7 +18,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// (0=Transparent/1=Opaque), and events <see cref="vfpActivate"/> / <see cref="vfpDeactivate"/>
 	/// fired by the parent PageFrame when this page is selected or deselected.
 	/// </summary>
-	PARTIAL CLASS Page INHERIT System.Windows.Forms.TabPage
+	PARTIAL CLASS Page INHERIT System.Windows.Forms.TabPage IMPLEMENTS IDynamicProperties, IDynamicProperties2
 
 		// Note: VFPObject.xh and VFPProperties.xh are included by Page.generated.prg
 		// (via VFPControl.xh + VFPContainer.xh) — do not include again here.

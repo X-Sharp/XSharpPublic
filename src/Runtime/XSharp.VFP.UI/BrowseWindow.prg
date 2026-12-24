@@ -102,7 +102,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             FOREACH oCol AS DataGridViewColumn IN SELF:Grid:Columns
                 oCol:SortMode := DataGridViewColumnSortMode.NotSortable
                 IF SELF:_settings:Fields:Count == 0
-                    oCol:HeaderText := _ProperName(oCol:Name)
+                    oCol:HeaderText := _ProperName(oCol:DataPropertyName)
                 ENDIF
             NEXT
 

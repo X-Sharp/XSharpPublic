@@ -61,9 +61,23 @@ BEGIN NAMESPACE XSharp.VFP.UI
 				ENDIF
 			END GET
 			SET
+				SELF:_defaultCaption := NULL
 				SUPER:Value := (OBJECT) VALUE
 			END SET
 		END PROPERTY
+
+		// The caption that was set by the grid itself. It is replaced when the column shows a field
+		PRIVATE _defaultCaption AS STRING
+
+		INTERNAL METHOD _SetDefaultCaption() AS VOID
+			SELF:Text := "Header1"
+			SELF:_defaultCaption := SELF:Text
+
+		INTERNAL PROPERTY _HasDefaultCaption AS LOGIC GET SELF:_defaultCaption != NULL .AND. SELF:Text == SELF:_defaultCaption
+
+		// Like in VFP: the name of the field with one capital
+		INTERNAL METHOD _SetFieldCaption( cField AS STRING ) AS VOID
+			SELF:Text := cField:Substring( 0, 1 ):ToUpper() + cField:Substring( 1 ):ToLower()
 
 		// ── Caption ───────────────────────────────────────────────────────────
 		/// <summary>

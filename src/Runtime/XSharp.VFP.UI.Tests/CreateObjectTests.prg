@@ -150,7 +150,7 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
 
         [Fact, Trait("Category", "CreateObject")];
         METHOD CursorAdapterType() AS VOID
-            // XSharp.VFP.UI also has a class CursorAdapter, but that one is empty
+            // The class is in XSharp.Data. Older versions of XSharp.VFP.UI had an empty class with the same name
             Assert.Equal( TYPEOF( XSharp.VFP.CursorAdapter ), CreateObject( "CursorAdapter" ):GetType() )
             Assert.Equal( TYPEOF( XSharp.VFP.CursorAdapter ), NewObject( "cursoradapter" ):GetType() )
         END METHOD

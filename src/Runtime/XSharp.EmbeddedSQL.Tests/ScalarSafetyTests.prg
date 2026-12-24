@@ -188,13 +188,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO sc_indexed VALUES (2, 0)
                 INDEX ON qty TAG qty
                 SET ORDER TO 0
+                PRIVATE rowOffset := 0
                 VAR counter := IIF(scalar, "InMemoryScalarExecutions", "InMemoryValueListExecutions")
                 VAR before := SqlOptimizationCount(counter)
                 IF scalar
-                    SELECT o.seq FROM sc_outer o WHERE o.seq = (SELECT CAST(SqlEnableNextRow(a.id) AS I) FROM sc_indexed a ;
+                    SELECT o.seq FROM sc_outer o WHERE o.seq = (SELECT CAST(SqlEnableNextRow(a.id + m.rowOffset) AS I) FROM sc_indexed a ;
                         WHERE a.qty = 1 AND a.id = o.seq) INTO CURSOR sc_result
                 ELSE
-                    SELECT o.seq FROM sc_outer o WHERE o.seq IN (SELECT SqlEnableNextRow(a.id) FROM sc_indexed a ;
+                    SELECT o.seq FROM sc_outer o WHERE o.seq IN (SELECT SqlEnableNextRow(a.id + m.rowOffset) FROM sc_indexed a ;
                         WHERE a.qty = 1 AND a.id = o.seq) INTO CURSOR sc_result
                 ENDIF
                 VerifyTable(2, "A projection can make the next key eligible", TRUE, {{1}, {2}})

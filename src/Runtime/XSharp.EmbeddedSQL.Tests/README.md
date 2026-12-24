@@ -52,6 +52,8 @@ Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `
 
 X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in UPDATE assignments. VFP 9 rejects these infix forms in SET. String comparisons in assignments follow SET ANSI.
 
+In FoxPro, preparing SELECT columns can call user functions before the scan, even for empty results. Column type and nullability can require separate evaluations. Explicit CAST nullability prevents recursive nullability inspection. This also applies to subquery results. Avoid relying on exact callback counts. X# skips redundant inspections and can defer inference for expressions that depend on caller variables, multiple sources or unsupported work areas.
+
 VFP 9 can call a user function twice on the starting record while preparing an `UPDATE` or `DELETE`, even in a branch the scan skips. X# checks built-in predicates on the starting record when safe. It skips this extra check for predicates containing user functions, object properties or subqueries to avoid repeating side effects. An error in such a predicate can surface during the scan after earlier rows have changed.
 
 ## Known runtime differences

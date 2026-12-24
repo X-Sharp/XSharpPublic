@@ -259,7 +259,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {{1}, {3}, {4}, {5}, {6}, {7}, {8}})
 
                 // Only a group beyond the cutoff can supply the type of the winning NULL.
-                SELECT TOP 1 grp, SqlDynamicIntUdf(grp) AS dyn FROM top_rows GROUP BY grp ORDER BY grp INTO CURSOR best
+                PRIVATE probeOffset := 0
+                SELECT TOP 1 grp, SqlDynamicIntUdf(grp+m.probeOffset) AS dyn FROM top_rows GROUP BY grp ORDER BY grp INTO CURSOR best
                 VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
                 VerifyTable(1, "Grouped dynamic projection", TRUE, {{1,.NULL.}})
 
@@ -270,7 +271,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                             GROUP BY grp ORDER BY grp, SqlTopSortProbe(grp) INTO CURSOR best
                     })
                     XunitAssert.Contains("Sort error on row 5", failure:Message)
-                    XunitAssert.Equal("1,2,3,4,5", String.Join(",", Calls))
+                    XunitAssert.Equal("1,1,1,2,3,4,5", String.Join(",", Calls))
                     XunitAssert.False(Used("best"))
                 FINALLY
                     Calls := NULL
@@ -484,7 +485,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT TOP 1 CAST(SqlParityProbe(id) AS I) AS seen FROM top_rows ;
                         ORDER BY SqlParityProbe(id + 10) INTO CURSOR best
                     VerifyTable(1, "Rejected rows still evaluate projections and sort keys", TRUE, {{1}})
-                    XunitAssert.Equal("1,11,2,12,3,13,4,14,5,15,6,16", String.Join(",", Calls))
+                    XunitAssert.Equal("1,1,1,11,2,12,3,13,4,14,5,15,6,16", String.Join(",", Calls))
                     IF !disabled
                         XunitAssert.Equal(5, Metric("LastDiscarded"))
                     ENDIF

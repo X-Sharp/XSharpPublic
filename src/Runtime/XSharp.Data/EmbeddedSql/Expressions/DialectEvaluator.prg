@@ -19,6 +19,9 @@ INTERNAL CLASS SqlDialectEvaluator
 
     INTERNAL STATIC PROPERTY Current AS SqlDialectEvaluator GET IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, fox, host)
 
+    INTERNAL VIRTUAL METHOD ProjectionSamples(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS SqlProjectionSamples
+        RETURN NULL
+
     INTERNAL VIRTUAL METHOD RequiresOperand(code AS STRING) AS LOGIC
         RETURN code == "Y"
 

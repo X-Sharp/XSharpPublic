@@ -434,9 +434,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT IIF(ISNULL(SqlDynamicNullOnlyUdf(id)) AND id=1,'a',id) AS mixed ;
                         FROM sp_data ORDER BY id DESC INTO CURSOR sp_out
                 }):SubCode)
-                Check.Equal(2, SqlDynamicNullUdfCalls)
+                Check.Equal(3 + 2, SqlDynamicNullUdfCalls)
                 SELECT IIF(id>0,'a',SqlDynamicThrowUdf(id)) AS safeval FROM sp_data INTO CURSOR sp_out
-                VerifyTable(3, "Unchosen callback stays unevaluated", TRUE, {{"a"},{"a"},{"a"}})
+                VerifyTable(3, "Unchosen callback cannot fail the scan", TRUE, {{"a"},{"a"},{"a"}})
             }, disabled)
             RETURN
 

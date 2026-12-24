@@ -69,7 +69,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT p.bucket, (SELECT SqlParityProbe(i.code) FROM gc_keys i WHERE i.code=p.bucket) AS score ;
                         FROM gc_rows p GROUP BY p.bucket HAVING score>0 AND score<3 ORDER BY score+1 DESC INTO CURSOR gc_out
                     VerifyTable(2, "One correlated value per group across all output clauses", TRUE, {{2,2}, {1,1}})
-                    Check.Equal(2, DifferentialTests.Calls:Count)
+                    Check.Equal("0,1,2", String.Join(",", DifferentialTests.Calls))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

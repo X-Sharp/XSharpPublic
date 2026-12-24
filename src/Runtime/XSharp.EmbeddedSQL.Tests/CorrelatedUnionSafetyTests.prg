@@ -50,7 +50,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Verify(emptyBranch + " UNION ALL " + Independent, "7,7")
                     Verify("SELECT d.Id FROM cus_detail d WHERE (d.Id) == p.Grp AND d.Id < 0 UNION ALL " + Independent, "7,7")
                     Verify(emptyBranch + " UNION ALL " + Independent + " UNION " + emptyBranch, "7,7")
-                    Verify("SELECT SqlParityProbe(s.Id) AS Id FROM cus_static s UNION ALL " + emptyBranch, "7,7")
+                    Verify("SELECT SqlParityProbe(s.Id) AS Id FROM cus_static s UNION ALL " + emptyBranch, "7,7,7,7")
                     // Rejecting the later branch must not cause an extra call while planning the first.
                     Verify(Independent + " UNION ALL " + Correlated + "SqlParityProbe(d.Id) < 0", "7,3,7,3")
 

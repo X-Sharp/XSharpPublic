@@ -28,6 +28,7 @@ INTERNAL STRUCTURE SqlProjectionBinding
     INTERNAL TypeState AS SqlProjectionType
     INTERNAL MembershipType AS STRING
     INTERNAL CheckValues AS LOGIC
+    INTERNAL RejectNull AS LOGIC
     PRIVATE _conversion AS SqlFieldDefinition
     PRIVATE _checkLength AS LOGIC
 
@@ -49,6 +50,9 @@ INTERNAL STRUCTURE SqlProjectionBinding
         RETURN
 
     INTERNAL METHOD Project(value AS USUAL) AS USUAL
+        IF SELF:RejectNull .AND. SqlExpressionPlan.IsUnknown(value)
+            THROW SqlErrors.Create(SqlErrorCode.FieldDoesNotAcceptNull, "Field does not accept null values.")
+        ENDIF
         IF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
             // With an unsafe condition, learn the type from the first actual
             // value before DISTINCT or sorting. Never call a UDF to sample it.
@@ -187,6 +191,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF column == NULL
             column := inference:ProjectionField(expression, OUT incompatible, OUT checkValues, membership)
         ENDIF
+        IF inference:Samples != NULL
+            column := inference:Samples:ResultField(expression, column)
+        ENDIF
         IF subquery
             column := SubqueryOutputField(expression, column, ;
                 IIF(membership, SqlInMemorySubqueryKind.ValueList, SqlInMemorySubqueryKind.Scalar))
@@ -248,7 +255,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF fieldInfo == NULL
                 fieldInfo := ResolveSourceFieldDefinition(expression, schemaCache, effectiveAliases, OUT sourceTable)
             ENDIF
-            projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
+            // Correlated cursors reopen for each outer row, but their metadata
+            // belongs to the enclosing execution. Never retain the sample values.
+            VAR result := subquery?:Result
+            inference:Samples := NULL
+            IF result?:SampledBinding:HasValue == TRUE
+                projection:Binding := result:SampledBinding:Value
+            ELSE
+                IF fieldInfo == NULL
+                    inference:Samples := SqlDialectEvaluator.Current:ProjectionSamples(expression, inference)
+                ENDIF
+                projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
+            ENDIF
             fieldInfo := projection:Binding:Column
             IF membership
                 subquery:Result:MembershipType := projection:Binding:MembershipType
@@ -257,6 +275,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL projectionNullable AS LOGIC
             IF sourceTable != NULL .AND. fieldInfo != NULL .AND. expression IS SqlNameExpressionContext
                 projectionNullable := nullExtendedTables?:ContainsKey(sourceTable) == TRUE .OR. fieldInfo:Flags:HasFlag(DBFFieldFlags.Nullable)
+            ELSEIF result?:SampledBinding:HasValue == TRUE
+                projectionNullable := result:SampledNullable
+            ELSEIF inference:Samples != NULL
+                projectionNullable := inference:Samples:Nullable(expression, effectiveAliases, nullExtendedTables)
+                IF inference:Samples:InvalidType
+                    THROW UnknownColumnType()
+                ENDIF
+                projection:Binding:RejectNull := !projectionNullable
+                IF result != NULL .AND. projections:Count == 1 .AND. fieldInfo != NULL
+                    result:SampledBinding := projection:Binding
+                    result:SampledNullable := projectionNullable
+                ENDIF
             ELSE
                 projectionNullable := IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)
             ENDIF

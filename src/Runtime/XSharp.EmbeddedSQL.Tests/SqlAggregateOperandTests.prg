@@ -47,9 +47,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT SUM(IIF(SqlParityProbe(id)=1,price,0)), SUM(SqlParityProbe(id+10)) ;
                         FROM ao_prices WHERE id<3 INTO CURSOR ao_out
                     VerifySchemaColumn(DbStruct(), 1, "N", 16, 6, TRUE)
-                    VerifySchemaColumn(DbStruct(), 2, "N", 20, 4, TRUE)
+                    VerifySchemaColumn(DbStruct(), 2, "N", 16, 0, TRUE)
                     VerifyTable(1, "Known and dynamic function results", TRUE, {{0.000012,23}})
-                    Check.Equal("1,11,2,12", String.Join(",", calls))
+                    Check.Equal("1,1,11,11," + "1,11,2,12", String.Join(",", calls))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

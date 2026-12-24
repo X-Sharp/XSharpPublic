@@ -53,7 +53,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         SqlParityProbe(id + 50) = 52, SqlParityProbe(60), SqlParityProbe(70)) AS picked ;
                         FROM xp_rows INTO CURSOR xp_out
                     VerifyTable(2, "Only reached conditions and values run", TRUE, {{10,40}, {20,60}})
-                    Check.Equal("1,10,31,40,2,20,32,52,60", String.Join(",", DifferentialTests.Calls))
+                    Check.Equal("1,1,1,10,20,31,31,31,40,51,51,60,70," + "1,10,31,40,2,20,32,52,60", String.Join(",", DifferentialTests.Calls))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

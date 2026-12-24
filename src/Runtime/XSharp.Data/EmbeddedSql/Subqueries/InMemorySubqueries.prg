@@ -99,6 +99,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]
+            // Only execute callbacks after committing to a result path.
+            IF SqlDialectEvaluator.Current:ProjectionSamples(projExpr, SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}) != NULL
+                RETURN FALSE
+            ENDIF
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, aggregates)

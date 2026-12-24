@@ -123,7 +123,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     SELECT SqlParityProbe(Id) IN (1, SqlParityProbe(Id + 10), m.wanted, SqlParityProbe(Id + 20)) AS Hit, ;
                         INLIST(Qty, 2, SqlParityProbe(Id + 30)) AS Listed FROM eval_rows INTO CURSOR eval_out
                     VerifyTable(3, "Mixed lists evaluate each row", TRUE, {{TRUE,NULL}, {TRUE,TRUE}, {FALSE,TRUE}})
-                    Xunit.Assert.Equal("1,31,2,12,32,3,13,23,33", String.Join(",", DifferentialTests.Calls))
+                    Xunit.Assert.Equal("31,31," + "1,31,2,12,32,3,13,23,33", String.Join(",", DifferentialTests.Calls))
                 FINALLY
                     DifferentialTests.Calls := NULL
                 END TRY

@@ -8,6 +8,35 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MetadataCallbacks(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cb_src (id I, txt C(6))
+                INSERT INTO cb_src VALUES (1,"abc")
+                INSERT INTO cb_src VALUES (2,"def")
+                SqlSampleCalls := 0
+                SELECT LEFT(txt,SqlSampleSize(id)) AS val FROM cb_src WHERE id=2 INTO CURSOR cb_out
+                VerifySchemaColumn(DbStruct(),1,"C",1,0,TRUE)
+                Check.Equal(3,SqlSampleCalls)
+                VerifyTable(1,"Nullable inspection",TRUE,{{.NULL.}})
+                SqlSampleCalls := 1
+                Check.Equal(1890u,Check.ThrowsAny<Error>({ =>
+                    SELECT LEFT(txt,SqlSampleSize(id)) AS val FROM cb_src WHERE id<0 INTO CURSOR cb_out
+                }):SubCode)
+                SqlSampleCalls := 3
+                Check.Equal(1581u,Check.ThrowsAny<Error>({ =>
+                    SELECT LEFT(txt,SqlSampleSize(id)) AS val FROM cb_src WHERE id=2 INTO CURSOR cb_out
+                }):SubCode)
+                FOREACH VAR clause IN <STRING>{""," NULL"," NOT NULL"}
+                    SqlSampleCalls := 0
+                    __SqlSelect("SELECT CAST(ABS(SqlSampleSize(id)) AS I"+clause+") AS val FROM cb_src WHERE id<0 INTO CURSOR cb_out")
+                    Check.Equal(IIF(clause:Length==0,3,1),SqlSampleCalls)
+                    VerifySchemaColumn(DbStruct(),1,"I",4,0,clause!=" NOT NULL")
+                    DbCloseArea()
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CharacterWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sizes (id I, txt C(6), v V(4), note M)
@@ -32,9 +61,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     NEXT
                     DbCloseArea()
                 NEXT
-                SELECT LEFT(txt,SqlDynamicThrowUdf(id)) AS unsafe FROM sizes WHERE id<0 INTO CURSOR fn_out
-                VerifySchemaColumn(DbStruct(),1,"C",50,0,TRUE)
-                DbCloseArea()
+                Check.ThrowsAny<Error>({ =>
+                    SELECT LEFT(txt,SqlDynamicThrowUdf(id)) AS unsafe FROM sizes WHERE id<0 INTO CURSOR fn_out
+                })
                 SELECT DISTINCT LEFT(txt,id) AS val FROM sizes WHERE id>1 ORDER BY val INTO CURSOR fn_out
                 VerifySchemaColumn(DbStruct(),1,"C",1,0,FALSE)
                 VerifyTable(1,"Truncate before DISTINCT",TRUE,{{"a"}})
@@ -206,13 +235,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO fn_rows VALUES (1, 1.25)
                 INSERT INTO fn_rows VALUES (2, 2.50)
                 SELECT ROUND(amount, -1) AS Rounded, ROUND(amount, 12) AS HighScale, ;
-                    LEFT('abc', id) AS DynSlice, UPPER(SqlDynamicThrowUdf(id)) AS NoEval ;
+                    LEFT('abc', id) AS DynSlice ;
                     FROM fn_rows WHERE id < 0 INTO CURSOR fn_out
                 VAR schema := DbStruct()
                 VerifySchemaColumn(schema, 1, "N", 20, 0, FALSE)
                 VerifySchemaColumn(schema, 2, "N", 20, 10, FALSE)
                 VerifySchemaColumn(schema, 3, "C", 1, 0, FALSE)
-                VerifySchemaColumn(schema, 4, "C", 50, 0, TRUE)
                 Check.Equal(0, (INT)_TALLY)
                 DbCloseArea()
 
@@ -396,3 +424,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
     END CLASS
 END NAMESPACE
+
+GLOBAL SqlSampleCalls AS INT
+
+FUNCTION SqlSampleSize(id AS INT) AS USUAL
+    SqlSampleCalls++
+    IF SqlSampleCalls==2 .OR. id==2
+        RETURN .NULL.
+    ENDIF
+    RETURN id

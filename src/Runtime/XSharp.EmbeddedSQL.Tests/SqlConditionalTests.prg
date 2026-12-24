@@ -21,7 +21,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         EVL(SqlParityProbe(id - 1), SqlParityProbe(id + 20)) AS chosen ;
                         FROM cond_args INTO CURSOR cond_out
                     VerifyTable(2, "Fallback values", TRUE, {{1,21}, {2,1}})
-                    Check.Equal("1,11,0,21,2,12,1,22", String.Join(",", calls))
+                    Check.Equal("1,1,11,0,0,21," + "1,11,0,21,2,12,1,22", String.Join(",", calls))
 
                     FOREACH VAR functionName IN <STRING>{"NVL", "EVL"}
                         calls:Clear()

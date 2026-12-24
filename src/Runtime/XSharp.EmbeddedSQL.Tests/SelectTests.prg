@@ -537,11 +537,13 @@ FUNCTION TestDistinctGroupKeys() AS VOID
         VerifyTable(4, "Wildcard DISTINCT compares every expanded column", TRUE, ;
             {{1,50,"one"}, {1,0,"one"}, {2,30,"two"}, {2,0,"two"}})
 
-        SELECT DISTINCT SqlDynamicIntUdf(Id) AS DynId FROM distinct_rows
+        // Keep the result dynamic by including a caller variable in the argument.
+        PRIVATE probeOffset := 0
+        SELECT DISTINCT SqlDynamicIntUdf(Id+m.probeOffset) AS DynId FROM distinct_rows
         VerifySchemaColumn(DbStruct(), 1, "I", 4, 0, TRUE)
         VerifyTable(6, "DISTINCT preserves pending NULLs and later unique dynamic values", TRUE, ;
             {{NULL}, {200}, {300}, {400}, {500}, {600}})
-        SELECT DISTINCT TOP 1 SqlDynamicIntUdf(Id) AS DynId FROM distinct_rows ORDER BY 1
+        SELECT DISTINCT TOP 1 SqlDynamicIntUdf(Id+m.probeOffset) AS DynId FROM distinct_rows ORDER BY 1
         VerifySchemaColumn(DbStruct(), 1, "I", 4, 0, TRUE)
         VerifyTable(1, "DISTINCT TOP infers the type of the winning NULL beyond the cutoff", TRUE, {{NULL}})
     FINALLY
@@ -3405,7 +3407,7 @@ FUNCTION TestUnionFunctionality() AS VOID
     TRY
         SELECT 'A' AS Txt FROM union_integer UNION SELECT 'a' AS Txt FROM union_integer ;
             UNION SELECT CAST(SetFoxCollation('GENERAL') AS C(10)) AS Txt FROM union_integer
-        VerifyTable(2, "UNION rechecks earlier rows when a branch changes collation", TRUE, {{"A"}, {"MACHINE"}})
+        VerifyTable(2, "UNION rechecks earlier rows when a branch changes collation", TRUE, {{"A"}, {"GENERAL"}})
     FINALLY
         SetFoxCollation(savedCollation)
     END TRY
@@ -5033,9 +5035,8 @@ FUNCTION TestSelectFunctionProjections() AS VOID
             FROM select_function_source ORDER BY Id INTO CURSOR SelectSingleEvaluationResult
         VerifyTable(3, "NULL-sensitive expressions should preserve results", FALSE, ;
             { {NULL, NULL, NULL, NULL}, {.T., .T., .T., .T.}, {.F., .F., .F., .F.} })
-        IF SqlExpressionEvaluationCount != 21
-            THROW Exception{"Comparison, INLIST, SQL IN, and subquery IN operands should be evaluated once per row"}
-        ENDIF
+        // Ten comparison and INLIST preparation calls, then seven per row.
+        Xunit.Assert.Equal(31, SqlExpressionEvaluationCount)
         USE IN SelectSingleEvaluationResult
 
         SELECT INLIST(ISNULL(OptionalId), .T., .F.) AS NestedVal, ;
@@ -7900,12 +7901,13 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         VerifyTable(1, "MemVar and LOCAL values should round-trip with exact types", TRUE, ;
             {{77, "HelloMem", {^2026-03-14}, $99.50, .T., localInt, localStr}})
 
-        // 5. Dynamic / first-row UDF inference — streaming with leading NULL row & mixed types.
-        SELECT Id, SqlDynamicIntUdf(Id) AS DynInt, SqlDynamicStringUdf(Id) AS DynStr, ;
-            SqlDynamicDateUdf(Id) AS DynDate, IIF(Id = 3, OrderDate, SqlDynamicDateTimeUdf(Id)) AS DynDt, ;
-            IIF(Id = 3, Price, SqlDynamicCurrencyUdf(Id)) AS DynCurr, ;
-            IIF(Id = 3, 42.125, SqlDynamicDecimalUdf(Id)) AS DynDec, ;
-            SqlDynamicLogicUdf(Id) AS DynLog ;
+        // 5. A caller variable keeps inference deferred through the leading NULL row.
+        PRIVATE probeOffset := 0
+        SELECT Id, SqlDynamicIntUdf(Id+m.probeOffset) AS DynInt, SqlDynamicStringUdf(Id+m.probeOffset) AS DynStr, ;
+            SqlDynamicDateUdf(Id+m.probeOffset) AS DynDate, IIF(Id = 3, OrderDate, SqlDynamicDateTimeUdf(Id+m.probeOffset)) AS DynDt, ;
+            IIF(Id = 3, Price, SqlDynamicCurrencyUdf(Id+m.probeOffset)) AS DynCurr, ;
+            IIF(Id = 3, 42.125, SqlDynamicDecimalUdf(Id+m.probeOffset)) AS DynDec, ;
+            SqlDynamicLogicUdf(Id+m.probeOffset) AS DynLog ;
             FROM infer_src INTO CURSOR infer_res
         VAR dynSchema := DbStruct()
         VerifySchemaColumn(dynSchema, 2, "I", 4, 0, TRUE)
@@ -7937,25 +7939,25 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
 
         // A numeric-looking string still conflicts with a dynamically bound numeric column.
         Xunit.Assert.Equal(9u, Xunit.Assert.ThrowsAny<Error>({ =>
-            SELECT IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id)) AS DynDec FROM infer_src INTO CURSOR infer_res
+            SELECT IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id+m.probeOffset)) AS DynDec FROM infer_src INTO CURSOR infer_res
         }):SubCode)
 
         // 6. Dynamic UDF returning >254-char string promotes to Memo without truncation.
         CREATE CURSOR infer_memo_src (Id I)
         INSERT INTO infer_memo_src VALUES (100)
         SELECT SqlDynamicStringUdf(Id) AS LongVal FROM infer_memo_src INTO CURSOR infer_res
-        VerifySchemaColumn(DbStruct(), 1, "M", 4, 0, TRUE)
+        VerifySchemaColumn(DbStruct(), 1, "M", 4, 0, FALSE)
         DbGoTop()
         Xunit.Assert.Equal(270, ((STRING)FieldGet(1)):Length)
         DbCloseArea("infer_res")
 
         // 7. Buffered ORDER BY + TOP + DISTINCT + GROUP BY + MAX(UDF) with dynamic projections.
-        SELECT TOP 2 Id, SqlDynamicIntUdf(Id) AS DynInt FROM infer_src ORDER BY Id DESC INTO CURSOR infer_res
+        SELECT TOP 2 Id, SqlDynamicIntUdf(Id+m.probeOffset) AS DynInt FROM infer_src ORDER BY Id DESC INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
         VerifyTable(2, "Buffered ORDER BY + TOP dynamic UDF should resolve types and sort", TRUE, ;
             {{3, 300}, {2, 200}})
 
-        SELECT DISTINCT Active, MAX(SqlDynamicStringUdf(Id)) AS MaxDyn ;
+        SELECT DISTINCT Active, MAX(SqlDynamicStringUdf(Id+m.probeOffset)) AS MaxDyn ;
             FROM infer_src GROUP BY Active ORDER BY Active INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 2, "C", 5, 0, TRUE)
         VerifyTable(2, "Grouped MAX(UDF) should infer dynamic string type", TRUE, ;
@@ -7966,28 +7968,28 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         INSERT INTO infer_self VALUES (1)
         INSERT INTO infer_self VALUES (2)
         LOCAL selfArea := (DWORD)Select("infer_self") AS DWORD
-        SELECT Id, SqlDynamicIntUdf(Id) AS DynInt FROM infer_self INTO CURSOR infer_self
+        SELECT Id, SqlDynamicIntUdf(Id+m.probeOffset) AS DynInt FROM infer_self INTO CURSOR infer_self
         Xunit.Assert.Equal(selfArea, (DWORD)Select("infer_self"))
         VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
         VerifyTable(2, "Self-replacing dynamic projection should retain values and work area", FALSE, ;
             {{1, .NULL.}, {2, 200}})
 
-        // 9. 0-row and all-NULL dynamic UDF queries fall back to C(50) NULL; 0-row does not invoke UDF.
+        // 9. 0-row and all-NULL dynamic UDF queries fall back to C(50) NULL; the argument is deferred.
         SqlDynamicNullUdfCalls := 0
-        SELECT SqlDynamicNullOnlyUdf(Id) AS EmptyDyn FROM infer_src WHERE Id < 0 INTO CURSOR infer_res
+        SELECT SqlDynamicNullOnlyUdf(Id+m.probeOffset) AS EmptyDyn FROM infer_src WHERE Id < 0 INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 1, "C", 50, 0, TRUE)
         Xunit.Assert.Equal(0, (INT)_TALLY)
         Xunit.Assert.Equal(0, SqlDynamicNullUdfCalls)
         DbCloseArea("infer_res")
 
-        SELECT Id, SqlDynamicNullOnlyUdf(Id) AS AllNullDyn FROM infer_src ORDER BY Id INTO CURSOR infer_res
+        SELECT Id, SqlDynamicNullOnlyUdf(Id+m.probeOffset) AS AllNullDyn FROM infer_src ORDER BY Id INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 2, "C", 50, 0, TRUE)
         VerifyTable(3, "All-NULL dynamic projection should keep all rows", TRUE, ;
             {{1, .NULL.}, {2, .NULL.}, {3, .NULL.}})
 
         // 10. Derived table and correlated scalar subquery with newly inferred functions & dynamic UDFs.
         SELECT d.Id, d.UpName, d.DynInt FROM ;
-            (SELECT Id, UPPER(Name) AS UpName, SqlDynamicIntUdf(Id) AS DynInt FROM infer_src) d ;
+            (SELECT Id, UPPER(Name) AS UpName, SqlDynamicIntUdf(Id+m.probeOffset) AS DynInt FROM infer_src) d ;
             WHERE d.Id = 2 INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 2, "C", 12, 0, FALSE)
         VerifySchemaColumn(DbStruct(), 3, "I", 4, 0, TRUE)

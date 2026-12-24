@@ -268,7 +268,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT COUNT(MaybeId), COUNT(DISTINCT Extra), COUNT(*) FROM broad_rows WHERE Extra = 1", {{511, 1, 512}})
                 SqlExpressionEvaluationCount := 0
                 Verify("SELECT COUNT(CountSqlExpression(Id)) FROM broad_rows WHERE Id <= 15 AND Extra = 1", {{8}})
-                Check.Equal(8, SqlExpressionEvaluationCount)
+                Check.Equal(2 + 8, SqlExpressionEvaluationCount)
             }, 1024)
             RETURN
 
@@ -419,7 +419,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify("SELECT SUM(Id + 1), SUM(Id + 1) FROM broad_rows WHERE Id <= 3", {{9, 9}})
                 SqlExpressionEvaluationCount := 0
                 Verify("SELECT SUM(CountSqlExpression(Id)), SUM(CountSqlExpression(Id)) FROM broad_rows WHERE Id <= 3", {{6, 6}})
-                Check.Equal(6, SqlExpressionEvaluationCount)
+                Check.Equal(2 * (2 + 3), SqlExpressionEvaluationCount)
                 // Both Id fields have ordinal 1 but belong to different sources.
                 CREATE CURSOR agg_other (Id I)
                 INSERT INTO agg_other VALUES (10)

@@ -39,6 +39,8 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
     INTERNAL Value AS USUAL
     INTERNAL ResultFieldDefinition AS SqlFieldDefinition
+    INTERNAL SampledBinding AS System.Nullable<SqlProjectionBinding>
+    INTERNAL SampledNullable AS LOGIC
     INTERNAL MembershipType AS STRING
     INTERNAL Values AS IList<USUAL>
     INTERNAL StaticValues AS LOGIC

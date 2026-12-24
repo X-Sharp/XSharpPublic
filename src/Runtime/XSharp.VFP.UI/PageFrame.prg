@@ -87,6 +87,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 				DO WHILE SELF:TabPages:Count < VALUE
 					VAR pg := Page{}
 					pg:Caption := "Page" + (SELF:TabPages:Count + 1):ToString()
+					pg:Name := pg:Caption
 					SELF:TabPages:Add( (System.Windows.Forms.TabPage) pg )
 				ENDDO
 				DO WHILE SELF:TabPages:Count > VALUE .AND. VALUE >= 0

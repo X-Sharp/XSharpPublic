@@ -56,6 +56,11 @@ class XSharp.VFP.PropertyContainer IMPLEMENTS IEnumerable<NameValuePair>
         foreach var oProp in aProps
             var met := oProp:GetGetMethod(true)
             if met != null
+                // A property that is declared again with another type (NEW) is returned twice: use the one of the subclass
+                if _Properties:TryGetValue(oProp:Name, out var oOther) .and. oOther:PropInfo != null .and. ;
+                    oOther:PropInfo:DeclaringType:IsSubclassOf(oProp:DeclaringType)
+                    loop
+                endif
                 var nVis := iif(met:IsPublic,1 ,iif(met:IsPrivate,3,2))
                 var desc := self:_Add(oProp:Name, nVis,nil, out var _)
                 list:Add(desc)
@@ -64,6 +69,10 @@ class XSharp.VFP.PropertyContainer IMPLEMENTS IEnumerable<NameValuePair>
         next
         var aFields := _Owner:GetType():GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
         foreach var oFld in aFields
+            // The names are not case sensitive: a private field "buttons" must not hide the property "Buttons"
+            if _Properties:ContainsKey(oFld:Name)
+                loop
+            endif
             var nVis := iif(oFld:IsPublic,1 ,iif(oFld:IsPrivate,3,2))
             var desc := self:_Add(oFld:Name, nVis,nil , out var _)
             list:Add(desc)
@@ -166,6 +175,9 @@ class XSharp.VFP.PropertyContainer IMPLEMENTS IEnumerable<NameValuePair>
     virtual method NoIvarGet(cName as string) as usual
         if _Properties:TryGetValue(cName, out var desc)
             if desc:PropInfo is PropertyInfo var oProp
+                if oProp:GetIndexParameters():Length > 0
+                    return nil      // this property only has a value with an index, see __FoxGetMemberElement()
+                endif
                 return oProp:GetValue(_Owner)
             elseif desc:PropInfo is FieldInfo var oFld
                 return oFld:GetValue(_Owner)
@@ -185,8 +197,11 @@ class XSharp.VFP.PropertyContainer IMPLEMENTS IEnumerable<NameValuePair>
         var result := List<NameValuePair>{}
         foreach var item in _Properties
             local desc as PropertyDescriptor
-            var uValue := self:NoIvarGet(item:Key)
             desc := item:Value
+            if desc:PropInfo is PropertyInfo var indexed .and. indexed:GetIndexParameters():Length > 0
+                loop
+            endif
+            var uValue := self:NoIvarGet(item:Key)
             if desc:PropInfo == null .or. (desc:PropInfo is PropertyInfo var info .and. info:PropertyType != typeof(PropertyContainer))
 
                 result:Add( NameValuePair{item:Key, uValue})

@@ -63,7 +63,19 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
 /// <summary>
 /// Number of child controls or objects in this container.
 /// </summary>
-PROPERTY ControlCount AS LONG AUTO
+PROPERTY ControlCount AS LONG
+    GET
+        IF (OBJECT)SELF IS System.Windows.Forms.Control VAR oControl
+            RETURN oControl:Controls:Count
+        ENDIF
+        RETURN _controlCount
+    END GET
+    SET
+        // read-only in VFP. Only stored for objects that are not a control
+        _controlCount := VALUE
+    END SET
+END PROPERTY
+PRIVATE _controlCount AS LONG
 #endif
 
 /// <summary>

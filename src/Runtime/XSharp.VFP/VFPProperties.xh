@@ -52,7 +52,7 @@
         var cName := XSharp.RuntimeState.NoMethod
         self:__InitProperties()
         if ! String.IsNullOrEmpty(cName) .and. _Properties:HasProperty(cName)
-            return XSharp.VFP.Functions.__FoxIndexMember(_Properties:NoIvarGet(cName), cName, _Args())
+            return XSharp.VFP.Functions.__FoxGetMemberElement(self, cName, _Args())
         endif
         var oError := Error.VOError( EG_NOMETHOD, "NoMethod", "cMethod", 2, <object>{self, cName} )
         oError:Description  := oError:Message + " '"+cName+"'"

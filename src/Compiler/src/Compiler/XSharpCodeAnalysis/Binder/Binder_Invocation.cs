@@ -507,16 +507,45 @@ namespace Microsoft.CodeAnalysis.CSharp
                 methodGroupDiagnostics.DiagnosticBag?.AsEnumerable().Any(d => d.Code == (int)ErrorCode.ERR_NonInvocableMemberCalled) != true)
                 return null;
             var memberBag = BindingDiagnosticBag.GetInstance(diagnostics);
-            var member = BindExpression(memberAccess, memberBag);
+            var member = BindExpression(memberAccess, memberBag, invoked: false, indexed: true);
+            if (member is BoundPropertyGroup propertyGroup)
+            {
+                // PROPERTY Buttons[i AS INT]: oGroup.Buttons(2) is the same as oGroup.Buttons[2]
+                diagnostics.AddRangeAndFree(memberBag);
+                return BindIndexedPropertyAccess(node, propertyGroup.ReceiverOpt, propertyGroup.Properties, analyzedArguments, diagnostics);
+            }
             if ((member.Kind == BoundKind.PropertyAccess || member.Kind == BoundKind.FieldAccess)
                 && !memberBag.HasAnyErrors() && IsFoxIndexableMemberType(member.Type))
             {
                 diagnostics.AddRangeAndFree(memberBag);
+                if (analyzedArguments.Arguments.Count == 1 && IsFoxMemberArray(member) && !analyzedArguments.Arguments[0].Type.IsStringType())
+                {
+                    // oForm.Controls(1), oGrid.Columns(1): these collections start with 0, but in VFP the first element is 1
+                    var int32 = Compilation.GetSpecialType(SpecialType.System_Int32);
+                    var index = CreateConversion(analyzedArguments.Arguments[0], int32, diagnostics);
+                    index = SubtractIndex(index, diagnostics, SpecialType.System_Int32);
+                    index.WasCompilerGenerated = true;
+                    analyzedArguments.Arguments[0] = index;
+                }
                 // bound exactly like x.Prop[i]
                 return BindElementAccessCore(node, member, analyzedArguments, diagnostics);
             }
             memberBag.Free();
             return null;
+        }
+
+        /// <summary>
+        /// Is this a property such as Controls or Columns: a member array in VFP, but a zero based list in Windows Forms?
+        /// The same rule is used at run time by __FoxGetMemberElement() in XSharp.VFP.
+        /// </summary>
+        private static bool IsFoxMemberArray(BoundExpression member)
+        {
+            if (member is not BoundPropertyAccess access || member.Type is not NamedTypeSymbol type)
+                return false;
+            if (!type.AllInterfacesNoUseSiteDiagnostics.Any(i => i.Name == "IList" && i.Arity == 0))
+                return false;
+            return type.ContainingAssembly?.Name == "System.Windows.Forms" ||
+                access.PropertySymbol.ContainingAssembly?.Name == "XSharp.VFP.UI";
         }
 
         private static bool IsFoxIndexableMemberType(TypeSymbol type)

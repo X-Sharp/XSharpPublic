@@ -246,7 +246,76 @@ static function __IVarGetOrSendArgs(oObj as usual, cName as string, args as usua
         local oType := ((object) oObj):GetType() as System.Type
         Throw Exception{i"Class '{oType:Name}' does not have a member with the name '{cName}'"}
     endif
-    return __FoxIndexMember(IVarGet(oObj, cName), cName, args)
+    return __FoxGetMemberElement(oObj, cName, args)
+
+/// <summary>
+/// The value of oObj.Name(args) when Name is not a method: an element of a member array such as
+/// oGroup.Buttons(2), oGrid.Columns(1) and oForm.Controls(1), or of a property with an array or an object.
+/// </summary>
+/// <exclude />
+function __FoxGetMemberElement(oObj as object, cName as string, args as usual[]) as usual
+    if args:Length > 0
+        // PROPERTY Buttons[i AS INT]
+        var oIndexed := __FindIndexedProperty(oObj:GetType(), cName, args)
+        if oIndexed != null
+            return __GetIndexedValue(oObj, oIndexed, args)
+        endif
+    endif
+    local uValue := IVarGet(oObj, cName) as usual
+    if args:Length == 1 .and. IsNumeric(args[1]) .and. IsObject(uValue)
+        if (object) uValue is System.Collections.IList var oList .and. __IsFoxMemberArray(oObj, cName, oList)
+            // These collections of Windows Forms start with 0, but in VFP the first element is 1
+            return oList[(long) args[1] - 1]
+        endif
+    endif
+    return __FoxIndexMember(uValue, cName, args)
+
+/// Is this collection a member array in VFP, such as Controls and Columns?
+static function __IsFoxMemberArray(oObj as object, cName as string, oList as System.Collections.IList) as logic
+    if oList:GetType():FullName:StartsWith("System.Windows.Forms.")
+        return true
+    endif
+    foreach var oMember in oObj:GetType():GetMember(cName, MemberTypes.Property, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
+        if oMember:DeclaringType:Assembly:GetName():Name == "XSharp.VFP.UI"
+            return true
+        endif
+    next
+    return false
+
+/// Find a public property with index parameters that match the arguments. A type can have more than one with the same name.
+static function __FindIndexedProperty(oType as System.Type, cName as string, args as usual[]) as PropertyInfo
+    foreach var oMember in oType:GetMember(cName, MemberTypes.Property, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
+        if oMember is PropertyInfo var oProp .and. oProp:GetGetMethod() != null
+            var aPars := oProp:GetIndexParameters()
+            if aPars:Length > 0 .and. aPars:Length == args:Length
+                var lMatch := true
+                for var nPar := 1 to aPars:Length
+                    var oParType := aPars[nPar]:ParameterType
+                    if oParType == typeof(string)
+                        lMatch := lMatch .and. IsString(args[nPar])
+                    elseif oParType:IsPrimitive
+                        lMatch := lMatch .and. IsNumeric(args[nPar])
+                    endif
+                next
+                if lMatch
+                    return oProp
+                endif
+            endif
+        endif
+    next
+    return null
+
+static function __GetIndexedValue(oObj as object, oProp as PropertyInfo, args as usual[]) as usual
+    var aPars   := oProp:GetIndexParameters()
+    var aValues := object[]{args:Length}
+    for var nPar := 1 to args:Length
+        aValues[nPar] := OOPHelpers.ValueConvert(args[nPar], aPars[nPar]:ParameterType)
+    next
+    try
+        return oProp:GetValue(oObj, aValues)
+    catch e as TargetInvocationException
+        throw Error{e:GetBaseException()}
+    end try
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__CheckParams/*" />
 static function __CheckParams(oObj as object, cName as string) as MemberInfo[]
@@ -290,6 +359,12 @@ function __FoxIndexMember(uValue as usual, cName as string, args as usual[]) as 
     if IsObject(uValue) .and. ((object) uValue) != null
         if args:Length == 1 .and. ! IsMethod(uValue, "Item")
             // an object with an indexer, such as a .NET collection
+            if ! ((object) uValue) is IIndexedProperties
+                var oIndexer := __FindIndexedProperty(((object) uValue):GetType(), "Item", args)
+                if oIndexer != null
+                    return __GetIndexedValue(uValue, oIndexer, args)
+                endif
+            endif
             if IsString(args[1])
                 return uValue[(string) args[1]]
             endif

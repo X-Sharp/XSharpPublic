@@ -52,6 +52,88 @@ namespace XSharp.Syntax.Tests
             return tree.GetRoot().NormalizeWhitespace().ToFullString() + "\n" + string.Join("\n", tree.GetDiagnostics().Select(d => d.ToString()));
         }
 
+        // ---------------------------------------------------------------- the end of an input without a final line break
+
+        private const string Body = "FUNCTION F() AS INT\r\nLOCAL x := 0 AS INT\r\n{0}\r\nx := x + 1\r\nRETURN x\r\n";
+        private const string Members = "CLASS C\r\nMETHOD One() AS INT\r\nRETURN 1\r\n{0}\r\nMETHOD Three() AS INT\r\nRETURN 3\r\nEND CLASS\r\n";
+        private const string Entities = "FUNCTION A() AS INT\r\nRETURN 1\r\n{0}\r\nFUNCTION Z() AS INT\r\nRETURN 3\r\n";
+
+        /// <summary>
+        /// An include file that ends without a line break: its last end of statement has no text and lies at the position of the token
+        /// behind the #include line.
+        /// </summary>
+        [Theory]
+        [InlineData(Body, "x := 5")]
+        [InlineData(Body, "x := 5\r\nx += 1 // note")]
+        [InlineData(Body, "x := 5\r\n/* note */")]
+        [InlineData(Body, "x := 5 ;")]
+        [InlineData(Body, "IF x > 0\r\nx := 0\r\nENDIF")]
+        [InlineData(Body, "LOCAL y := 3 AS INT")]
+        [InlineData(Body, "#ifndef NEVER\r\nx := 9\r\n#endif")]
+        [InlineData(Body, "#define NEVER 1")]
+        [InlineData(Body, "")]
+        [InlineData("FUNCTION F() AS INT\r\nLOCAL x := 0 AS INT\r\n{0}\r\n{0}\r\nRETURN x\r\n", "x := 5")]
+        [InlineData("FUNCTION F() AS INT\r\n{0}\r\nFUNCTION G() AS INT\r\nRETURN 2\r\n", "RETURN 1")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nIF TRUE\r\n{0}\r\nELSEIF FALSE\r\n{0}\r\nELSE\r\n{0}\r\nENDIF\r\nRETURN\r\n", "x := 5")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nDO CASE\r\nCASE TRUE\r\n{0}\r\nOTHERWISE\r\n{0}\r\nENDCASE\r\nRETURN\r\n", "x := 5")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nTRY\r\n{0}\r\nCATCH\r\n{0}\r\nFINALLY\r\n{0}\r\nEND TRY\r\nRETURN\r\n", "x := 5")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL x AS INT\r\nDO WHILE FALSE\r\n{0}\r\nENDDO\r\nFOR x := 1 TO 2\r\n{0}\r\nNEXT\r\nRETURN\r\n", "x := 5")]
+        [InlineData(Members, "METHOD Two() AS INT\r\nRETURN 2")]
+        [InlineData(Members, "METHOD Two() AS INT => 2")]
+        [InlineData(Members, "EXPORT f AS INT")]
+        [InlineData(Members, "PROPERTY P AS INT AUTO")]
+        [InlineData("{0}\r\nMETHOD One() AS INT\r\nRETURN 1\r\nEND CLASS\r\n", "CLASS C")]
+        [InlineData(Entities, "FUNCTION G() AS INT\r\nRETURN 7")]
+        [InlineData(Entities, "FUNCTION G() AS INT => 7")]
+        [InlineData(Entities, "CLASS C\r\nEND CLASS")]
+        [InlineData(Entities, "DEFINE D := 1")]
+        [InlineData(Entities, "USING System")]
+        [InlineData("{0}", "FUNCTION G() AS INT\r\nRETURN 7")]
+        public void IncludeWithoutFinalLineBreak_SameAsAntlr(string source, string include)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "xs-include-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var inner = Path.Combine(dir, "inner.xh");
+                var outer = Path.Combine(dir, "outer.xh");
+                File.WriteAllText(inner, include);
+                File.WriteAllText(outer, "#include \"" + inner + "\"");
+                foreach (var dialect in new[] { "Core", "VO", "FoxPro", "XPP" })
+                {
+                    AssertSameAsAntlr(source.Replace("{0}", "#include \"" + inner + "\""), dialect);
+                    AssertSameAsAntlr(source.Replace("{0}", "#include \"" + outer + "\""), dialect);
+                }
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("FUNCTION A() AS INT => 1")]
+        [InlineData("FUNCTION A() AS INT ;\r\n => 1")]
+        [InlineData("FUNCTION A() AS INT")]
+        [InlineData("PROCEDURE Last()")]
+        [InlineData("PROCEDURE Last() AS VOID")]
+        [InlineData("PROCEDURE Last() // note")]
+        [InlineData("PROCEDURE Last()\r\nRETURN")]
+        [InlineData("PROCEDURE Last()\r\nLOCAL x AS INT")]
+        [InlineData("FUNCTION A() AS INT\r\nIF TRUE\r\nRETURN 1\r\nENDIF\r\nRETURN 2")]
+        [InlineData("CLASS C\r\nMETHOD M() AS INT => 1\r\nEND CLASS")]
+        [InlineData("DEFINE D := 1")]
+        [InlineData("GLOBAL g AS INT")]
+        [InlineData("DELEGATE D() AS VOID")]
+        [InlineData("USING System")]
+        public void FileWithoutFinalLineBreak_SameAsAntlr(string source)
+        {
+            foreach (var dialect in new[] { "Core", "VO", "FoxPro", "XPP" })
+            {
+                AssertSameAsAntlr(source, dialect);
+            }
+        }
+
         // ---------------------------------------------------------------- TYPE(x)
 
         /// <summary>INT(x) in FoxPro, run: the call of the runtime's Int(), not a cast, which loses the upper digits.</summary>

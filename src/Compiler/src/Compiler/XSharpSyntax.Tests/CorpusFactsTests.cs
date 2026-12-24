@@ -147,7 +147,7 @@ namespace XSharp.Syntax.Tests
         /// Runs <paramref name="check"/> on each corpus file (but the known lexer gaps) with the parse options of its compile, on worker
         /// threads; rethrows the first failure. Returns the number of files.
         /// </summary>
-        private static int ForEachCorpusFile(Action<string, XSharpParseOptions> check)
+        internal static int ForEachCorpusFile(Action<string, XSharpParseOptions> check, string parserMode = "xs-facts")
         {
             var files = CorpusFiles.Files().Where(f => CorpusFiles.KnownGapReason(f) == null).ToList();
             // the options are made up front: the command line parser that maps the option values is shared
@@ -160,7 +160,7 @@ namespace XSharp.Syntax.Tests
                 var key = dialect + "\t" + string.Join("\t", values);
                 if (!options.TryGetValue(key, out var o))
                 {
-                    o = CompileOptions(dialect, values);
+                    o = CompileOptions(dialect, values, parserMode);
                     options.Add(key, o);
                 }
                 optionsOf[k] = o;
@@ -233,16 +233,16 @@ namespace XSharp.Syntax.Tests
         private const string InternalErrorId = "XS9999";
 
         /// <summary>
-        /// The parse options of a compile of a corpus file: its dialect and project option values in xs-facts mode, with what the
+        /// The parse options of a compile of a corpus file: its dialect and project option values in a parser mode, with what the
         /// transformation reads from the compilation: the X# runtime references of a non-Core dialect (XSharpRuntime: the CLIPPER
         /// attribute, default parameters, ...) and the command line arguments (the output kind of the entry point check, the module
         /// name and the source files of the global class name). Without them the transformation stops with an internal error on
         /// files that need them, which <see cref="Check"/> reports as a difference. Not thread-safe: the
         /// command line parser that maps the option values is shared.
         /// </summary>
-        private static XSharpParseOptions CompileOptions(string dialect, IReadOnlyList<string> values)
+        private static XSharpParseOptions CompileOptions(string dialect, IReadOnlyList<string> values, string parserMode)
         {
-            var all = values.Concat(new[] { "parser:xs-facts", "lexer:native" });
+            var all = values.Concat(new[] { "parser:" + parserMode, "lexer:" + (parserMode == "antlr" ? "antlr" : "native") });
             if (!string.Equals(dialect, nameof(XSharpDialect.Core), StringComparison.OrdinalIgnoreCase))
             {
                 all = all.Concat(new[] { "r:XSharp.Core.dll", "r:XSharp.RT.dll" });

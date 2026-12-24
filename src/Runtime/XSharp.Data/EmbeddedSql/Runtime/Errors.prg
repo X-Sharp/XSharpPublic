@@ -21,6 +21,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidPhrase := 36
     MEMBER NumericOverflow := 39
     MEMBER InvalidFieldDefinition := 47
+    MEMBER PowerDomain := 78
     MEMBER TooFewInsertValues := 94
     MEMBER OperatorOperandMismatch := 107
     MEMBER RecordInUse := 130

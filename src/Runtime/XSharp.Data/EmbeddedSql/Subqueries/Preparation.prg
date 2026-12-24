@@ -122,7 +122,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN code == SqlErrorCode.UnsupportedConversion .OR. code == SqlErrorCode.OperatorOperandMismatch .OR. ;
                    code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
                    code == SqlErrorCode.InvalidWhereClause .OR. code == SqlErrorCode.CastDoesNotAcceptNull .OR. ;
-                   code == SqlErrorCode.DivisionByZero .OR. ;
+                   code == SqlErrorCode.DivisionByZero .OR. code == SqlErrorCode.PowerDomain .OR. ;
                    code == SqlErrorCode.CurrencyOutOfRange .OR. code == SqlErrorCode.NumericOverflow .OR. ;
                    err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV
         ENDIF

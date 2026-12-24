@@ -39,7 +39,7 @@ Integer casts and direct integer AVG projections truncate toward zero. For an In
 
 Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. Membership compares row-dependent numeric expressions at full precision. Constant casts and aggregate results use their projected scale. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
 
-VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
+VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly. In the FoxPro dialect a power outside the finite Double range raises numeric overflow (39). A negative base with a fractional exponent or zero raised to a negative exponent raises the VFP power domain error (78).
 
 ## SQL targets and failed result replacement
 

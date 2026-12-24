@@ -3,6 +3,11 @@
 [P2][SQL] Share CHRTRAN(), BINTOC() and one-argument TRANSFORM(). Check non-cascading replacements, binary formats B/F, invalid flags and NULL rendering.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[P2][SELECT] Preserve Varchar trailing spaces across materialized projections, derived tables and UNION conversions. Investigate SQL and RDD storage boundaries separately.
+[P2][SELECT] Validate mixed-type IIF and ICASE projection results against VFP error 9, including dynamic field inference and cursor storage conversions.
+[P2][SELECT] Investigate exact Float comparisons at the DBF read boundary. F(12,6) value 1.234568 compares below the same literal even without arithmetic.
+[P3][SELECT] Investigate arithmetic IS NULL and IS NOT NULL filters that depend on the first physical record in VFP. Consider documenting deterministic X# behavior.
+[P3][SELECT] Check scientific-notation literal scales in arithmetic projections. VFP varies the scale with the exponent, while X# infers B(8).
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
 [P2][TESTS] Extend the VFP 9 fixtures to cover gaps in syntax, values, ordering, NULLs, errors, _TALLY and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.

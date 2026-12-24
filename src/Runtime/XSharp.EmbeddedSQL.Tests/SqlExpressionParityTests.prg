@@ -578,5 +578,62 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(4, "Modulo writes", TRUE, {{1,TRUE},{0,FALSE},{1,TRUE},{0,FALSE}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PowerArithmetic(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ar_pow (id I, n I NULL, flag I)
+                INSERT INTO ar_pow VALUES (1,-5,0)
+                INSERT INTO ar_pow VALUES (2,2,0)
+                INSERT INTO ar_pow VALUES (3,0,0)
+                INSERT INTO ar_pow VALUES (4,NULL,0)
+                SELECT 2^3,2**3,2^3^2,-2^2,0^0,2^-1,2^(1-2),2^0.5,2^0.5*2 FROM ar_pow WHERE id=1 INTO CURSOR ar_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "N", 10, 0, FALSE)
+                VerifySchemaColumn(schema, 6, "N", 13, 2, FALSE)
+                VerifySchemaColumn(schema, 8, "N", 10, 0, FALSE)
+                VerifyTable(1, "Signs, associativity and final rounding", TRUE, {{8,8,64,4,1,0.5,0.5,1,3}})
+                SELECT id,n^2,n**2,CAST(n AS I)^2,2^n,ISNULL(n^2) FROM ar_pow ORDER BY id INTO CURSOR ar_out
+                VerifySchemaColumn(DbStruct(), 2, "N", 13, 2, TRUE)
+                Check.Equal((REAL8)0.03, (REAL8)FieldGet(5), 2)
+                VerifyTable(4, "Both operands propagate NULL", TRUE, {{1,25,25,25},{2,4,4,4,4,FALSE},{3,0,0,0,1,FALSE},{4,NULL,NULL,NULL,NULL,TRUE}})
+                SELECT CAST(n AS F(10,4))^2,CAST(n AS B(6))^2,$2.5^2 FROM ar_pow WHERE id=2 INTO CURSOR ar_out
+                schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "N", 15, 4, TRUE)
+                VerifySchemaColumn(schema, 2, "N", 17, 6, TRUE)
+                VerifySchemaColumn(schema, 3, "N", 15, 4, FALSE)
+                VerifyTable(1, "Power scales", TRUE, {{4,4,6.25}})
+                SELECT COUNT(n^2),COUNT(2**n),SUM(n^2) FROM ar_pow INTO CURSOR ar_out
+                VerifyTable(1, "Aggregate powers", TRUE, {{3,3,29}})
+                SELECT id FROM ar_pow WHERE n^2=0 ORDER BY id INTO CURSOR ar_out
+                VerifyTable(1, "NULL never equals zero", TRUE, {{3}})
+                SELECT id FROM ar_pow WHERE 2^n<0.0313 INTO CURSOR ar_out
+                VerifyTable(1, "Predicates retain full precision", TRUE, {{1}})
+                SELECT IIF(.F.,0^-1,1) FROM ar_pow WHERE id=1 INTO CURSOR ar_out
+                VerifyTable(1, "Skipped power", TRUE, {{1}})
+                FOREACH VAR expr IN <STRING>{"0^-1", "(-2)**0.5", "n^0.5"}
+                    VAR sql := "SELECT " + expr + " FROM ar_pow WHERE .F. INTO CURSOR ar_bad"
+                    Check.Equal(78u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                NEXT
+                Check.Equal(39u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT 10^1000 FROM ar_pow INTO CURSOR ar_bad") }):SubCode)
+                Check.Equal(11u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT n^'x' FROM ar_pow INTO CURSOR ar_bad") }):SubCode)
+                Check.Equal(78u, Check.ThrowsAny<Error>({ =>
+                    DELETE FROM ar_pow WHERE NOT EXISTS (SELECT 0^-1 FROM ar_pow WHERE .F.)
+                }):SubCode)
+                DbSelectArea("ar_pow")
+                INDEX ON id TAG idxpower
+                SELECT id FROM ar_pow WHERE id=2**2 INTO CURSOR ar_out
+                VerifyTable(1, "Indexed power", TRUE, {{4}})
+                SELECT id FROM ar_pow WHERE id IN (SELECT n^2 FROM ar_pow) INTO CURSOR ar_out
+                VerifyTable(1, "Power membership", TRUE, {{4}})
+                UPDATE ar_pow SET flag=n^2 WHERE n**2>0
+                Check.Equal(2, (INT)_TALLY)
+                DELETE FROM ar_pow WHERE n^2=0
+                Check.Equal(1, (INT)_TALLY)
+                SET DELETED OFF
+                SELECT flag, DELETED() FROM ar_pow ORDER BY id INTO CURSOR ar_out
+                VerifyTable(4, "Power writes", TRUE, {{25,FALSE},{4,FALSE},{0,TRUE},{0,FALSE}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

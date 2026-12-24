@@ -616,8 +616,8 @@ PARTIAL CLASS SQLParser
             CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
-            IF SELF:_parsingAutoIncrement
-                // The macro compiler cannot exponentiate two integer operands.
+            IF SELF:_parsingAutoIncrement .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
+                // Other dialects still use the host macro compiler for integer powers.
                 VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
                 power:Exprs:Add(expression)
                 power:Exprs:Add(right)

@@ -31,6 +31,10 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN FALSE
 
+    INTERNAL VIRTUAL METHOD ValidateArithmetic(op AS XTokenType, lhs AS SqlExpressionContext, rhs AS SqlExpressionContext, ;
+        inference AS SqlFunctionInference) AS VOID
+        RETURN
+
     INTERNAL VIRTUAL METHOD ArithmeticField(op AS XTokenType, leftExpr AS SqlExpressionContext, rightExpr AS SqlExpressionContext, ;
         lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition
         RETURN NULL
@@ -44,12 +48,14 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
 
     INTERNAL OVERRIDE METHOD RequiresToken(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.DATE_CONST .OR. kind == XTokenType.DATETIME_CONST .OR. ;
-            kind == XTokenType.MOD .OR. SUPER:RequiresToken(kind)
+            kind == XTokenType.MOD .OR. kind == XTokenType.EXP .OR. SUPER:RequiresToken(kind)
 
     INTERNAL OVERRIDE METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         SWITCH kind
         CASE XTokenType.MOD
             RETURN {|a,b| Modulo(a, b)}
+        CASE XTokenType.EXP
+            RETURN {|a,b| Power(a, b)}
         CASE XTokenType.PLUS
             RETURN {|a,b| TemporalOperation(a, b, FALSE)}
         CASE XTokenType.MINUS
@@ -65,8 +71,14 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         IF lhs == NULL .OR. rhs == NULL
             RETURN NULL
         ENDIF
-        IF op == XTokenType.MOD
-            RETURN ModuloField(leftExpr, lhs, rhs)
+        IF op == XTokenType.MOD .OR. op == XTokenType.EXP
+            IF !SqlKeySemantics.IsNumeric(lhs:TypeCode) .OR. !SqlKeySemantics.IsNumeric(rhs:TypeCode)
+                THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+            ENDIF
+            IF op == XTokenType.MOD
+                RETURN ModuloField(leftExpr, lhs, rhs)
+            ENDIF
+            RETURN PowerField(leftExpr, rightExpr, lhs, rhs)
         ENDIF
         VAR a := lhs:TypeCode
         VAR b := rhs:TypeCode
@@ -93,12 +105,49 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         ENDIF
         RETURN NULL
 
+    PRIVATE STATIC METHOD PowerField(baseExpr AS SqlExpressionContext, exponent AS SqlExpressionContext, ;
+        lhs AS SqlFieldDefinition, rhs AS SqlFieldDefinition) AS SqlFieldDefinition
+        // A nonnegative constant power keeps the base scale. Variable powers
+        // and reciprocals reserve at least SET DECIMALS places.
+        VAR scale := lhs:Decimals
+        IF lhs:TypeCode == "Y" .OR. rhs:TypeCode == "Y" .OR. ;
+           !SqlExpressionAnalysis.IsConstantArithmetic(baseExpr) .OR. !SqlExpressionAnalysis.IsConstantArithmetic(exponent) .OR. ;
+           !SqlFunctionInference{}:TrySample(exponent, OUT VAR powerValue, TRUE) .OR. ;
+           !powerValue:IsNumeric .OR. (REAL8)powerValue < 0
+            scale := Math.Max(scale, (INT)RuntimeState.Decimals)
+        ENDIF
+        scale := Math.Min(18, scale)
+        VAR width := IIF(scale == 0, 10, Math.Min(20, 11 + scale))
+        RETURN SqlFieldDefinition{NULL, "N", width, scale, NULL, (LONG)DBFFieldFlags.Nullable}
+
+    INTERNAL OVERRIDE METHOD ValidateArithmetic(op AS XTokenType, lhs AS SqlExpressionContext, rhs AS SqlExpressionContext, ;
+        inference AS SqlFunctionInference) AS VOID
+        IF op == XTokenType.MOD
+            ValidateDivisor(rhs, inference)
+        ELSEIF op == XTokenType.EXP .AND. inference:TrySample(lhs, OUT VAR a, TRUE) .AND. a:IsNumeric .AND. ;
+               inference:TrySample(rhs, OUT VAR b, TRUE) .AND. b:IsNumeric
+            Power(a, b)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD Power(a AS USUAL, b AS USUAL) AS USUAL
+        IF !a:IsNumeric .OR. !b:IsNumeric
+            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+        ENDIF
+        VAR number := (REAL8)a
+        VAR exponent := (REAL8)b
+        VAR value := Math.Pow(number, exponent)
+        IF Double.IsNaN(value) .OR. (number == 0 .AND. exponent < 0)
+            THROW SqlErrors.Create(SqlErrorCode.PowerDomain, "** or ^ domain error.")
+        ENDIF
+        IF Double.IsInfinity(value)
+            THROW SqlErrors.Create(SqlErrorCode.NumericOverflow, "Numeric overflow. Data was lost.")
+        ENDIF
+        RETURN value
+
     PRIVATE STATIC METHOD ModuloField(dividend AS SqlExpressionContext, lhs AS SqlFieldDefinition, ;
         rhs AS SqlFieldDefinition) AS SqlFieldDefinition
         VAR code := lhs:TypeCode
-        IF !SqlKeySemantics.IsNumeric(code) .OR. !SqlKeySemantics.IsNumeric(rhs:TypeCode)
-            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
-        ENDIF
         IF code == "Y" .OR. (rhs:TypeCode == "Y" .AND. (code == "I" .OR. ;
            (lhs:Decimals == 0 .AND. SqlExpressionAnalysis.IndexLiteral(dividend, TRUE) != NULL)))
             RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -107,7 +156,7 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         RETURN SqlFieldDefinition{NULL, "N", width, lhs:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
 
     // Check a safely sampled divisor even if WHERE removes the first record.
-    INTERNAL STATIC METHOD ValidateDivisor(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
+    PRIVATE STATIC METHOD ValidateDivisor(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
         IF inference:TrySample(expression, OUT VAR value, TRUE)
             IF SqlExpressionPlan.IsUnknown(value)
                 // A typed NULL cast supplies a blank in VFP's metadata pass.

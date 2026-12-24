@@ -17,6 +17,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             InlineData("2147483647.9", Int32.MaxValue, 1), InlineData("-2147483647.9", -2147483647, 1), ;
             InlineData("2147483647+2", -2147483647, 1), InlineData("-2147483649", Int32.MaxValue, 1), ;
             InlineData("4294967297 STEP 4294967297", 1, 1), InlineData("2^32 + 7 STEP 5/2", 7, 2), ;
+            InlineData("2^3^2 STEP 2**3", 64, 8), InlineData("-2^2 STEP 2^2", 4, 4), ;
             InlineData("1e12", -727379968, 1), InlineData("1e20", 0, 1)];
         PUBLIC METHOD NumericOptions(spec AS STRING, counter AS INT, increment AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -88,6 +89,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             InlineData("'123'", 11), InlineData(".T.", 11), InlineData("DATE()", 11), ;
             InlineData("m.missingvar", 12), InlineData("missingvar + 1", 12), ;
             InlineData("2147483647+1", 39), InlineData("-2147483648.5", 39), ;
+            InlineData("0^-1", 78), InlineData("(-2)**0.5", 78), ;
             InlineData("2^31", 39), InlineData("1 STEP SUM(id)", 10), InlineData("(SELECT id FROM oldrows)", 10)];
         PUBLIC METHOD RejectBeforeMutation(spec AS STRING, code AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>

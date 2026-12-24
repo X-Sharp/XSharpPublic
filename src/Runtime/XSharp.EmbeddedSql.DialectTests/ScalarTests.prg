@@ -42,6 +42,14 @@ FUNCTION CheckScalarProjections() AS VOID
     Assert.Equal(-1, (INT)FieldGet(2))
     Assert.Equal(1, (INT)FieldGet(3))
     DbCloseArea()
+    SELECT id^2 AS sq, id**2 AS sq2, 2.0^3 AS cube FROM scalar_src WHERE id = 2 INTO CURSOR scalar_pow
+    VAR powFields := DbStruct()
+    Assert.Equal(11, (INT)powFields[1,3])
+    Assert.Equal(0, (INT)powFields[1,4])
+    Assert.Equal(4, (INT)FieldGet(1))
+    Assert.Equal(4, (INT)FieldGet(2))
+    Assert.Equal(8, (INT)FieldGet(3))
+    DbCloseArea()
     Assert.Equal(System.DateTime{2024, 3, 1}, DTOT(SToD("20240229")))
     SELECT id, ISNULL(UPPER(opt)) AS missing, NVL(INT(qty),99) AS amount ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_nulls

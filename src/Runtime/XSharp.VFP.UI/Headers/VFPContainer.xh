@@ -35,6 +35,8 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
                     uArgs[nArg] := parms[nArg+2]
                 NEXT
                 SELF:AddProperty( cName, oObject, PropertyVisibility.Public, "AddObject " + (STRING)cClass )
+                // Like in VFP the name of the new object is in upper case
+                XSharp.VFP.FoxClassInfo.SetName( oObject, Upper( (STRING)cName ) )
                 // Make WinForms controls visible by adding to the Controls collection
                 // Guard on both SELF and oObject — non-visual containers (DataEnvironment etc.)
                 // do not inherit from System.Windows.Forms.Control and have no Controls collection.

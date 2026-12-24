@@ -13,16 +13,70 @@ USING XSharp.Parsers
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD IsTextField(code AS STRING) AS LOGIC
+        RETURN code == "C" .OR. code == "V" .OR. code == "M"
+
+    // Use declared types and safe conditional sampling. Never evaluate a
+    // projection just to validate it, especially before a write.
+    PRIVATE STATIC METHOD ValidateProjectionType(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+        query AS FoxSelectContext) AS VOID
+        VAR item := SqlExpressionContext.Unwrap(expression)
+        IF SqlExpressionAnalysis.IsNullLiteralExpression(item)
+            THROW UnknownColumnType()
+        ELSEIF item IS SqlCastExpressionContext VAR castExpr
+            IF SqlExpressionAnalysis.IsNullLiteralExpression(castExpr:Expr)
+                IF castExpr:Nullable:HasValue .AND. !castExpr:Nullable:Value
+                    THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
+                ENDIF
+            ELSE
+                VAR input := InferScalarProjectionFieldDefinition(castExpr:Expr, scope, query:DerivedTables)
+                SqlExpressionPlan.ValidateCastTypes(input?:TypeCode, castExpr:TargetType)
+            ENDIF
+        ELSEIF item IS SqlBinaryExpressionContext VAR binary .AND. !(item IS SqlLogicExpressionContext)
+            IF !(item IS SqlCompareExpressionContext)
+                ValidateProjectionType(binary:Left, scope, query)
+                ValidateProjectionType(binary:Right, scope, query)
+            ELSEIF SqlExpressionAnalysis.IsNullLiteralExpression(binary:Left) .OR. SqlExpressionAnalysis.IsNullLiteralExpression(binary:Right)
+                RETURN
+            ENDIF
+            VAR left := InferScalarProjectionFieldDefinition(binary:Left, scope, query:DerivedTables)
+            VAR right := InferScalarProjectionFieldDefinition(binary:Right, scope, query:DerivedTables)
+            IF left != NULL .AND. right != NULL .AND. ;
+               ((SqlKeySemantics.IsNumeric(left:TypeCode) .AND. IsTextField(right:TypeCode)) .OR. ;
+                (SqlKeySemantics.IsNumeric(right:TypeCode) .AND. IsTextField(left:TypeCode)))
+                THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+            ENDIF
+        ELSEIF item IS SqlPrefixExpressionContext VAR prefix .AND. ;
+               (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
+            ValidateProjectionType(prefix:Expr, scope, query)
+        ELSEIF item IS SqlFunctionCallExpressionContext VAR fn .AND. fn:Exprs != NULL .AND. fn:Exprs:Count > 0
+            VAR kind := fn:FunctionToken:Type
+            IF kind == XTokenType.FN_IIF .OR. kind == XTokenType.FN_ICASE
+                VAR inference := SqlFunctionInference{scope, query:DerivedTables, NULL, NULL}
+                VAR selected := inference:PreferredArgument(kind, fn:Exprs)
+                IF selected >= 0 .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[selected])
+                    ValidateProjectionType(fn:Exprs[selected], scope, query)
+                ENDIF
+            ELSEIF kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL
+                FOREACH VAR arg IN fn:Exprs
+                    IF !SqlExpressionAnalysis.IsNullLiteralExpression(arg)
+                        ValidateProjectionType(arg, scope, query)
+                    ENDIF
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN
+
     // Bind names after opening the sources, before an empty scan or a short-circuit
     // can hide a missing column. Do not evaluate the expressions themselves.
-    PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope) AS VOID
+    PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope, ;
+        unusedProjection := FALSE AS LOGIC) AS VOID
         FOREACH VAR item IN query:SelectList
             ValidateColumns(item, scope, NULL, TRUE)
+            // A wrapped aggregate is typed by its enclosing expression.
             IF SqlExpressionContext.Unwrap(item) IS SqlAggregateExpressionContext VAR aggregate .AND. !aggregate:IsStar
                 VAR argument := aggregate:Argument
-                IF SqlExpressionAnalysis.IsNullLiteralExpression(argument)
-                    THROW UnknownColumnType()
-                ENDIF
+                ValidateProjectionType(argument, scope, query)
                 VAR kind := aggregate:FunctionToken:Type
                 IF SqlAggregateState.IsTotal(kind)
                     VAR column := InferScalarProjectionFieldDefinition(argument, scope, query:DerivedTables)
@@ -30,6 +84,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         THROW SqlAggregateState.NumericOperandError(kind)
                     ENDIF
                 ENDIF
+            ELSEIF !unusedProjection
+                ValidateProjectionType(item, scope, query)
             ENDIF
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
@@ -94,25 +150,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF nested:IsExists()
                 ValidateNoAggregatesInExistsQuery(nested:Subquery)
             ENDIF
-            ValidateNestedColumns(nested:Subquery, scope)
+            ValidateNestedColumns(nested:Subquery, scope, nested:IsExists())
         ENDIF
         expression:ForEachChild({ child => ValidateColumns(child, scope, output, projection) })
         RETURN
 
-    PRIVATE STATIC METHOD ValidateNestedColumns(query AS FoxSelectContext, parent AS SqlAliasScope) AS VOID
+    PRIVATE STATIC METHOD ValidateNestedColumns(query AS FoxSelectContext, parent AS SqlAliasScope, exists AS LOGIC) AS VOID
         // Unopened sources can shadow outer names. Derived schemas become
         // available when materialized, so leave those branches to SELECT.
         IF query:DerivedTables:Count == 0
             VAR scope := SqlAliasScope{query:TableAliases, parent}
             IF AreAllAliasesOpen(query:TableAliases)
-                ValidateSelectColumns(query, scope)
+                ValidateSelectColumns(query, scope, exists)
             ELSE
                 VAR area := SqlWorkAreaScope.Capture()
                 VAR opened := List<SqlOwnedCursor>{}
                 LOCAL statementFailure := NULL AS Exception
                 TRY
                     IF OpenInferenceTables(query, opened) .AND. AreAllAliasesOpen(query:TableAliases)
-                        ValidateSelectColumns(query, scope)
+                        ValidateSelectColumns(query, scope, exists)
                     ENDIF
                 CATCH failure AS Exception
                     statementFailure := failure
@@ -123,7 +179,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         FOREACH VAR branch IN query:UnionBranches
-            ValidateNestedColumns(branch, parent)
+            ValidateNestedColumns(branch, parent, exists)
         NEXT
         RETURN
 

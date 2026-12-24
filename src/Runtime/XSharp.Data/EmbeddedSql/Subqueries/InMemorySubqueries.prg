@@ -78,6 +78,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
             ValidateExistsProjection(query, aliasScope)
+            IF aliasScope:Parent == NULL
+                FOREACH VAR item IN query:SelectList
+                    ValidateProjectionType(item, aliasScope, query)
+                NEXT
+            ENDIF
         ENDIF
 
         // A projection can change which records qualify on the next scan.

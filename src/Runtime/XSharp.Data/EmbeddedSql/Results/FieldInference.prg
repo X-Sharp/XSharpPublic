@@ -361,9 +361,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    (rightType == "D" .OR. rightType == "T") .AND. opType == XTokenType.MINUS
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            LOCAL leftText := leftType == "C" .OR. leftType == "V" .OR. leftType == "M" AS LOGIC
-            LOCAL rightText := rightType == "C" .OR. rightType == "V" .OR. rightType == "M" AS LOGIC
-            IF leftText .AND. rightText
+            IF IsTextField(leftType) .AND. IsTextField(rightType)
                 IF leftType == "M" .OR. rightType == "M"
                     RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 ENDIF

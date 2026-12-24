@@ -217,5 +217,65 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Invalid CAST leaves the target unchanged", TRUE, {{1}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ProjectionPreparation(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I, qty I NULL)
+                CREATE CURSOR sp_key (kid I)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO sp_data VALUES (1,10)
+                        INSERT INTO sp_data VALUES (2,.NULL.)
+                        INSERT INTO sp_key VALUES (1)
+                        INSERT INTO sp_key VALUES (2)
+                    ENDIF
+                    FOREACH VAR expr IN <STRING>{"NULL", "(.NULL.)", "qty+NULL", "id*NULL", "SUM(id+.NULL.)"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + expr + " AS val FROM sp_data WHERE .F. INTO CURSOR sp_out") })
+                        Check.Equal(1890u, failure:SubCode)
+                    NEXT
+                    FOREACH VAR expr IN <STRING>{"id+'a'", "'a'-qty", "id='abc'"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + expr + " AS val FROM sp_data WHERE .F. INTO CURSOR sp_out") })
+                        Check.Equal(107u, failure:SubCode)
+                    NEXT
+                    Check.Equal(2159u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect("SELECT CAST(NULL AS I NOT NULL) FROM sp_data WHERE .F. INTO CURSOR sp_out")
+                    }):SubCode)
+                NEXT
+                DbSelectArea("sp_data")
+                DbGoTo(2)
+                FOREACH VAR expr IN <STRING>{"IIF(id=1,CAST(id AS D),1)", "ICASE(id=1,CAST(id AS D),1)", ;
+                    "NVL(id,CAST(id AS D))", "EVL(id,CAST(id AS D))"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT " + expr + " FROM sp_data WHERE id=2 INTO CURSOR sp_out") })
+                    Check.Equal(1532u, failure:SubCode)
+                    Check.Equal(2, (INT)RecNo())
+                NEXT
+                SELECT IIF(id=2,CAST(id AS D),1) AS chosen, CAST(NULL AS I) AS emptyid, id+CAST(NULL AS I) AS total ;
+                    FROM sp_data WHERE id=1 INTO CURSOR sp_out
+                VerifyTable(1, "Only the chosen branch supplies a type", TRUE, {{1,NULL,NULL}})
+                FOREACH VAR op IN <STRING>{"=","IN","<> ALL"}
+                    Check.Equal(1890u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect("SELECT id FROM sp_data WHERE id " + op + " (SELECT NULL FROM sp_key WHERE kid=id) INTO CURSOR sp_out")
+                    }):SubCode)
+                NEXT
+                Check.Equal(1890u, Check.ThrowsAny<Error>({ =>
+                    UPDATE sp_data SET qty=(SELECT NULL FROM sp_key WHERE kid=1)
+                }):SubCode)
+                Check.Equal(1532u, Check.ThrowsAny<Error>({ =>
+                    UPDATE sp_data SET qty=99 WHERE EXISTS (SELECT CAST(kid AS D) FROM sp_key)
+                }):SubCode)
+                Check.Equal(1890u, Check.ThrowsAny<Error>({ =>
+                    DELETE FROM sp_data WHERE EXISTS (SELECT .NULL. FROM sp_key)
+                }):SubCode)
+                SELECT id,qty,DELETED() AS gone FROM sp_data ORDER BY id INTO CURSOR sp_out
+                VerifyTable(2, "Preparation errors precede writes", TRUE, {{1,10,FALSE},{2,NULL,FALSE}})
+                FOREACH VAR expr IN <STRING>{"NULL", "CAST(kid AS D)", "kid+'abc'"}
+                    __SqlSelect("SELECT id FROM sp_data WHERE EXISTS (SELECT " + expr + " FROM sp_key WHERE kid=id) ORDER BY id INTO CURSOR sp_out")
+                    VerifyTable(2, "Correlated EXISTS only binds its projection", TRUE, {{1},{2}})
+                NEXT
+                SELECT id FROM sp_data WHERE EXISTS (SELECT CAST(NULL AS I) FROM sp_key) INTO CURSOR sp_out
+                VerifyTable(2, "Typed NULL is valid", TRUE, {{1},{2}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

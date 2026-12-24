@@ -276,7 +276,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             ENDIF
         END TRY
 
-    PRIVATE METHOD PreferredArgument(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS INT
+    INTERNAL METHOD PreferredArgument(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS INT
         IF tokenType == XTokenType.FN_NVL .OR. tokenType == XTokenType.FN_EVL
             IF !SELF:TrySample(args[0], OUT VAR first)
                 RETURN -1

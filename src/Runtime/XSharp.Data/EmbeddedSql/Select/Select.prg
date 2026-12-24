@@ -133,7 +133,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:SourceSet := sources
         LOCAL executionFailure := NULL AS Exception
         TRY
-            ValidateSelectColumns(selectCtx, SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? sourceWorkAreaScope })
+            VAR scope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? sourceWorkAreaScope }
+            ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             // Plans built with only the inner aliases cannot resolve fixed work-area fields.
             IF sourceWorkAreaScope:WorkAreaFields != NULL
                 hasVolatileExpressions := TRUE

@@ -7771,7 +7771,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
                 LEN(Name) AS LenCol, VAL('12.5') AS ValCol, INT(Price) AS IntCol, ;
                 ROUND(Price, 1) AS RndCol, ABS(Price) AS AbsCol, MOD(Id, 2) AS ModCol, ;
                 RECNO() AS RecCol, EMPTY(NullPrice) AS EmpCol, DELETED() AS DelCol, ;
-                BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, .NULL. AS BareNull ;
+                BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, CAST(.NULL. AS L) AS TypedNull ;
                 FROM infer_src WHERE &whereClause ORDER BY Id INTO CURSOR infer_res
             VAR s := DbStruct()
             VerifySchemaColumn(s, 1, "N", 8, 2, TRUE)        // NVL(NullPrice, 0)
@@ -7814,7 +7814,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             VerifySchemaColumn(s, 38, "L", 1, 0, FALSE)      // DELETED()
             VerifySchemaColumn(s, 39, "L", 1, 0, FALSE)      // BETWEEN(Id, 1, 3)
             VerifySchemaColumn(s, 40, "N", 11, 0, FALSE)     // MAX(Id, 10)
-            VerifySchemaColumn(s, 41, "L", 1, 0, TRUE)       // .NULL.
+            VerifySchemaColumn(s, 41, "L", 1, 0, TRUE)       // CAST(.NULL. AS L)
             IF whereClause == "Id > 0"
                 DbGoTop()
                 Xunit.Assert.Equal(0.0, Convert.ToDouble(FieldGet(1)))
@@ -7857,7 +7857,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         SELECT OrderDate + 7 AS NextWeek, OrderDate - {^2025-01-01} AS DayDiff, ;
             Stamp + 60 AS PlusMin, PriceY * 2 AS DoubleY, PriceY + PriceY AS SumY, ;
             Name - "!" AS TrimCat, VarCol + "!" AS VarCat, ;
-            REPLICATE("x", 150) + REPLICATE("y", 150) AS LongMemo, Price + .NULL. AS NullSum ;
+            REPLICATE("x", 150) + REPLICATE("y", 150) AS LongMemo, Price + CAST(NULL AS N(8,2)) AS NullSum ;
             FROM infer_src WHERE Id = 1 INTO CURSOR infer_res
         VAR arithSchema := DbStruct()
         VerifySchemaColumn(arithSchema, 1, "D", 8, 0, FALSE)
@@ -7868,7 +7868,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         VerifySchemaColumn(arithSchema, 6, "C", 13, 0, FALSE)
         VerifySchemaColumn(arithSchema, 7, "V", 11, 0, FALSE)
         VerifySchemaColumn(arithSchema, 8, "M", 4, 0, FALSE)
-        VerifySchemaColumn(arithSchema, 9, "N", 8, 2, TRUE)
+        VerifySchemaColumn(arithSchema, 9, "N", 9, 2, TRUE)
         DbGoTop()
         Xunit.Assert.True((DATE)FieldGet(1) == {^2025-01-17})
         Xunit.Assert.Equal(9, Convert.ToInt32(FieldGet(2)))

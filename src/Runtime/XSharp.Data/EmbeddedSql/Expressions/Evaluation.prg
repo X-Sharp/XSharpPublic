@@ -389,12 +389,14 @@ INTERNAL CLASS SqlExpressionPlan
     // remain subject to the evaluation order of their enclosing expression.
     INTERNAL METHOD ValidateProjection() AS VOID
         IF SELF:Kind == SqlExpressionPlanKind.CastOp .AND. SELF:CastInput != NULL
-            VAR input := SELF:CastInput:TypeCode
-            VAR target := SELF:CastField:TypeCode
-            IF ((input == "D" .OR. input == "T") .AND. (target == "L" .OR. SqlKeySemantics.IsNumeric(target))) .OR. ;
-               ((target == "D" .OR. target == "T") .AND. (input == "L" .OR. SqlKeySemantics.IsNumeric(input)))
-                THROW UnsupportedCast()
-            ENDIF
+            ValidateCastTypes(SELF:CastInput:TypeCode, SELF:CastField:TypeCode)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD ValidateCastTypes(input AS STRING, target AS STRING) AS VOID
+        IF ((input == "D" .OR. input == "T") .AND. (target == "L" .OR. SqlKeySemantics.IsNumeric(target))) .OR. ;
+           ((target == "D" .OR. target == "T") .AND. (input == "L" .OR. SqlKeySemantics.IsNumeric(input)))
+            THROW UnsupportedCast()
         ENDIF
         RETURN
 

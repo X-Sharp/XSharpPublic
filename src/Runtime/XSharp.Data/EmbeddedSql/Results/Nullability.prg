@@ -33,7 +33,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ELSEIF expression IS SqlLikeExpressionContext VAR likeExpression
             RETURN IsSelectProjectionNullable(likeExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(likeExpression:PatternExpression, aliases, nullExtendedTables)
+                   IsSelectProjectionNullable(likeExpression:PatternExpression, aliases, nullExtendedTables) .OR. ;
+                   (likeExpression:EscapeExpression != NULL .AND. IsSelectProjectionNullable(likeExpression:EscapeExpression, aliases, nullExtendedTables))
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpression
             RETURN IsSelectProjectionNullable(betweenExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
                    IsSelectProjectionNullable(betweenExpression:LowerExpression, aliases, nullExtendedTables) .OR. ;

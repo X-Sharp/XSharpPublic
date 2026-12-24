@@ -162,7 +162,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlKeySemantics.IsBoundLiteral(field, bounds:LowerExpression) .AND. SqlKeySemantics.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
             // The prefix scan stops at the first ordinal mismatch. A linguistic index can interleave AB, abc, ABC.
-            RETURN RuntimeState.CollationMode == CollationMode.Ordinal .AND. ;
+            RETURN pattern:EscapeExpression == NULL .AND. RuntimeState.CollationMode == CollationMode.Ordinal .AND. ;
                 SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
                 SafeOperandType(pattern:PatternExpression, aliases, purpose) == "C"
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext

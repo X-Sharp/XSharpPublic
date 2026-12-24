@@ -642,7 +642,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD EvaluateLikeExpression(likeExpr AS SqlLikeExpressionContext, ;
         recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
-        IF likeExpr == NULL .OR. likeExpr:IsNegated .OR. ;
+        IF likeExpr == NULL .OR. likeExpr:IsNegated .OR. likeExpr:EscapeExpression != NULL .OR. ;
            likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
             RETURN NULL
         ENDIF

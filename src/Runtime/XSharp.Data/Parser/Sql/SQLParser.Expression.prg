@@ -44,6 +44,7 @@ PARTIAL CLASS SQLParser
         NEXT
         promotedWords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
         promotedWords:Add("ANY", XTokenType.ANY)
+        promotedWords:Add("ESCAPE", XTokenType.ESCAPE)
         promotedWords:Add("ALL", XTokenType.ALL)
         promotedWords:Add("SOME", XTokenType.SOME)
         FOR VAR i := XTokenType.FIRST_PROMOTED_WORD+1 TO XTokenType.LAST_PROMOTED_WORD-1
@@ -371,8 +372,15 @@ PARTIAL CLASS SQLParser
         IF SELF:Matches(XTokenType.LIKE)
             SELF:Consume()
             VAR patternExpr := SELF:ParseArithmeticExpression()
+            LOCAL escapeExpr := NULL AS SqlExpressionContext
+            IF SELF:TryPromote(OUT VAR _, XTokenType.ESCAPE)
+                IF SELF:Eoe() .OR. SELF:La1 == XTokenType.EOS .OR. SELF:La1 == XTokenType.EOF .OR. SELF:La1 == XTokenType.RPAREN
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Expected an expression after ESCAPE")
+                ENDIF
+                escapeExpr := SELF:ParseArithmeticExpression()
+            ENDIF
             RETURN SqlLikeExpressionContext{} { ;
-                ValueExpression := e, PatternExpression := patternExpr, IsNegated := isNegated }
+                ValueExpression := e, PatternExpression := patternExpr, EscapeExpression := escapeExpr, IsNegated := isNegated }
         ENDIF
         IF SELF:TryPromote(OUT VAR _, XTokenType.BETWEEN)
             VAR lowerExpr := SELF:ParseArithmeticExpression()

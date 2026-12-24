@@ -91,7 +91,8 @@ INTERNAL STATIC CLASS SqlGroupExpression
             VAR otherLike := (SqlLikeExpressionContext)right
             RETURN likeExpr:IsNegated == otherLike:IsNegated .AND. ;
                 Matches(likeExpr:ValueExpression, otherLike:ValueExpression, aliases) .AND. ;
-                Matches(likeExpr:PatternExpression, otherLike:PatternExpression, aliases)
+                Matches(likeExpr:PatternExpression, otherLike:PatternExpression, aliases) .AND. ;
+                Matches(likeExpr:EscapeExpression, otherLike:EscapeExpression, aliases)
         ELSEIF left IS SqlBetweenExpressionContext VAR betweenExpr
             VAR otherBetween := (SqlBetweenExpressionContext)right
             RETURN betweenExpr:IsFunctionCall == otherBetween:IsFunctionCall .AND. ;

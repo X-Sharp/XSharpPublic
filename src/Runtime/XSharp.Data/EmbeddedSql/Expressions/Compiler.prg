@@ -394,6 +394,10 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Negated := likeExpr:IsNegated
             node:Left := CompileTextOperand(likeExpr:ValueExpression, context)
             node:Right := CompileTextOperand(likeExpr:PatternExpression, context)
+            IF likeExpr:EscapeExpression != NULL
+                node:Items := List<SqlExpressionPlan>{1}
+                node:Items:Add(CompileTextOperand(likeExpr:EscapeExpression, context))
+            ENDIF
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpr
             node:Kind := SqlExpressionPlanKind.BetweenOp
             node:Negated := betweenExpr:IsNegated

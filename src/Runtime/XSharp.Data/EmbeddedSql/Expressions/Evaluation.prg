@@ -347,7 +347,7 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
 
     /// Iterative two-pointer SQL LIKE matcher (% = any 0..N chars, _ = any 1 char).
-    INTERNAL STATIC METHOD SqlLikeMatch(text AS STRING, pattern AS STRING) AS LOGIC
+    INTERNAL STATIC METHOD SqlLikeMatch(text AS STRING, pattern AS STRING, escapeChar AS CHAR) AS LOGIC
         LOCAL tIdx := 0 AS INT
         LOCAL pIdx := 0 AS INT
         LOCAL starIdx := -1 AS INT
@@ -355,6 +355,8 @@ INTERNAL CLASS SqlExpressionPlan
         LOCAL tLen := text:Length AS INT
         LOCAL pLen := pattern:Length AS INT
         VAR padding := tLen
+        LOCAL startRun := -1 AS INT
+        LOCAL endRun := -1 AS INT
         DO WHILE tIdx < tLen
             IF pIdx == pLen
                 // Only surplus input padding is optional. Cache its start across '%' retries.
@@ -365,11 +367,27 @@ INTERNAL CLASS SqlExpressionPlan
                     RETURN TRUE
                 ENDIF
             ENDIF
-            IF pIdx < pLen .AND. pattern[pIdx] == c'%'
+            // VFP only interprets escape runs immediately before a wildcard.
+            // Each pair contributes one literal escape, an odd tail quotes the wildcard.
+            LOCAL quoted := FALSE AS LOGIC
+            IF escapeChar != c'\0' .AND. pIdx + 1 < pLen .AND. pattern[pIdx] == escapeChar
+                IF pIdx < startRun .OR. pIdx >= endRun
+                    startRun := pIdx
+                    endRun := pIdx + 1
+                    DO WHILE endRun < pLen .AND. pattern[endRun] == escapeChar
+                        endRun++
+                    ENDDO
+                ENDIF
+                IF endRun < pLen .AND. (pattern[endRun] == c'%' .OR. pattern[endRun] == c'_')
+                    pIdx++
+                    quoted := TRUE
+                ENDIF
+            ENDIF
+            IF !quoted .AND. pIdx < pLen .AND. pattern[pIdx] == c'%'
                 starIdx := pIdx
                 matchIdx := tIdx
                 pIdx++
-            ELSEIF pIdx < pLen .AND. (pattern[pIdx] == c'_' .OR. pattern[pIdx] == text[tIdx])
+            ELSEIF pIdx < pLen .AND. ((!quoted .AND. pattern[pIdx] == c'_') .OR. pattern[pIdx] == text[tIdx])
                 tIdx++
                 pIdx++
             ELSEIF starIdx >= 0
@@ -700,6 +718,17 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.LikeOp
             VAR textValue := SELF:Left:Value()
             VAR patternValue := SELF:Right:Value()
+            LOCAL escapeChar := c'\0' AS CHAR
+            IF SELF:Items != NULL
+                VAR escapeValue := SELF:Items[0]:Value()
+                IF IsUnknown(escapeValue) .OR. !SELF:Items[0]:IsTextOperand(escapeValue)
+                    THROW LogicalError(SqlErrorCode.InvalidFunctionArgument)
+                ENDIF
+                VAR escapeText := escapeValue:ToString()
+                IF escapeText:Length > 0 .AND. escapeText[0] != c'%' .AND. escapeText[0] != c'_'
+                    escapeChar := escapeText[0]
+                ENDIF
+            ENDIF
             IF SELF:Left:Kind == SqlExpressionPlanKind.NullLiteral .OR. SELF:Right:Kind == SqlExpressionPlanKind.NullLiteral
                 THROW LogicalError(invalidCode)
             ENDIF
@@ -714,7 +743,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF SELF:Kind == SqlExpressionPlanKind.ContainsOp
                 RETURN IIF(text:Length > 0 .AND. pattern:Contains(text), SqlTriState.True, SqlTriState.False)
             ENDIF
-            VAR likeMatched := SqlLikeMatch(text, pattern)
+            VAR likeMatched := SqlLikeMatch(text, pattern, escapeChar)
             IF SELF:Negated
                 likeMatched := !likeMatched
             ENDIF

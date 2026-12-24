@@ -104,7 +104,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         IF expression IS SqlLikeExpressionContext VAR likeExpr
-            IF likeExpr:IsNegated .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
+            IF likeExpr:IsNegated .OR. likeExpr:EscapeExpression != NULL .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
                 RETURN FALSE
             ENDIF
             RETURN TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT VAR likeTarget) .AND. ;

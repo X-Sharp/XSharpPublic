@@ -400,5 +400,72 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(3, "Currency writes", TRUE, {{1,$10000},{2,$1},{3,$1}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LikeEscape(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR xp_like (id I, txt C(6) NULL, escape C(1), hit I)
+                INSERT INTO xp_like VALUES (1,'a%b','!',0)
+                INSERT INTO xp_like VALUES (2,'a_b','!',0)
+                INSERT INTO xp_like VALUES (3,'a!b','!',0)
+                INSERT INTO xp_like VALUES (4,'acb','!',0)
+                INSERT INTO xp_like VALUES (5,'a!%b','!',0)
+                INSERT INTO xp_like VALUES (6,.NULL.,'!',0)
+                INSERT INTO xp_like VALUES (7,'a!!b','!',0)
+                FOR VAR pass := 1 TO 2
+                    DbSelectArea("xp_like")
+                    IF pass == 2
+                        INDEX ON txt TAG bytxt
+                        SET ORDER TO 0
+                    ENDIF
+                    VAR seeks := QueryOptimizerDiagnostic("LikePrefixSeeks")
+                    __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE 'a!%%' ESCAPE '!' ORDER BY id INTO CURSOR xp_out")
+                    VerifyTable(1, "Escaped percent precedes trailing wildcard", TRUE, {{1}})
+                    Check.Equal(seeks, QueryOptimizerDiagnostic("LikePrefixSeeks"))
+                    __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE '%!_b' ESCAPE '!!' ORDER BY id INTO CURSOR xp_out")
+                    VerifyTable(1, "Escaped underscore after wildcard", TRUE, {{2}})
+                    __SqlSelect("SELECT id FROM xp_like WHERE txt NOT LIKE 'a!_b' ESCAPE escape AND id<=4 ORDER BY id INTO CURSOR xp_out")
+                    VerifyTable(3, "Contextual identifier and NOT LIKE", TRUE, {{1},{3},{4}})
+                    __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE 'a!!b' ESCAPE '!' INTO CURSOR xp_out")
+                    VerifyTable(1, "Escape is literal outside wildcard runs", TRUE, {{7}})
+                    __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE 'a!!%b' ESCAPE '!' ORDER BY id INTO CURSOR xp_out")
+                    VerifyTable(3, "Escaped escape before wildcard", TRUE, {{3},{5},{7}})
+                    FOREACH VAR suffix IN <STRING>{"", " ESCAPE ''"}
+                        __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE 'a!%b'" + suffix + " ORDER BY id INTO CURSOR xp_out")
+                        VerifyTable(3, "No retained escape state", TRUE, {{3},{5},{7}})
+                    NEXT
+                NEXT
+                __SqlSelect("SELECT id,txt LIKE 'a!%b' ESCAPE LEFT(escape,1) AS hit FROM xp_like WHERE id=1 OR id=6 ORDER BY id INTO CURSOR xp_out")
+                VerifyTable(2, "Nullable text", TRUE, {{1,TRUE},{6,NULL}})
+                CREATE CURSOR xp_patterns (kid I, sample C(6), pat V(8), esc C(1))
+                INSERT INTO xp_patterns VALUES (2,'a_b','a!_b','!')
+                __SqlSelect("SELECT d.id FROM xp_like d JOIN xp_patterns p ON d.txt LIKE p.pat ESCAPE p.esc INTO CURSOR xp_out")
+                VerifyTable(1, "JOIN escape from a different source", TRUE, {{2}})
+                VAR nested := "SELECT id FROM xp_like d WHERE EXISTS (SELECT * FROM xp_patterns p WHERE "
+                Check.Equal(1801u, Check.ThrowsAny<Error>({ =>
+                    __SqlSelect(nested + "p.sample LIKE p.pat ESCAPE d.escape) INTO CURSOR xp_bad")
+                }):SubCode)
+                __SqlSelect(nested + "p.kid=d.id AND p.sample LIKE p.pat ESCAPE p.esc) INTO CURSOR xp_out")
+                VerifyTable(1, "Escaped pattern in correlated subquery", TRUE, {{2}})
+                __SqlSelect("SELECT txt,COUNT(*) FROM xp_like GROUP BY txt HAVING txt LIKE 'a!%b' ESCAPE '!' INTO CURSOR xp_out")
+                VerifyTable(1, "Grouped pattern", TRUE, {{"a%b   ",1}})
+                VAR grouped := "SELECT txt LIKE 'a!%b' ESCAPE '!' AS hit,COUNT(*) FROM xp_like WHERE id<=2 GROUP BY txt LIKE 'a!%b' ESCAPE "
+                __SqlSelect(grouped + "'!' ORDER BY 1 INTO CURSOR xp_out")
+                VerifyTable(2, "Matching group expressions", TRUE, {{FALSE,1},{TRUE,1}})
+                Check.Equal(1807u, Check.ThrowsAny<Error>({ => __SqlSelect(grouped + "'#' INTO CURSOR xp_bad") }):SubCode)
+                FOREACH VAR arg IN <STRING>{"1",".NULL.",".T."}
+                    VAR sql := "SELECT id FROM xp_like WHERE txt LIKE 'a!%b' ESCAPE " + arg + " INTO CURSOR xp_bad"
+                    Check.Equal(11u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                NEXT
+                Check.Equal(36u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM xp_like WHERE txt LIKE 'a%' ESCAPE INTO CURSOR xp_bad") }):SubCode)
+                __SqlUpdate("UPDATE xp_like SET hit=1 WHERE txt LIKE 'a!%b' ESCAPE '!'")
+                Check.Equal(1, (INT)_TALLY)
+                __SqlDelete("DELETE FROM xp_like WHERE txt LIKE 'a!_b' ESCAPE escape")
+                Check.Equal(1, (INT)_TALLY)
+                SET DELETED OFF
+                SELECT id,hit,DELETED() FROM xp_like WHERE id<=2 ORDER BY id INTO CURSOR xp_out
+                VerifyTable(2, "Only literal wildcard rows were changed", TRUE, {{1,1,FALSE},{2,0,TRUE}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

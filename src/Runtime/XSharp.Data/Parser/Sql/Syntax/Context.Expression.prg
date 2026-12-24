@@ -704,6 +704,7 @@ END CLASS
 CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
     PROPERTY ValueExpression AS SqlExpressionContext AUTO
     PROPERTY PatternExpression AS SqlExpressionContext AUTO
+    PROPERTY EscapeExpression AS SqlExpressionContext AUTO
     PROPERTY IsNegated AS LOGIC AUTO
     CONSTRUCTOR()
         RETURN
@@ -714,6 +715,9 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF SELF:PatternExpression != NULL
             visitor(SELF:PatternExpression)
         ENDIF
+        IF SELF:EscapeExpression != NULL
+            visitor(SELF:EscapeExpression)
+        ENDIF
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         IF ValueExpression != NULL
@@ -723,6 +727,10 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF PatternExpression != NULL
             PatternExpression:RenderString(sb)
         ENDIF
+        IF EscapeExpression != NULL
+            sb:Append(" ESCAPE ")
+            EscapeExpression:RenderString(sb)
+        ENDIF
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF ValueExpression != NULL
             ValueExpression:RenderStringWithFieldResolution(sb, tableAliases)
@@ -731,22 +739,19 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF PatternExpression != NULL
             PatternExpression:RenderStringWithFieldResolution(sb, tableAliases)
         ENDIF
+        IF EscapeExpression != NULL
+            sb:Append(" ESCAPE ")
+            EscapeExpression:RenderStringWithFieldResolution(sb, tableAliases)
+        ENDIF
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
-        IF ValueExpression != NULL
-            FOREACH VAR dep IN ValueExpression:GetTableDependencies(tableAliases)
+        SELF:ForEachChild({ child =>
+            FOREACH VAR dep IN child:GetTableDependencies(tableAliases)
                 IF !result:Contains(dep)
                     result:Add(dep)
                 ENDIF
             NEXT
-        ENDIF
-        IF PatternExpression != NULL
-            FOREACH VAR dep IN PatternExpression:GetTableDependencies(tableAliases)
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-        ENDIF
+        })
         RETURN result
 END CLASS
 

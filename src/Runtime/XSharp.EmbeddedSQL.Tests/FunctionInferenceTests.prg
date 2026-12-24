@@ -172,5 +172,71 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Widen function results across UNION branches", TRUE, {{"C"}, {"cc"}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ScalarWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fn_rows (id I, amount N(15,2) NULL, stamp T NULL)
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO fn_rows VALUES (1,12345678901.2,DateTime{2024,1,2,23,59,58})
+                        INSERT INTO fn_rows VALUES (2,-12345678901.2,DateTime{2024,1,2})
+                        INSERT INTO fn_rows VALUES (3,.NULL.,.NULL.)
+                    ENDIF
+                    SELECT CEILING(amount) AS rounded, SIGN(amount) AS sgn, HOUR(stamp) AS hr, ;
+                        MINUTE(stamp) AS mins, SEC(stamp) AS secs FROM fn_rows ORDER BY id INTO CURSOR fn_out
+                    VAR schema := DbStruct()
+                    FOR VAR col := 1 TO 5
+                        VerifySchemaColumn(schema, col, "N", IIF(col<=2,20,3), 0, TRUE)
+                    NEXT
+                    IF pass == 1
+                        Check.Equal(0, (INT)_TALLY)
+                        DbCloseArea()
+                    ELSE
+                        VerifyTable(3, "Wide scalar results and typed NULL propagation", TRUE, ;
+                            {{12345678902L,1,23,59,58},{-12345678901L,-1,0,0,0},{NULL,NULL,NULL,NULL,NULL}})
+                    ENDIF
+                NEXT
+                SELECT INT(id) AS whole, MONTH(stamp) AS mo, SIGN(0) AS zero FROM fn_rows WHERE id=1 INTO CURSOR fn_out
+                VAR fields := DbStruct()
+                VerifySchemaColumn(fields, 1, "N", 10, 0, FALSE)
+                VerifySchemaColumn(fields, 2, "N", 2, 0, TRUE)
+                VerifySchemaColumn(fields, 3, "N", 20, 0, FALSE)
+                VerifyTable(1, "Neighbouring functions keep their own widths", TRUE, {{1,1,0}})
+                FOREACH VAR expr IN <STRING>{"CEILING('bad')","SIGN('bad')","HOUR(1)","MINUTE(1)","SEC(1)"}
+                    Check.Equal(11u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM fn_rows WHERE .F. INTO CURSOR fn_out")
+                    }):SubCode)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ScalarWidthConsumers(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fn_rows (id I)
+                INSERT INTO fn_rows VALUES (1)
+                CREATE CURSOR fn_key (kid I)
+                INSERT INTO fn_key VALUES (1)
+                SELECT MAX(CEILING(12345678901.2)) AS total, MIN(SIGN(id)) AS sgn, ;
+                    MAX(HOUR({^2024-01-02 23:59:58})) AS hr FROM fn_rows INTO CURSOR fn_out
+                VAR fields := DbStruct()
+                VerifySchemaColumn(fields, 1, "N", 20, 0, TRUE)
+                VerifySchemaColumn(fields, 2, "N", 20, 0, TRUE)
+                VerifySchemaColumn(fields, 3, "N", 3, 0, TRUE)
+                VerifyTable(1, "Aggregate projection widths", TRUE, {{12345678902L,1,23}})
+                SELECT d.num, d.hr FROM (SELECT CEILING(12345678901.2) AS num, ;
+                    HOUR({^2024-01-02 23:59:58}) AS hr FROM fn_rows) d INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(), 1, "N", 20, 0, FALSE)
+                VerifySchemaColumn(DbStruct(), 2, "N", 3, 0, FALSE)
+                VerifyTable(1, "Derived column widths", TRUE, {{12345678902L,23}})
+                SELECT (SELECT CEILING(12345678901.2) FROM fn_rows WHERE id=kid) AS num, ;
+                    (SELECT SEC({^2024-01-02 23:59:58}) FROM fn_rows WHERE id=kid) AS secs ;
+                    FROM fn_key INTO CURSOR fn_out
+                VerifySchemaColumn(DbStruct(), 1, "N", 20, 0, TRUE)
+                VerifySchemaColumn(DbStruct(), 2, "N", 3, 0, TRUE)
+                VerifyTable(1, "Scalar subqueries preserve the result width", TRUE, {{12345678902L,58}})
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

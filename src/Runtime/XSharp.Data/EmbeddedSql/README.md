@@ -135,7 +135,7 @@ flowchart TD
 
 For an operator override, check the whole path. `RequiresToken` and `RequiresOperand` keep an enclosing macro from bypassing the SQL node. `BindOperation` supplies the implementation after SQL NULL propagation. `ArithmeticField` and `PreserveFloatScale` describe the projected result. `ValidateArithmetic` can detect errors before a scan or a write. Invariant index bounds must use the same semantics as residual predicates.
 
-The FoxPro policy handles Date and DateTime offsets in days and seconds respectively, divisor-signed modulo for both spellings, powers and Float/Double projection precision. Review these overrides when host semantics change. Keep host scalar functions in the runtime unless SQL needs control of evaluation order or SQL-specific behavior. SQL still owns the column definition for a host result.
+The FoxPro policy handles Date and DateTime offsets in days and seconds respectively, divisor-signed modulo for both spellings, powers and Float/Double projection precision. Review these overrides when host semantics change. Keep host scalar functions in the runtime unless SQL needs control of evaluation order or SQL-specific behavior. SQL still owns the column definition for a host result. `NumericFunctionWidth` sets the FoxPro widths for CEILING and SIGN to 20 and for HOUR, MINUTE and SEC to 3, with zero decimals.
 
 | Boundary | Responsibility |
 | --- | --- |

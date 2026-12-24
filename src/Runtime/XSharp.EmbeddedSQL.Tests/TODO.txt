@@ -1,5 +1,5 @@
-[P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs and VFP N(20,0) results.
-[P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC(). Verify nullable arguments and VFP N(3,0) time components.
+[P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
+[P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC() across dialects. Verify nullable arguments.
 [P2][VFP] Correct runtime CHRTRAN replacement order, BINTOC B/F bytes and flag validation, and one-argument TRANSFORM NULL rendering. Verify through SQL.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.

@@ -28,6 +28,9 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         RETURN NULL
 
+    INTERNAL VIRTUAL METHOD NumericFunctionWidth(kind AS XTokenType, width AS INT) AS INT
+        RETURN width
+
     INTERNAL VIRTUAL METHOD ConditionalField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference, ;
         field AS SqlFieldDefinition, checkValues OUT LOGIC) AS SqlFieldDefinition
         checkValues := FALSE
@@ -67,6 +70,18 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
             RETURN {|a,b| TemporalOperation(a, b, TRUE)}
         END SWITCH
         RETURN NULL
+
+    INTERNAL OVERRIDE METHOD NumericFunctionWidth(kind AS XTokenType, width AS INT) AS INT
+        SWITCH kind
+        CASE XTokenType.FN_HOUR
+        CASE XTokenType.FN_MINUTE
+        CASE XTokenType.FN_SEC
+            RETURN 3
+        CASE XTokenType.FN_CEILING
+        CASE XTokenType.FN_SIGN
+            RETURN 20
+        END SWITCH
+        RETURN width
 
     // Only the result column has a fixed type. CAST, predicates and aggregate
     // arguments still consume the selected branch's original value.

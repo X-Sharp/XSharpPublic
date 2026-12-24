@@ -466,7 +466,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_HOUR
         CASE XTokenType.FN_MINUTE
         CASE XTokenType.FN_SEC
-            RETURN IIF(argCount >= 1, Definition("N", 2), NULL)
+            RETURN IIF(argCount >= 1, Definition("N", SqlDialectEvaluator.Current:NumericFunctionWidth(tokenType, 2)), NULL)
         CASE XTokenType.FN_LEN
         CASE XTokenType.FN_RECNO
         CASE XTokenType.FN_RECCOUNT
@@ -479,7 +479,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_INT
         CASE XTokenType.FN_FLOOR
         CASE XTokenType.FN_CEILING
-            RETURN Definition("N", 10)
+            RETURN Definition("N", SqlDialectEvaluator.Current:NumericFunctionWidth(tokenType, 10))
         CASE XTokenType.FN_VAL
             RETURN IIF(argCount == 1, Definition("N", 20, 4), NULL)
         CASE XTokenType.FN_ABS

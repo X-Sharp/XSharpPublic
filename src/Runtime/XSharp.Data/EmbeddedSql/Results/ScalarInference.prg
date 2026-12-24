@@ -86,8 +86,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             VAR branchScope := SqlAliasScope{query:TableAliases, outerScope?:AliasScope}
-            VAR merged := InferScalarProjectionFieldDefinition(query:SelectList[0], ;
-                branchScope, query:DerivedTables)
+            VAR inference := SqlFunctionInference{branchScope, query:DerivedTables, NULL, NULL}
+            VAR merged := inference:ProjectionField(query:SelectList[0], OUT VAR _, OUT VAR _)
             IF merged == NULL .OR. query:UnionBranches == NULL .OR. query:UnionBranches:Count == 0
                 RETURN SubqueryOutputField(query:SelectList[0], merged)
             ENDIF
@@ -96,8 +96,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN NULL
                 ENDIF
                 VAR nextScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
-                VAR nextDef := InferScalarProjectionFieldDefinition(branch:SelectList[0], ;
-                    nextScope, branch:DerivedTables)
+                inference := SqlFunctionInference{nextScope, branch:DerivedTables, NULL, NULL}
+                VAR nextDef := inference:ProjectionField(branch:SelectList[0], OUT VAR _, OUT VAR _)
                 IF nextDef == NULL .OR. !TryUnionField(merged, nextDef, OUT merged)
                     RETURN NULL
                 ENDIF

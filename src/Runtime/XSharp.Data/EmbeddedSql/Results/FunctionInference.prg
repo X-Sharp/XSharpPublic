@@ -221,12 +221,24 @@ INTERNAL STRUCTURE SqlFunctionInference
         END SWITCH
         RETURN FALSE
 
-    PRIVATE STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
+    INTERNAL STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
 
-    INTERNAL METHOD ProjectionField(expression AS SqlExpressionContext, incompatible OUT LOGIC) AS SqlFieldDefinition
+    INTERNAL METHOD ProjectionField(expression AS SqlExpressionContext, incompatible OUT LOGIC, ;
+        checkValues OUT LOGIC, membership := FALSE AS LOGIC) AS SqlFieldDefinition
+        checkValues := FALSE
         IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
-            RETURN SELF:Infer(fn, OUT incompatible)
+            VAR field := SELF:Infer(fn, OUT incompatible)
+            IF !membership .AND. fn:FunctionToken != NULL .AND. fn:Exprs?:Count >= 2
+                SWITCH fn:FunctionToken:Type
+                CASE XTokenType.FN_IIF
+                CASE XTokenType.FN_ICASE
+                CASE XTokenType.FN_NVL
+                CASE XTokenType.FN_EVL
+                    RETURN SqlDialectEvaluator.Current:ConditionalField(fn, SELF, field, OUT checkValues)
+                END SWITCH
+            ENDIF
+            RETURN field
         ENDIF
         incompatible := FALSE
         RETURN SELF:Argument(expression)

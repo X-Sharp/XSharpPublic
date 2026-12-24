@@ -27,6 +27,7 @@ INTERNAL STRUCTURE SqlProjectionBinding
     INTERNAL Column AS SqlFieldDefinition
     INTERNAL TypeState AS SqlProjectionType
     INTERNAL MembershipType AS STRING
+    INTERNAL CheckValues AS LOGIC
     PRIVATE _conversion AS SqlFieldDefinition
 
     INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
@@ -44,6 +45,16 @@ INTERNAL STRUCTURE SqlProjectionBinding
         RETURN
 
     INTERNAL METHOD Project(value AS USUAL) AS USUAL
+        IF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
+            // With an unsafe condition, learn the type from the first actual
+            // value before DISTINCT or sorting. Never call a UDF to sample it.
+            IF SELF:Column == NULL
+                SELF:Column := SqlEngine.InferFieldDefinitionFromRuntimeValue(value)
+                SELF:_conversion := SELF:Column
+            ELSE
+                value := SqlVfpDialectEvaluator.ConditionalValue(value, SELF:Column)
+            ENDIF
+        ENDIF
         RETURN SqlSelectProjection.ConvertValue(value, SELF:_conversion)
 END STRUCTURE
 
@@ -161,14 +172,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD BindProjection(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         inference AS SqlFunctionInference, subquery := FALSE AS LOGIC, membership := FALSE AS LOGIC) AS SqlProjectionBinding
         VAR incompatible := FALSE
+        VAR checkValues := FALSE
         IF column == NULL
-            column := inference:ProjectionField(expression, OUT incompatible)
+            column := inference:ProjectionField(expression, OUT incompatible, OUT checkValues, membership)
         ENDIF
         IF subquery
             column := SubqueryOutputField(expression, column, ;
                 IIF(membership, SqlInMemorySubqueryKind.ValueList, SqlInMemorySubqueryKind.Scalar))
         ENDIF
         VAR binding := SqlProjectionBinding{expression, column, membership, incompatible}
+        binding:CheckValues := checkValues
         IF membership .AND. column == NULL
             binding:MembershipType := inference:MembershipType(expression)
         ENDIF

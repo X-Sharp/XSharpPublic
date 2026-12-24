@@ -334,5 +334,98 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(2, (INT)_TALLY)
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalColumns(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I, qty I NULL)
+                SELECT IIF(id=1,id,'a') AS mixed FROM sp_data INTO CURSOR sp_out
+                VerifySchemaColumn(DbStruct(), 1, "C", 1, 0, FALSE)
+                DbCloseArea()
+                INSERT INTO sp_data VALUES (1,1)
+                INSERT INTO sp_data VALUES (2,2)
+                INSERT INTO sp_data VALUES (3,.NULL.)
+                DbSelectArea("sp_data")
+                DbGoTo(3)
+                FOREACH VAR expr IN <STRING>{"IIF(id=1,id,'x')", "IIF(id=1,'2',id)", "IIF(id=1,.T.,1)", ;
+                    "ICASE(id=1,'a',id=2,id,'c')", "ICASE(id=1,id,id=2,'x')", ;
+                    "IIF(id=1,CAST(NULL AS I),'x')", "IIF(id=1,'a',IIF(id=2,'b',id))", ;
+                    "IIF(id=1,IIF(qty=1,id,'a'),'x')", "NVL(qty,'x')", "EVL(id-1,'x')"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(i"SELECT {expr} AS mixed FROM sp_data INTO CURSOR sp_out") })
+                    Check.Equal(9u, failure:SubCode)
+                    Check.False(Used("sp_out"))
+                    Check.Equal(3, (INT)RecNo())
+                NEXT
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    SELECT IIF(d.id=1,d.id,'x') AS mixed FROM sp_data d WHERE d.id=2 INTO CURSOR sp_out
+                }):SubCode)
+                SELECT IIF(id=1,id,'x') AS nval, ICASE(id=1,'a',id) AS cval, ;
+                    IIF(id=1,CAST(NULL AS I),'x') AS emptyval FROM sp_data WHERE id=1 INTO CURSOR sp_out
+                VAR fields := DbStruct()
+                VerifySchemaColumn(fields, 1, "N", 11, 0, FALSE)
+                VerifySchemaColumn(fields, 2, "C", 1, 0, FALSE)
+                VerifySchemaColumn(fields, 3, "N", 11, 0, TRUE)
+                VerifyTable(1, "Only produced values need to fit", TRUE, {{1,"a",NULL}})
+                SELECT IIF(id=1,id,'x') AS mixed FROM sp_data WHERE id>5 INTO CURSOR sp_out
+                VerifySchemaColumn(DbStruct(), 1, "N", 11, 0, FALSE)
+                Check.Equal(0, (INT)_TALLY)
+                DbCloseArea()
+                SELECT EVL(qty,'x') AS amount FROM sp_data ORDER BY id INTO CURSOR sp_out
+                VerifyTable(3, "EVL keeps NULL", TRUE, {{1},{2},{NULL}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalConsumers(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I)
+                FOR VAR n := 1 TO 3
+                    INSERT INTO sp_data VALUES (n)
+                NEXT
+                SELECT CAST(IIF(id=1,'1',id) AS I) AS amount, VARTYPE(IIF(id=1,'1',id)) AS kind ;
+                    FROM sp_data ORDER BY id INTO CURSOR sp_out
+                VerifyTable(3, "CAST and arguments consume raw branches", TRUE, {{1,"C"},{2,"N"},{3,"N"}})
+                SELECT COUNT(IIF(id=1,'a',id)) AS hits FROM sp_data INTO CURSOR sp_out
+                VerifyTable(1, "Aggregate inputs can vary", TRUE, {{3}})
+                CREATE CURSOR sp_key (kid I)
+                INSERT INTO sp_key VALUES (1)
+                INSERT INTO sp_key VALUES (2)
+                SELECT kid FROM sp_key WHERE kid IN (SELECT IIF(id=1,id,'2') FROM sp_data) INTO CURSOR sp_out
+                VerifyTable(1, "Membership compares raw values", TRUE, {{1}})
+                SELECT kid FROM sp_key WHERE EXISTS (SELECT IIF(id=1,id,'x') FROM sp_data) ORDER BY 1 INTO CURSOR sp_out
+                VerifyTable(2, "EXISTS skips the projection", TRUE, {{1},{2}})
+                SqlDynamicNullUdfCalls := 0
+                Check.Equal(9u, Check.ThrowsAny<Error>({ =>
+                    SELECT IIF(ISNULL(SqlDynamicNullOnlyUdf(id)) AND id=1,'a',id) AS mixed ;
+                        FROM sp_data ORDER BY id DESC INTO CURSOR sp_out
+                }):SubCode)
+                Check.Equal(2, SqlDynamicNullUdfCalls)
+                SELECT IIF(id>0,'a',SqlDynamicThrowUdf(id)) AS safeval FROM sp_data INTO CURSOR sp_out
+                VerifyTable(3, "Unchosen callback stays unevaluated", TRUE, {{"a"},{"a"},{"a"}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalConversions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_data (id I, txt C(3))
+                INSERT INTO sp_data VALUES (1,'a')
+                INSERT INTO sp_data VALUES (2,'b')
+                SELECT IIF(id=1,{^2024-01-01},{^2024-01-02 12:00:00}) AS dayval, ;
+                    ICASE(id=1,{^2024-01-01 12:00:00},{^2024-01-02}) AS stamp, ;
+                    IIF(id=1,'q',CAST(txt AS V(4))) AS shortval, IIF(id=1,CAST('q' AS V(4)),txt) AS longval ;
+                    FROM sp_data ORDER BY id INTO CURSOR sp_out
+                VAR fields := DbStruct()
+                VerifySchemaColumn(fields, 1, "D", 8, 0, FALSE)
+                VerifySchemaColumn(fields, 2, "T", 8, 0, FALSE)
+                VerifySchemaColumn(fields, 3, "V", 1, 0, FALSE)
+                VerifySchemaColumn(fields, 4, "V", 4, 0, FALSE)
+                DbSkip()
+                Check.Equal(SToD("20240102"), (DATE)FieldGet(1))
+                Check.Equal(DateTime{2024,1,2}, (DateTime)FieldGet(2))
+                Check.Equal("b", (STRING)FieldGet(3))
+                DbCloseArea()
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

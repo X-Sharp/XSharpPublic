@@ -7904,7 +7904,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         SELECT Id, SqlDynamicIntUdf(Id) AS DynInt, SqlDynamicStringUdf(Id) AS DynStr, ;
             SqlDynamicDateUdf(Id) AS DynDate, IIF(Id = 3, OrderDate, SqlDynamicDateTimeUdf(Id)) AS DynDt, ;
             IIF(Id = 3, Price, SqlDynamicCurrencyUdf(Id)) AS DynCurr, ;
-            IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id)) AS DynDec, ;
+            IIF(Id = 3, 42.125, SqlDynamicDecimalUdf(Id)) AS DynDec, ;
             SqlDynamicLogicUdf(Id) AS DynLog ;
             FROM infer_src INTO CURSOR infer_res
         VAR dynSchema := DbStruct()
@@ -7934,6 +7934,11 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         Xunit.Assert.Equal((CURRENCY)30.00m, (CURRENCY)FieldGet(6))
         Xunit.Assert.Equal((REAL8)42.125, (REAL8)FieldGet(7))
         DbCloseArea("infer_res")
+
+        // A numeric-looking string still conflicts with a dynamically bound numeric column.
+        Xunit.Assert.Equal(9u, Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id)) AS DynDec FROM infer_src INTO CURSOR infer_res
+        }):SubCode)
 
         // 6. Dynamic UDF returning >254-char string promotes to Memo without truncation.
         CREATE CURSOR infer_memo_src (Id I)

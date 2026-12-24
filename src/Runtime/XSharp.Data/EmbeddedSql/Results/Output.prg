@@ -67,7 +67,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !projection:NeedsDynamicType
                 LOOP
             ENDIF
-            VAR inferred := InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
+            VAR inferred := projection:Binding:Column ?? InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
             IF inferred == NULL
                 LOOP
             ENDIF

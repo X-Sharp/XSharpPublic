@@ -28,6 +28,11 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         RETURN NULL
 
+    INTERNAL VIRTUAL METHOD ConditionalField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference, ;
+        field AS SqlFieldDefinition, checkValues OUT LOGIC) AS SqlFieldDefinition
+        checkValues := FALSE
+        RETURN field
+
     INTERNAL VIRTUAL METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN FALSE
 
@@ -62,6 +67,59 @@ INTERNAL SEALED CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
             RETURN {|a,b| TemporalOperation(a, b, TRUE)}
         END SWITCH
         RETURN NULL
+
+    // Only the result column has a fixed type. CAST, predicates and aggregate
+    // arguments still consume the selected branch's original value.
+    INTERNAL OVERRIDE METHOD ConditionalField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference, ;
+        field AS SqlFieldDefinition, checkValues OUT LOGIC) AS SqlFieldDefinition
+        checkValues := field == NULL .OR. field:FieldType == DbFieldType.DateTime
+        IF checkValues .OR. field:FieldType == DbFieldType.VarChar
+            VAR index := inference:PreferredArgument(fn:FunctionToken:Type, fn:Exprs)
+            IF index >= 0 .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[index])
+                VAR chosen := inference:ProjectionField(fn:Exprs[index], OUT VAR _, OUT VAR _)
+                IF chosen != NULL
+                    IF field?:FieldType == DbFieldType.VarChar
+                        RETURN SqlFunctionInference.Definition("V", chosen:Width)
+                    ENDIF
+                    field := chosen
+                ENDIF
+            ENDIF
+        ENDIF
+        IF field?:FieldType == DbFieldType.Integer
+            RETURN SqlFunctionInference.Definition("N", 11)
+        ENDIF
+        RETURN field
+
+    INTERNAL STATIC METHOD ConditionalValue(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
+        SWITCH column:TypeCode
+        CASE "D"
+        CASE "T"
+            IF value:IsDate
+                RETURN IIF(column:TypeCode == "D", value, (USUAL)(DateTime)(DATE)value)
+            ELSEIF value:IsDateTime
+                RETURN IIF(column:TypeCode == "T", value, (USUAL)(DATE)(DateTime)value)
+            ENDIF
+        CASE "C"
+        CASE "V"
+        CASE "M"
+            IF value:IsString .OR. UsualType(value) == __UsualType.Memo
+                RETURN value
+            ENDIF
+        CASE "Q"
+        CASE "W"
+            IF UsualType(value) == __UsualType.Binary
+                RETURN value
+            ENDIF
+        CASE "L"
+            IF value:IsLogic
+                RETURN value
+            ENDIF
+        OTHERWISE
+            IF value:IsNumeric .AND. SqlKeySemantics.IsNumeric(column:TypeCode)
+                RETURN value
+            ENDIF
+        END SWITCH
+        THROW SqlExpressionPlan.LogicalError(SqlErrorCode.DataTypeMismatch)
 
     INTERNAL OVERRIDE METHOD PreserveFloatScale(op AS XTokenType) AS LOGIC
         RETURN op == XTokenType.PLUS .OR. op == XTokenType.MINUS .OR. op == XTokenType.MULT .OR. op == XTokenType.DIV

@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Concurrent
 USING System.Collections.Generic
 using System.Text
 
@@ -26,13 +27,62 @@ abstract class XSharp.VFP.Abstract inherit XSharp.VFP.Empty
         RETURN
 
     PROTECTED OVERRIDE METHOD _InitProperties AS VOID
-        SELF:Name           := ""
+        var info := FoxClassInfo.Get(SELF:GetType())
+        SELF:Name           := info:Name
         SELF:Class          := ClassName(SELF)
-        SELF:ParentClass    := SELF:GetType():BaseType:Name
-        SELF:ClassLibrary   := SELF:GetType():Assembly:ToString()
+        SELF:ParentClass    := info:ParentClass
+        SELF:ClassLibrary   := info:ClassLibrary
         SELF:Comment        := ""
-        SELF:BaseClass      := ""
+        SELF:BaseClass      := info:BaseClass
     RETURN
+
+end class
+
+/// <summary>
+/// The default values of the VFP properties Name, BaseClass, ParentClass and ClassLibrary for a type.
+/// Like in VFP the names start with an upper case letter, the rest is lower case.
+/// </summary>
+internal sealed class XSharp.VFP.FoxClassInfo
+    private static cache := ConcurrentDictionary<System.Type, FoxClassInfo>{} as ConcurrentDictionary<System.Type, FoxClassInfo>
+
+    internal property Name          as string auto get private set
+    internal property BaseClass     as string auto get private set
+    internal property ParentClass   as string auto get private set
+    internal property ClassLibrary  as string auto get private set
+
+    internal static method Get(type as System.Type) as FoxClassInfo
+        local info as FoxClassInfo
+        if ! cache:TryGetValue(type, out info)
+            info := FoxClassInfo{type}
+            cache:TryAdd(type, info)
+        endif
+        return info
+
+    private constructor(type as System.Type)
+        // The base class is the first class in the inheritance chain that is part of the runtime
+        var baseType := type
+        do while ! IsBuiltIn(baseType)
+            baseType := baseType:BaseType
+        enddo
+        SELF:Name           := ProperName(type)
+        SELF:BaseClass      := ProperName(baseType)
+        // A base class of VFP has no parent class and no class library
+        if baseType == type
+            SELF:ParentClass    := ""
+            SELF:ClassLibrary   := ""
+        else
+            SELF:ParentClass    := ProperName(type:BaseType)
+            SELF:ClassLibrary   := iif(type:Assembly:IsDynamic, "", type:Assembly:Location)
+        endif
+        return
+
+    private static method IsBuiltIn(type as System.Type) as logic
+        var name := type:Assembly:GetName():Name
+        return name == "XSharp.VFP" .or. name == "XSharp.VFP.UI"
+
+    private static method ProperName(type as System.Type) as string
+        var name := type:Name
+        return name:Substring(0, 1):ToUpperInvariant() + name:Substring(1):ToLowerInvariant()
 
 end class
 

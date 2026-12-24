@@ -53,15 +53,16 @@ INTERNAL STRUCTURE SqlProjectionBinding
         IF SELF:RejectNull .AND. SqlExpressionPlan.IsUnknown(value)
             THROW SqlErrors.Create(SqlErrorCode.FieldDoesNotAcceptNull, "Field does not accept null values.")
         ENDIF
-        IF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
-            // With an unsafe condition, learn the type from the first actual
-            // value before DISTINCT or sorting. Never call a UDF to sample it.
-            IF SELF:Column == NULL
+        // A buffered row can be discarded by DISTINCT or TOP before the
+        // destination opens. Establish its conversion when the value is seen.
+        IF SELF:Column == NULL .AND. (SELF:CheckValues .OR. ;
+           (SELF:TypeState == SqlProjectionType.Unknown .AND. RuntimeState.Dialect == XSharpDialect.FoxPro))
+            IF !SqlExpressionPlan.IsUnknown(value)
                 SELF:Column := SqlEngine.InferFieldDefinitionFromRuntimeValue(value)
                 SELF:_conversion := SELF:Column
-            ELSE
-                value := SqlVfpDialectEvaluator.ConditionalValue(value, SELF:Column)
             ENDIF
+        ELSEIF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
+            value := SqlVfpDialectEvaluator.ConditionalValue(value, SELF:Column)
         ENDIF
         IF SELF:_checkLength .AND. value:IsString .AND. ((STRING)value):Length > 255
             THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")

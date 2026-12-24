@@ -37,6 +37,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeferredConversion(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR late_src (id I)
+                INSERT INTO late_src VALUES (1)
+                INSERT INTO late_src VALUES (2)
+                INSERT INTO late_src VALUES (3)
+                PRIVATE shiftBy := 0
+                FOREACH VAR suffix IN <STRING>{"", " ORDER BY val", " GROUP BY id ORDER BY 1"}
+                    SqlSampleCalls := 0
+                    __SqlSelect("SELECT DISTINCT SqlDeferredText(id+m.shiftBy) AS val FROM late_src"+suffix+" INTO CURSOR late_out")
+                    Check.Equal(3,SqlSampleCalls)
+                    VerifySchemaColumn(DbStruct(),1,"C",1,0,TRUE)
+                    VerifyTable(2,"Convert before DISTINCT",TRUE,{{NULL},{"x"}})
+                NEXT
+                SELECT TOP 1 SqlDeferredText(id+m.shiftBy) AS val FROM late_src WHERE id>1 ORDER BY val INTO CURSOR late_out
+                VerifyTable(2,"Projected ties",TRUE,{{"x"},{"x"}})
+                SELECT SqlDeferredText(id+m.shiftBy) AS a, SqlDeferredText(id-1+m.shiftBy) AS b FROM late_src INTO CURSOR late_out
+                VerifyTable(3,"Independent pending columns",TRUE,{{NULL,NULL},{"x",NULL},{"x","x"}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CharacterWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sizes (id I, txt C(6), v V(4), note M)
@@ -433,3 +455,10 @@ FUNCTION SqlSampleSize(id AS INT) AS USUAL
         RETURN .NULL.
     ENDIF
     RETURN id
+
+FUNCTION SqlDeferredText(id AS INT) AS USUAL
+    SqlSampleCalls++
+    IF id<2
+        RETURN .NULL.
+    ENDIF
+    RETURN Replicate("x",(DWORD)(id-1))

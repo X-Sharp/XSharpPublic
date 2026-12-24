@@ -18,6 +18,49 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    // UNION reconciles branches from left to right. Unlike conditional
+    // expressions, a leading Double retains its full precision.
+    PRIVATE STATIC METHOD TryUnionField(first AS SqlFieldDefinition, nextField AS SqlFieldDefinition, ;
+        merged OUT SqlFieldDefinition) AS LOGIC
+        VAR a := first:TypeCode
+        VAR b := nextField:TypeCode
+        IF !SqlKeySemantics.IsNumeric(a) .OR. !SqlKeySemantics.IsNumeric(b)
+            IF !TryWidenFieldDefinitions(first, nextField, OUT merged)
+                RETURN FALSE
+            ENDIF
+            IF nextField:Flags:HasFlag(DBFFieldFlags.Binary) .AND. !merged:Flags:HasFlag(DBFFieldFlags.Binary)
+                merged := SqlFieldDefinition{first:Name, merged:Descriptor, merged:Width, merged:Decimals, ;
+                    first:Alias, (LONG)(merged:Flags | DBFFieldFlags.Binary)}
+            ENDIF
+            RETURN TRUE
+        ENDIF
+        merged := NULL
+        VAR code := IIF(a == "I", b, a)
+        VAR scale := Math.Max(first:Decimals, nextField:Decimals)
+        VAR width := Math.Max(first:Width, nextField:Width)
+        IF a == "Y" .OR. b == "Y"
+            IF a != "I" .AND. b != "I" .AND. a != b
+                RETURN FALSE
+            ENDIF
+            width := 8
+            scale := 4
+        ELSEIF code == "B"
+            width := 8
+        ELSEIF code != "I"
+            IF b == "B"
+                width := 20
+            ELSEIF a == "I" .OR. b == "I"
+                width := Math.Max(11, width)
+            ENDIF
+        ENDIF
+        VAR flags := first:Flags | (nextField:Flags & DBFFieldFlags.Nullable)
+        merged := SqlFieldDefinition{first:Name, code, width, scale, first:Alias, (LONG)flags}
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD CanDeduplicateUnionField(field AS SqlFieldDefinition) AS LOGIC
+        RETURN field:FieldType != DbFieldType.Memo .AND. field:FieldType != DbFieldType.Blob .AND. ;
+            field:FieldType != DbFieldType.General
+
     PRIVATE STATIC METHOD TryCollectBranchColumnFieldDefs(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, defs OUT List<SqlFieldDefinition>) AS LOGIC
         defs := List<SqlFieldDefinition>{}
@@ -70,7 +113,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
             FOR LOCAL col := 0 AS INT TO mergedDefs:Count - 1
-                IF !TryWidenFieldDefinitions(mergedDefs[col], branchDefs[col], OUT VAR widened)
+                // An early scalar cardinality check cannot collapse Double
+                // values which only become equal at the merged decimal scale.
+                IF (branchDefs[col]:FieldType == DbFieldType.Double .AND. ;
+                    (mergedDefs[col]:FieldType == DbFieldType.Number .OR. mergedDefs[col]:FieldType == DbFieldType.Float) .AND. ;
+                    (query:UnionAll:Contains(FALSE) .OR. query:UnionBranches:Count > 1)) .OR. !TryUnionField(mergedDefs[col], branchDefs[col], OUT VAR widened)
+                    RETURN FALSE
+                ENDIF
+                IF !CanDeduplicateUnionField(widened) .AND. query:UnionAll:Contains(FALSE)
                     RETURN FALSE
                 ENDIF
                 mergedDefs[col] := widened
@@ -80,7 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             mergedSingleField := mergedDefs[0]
             // Mixed Memo arms need each branch's stored padding. DateTime may
             // require Date promotion or nullable blank conversion at the merge.
-            IF mergedSingleField:FieldType == DbFieldType.Memo .OR. mergedSingleField:FieldType == DbFieldType.DateTime
+            IF !CanDeduplicateUnionField(mergedSingleField) .OR. mergedSingleField:FieldType == DbFieldType.DateTime
                 RETURN FALSE
             ENDIF
         ENDIF

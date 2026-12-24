@@ -17,6 +17,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidFunctionArgument := 11
     MEMBER VariableNotFound := 12
     MEMBER AliasNotFound := 13
+    MEMBER InvalidLargeFieldOperation := 34
     MEMBER InvalidPhrase := 36
     MEMBER NumericOverflow := 39
     MEMBER InvalidFieldDefinition := 47
@@ -44,6 +45,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER InvalidSubquery := 1825
     MEMBER InvalidWhereClause := 1833
     MEMBER GroupByAggregate := 1846
+    MEMBER IncompatibleUnion := 1851
     MEMBER MultipleScalarRows := 1860
     MEMBER InvalidReferencedKey := 1882
     MEMBER MultiplePrimaryKeys := 1883

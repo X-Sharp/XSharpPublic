@@ -97,6 +97,9 @@ INTERNAL CLASS SqlSelectProjection
         IF column?:FieldType == DbFieldType.VarChar .AND. value:IsString
             RETURN ((STRING)value):TrimEnd(c' ')
         ENDIF
+        IF column?:FieldType == DbFieldType.Currency .AND. value:IsNumeric .AND. !value:IsCurrency
+            RETURN SqlCurrency.FromNumber(value)
+        ENDIF
         IF column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float
             RETURN ConvertValue(value, column)
         ENDIF

@@ -515,6 +515,8 @@ Applications that relied on the previous writable `QUERYRESULT` cursor can reque
 SELECT * FROM Customers INTO CURSOR QUERYRESULT READWRITE
 ```
 
+X# takes `UNION` column names from the first `SELECT`, following the [VFP UNION documentation](https://vfphelp.com/help/html/822ef7c0-0c8e-43b8-ba98-5a4246a94c59.htm). VFP 9 can expose names from the last branch for `UNION` and ordered `UNION ALL`. Use matching aliases or sort by column position for portability.
+
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
 X# accepts correlated subqueries directly in grouped `HAVING` and `ORDER BY` expressions. VFP 9 rejects these forms with error 1810. A projected scalar subquery referenced by its alias in `HAVING` works in both engines.

@@ -98,7 +98,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR nextScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
                 VAR nextDef := InferScalarProjectionFieldDefinition(branch:SelectList[0], ;
                     nextScope, branch:DerivedTables)
-                IF nextDef == NULL .OR. !TryWidenFieldDefinitions(merged, nextDef, OUT merged)
+                IF nextDef == NULL .OR. !TryUnionField(merged, nextDef, OUT merged)
                     RETURN NULL
                 ENDIF
             NEXT

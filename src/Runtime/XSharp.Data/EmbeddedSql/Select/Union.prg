@@ -39,6 +39,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR streamAll := original:Rdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
             lastDistinct == 0 .AND. optimize
         VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
+        // Streaming skips the row buffer but must still apply intermediate
+        // conversions, e.g. N(6,0) UNION ALL B(0) UNION ALL N(6,2).
+        VAR intermediate := IIF(streamAll .AND. selectCtx:UnionBranches:Count > 1, List<SqlFieldDefinition[]>{}, NULL)
         TRY
             FOR LOCAL branchIndex := 0 AS INT TO selectCtx:UnionBranches:Count
                 VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
@@ -58,16 +61,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branchIndex == 0
                     mergedStruct := branchStruct
                 ELSE
-                    MergeUnionSchemas(mergedStruct, branchStruct)
+                    IF MergeUnionSchemas(mergedStruct, branchStruct, unionRows)
+                        seen := NULL
+                    ENDIF
+                    IF !selectCtx:UnionAll[branchIndex - 1] .AND. !System.Array.TrueForAll(mergedStruct, { column => CanDeduplicateUnionField(column) })
+                        THROW SqlErrors.Create(SqlErrorCode.InvalidLargeFieldOperation, "UNION cannot compare Memo, General or Blob fields")
+                    ENDIF
                 ENDIF
                 IF streamAll
+                    IF branchIndex > 0 .AND. branchIndex < selectCtx:UnionBranches:Count
+                        intermediate:Add((SqlFieldDefinition[])mergedStruct:Clone())
+                    ENDIF
                     LOOP
                 ENDIF
 
                 SqlWorkarea.GoTopChecked(branchRdd)
                 DO WHILE !branchRdd:EoF
                     VAR values := USUAL[]{branchStruct:Length}
-                    ReadNextUnionRow(branchRdd, values)
+                    ReadNextUnionRow(branchRdd, values, mergedStruct)
                     unionRows:Add(values)
                 ENDDO
                 IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
@@ -104,11 +115,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF streamAll
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingUnionAll)
                 VAR values := USUAL[]{mergedStruct:Length}
-                FOREACH VAR cursor IN cursors
-                    VAR source := cursor:GetRddRequired()
+                FOR VAR branchIndex := 0 TO cursors:Count - 1
+                    VAR source := cursors[branchIndex]:GetRddRequired()
                     SqlWorkarea.GoTopChecked(source)
                     DO WHILE !source:EoF
-                        ReadNextUnionRow(source, values)
+                        ReadNextUnionRow(source, values, mergedStruct, intermediate, branchIndex)
                         SqlCursor.AppendResult(resultRdd, mergedStruct, values)
                         rowCount++
                     ENDDO
@@ -161,14 +172,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
             VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
             orderFieldIndices[orderIndex + 1] := fieldIndex
-            // Compare at the merged width and scale, including secondary key ties.
-            VAR column := firstStruct[fieldIndex]
-            IF column:FieldType == DbFieldType.Character .OR. column:FieldType == DbFieldType.VarChar .OR. ;
-               column:FieldType == DbFieldType.Number .OR. column:FieldType == DbFieldType.Float
-                FOREACH VAR row IN unionRows
-                    row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], column)
-                NEXT
-            ENDIF
         NEXT
 
         VAR orderedRows := List<INT>{unionRows:Count}
@@ -192,30 +195,51 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[]) AS VOID
+    PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
+        intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
         FOR LOCAL fieldIndex := 1 AS INT TO values:Length
             VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
-            values[fieldIndex] := IIF(IsNil(fieldValue) .OR. fieldValue:IsNull, NULL, fieldValue)
+            IF IsNil(fieldValue) .OR. fieldValue:IsNull
+                values[fieldIndex] := NULL
+                LOOP
+            ENDIF
+            IF intermediate != NULL
+                FOR VAR stepIndex := Math.Max(0, branchIndex - 1) TO intermediate:Count - 1
+                    fieldValue := SqlSelectProjection.UnionValue(fieldValue, intermediate[stepIndex][fieldIndex])
+                NEXT
+            ENDIF
+            values[fieldIndex] := SqlSelectProjection.UnionValue(fieldValue, schema[fieldIndex])
         NEXT
         SqlWorkarea.SkipChecked(branchRdd, 1)
         RETURN
 
-    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[]) AS VOID
+    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[], ;
+        rows AS List<USUAL[]>) AS LOGIC
+        LOCAL changed := FALSE AS LOGIC
         IF mergedSchema:Length != nextSchema:Length
-            THROW Error{"UNION branches must return the same number of columns"}
+            THROW SqlErrors.Create(SqlErrorCode.IncompatibleUnion, "UNION branches must return the same number of columns")
         ENDIF
         FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
             LOCAL firstField := mergedSchema[fieldIndex] AS SqlFieldDefinition
             LOCAL nextField := nextSchema[fieldIndex] AS SqlFieldDefinition
-            IF !TryWidenFieldDefinitions(firstField, nextField, OUT VAR mergedField)
+            IF !TryUnionField(firstField, nextField, OUT VAR mergedField)
                 LOCAL firstType := firstField:TypeCode AS STRING
                 LOCAL nextType := nextField:TypeCode AS STRING
-                THROW Error{"UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType}
+                THROW SqlErrors.Create(SqlErrorCode.IncompatibleUnion, ;
+                    "UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType)
+            ENDIF
+            IF rows != NULL .AND. (firstField:FieldType != mergedField:FieldType .OR. firstField:Width != mergedField:Width .OR. ;
+               firstField:Decimals != mergedField:Decimals)
+                // Discard the old hash keys whenever an earlier row is converted.
+                changed := TRUE
+                FOREACH VAR row IN rows
+                    row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], mergedField)
+                NEXT
             ENDIF
             mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;
                 mergedField:Width, mergedField:Decimals, firstField:Alias, (LONG)mergedField:Flags}
         NEXT
-        RETURN
+        RETURN changed
 
     PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS SqlFieldDefinition[], ;
         longFieldNames := NULL AS List<STRING>) AS INT

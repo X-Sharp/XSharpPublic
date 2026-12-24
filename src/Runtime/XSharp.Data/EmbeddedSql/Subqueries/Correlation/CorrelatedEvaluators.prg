@@ -285,6 +285,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
                     THROW SqlErrors.MultipleScalarRows()
                 ENDIF
                 IF branchHasRow
+                    branchValue := SqlSelectProjection.UnionValue(branchValue, SELF:_mergedField)
                     IF !hasMatch
                         hasMatch := TRUE
                         matchedValue := branchValue
@@ -296,7 +297,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             IF !hasMatch
                 RETURN SqlValue.NullValue
             ENDIF
-            RETURN SqlSelectProjection.UnionValue(matchedValue, SELF:_mergedField)
+            RETURN matchedValue
         ENDIF
 
         IF SELF:_isStatic

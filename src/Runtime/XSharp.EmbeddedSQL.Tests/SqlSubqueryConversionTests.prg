@@ -115,10 +115,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     p.id IN (SELECT d.amount FROM cv_dbl d WHERE d.id=p.id UNION SELECT amount FROM cv_num) AS corr, ;
                     p.id IN (SELECT amount FROM cv_num WHERE amount=p.id UNION SELECT amount FROM cv_dbl) AS independent ;
                     FROM cv_rows p WHERE p.id=1 INTO CURSOR cv_out
-                VerifyTable(1, "Mixed Double and Numeric arms use the merged scale", TRUE, {{10,TRUE,TRUE}})
+                VerifyTable(1, "Leading Double retains precision and leading Numeric applies its scale", TRUE, {{14,FALSE,TRUE}})
                 SELECT CAST(1.40 AS B(0)) AS val, 1 AS pos FROM cv_dbl UNION ALL ;
                     SELECT CAST(1 AS N(6,0)), 2 FROM cv_dbl ORDER BY val,pos INTO CURSOR cv_out
-                VerifyTable(2, "Merged scale precedes ordering", TRUE, {{1,1},{1,2}})
+                VerifyTable(2, "Double precision precedes ordering", TRUE, {{1,2},{1.4,1}})
                 SELECT id IN (SELECT CAST(1.40 AS N(6,0)) FROM cv_src) AS fixedval, ;
                     id IN (SELECT CAST(1.40+0 AS N(6,0)) FROM cv_src) AS fixedexpr, ;
                     id IN (SELECT CAST(amt AS N(6,0)) FROM cv_src) AS fieldval, ;
@@ -148,6 +148,91 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.Equal(IIF(row == 1, 11, IIF(row == 2, 1, 0)), (INT)FieldGet(3))
                 NEXT
             })
+            RETURN
+
+        PRIVATE STATIC INITONLY NumericFields := <STRING>{"ni","zn","nf","nb","ny"} AS STRING[]
+        PRIVATE STATIC INITONLY UnionTypes := <STRING>{"INFBY","NNNN-","FFFF-","BBBB-","Y---Y"} AS STRING[]
+        PRIVATE STATIC INITONLY UnionWidths := <INT>{4,11,11,8,8, 11,8,10,20,0, 11,10,10,20,0, 8,8,8,8,0, 8,0,0,0,8} AS INT[]
+        PRIVATE STATIC INITONLY NumericScales := <INT>{0,3,4,5,4} AS INT[]
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnionNumericTypes(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cv_types (ni I, zn N(8,3) NULL, nf F(10,4), nb B(5), ny Y)
+                INSERT INTO cv_types VALUES (1,1.234,1.2345,1.23456,$1.2345)
+                FOR VAR i := 1 TO NumericFields:Length
+                    FOR VAR j := 1 TO NumericFields:Length
+                        VAR sql := "SELECT " + NumericFields[i] + " FROM cv_types UNION ALL SELECT " + NumericFields[j] + " FROM cv_types INTO CURSOR cv_out"
+                        VAR code := UnionTypes[i]:Substring(j-1, 1)
+                        IF code == "-"
+                            Check.Equal(1851u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                        ELSE
+                            __SqlSelect(sql)
+                            VerifySchemaColumn(DbStruct(), 1, code, UnionWidths[(i-1)*5+j], Math.Max(NumericScales[i],NumericScales[j]), i==2 .OR. j==2)
+                            Check.Equal(2, (INT)_TALLY)
+                        ENDIF
+                    NEXT
+                NEXT
+                FOREACH VAR projection IN <STRING>{"ni,ny","zn","nb","nf","'text'"}
+                    VAR sql := "SELECT ny FROM cv_types WHERE .F. UNION SELECT " + projection + " FROM cv_types WHERE .F. INTO CURSOR cv_bad"
+                    Check.Equal(1851u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                    Check.False(Used("cv_bad"))
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnionConversions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cv_scale (n1 N(6,0), b1 B(0), n2 N(6,2))
+                INSERT INTO cv_scale VALUES (1,1.40,1.25)
+                SELECT n1 FROM cv_scale UNION SELECT b1 FROM cv_scale INTO CURSOR cv_out
+                VerifyTable(1, "Round before distinct", TRUE, {{1}})
+                SELECT b1 FROM cv_scale UNION SELECT n1 FROM cv_scale ORDER BY 1 INTO CURSOR cv_out
+                VerifyTable(2, "Double retains precision", TRUE, {{1},{1.4}})
+                SELECT n1 FROM cv_scale UNION ALL SELECT b1 FROM cv_scale UNION ALL SELECT n2 FROM cv_scale INTO CURSOR cv_all
+                VerifySchemaColumn(DbStruct(), 1, "N", 20, 2, FALSE)
+                VerifyTable(3, "Intermediate scale survives final widening", TRUE, {{1},{1},{1.25}})
+                SELECT n1 FROM cv_scale UNION SELECT b1 FROM cv_scale UNION ALL SELECT n1 FROM cv_scale INTO CURSOR cv_out
+                VerifyTable(2, "Only the first merge removes duplicates", TRUE, {{1},{1}})
+                SELECT n1 FROM cv_scale UNION ALL SELECT b1 FROM cv_scale UNION SELECT n2 FROM cv_scale ORDER BY 1 INTO CURSOR cv_out
+                VerifyTable(2, "Distinct after widening", TRUE, {{1},{1.25}})
+                SELECT n1 FROM cv_scale UNION SELECT n1 FROM cv_scale UNION SELECT b1 FROM cv_scale UNION SELECT n2 FROM cv_scale INTO CURSOR cv_out
+                VerifyTable(2, "Rebuild distinct keys across width and scale changes", TRUE, {{1},{1.25}})
+                SELECT (SELECT a.n1 FROM cv_scale a WHERE a.n1=p.n1 UNION SELECT b1 FROM cv_scale) AS val FROM cv_scale p INTO CURSOR cv_out
+                VerifyTable(1, "Correlated scalar counts rows after conversion", TRUE, {{1}})
+                SELECT CAST(v AS N(9,5)) FROM (SELECT CAST(1.23451 AS B) AS v FROM cv_scale UNION ALL ;
+                    SELECT 1.23 FROM cv_scale) u WHERE v>1.23 INTO CURSOR cv_out
+                VerifyTable(1, "Derived table retains Double precision", TRUE, {{1.23451}})
+                CREATE CURSOR cv_dest (val N(10,5))
+                INSERT INTO cv_dest SELECT b1 FROM cv_scale UNION ALL SELECT n1 FROM cv_scale
+                SELECT val FROM cv_dest ORDER BY val INTO CURSOR cv_out
+                VerifyTable(2, "Insert preserves Double values", TRUE, {{1},{1.4}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnionLargeFields(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cv_mixed (txt C(3), rawtxt C(4) NOCPTRANS, vtxt V(6) NULL, note M, binval Q(5), blobval W, obj G)
+                APPEND BLANK
+                SELECT vtxt FROM cv_mixed UNION ALL SELECT rawtxt FROM cv_mixed INTO CURSOR cv_out
+                VAR schema := DbStruct()
+                VerifySchemaColumn(schema, 1, "V", 6, 0, TRUE)
+                Check.True(((LONG)((ARRAY)schema[1])[6] & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Binary) != 0)
+                SELECT txt FROM cv_mixed UNION ALL SELECT note FROM cv_mixed INTO CURSOR cv_out
+                VerifySchemaColumn(DbStruct(), 1, "M", 4, 0, FALSE)
+                SELECT binval FROM cv_mixed WHERE .F. UNION ALL SELECT blobval FROM cv_mixed WHERE .F. INTO CURSOR cv_out
+                VerifySchemaColumn(DbStruct(), 1, "W", 4, 0, FALSE)
+                SELECT obj FROM cv_mixed WHERE .F. UNION ALL SELECT obj FROM cv_mixed WHERE .F. INTO CURSOR cv_out
+                VerifySchemaColumn(DbStruct(), 1, "G", 4, 0, FALSE)
+                FOREACH VAR column IN <STRING>{"note","obj","blobval"}
+                    VAR sql := "SELECT " + column + " FROM cv_mixed WHERE .F. UNION SELECT " + column + " FROM cv_mixed WHERE .F. INTO CURSOR cv_bad"
+                    Check.Equal(34u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                    Check.False(Used("cv_bad"))
+                NEXT
+                Check.Equal(1851u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT txt FROM cv_mixed UNION SELECT binval FROM cv_mixed INTO CURSOR cv_bad") }):SubCode)
+            }, disabled)
             RETURN
     END CLASS
 END NAMESPACE

@@ -71,10 +71,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 UPDATE sp_keys SET id=1
                 SELECT LEN((SELECT d.txt FROM sp_data d WHERE d.id=p.id UNION ALL ;
                         SELECT e.txt FROM sp_var e WHERE e.id=9)) AS varying, ;
-                    LEN((SELECT ALLTRIM(d.txt) FROM sp_data d WHERE d.id=p.id UNION ;
+                    LEN((SELECT ALLTRIM(d.txt) FROM sp_data d WHERE d.id=p.id UNION ALL ;
                         SELECT CAST(e.txt AS M) FROM sp_var e WHERE e.id=9)) AS memoLen ;
                     FROM sp_keys p INTO CURSOR sp_out
                 VerifyTable(1, "Merged Varchar and Memo widths", TRUE, {{1,6}})
+                Check.Equal(34u, Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT (" + fixedArm + " UNION SELECT CAST(txt AS M) FROM sp_var WHERE id=9) FROM sp_keys p INTO CURSOR sp_out")
+                }):SubCode)
                 SELECT txt AS code, 1 AS pos FROM sp_data WHERE id=1 UNION ALL ;
                     SELECT txt, 2 FROM sp_var ORDER BY code,pos INTO CURSOR sp_out
                 VerifyTable(2, "Sort by the merged Varchar before the secondary key", TRUE, {{"A",1},{"A",2}})

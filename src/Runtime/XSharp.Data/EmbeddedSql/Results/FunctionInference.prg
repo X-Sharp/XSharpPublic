@@ -93,6 +93,69 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN TRUE
 
+    // Only constrain positions with a known VFP signature. Unknown argument
+    // types and callbacks are left to the evaluator.
+    INTERNAL STATIC METHOD ArgumentTypes(kind AS XTokenType, index AS INT) AS STRING
+        SWITCH kind
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_SUBSTR
+        CASE XTokenType.FN_REPLICATE
+            RETURN IIF(index == 0, "CVMQW", "INFBY")
+        CASE XTokenType.FN_LEN
+        CASE XTokenType.FN_ASC
+        CASE XTokenType.FN_VAL
+        CASE XTokenType.FN_UPPER
+        CASE XTokenType.FN_LOWER
+        CASE XTokenType.FN_PROPER
+        CASE XTokenType.FN_ALLTRIM
+        CASE XTokenType.FN_LTRIM
+        CASE XTokenType.FN_RTRIM
+        CASE XTokenType.FN_TRIM
+        CASE XTokenType.FN_CTOD
+        CASE XTokenType.FN_STOD
+        CASE XTokenType.FN_CTOT
+            RETURN IIF(index == 0, "CVMQW", NULL)
+        CASE XTokenType.FN_SPACE
+        CASE XTokenType.FN_CHR
+        CASE XTokenType.FN_STR
+        CASE XTokenType.FN_ABS
+        CASE XTokenType.FN_INT
+        CASE XTokenType.FN_ROUND
+        CASE XTokenType.FN_MOD
+        CASE XTokenType.FN_FLOOR
+        CASE XTokenType.FN_CEILING
+        CASE XTokenType.FN_SIGN
+        CASE XTokenType.FN_SQRT
+        CASE XTokenType.FN_EXP
+        CASE XTokenType.FN_LOG
+        CASE XTokenType.FN_LOG10
+            RETURN "INFBY"
+        CASE XTokenType.FN_DTOT
+            RETURN "D"
+        CASE XTokenType.FN_TTOD
+            RETURN "T"
+        CASE XTokenType.FN_YEAR
+        CASE XTokenType.FN_MONTH
+        CASE XTokenType.FN_DAY
+        CASE XTokenType.FN_HOUR
+        CASE XTokenType.FN_MINUTE
+        CASE XTokenType.FN_SEC
+        CASE XTokenType.FN_DTOS
+        CASE XTokenType.FN_DTOC
+        CASE XTokenType.FN_GOMONTH
+        CASE XTokenType.FN_DOW
+        CASE XTokenType.FN_WEEK
+            RETURN IIF(index == 0, "DT", "INFBY")
+        END SWITCH
+        RETURN NULL
+
+    INTERNAL STATIC METHOD ValidateArgument(accepted AS STRING, code AS STRING) AS VOID
+        IF !String.IsNullOrEmpty(code) .AND. code != "X" .AND. !accepted:Contains(code)
+            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
         SWITCH tokenType
         CASE XTokenType.FN_UPPER

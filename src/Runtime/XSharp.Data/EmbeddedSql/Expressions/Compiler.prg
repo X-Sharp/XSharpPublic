@@ -42,7 +42,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ValidateLogicalOperand(expression, context, SqlErrorCode.InvalidWhereClause)
         RETURN CompileOperand(expression, context, facts, TRUE)
 
-    PRIVATE STATIC METHOD ValidateLogicalOperand(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD ValidateLogicalOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, code AS SqlErrorCode) AS VOID
         VAR operand := SqlExpressionContext.Unwrap(expression)
         IF operand IS SqlLogicExpressionContext VAR logicExpr

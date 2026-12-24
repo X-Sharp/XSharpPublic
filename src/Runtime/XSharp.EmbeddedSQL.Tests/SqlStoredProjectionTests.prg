@@ -280,5 +280,59 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Typed NULL is valid", TRUE, {{1},{2}})
             }, disabled)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NestedProjectionValidation(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sp_target (id I, qty I NULL)
+                INSERT INTO sp_target VALUES (1,15)
+                INSERT INTO sp_target VALUES (2,25)
+                CREATE CURSOR sp_src (kid I, txt C(6))
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        INSERT INTO sp_src VALUES (1,'abc')
+                        INSERT INTO sp_src VALUES (2,'def')
+                    ENDIF
+                    FOREACH VAR expr IN <STRING>{"ABS(kid+'x')", "ROUND(kid+'x',0)", "SUM(ABS(kid+'x'))", ;
+                        "CAST(kid+'x' AS N(6,0))", "ABS(kid+'x')=1"}
+                        VAR sql := "SELECT " + expr + " FROM sp_src WHERE .F. INTO CURSOR sp_bad"
+                        Check.Equal(107u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                        Check.False(Used("sp_bad"))
+                    NEXT
+                    FOREACH VAR expr IN <STRING>{"LEN(kid)", "UPPER(kid)", "ABS(txt)", "LEFT(txt,txt)", ;
+                        "YEAR(kid)", "ROUND(txt,0)", "IIF(kid,1,2)"}
+                        VAR sql := "SELECT " + expr + " FROM sp_src WHERE .F. INTO CURSOR sp_bad"
+                        Check.Equal(11u, Check.ThrowsAny<Error>({ => __SqlSelect(sql) }):SubCode)
+                    NEXT
+                    Check.Equal(9u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT kid*txt FROM sp_src WHERE .F. INTO CURSOR sp_bad") }):SubCode)
+                    DbSelectArea("sp_target")
+                    DbGoTo(2)
+                    _TALLY := 77
+                    Check.Equal(107u, Check.ThrowsAny<Error>({ =>
+                        UPDATE sp_target SET qty=(SELECT ABS(kid+'x') FROM sp_src WHERE .F.)
+                    }):SubCode)
+                    Check.Equal(1532u, Check.ThrowsAny<Error>({ =>
+                        UPDATE sp_target SET qty=99 WHERE NOT EXISTS (SELECT CAST(CAST(kid AS D) AS C(10)) FROM sp_src WHERE .F.)
+                    }):SubCode)
+                    Check.Equal(11u, Check.ThrowsAny<Error>({ =>
+                        DELETE FROM sp_target WHERE NOT EXISTS (SELECT LEN(kid) FROM sp_src WHERE .F.)
+                    }):SubCode)
+                    Check.Equal(11u, Check.ThrowsAny<Error>({ =>
+                        DELETE FROM sp_target WHERE NOT EXISTS (SELECT LEN(kid) FROM sp_src WHERE kid=id AND .F.)
+                    }):SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.Equal(2, (INT)RecNo())
+                    SELECT id,qty,DELETED() FROM sp_target ORDER BY id INTO CURSOR sp_out
+                    VerifyTable(2, "Preparation failures leave the target intact", TRUE, {{1,15,FALSE},{2,25,FALSE}})
+                NEXT
+                SELECT id FROM sp_target WHERE NOT EXISTS (SELECT LEN(kid) FROM sp_src WHERE kid=id AND kid=99) ORDER BY id INTO CURSOR sp_out
+                VerifyTable(2, "Data-dependent correlated EXISTS ignores its projection", TRUE, {{1},{2}})
+                SELECT IIF(.F.,LEN(kid),1), ICASE(.T.,2,LEN(kid)>0,3,4),CAST(NULL+kid AS I) FROM sp_src WHERE kid=1 INTO CURSOR sp_out
+                VerifyTable(1, "Lazy branches and typed NULL remain valid", TRUE, {{1,2,NULL}})
+                Check.Equal(11u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT kid FROM sp_src WHERE LEN(kid)>0 INTO CURSOR sp_bad") }):SubCode)
+                UPDATE sp_target SET qty=qty+1 WHERE NOT EXISTS (SELECT LEN(txt) FROM sp_src WHERE .F.)
+                Check.Equal(2, (INT)_TALLY)
+            }, disabled)
+            RETURN
     END CLASS
 END NAMESPACE

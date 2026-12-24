@@ -581,7 +581,17 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN SqlValue.NullValue
         ENDIF
         IF SELF:ValueEvaluator != NULL
-            RETURN SELF:ValueEvaluator:Eval(arguments)
+            TRY
+                RETURN SELF:ValueEvaluator:Eval(arguments)
+            CATCH failure AS Exception WHEN RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SqlErrors.IsFatalOrStorageException(failure)
+                FOR VAR i := 1 TO arguments:Length
+                    VAR accepted := SqlFunctionInference.ArgumentTypes(SELF:FunctionToken:Type, i - 1)
+                    IF accepted != NULL .AND. !IsUnknown(arguments[i])
+                        SqlFunctionInference.ValidateArgument(accepted, ValType(arguments[i]))
+                    ENDIF
+                NEXT
+                THROW
+            END TRY
         ENDIF
         IF SELF:Items:Count == 1 .AND. SqlAggregateState.IsSupported(SELF:FunctionToken:Type)
             THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Function '" + SELF:FunctionToken:Text + "' is not found.")

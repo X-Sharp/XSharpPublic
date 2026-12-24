@@ -15,7 +15,7 @@ using System.Text
 abstract class XSharp.VFP.Abstract inherit XSharp.VFP.Empty
     property Name       as string auto
     property BaseClass  as string auto
-    property @@Class    as string auto := ClassName(SELF)
+    property @@Class    as string auto
     property ClassLibrary as string auto
     property Comment    as string auto
     property Parent     as object auto
@@ -29,7 +29,7 @@ abstract class XSharp.VFP.Abstract inherit XSharp.VFP.Empty
     PROTECTED OVERRIDE METHOD _InitProperties AS VOID
         var info := FoxClassInfo.Get(SELF:GetType())
         SELF:Name           := info:Name
-        SELF:Class          := ClassName(SELF)
+        SELF:Class          := info:Name
         SELF:ParentClass    := info:ParentClass
         SELF:ClassLibrary   := info:ClassLibrary
         SELF:Comment        := ""
@@ -39,8 +39,8 @@ abstract class XSharp.VFP.Abstract inherit XSharp.VFP.Empty
 end class
 
 /// <summary>
-/// The default values of the VFP properties Name, BaseClass, ParentClass and ClassLibrary for a type.
-/// Like in VFP the names start with an upper case letter, the rest is lower case.
+/// The default values of the VFP properties Name, Class, BaseClass, ParentClass and ClassLibrary for a type.
+/// Like in VFP the names start with an upper case letter, the rest is lower case: Myclass for the class MyClass.
 /// </summary>
 internal sealed class XSharp.VFP.FoxClassInfo
     private static cache := ConcurrentDictionary<System.Type, FoxClassInfo>{} as ConcurrentDictionary<System.Type, FoxClassInfo>

@@ -102,12 +102,16 @@ begin namespace XSharp.VFP.Tests
         [InlineData("Custom",       "Custom",       "Custom",       "")];
         [InlineData("NamesChild",   "Nameschild",   "Custom",       "Custom")];
         [InlineData("NamesGrandChild", "Namesgrandchild", "Custom", "Nameschild")];
+        [InlineData("CusTom",       "Custom",       "Custom",       "")];
+        [InlineData("NAMESCHILD",   "Nameschild",   "Custom",       "Custom")];
+        [InlineData("Names_Child2nd", "Names_child2nd", "Custom",   "Custom")];
+        [InlineData("_namesChild",  "_nameschild",  "Custom",       "Custom")];
         [InlineData("Collection",   "Collection",   "Collection",   "")];
         [InlineData("NamesCollection", "Namescollection", "Collection", "Collection")];
         method ClassNameProperties(cCreate as string, cName as string, cBaseClass as string, cParentClass as string) as void
             local uObject as usual
             uObject := CreateObject(cCreate)
-            Assert.Equal(cName:ToUpper(), (string) uObject.Class)     // upper case in X#
+            Assert.Equal(cName, (string) uObject.Class)
             Assert.Equal(cName, (string) uObject.Name)
             Assert.Equal(cBaseClass, (string) uObject.BaseClass)
             Assert.Equal(cParentClass, (string) uObject.ParentClass)
@@ -127,13 +131,17 @@ begin namespace XSharp.VFP.Tests
             Assert.Equal("given", (string) CreateObject("NamesGiven").Name)
             uObject.AddObject("oChild", "NamesChild")
             Assert.Equal("OCHILD", (string) uObject.oChild.Name)
-            Assert.Equal("NAMESCHILD", (string) uObject.oChild.Class)
+            Assert.Equal("Nameschild", (string) uObject.oChild.Class)
         end method
     end class
 
     class NamesChild inherit Custom
     end class
     class NamesGrandChild inherit NamesChild
+    end class
+    class Names_Child2nd inherit Custom
+    end class
+    class _namesChild inherit Custom
     end class
     class NamesCollection inherit XSharp.VFP.Collection
     end class

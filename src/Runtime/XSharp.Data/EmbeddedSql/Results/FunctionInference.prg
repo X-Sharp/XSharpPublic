@@ -321,7 +321,8 @@ INTERNAL STRUCTURE SqlFunctionInference
             table ??= source
             RETURN String.Equals(source, table, StringComparison.OrdinalIgnoreCase)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
-            IF !host .AND. !SqlFunctionMetadata.IsSqlScalar(fn)
+            IF !host .AND. !SqlFunctionMetadata.IsSqlScalar(fn) .AND. ;
+               !(arithmetic .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlFunctionClassification.IsPureFunction(fn))
                 RETURN FALSE
             ENDIF
         ELSEIF !(expression IS SqlCompareExpressionContext .OR. expression IS SqlIsNullExpressionContext .OR. ;

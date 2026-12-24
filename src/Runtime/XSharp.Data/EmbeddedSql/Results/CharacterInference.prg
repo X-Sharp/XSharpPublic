@@ -19,6 +19,16 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         IF SqlExpressionAnalysis.TryExtractIntLiteral(expr, OUT amount)
             RETURN TRUE
         ENDIF
+        // LEN of a fixed-width expression measures its declared capacity
+        // during sizing, even through TRIM. Row evaluation uses the actual text.
+        IF SqlExpressionContext.Unwrap(expr) IS SqlFunctionCallExpressionContext VAR fn .AND. ;
+           fn:FunctionToken:Type == XTokenType.FN_LEN .AND. fn:Exprs:Count == 1
+            VAR field := inference:Argument(fn:Exprs[0])
+            IF field?:FieldType == DbFieldType.Character
+                amount := TextWidth(inference, fn:Exprs[0], field)
+                RETURN TRUE
+            ENDIF
+        ENDIF
         IF inference:TrySample(expr, OUT VAR value, TRUE)
             IF SqlExpressionPlan.IsUnknown(value)
                 amount := 0
@@ -33,6 +43,10 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
 
     INTERNAL STATIC METHOD ValidateDimension(kind AS XTokenType, index AS INT, arg AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
         SWITCH kind
+        CASE XTokenType.FN_STRTRAN
+            IF (index == 3 .OR. index == 4) .AND. Dimension(inference, arg, OUT VAR limit) .AND. (limit == 0 .OR. limit < -1)
+                THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+            ENDIF
         CASE XTokenType.FN_STR
             IF index > 0 .AND. Dimension(inference, arg, OUT VAR format) .AND. (format < 0 .OR. format > IIF(index == 1, 237, 18))
                 THROW SqlErrors.Create(SqlErrorCode.InvalidStrFormat, "Width or decimal place argument is invalid.")
@@ -125,19 +139,59 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         END SWITCH
         RETURN NULL
 
+    PRIVATE STATIC METHOD FixedDimension(inference AS SqlFunctionInference, expr AS SqlExpressionContext, size OUT INT) AS LOGIC
+        size := 0
+        RETURN SqlExpressionAnalysis.IsConstantArithmetic(expr) .AND. Dimension(inference, expr, OUT size)
+
+    // A scalar can be shorter than its projected capacity. Keep its actual
+    // length when the dimension varies or a slice can run past the source.
+    INTERNAL STATIC METHOD VariableText(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS LOGIC
+        VAR args := fn:Exprs
+        VAR kind := fn:FunctionToken:Type
+        SWITCH kind
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_SUBSTR
+            IF args:Count >= 2
+                IF !FixedDimension(inference, args[1], OUT VAR size) .OR. size <= 0
+                    RETURN TRUE
+                ENDIF
+                VAR source := inference:Argument(args[0])
+                IF source == NULL .OR. source:FieldType != DbFieldType.Character .OR. size > TextWidth(inference, args[0], source)
+                    RETURN TRUE
+                ENDIF
+                RETURN args:Count > 2 .AND. (!FixedDimension(inference, args[2], OUT VAR length) .OR. length <= 0)
+            ENDIF
+        CASE XTokenType.FN_STRTRAN
+            IF args:Count >= 2
+                VAR search := inference:Argument(args[1])
+                RETURN args:Count < 3 .OR. search == NULL .OR. ;
+                    TextWidth(inference, args[1], search) != TextWidth(inference, args[2], inference:Argument(args[2]))
+            ENDIF
+        CASE XTokenType.FN_STUFF
+            RETURN args:Count == 4 .AND. (!SqlExpressionAnalysis.IsConstantArithmetic(args[1]) .OR. ;
+                !SqlExpressionAnalysis.IsConstantArithmetic(args[2]) .OR. !(args[3] IS SqlLiteralExpressionContext))
+        CASE XTokenType.FN_SPACE
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
+        CASE XTokenType.FN_STR
+        CASE XTokenType.FN_REPLICATE
+            VAR index := IIF(kind == XTokenType.FN_SPACE, 0, 1)
+            RETURN args:Count > index .AND. (!FixedDimension(inference, args[index], OUT VAR width) .OR. width <= 0)
+        END SWITCH
+        RETURN FALSE
+
     PRIVATE STATIC METHOD TranslationField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
         VAR args := fn:Exprs
         VAR expr := SqlExpressionContext.Unwrap(args[0])
         DO WHILE expr IS SqlFunctionCallExpressionContext VAR trim .AND. trim:Exprs?:Count == 1
-            SWITCH trim:FunctionToken:Type
-            CASE XTokenType.FN_ALLTRIM
-            CASE XTokenType.FN_TRIM
-            CASE XTokenType.FN_LTRIM
-            CASE XTokenType.FN_RTRIM
-                expr := SqlExpressionContext.Unwrap(trim:Exprs[0])
-            OTHERWISE
-                RETURN NULL
-            END SWITCH
+            VAR kind := trim:FunctionToken:Type
+            IF kind != XTokenType.FN_ALLTRIM .AND. kind != XTokenType.FN_TRIM .AND. ;
+               kind != XTokenType.FN_LTRIM .AND. kind != XTokenType.FN_RTRIM
+                EXIT
+            ENDIF
+            expr := SqlExpressionContext.Unwrap(trim:Exprs[0])
         ENDDO
         IF !inference:TrySample(expr, OUT VAR value, TRUE) .OR. !value:IsString .OR. ;
            !inference:TrySample(args[1], OUT VAR search, TRUE) .OR. !search:IsString
@@ -154,6 +208,9 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         IF width < 0 .OR. inserted < 0 .OR. (args:Count >= 4 .AND. !Dimension(inference, args[3], OUT start)) .OR. ;
            (args:Count >= 5 .AND. !Dimension(inference, args[4], OUT count))
             RETURN NULL
+        ENDIF
+        IF count == -1
+            count := Int32.MaxValue
         ENDIF
         // Count non-overlapping replacements without allocating the expanded text.
         VAR text := (STRING)value

@@ -18,13 +18,13 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     // A materialized subquery must preserve the same expression value as a direct scan.
-    PRIVATE STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+    PRIVATE STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, inference AS SqlFunctionInference, ;
         kind := SqlInMemorySubqueryKind.Scalar AS SqlInMemorySubqueryKind) AS SqlFieldDefinition
         IF column == NULL
             RETURN NULL
         ENDIF
         VAR operand := SqlExpressionContext.Unwrap(expression)
-        IF column:FieldType == DbFieldType.Character .AND. HasVariableTextResult(operand)
+        IF column:FieldType == DbFieldType.Character .AND. HasVariableTextResult(operand, inference)
             RETURN SqlFieldDefinition{column:Name, "V", column:Width, 0, column:Alias, (LONG)column:Flags}
         ENDIF
         // Membership uses raw row expressions but compares constants and aggregates at the projected scale.
@@ -42,15 +42,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Preserve the actual expression length through a temporary cursor. Explicit casts and
     // fixed-width fields already carry their padding, even inside another expression.
-    PRIVATE STATIC METHOD HasVariableTextResult(expression AS SqlExpressionContext) AS LOGIC
+    PRIVATE STATIC METHOD HasVariableTextResult(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext VAR literal
             RETURN literal:Token:Type == XTokenType.STRING_CONST .AND. literal:DecodeString():Length == 0
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
-            RETURN HasVariableTextResult(aggregate:Argument)
+            RETURN HasVariableTextResult(aggregate:Argument, inference)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            RETURN HasVariableTextResult(binary:Left) .OR. HasVariableTextResult(binary:Right)
+            RETURN HasVariableTextResult(binary:Left, inference) .OR. HasVariableTextResult(binary:Right, inference)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlVfpDialectEvaluator.VariableText(fn, inference)
+                RETURN TRUE
+            ENDIF
             SWITCH fn:FunctionToken:Type
             CASE XTokenType.FN_UPPER
             CASE XTokenType.FN_LOWER
@@ -59,7 +62,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             CASE XTokenType.FN_RIGHT
             CASE XTokenType.FN_REPLICATE
             CASE XTokenType.FN_SUBSTR
-                RETURN fn:Exprs:Count > 0 .AND. HasVariableTextResult(fn:Exprs[0])
+                RETURN fn:Exprs:Count > 0 .AND. HasVariableTextResult(fn:Exprs[0], inference)
+            CASE XTokenType.FN_STUFF
+            CASE XTokenType.FN_STRTRAN
+                RETURN RuntimeState.Dialect == XSharpDialect.FoxPro .AND. fn:Exprs:Count > 0 .AND. HasVariableTextResult(fn:Exprs[0], inference)
             CASE XTokenType.FN_ALLTRIM
             CASE XTokenType.FN_LTRIM
             CASE XTokenType.FN_RTRIM
@@ -96,7 +102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR inference := BranchInference(query, outerScope)
             VAR merged := inference:ProjectionField(query:SelectList[0], OUT VAR _, OUT VAR _)
             IF merged == NULL .OR. query:UnionBranches == NULL .OR. query:UnionBranches:Count == 0
-                RETURN SubqueryOutputField(query:SelectList[0], merged)
+                RETURN SubqueryOutputField(query:SelectList[0], merged, inference)
             ENDIF
             FOREACH VAR branch IN query:UnionBranches
                 IF branch:SelectList:Count != 1 .OR. !OpenInferenceTables(branch, openedTables)

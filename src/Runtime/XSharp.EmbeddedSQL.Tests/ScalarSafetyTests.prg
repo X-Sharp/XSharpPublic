@@ -99,13 +99,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD MemoAliasChange(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
-                PRIVATE wanted := 7
+                PRIVATE wanted := 7, lateWidth := 0
                 VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
                 VAR executions := SqlOptimizationCount("ScalarExecutions")
-                // ABS needs the host evaluator and keeps the width dynamic. Opening m must
+                // A caller variable keeps the width dynamic. Opening m must
                 // validate m.wanted again even though it repeats the first key.
                 VAR failure := Check.ThrowsAny<Error>({ =>
-                    SELECT SPACE(ABS(o.seq)) AS filler FROM sc_outer o WHERE 7 = ;
+                    SELECT SPACE(ABS(o.seq + lateWidth)) AS filler FROM sc_outer o WHERE 7 = ;
                         (SELECT a.grp FROM sc_left a WHERE a.id = o.id AND a.grp = m.wanted GROUP BY a.grp) INTO CURSOR m
                 })
                 Check.Contains("Unknown table alias in subquery", failure:Message)

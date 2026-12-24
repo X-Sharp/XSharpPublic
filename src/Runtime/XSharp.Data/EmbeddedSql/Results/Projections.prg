@@ -196,7 +196,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             column := inference:Samples:ResultField(expression, column)
         ENDIF
         IF subquery
-            column := SubqueryOutputField(expression, column, ;
+            column := SubqueryOutputField(expression, column, inference, ;
                 IIF(membership, SqlInMemorySubqueryKind.ValueList, SqlInMemorySubqueryKind.Scalar))
         ENDIF
         VAR binding := SqlProjectionBinding{expression, column, membership, incompatible}

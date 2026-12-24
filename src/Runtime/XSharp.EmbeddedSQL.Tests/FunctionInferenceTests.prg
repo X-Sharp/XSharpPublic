@@ -59,6 +59,41 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CharacterDimensions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR dim_src (id I, txt C(6))
+                INSERT INTO dim_src VALUES (1,"abc")
+                INSERT INTO dim_src VALUES (2,"ab")
+                SELECT LEFT(txt,ABS(id)), RIGHT(txt,INT(id)), PADR(txt,ABS(id)), ;
+                    REPLICATE(ALLTRIM(txt),ABS(id)), LEFT(txt,LEN(ALLTRIM(txt))), ;
+                    STRTRAN(UPPER(txt),'A','long') ;
+                    FROM dim_src WHERE id<0 INTO CURSOR dim_out
+                VerifySchemaColumn(DbStruct(),6,"C",9,0,FALSE)
+                FOR VAR col := 1 TO 5
+                    VerifySchemaColumn(DbStruct(),col,"C",IIF(col<=3,1,6),0,FALSE)
+                NEXT
+                DbCloseArea()
+                FOREACH VAR expr IN <STRING>{"LEFT(txt,.NULL.)","STR(id,.NULL.)","SPACE(.NULL.)"}
+                    Check.Equal(1890u,Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM dim_src WHERE .F. INTO CURSOR dim_out")
+                    }):SubCode)
+                NEXT
+                Check.Equal(11u,Check.ThrowsAny<Error>({ =>
+                    SELECT STRTRAN(txt,'a','b',1,0) FROM dim_src WHERE .F. INTO CURSOR dim_out
+                }):SubCode)
+                SELECT DISTINCT LEFT(txt,ABS(id)) AS val FROM dim_src ORDER BY 1 INTO CURSOR dim_out
+                VerifyTable(1,"First record sizing before DISTINCT",TRUE,{{"a"}})
+                SELECT LEN((SELECT LEFT(i.txt,8) FROM dim_src i WHERE i.id=p.id)), ;
+                    LEN((SELECT RIGHT(i.txt,0) FROM dim_src i WHERE i.id=p.id)), ;
+                    LEN((SELECT SUBSTR(i.txt,9,1) FROM dim_src i WHERE i.id=p.id)), ;
+                    LEN((SELECT PADR(i.txt,6-i.id) FROM dim_src i WHERE i.id=p.id)), ;
+                    LEN((SELECT CAST(i.txt AS C(8)) FROM dim_src i WHERE i.id=p.id)) ;
+                    FROM dim_src p ORDER BY p.id INTO CURSOR dim_out
+                VerifyTable(2,"Preserve actual scalar lengths",TRUE,{{6,0,0,5,8},{6,0,0,4,8}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CharacterWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sizes (id I, txt C(6), v V(4), note M)

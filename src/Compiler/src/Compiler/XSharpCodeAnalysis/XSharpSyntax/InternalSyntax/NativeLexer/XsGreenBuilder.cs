@@ -218,8 +218,9 @@ namespace XSharp.Syntax.InternalSyntax
                 case XSharpLexer.WS:
                 case XSharpLexer.NL:
                     return IsLineBreakOnly(i) ? XsSyntaxKind.EndOfLineTrivia : XsSyntaxKind.WhitespaceTrivia;
+                case XSharpLexer.SEMI:
+                    return XsSyntaxKind.CommandTextTrivia;      // a ';' statement delimiter at the start of a statement
                 default:
-                    // anything else on the hidden channel (e.g. a ';' statement delimiter at the start of a statement)
                     return XsSyntaxKind.SkippedTokensTrivia;
             }
         }

@@ -477,7 +477,7 @@ namespace XSharp.Syntax.Bridge
                             // not the alias operator (aliasedExpression)
                             return b.OperatorToken.RawKind != XSharpLexer.ALIAS;
                         case Green.InvocationExpressionSyntax inv:
-                            return !IsBound(inv) && ContextBridge.IsMethodCall(inv);
+                            return !IsBound(inv) && ContextBridge.IsMethodCall(inv, parent.Origin.Table.Dialect);
                         case Green.MemberAccessExpressionSyntax m:
                             // an accessMember, not a type written as a member access (its contexts are built from the same node)
                             return !SameNode(parent, child) && !IsBound(m) && ContextBridge.IsAccessMember(m);

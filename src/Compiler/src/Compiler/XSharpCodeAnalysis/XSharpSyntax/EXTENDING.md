@@ -60,7 +60,8 @@ classes, `XsSyntaxFactory`). Example:
    for parts (clauses, lists). Reuse an existing node when the construct is a variant of one (an extra optional token
    field is cheaper than a new node everywhere downstream).
 2. Fields keep **every** token, including keywords and the end-of-statement token (`Eos`): the tree is full fidelity,
-   `Root.ToFullString()` must give the source back byte for byte. Optional parts are `Optional="true"`. Token fields have
+   `Root.ToFullString()` must give the source back byte for byte. No field may have the name of a member of `GreenNode` or
+   `SyntaxNode` (`Width`, `Kind`, `Parent`): it would hide it (CS0108, CS0114). Optional parts are `Optional="true"`. Token fields have
    no `<Kind>` restriction (X# spells many constructs several ways; the parser decides).
 3. Add the node kind by hand to `XsSyntaxKind.cs` after `FirstNodeKind = 1000` (the generator does not create kinds; the
    build fails when one is missing). Never renumber existing kinds.
@@ -97,7 +98,8 @@ Guidelines that the existing code follows:
 - **Both modes**: `XsParseMode.Ide` (editor text, UDC lines still present) and `XsParseMode.Compiler` (preprocessed).
   Parse tests run both.
 - **Nesting**: anything that can nest (blocks, expressions, types) goes through the nesting budget (`EnterLevel`,
-  `MaxNestingDepth` 100, `NestingTooDeepException`). Do not write a recursive helper that bypasses it; deep
+  `MaxNestingDepth`, `NestingTooDeepException`). A construct takes the more levels the more stack the steps behind the parser
+  need for it (the constants below `MaxNestingDepth`). Do not write a recursive helper that bypasses it; deep
   input must give a diagnostic, never a stack overflow (see the `DepthLimit_*` tests).
 - **Tokens and errors**: consume with the helpers of `XsLanguageParser.cs` — `EatToken()`, `EatToken(kind)` (a missing
   token when the kind does not match), `EatIdentifier()`, `EatEos()` (the end of statement, with the rest of the line as

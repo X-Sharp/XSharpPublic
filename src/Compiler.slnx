@@ -100,6 +100,12 @@
       <BuildDependency Project="Compiler/src/Tools/CSharpCodeAnalysis/CSharpCodeAnalysis.csproj" />
       <BuildType Solution="Public|*" Project="Debug" />
     </Project>
+    <Project Path="Compiler/src/Compiler/XSharpSyntax.Ide/XSharpSyntax.Ide.csproj">
+      <BuildDependency Project="Compiler/src/Compiler/XSharpCodeAnalysis/XSharpCodeAnalysis.csproj" />
+      <BuildDependency Project="Compiler/src/Tools/csc/csc.csproj" />
+      <BuildDependency Project="Compiler/src/Tools/CSharpCodeAnalysis/CSharpCodeAnalysis.csproj" />
+      <BuildType Solution="Public|*" Project="Debug" />
+    </Project>
   </Folder>
   <Folder Name="/XSharp/NuGet/">
     <Project Path="Compiler/src/NuGet/XSharp.Compiler.Tools/XSharp.Compiler.Tools.csproj">

@@ -26,6 +26,7 @@
     <ProjectReference Include="..\MacroCompiler\XSharp.MacroCompiler.csproj" />
     <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\XSharp.Data\XSharp.Data.xsproj" />
+    <ProjectReference Include="..\XSharp.Rdd\XSharp.RDD.xsproj" />
     <ProjectReference Include="..\XSharp.RT\XSharp.RT.xsproj" />
     <ProjectReference Include="..\XSharp.VFP\XSharp.VFP.xsproj" />
     <ProjectReference Include="..\XSharp.VO\XSharp.VO.xsproj" />

@@ -193,8 +193,8 @@ namespace XSharp.Syntax.InternalSyntax
             public XsSyntaxKind ContainerKind { get; }
 
             /// <summary>
-            /// The nesting levels around the members (XsLanguageParser.MaxNestingDepth): 0 for the compilation unit, one more per
-            /// container, as the full parse counts one level per member (ParseMember) of a namespace or type. The parser of a slice starts there.
+            /// The nesting levels around the members (XsLanguageParser.MaxNestingDepth): 0 for the compilation unit, MemberLevels
+            /// more per container, as the full parse counts them per member (ParseMember) of a namespace or type. The parser of a slice starts there.
             /// </summary>
             public int Depth { get; }
 
@@ -418,11 +418,11 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 case NamespaceDeclarationSyntax:
                     // every scan stops at the namespace line (IsAtTopLevelOnlyEntity), and a namespace is never inside a type
-                    return new MemberLoop((XsSyntaxKind)node.RawKind, null, false, outer.Depth + 1);
+                    return new MemberLoop((XsSyntaxKind)node.RawKind, null, false, outer.Depth + XsLanguageParser.MemberLevels);
                 case TypeDeclarationSyntax type:
-                    return new MemberLoop(type.Kind, HasEnd(type), true, outer.Depth + 1);
+                    return new MemberLoop(type.Kind, HasEnd(type), true, outer.Depth + XsLanguageParser.MemberLevels);
                 case EnumDeclarationSyntax:
-                    return new MemberLoop(XsSyntaxKind.EnumDeclaration, null, outer.ScanCrosses || ScanMayCrossRange(members, index), outer.Depth + 1);
+                    return new MemberLoop(XsSyntaxKind.EnumDeclaration, null, outer.ScanCrosses || ScanMayCrossRange(members, index), outer.Depth + XsLanguageParser.MemberLevels);
                 default:
                     return null;
             }

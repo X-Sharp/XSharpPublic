@@ -46,7 +46,7 @@ namespace XSharp.Syntax.Bridge
             _tokens = tokens.Tokens;
             _eof = tokens.Eof;
             _options = options;
-            _table = new XsLowerTable(_tokens, _eof);
+            _table = new XsLowerTable(_tokens, _eof, options.Dialect);
         }
 
         // ---------------------------------------------------------------- origins (families lowered from the new tree)

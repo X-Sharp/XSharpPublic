@@ -1269,7 +1269,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// (<see cref="FoldAsTooDeep"/>; XsParseDiagnostics reports the depth XS9002, not the skipped entity's). Nested types beyond the
         /// budget are not balanced: each further type line is a run of its own.
         /// </summary>
-        private SkippedEntitySyntax ParseTooDeepMember(int start)
+        private SkippedEntitySyntax ParseTooDeepMember(int start, int limitIndex)
         {
             Debug.Assert(_index == start && !IsAtEnd);
             int head = AttributesLength(0);
@@ -1280,7 +1280,7 @@ namespace XSharp.Syntax.InternalSyntax
             var keyword = PeekKind(head);
             if (SkipTooDeepType())
             {
-                return TooDeepRun(start);
+                return TooDeepRun(start, limitIndex);
             }
             int namespaces = 0;
             bool first = true;
@@ -1314,13 +1314,13 @@ namespace XSharp.Syntax.InternalSyntax
                 first = false;
                 SkipToNextLine();
             }
-            return TooDeepRun(start);
+            return TooDeepRun(start, limitIndex);
         }
 
         /// <summary>The run from token <paramref name="start"/> to the cursor as a skipped entity beyond the budget (<see cref="ParseTooDeepMember"/>).</summary>
-        private SkippedEntitySyntax TooDeepRun(int start)
+        private SkippedEntitySyntax TooDeepRun(int start, int limitIndex)
         {
-            var carrier = FoldAsTooDeep(start)!;     // the run has at least the tokens of its first line
+            var carrier = FoldAsTooDeep(start, limitIndex)!;     // the run has at least the tokens of its first line
             var skipped = new SkippedEntitySyntax(XsSyntaxKind.SkippedEntity, _pool.ToListAndFree(SingleToken(carrier)).Node);
             return skipped;     // the trivia sets the error mark (XsGreenTrivia), inherited upwards
         }

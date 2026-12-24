@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Antlr4.Runtime;
+using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
@@ -55,11 +56,15 @@ namespace XSharp.Syntax.Bridge
         private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XSharpParserRuleContext> _contexts =
             new Dictionary<(GreenNode, int, XsRole), XSharpParserRuleContext>();
 
-        internal XsLowerTable(IReadOnlyList<IToken> tokens, IToken eof)
+        internal XsLowerTable(IReadOnlyList<IToken> tokens, IToken eof, XSharpDialect dialect)
         {
             _tokens = tokens;
             _eof = eof;
+            Dialect = dialect;
         }
+
+        /// <summary>The dialect of the file: it decides which rule some nodes are (TYPE(x) is a conversion or a call).</summary>
+        internal XSharpDialect Dialect { get; }
 
         private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XsNode> _nodes =
             new Dictionary<(GreenNode, int, XsRole), XsNode>();
@@ -563,7 +568,7 @@ namespace XSharp.Syntax.Bridge
             var widths = new List<int>();
             int offset = 0;
             int ordinal = Ordinal;
-            Collect(Green, offsets, ordinals, widths, ref offset, ref ordinal, skip, root: true);
+            Collect(offsets, ordinals, widths, ref offset, ref ordinal, skip);
             _offsets = offsets.ToArray();
             _ordinals = ordinals.ToArray();
             _widths = widths.ToArray();
@@ -571,38 +576,46 @@ namespace XSharp.Syntax.Bridge
             _table.SetStreamCount(Green, Ordinal, _end - Ordinal);
         }
 
-        private void Collect(GreenNode node, List<int> offsets, List<int> ordinals, List<int> widths, ref int offset, ref int ordinal,
-            bool skip, bool root)
+        private void Collect(List<int> offsets, List<int> ordinals, List<int> widths, ref int offset, ref int ordinal, bool skip)
         {
-            if (node.IsToken)
+            // no recursion: a chain of operators is as deep as it has operators (a + b + c + ...)
+            var open = new Stack<GreenNode>();
+            open.Push(Green);
+            bool root = true;
+            while (open.Count > 0)
             {
-                int count = _table.StreamTokens(node, ordinal);
-                if (count > 0)
+                var node = open.Pop();
+                if (node.IsToken)
+                {
+                    int count = _table.StreamTokens(node, ordinal);
+                    if (count > 0)
+                    {
+                        offsets.Add(offset);
+                        ordinals.Add(ordinal);
+                        widths.Add(0);
+                    }
+                    offset += node.FullWidth;
+                    ordinal += count;
+                }
+                else if (skip && !root && _table.TryStreamCount(node, ordinal, out int counted) && counted > 0)
                 {
                     offsets.Add(offset);
                     ordinals.Add(ordinal);
-                    widths.Add(0);
+                    widths.Add(node.FullWidth);
+                    offset += node.FullWidth;
+                    ordinal += counted;
                 }
-                offset += node.FullWidth;
-                ordinal += count;
-                return;
-            }
-            if (skip && !root && _table.TryStreamCount(node, ordinal, out int counted) && counted > 0)
-            {
-                offsets.Add(offset);
-                ordinals.Add(ordinal);
-                widths.Add(node.FullWidth);
-                offset += node.FullWidth;
-                ordinal += counted;
-                return;
-            }
-            for (int i = 0; i < node.SlotCount; i++)
-            {
-                var slot = node.GetSlot(i);
-                if (slot != null)
+                else
                 {
-                    Collect(slot, offsets, ordinals, widths, ref offset, ref ordinal, skip, root: false);
+                    for (int i = node.SlotCount - 1; i >= 0; i--)
+                    {
+                        if (node.GetSlot(i) is { } slot)
+                        {
+                            open.Push(slot);
+                        }
+                    }
                 }
+                root = false;
             }
         }
     }

@@ -118,62 +118,63 @@ namespace XSharp.Syntax.Tests
             => AssertFacadeSurvives(NestedSource(shape, depth), 1024 * 1024, options => ExpectedDepthDiagnostics(shape, depth, options.SkipBodies));
 
         /// <summary>The nesting budget of the parser (XsLanguageParser.MaxNestingDepth).</summary>
-        private const int MaxNestingDepth = 100;
+        private const int MaxNestingDepth = 1100;
 
         /// <summary>The argument of the XS9002 that the parser reports when the budget runs out.</summary>
-        private const string DepthMessage = "nesting deeper than 100 levels; the rest of this member is not parsed";
+        private const string DepthMessage = "the code is nested too deeply here; split the expression or move code to another function";
 
         /// <summary>
-        /// The deepest level of <see cref="NestedSource"/> as XsLanguageParser counts levels (MaxNestingDepth): one per member, one per
-        /// statement block (the function body and each IF / DO WHILE block), one per sub-expression (the statement's expression, the right
-        /// operand of :=, each parenthesis, codeblock, lambda, prefix operand, AWAIT and alias), one per generic argument list. The
-        /// function is level 1, its body 2, so RETURN 1 in a body nested <c>n</c> blocks deep is level n + 3 and the innermost x of
-        /// <c>u := ...</c> nested <c>n</c> deep is level n + 4. A dotted name is a loop, no nesting (N7).
+        /// The deepest level of <see cref="NestedSource"/> as XsLanguageParser counts levels (MaxNestingDepth): three per member and per
+        /// statement block (the function body and each IF / DO WHILE block), two per sub-expression (the statement's expression, the right
+        /// operand of :=, each parenthesis, prefix operand, AWAIT and alias), nine per codeblock or lambda with its expression, six per
+        /// generic argument list. The function is level 3, its body 6, so RETURN 1 in a body nested <c>n</c> blocks deep is level 3n + 8
+        /// and the innermost x of <c>u := ...</c> nested <c>n</c> parentheses deep is level 2n + 10. A dotted name is a loop, no nesting.
         /// </summary>
         private static int Levels(string shape, int depth) => shape switch
         {
-            "if" or "dowhile" => depth + 3,     // FUNCTION, its body, one block per level, RETURN 1's expression
-            "namespace" => depth + 3,           // one member per namespace, FUNCTION Inner, its body, RETURN 1's expression
-            "generic" => depth + 2,             // FUNCTION, its body, one generic argument list per level
-            "dotted" => 4,                      // FUNCTION, its body, the LOCAL's value, the object creation's arguments
-            _ => depth + 4,                     // FUNCTION, its body, u := ..., its right operand, one per level
+            "if" or "dowhile" => (3 * depth) + 8,               // FUNCTION, its body, one block per level, RETURN 1's expression
+            "namespace" => (3 * depth) + 8,                     // one member per namespace, FUNCTION Inner, its body, RETURN 1's expression
+            "generic" => (6 * depth) + 6,                       // FUNCTION, its body, one generic argument list per level
+            "dotted" => 14,                                     // FUNCTION, its body, the LOCAL's value, the object creation's arguments
+            "codeblocks" or "lambdas" => (9 * depth) + 10,      // as below, each with the levels of its expression
+            _ => (2 * depth) + 10,                              // FUNCTION, its body, u := ..., its right operand, one per level
         };
 
         /// <summary>The deepest level with skimmed bodies (IdeParseOptions.SkipBodies): only the members are parsed.</summary>
-        private static int SkimLevels(string shape, int depth) => shape == "namespace" ? depth + 1 : 1;
+        private static int SkimLevels(string shape, int depth) => shape == "namespace" ? (3 * depth) + 3 : 3;
 
         /// <summary>The number of depth diagnostics a parse of <see cref="NestedSource"/> has: one beyond the budget, none within it.</summary>
         private static int ExpectedDepthDiagnostics(string shape, int depth, bool skipBodies)
             => (skipBodies ? SkimLevels(shape, depth) : Levels(shape, depth)) > MaxNestingDepth ? 1 : 0;
 
         private static int DepthDiagnostics(XsSyntaxTree tree)
-            => tree.GetParseDiagnostics().Count(d => d.Id == "XS9002" && d.GetMessage().Contains("nesting deeper than 100 levels"));
+            => tree.GetParseDiagnostics().Count(d => d.Id == "XS9002" && d.GetMessage().Contains(DepthMessage));
 
         /// <summary>
-        /// Beyond the budget each nesting kind ends with exactly one diagnostic (XS9002, "nesting deeper than 100 levels"), the
+        /// Beyond the budget each nesting kind ends with exactly one diagnostic (XS9002, <see cref="DepthMessage"/>), the
         /// tree keeps the whole text, nothing crashes; with both parse modes and with every option set of the VS integration (skimmed
         /// bodies are not parsed, so only the namespaces count there).
         /// </summary>
         [Theory]
-        [InlineData("if", 101)]
+        [InlineData("if", 365)]
         [InlineData("if", 1000)]
         [InlineData("if", 10000)]
-        [InlineData("dowhile", 101)]
+        [InlineData("dowhile", 365)]
         [InlineData("dowhile", 1000)]
         [InlineData("dowhile", 10000)]
-        [InlineData("parens", 101)]
+        [InlineData("parens", 546)]
         [InlineData("parens", 1000)]
         [InlineData("parens", 10000)]
-        [InlineData("codeblocks", 101)]
+        [InlineData("codeblocks", 122)]
         [InlineData("codeblocks", 1000)]
         [InlineData("codeblocks", 10000)]
-        [InlineData("lambdas", 101)]
+        [InlineData("lambdas", 122)]
         [InlineData("lambdas", 1000)]
         [InlineData("lambdas", 10000)]
-        [InlineData("generic", 101)]
+        [InlineData("generic", 183)]
         [InlineData("generic", 1000)]
         [InlineData("generic", 10000)]
-        [InlineData("namespace", 101)]
+        [InlineData("namespace", 365)]
         [InlineData("namespace", 1000)]
         [InlineData("namespace", 10000)]
         public void DepthLimit_EachKind_BeyondLimit_OneDiagnostic(string shape, int depth)
@@ -195,6 +196,31 @@ namespace XSharp.Syntax.Tests
                     Assert.True(string.IsNullOrEmpty(doc.Current.File.Crash), doc.Current.File.Crash);
                     Assert.Equal(source, doc.Tree.Root.ToFullString());
                     Assert.Equal(ExpectedDepthDiagnostics(shape, depth, options.SkipBodies), DepthDiagnostics(doc.Tree));
+                }
+            });
+        }
+
+        /// <summary>The deepest nesting of each kind within the budget: no diagnostic on a 1 MB stack, in both modes.</summary>
+        [Theory]
+        [InlineData("if", 364)]
+        [InlineData("dowhile", 364)]
+        [InlineData("parens", 545)]
+        [InlineData("codeblocks", 121)]
+        [InlineData("lambdas", 121)]
+        [InlineData("generic", 182)]
+        [InlineData("namespace", 364)]
+        public void DepthLimit_EachKind_AtLimit_NoDiagnostic(string shape, int depth)
+        {
+            Assert.InRange(Levels(shape, depth), 1, MaxNestingDepth);
+            Assert.True(Levels(shape, depth + 1) > MaxNestingDepth);
+            var source = NestedSource(shape, depth);
+            OnOrdinaryStack(() =>
+            {
+                foreach (var mode in new[] { XsParseMode.Ide, XsParseMode.Compiler })
+                {
+                    var tree = XsSyntaxTree.ParseText(SourceText.From(source), XSharpParseOptions.Default, mode);
+                    Assert.Equal(source, tree.Root.ToFullString());
+                    Assert.Empty(tree.GetParseDiagnostics());
                 }
             });
         }
@@ -238,14 +264,14 @@ namespace XSharp.Syntax.Tests
         {
             var ifs = new System.Text.StringBuilder();
             var endifs = new System.Text.StringBuilder();
-            for (int i = 0; i < 200; i++)
+            for (int i = 0; i < 700; i++)
             {
                 ifs.Append("IF x\r\n");
                 endifs.Append("ENDIF\r\n");
             }
             var source = template.Replace("{ifs}", ifs.ToString()).Replace("{endifs}", endifs.ToString())
                 .Replace("{generic}", string.Concat(Enumerable.Repeat("List<", 200)) + "INT" + string.Concat(Enumerable.Repeat(" >", 200)))
-                .Replace("{parens}", new string('(', 200) + "1" + new string(')', 200))
+                .Replace("{parens}", new string('(', 700) + "1" + new string(')', 700))
                 + "FUNCTION g() AS INT\r\n    RETURN 1\r\n";
             OnOrdinaryStack(() =>
             {
@@ -267,15 +293,15 @@ namespace XSharp.Syntax.Tests
         }
 
         /// <summary>
-        /// The budget is shared by all kinds (N4): a namespace, a function in it, an IF block in its body, a codeblock in the RETURN of
-        /// that block and parentheses in the codeblock. Levels (Levels above): BEGIN NAMESPACE 1, FUNCTION 2, its body 3, the IF block 4,
-        /// the RETURN's expression 5, the codeblock's expression 6, and one per parenthesis: the innermost x is level 6 + parentheses.
+        /// The budget is shared by all kinds: a namespace, a function in it, an IF block in its body, a codeblock in the RETURN of
+        /// that block and parentheses in the codeblock. Levels (Levels above): BEGIN NAMESPACE 3, FUNCTION 6, its body 9, the IF block 12,
+        /// the RETURN's expression 14, the codeblock 21, its expression 23, and two per parenthesis.
         /// </summary>
         [Fact]
         public void DepthLimit_MixedKinds_Boundary()
         {
-            const int LevelsAroundParentheses = 6;
-            const int ParenthesesAtLimit = MaxNestingDepth - LevelsAroundParentheses;     // 94: the innermost x is level 100
+            const int LevelsAroundParentheses = 23;
+            const int ParenthesesAtLimit = (MaxNestingDepth - LevelsAroundParentheses) / 2;     // 538: the innermost x is level 1099
             static string Source(int parentheses)
                 => "BEGIN NAMESPACE N\r\nFUNCTION F(x AS LOGIC) AS USUAL\r\n    IF x\r\n        RETURN {|| " + new string('(', parentheses) + "x"
                     + new string(')', parentheses) + " }\r\n    ENDIF\r\n    RETURN NIL\r\nEND NAMESPACE\r\n";
@@ -349,7 +375,7 @@ namespace XSharp.Syntax.Tests
         public void DepthLimit_IncrementalEqualsFull_EditsCrossTheLimit()
         {
             const string Source = "BEGIN NAMESPACE N\r\nENUM E\r\n    A := 1\r\n    B\r\nEND ENUM\r\nCLASS C\r\nMETHOD M() AS INT\r\n    RETURN 1\r\nEND CLASS\r\nEND NAMESPACE\r\n";
-            string open = new string('(', 150), close = new string(')', 150);
+            string open = new string('(', 700), close = new string(')', 700);
             OnOrdinaryStack(() =>
             {
                 foreach (var mode in new[] { XsParseMode.Ide, XsParseMode.Compiler })
@@ -589,7 +615,7 @@ namespace XSharp.Syntax.Tests
             => AssertFacadeSurvives(NestedSource(shape, depth), 1024 * 1024, options => ExpectedDepthDiagnostics(shape, depth, options.SkipBodies));
 
         /// <summary>
-        /// A thread with a smaller stack than the 1 MB of every VS thread that parses (spec N4): 1,000 nested IF blocks on a 256 KB stack.
+        /// A thread with a smaller stack than the 1 MB of every VS thread that parses: 1,000 nested IF blocks on a 256 KB stack.
         /// The budget is sized for 1 MB, so here the stack guard may still end a parse as IdeFile.Crash; the process survives.
         /// </summary>
         [Fact]
@@ -661,9 +687,9 @@ namespace XSharp.Syntax.Tests
             });
         }
 
-        /// <summary>A FoxPro DECLARE line whose return type nests 150 generic levels (deeper than the budget on its own).</summary>
-        private static readonly string DeepDeclareLine = "DECLARE " + string.Concat(Enumerable.Repeat("List<", 150)) + "INT"
-            + string.Join("", Enumerable.Repeat(" >", 150)) + " Foo IN bar\r\n";
+        /// <summary>A FoxPro DECLARE line whose return type nests 250 generic levels (deeper than the budget on its own).</summary>
+        private static readonly string DeepDeclareLine = "DECLARE " + string.Concat(Enumerable.Repeat("List<", 250)) + "INT"
+            + string.Join("", Enumerable.Repeat(" >", 250)) + " Foo IN bar\r\n";
 
         /// <summary>
         /// The recovery scans of a member or body beyond the budget (ParseTooDeepBody, ParseTooDeepMember) look ahead at each line
@@ -678,13 +704,13 @@ namespace XSharp.Syntax.Tests
         {
             var ifs = new System.Text.StringBuilder();
             var endifs = new System.Text.StringBuilder();
-            for (int i = 0; i < 150; i++)
+            for (int i = 0; i < 700; i++)
             {
                 ifs.Append("IF x\r\n");
                 endifs.Append("ENDIF\r\n");
             }
             var source = template.Replace("{ifs}", ifs.ToString()).Replace("{endifs}", endifs.ToString())
-                .Replace("{parens}", new string('(', 150) + "1" + new string(')', 150)).Replace("{declare}", DeepDeclareLine);
+                .Replace("{parens}", new string('(', 700) + "1" + new string(')', 700)).Replace("{declare}", DeepDeclareLine);
             var options = ParserFoxClassTests.FoxOptions;
             OnOrdinaryStack(() =>
             {
@@ -703,7 +729,7 @@ namespace XSharp.Syntax.Tests
         private static readonly string DeepGeneric = string.Concat(Enumerable.Repeat("List<", 200)) + "INT" + string.Join("", Enumerable.Repeat(" >", 200));
 
         /// <summary>
-        /// A type that runs out of the budget in its header or as the 101st nested type is skipped as a whole: its members and
+        /// A type that runs out of the budget in its header or nested beyond the budget is skipped as a whole: its members and
         /// nested types up to its own END line (balanced like namespaces), or for a type without END line up to the line that ends it
         /// (the next type or a line that ends every type). One depth diagnostic, its members do not become members of the enclosing
         /// container, the FUNCTION behind it parses intact, and incremental edits give the full parse.
@@ -718,12 +744,12 @@ namespace XSharp.Syntax.Tests
             switch (shape)
             {
                 case "nested":
-                    for (int i = 0; i < 150; i++)
+                    for (int i = 0; i < 700; i++)
                     {
                         sb.Append("CLASS C").Append(i).Append("\r\n");
                     }
                     sb.Append("METHOD M() AS INT\r\n    RETURN 1\r\n");
-                    for (int i = 0; i < 150; i++)
+                    for (int i = 0; i < 700; i++)
                     {
                         sb.Append("END CLASS\r\n");
                     }

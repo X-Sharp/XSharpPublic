@@ -284,7 +284,7 @@ namespace XSharp.Syntax.InternalSyntax
         internal static ImmutableArray<XsGreenToken> Convert(IList<IToken> tokens, CSharpParseOptions options, IList<PragmaOption>? pragmaOptions, out bool[]? memvarsAt)
         {
             var sources = HasMemvarPragma(pragmaOptions) ? new List<IToken?>(tokens.Count / 2 + 1) : null;
-            var green = Convert(tokens, null, null, sources);
+            var green = Convert(tokens, null, null, sources, endOfLineAtEndOfInput: true);
             memvarsAt = MemvarStates(sources, options, pragmaOptions);
             return green;
         }
@@ -298,13 +298,13 @@ namespace XSharp.Syntax.InternalSyntax
         internal static ImmutableArray<XsGreenToken> ConvertWithSources(IList<IToken> tokens, out List<IToken?> sources)
         {
             sources = new List<IToken?>(tokens.Count / 2 + 1);
-            return Convert(tokens, null, null, sources);
+            return Convert(tokens, null, null, sources, endOfLineAtEndOfInput: true);
         }
 
         /// <summary>
         /// The compiler's HasMemVars (XSharpParser.HasMemVars: <c>Options.HasOption(CompilerOption.MemVars, context, PragmaOptions)</c>)
         /// for a statement that starts at each green token: <paramref name="sources"/> holds, per green token index, the lexer token
-        /// that <see cref="Convert(IList{IToken}, string, bool[], List{IToken}, List{int})"/> made it from (null for a synthesized end-of-file
+        /// that <see cref="Convert(IList{IToken}, string, bool[], List{IToken}, List{int}, bool)"/> made it from (null for a synthesized end-of-file
         /// token), so the table is in step with the green tokens whatever the conversion folds into trivia (the EOS of an excluded
         /// line, preprocessor lines, ...). Each entry is <see cref="CSharpParseOptions.HasOption2"/> with that lexer token and the
         /// preprocessor's pragma options, so a <c>#pragma options("memvar", on | off | default)</c> line (or an options pop) above the
@@ -512,8 +512,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// When not null: receives the start of each preprocessor line that becomes a <see cref="XsSyntaxKind.PreprocessorLineTrivia"/>
         /// (the start of its first token, which is on the preprocessor channel), in document order.
         /// </param>
+        /// <param name="endOfLineAtEndOfInput">
+        /// The end of statement at the end of an input without a final line break has no text; true gives it a line break. In a
+        /// compiler's token stream an include file can end like that in the middle of the tokens, and the bridge finds a child of a node
+        /// by its position (<c>XsOrigin.OrdinalAt</c>): two tokens must not start at the same one. The text of that tree is not
+        /// the source text anyway (the preprocessor's tokens come from several files).
+        /// </param>
         private static ImmutableArray<XsGreenToken> Convert(IList<IToken> tokens, string? source, bool[]? disabledEnds = null, List<IToken?>? sources = null,
-            List<int>? directiveStarts = null)
+            List<int>? directiveStarts = null, bool endOfLineAtEndOfInput = false)
         {
             // one green token per default-channel lexer token, plus an end-of-file token for trailing trivia: with that
             // capacity the builder never grows and usually hands its array over without a copy
@@ -558,11 +564,16 @@ namespace XSharp.Syntax.InternalSyntax
                 {
                     i++;
                     trailing.Clear();
-                    if (!EndsLine(t))
+                    var text = TextOf(t);
+                    if (endOfLineAtEndOfInput && text.Length == 0 && t.Type == XSharpLexer.EOS)
+                    {
+                        text = "\r\n";
+                    }
+                    if (!ContainsLineBreak(text))
                     {
                         i = ReadTrailingTrivia(tokens, i, trailing);
                     }
-                    var token = new XsGreenToken((XsSyntaxKind)t.Type, TextOf(t), MakeList(leading), MakeList(trailing));
+                    var token = new XsGreenToken((XsSyntaxKind)t.Type, text, MakeList(leading), MakeList(trailing));
                     covered += token.FullWidth;
                     result.Add(token);
                     sources?.Add(t);
@@ -861,9 +872,10 @@ namespace XSharp.Syntax.InternalSyntax
                 case XSharpLexer.WS:
                 case XSharpLexer.NL:
                     return IsLineBreakOnly(TextOf(t)) ? XsSyntaxKind.EndOfLineTrivia : XsSyntaxKind.WhitespaceTrivia;
+                case XSharpLexer.SEMI:
+                    // a ';' statement delimiter at the start of a statement ends nothing: '; a := 1', ';;'
+                    return XsSyntaxKind.CommandTextTrivia;
                 default:
-                    // Anything else the lexer put on the hidden channel (for example a ';' statement delimiter at the
-                    // start of a statement) is text that the parser ignores.
                     return XsSyntaxKind.SkippedTokensTrivia;
             }
         }

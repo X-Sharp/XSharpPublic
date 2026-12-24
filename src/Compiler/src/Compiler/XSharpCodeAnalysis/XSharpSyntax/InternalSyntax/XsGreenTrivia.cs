@@ -18,10 +18,11 @@ namespace XSharp.Syntax.InternalSyntax
     {
         private readonly string _text;
 
-        internal XsGreenTrivia(XsSyntaxKind kind, string text)
+        internal XsGreenTrivia(XsSyntaxKind kind, string text, int markOffset = 0)
             : base((ushort)kind, text.Length)
         {
             _text = text;
+            MarkOffset = markOffset < text.Length ? markOffset : 0;
             if (kind is XsSyntaxKind.SkippedTokensTrivia or XsSyntaxKind.NestingTooDeepTrivia)
             {
                 SetFlags(XsParseDiagnostics.ErrorMark);     // inherited upwards: GetParseDiagnostics skips subtrees without it
@@ -31,6 +32,9 @@ namespace XSharp.Syntax.InternalSyntax
         public XsSyntaxKind Kind => (XsSyntaxKind)RawKind;
 
         public string Text => _text;
+
+        /// <summary>The offset in the text at which a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/> is reported: the token that is nested too deeply.</summary>
+        public int MarkOffset { get; }
 
         public override string Language => "XSharp";
 

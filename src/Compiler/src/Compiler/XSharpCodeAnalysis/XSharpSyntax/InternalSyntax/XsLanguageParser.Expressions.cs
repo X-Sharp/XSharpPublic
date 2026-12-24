@@ -45,20 +45,53 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>Parses one expression (any precedence, including assignment).</summary>
         public ExpressionSyntax ParseExpression() => ParseSubExpression(Precedence.Assignment);
 
-        /// <summary>One expression or operand of at least <paramref name="minPrecedence"/>: one nesting level (<see cref="MaxNestingDepth"/>).</summary>
-        private ExpressionSyntax ParseSubExpression(Precedence minPrecedence)
+        /// <summary>One expression or operand of at least <paramref name="minPrecedence"/>; takes <paramref name="levels"/> nesting levels (<see cref="MaxNestingDepth"/>).</summary>
+        private ExpressionSyntax ParseSubExpression(Precedence minPrecedence, int levels = ExpressionLevels)
         {
             EnsureStack();
-            EnterLevel();
+            EnterLevel(levels);
             try
             {
                 return ParseSubExpressionCore(minPrecedence);
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(levels);
             }
         }
+
+        /// <summary>Runs <paramref name="parse"/> with <paramref name="levels"/> more nesting levels (<see cref="MaxNestingDepth"/>).</summary>
+        private ExpressionSyntax Nested(int levels, System.Func<XsLanguageParser, ExpressionSyntax> parse)
+        {
+            EnterLevel(levels);
+            try
+            {
+                return parse(this);
+            }
+            finally
+            {
+                LeaveLevel(levels);
+            }
+        }
+
+        /// <summary>
+        /// A codeblock, lambda or anonymous method with its nesting levels: <see cref="ArgumentLambdaLevels"/> more inside the arguments of
+        /// a call (<see cref="_inArguments"/>).
+        /// </summary>
+        private ExpressionSyntax NestedLambda(System.Func<XsLanguageParser, ExpressionSyntax> parse)
+        {
+            bool outer = _inArguments;
+            _inArguments = false;
+            var lambda = Nested(outer ? LambdaLevels + ArgumentLambdaLevels : LambdaLevels, parse);
+            _inArguments = outer;       // not in a finally: NestingTooDeepException restores it (ParserState)
+            return lambda;
+        }
+
+        /// <summary>
+        /// The cursor is inside the arguments of a call or constructor call and not inside a codeblock or lambda in them: the binder
+        /// binds such a lambda while it resolves the call, which takes much more stack for each nest than a lambda of a known type.
+        /// </summary>
+        private bool _inArguments;
 
         private ExpressionSyntax ParseSubExpressionCore(Precedence minPrecedence)
         {
@@ -111,7 +144,7 @@ namespace XSharp.Syntax.InternalSyntax
                 else
                 {
                     // all other binary alternatives are left associative
-                    var right = ParseSubExpression(precedence + 1);
+                    var right = ParseSubExpression(precedence + 1, OperandLevels);
                     left = XsSyntaxFactory.BinaryExpression(left, op, right);
                 }
             }
@@ -144,31 +177,54 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// The AWAIT at <paramref name="offset"/> is the operator of XSharp.g4 #awaitExpression (AWAIT expr), not the name 'await' (a
-        /// soft keyword). It is the operator when the token behind it starts the operand: '(' and '{' (ANTLR awaits AWAIT(t) and
-        /// AWAIT {=> 1}, probes a04, a19), or an expression start that cannot follow an operand (<see cref="CanFollowOperand"/>), with
+        /// soft keyword). It is the operator when the token behind it starts the operand, as ANTLR prefers the operator wherever both
+        /// readings parse:
+        /// <list type="bullet">
+        /// <item>'(' and '{' (AWAIT(t), AWAIT {=> 1});</item>
+        /// <item>':', '.' and '::' in front of a member name: the implicit member of a WITH or of SELF (AWAIT :Run(), AWAIT .Run(); the
+        /// lexer makes the AWAIT of await.Run() a name);</item>
+        /// <item>a prefix operator in front of an operand (AWAIT -1, AWAIT ++n; await++ alone is a name);</item>
+        /// <item>'&amp;' in front of a macro (AWAIT &amp;c) and '&lt;' in front of a typed literal array (AWAIT &lt;INT&gt;{1});</item>
+        /// <item>any other expression start that cannot follow an operand (<see cref="CanFollowOperand"/>), with
         /// the soft-keyword rule of a cast operand (<see cref="IsCastOperandAt"/>: AWAIT nInt + 1 awaits nInt, a FOR's TO and a query
-        /// clause keyword are never the operand). Every token that continues an expression keeps AWAIT a name:
-        /// := and the other assignments, the binary and postfix operators, ':', '.', '[', '->' and the end of the expression
-        /// (await := 1, await:Foo(), await[1], x := await). ANTLR agrees except for '-', '+', '^' and ':', where it takes AWAIT with
-        /// a prefix or implicit-member operand (await - 1 is AWAIT (-1) there, probes b01, b02, b08, a09).
+        /// clause keyword are never the operand).</item>
+        /// </list>
+        /// Every other token keeps AWAIT a name: := and the other assignments, the binary operators, '[', '->' and the end of the
+        /// expression (await := 1, await[1], x := await).
         /// </summary>
         private bool IsAwaitOperatorAt(int offset)
         {
             EnsureStack();
             var next = PeekKind(offset + 1);
-            if (next is XsSyntaxKind.LPAREN or XsSyntaxKind.LCURLY)
+            var second = PeekKind(offset + 2);
+            switch (next)
             {
-                return true;
+                case XsSyntaxKind.LPAREN:
+                case XsSyntaxKind.LCURLY:
+                    return true;
+                case XsSyntaxKind.COLON:
+                case XsSyntaxKind.DOT:
+                    return IsIdentifierLike(second) || IsTypeKeyword(second) || second == XsSyntaxKind.AMP;     // await:(c) is a name
+                case XsSyntaxKind.AMP:
+                    return IsIdentifierLike(second) || IsTypeKeyword(second) || second == XsSyntaxKind.LPAREN;
+                case XsSyntaxKind.PLUS:
+                case XsSyntaxKind.MINUS:
+                case XsSyntaxKind.TILDE:
+                case XsSyntaxKind.EXP:
+                    return CanStartExpression(second);
+                case XsSyntaxKind.LT:
+                    return IsTypedLiteralArrayAt(offset + 1);
             }
-            // AWAIT AWAIT x: the look-ahead recurses once per AWAIT (IsCastOperandAt), one nesting level each (MaxNestingDepth)
-            EnterLevel();
+            // AWAIT AWAIT x: the look-ahead recurses once per AWAIT (IsCastOperandAt), nesting levels for each (MaxNestingDepth)
+            EnterLevel(ExpressionLevels);
             try
             {
-                return !CanFollowOperandHere(next) && IsCastOperandAt(offset + 1);
+                return next is XsSyntaxKind.INC or XsSyntaxKind.DEC ? IsCastOperandAt(offset + 2)
+                    : !CanFollowOperandHere(next) && IsCastOperandAt(offset + 1);
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(ExpressionLevels);
             }
         }
 
@@ -180,6 +236,7 @@ namespace XSharp.Syntax.InternalSyntax
         private AwaitExpressionSyntax ParseAwaitExpression()
         {
             // XSharp.g4: expression #awaitExpression
+            CheckSuspendLevels();
             var awaitKeyword = EatToken();
             return XsSyntaxFactory.AwaitExpression(awaitKeyword, ParseSubExpression(Precedence.Await));
         }
@@ -343,7 +400,7 @@ namespace XSharp.Syntax.InternalSyntax
             }
             if (kind is XsSyntaxKind.DELEGATE or XsSyntaxKind.ASYNC && IsAnonymousMethodAt(0))
             {
-                return ParseAnonymousMethod();                                              // XSharp.g4: primary #codeblockExpression (anonymousMethodExpression)
+                return NestedLambda(static p => p.ParseAnonymousMethod());    // XSharp.g4: primary #codeblockExpression (anonymousMethodExpression)
             }
             if (kind == XsSyntaxKind.ARRAY && PeekKind(1) == XsSyntaxKind.OF && IsArrayCreationAt(0))
             {
@@ -397,15 +454,15 @@ namespace XSharp.Syntax.InternalSyntax
                 case XsSyntaxKind.LCURLY:
                     if (PeekKind(1) is XsSyntaxKind.PIPE or XsSyntaxKind.OR)
                     {
-                        return ParseCodeblock();                                            // 939 codeblock (alternatives 1, 2)
+                        return NestedLambda(static p => p.ParseCodeblock());    // 939 codeblock (alternatives 1, 2)
                     }
                     if (ScanLambdaHead(0, out _))
                     {
-                        return ParseLambda();                                               // 939 codeblock alternative 3 (also a block lambda)
+                        return NestedLambda(static p => p.ParseLambda());    // 939 codeblock alternative 3 (also a block lambda)
                     }
-                    return ParseLiteralArray();                                             // 936 literalArray
+                    return Nested(LiteralArrayLevels, static p => p.ParseLiteralArray());    // 936 literalArray
                 case XsSyntaxKind.LT when IsTypedLiteralArrayAt(0):                         // 936 literalArray with LT datatype GT
-                    return ParseLiteralArray();
+                    return Nested(LiteralArrayLevels, static p => p.ParseLiteralArray());
                 case XsSyntaxKind.CLASS when PeekKind(1) == XsSyntaxKind.LCURLY:            // 937 #anonTypeExpression: CLASS { ... }
                     return ParseAnonymousType();
                 case XsSyntaxKind.AMP:                                                      // 964 / 965 macro: &(expr), &name
@@ -498,6 +555,7 @@ namespace XSharp.Syntax.InternalSyntax
         private QueryExpressionSyntax ParseQueryExpression()
         {
             // XSharp.g4: primary #queryExpression (linqQuery)
+            EnterLevel(QueryLevels);
             _queryDepth++;
             try
             {
@@ -507,6 +565,7 @@ namespace XSharp.Syntax.InternalSyntax
             finally
             {
                 _queryDepth--;
+                LeaveLevel(QueryLevels);
             }
         }
 
@@ -579,14 +638,14 @@ namespace XSharp.Syntax.InternalSyntax
                 // XSharp.g4: queryContinuation: INTO identifier queryBody
                 var intoKeyword = EatToken();
                 var identifier = EatIdentifier();
-                EnterLevel();       // a continuation nests a query body: one nesting level (MaxNestingDepth)
+                EnterLevel(ExpressionLevels);       // a continuation nests a query body (MaxNestingDepth)
                 try
                 {
                     continuation = XsSyntaxFactory.QueryContinuation(intoKeyword, identifier, ParseQueryBody());
                 }
                 finally
                 {
-                    LeaveLevel();
+                    LeaveLevel(ExpressionLevels);
                 }
             }
             return XsSyntaxFactory.QueryBody(_pool.ToListAndFree(clauses), selectOrGroup, continuation);
@@ -825,7 +884,9 @@ namespace XSharp.Syntax.InternalSyntax
         {
             var op = EatToken();
             // '&' '(' expression ')': the parentheses only; (b)() is no cast, a call or an index behind it applies to the macro
+            EnterLevel(MacroLevels);
             ExpressionSyntax operand = CurrentKind == XsSyntaxKind.LPAREN ? ParseParenthesizedExpression() : XsSyntaxFactory.NameExpression(EatIdentifier());
+            LeaveLevel(MacroLevels);     // not in a finally: NestingTooDeepException restores the depth (ParserState)
             return XsSyntaxFactory.UnaryExpression(op, operand);
         }
 
@@ -843,7 +904,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// <see cref="ParenthesizedExpressionSyntax"/>.
         /// </summary>
         private ExpressionSyntax ParseMemberNameAfterExpression()
-            => CurrentKind == XsSyntaxKind.LPAREN ? ParseParenthesizedExpression() : ParseMemberName();
+            => CurrentKind == XsSyntaxKind.LPAREN ? Nested(MacroLevels, static p => p.ParseParenthesizedExpression()) : ParseMemberName();
 
         /// <summary>
         /// The simpleName behind '.', ':' or '::' (XSharp.g4 simpleName: identifier [genericArgumentList]), also in a boundExpression
@@ -917,14 +978,14 @@ namespace XSharp.Syntax.InternalSyntax
                 return null;
             }
             var close = EatToken();
-            EnterLevel();       // (INT)(INT) x: the operand recurses through the primary, not ParseSubExpression; one nesting level (MaxNestingDepth)
+            EnterLevel(CastLevels);       // (INT)(INT) x: the operand recurses through the primary, not ParseSubExpression (MaxNestingDepth)
             try
             {
                 return XsSyntaxFactory.CastExpression(open, type, close, ParseCastOperand());
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(CastLevels);
             }
         }
 
@@ -1120,7 +1181,7 @@ namespace XSharp.Syntax.InternalSyntax
                             // 891 #condAccessExpr: expr '?' boundExpression. Only a '?' followed by ':', '.' or '[' is taken;
                             // a '?' at the start of a statement is the QOUT keyword (ParseStatement) and one behind a type the nullable type
                             var question = EatToken();
-                            expression = XsSyntaxFactory.ConditionalAccessExpression(expression, question, ParseBoundExpression());
+                            expression = XsSyntaxFactory.ConditionalAccessExpression(expression, question, Nested(ExpressionLevels, static p => p.ParseBoundExpression()));
                             break;
                         }
                     case XsSyntaxKind.LPAREN:                                               // 888 methodCall
@@ -1185,7 +1246,7 @@ namespace XSharp.Syntax.InternalSyntax
                             //   the ')' belongs to the right side: a->b->c is a->(b->c), a->(b)->c is a->((b)->c).
                             var op = EatToken();
                             ExpressionSyntax right;
-                            EnterLevel();   // a->b->c: the right side recurses through ParseTerm; one nesting level (MaxNestingDepth)
+                            EnterLevel(AliasLevels);   // a->b->c: the right side recurses through ParseTerm (MaxNestingDepth)
                             try
                             {
                                 if (IsAliasFieldLeft(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) != XsSyntaxKind.ALIAS &&
@@ -1218,7 +1279,7 @@ namespace XSharp.Syntax.InternalSyntax
                             }
                             finally
                             {
-                                LeaveLevel();
+                                LeaveLevel(AliasLevels);
                             }
                             expression = XsSyntaxFactory.BinaryExpression(expression, op, right);
                             break;
@@ -1397,14 +1458,14 @@ namespace XSharp.Syntax.InternalSyntax
                     case XsSyntaxKind.QMARK when IsBindingStartAt(1):                      // #boundCondAccessExpr (right associative)
                         {
                             var question = EatToken();
-                            EnterLevel();   // one nesting level per nested bound expression (MaxNestingDepth)
+                            EnterLevel(ExpressionLevels);   // for each nested bound expression (MaxNestingDepth)
                             try
                             {
                                 return XsSyntaxFactory.ConditionalAccessExpression(bound, question, ParseBoundExpression());
                             }
                             finally
                             {
-                                LeaveLevel();
+                                LeaveLevel(ExpressionLevels);
                             }
                         }
                     default:
@@ -1517,8 +1578,11 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private SeparatedSyntaxList<ArgumentSyntax> ParseArguments(XsSyntaxKind closeKind, bool allowRefOut)
         {
+            EnterLevel(ArgumentsLevels);
             var builder = _pool.AllocateSeparated<ArgumentSyntax>();
             var context = EnterBracketContext();     // inside the brackets no query clause ends (see _queryDepth)
+            bool inArguments = _inArguments;
+            _inArguments |= allowRefOut;             // not for the elements of a literal array and an index
             bool bracketed = closeKind == XsSyntaxKind.RBRKT;
             if (CurrentKind != closeKind || bracketed)
             {
@@ -1578,6 +1642,8 @@ namespace XSharp.Syntax.InternalSyntax
                 }
             }
             LeaveBracketContext(context);
+            _inArguments = inArguments;
+            LeaveLevel(ArgumentsLevels);             // not in a finally: NestingTooDeepException restores the depth (ParserState)
             return _pool.ToListAndFree(builder);
         }
 
@@ -2061,14 +2127,14 @@ namespace XSharp.Syntax.InternalSyntax
         private ObjectInitializerExpressionSyntax ParseObjectInitializer()
         {
             EnsureStack();
-            EnterLevel();       // nested initializers recurse without ParseSubExpression: one nesting level each (MaxNestingDepth)
+            EnterLevel(InitializerLevels);       // nested initializers recurse without ParseSubExpression (MaxNestingDepth)
             try
             {
                 return ParseObjectInitializerCore();
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(InitializerLevels);
             }
         }
 
@@ -2113,14 +2179,14 @@ namespace XSharp.Syntax.InternalSyntax
         private CollectionInitializerExpressionSyntax ParseCollectionInitializer()
         {
             EnsureStack();
-            EnterLevel();       // nested initializers recurse without ParseSubExpression: one nesting level each (MaxNestingDepth)
+            EnterLevel(InitializerLevels);       // nested initializers recurse without ParseSubExpression (MaxNestingDepth)
             try
             {
                 return ParseCollectionInitializerCore();
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(InitializerLevels);
             }
         }
 
@@ -2245,14 +2311,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private TupleTypeSyntax ParseTupleType()
         {
-            EnterLevel();       // one nesting level per tuple type (MaxNestingDepth)
+            EnterLevel(TupleTypeLevels);       // for each tuple type (MaxNestingDepth)
             try
             {
                 return ParseTupleTypeCore();
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(TupleTypeLevels);
             }
         }
 
@@ -2297,14 +2363,17 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>Speculative scan of a tuple type (<see cref="ParseTupleType"/> without errors) at <paramref name="i"/>; true and past it, or false.</summary>
         private bool ScanTupleType(ref int i)
         {
-            EnterLevel();       // as ParseTupleType: one nesting level (MaxNestingDepth)
+            // as ParseTupleType (MaxNestingDepth); without the keyword the '(' is mostly a parenthesized expression, which is asked at
+            // every '(' of ((((x)))) for a cast: no more levels than the parse of the expression takes
+            int levels = PeekKind(i) == XsSyntaxKind.TUPLE ? TupleTypeLevels : ExpressionLevels;
+            EnterLevel(levels, i);
             try
             {
                 return ScanTupleTypeCore(ref i);
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(levels);
             }
         }
 
@@ -2490,14 +2559,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// </summary>
         private TypeArgumentListSyntax ParseTypeArgumentList()
         {
-            EnterLevel();       // one nesting level per generic argument list (MaxNestingDepth)
+            EnterLevel(TypeArgumentLevels);       // for each generic argument list (MaxNestingDepth)
             try
             {
                 return ParseTypeArgumentListCore();
             }
             finally
             {
-                LeaveLevel();
+                LeaveLevel(TypeArgumentLevels);
             }
         }
 
@@ -2570,7 +2639,7 @@ namespace XSharp.Syntax.InternalSyntax
             }
             else if (PeekKind(i) != XsSyntaxKind.GT)
             {
-                EnterLevel();       // as ParseTypeArgumentList: one nesting level (MaxNestingDepth)
+                EnterLevel(TypeArgumentLevels, offset);       // as ParseTypeArgumentList (MaxNestingDepth)
                 try
                 {
                     while (true)
@@ -2588,7 +2657,7 @@ namespace XSharp.Syntax.InternalSyntax
                 }
                 finally
                 {
-                    LeaveLevel();
+                    LeaveLevel(TypeArgumentLevels);
                 }
                 if (PeekKind(i) != XsSyntaxKind.GT)
                 {

@@ -236,7 +236,9 @@ namespace XSharp.Syntax.Tests
             var fe = Run("FUNCTION F() AS INT\r\nRETURN (1");
             var errors = SyntaxErrors(fe);
             Assert.Single(errors);
-            Assert.Equal(-1, ((XTerminalNodeImpl)errors[0].Node).Symbol.Type);     // the end-of-file token (TokenConstants.Eof)
+            // the end of statement that the lexer adds at the end of the file: line 2, behind the 1, as the end-of-file token
+            var token = ((XTerminalNodeImpl)errors[0].Node).Symbol;
+            Assert.Equal((XSharpLexer.EOS, 2, 9), (token.Type, token.Line, token.Column));
         }
 
         [Fact]

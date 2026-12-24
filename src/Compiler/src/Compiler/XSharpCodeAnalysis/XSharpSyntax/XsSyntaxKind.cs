@@ -392,8 +392,9 @@ namespace XSharp.Syntax
         DisabledTextTrivia = 907,
         SkippedTokensTrivia = 908,
         /// <summary>
-        /// Ide mode: tokens behind an END line that a command rule of the standard header removes (<c>#xcommand END &lt;kw&gt; &lt;*any*&gt;</c>,
-        /// R737 <c>END CLASS 1</c>): kept as text without a diagnostic, unlike <see cref="SkippedTokensTrivia"/>.
+        /// Text without a meaning and without a diagnostic, unlike <see cref="SkippedTokensTrivia"/>: a ';' in front of a statement
+        /// (<c>; a := 1</c>, <c>;;</c>), and in Ide mode the tokens behind an END line that a command rule of the standard header removes
+        /// (<c>#xcommand END &lt;kw&gt; &lt;*any*&gt;</c>, R737 <c>END CLASS 1</c>).
         /// </summary>
         CommandTextTrivia = 909,
         /// <summary>

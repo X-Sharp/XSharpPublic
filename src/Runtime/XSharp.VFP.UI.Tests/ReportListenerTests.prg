@@ -21,6 +21,7 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
         METHOD DefaultValues AS VOID
             VAR oListener := ReportListener{}
             Assert.Equal( "Reportlistener", oListener:Name )
+            Assert.Equal( "Reportlistener", oListener:Class )
             Assert.Equal( "Reportlistener", oListener:BaseClass )
             Assert.Equal( "", oListener:ParentClass )
             Assert.Equal( -1, (INT) oListener:LISTENERTYPE )
@@ -43,6 +44,7 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
         METHOD SubClassNames AS VOID
             VAR oListener := TestReportListener{}
             Assert.Equal( "Testreportlistener", oListener:Name )
+            Assert.Equal( "Testreportlistener", oListener:Class )
             Assert.Equal( "Reportlistener", oListener:BaseClass )
             Assert.Equal( "Reportlistener", oListener:ParentClass )
         END METHOD

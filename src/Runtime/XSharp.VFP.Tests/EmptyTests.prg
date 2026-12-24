@@ -30,7 +30,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.True(o:Height == 24)
             Assert.True(o:Top == 1)
             Assert.True(o:Left == 2)
-            Assert.True(o:Class == "CUSTOM")
+            Assert.True(o:Class == "Custom")
             o:AddProperty("Foo",42)
             Assert.True(o:Foo == 42)
             o := Custom{}

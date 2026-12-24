@@ -24,6 +24,13 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal( "", (STRING) IVarGet(oErr, "UserValue") )
 
         [Fact, Trait("Category", "Exception")];
+        METHOD SubClassNamesTest AS VOID
+            LOCAL oErr := MyExc{} AS USUAL
+            Assert.Equal( "Myexc", (STRING) IVarGet(oErr, "Class") )
+            Assert.Equal( "Exception", (STRING) IVarGet(oErr, "BaseClass") )
+            Assert.Equal( "Exception", (STRING) IVarGet(oErr, "ParentClass") )
+
+        [Fact, Trait("Category", "Exception")];
         METHOD WriteTest AS VOID
             LOCAL oErr := CreateObject("Exception") AS USUAL
             IVarPut(oErr, "Message", "my message")
@@ -95,6 +102,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.NotNull(oCaught)
             CheckNumber( nExpected, oCaught, cDetails )
 
+    END CLASS
+
+    CLASS MyExc INHERIT XSharp.VFP.Exceptions.Exception
     END CLASS
 
     INTERNAL CLASS ExceptionWithNumber INHERIT System.Exception

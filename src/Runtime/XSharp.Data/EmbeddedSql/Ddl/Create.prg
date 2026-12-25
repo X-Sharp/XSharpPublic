@@ -199,7 +199,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR cAlias := oTable:Name
             VAR areaScope := SqlWorkAreaScope.Capture()
             LOCAL cFullPath := SqlTableFiles.ResolveTablePath(cTable) AS STRING
-            LOCAL existed := File.Exists(cFullPath) AS LOGIC
+            CheckAbsentCompanion(cFullPath)
+            DbTableFileSwap.CheckCompanions(cFullPath)
             LOCAL initialized := FALSE AS LOGIC
             LOCAL ownsAlias := FALSE AS LOGIC
             LOCAL restorePrevious := NULL AS System.Action
@@ -253,11 +254,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF !initialized
                     TRY
                         IF ownsAlias
-                            IF !existed
-                                SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
-                            ELSEIF Used(cAlias)
-                                CloseMutationArea(cAlias, cFullPath)
-                            ENDIF
+                            SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
                         ENDIF
                     FINALLY
                         TRY

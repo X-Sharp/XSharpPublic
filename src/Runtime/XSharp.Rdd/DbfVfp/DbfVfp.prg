@@ -94,6 +94,15 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         SELF:_ReadDbcInfo()
         IF openInfo:CreateTemporary
             SELF:DeleteOnClose := TRUE
+            // Blob cursors require physical storage. Persist with CreateNew for both files.
+            IF !SELF:Stream:IsPersistent .AND. SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
+                TRY
+                    SELF:PersistCursorFiles()
+                CATCH
+                    SELF:Close()
+                    THROW
+                END TRY
+            ENDIF
         ENDIF
         RETURN TRUE
 
@@ -107,9 +116,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:HasOtherOpenAreaForSamePath() .OR. File.Exists(SELF:_FileName) .OR. Directory.Exists(SELF:_FileName)
                 SELF:_dbfError(IOException{"Temporary file already exists: " + SELF:_FileName}, ERDD.CREATE_FILE, Gencode.EG_CREATE)
                 RETURN FALSE
-            ENDIF
-            IF SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
-                RETURN SUPER:_OpenStream(TRUE)
             ENDIF
             SELF:_oStream := XSharp.IO.DbStream{SELF:_FileName}
             SELF:_hFile := IntPtr.Zero

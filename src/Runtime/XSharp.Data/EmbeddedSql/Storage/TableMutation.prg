@@ -160,8 +160,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             }
         ENDIF
         temporaryPath := IIF(temporary, (STRING)rdd:Info(DBI_FULLPATH, NULL), "")
-        IF temporary .AND. !SqlCommandPolicy.RequiresFreeTables
-            CheckSingleOpenArea(rdd, temporaryPath)
+        IF temporary
+            IF !SqlCommandPolicy.RequiresFreeTables
+                CheckSingleOpenArea(rdd, temporaryPath)
+            ENDIF
+            // Validate before a writable reopen can adopt an unrelated structural index.
+            DbTableFileSwap.CheckCompanions(temporaryPath, rdd)
         ENDIF
         capturedRules := recordRules
         restoreArea := DbTableFileSwap.CaptureArea(rdd, SqlTableFileSwap.Fault, restoreCursor, restoreNames, candidateTags)

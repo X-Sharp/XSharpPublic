@@ -10,6 +10,33 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
 PUBLIC CLASS SqlSafetyTests
+    [Theory, InlineData(".fpt", FALSE), InlineData(".cdx", FALSE), InlineData(".fpt", TRUE), InlineData(".cdx", TRUE)];
+    PUBLIC METHOD CursorCompanionCollision(extension AS STRING, alterCursor AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR owner (id I)
+            INSERT INTO owner VALUES (17)
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            VAR path := System.IO.Path.ChangeExtension(DBF(), extension)
+            File.WriteAllText(path, "unrelated")
+            TRY
+                Check.ThrowsAny<Exception>({ =>
+                    IF alterCursor
+                        ALTER TABLE owner ADD COLUMN extra I
+                    ELSE
+                        CREATE CURSOR owner (other I)
+                    ENDIF
+                })
+                Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(17, (INT)FieldGet(1))
+                Check.Equal(1, (INT)FCount())
+                DbCloseArea()
+                Check.Equal("unrelated", File.ReadAllText(path))
+            FINALLY
+                File.Delete(path)
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(TRUE), InlineData(FALSE)];
     PUBLIC METHOD PathCollision(disabled AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

@@ -37,6 +37,10 @@ INTERNAL STATIC CLASS SqlTableFiles
         IF !String.IsNullOrEmpty(aliasName)
             CloseOwned(SqlDatabaseAdapter.MatchingArea(aliasName, dbfPath))
         ENDIF
+        IF !File.Exists(dbfPath)
+            RETURN
+        ENDIF
+        DbTableFileSwap.CheckCompanions(dbfPath)
         FOREACH VAR extension IN SidecarExtensions
             VAR filePath := Path.ChangeExtension(dbfPath, extension)
             IF File.Exists(filePath)

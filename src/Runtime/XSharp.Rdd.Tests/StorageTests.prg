@@ -2756,7 +2756,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData("G", FALSE), InlineData("P", TRUE)];
+        [Theory, InlineData("G", FALSE), InlineData("P", TRUE), InlineData("mixed", FALSE), InlineData("mixed", TRUE)];
         PUBLIC METHOD MemoryMemoCreateCollision(fieldType AS STRING, directoryExists AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 VAR info := DbOpenInfo{Path.Combine(dir, "binary.dbf"), "binary", 1, FALSE, FALSE}
@@ -2768,8 +2768,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     File.WriteAllText(memoName, "unrelated")
                 ENDIF
                 USING VAR table := DBFVFP{}
-                table:SetFieldExtent(1)
-                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                VAR fields := IIF(fieldType == "mixed", ;
+                    <RddFieldInfo>{RddFieldInfo{"Notes", "M", 4, 0}, RddFieldInfo{"Content", "W", 4, 0}}, ;
+                    <RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                table:SetFieldExtent(fields:Length)
+                table:CreateFields(fields)
                 Assert.Throws<RddError>({ => table:Create(info) })
                 RuntimeState.LastRddError := NULL
                 Assert.False(table:Exclusive)

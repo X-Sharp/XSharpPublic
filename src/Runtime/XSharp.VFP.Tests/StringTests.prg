@@ -66,6 +66,40 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Fact, Trait("Category", "String")];
+        METHOD NumericStringCounts() AS VOID
+            VAR dialect := RuntimeState.Dialect
+            TRY
+                RuntimeState.Dialect := XSharpDialect.FoxPro
+                VAR takeLeft := MCompile("{|s,n| LEFT(s,n)}")
+                VAR takeRight := MCompile("{|s,n| RIGHT(s,n)}")
+                VAR spaces := MCompile("{|n| SPACE(n)}")
+                VAR copies := MCompile("{|s,n| REPLICATE(s,n)}")
+                FOREACH VAR n IN <USUAL>{1,1u,1.0,1.9,1.9d,$1.90}
+                    // A test host may have initialized the macro compiler with /fox2-.
+                    Assert.Equal("a", (STRING)__FoxArrayAccess("LEFT",NIL,"abc",n))
+                    Assert.Equal("c", (STRING)__FoxArrayAccess("RIGHT",NIL,"abc",n))
+                    Assert.Equal(" ", (STRING)__FoxArrayAccess("SPACE",NIL,n))
+                    Assert.Equal("abc", (STRING)__FoxArrayAccess("REPLICATE",NIL,"abc",n))
+                    Assert.Equal("a", (STRING)Eval(takeLeft,"abc",n))
+                    Assert.Equal("c", (STRING)Eval(takeRight,"abc",n))
+                    Assert.Equal(" ", (STRING)Eval(spaces,n))
+                    Assert.Equal("abc", (STRING)Eval(copies,"abc",n))
+                NEXT
+                Assert.Equal("", (STRING)Eval(takeRight,"abc",-1.9))
+                Assert.Equal("", (STRING)Eval(takeLeft,"abc",0.9))
+                Assert.Equal("", (STRING)Eval(copies,"a",0.0))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(spaces,-1.9) }):SubCode)
+                Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Eval(copies,"a",-1.9) }):SubCode)
+                Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Eval(spaces,16777185.0) }):SubCode)
+                LOCAL ARRAY items(1)
+                items[1] := "array"
+                Assert.Equal("array",(STRING)__FoxArrayAccess("SPACE",items,1))
+            FINALLY
+                RuntimeState.Dialect := dialect
+            END TRY
+            RETURN
+
+        [Fact, Trait("Category", "String")];
         METHOD SignedArguments() AS VOID
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
             LOCAL count := -1 AS INT

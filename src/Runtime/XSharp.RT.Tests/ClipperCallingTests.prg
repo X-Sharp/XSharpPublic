@@ -49,6 +49,13 @@ BEGIN NAMESPACE XSharp.RT.Tests
       Assert.Equal( TRUE, TestFunc5() == NIL )
       Assert.Equal( TRUE, TestFunc5( 1 ) == NIL )
 
+        [Fact, Trait("Category", "Clipper")];
+        METHOD NumericOverloads() AS VOID
+            Assert.Equal("signed", (STRING)_CallClipFunc("TestNumericOverload", -1))
+            VAR failure := Assert.ThrowsAny<Error>({ => _CallClipFunc("TestNumericOverload", 1.5) })
+            Assert.Equal((DWORD)EG_AMBIGUOUSMETHOD, failure:GenCode)
+            RETURN
+
 		METHOD MTest( x, y, z ) AS INT CLIPPER
 			RETURN pcount()
 
@@ -60,6 +67,12 @@ BEGIN NAMESPACE XSharp.RT.Tests
 END NAMESPACE
 
 
+
+FUNCTION TestNumericOverload(value AS INT) AS STRING
+    RETURN "signed"
+
+FUNCTION TestNumericOverload(value AS DWORD) AS STRING
+    RETURN "unsigned"
 
 STATIC FUNCTION FTest( x, y, z ) AS INT CLIPPER
    RETURN pcount()

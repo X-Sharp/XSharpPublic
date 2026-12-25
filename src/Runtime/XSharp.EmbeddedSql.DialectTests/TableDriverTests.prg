@@ -264,21 +264,30 @@ FUNCTION CheckClassicMemos(driver AS STRING) AS VOID
     INSERT INTO notes VALUES (1, "copy me")
     INSERT INTO notes VALUES (2, "")
     INSERT INTO notes VALUES (3, Replicate("m", 4096))
+    SELECT * FROM notes INTO TABLE copies
+    ReopenOutput(driver, "copies")
+    Assert.Equal(10, RuntimeState.Workareas:CurrentWorkarea:GetField(2):Length)
+    Assert.Equal("copy me", (STRING)FieldGet(2))
+    DbSkip()
+    Assert.Equal("", (STRING)FieldGet(2))
+    DbSkip()
+    Assert.Equal(Replicate("m", 4096), (STRING)FieldGet(2))
     IF driver == "DBFNTX"
         Assert.ThrowsAny<Exception>({ =>
-            SELECT * FROM notes INTO TABLE copies
+            UPDATE copies SET note = "before" + CHR(26) + "after" WHERE id = 1
         })
-        Assert.False(Used("copies"))
-        Assert.Equal(2, Directory.GetFiles(SetDefault()):Length)
-    ELSE
-        SELECT * FROM notes INTO TABLE copies
+        Assert.ThrowsAny<Exception>({ =>
+            INSERT INTO copies VALUES (4, CHR(26))
+        })
         ReopenOutput(driver, "copies")
-        Assert.Equal(10, RuntimeState.Workareas:CurrentWorkarea:GetField(2):Length)
+        Assert.Equal(3, (INT)RecCount())
         Assert.Equal("copy me", (STRING)FieldGet(2))
-        DbSkip()
-        Assert.Equal("", (STRING)FieldGet(2))
-        DbSkip()
-        Assert.Equal(Replicate("m", 4096), (STRING)FieldGet(2))
+        INSERT INTO notes VALUES (4, "truncated" + CHR(26))
+        Assert.ThrowsAny<Exception>({ =>
+            SELECT * FROM notes INTO TABLE invalid
+        })
+        Assert.False(Used("invalid"))
+        Assert.Equal(4, Directory.GetFiles(SetDefault()):Length)
     ENDIF
     RETURN
 

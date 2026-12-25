@@ -323,7 +323,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF driver != SqlTableDriver.Vfp .AND. (table:HasCodePage .OR. keys:Count != 0)
             THROW Error{"Explicit CODEPAGE and SQL keys require DBFVFP"}
         ENDIF
-        VAR columns := driver:PrepareFields(fields, FALSE)
+        VAR columns := driver:PrepareFields(fields)
         VAR swap := SqlTableFileSwap{path, driver:SwapMemoExtension, token, "_SQLCREATE"}
         VAR stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLCREATE", token)
         LOCAL restorePrevious := NULL AS System.Action

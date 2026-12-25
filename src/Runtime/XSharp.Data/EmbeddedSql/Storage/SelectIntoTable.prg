@@ -96,7 +96,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR token := SqlTemporaryNames.NewToken()
-            VAR columns := driver:PrepareFields(fieldList, TRUE)
+            VAR columns := driver:PrepareFields(fieldList)
             swap := SqlTableFileSwap{tablePath, driver:SwapMemoExtension, token, "_SQLSEL"}
             stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
             IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias)
@@ -104,6 +104,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
+            driver:CheckStagedMemo(targetRdd, swap:NewFile)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
             SqlWorkarea.GoTopChecked(cursorRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount

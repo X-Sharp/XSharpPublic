@@ -125,6 +125,11 @@ BEGIN NAMESPACE XSharp.RDD
                     Array.Resize(REF memoBlock, nLen)
                 endif
             ENDIF
+            // DBT has no escape for its end marker. Preserve legacy non-SQL writes.
+            IF DbStatementReads.RequiresReadErrors(RuntimeState.DataSession) .AND. Array.IndexOf<BYTE>(memoBlock, 0x1A) >= 0
+                SELF:_oRdd:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBTMemo.PutValue", "Cannot store CHR(26) in a DBT memo")
+                RETURN FALSE
+            ENDIF
             VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
             VAR blockLen := SELF:ReadMemoLength(blockNbr)
             VAR allocate := blockLen == 0 .OR. nLen / SELF:BlockSize > blockLen / SELF:BlockSize

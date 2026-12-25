@@ -88,7 +88,7 @@ CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE
 |---|---|---|---|---|
 | Character, Numeric, Date, Logical | Yes | Yes | Yes | Yes |
 | CREATE TABLE with text Memo | No | DBT | FPT | FPT |
-| SELECT INTO TABLE with text Memo | No | No | FPT | FPT |
+| SELECT INTO TABLE with text Memo | No | DBT | FPT | FPT |
 | Nullable or extended VFP fields | No | No | No | Yes |
 | UNIQUE, AUTOINC or explicit CODEPAGE | No | No | No | Yes |
 | Durable schema journal | No | No | No | Yes |
@@ -96,7 +96,7 @@ CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE
 `CAVODBF` is an alias for DBF. Other default drivers are rejected for persistent output. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
 
 - These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing tables, conflicting aliases and orphaned DBT, FPT, NTX or CDX files.
-- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Text memo pointers occupy ten bytes on DBFNTX and DBFCDX. DBFNTX memo writes cannot reliably report all failures, so SELECT INTO TABLE rejects DBT memo output.
+- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Text memo pointers occupy ten bytes on DBFNTX and DBFCDX. SQL rejects DBT memo values containing CHR(26) because this byte ends the memo.
 - SQL checks the result schema even for empty results. COUNT(*) produces a nonnullable Numeric field. SUM, AVG and outer joins can produce nullable fields. Use an explicit conversion such as `CAST(SUM(qty) AS N(16,2) NOT NULL) AS total` when the result must be numeric and a NULL should raise an error.
 
 Automatic table opening, DBC name resolution, database-backed schemas, views, relationships and transaction commands remain FoxPro features.

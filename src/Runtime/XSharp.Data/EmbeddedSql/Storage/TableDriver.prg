@@ -15,21 +15,19 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Persistent destinations only. SQL cursors always use DBFVFP.
 INTERNAL SEALED CLASS SqlTableDriver
-    INTERNAL STATIC INITONLY Vfp := SqlTableDriver{SqlDatabaseAdapter.VfpDriver, ".fpt", TRUE} AS SqlTableDriver
-    PRIVATE STATIC INITONLY dbf := SqlTableDriver{"DBF", NULL, FALSE} AS SqlTableDriver
-    PRIVATE STATIC INITONLY ntx := SqlTableDriver{"DBFNTX", ".dbt", FALSE} AS SqlTableDriver
-    PRIVATE STATIC INITONLY cdx := SqlTableDriver{"DBFCDX", ".fpt", TRUE} AS SqlTableDriver
+    INTERNAL STATIC INITONLY Vfp := SqlTableDriver{SqlDatabaseAdapter.VfpDriver, ".fpt"} AS SqlTableDriver
+    PRIVATE STATIC INITONLY dbf := SqlTableDriver{"DBF", NULL} AS SqlTableDriver
+    PRIVATE STATIC INITONLY ntx := SqlTableDriver{"DBFNTX", ".dbt"} AS SqlTableDriver
+    PRIVATE STATIC INITONLY cdx := SqlTableDriver{"DBFCDX", ".fpt"} AS SqlTableDriver
 
     INTERNAL INITONLY Name AS STRING
     PRIVATE INITONLY memoExtension AS STRING
     // DbTableFileSwap reserves a memo slot even for a DBF without memo storage.
     INTERNAL PROPERTY SwapMemoExtension AS STRING GET SELF:memoExtension ?? ".fpt"
-    PRIVATE INITONLY canCopyMemo AS LOGIC
 
-    PRIVATE CONSTRUCTOR(name AS STRING, memoExtension AS STRING, canCopyMemo AS LOGIC)
+    PRIVATE CONSTRUCTOR(name AS STRING, memoExtension AS STRING)
         SELF:Name := name
         SELF:memoExtension := memoExtension
-        SELF:canCopyMemo := canCopyMemo
         RETURN
 
     INTERNAL STATIC METHOD Resolve(name AS STRING) AS SqlTableDriver
@@ -54,7 +52,7 @@ INTERNAL SEALED CLASS SqlTableDriver
             RETURN NULL
         END SWITCH
 
-    INTERNAL METHOD PrepareFields(fields AS IEnumerable<SqlFieldDefinition>, copying AS LOGIC) AS RddFieldInfo[]
+    INTERNAL METHOD PrepareFields(fields AS IEnumerable<SqlFieldDefinition>) AS RddFieldInfo[]
         VAR columns := SqlFieldDefinition.ToRddFields(fields)
         IF SELF == Vfp
             RETURN columns
@@ -83,7 +81,7 @@ INTERNAL SEALED CLASS SqlTableDriver
                 THROW Error{"Invalid field width or decimals: " + name}
             ENDIF
             IF column:FieldType == DbFieldType.Memo
-                IF SELF:memoExtension == NULL .OR. (copying .AND. !SELF:canCopyMemo)
+                IF SELF:memoExtension == NULL
                     THROW Error{"Unsupported memo output for " + SELF:Name + ": " + name}
                 ENDIF
                 VAR ext := RuntimeState.GetValue<STRING>(Set.MemoExt)

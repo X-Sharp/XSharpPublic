@@ -121,6 +121,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         VAR fieldInfo := columns[columnIndex]:Value
                         VAR value := BatchInsertValue(fieldInfo, SqlValue.FromField(resultRdd:GetValue(columnIndex)), sourceFields[columnIndex])
                         values[columnIndex] := CheckInsertNull(fieldInfo, value)
+                        CheckMemoValue(targetRdd, fieldInfo, value)
                     NEXT
 
                     AppendInsertRow(targetRdd, suppliedPredicate, { =>
@@ -228,7 +229,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             FOR LOCAL pos := 1 AS INT TO converted:Length
                 IF values:TryGetValue(pos, OUT VAR raw)
-                    converted[pos] := SingleAssignmentValue(rdd:GetField(pos), raw)
+                    VAR field := rdd:GetField(pos)
+                    converted[pos] := SingleAssignmentValue(field, raw)
+                    CheckMemoValue(rdd, field, converted[pos])
                 ENDIF
             NEXT
         CATCH ex AS Error WHEN IsInsertValueError((SqlErrorCode)ex:SubCode)
@@ -342,6 +345,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
+    // Check before appending or assigning. The DBT driver also checks the encoded bytes.
+    PRIVATE STATIC METHOD CheckMemoValue(rdd AS IRdd, field AS RddFieldInfo, value AS OBJECT) AS VOID
+        IF field:FieldType == DbFieldType.Memo .AND. rdd:Driver == "DBFNTX" .AND. ;
+                value IS STRING VAR text .AND. text:IndexOf((CHAR)26) >= 0
+            THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Cannot store CHR(26) in a DBT memo")
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD CheckInsertNull(fieldInfo AS RddFieldInfo, value AS OBJECT) AS OBJECT
         IF value == NULL .AND. !fieldInfo:IsNullable
             THROW SqlErrors.Create(SqlErrorCode.FieldDoesNotAcceptNull, ;
@@ -404,7 +415,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
         FOR LOCAL pos := 1 AS INT TO count
-            CheckInsertNull(rdd:GetField(pos), values[pos])
+            VAR field := rdd:GetField(pos)
+            CheckInsertNull(field, values[pos])
+            CheckMemoValue(rdd, field, values[pos])
         NEXT
         AppendInsertRow(rdd, supplied, { =>
             FOR LOCAL pos := 1 AS INT TO count

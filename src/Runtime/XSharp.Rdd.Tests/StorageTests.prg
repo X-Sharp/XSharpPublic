@@ -3009,6 +3009,31 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD DbtTerminator() AS VOID
+            WithRddDirectory({dir =>
+                USING VAR table := DBFNTX{}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 10, 0}})
+                Assert.True(table:Create(DbOpenInfo{Path.Combine(dir, "text.dbf"), "texts", 1, FALSE, FALSE}))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    VAR bytes := <BYTE>{65,26,66}
+                    Assert.True(table:PutValue(1, bytes))
+                    Assert.Equal("A", (STRING)table:GetValue(1))
+                    BEGIN USING VAR scope := DbStatementReads.BeginCheckedReads()
+                        Assert.Throws<RddError>({ => table:PutValue(1, bytes) })
+                        RuntimeState.LastRddError := NULL
+                        Assert.Equal("A", (STRING)table:GetValue(1))
+                        Assert.True(table:PutValue(1, "safe"))
+                    END USING
+                    Assert.Equal("safe", (STRING)table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
         PUBLIC METHOD MemoWriteRetry(driver AS STRING) AS VOID
             WithRddDirectory({dir =>

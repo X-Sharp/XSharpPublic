@@ -58,7 +58,7 @@ INTERNAL STRUCTURE SqlProjectionBinding
         IF SELF:Column == NULL .AND. (SELF:CheckValues .OR. ;
            (SELF:TypeState == SqlProjectionType.Unknown .AND. RuntimeState.Dialect == XSharpDialect.FoxPro))
             IF !SqlExpressionPlan.IsUnknown(value)
-                SELF:Column := SqlEngine.InferFieldDefinitionFromRuntimeValue(value)
+                SELF:Column := SqlExpressionDefinition.OutputField(SqlEngine.InferFieldDefinitionFromRuntimeValue(value))
                 SELF:_conversion := SELF:Column
             ENDIF
         ELSEIF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)

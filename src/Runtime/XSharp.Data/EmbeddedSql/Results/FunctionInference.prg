@@ -36,6 +36,9 @@ INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL METHOD Argument(expression AS SqlExpressionContext, asOperand := TRUE AS LOGIC) AS SqlFieldDefinition
         RETURN SqlEngine.InferExpressionField(expression, SELF, asOperand)
 
+    INTERNAL METHOD Operand(expression AS SqlExpressionContext, isNullLiteral := FALSE AS LOGIC) AS SqlExpressionDefinition
+        RETURN SqlExpressionDefinition{expression, IIF(isNullLiteral, NULL, SELF:Argument(expression))}
+
     // IIF and ICASE conditions do not contribute to the result type or nullability.
     PRIVATE STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
         IF tokenType == XTokenType.FN_IIF
@@ -228,6 +231,11 @@ INTERNAL STRUCTURE SqlFunctionInference
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
 
     INTERNAL METHOD ProjectionField(expression AS SqlExpressionContext, incompatible OUT LOGIC, ;
+        checkValues OUT LOGIC, membership := FALSE AS LOGIC) AS SqlFieldDefinition
+        VAR field := SELF:ResultField(expression, OUT incompatible, OUT checkValues, membership)
+        RETURN SqlExpressionDefinition.OutputField(field)
+
+    INTERNAL METHOD ResultField(expression AS SqlExpressionContext, incompatible OUT LOGIC, ;
         checkValues OUT LOGIC, membership := FALSE AS LOGIC) AS SqlFieldDefinition
         checkValues := FALSE
         IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn

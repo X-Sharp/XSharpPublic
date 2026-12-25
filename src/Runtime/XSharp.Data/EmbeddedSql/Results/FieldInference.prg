@@ -18,6 +18,45 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+// An operand can have a different width in an expression and in a DBF.
+// Keep this value local to inference. Only its output field is stored in a binding.
+INTERNAL STRUCTURE SqlExpressionDefinition
+    INTERNAL INITONLY Expression AS SqlExpressionContext
+    INTERNAL INITONLY Field AS SqlFieldDefinition
+
+    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, field AS SqlFieldDefinition)
+        SELF:Expression := SqlExpressionContext.Unwrap(expression)
+        SELF:Field := field
+        RETURN
+
+    INTERNAL PROPERTY NaturalWidth AS INT
+        GET
+            SWITCH SELF:Field:FieldType
+            CASE DbFieldType.Character
+            CASE DbFieldType.VarChar
+                IF SELF:Expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.STRING_CONST
+                    RETURN literal:DecodeString():Length
+                ENDIF
+            CASE DbFieldType.Integer
+                RETURN IIF(SELF:Expression IS SqlAggregateExpressionContext, 10, 11)
+            CASE DbFieldType.Double
+            CASE DbFieldType.Currency
+                RETURN 20
+            END SWITCH
+            RETURN SELF:Field:Width
+        END GET
+    END PROPERTY
+
+    INTERNAL STATIC METHOD OutputField(field AS SqlFieldDefinition) AS SqlFieldDefinition
+        IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
+            VAR width := Math.Max(1, Math.Min(254, field:Width))
+            IF width != field:Width
+                RETURN SqlFieldDefinition{field:Name, field:Descriptor, width, 0, field:Alias, (LONG)field:Flags}
+            ENDIF
+        ENDIF
+        RETURN field
+END STRUCTURE
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
@@ -33,7 +72,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>, asOperand := FALSE AS LOGIC) AS SqlFieldDefinition
-        RETURN SqlFunctionInference{aliases, derivedTables, subqueryResults, schemaCache}:Argument(expression, asOperand)
+        VAR inference := SqlFunctionInference{aliases, derivedTables, subqueryResults, schemaCache}
+        RETURN SqlExpressionDefinition.OutputField(inference:Argument(expression, asOperand))
 
     // Start a context only at a query boundary. Nested operands share the
     // projection's sample record and callback observations.
@@ -165,9 +205,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlExpressionAnalysis.CanonicalOperator(prefixExpression:Op:Type) == XTokenType.NOT
                 RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            VAR innerDef := inference:Argument(prefixExpression:Expr)
+            VAR operandDef := inference:Operand(prefixExpression:Expr)
+            VAR innerDef := operandDef:Field
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
-                VAR negated := SqlDialectEvaluator.Current:NegatedField(innerDef)
+                VAR negated := SqlDialectEvaluator.Current:NegatedField(operandDef)
                 IF negated != NULL
                     RETURN negated
                 ENDIF
@@ -306,8 +347,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         LOCAL leftIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Left) AS LOGIC
         LOCAL rightIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Right) AS LOGIC
-        VAR leftDefinition := IIF(leftIsNull, NULL, inference:Argument(expression:Left))
-        VAR rightDefinition := IIF(rightIsNull, NULL, inference:Argument(expression:Right))
+        VAR lhs := inference:Operand(expression:Left, leftIsNull)
+        VAR rhs := inference:Operand(expression:Right, rightIsNull)
+        VAR leftDefinition := lhs:Field
+        VAR rightDefinition := rhs:Field
         IF leftIsNull .AND. rightDefinition != NULL
             RETURN SqlFieldDefinition{NULL, FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL
@@ -330,16 +373,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS .OR. opType == XTokenType.MULT .OR. opType == XTokenType.DIV)
                 RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            LOCAL leftWidth := (INT)leftDefinition:Width AS INT
-            LOCAL rightWidth := (INT)rightDefinition:Width AS INT
+            VAR leftWidth := lhs:NaturalWidth
+            VAR rightWidth := rhs:NaturalWidth
             LOCAL leftDecimals := (INT)leftDefinition:Decimals AS INT
             LOCAL rightDecimals := (INT)rightDefinition:Decimals AS INT
-            IF leftType == "I"
-                leftWidth := IIF(SqlExpressionContext.Unwrap(expression:Left) IS SqlAggregateExpressionContext, 10, 11)
-            ENDIF
-            IF rightType == "I"
-                rightWidth := IIF(SqlExpressionContext.Unwrap(expression:Right) IS SqlAggregateExpressionContext, 10, 11)
-            ENDIF
             LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
             LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
             VAR hasDouble := leftType == "B" .OR. rightType == "B"

@@ -41,7 +41,7 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, inference AS SqlFunctionInference) AS SqlFieldDefinition
         RETURN NULL
 
-    INTERNAL VIRTUAL METHOD NegatedField(operand AS SqlFieldDefinition) AS SqlFieldDefinition
+    INTERNAL VIRTUAL METHOD NegatedField(operand AS SqlExpressionDefinition) AS SqlFieldDefinition
         RETURN NULL
 
     INTERNAL VIRTUAL METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
@@ -139,7 +139,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         IF checkValues .OR. field:FieldType == DbFieldType.VarChar
             VAR index := inference:PreferredArgument(fn:FunctionToken:Type, fn:Exprs)
             IF index >= 0 .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[index])
-                VAR chosen := inference:ProjectionField(fn:Exprs[index], OUT VAR _, OUT VAR _)
+                VAR chosen := inference:ResultField(fn:Exprs[index], OUT VAR _, OUT VAR _)
                 IF chosen != NULL
                     IF field?:FieldType == DbFieldType.VarChar
                         RETURN SqlFunctionInference.Definition("V", chosen:Width)

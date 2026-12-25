@@ -8,6 +8,40 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExpressionDefinitions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR def_src (id I, txt C(6) NULL, n N(6,2))
+                INSERT INTO def_src VALUES (1,'abc',1.25)
+                INSERT INTO def_src VALUES (2,.NULL.,2.50)
+                FOREACH VAR predicate IN <STRING>{"id>0","id<0"}
+                    SELECT id+1 AS incval, ((n)) AS amount, LEFT(txt,3)+'!' AS label, ;
+                        CAST(n AS B(5)) AS dbl, CAST(n AS Y) AS cashval, CAST(n AS F(8,3)) AS flt ;
+                        FROM def_src WHERE &predicate ORDER BY id INTO CURSOR def_out
+                    VAR fields := DbStruct()
+                    VerifySchemaColumn(fields,1,"N",12,0,FALSE)
+                    VerifySchemaColumn(fields,2,"N",6,2,FALSE)
+                    VerifySchemaColumn(fields,3,"C",4,0,TRUE)
+                    VerifySchemaColumn(fields,4,"B",8,5,FALSE)
+                    VerifySchemaColumn(fields,5,"Y",8,4,FALSE)
+                    VerifySchemaColumn(fields,6,"F",8,3,FALSE)
+                    IF predicate == "id>0"
+                        VerifyTable(2,"Expression definitions",TRUE,{{2,1.25,"abc!",1.25,1.25,1.25},{3,2.5,NULL,2.5,2.5,2.5}})
+                    ELSE
+                        Check.Equal(0,(INT)_TALLY)
+                        DbCloseArea()
+                    ENDIF
+                NEXT
+                SELECT d.label FROM (SELECT LEFT(txt,3)+'!' AS label FROM def_src WHERE id=1) d ;
+                    UNION ALL SELECT LEFT(txt,2) FROM def_src WHERE id=2 INTO CURSOR def_out
+                VerifySchemaColumn(DbStruct(),1,"C",4,0,TRUE)
+                VerifyTable(2,"Derived and union output",TRUE,{{"abc!"},{NULL}})
+                SELECT LEN((SELECT ALLTRIM(txt) FROM def_src WHERE id=1)) AS n ;
+                    FROM def_src WHERE id=2 INTO CURSOR def_out
+                VerifyTable(1,"Scalar keeps variable length",TRUE,{{3}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NestedInference(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sample_src (id I, txt C(6))

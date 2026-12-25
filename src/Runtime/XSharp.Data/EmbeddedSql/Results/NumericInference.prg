@@ -24,23 +24,12 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         RETURN SUPER:ProjectNumber(value, scale)
 
-    // Integer and Double descriptors contain storage sizes, not display widths.
-    PRIVATE STATIC METHOD PrintableWidth(field AS SqlFieldDefinition) AS INT
-        SWITCH field:FieldType
-        CASE DbFieldType.Integer
-            RETURN 11
-        CASE DbFieldType.Double
-        CASE DbFieldType.Currency
-            RETURN 20
-        END SWITCH
-        RETURN field:Width
-
-    INTERNAL OVERRIDE METHOD NegatedField(operand AS SqlFieldDefinition) AS SqlFieldDefinition
-        SWITCH operand:FieldType
+    INTERNAL OVERRIDE METHOD NegatedField(operand AS SqlExpressionDefinition) AS SqlFieldDefinition
+        SWITCH operand:Field:FieldType
         CASE DbFieldType.Integer
         CASE DbFieldType.Float
         CASE DbFieldType.Double
-            RETURN SqlFunctionInference.Definition("N", Math.Min(20, PrintableWidth(operand) + 1), operand:Decimals)
+            RETURN SqlFunctionInference.Definition("N", Math.Min(20, operand:NaturalWidth + 1), operand:Field:Decimals)
         END SWITCH
         RETURN NULL
 
@@ -59,13 +48,14 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         OTHERWISE
             RETURN NULL
         END SWITCH
-        VAR input := inference:Argument(args[0])
+        VAR operand := inference:Operand(args[0])
+        VAR input := operand:Field
         IF input == NULL .OR. (kind != XTokenType.FN_VAL .AND. !SqlKeySemantics.IsNumeric(input:TypeCode))
             RETURN NULL
         ENDIF
         VAR places := Math.Min(18, Math.Max(0, (INT)RuntimeState.Decimals))
         VAR scale := Math.Max(places, (INT)input:Decimals)
-        VAR width := PrintableWidth(input)
+        VAR width := operand:NaturalWidth
         SWITCH kind
         CASE XTokenType.FN_VAL
             width := TextWidth(inference, args[0], input)

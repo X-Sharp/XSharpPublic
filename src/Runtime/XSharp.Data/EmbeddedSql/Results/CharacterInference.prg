@@ -79,10 +79,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
 
     PRIVATE STATIC METHOD TextWidth(inference AS SqlFunctionInference, expr AS SqlExpressionContext, field AS SqlFieldDefinition) AS INT
         IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
-            IF SqlExpressionContext.Unwrap(expr) IS SqlLiteralExpressionContext VAR literal
-                RETURN literal:DecodeString():Length
-            ENDIF
-            RETURN field:Width
+            RETURN SqlExpressionDefinition{expr, field}:NaturalWidth
         ENDIF
         IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value, TRUE)
             RETURN value:ToString():Length

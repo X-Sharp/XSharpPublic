@@ -7,6 +7,36 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NarrowStr(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR str_src (id I, amount N(7,3) NULL)
+                INSERT INTO str_src VALUES (1,1.23)
+                INSERT INTO str_src VALUES (2,1.24)
+                INSERT INTO str_src VALUES (3,-0.5)
+                INSERT INTO str_src VALUES (4,9.95)
+                INSERT INTO str_src VALUES (5,.NULL.)
+                SELECT STR(amount,3,2), STR(123.95,4,2), STR(0.5,2,1) FROM str_src ORDER BY id INTO CURSOR str_out
+                VerifySchemaColumn(DbStruct(),1,"C",3,0,TRUE)
+                VerifySchemaColumn(DbStruct(),2,"C",4,0,FALSE)
+                VerifySchemaColumn(DbStruct(),3,"C",2,0,FALSE)
+                VerifyTable(5,"Narrow numeric text",TRUE,{{"1.2"," 124",".5"},{"1.2"," 124",".5"}, ;
+                    {"-.5"," 124",".5"},{" 10"," 124",".5"},{NULL," 124",".5"}})
+                SELECT MIN(STR(amount,3,2)), MAX(STR(amount,3,2)) FROM str_src INTO CURSOR str_out
+                VerifyTable(1,"Text extrema after rounding",TRUE,{{" 10","1.2"}})
+                SELECT DISTINCT STR(amount,3,2) AS label FROM str_src WHERE id<=2 INTO CURSOR str_out
+                VerifyTable(1,"DISTINCT after rounding",TRUE,{{"1.2"}})
+                SELECT STR(amount,3,2) AS label, COUNT(*) FROM str_src GROUP BY label HAVING COUNT(*)>1 INTO CURSOR str_out
+                VerifyTable(1,"Grouped numeric text",TRUE,{{"1.2",2}})
+                UPDATE str_src SET amount=0 WHERE STR(amount,3,2)=='1.2'
+                Check.Equal(2,(INT)_TALLY)
+                DELETE FROM str_src WHERE STR(amount,3,2)=='-.5'
+                Check.Equal(1,(INT)_TALLY)
+                SELECT id FROM str_src WHERE STR(amount,3,2)==' 10' INTO CURSOR str_out
+                VerifyTable(1,"Comparison after carry",TRUE,{{4}})
+            }, disabled)
+            RETURN
+
         PRIVATE STATIC METHOD VerifyAbsoluteWidths(fields AS ARRAY) AS VOID
             VAR widths := <INT>{10,10,10,10,10,10,10,10,10,10,10,10,10,11,6,8,7,20,6,6,2,12,13,10,5,3,3,10}
             FOR VAR i := 1 TO widths:Length

@@ -16,6 +16,55 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
 	CLASS StringTests
 
+        PRIVATE STATIC METHOD CheckStr(block AS XSharp._Codeblock, value AS REAL8, width AS INT, places AS INT, expected AS STRING) AS VOID
+            Assert.Equal(expected, Str(value,width,places))
+            Assert.Equal(expected, (STRING)Eval(block,value,width,places))
+            RETURN
+
+        [Fact, Trait("Category", "String")];
+        METHOD NarrowStr() AS VOID
+            VAR dialect := RuntimeState.Dialect
+            VAR point := SetDecimalSep()
+            TRY
+                RuntimeState.Dialect := XSharpDialect.FoxPro
+                SetDecimalSep(46u)
+                VAR block := MCompile("{|n,w,d| STR(n,w,d)}")
+                CheckStr(block, 1.25, 2, 2, " 1")
+                CheckStr(block, 1.23, 3, 2, "1.2")
+                CheckStr(block, 123.95, 4, 2, " 124")
+                CheckStr(block, 0.5, 2, 1, ".5")
+                CheckStr(block, -0.5, 3, 2, "-.5")
+                CheckStr(block, 9.95, 3, 2, " 10")
+                CheckStr(block, 9.949, 3, 2, "9.9")
+                CheckStr(block, 99.99, 2, 2, "**")
+                CheckStr(block, -0.5, 2, 1, "-1")
+                CheckStr(block, 0, 2, 2, ".0")
+                CheckStr(block, 0.05, 2, 2, ".1")
+                CheckStr(block, 0.999, 2, 2, " 1")
+                CheckStr(block, 0.999, 3, 2, "1.0")
+                CheckStr(block, -0.01, 2, 2, " 0")
+                CheckStr(block, -0.01, 3, 2, "0.0")
+                CheckStr(block, -0.01, 4, 2, "-.01")
+                CheckStr(block, -1.25, 4, 2, "-1.3")
+                CheckStr(block, 1.123456789, 8, 18, "1.123457")
+                CheckStr(block, 1234567, 6, 2, " 1.E+6")
+                CheckStr(block, 12345678901.0, 10, 2, " 1.234E+10")
+                CheckStr(block, -12349999999.0, 10, 2, "-1.234E+10")
+                CheckStr(block, 12.34, 6, 2, " 12.34")
+                Assert.Equal("",Str(1.23,0,2))
+                Assert.Equal("1.2",Str($1.23,3,2))
+                Assert.Equal(" 1",Str(1,2,2))
+                Assert.Equal("  123",Str(123,5))
+                Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Str(1,3,19) }):SubCode)
+                SetDecimalSep(44u)
+                Assert.Equal("1,2",Str(1.23,3,2))
+                Assert.Equal("-,5",(STRING)Eval(block,-0.5,3,2))
+            FINALLY
+                SetDecimalSep(point)
+                RuntimeState.Dialect := dialect
+            END TRY
+            RETURN
+
         [Fact, Trait("Category", "String")];
         METHOD SignedArguments() AS VOID
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro

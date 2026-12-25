@@ -453,7 +453,52 @@ FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
     IF nLength:IsNumeric .AND. (INT)nLength == 0 .AND. nNumber:IsNumeric
         RETURN ""
     ENDIF
-    RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+    VAR result := XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+    IF nNumber:IsNumeric .AND. nLength:IsNumeric .AND. nDecimals:IsNumeric .AND. (INT)nDecimals > 0
+        VAR point := result:Length - (INT)nDecimals - 1
+        IF point < 1 .OR. result[point] != (CHAR)SetDecimalSep()
+            RETURN VfpStrFormat.Narrow((REAL8)nNumber, (INT)nLength, (INT)nDecimals)
+        ENDIF
+    ENDIF
+    RETURN result
+
+INTERNAL STATIC CLASS VfpStrFormat
+    // A clipped RT string has already lost the digits needed for rounding.
+    // Retry from the original number, accounting for a carry into the whole part.
+    INTERNAL STATIC METHOD Narrow(number AS REAL8, width AS INT, places AS INT) AS STRING
+        VAR magnitude := Math.Abs(number)
+        DO WHILE TRUE
+            VAR format := IIF(places == 0, "0", "0." + String{c'0', places})
+            VAR digits := magnitude:ToString(format, CultureInfo.InvariantCulture)
+            VAR negative := number < 0 .AND. digits:Trim(c'0', c'.'):Length > 0
+            VAR size := digits:Length + IIF(negative, 1, 0)
+            IF size > width .AND. places > 0 .AND. digits[0] == c'0'
+                digits := digits:Substring(1)
+                size--
+            ENDIF
+            IF size <= width
+                IF negative
+                    digits := "-" + digits
+                ENDIF
+                RETURN digits:Replace(c'.', (CHAR)SetDecimalSep()):PadLeft(width)
+            ENDIF
+            IF places == 0
+                EXIT
+            ENDIF
+            places := Math.Max(0, places - (size - width))
+        ENDDO
+        // VFP truncates the mantissa and reserves one position for the sign.
+        VAR scientific := magnitude:ToString("E15", CultureInfo.InvariantCulture)
+        VAR exponent := scientific:IndexOf(c'E')
+        IF exponent > 0
+            VAR suffix := "E+" + scientific:Substring(exponent+2):TrimStart(c'0')
+            VAR length := width - suffix:Length - 1
+            IF length >= 2 .AND. length <= exponent
+                RETURN IIF(number < 0, "-", " ") + scientific:Substring(0, length):Replace(c'.', (CHAR)SetDecimalSep()) + suffix
+            ENDIF
+        ENDIF
+        RETURN String{c'*', width}
+END CLASS
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/strextract/*" />
 [FoxProFunction("STREXTRACT", FoxFunctionCategory.StringAndCharacter, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];

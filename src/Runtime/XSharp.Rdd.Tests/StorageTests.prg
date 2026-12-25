@@ -3009,6 +3009,59 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD MemoWriteRetry(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "retry.dbf")
+                USING VAR table := NewTable(driver)
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", IIF(driver == "DBFVFP", 4, 10), 0}})
+                Assert.True(table:Create(DbOpenInfo{fileName, "retry", 1, FALSE, FALSE}))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "original"))
+                Assert.True(table:Close())
+                USING VAR sharedTable := NewTable(driver)
+                Assert.True(sharedTable:Open(DbOpenInfo{fileName, "retry", 1, TRUE, FALSE}))
+                Assert.True(sharedTable:GoTop())
+                VAR recordLock := DbLockInfo{}
+                recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
+                Assert.True(sharedTable:Lock(REF recordLock))
+                VAR memo := (FileStream)sharedTable:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                USING VAR blocker := FileStream{memo:Name, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                VAR tries := RuntimeState.LockTries
+                VAR payload := String{'a', 2050}
+                TRY
+                    RuntimeState.LockTries := 2
+                    // Deny the append while leaving the header readable and lockable.
+                    VAR start := memo:Length
+                    blocker:Lock(start, 8192)
+                    TRY
+                        Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
+                    FINALLY
+                        blocker:Unlock(start, 8192)
+                    END TRY
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal("original", (STRING)sharedTable:GetValue(1))
+                    IF driver != "DBFNTX"
+                        // An exception during the write must not leave the FPT header locked.
+                        blocker:Lock(0, 1)
+                        TRY
+                            Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
+                        FINALLY
+                            blocker:Unlock(0, 1)
+                        END TRY
+                        RuntimeState.LastRddError := NULL
+                    ENDIF
+                    Assert.True(sharedTable:PutValue(1, payload))
+                    Assert.True(sharedTable:Flush())
+                    Assert.Equal(payload, (STRING)sharedTable:GetValue(1))
+                FINALLY
+                    RuntimeState.LockTries := tries
+                    sharedTable:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("DBFDBT", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), ;
             InlineData("DBFFPT", TRUE), InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
         PUBLIC METHOD IncompleteMemo(driver AS STRING, truncateHeader AS LOGIC) AS VOID

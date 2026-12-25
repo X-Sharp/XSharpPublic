@@ -11,6 +11,20 @@ USING System.Text
 
 INTERNAL STATIC CLASS RddExtensions
 
+    // Both DBT allocation and the FPT header use a one-byte lock.
+    STATIC METHOD TryMemoLock(SELF stream AS XSharp.IO.DbStream, offset AS INT64) AS LOGIC
+        VAR tries := (INT)RuntimeState.LockTries
+        REPEAT
+            IF stream:SafeLock(offset, 1)
+                RETURN TRUE
+            ENDIF
+            tries--
+            IF tries > 0
+                System.Threading.Thread.Sleep(1)
+            ENDIF
+        UNTIL tries <= 0
+        RETURN FALSE
+
     STATIC METHOD SupportsAnsi(SELF dialect as XSharpDialect) AS LOGIC
         SWITCH dialect
         CASE XSharpDialect.VO

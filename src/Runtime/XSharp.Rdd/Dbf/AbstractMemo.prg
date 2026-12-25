@@ -39,12 +39,16 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
         OVERRIDE METHOD Flush() AS LOGIC
-            LOCAL isOk := FALSE AS LOGIC
-            IF SELF:IsOpen
-                SELF:_oStream:Flush()
-                isOk := TRUE
+            IF !SELF:IsOpen
+                RETURN FALSE
             ENDIF
-            RETURN isOk
+            TRY
+                SELF:_oStream:Flush()
+                RETURN TRUE
+            CATCH failure AS IOException
+                SELF:_oRdd:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "AbstractMemo.Flush", FALSE)
+                RETURN FALSE
+            END TRY
 
         /// <inheritdoc />
         OVERRIDE METHOD CloseMemFile() AS LOGIC

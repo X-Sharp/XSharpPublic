@@ -128,6 +128,9 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
             // At this level the bytes[] array already contains the header with type and length
             var blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
             blockNbr     := _area:PutBlock(blockNbr, bytes)
+            IF blockNbr < 0
+               RETURN FALSE
+            ENDIF
             SELF:LastWrittenBlockNumber := blockNbr
             RETURN TRUE
          CATCH ex AS Exception

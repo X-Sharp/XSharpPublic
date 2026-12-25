@@ -2021,10 +2021,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF oColumn != NULL
                 IF oColumn:IsMemo
                     IF SELF:HasMemo
-                        IF _Memo:PutValue(nFldPos, oValue)
-                            // Update the Field Info with the new MemoBlock Position
+                        ret := _Memo:PutValue(nFldPos, oValue) .AND. ;
                             oColumn:PutValue(SELF:Memo:LastWrittenBlockNumber, SELF:_RecordBuffer)
-                        ENDIF
                     ELSE
                         ret := SUPER:PutValue(nFldPos, oValue)
                     ENDIF

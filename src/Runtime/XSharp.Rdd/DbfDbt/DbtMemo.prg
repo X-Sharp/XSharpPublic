@@ -125,72 +125,44 @@ BEGIN NAMESPACE XSharp.RDD
                     Array.Resize(REF memoBlock, nLen)
                 endif
             ENDIF
-            // Now, calculate where we will write the Datas
-            LOCAL blockNbr AS INT64
-            LOCAL blockLen := 0 AS LONG
-            LOCAL newBlock AS LOGIC
-            // Suppose we will have a new start of block
-            newBlock := TRUE
-            // Where are currently stored the datas ?
-            blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-            IF ( blockNbr > 0 )
-                // Existing block ? What is it's current raw length ?
-                blockLen := SELF:_getValueLength( nFldPos )
-                IF blockLen > 0
-                    // Compare the number of Blocks : Do we need more blocks ?
-                    newBlock := ( nLen / SELF:_blockSize ) > ( blockLen / SELF:BlockSize )
+            VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
+            VAR blockLen := SELF:ReadMemoLength(blockNbr)
+            VAR allocate := blockLen == 0 .OR. nLen / SELF:BlockSize > blockLen / SELF:BlockSize
+            IF allocate .AND. SELF:Shared
+                locked := _oStream:TryMemoLock(SELF:_lockScheme:Offset)
+                IF !locked
+                    SELF:Error(FException(), Subcodes.ERDD_INIT_LOCK, Gencode.EG_LOCK_ERROR, "DBTMemo.PutValue")
+                    RETURN FALSE
                 ENDIF
             ENDIF
-            IF newBlock
-                IF SELF:Shared
-                    locked := SELF:_tryLock( SELF:_lockScheme:Offset, 1, (LONG)XSharp.RuntimeState.LockTries )
+            TRY
+                IF allocate
+                    // A seek followed by a write zero-fills the gap before the next aligned block.
+                    blockNbr := (INT)((_oStream:Length + SELF:BlockSize - 1) / SELF:BlockSize)
                 ENDIF
-                // Go to the end of end, where we will add the new data
-                _oStream:Seek(0, SeekOrigin.End)
-                VAR fileSize := _oStream:Length
-                // But first, check that the Size of Memo file is multiple of BlockSize
-                LOCAL toAdd := (INT) (fileSize % SELF:BlockSize) AS INT
-                // No ! Fill the gap
-                IF ( toAdd > 0 )
-                    toAdd := SELF:BlockSize - toAdd
-                    LOCAL filler AS BYTE[]
-                    filler := BYTE[]{ toAdd }
-                    _oStream:SafeWrite(filler, filler:Length)
-                    // so, new size is
-                    fileSize := (LONG)_oStream:Length
-
+                VAR offset := (INT64)blockNbr * SELF:BlockSize
+                isOk := _oStream:SafeWriteAt(offset, memoBlock, nLen) .AND. _oStream:SafeWriteByte(0x1A)
+                IF isOk .AND. allocate
+                    VAR nextBlock := blockNbr + nLen / SELF:BlockSize + 1
+                    isOk := _oStream:SafeWriteAt(0, BitConverter.GetBytes((INT)nextBlock), SIZEOF(INT))
                 ENDIF
-                // The new block Number to write to is (I supposed we should use NextAvailableBlock, no ?)
-                blockNbr := fileSize / SELF:BlockSize
-            ELSE
-                // Go to the position of the blockNbr
-                _oStream:SafeSetPos( blockNbr * SELF:BlockSize)
-            ENDIF
-            // Ok, now write the Datas
-            isOk := _oStream:SafeWrite(memoBlock, memoBlock:Length)
-            IF isOk
-                // Don't forget to write an End Of Block terminator (1Ah) (Should it be two ??)
-                isOk := _oStream:SafeWriteByte(0x1A)
-                IF isOk .AND. newBlock
-                    // We have to update the next block info
-                    LOCAL newPos AS LONG // FTell might do the job ?
-                    newPos := (LONG) blockNbr * SELF:BlockSize + memoBlock:Length + 1
-                    newPos += (LONG) SELF:BlockSize - newPos % SELF:BlockSize
-                    SELF:NextAvailableBlock := newPos / SELF:BlockSize
-                ENDIF
-                IF isOk
+                IF !isOk
+                    SELF:Error(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBTMemo.PutValue")
+                ELSE
                     isOk := SELF:Flush()
                 ENDIF
+            CATCH failure AS IOException
+                isOk := FALSE
+                SELF:Error(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBTMemo.PutValue")
+            FINALLY
+                IF locked .AND. !_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1) .AND. isOk
+                    isOk := FALSE
+                    SELF:Error(FException(), Subcodes.ERDD_UNLOCKED, Gencode.EG_UNLOCKED, "DBTMemo.PutValue")
+                ENDIF
+            END TRY
+            IF isOk
+                SELF:LastWrittenBlockNumber := blockNbr
             ENDIF
-            IF ( locked )
-                isOk := SELF:_unlock( SELF:_lockScheme:Offset, 1 )
-            ENDIF
-            //
-            IF !isOk
-                SELF:Error( FException(), ERDD.WRITE, XSharp.Gencode.EG_WRITE ,"DBTMemo.PutValue")
-            ENDIF
-            // Now, update the information in the DBF, look at PutValue() in the DbfDbt Class
-            SELF:LastWrittenBlockNumber := (LONG) blockNbr
             RETURN isOk
 
             /// <inheritdoc />
@@ -224,7 +196,10 @@ BEGIN NAMESPACE XSharp.RDD
                 nextBlock := 1
                 Array.Copy(BitConverter.GetBytes(nextBlock),0, memoHeader, 0, SIZEOF(LONG))
                 //
-                _oStream:SafeWrite(memoHeader, memoHeader:Length)
+                IF !_oStream:SafeWrite(memoHeader, memoHeader:Length)
+                    SELF:Error(FException(), ERDD.CREATE_MEMO, Gencode.EG_WRITE, "DBTMemo.CreateMemFile")
+                    RETURN FALSE
+                ENDIF
                 //
                 SELF:_initContext()
             ELSE
@@ -247,72 +222,6 @@ BEGIN NAMESPACE XSharp.RDD
             //
             RETURN isOk
 
-        PROPERTY NextAvailableBlock 	 AS LONG
-            GET
-               LOCAL nBlock := 0 AS LONG
-               IF SELF:IsOpen
-                    LOCAL _memoBlock AS BYTE[]
-                    // NextBlock is at the beginning of MemoFile
-                    _memoBlock := BYTE[]{4}
-                    VAR savedPos := _oStream:Position
-
-                    IF  _oStream:SafeReadAt(0, _memoBlock, _memoBlock:Length )
-                        nBlock := BitConverter.ToInt32( _memoBlock, 0)
-                    ENDIF
-                    _oStream:SafeSetPos(savedPos)
-                ENDIF
-                RETURN nBlock
-            END GET
-
-            SET
-                 IF SELF:IsOpen
-                    LOCAL _memoBlock AS BYTE[]
-                    _memoBlock := BYTE[]{4}
-                    Array.Copy(BitConverter.GetBytes(value),0, _memoBlock, 0, SIZEOF(LONG))
-                    VAR savedPos := _oStream:Position
-                    _oStream:SafeWriteAt(0, _memoBlock,_memoBlock:Length )
-                    _oStream:SafeSetPos(savedPos)
-                ENDIF
-            END SET
-
-        END PROPERTY
-
-        // Place a lock : <nOffset> indicate where the lock should be; <nLong> indicate the number bytes to lock
-        // If it fails, the operation is tried <nTries> times, waiting 1ms between each operation.
-        // Return the result of the operation
-        PROTECTED METHOD _tryLock( nOffset AS INT64, nLong AS LONG, nTries AS LONG  ) AS LOGIC
-            LOCAL locked AS LOGIC
-            IF ! SELF:IsOpen
-                RETURN FALSE
-            ENDIF
-
-            REPEAT
-                locked := _oStream:SafeLock(nOffset, nLong)
-                IF ! locked
-                    SELF:Error(FException(), Subcodes.ERDD_INIT_LOCK, Gencode.EG_LOCK_ERROR, "DBTMemo._tryLock")
-                ENDIF
-                IF ( !locked )
-                    nTries --
-                    IF ( nTries > 0 )
-                        System.Threading.Thread.Sleep( 1 )
-                    ENDIF
-                ENDIF
-            UNTIL ( locked .OR. (nTries==0) )
-            //
-            RETURN locked
-
-        PROTECTED METHOD _unlock( nOffset AS INT64, nLong AS LONG ) AS LOGIC
-            LOCAL unlocked AS LOGIC
-            //
-            IF ! SELF:IsOpen
-                RETURN FALSE
-            ENDIF
-            unlocked := _oStream:SafeUnlock( nOffset, nLong )
-            IF ! unlocked
-                SELF:Error(FException(), Subcodes.ERDD_UNLOCKED, Gencode.EG_UNLOCKED, "DBFDBT._unlock")
-            ENDIF
-            RETURN unlocked
-
         OVERRIDE METHOD Zap() AS LOGIC
             IF SELF:IsOpen
                 IF !_oRdd:_CheckReadOnlyWrite()
@@ -324,7 +233,10 @@ BEGIN NAMESPACE XSharp.RDD
                 IF ! _oStream:SafeSetLength(DBTMemo.HeaderSize)
                     SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBTMemo.Zap")
                 ENDIF
-                SELF:NextAvailableBlock := 1
+                IF !_oStream:SafeWriteAt(0, BitConverter.GetBytes(1), SIZEOF(INT))
+                    SELF:Error(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBTMemo.Zap")
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:Flush()
             ELSE
                 SELF:Error(FException(), Subcodes.EDB_NOTABLE, Gencode.EG_NOTABLE, "DBTMemo.Zap")

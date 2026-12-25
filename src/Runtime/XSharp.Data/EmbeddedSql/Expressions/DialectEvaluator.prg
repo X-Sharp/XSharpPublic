@@ -20,6 +20,9 @@ INTERNAL CLASS SqlDialectEvaluator
 
     INTERNAL STATIC PROPERTY Current AS SqlDialectEvaluator GET IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, fox, host)
 
+    INTERNAL VIRTUAL METHOD CompareAggregate(candidate AS USUAL, retained AS USUAL) AS INT
+        RETURN candidate:CompareTo(retained)
+
     INTERNAL VIRTUAL METHOD ProjectionSamples(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS SqlProjectionSamples
         RETURN NULL
 
@@ -92,6 +95,15 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
             RETURN {|a,b| TemporalOperation(a, b, TRUE)}
         END SWITCH
         RETURN NULL
+
+    INTERNAL OVERRIDE METHOD CompareAggregate(candidate AS USUAL, retained AS USUAL) AS INT
+        IF candidate:IsString .AND. retained:IsString .AND. SqlKeySemantics.IsMachineCollation()
+            // MIN and MAX compare only through the incoming text. A shorter
+            // prefix ties, while a longer extension can replace the maximum.
+            VAR text := (STRING)candidate
+            RETURN String.CompareOrdinal(text, 0, (STRING)retained, 0, text:Length)
+        ENDIF
+        RETURN SUPER:CompareAggregate(candidate, retained)
 
     INTERNAL OVERRIDE METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
         SWITCH kind

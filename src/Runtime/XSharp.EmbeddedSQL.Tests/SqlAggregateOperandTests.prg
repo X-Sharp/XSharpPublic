@@ -9,6 +9,68 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlAggregateOperandTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TextExtrema(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_src (id I, grp I, txt C(6) NULL)
+                INSERT INTO ao_src VALUES (1,1,'abc')
+                INSERT INTO ao_src VALUES (2,1,'ab')
+                INSERT INTO ao_src VALUES (3,2,'ab')
+                INSERT INTO ao_src VALUES (4,2,'abc')
+                INSERT INTO ao_src VALUES (5,2,.NULL.)
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                VAR exact := RuntimeState.GetValue<LOGIC>(Set.Exact)
+                TRY
+                    FOR VAR mode := 0 TO 3
+                        RuntimeState.SetValue(Set.SqlAnsi, mode >= 2)
+                        RuntimeState.SetValue(Set.Exact, mode % 2 == 1)
+                        SELECT LEN(MIN(ALLTRIM(txt))), LEN(MAX(ALLTRIM(txt))), ;
+                            LEN(MIN(IIF(id=1,'a',''))), LEN(MAX(IIF(id=1,'a',''))), ;
+                            LEN(MIN(IIF(id=1,'a ','a'))), LEN(MAX(IIF(id=1,'a','b'))), ;
+                            LEN(MAX(IIF(id=1,'a','a '))), LEN(MIN(IIF(id=1,'','a'))), ;
+                            MIN(txt), MAX(txt) FROM ao_src WHERE id<=2 INTO CURSOR ao_out
+                        VerifyTable(1,"Incoming prefixes, empty strings and padding",TRUE, ;
+                            {{3,3,1,1,2,1,2,0,"ab","abc"}})
+                    NEXT
+                FINALLY
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                    RuntimeState.SetValue(Set.Exact, exact)
+                END TRY
+                SELECT grp, LEN(MIN(ALLTRIM(txt))), LEN(MAX(ALLTRIM(txt))) ;
+                    FROM ao_src GROUP BY grp ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2,"Scan order within groups",TRUE,{{1,3,3},{2,2,3}})
+                SELECT grp FROM ao_src GROUP BY grp HAVING MIN(ALLTRIM(txt))=='abc' INTO CURSOR ao_out
+                VerifyTable(1,"HAVING uses the retained value",TRUE,{{1}})
+                SELECT a.id FROM ao_src a WHERE 3=(SELECT LEN(MIN(ALLTRIM(b.txt))) FROM ao_src b WHERE b.grp=a.grp) ;
+                    ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2,"Correlated prefix aggregate",TRUE,{{1},{2}})
+                CREATE CURSOR ao_dst (qty I)
+                INSERT INTO ao_dst VALUES (1)
+                UPDATE ao_dst SET qty=42 WHERE 'abc'==(SELECT MIN(ALLTRIM(txt)) FROM ao_src WHERE grp=1)
+                Check.Equal(1,(INT)_TALLY)
+                DELETE FROM ao_dst WHERE 'ab'==(SELECT MIN(ALLTRIM(txt)) FROM ao_src WHERE grp=1)
+                Check.Equal(0,(INT)_TALLY)
+                SELECT qty FROM ao_dst INTO CURSOR ao_out
+                VerifyTable(1,"Aggregate predicates on writes",TRUE,{{42}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ComputedTextGrouping(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ao_src (id I, txt C(6))
+                INSERT INTO ao_src VALUES (1,'abc')
+                INSERT INTO ao_src VALUES (2,'ab')
+                INSERT INTO ao_src VALUES (3,'ab')
+                SELECT EVL(txt,'n/a') AS k, COUNT(*) AS n FROM ao_src GROUP BY k ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2,"EVL group alias",TRUE,{{"ab",2},{"abc",1}})
+                SELECT IIF(id=1,'abc','ab') AS k, COUNT(*) AS n FROM ao_src GROUP BY 1 ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2,"Conditional group ordinal",TRUE,{{"ab",2},{"abc",1}})
+                SELECT STRTRAN(txt,'a','long') AS k, COUNT(*) AS n FROM ao_src GROUP BY k ORDER BY 1 INTO CURSOR ao_out
+                VerifyTable(2,"Replacement group alias",TRUE,{{"longb",2},{"longbc",1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NumericPrecision(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR ao_prices (id I, price N(12,6) NULL)

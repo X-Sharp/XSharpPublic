@@ -19,6 +19,7 @@ INTERNAL CLASS SqlAggregateState
     PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
     INTERNAL CurrencyTotal AS System.Decimal
     INTERNAL INITONLY IsCurrency AS LOGIC
+    PRIVATE INITONLY _dialect AS SqlDialectEvaluator
     PUBLIC PROPERTY Value AS USUAL AUTO
     PUBLIC PROPERTY HasValue AS LOGIC AUTO
 
@@ -36,6 +37,9 @@ INTERNAL CLASS SqlAggregateState
 
     INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC, isCurrency := FALSE AS LOGIC)
         SELF:FunctionType := functionType
+        IF functionType == XTokenType.MIN .OR. functionType == XTokenType.MAX
+            SELF:_dialect := SqlDialectEvaluator.Current
+        ENDIF
         SELF:IsDistinct := isDistinct
         IF isDistinct
             SELF:DistinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
@@ -90,7 +94,7 @@ INTERNAL CLASS SqlAggregateState
             SELF:HasValue := TRUE
             RETURN
         ENDIF
-        VAR comparison := value:CompareTo(SELF:Value)
+        VAR comparison := SELF:_dialect:CompareAggregate(value, SELF:Value)
         IF (SELF:FunctionType == XTokenType.MIN .AND. comparison < 0) .OR. ;
            (SELF:FunctionType == XTokenType.MAX .AND. comparison > 0)
             SELF:Value := value

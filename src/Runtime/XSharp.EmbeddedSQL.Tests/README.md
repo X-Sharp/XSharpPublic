@@ -564,9 +564,11 @@ An empty `LIKE ... ESCAPE ''` disables escaping for that expression. VFP 9 can r
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
+X# accepts Memo fields in `COUNT`, `MIN` and `MAX`. VFP 9 can report error 1001 for `COUNT(note)` or a wrapped aggregate such as `LEN(MIN(note))`, and error 1822 for a direct `MIN(note)` or `MAX(note)`. Convert Memo values to Character before comparing them when targeting both engines.
+
 X# accepts correlated subqueries directly in grouped `HAVING` and `ORDER BY` expressions. VFP 9 rejects these forms with error 1810. A projected scalar subquery referenced by its alias in `HAVING` works in both engines.
 
-X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position. X# also permits grouping by alias or position for computed text such as `EVL(txt,'n/a')`, `IIF(flag,'abc','ab')` and `STRTRAN(txt,'a','long')`. VFP 9 can reject these with error 2186 when building the sort key.
 
 These examples use integer keys. Each portable form returns the same rows in X# and VFP 9.
 

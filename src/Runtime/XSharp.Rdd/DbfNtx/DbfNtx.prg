@@ -344,13 +344,10 @@ BEGIN NAMESPACE XSharp.RDD
         #REGION Open, Close, Create
 
         OVERRIDE METHOD Close() AS LOGIC
-            LOCAL orderInfo AS DbOrderInfo
             BEGIN LOCK SELF
-                SELF:GoCold()
-                orderInfo := DbOrderInfo{}
-                orderInfo:AllTags := TRUE
-                SELF:OrderListDelete(orderInfo)
-                RETURN SUPER:Close()
+                VAR saved := SELF:GoCold()
+                VAR closed := SELF:_indexList:CloseAll()
+                RETURN SELF:CloseTable(saved) .AND. closed
             END LOCK
 
         OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
@@ -490,12 +487,8 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
 
         OVERRIDE METHOD Flush() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
-                isOk := SUPER:Flush()
-                RETURN SELF:_indexList:Flush() .AND. isOk
+                RETURN SUPER:Flush() .AND. SELF:_indexList:Flush()
             END LOCK
 
         #ENDREGION

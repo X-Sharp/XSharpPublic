@@ -154,16 +154,16 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                     RETURN TRUE
                 ENDIF
                 //
+                VAR closed := TRUE
                 WHILE SELF:_Orders:Count > 0
                     ntxIndex := SELF:_Orders[SELF:_Orders:Count - 1]
-                    ntxIndex:Flush()
-                    ntxIndex:Close()
+                    closed := ntxIndex:Close() .AND. closed
                     //
                     SELF:_Orders:RemoveAt(SELF:_Orders:Count - 1)
                 ENDDO
                 SELF:_focusNtx := 0
                 SELF:_currentOrder := NULL
-                RETURN TRUE
+                RETURN closed
 
 
             INTERNAL METHOD SetFocus(oi AS DbOrderInfo ) AS LOGIC

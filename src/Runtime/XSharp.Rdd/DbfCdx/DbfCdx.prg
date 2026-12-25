@@ -616,11 +616,12 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Close() AS LOGIC
             BEGIN LOCK SELF
                 TRY
-                    IF !SELF:GoCold() .AND. SELF:HasOtherAreas
+                    VAR saved := SELF:GoCold()
+                    IF !saved .AND. SELF:HasOtherAreas
                         RETURN FALSE
                     ENDIF
-                    SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
-                    RETURN SUPER:Close()
+                    VAR closed := SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
+                    RETURN SELF:CloseTable(saved) .AND. closed
                 CATCH ex AS Exception WHEN SELF:HasOtherAreas
                     RuntimeState.LastRddError := ex
                     RETURN FALSE
@@ -938,12 +939,8 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
 
         OVERRIDE METHOD Flush() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
-                isOk := SUPER:Flush()
-                RETURN SELF:_indexList:Flush() .AND. isOk
+                RETURN SUPER:Flush() .AND. SELF:_indexList:Flush()
             END LOCK
 
         #endregion

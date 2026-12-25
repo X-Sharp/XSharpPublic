@@ -157,6 +157,93 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE CLASS FlushTable INHERIT DBF
+            INTERNAL Fault AS STRING
+            INTERNAL Locked AS LOGIC
+
+            INTERNAL METHOD DirtyHeader() AS VOID
+                SELF:Header:Day := 0
+                SELF:_wasChanged := TRUE
+                RETURN
+
+            PROTECTED OVERRIDE METHOD _putEndOfFileMarker() AS LOGIC
+                RETURN SELF:Fault != "end" .AND. SUPER:_putEndOfFileMarker()
+
+            PUBLIC OVERRIDE METHOD HeaderLock(mode AS DbLockMode) AS LOGIC
+                IF mode == DbLockMode.Lock .AND. SELF:Fault == "lock"
+                    RETURN FALSE
+                ENDIF
+                // The read-only memory stream used to fail header writes has no OS locks.
+                VAR ok := SELF:Fault == "header" .OR. SUPER:HeaderLock(mode)
+                IF ok
+                    SELF:Locked := mode == DbLockMode.Lock
+                ENDIF
+                RETURN ok
+
+            INTERNAL METHOD FailHeaderWrite() AS VOID
+                VAR stream := SELF:_oStream
+                VAR backing := TYPEOF(XSharp.IO.DbStream):GetField("_stream", ;
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                VAR saved := backing:GetValue(stream)
+                USING VAR readOnlyStream := MemoryStream{BYTE[]{(INT)stream:Length}, FALSE}
+                TRY
+                    SELF:Fault := "header"
+                    backing:SetValue(stream, readOnlyStream)
+                    Assert.False(SELF:Flush())
+                FINALLY
+                    backing:SetValue(stream, saved)
+                END TRY
+                RETURN
+        END CLASS
+
+        [Theory, InlineData("end"), InlineData("lock"), InlineData("header"), InlineData("close")];
+        PUBLIC METHOD FailedTableFlush(fault AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR name := Path.Combine(dir, "places.dbf")
+                VAR table := FlushTable{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    Assert.True(table:Create(DbOpenInfo{name, "places", 1, FALSE, FALSE}))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:Flush())
+                    IF fault == "header" .OR. fault == "lock"
+                        Assert.True(table:Close())
+                        table := FlushTable{}
+                        Assert.True(table:Open(DbOpenInfo{name, "places", 1, TRUE, FALSE}))
+                        table:DirtyHeader()
+                    ENDIF
+                    IF fault == "close"
+                        table:Fault := "end"
+                        Assert.False(table:Close())
+                        Assert.True(table:Closed)
+                    ELSEIF fault == "header"
+                        table:FailHeaderWrite()
+                    ELSE
+                        table:Fault := fault
+                        Assert.False(table:Flush())
+                    ENDIF
+                    VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+                    Assert.Equal((DWORD)IIF(fault == "lock", Gencode.EG_LOCK_ERROR, Gencode.EG_WRITE), failure:GenCode)
+                    Assert.False(table:Locked)
+                    RuntimeState.LastRddError := NULL
+                    IF !table:Closed
+                        table:Fault := ""
+                        Assert.True(table:Flush())
+                        Assert.True(table:Close())
+                    ENDIF
+                    VAR data := File.ReadAllBytes(name)
+                    Assert.Equal(1, BitConverter.ToInt32(data, 4))
+                    Assert.Equal((BYTE)26, data[data:Length])
+                FINALLY
+                    IF !table:Closed
+                        table:Close()
+                    ENDIF
+                END TRY
+            })
+            RETURN
+
         PRIVATE CLASS FailingMemo INHERIT BaseMemo
             INTERNAL Calls AS INT
 

@@ -548,6 +548,48 @@ PUBLIC CLASS SqlSafetyTests
         }, disabled)
         RETURN
 
+    [Fact];
+    PUBLIC METHOD FailedTableStageSave() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE stage_dest FREE (id I)
+            INSERT INTO stage_dest VALUES (42)
+            VAR path := DBF()
+            DbCloseArea()
+            VAR original := Convert.ToBase64String(File.ReadAllBytes(path))
+            CREATE CURSOR stage_src (id I)
+            INSERT INTO stage_src VALUES (1)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            LOCAL fault := NULL AS DbfWriteFault
+            LOCAL onCreate := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate .AND. !(LOGIC)sender:Info(DBI_ISTEMPORARY, NULL)
+                    fault := DbfWriteFault{(DBF)sender}
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            VAR safety := SetSafety()
+            CoreDb.Notify += onCreate
+            TRY
+                SetSafety(FALSE)
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM stage_src INTO TABLE stage_dest
+                })
+                Check.True(fault != NULL, failure:Message)
+                Check.Same(fault:Failure, failure:InnerException)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                Check.Equal(original, Convert.ToBase64String(File.ReadAllBytes(path)))
+                Check.Empty(Directory.GetFiles(SetDefault(), "*_SQLSEL*"))
+            FINALLY
+                SetSafety(safety)
+                CoreDb.Notify -= onCreate
+                IF fault != NULL
+                    fault:Dispose()
+                ENDIF
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     PUBLIC METHOD FailedCursorFlush(replaceSource AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

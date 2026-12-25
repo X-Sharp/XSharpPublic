@@ -47,8 +47,9 @@ INTERNAL STATIC CLASS SqlTableFiles
 
     INTERNAL STATIC METHOD CloseOwned(rdd AS IRdd) AS VOID
         IF rdd != NULL .AND. rdd:Area > 0 .AND. Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd)
+            RuntimeState.LastRddError := NULL
             IF !RuntimeState.Workareas:CloseArea(rdd:Area)
-                THROW Error{"Could not close SQL work area: " + rdd:Alias}
+                SqlWorkarea.ThrowRddError("Close SQL work area", rdd:Alias)
             ENDIF
         ENDIF
         RETURN

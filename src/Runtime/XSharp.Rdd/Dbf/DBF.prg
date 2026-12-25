@@ -608,7 +608,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDIF
             TRY
                 //? CurrentThreadId, "Start Header UnLock",ProcName(1)
-                _oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                IF !_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                    SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_UNLOCK, Gencode.EG_LOCK_ERROR, "DBF.HeaderLock", FALSE)
+                    RETURN FALSE
+                ENDIF
                 SELF:_HeaderLocked := FALSE
                 //? CurrentThreadId, "Header UnLock", unlocked
             CATCH ex AS Exception
@@ -1009,8 +1012,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDDO
             //
             SELF:_Hot := FALSE
-            SELF:_UpdateRecCount(nTotal) // writes the reccount to the header as well
-            SELF:Flush()
+            isOK := SELF:_UpdateRecCount(nTotal) .AND. SELF:Flush()
             SELF:_CheckEofBof()
             SELF:ClearRecordList()
             //
@@ -1038,8 +1040,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF isOK
             SELF:GoTo(0)
             // Zap means, set the RecCount to zero, so any other write with overwrite datas
-            SELF:_UpdateRecCount(0) // writes the reccount to the header as well
-            SELF:Flush()
+            IF !SELF:_UpdateRecCount(0) .OR. !SELF:Flush()
+                RETURN FALSE
+            ENDIF
             SELF:ClearRecordList()
             // Memo File ?
             IF SELF:_HasMemo
@@ -1119,17 +1122,21 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD Close() 			AS LOGIC
+        RETURN SELF:CloseTable(TRUE)
+
+    // Indexed drivers have already tried to save before closing the orders.
+    PRIVATE PROTECTED METHOD CloseTable(save AS LOGIC) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
             TRY
-                isOK := SELF:GoCold()
+                isOK := save .AND. SELF:GoCold()
                 IF isOK
-                    SELF:UnLock(0)
-                    IF !SELF:_ReadOnly
-                        SELF:Flush()
+                    isOK := SELF:UnLock(0)
+                    IF isOK .AND. !SELF:_ReadOnly
+                        isOK := SELF:Flush()
                     ENDIF
                     IF SELF:_HeaderLocked
-                        SELF:HeaderLock(DbLockMode.UnLock)
+                        isOK := SELF:HeaderLock(DbLockMode.UnLock) .AND. isOK
                     ENDIF
                 ENDIF
             CATCH ex AS Exception WHEN SELF:HasOtherAreas
@@ -1514,8 +1521,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
                 ret := FALSE
             END TRY
-            // Ok, go Cold
-            SELF:_Header:isHot := FALSE
+            // DbfHeader.Write clears the dirty flag only on success.
+            IF !ret
+                SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeHeader", FALSE)
+            ENDIF
         ENDIF
         //
         RETURN ret
@@ -1726,7 +1735,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)
                         IF SELF:Shared
-                            SELF:_writeHeader()
+                            isOK := SELF:_writeHeader()
                         ENDIF
                     CATCH ex AS Exception
                         SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
@@ -1877,33 +1886,45 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         isOK := SELF:GoCold()
 
-        IF isOK .and. SELF:_wasChanged
-            IF SELF:Shared .AND. SELF:Header:isHot
-                locked := SELF:HeaderLock( DbLockMode.Lock )
-                // Another workstation may have added another record, so make sure we update the reccount
-                SELF:_RecCount := SELF:_calculateRecCount()
-                //? SELF:CurrentThreadId, "After CalcReccount"
-            ENDIF
-            IF ! SELF:_Shared
-                SELF:_putEndOfFileMarker()
-            ENDIF
-            //? SELF:CurrentThreadId, "After EOF"
-            IF SELF:Header:isHot
-                SELF:_writeHeader()
-            ENDIF
-            //? SELF:CurrentThreadId, "After writeHeader"
-            IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
-                _oStream:Flush(TRUE)
-            ELSE
-                _oStream:Flush(FALSE)
-            ENDIF
-            //? SELF:CurrentThreadId, "After FFlush"
+        IF !isOK
+            RETURN FALSE
         ENDIF
-        IF SELF:Shared .AND. locked
-            SELF:HeaderLock( DbLockMode.UnLock )
-        ENDIF
-        //
-        IF isOK .AND. SELF:HasMemo
+        TRY
+            IF SELF:_wasChanged .OR. SELF:Header:isHot
+                IF SELF:Shared .AND. SELF:Header:isHot
+                    IF !SELF:_HeaderLocked
+                        locked := SELF:HeaderLock(DbLockMode.Lock)
+                        IF !locked
+                            SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "DBF.Flush", FALSE)
+                            RETURN FALSE
+                        ENDIF
+                    ENDIF
+                    SELF:_RecCount := SELF:_calculateRecCount()
+                ENDIF
+                IF !SELF:Shared .AND. !SELF:_putEndOfFileMarker()
+                    SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+                    RETURN FALSE
+                ENDIF
+                isOK := SELF:_writeHeader()
+                IF isOK
+                    SELF:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                ENDIF
+            ENDIF
+        CATCH ex AS IOException
+            SELF:_dbfError(ex, ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+            isOK := FALSE
+        FINALLY
+            IF locked
+                VAR failure := RuntimeState.LastRddError
+                IF !SELF:HeaderLock(DbLockMode.UnLock)
+                    IF !isOK
+                        RuntimeState.LastRddError := failure
+                    ENDIF
+                    isOK := FALSE
+                ENDIF
+            ENDIF
+        END TRY
+        IF isOK .AND. SELF:HasMemo .AND. !(SELF:_Memo IS AbstractMemo VAR memo .AND. !memo:IsOpen)
             isOK := _Memo:Flush()
         ENDIF
         RETURN isOK

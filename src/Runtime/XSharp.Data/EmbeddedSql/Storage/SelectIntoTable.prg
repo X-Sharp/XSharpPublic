@@ -116,12 +116,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
 
+            RuntimeState.LastRddError := NULL
             IF !targetRdd:Flush()
-                THROW Error{"Could not flush SELECT INTO TABLE stage: " + tablePath}
+                SqlWorkarea.ThrowRddError("Flush SELECT INTO TABLE stage", stageAlias)
             ENDIF
-            IF !RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                THROW Error{"Could not close the staged SELECT destination"}
-            ENDIF
+            SqlTableFiles.CloseOwned(targetRdd)
             IF !SqlCommandPolicy.RequiresFreeTables
                 FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
                     VAR rdd := RuntimeState.Workareas:GetRDD(area)

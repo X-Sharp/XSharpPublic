@@ -71,7 +71,6 @@
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
-[P1][RDD] Report failed or truncated FPT and DBT reads without returning blank or partial memo values, preserving valid empty memos and NULLs.
 [P1][RDD] Propagate memo write, seek, header and pointer update failures in shared DBF and DBT code without masking errors during unlock.
 [P1][RDD] Bound FPT header lock retries and release acquired locks on every failure path.
 [P1][SQL][RDD] Prevent silent truncation of DBFNTX text memos containing the DBT terminator CHR(26).

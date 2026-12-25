@@ -3009,6 +3009,45 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("DBFDBT", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), ;
+            InlineData("DBFFPT", TRUE), InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
+        PUBLIC METHOD IncompleteMemo(driver AS STRING, truncateHeader AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                USING VAR table := NewTable(driver)
+                VAR info := DbOpenInfo{Path.Combine(dir, "notes.dbf"), "notes", 1, FALSE, FALSE}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", IIF(driver == "DBFVFP", 4, 10), 0}})
+                Assert.True(table:Create(info))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    Assert.Equal(0, table:GetValueLength(1))
+                    VAR contents := "!" + String{'x', 520}
+                    Assert.True(table:PutValue(1, contents))
+                    Assert.True(table:Flush())
+                    Assert.Equal(contents, (STRING)table:GetValue(1))
+                    Assert.Equal(contents:Length, table:GetValueLength(1))
+                    VAR memo := (FileStream)table:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                    VAR data := BYTE[]{(INT)memo:Length}
+                    Assert.True(memo:SafeReadAt(0, data, data:Length))
+                    VAR first := Array.IndexOf<BYTE>(data, 33, 512)
+                    Assert.True(first >= 512)
+                    VAR dbt := driver == "DBFDBT" .OR. driver == "DBFNTX"
+                    // Keep all DBT text but lose the terminator. For FPT truncate the token or its payload.
+                    memo:SetLength(IIF(truncateHeader, first - 1, first + contents:Length - IIF(dbt, 0, 1)))
+                    TRY
+                        Assert.Throws<RddError>({ => table:GetValueLength(1) })
+                        Assert.Throws<RddError>({ => table:GetValue(1) })
+                    FINALLY
+                        RuntimeState.LastRddError := NULL
+                        Assert.True(memo:SafeWriteAt(0, data, data:Length))
+                    END TRY
+                    Assert.Equal(contents, (STRING)table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("DBFDBT"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFFPT"), InlineData("DBFMEMO")];
         PUBLIC METHOD LegacyMemoPointers(driver AS STRING) AS VOID
             WithRddDirectory({dir =>

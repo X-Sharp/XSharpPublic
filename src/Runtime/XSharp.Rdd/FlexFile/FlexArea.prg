@@ -235,23 +235,16 @@ INTERNAL CLASS FlexArea
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.GetBlock/*" />
     INTERNAL METHOD GetBlock(blockNbr AS INT) AS BYTE[]
-        LOCAL block := NULL AS BYTE[]
-        LOCAL blockLen := 0 AS LONG
-        IF ( blockNbr > 0 )
-            // Get the raw Length of the Memo, this included the token
-            blockLen := SELF:GetBlockLen(blockNbr)
-            IF blockLen != -1
-                IF SELF:SetBlockPos(blockNbr)
-                    block := BYTE[]{blockLen}
-                    IF !_oStream:SafeRead( block, blockLen )
-                        block := NULL
-                    ENDIF
-                ENDIF
-            ELSE
-                SELF:Error(FException(),Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, "FlexArea.GetBlock")
-            ENDIF
+        IF blockNbr == 0
+            RETURN NULL
+        ENDIF
+        VAR length := SELF:GetBlockLen(blockNbr)
+        VAR block := BYTE[]{length}
+        IF !_oStream:SafeReadAt((INT64)blockNbr * SELF:_blockSize, block, length)
+            SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.GetBlock")
         ENDIF
         RETURN block
+
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.WriteBlockToFile/*" />
     INTERNAL METHOD WriteBlockToFile(nBlockNr as INT, FileName as STRING) AS LOGIC
         local block as byte[]
@@ -286,24 +279,26 @@ INTERNAL CLASS FlexArea
         RETURN FALSE
 
     INTERNAL METHOD GetDataLen(blockNbr AS LONG) AS LONG
-        LOCAL blockLen := 0 AS INT
-        IF SELF:SetBlockPos(blockNbr)
-            VAR token := FlexMemoToken{NULL, _oStream}
-            IF token:Read()
-                blockLen     := token:Length
-            ELSE
-                blockLen     := -1
-            ENDIF
+        IF blockNbr == 0
+            RETURN 0
         ENDIF
-        RETURN blockLen
+        VAR offset := (INT64)blockNbr * SELF:_blockSize
+        VAR token := FlexMemoToken{NULL, _oStream}
+        IF blockNbr < 0 .OR. !SELF:IsOpen .OR. !_oStream:SafeSetPos(offset) .OR. !token:Read()
+            SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.GetDataLen")
+            RETURN 0
+        ENDIF
+        // Check the complete block before adding the token size or allocating a buffer.
+        VAR length := token:Length
+        IF length < 0 .OR. length > Int32.MaxValue - FlexMemoToken.TokenLength .OR. ;
+                length > _oStream:Length - offset - FlexMemoToken.TokenLength
+            SELF:Error(NULL, Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, "FlexArea.GetDataLen")
+            RETURN 0
+        ENDIF
+        RETURN length
 
     INTERNAL METHOD GetBlockLen(blockNbr AS LONG) AS LONG
-        var nLen := SELF:GetDataLen(blockNbr)
-        if nLen >= 0
-            nLen += FlexMemoToken.TokenLength
-        endif
-        return nLen
-
+        RETURN SELF:GetDataLen(blockNbr) + FlexMemoToken.TokenLength
 
     INTERNAL METHOD GetBlockPos(blockNbr AS LONG) AS LONG
         RETURN blockNbr * SELF:_blockSize

@@ -88,15 +88,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       RETURN FPT_MEMOEXT
 #endif
    INTERNAL METHOD GetRawValueWithHeader(nFldPos as INT) AS BYTE[]
-      LOCAL blockNbr AS LONG
-      LOCAL block := NULL AS BYTE[]
-      IF SELF:IsOpen
-         blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-         IF ( blockNbr > 0 )
-            block := _area:GetBlock(blockNbr)
-         ENDIF
-      ENDIF
-      RETURN block
+      RETURN _area:GetBlock(SELF:_oRdd:_getMemoBlockNumber(nFldPos))
 
    /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValue/*" />
    OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
@@ -124,11 +116,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValueLength/*" />
    OVERRIDE METHOD GetValueLength(nFldPos AS INT) AS LONG
       var blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-      var dataLen := _area:GetDataLen(blockNbr)
-      if dataLen == -1
-         dataLen := 0
-      ENDIF
-      RETURN dataLen
+      RETURN _area:GetDataLen(blockNbr)
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.PutValue/*" />
    OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC

@@ -33,29 +33,16 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
         OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
-            LOCAL blockNbr AS LONG
-            LOCAL blockLen := 0 AS LONG
-            LOCAL memoBlock := NULL AS BYTE[]
-            //
-            blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-            IF ( blockNbr > 0 )
-                // Get the raw Length of the Memo
-                blockLen := SELF:_getValueLength( nFldPos )
-                IF blockLen > 0
-                    memoBlock := BYTE[]{ blockLen }
-                    // Where do we start ?
-                    LOCAL iOffset := blockNbr * SELF:BlockSize AS LONG
-                    //
-                    // Max 512 Blocks
-                    LOCAL isOk AS LOGIC
-                    isOk := _oStream:SafeReadAt(iOffset, memoBlock, memoBlock:Length)
-                    IF ( !isOk )
-                        memoBlock := NULL
-                    ENDIF
-                ENDIF
+            VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
+            VAR length := SELF:ReadMemoLength(blockNbr)
+            IF length == 0
+                RETURN NULL
             ENDIF
-            // At this level, the return value is the raw Data, in BYTE[]
-            RETURN memoBlock
+            VAR data := BYTE[]{length}
+            IF !_oStream:SafeReadAt((INT64)blockNbr * SELF:BlockSize, data, length)
+                SELF:Error(FException(), ERDD.READ, Gencode.EG_READ, "DBTMemo.GetValue")
+            ENDIF
+            RETURN data
 
             /// <inheritdoc />
         OVERRIDE METHOD GetValueFile(nFldPos AS INT, fileName AS STRING) AS LOGIC
@@ -65,44 +52,40 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD GetValueLength(nFldPos AS INT) AS INT
             RETURN SELF:_getValueLength( nFldPos )
 
-            // Do the calculation for the MemoLength
         VIRTUAL PROTECTED METHOD _getValueLength(nFldPos AS INT) AS INT
-            LOCAL blockNbr AS LONG
-            LOCAL blockLen := 0 AS LONG
-            // Where does the block start ?
-            blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-            IF ( blockNbr > 0 )
-                // File Open ?
-                IF SELF:IsOpen
-                    // We don't need to store all the data, just read block by block
-                    // in a temporary buffer, to count the needed size
-                    LOCAL memoBlock AS BYTE[]
-                    memoBlock := BYTE[]{SELF:BlockSize}
-                    // Where do we start ?
-                    LOCAL iOffset := blockNbr * SELF:BlockSize AS LONG
-                    // Go to the blockNbr position
-                    _oStream:SafeSetPos( iOffset)
-                    //
-                    LOCAL sizeRead := 1 AS LONG
-                    LOCAL endPos := -1 AS LONG
-                    WHILE ( sizeRead > 0 ) .AND. ( endPos == - 1 )
-                        _oStream:SafeRead(memoBlock, SELF:BlockSize, OUT sizeRead)
-                        IF ( sizeRead > 0 )
-                            // Search for one field terminator (1Ah)
-                            endPos := System.Array.IndexOf<BYTE>( memoBlock, 0x1A, 0, memoBlock:Length)
-                            IF ( endPos == - 1 )
-                                blockLen += sizeRead
-                            ELSE
-                                // Some docs says that Memo ends with two field teminator ???
-                                // https://www.clicketyclick.dk/databases/xbase/format/dbt.html
-                                // but ok, let say only one.
-                                blockLen += endPos
-                            ENDIF
-                        ENDIF
-                    ENDDO
-                ENDIF
+            RETURN SELF:ReadMemoLength(SELF:_oRdd:_getMemoBlockNumber(nFldPos))
+
+        PRIVATE METHOD ReadMemoLength(blockNbr AS INT) AS INT
+            IF blockNbr == 0
+                RETURN 0
             ENDIF
-            RETURN blockLen
+            VAR offset := (INT64)blockNbr * SELF:BlockSize
+            IF blockNbr < 0 .OR. !SELF:IsOpen .OR. !_oStream:SafeSetPos(offset)
+                SELF:Error(FException(), ERDD.READ, Gencode.EG_READ, "DBTMemo.GetValueLength")
+                RETURN 0
+            ENDIF
+            VAR buffer := BYTE[]{SELF:BlockSize}
+            LOCAL length := 0 AS INT
+            // The stream may still have buffered bytes beyond a truncated file.
+            VAR remaining := _oStream:Length - offset
+            DO WHILE remaining > 0
+                VAR requested := (INT)Math.Min(remaining, (INT64)buffer:Length)
+                IF !_oStream:SafeRead(buffer, requested, OUT VAR count) .OR. count <= 0
+                    EXIT
+                ENDIF
+                remaining -= count
+                VAR endPos := Array.IndexOf<BYTE>(buffer, 0x1A, 0, count)
+                IF length > Int32.MaxValue - count
+                    EXIT
+                ENDIF
+                IF endPos >= 0
+                    RETURN length + endPos
+                ENDIF
+                length += count
+            ENDDO
+            // A nonzero DBT pointer must lead to a terminated payload, even in the final partial block.
+            SELF:Error(FException(), ERDD.READ, Gencode.EG_READ, "DBTMemo.GetValueLength")
+            RETURN 0
 
             /// <inheritdoc />
         OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC

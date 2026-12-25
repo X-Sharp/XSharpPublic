@@ -27,16 +27,9 @@ using XSharp.Internal
 
 #region SET ALTERNATE
 
-INTERNAL FUNCTION AltWrite(cText as STRING) AS VOID
+INTERNAL FUNCTION AltWrite(cText AS STRING) AS VOID
     IF RuntimeState.Alternate
-        ConsoleHelpers.Write(ConsoleHelpers.AltFileHandle, cText)
-    ENDIF
-    RETURN
-
-
-INTERNAL FUNCTION AltWriteLine() AS VOID
-    IF RuntimeState.Alternate
-        ConsoleHelpers.WriteLine(ConsoleHelpers.AltFileHandle)
+        ConsoleHelpers.AltFile:Write(cText)
     ENDIF
     RETURN
 
@@ -46,25 +39,15 @@ INTERNAL FUNCTION AltWriteLine() AS VOID
 
 /// <include file="XSharp.RT.Docs.xml" path="doc/_TextRestore/*" />
 FUNCTION _TextRestore() AS VOID
-    SetTextOutPut(FALSE)
     SetTextFile( "" , FALSE)
     RETURN
 /// <include file="XSharp.RT.Docs.xml" path="doc/_TextSave/*" />
 FUNCTION _TextSave(cFile AS STRING) AS VOID
     SetTextFile( cFile , FALSE)
-    SetTextOutPut(TRUE)
     RETURN
 
-INTERNAL FUNCTION TextWrite(cText as STRING) AS VOID
-    IF ConsoleHelpers.TextOutPut
-        ConsoleHelpers.Write(ConsoleHelpers.TextFileHandle, cText)
-    ENDIF
-    RETURN
-
-INTERNAL FUNCTION TextWriteLine() AS VOID
-    IF ConsoleHelpers.TextOutPut
-        ConsoleHelpers.WriteLine(ConsoleHelpers.TextFileHandle)
-    ENDIF
+INTERNAL FUNCTION TextWrite(cText AS STRING) AS VOID
+    ConsoleHelpers.TextFile:Write(cText)
     RETURN
 
 #endregion
@@ -103,8 +86,8 @@ INTERNAL FUNCTION ConsoleWrite(cText as STRING) AS VOID
 
 INTERNAL FUNCTION QWriteLine() AS VOID
     ConsoleWriteLine()
-    AltWriteLine()
-    TextWriteLine()
+    AltWrite(NULL)
+    TextWrite(NULL)
     DevWriteLine()
     RETURN
 
@@ -350,15 +333,43 @@ FUNCTION SetColor(cNewColor as STRING) AS STRING
     RETURN cOldCol
 
 #pragma options ("az", on)
+// Each destination keeps the same lock across file switches.
+INTERNAL SEALED CLASS RedirectedFile
+    PRIVATE _handle AS IntPtr
+    INTERNAL FileName := "" AS STRING
+    INTERNAL Enabled AS LOGIC
+
+    INTERNAL METHOD Redirect(name AS STRING, additive AS LOGIC) AS STRING
+        BEGIN LOCK SELF
+            VAR previous := SELF:FileName
+            ConsoleHelpers.FileClose(REF SELF:_handle)
+            SELF:FileName := ""
+            SELF:Enabled := FALSE
+            IF !String.IsNullOrEmpty(name)
+                SELF:_handle := ConsoleHelpers.FileOpen(name, additive)
+                SELF:FileName := name
+                SELF:Enabled := TRUE
+            ENDIF
+            RETURN previous
+        END LOCK
+
+    INTERNAL METHOD Write(text AS STRING) AS VOID
+        BEGIN LOCK SELF
+            IF !SELF:Enabled
+                RETURN
+            ENDIF
+            IF text == NULL
+                ConsoleHelpers.WriteLine(SELF:_handle)
+            ELSE
+                ConsoleHelpers.Write(SELF:_handle, text)
+            ENDIF
+        END LOCK
+        RETURN
+END CLASS
+
 INTERNAL STATIC CLASS ConsoleHelpers
-    [ThreadStatic];
-    INTERNAL STATIC AltFileHandle := IntPtr.Zero as IntPtr
-    [ThreadStatic];
-    INTERNAL STATIC TextFileHandle := IntPtr.Zero as IntPtr
-    [ThreadStatic];
-    INTERNAL STATIC TextOutPut       AS LOGIC
-    [ThreadStatic];
-    INTERNAL STATIC TextFile         AS STRING
+    INTERNAL STATIC INITONLY AltFile := RedirectedFile{} AS RedirectedFile
+    INTERNAL STATIC INITONLY TextFile := RedirectedFile{} AS RedirectedFile
     [ThreadStatic];
     INTERNAL STATIC DevFileHandle := IntPtr.Zero AS IntPtr
 

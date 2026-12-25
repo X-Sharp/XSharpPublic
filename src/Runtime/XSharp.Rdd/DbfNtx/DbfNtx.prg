@@ -380,23 +380,18 @@ BEGIN NAMESPACE XSharp.RDD
 
 
         OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo ) AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := FALSE
             BEGIN LOCK SELF
-                IF SELF:IsHot .AND. !SELF:GoCold()
+                VAR index := SELF:CurrentOrder
+                IF index == NULL
+                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER)
                     RETURN FALSE
                 ENDIF
-                var index := SELF:CurrentOrder
-                IF index != NULL
-                    isOk := index:Seek(seekInfo)
-                ENDIF
-                IF  !isOk
-                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER )
+                IF !index:Seek(seekInfo)
+                    RETURN FALSE
                 ENDIF
                 SELF:_CheckEofBof()
+                RETURN TRUE
             END LOCK
-            RETURN isOk
 
         OVERRIDE METHOD GoBottom() AS LOGIC
             BEGIN LOCK SELF

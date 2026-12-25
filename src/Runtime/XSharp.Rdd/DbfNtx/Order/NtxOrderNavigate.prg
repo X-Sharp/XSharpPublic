@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -683,7 +683,9 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
             activeFilter := XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active
             TRY
-                SELF:_oRdd:GoCold()
+                IF !SELF:_oRdd:GoCold()
+                    RETURN FALSE
+                ENDIF
                 locked := SELF:_lockForRead()
                 IF ! locked
                    RETURN FALSE

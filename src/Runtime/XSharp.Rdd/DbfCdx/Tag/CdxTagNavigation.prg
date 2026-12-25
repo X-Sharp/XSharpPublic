@@ -1141,7 +1141,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF oldDescend
                     seekInfo:Last := ! seekInfo:Last
                 ENDIF
-                SELF:_oRdd:GoCold()
+                IF !SELF:_oRdd:GoCold()
+                    RETURN FALSE
+                ENDIF
                 locked := SELF:Slock()
                 IF ! locked
                     RETURN FALSE

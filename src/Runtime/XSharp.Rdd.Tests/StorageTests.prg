@@ -226,6 +226,64 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("DBFNTX", FALSE), InlineData("DBFNTX", TRUE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE)];
+        PUBLIC METHOD RejectedSeekKeepsEdit(driver AS STRING, openOrder AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"rejected seek"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}, RddFieldInfo{"Note", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), TYPEOF(DBFCDX))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:Flush())
+                    IF openOrder
+                        Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := Path.Combine(dir, "places"), ;
+                            Order := "bycity", Expression := "CITY"}))
+                        Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 0}))
+                    ENDIF
+                    Assert.True(table:GoTop())
+                    FOR VAR column := 1 TO 2
+                        Assert.True(table:PutValue(column, "Paris"))
+                        VAR found := table:Found
+                        Assert.False(CoreDb.Seek("Paris", FALSE, FALSE))
+                        Assert.Equal((DWORD)Gencode.EG_NOORDER, Assert.IsType<RddError>(RuntimeState.LastRddError):GenCode)
+                        RuntimeState.LastRddError := NULL
+                        Assert.True(table:IsHot)
+                        Assert.Equal(1u, table:RecNo)
+                        Assert.Equal(found, table:Found)
+                        Assert.False(table:BoF .OR. table:EoF)
+                        Assert.Equal("Paris", ((STRING)table:GetValue(column)):Trim())
+                        table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                        Assert.Equal("Rome", ((STRING)table:GetValue(1)):Trim())
+                        Assert.Equal("", ((STRING)table:GetValue(2)):Trim())
+                    NEXT
+                    IF openOrder
+                        Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 1}))
+                        Assert.True(table:PutValue(1, "Paris"))
+                        AssertCdxSeek(table, "Rome", 0)
+                        Assert.False(table:IsHot)
+                        AssertCdxSeek(table, "Paris", 1)
+                    ENDIF
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", FALSE, TRUE))
+                    table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:GoTop())
+                    Assert.Equal(IIF(openOrder, "Paris", "Rome"), ((STRING)table:GetValue(1)):Trim())
+                    Assert.Equal("", ((STRING)table:GetValue(2)):Trim())
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD InputBufferWrite(writable AS LOGIC) AS VOID
             USING VAR stream := MemoryStream{<BYTE>{1, 2, 3}, writable}

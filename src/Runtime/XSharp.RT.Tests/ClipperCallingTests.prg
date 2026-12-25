@@ -51,9 +51,14 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
         [Fact, Trait("Category", "Clipper")];
         METHOD NumericOverloads() AS VOID
+            Assert.Equal("unsigned", TestNumericOverload(1u))
             Assert.Equal("signed", (STRING)_CallClipFunc("TestNumericOverload", -1))
-            VAR failure := Assert.ThrowsAny<Error>({ => _CallClipFunc("TestNumericOverload", 1.5) })
-            Assert.Equal((DWORD)EG_AMBIGUOUSMETHOD, failure:GenCode)
+            // USUAL stores a DWORD as INT when it fits, otherwise as FLOAT.
+            Assert.Equal("signed", (STRING)_CallClipFunc("TestNumericOverload", 1u))
+            FOREACH VAR value IN <USUAL>{1.5, -1.5, UInt32.MaxValue}
+                VAR failure := Assert.ThrowsAny<Error>({ => _CallClipFunc("TestNumericOverload", value) })
+                Assert.Equal((DWORD)EG_AMBIGUOUSMETHOD, failure:GenCode)
+            NEXT
             RETURN
 
 		METHOD MTest( x, y, z ) AS INT CLIPPER

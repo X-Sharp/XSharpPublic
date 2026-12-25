@@ -424,18 +424,6 @@ internal static class OOPHelpers
                 if parType2 = usualType
                     return 2
                 endif
-                // /fox2 resolves function calls after checking for an array. A fractional
-                // count matches neither INT nor DWORD exactly. Prefer the signed FoxPro
-                // overload so negative counts reach the function's argument checks.
-                if t == null .and. m1:DeclType == m2:DeclType .and. nPar == p1:Length - 1 .and. ;
-                    p1:Length == p2:Length .and. arg:IsNumeric .and. ;
-                    XSharp.RuntimeState.Dialect == XSharpDialect.FoxPro .and. m1:DeclType:FullName == "XSharp.VFP.Functions"
-                    if parType1 == typeof(int) .and. parType2 == typeof(dword)
-                        return 1
-                    elseif parType2 == typeof(int) .and. parType1 == typeof(dword)
-                        return 2
-                    endif
-                endif
             endif
         next
         var type1 := m1:DeclType

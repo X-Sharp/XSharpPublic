@@ -94,6 +94,8 @@ In FoxPro, a constant quotient can have a different projected scale when a large
 
 A numeric calculation can exceed its inferred width. A FoxPro scalar or membership subquery can still use the projected number, including when optimizations are disabled. For example, `0 < (SELECT 2^40 FROM samples WHERE id=1)` is true. VFP 9 can expose overflow markers, so equality comparisons involving these values can differ. Explicit narrowing casts and physical cursor and table writes still enforce storage limits.
 
+FoxPro `ABS(-2147483648)` returns 2147483648. X# widens the result for an Integer argument with the same value as well. In VFP 9, `ABS(id-1)` with Integer `id = -2147483647` can stay negative and overflow the projected field.
+
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly. In the FoxPro dialect a power outside the finite Double range raises numeric overflow (39). A negative base with a fractional exponent or zero raised to a negative exponent raises the VFP power domain error (78).
 
 ## SQL targets and failed result replacement

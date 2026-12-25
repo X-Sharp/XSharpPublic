@@ -139,6 +139,9 @@ FUNCTION Int(nValue IN USUAL) AS USUAL
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/abs/*" />
 [FoxProFunction("ABS", FoxFunctionCategory.MathAndNumeric, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
 FUNCTION Abs(nValue IN USUAL) AS USUAL
+    IF UsualType(nValue) == __UsualType.Long .AND. (INT)nValue == System.Int32.MinValue
+        RETURN -(INT64)System.Int32.MinValue
+    ENDIF
     RETURN XSharp.RT.Functions.Abs(nValue)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/sqrt/*" />

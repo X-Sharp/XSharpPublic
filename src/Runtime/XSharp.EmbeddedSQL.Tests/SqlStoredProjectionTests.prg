@@ -72,6 +72,22 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SignedLimits(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR limits_src (num I)
+                INSERT INTO limits_src VALUES (-2147483647)
+                INSERT INTO limits_src VALUES (2147483647)
+                SELECT ABS(-2147483648) AS magnitude, ABS(num-1) AS calculated, num-2 AS below, (num-1)*(-1) AS product ;
+                    FROM limits_src WHERE num < 0 INTO CURSOR limits_out
+                VerifySchemaColumn(DbStruct(),1,"N",11,0,FALSE)
+                VerifySchemaColumn(DbStruct(),2,"N",10,0,FALSE)
+                VerifyTable(1, "Negative signed boundary", TRUE, {{2147483648,2147483648,-2147483649,2147483648}})
+                SELECT num+1 AS above, 2147483647+1 AS literal FROM limits_src WHERE num > 0 INTO CURSOR limits_out
+                VerifyTable(1, "Positive signed boundary", TRUE, {{2147483648,2147483648}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UnionVarchar(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sp_keys (id I)

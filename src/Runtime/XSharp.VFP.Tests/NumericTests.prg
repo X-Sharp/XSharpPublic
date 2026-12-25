@@ -50,6 +50,22 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Fact, Trait("Category", "Numeric")];
+        METHOD SignedLimits() AS VOID
+            VAR low := System.Int32.MinValue
+            Assert.Equal(2147483648L, (INT64)Abs(low))
+            Assert.Equal(2147483648L, (INT64)Abs(-2147483648))
+            Assert.Equal(2147483648L, (INT64)Eval(MCompile("{|x| ABS(x)}"), low))
+            Assert.Equal(2147483647, (INT)Abs(low + 1))
+            Assert.Equal(0, (INT)Abs(0))
+            LOCAL value := low AS USUAL
+            Assert.Equal(-2147483649L, (INT64)(value - 1))
+            Assert.Equal(2147483648L, (INT64)(value * -1))
+            value := System.Int32.MaxValue
+            Assert.Equal(2147483648L, (INT64)(value + 1))
+            Assert.Equal(2147483649L, (INT64)Abs(-2147483649L))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
         METHOD CurrencyRounding() AS VOID
             VerifyCurrencyRounding(-2.25m, -2m, -3m)
             VerifyCurrencyRounding(-0.0001m, 0m, -1m)

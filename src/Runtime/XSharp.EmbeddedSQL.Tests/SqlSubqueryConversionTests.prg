@@ -27,6 +27,68 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ComputedNumbers(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                FOREACH VAR operand IN <STRING>{"2^40","EXP(25)","MAX(EXP(25))","MIN(2^40)"}
+                    VAR innerSql := "SELECT " + operand + " FROM cv_src"
+                    __SqlSelect("SELECT id FROM cv_rows WHERE 0 < (" + innerSql + ") ORDER BY id INTO CURSOR cv_out")
+                    VerifyTable(3,operand,TRUE,{{1},{2},{3}})
+                    __SqlSelect("SELECT p.id FROM cv_rows p WHERE 0 < (" + innerSql + " WHERE cv_src.id=p.id) INTO CURSOR cv_out")
+                    VerifyTable(1,"Correlated " + operand,TRUE,{{1}})
+                    FOREACH VAR op IN <STRING>{"< ANY","< ALL"}
+                        __SqlSelect("SELECT id FROM cv_rows WHERE id=2 AND 0 " + op + " (" + innerSql + ") INTO CURSOR cv_out")
+                        VerifyTable(1,op + operand,TRUE,{{2}})
+                    NEXT
+                NEXT
+                SELECT id FROM cv_rows WHERE 2^40 IN (SELECT 2^40 FROM cv_src UNION ALL ;
+                    SELECT -(2^40) FROM cv_src) AND id=1 INTO CURSOR cv_out
+                VerifyTable(1,"Streaming and buffered UNION ALL",TRUE,{{1}})
+                SELECT id FROM cv_rows WHERE 0 < (SELECT 2^40 FROM cv_src UNION ;
+                    SELECT 2^40 FROM cv_src) AND id=3 INTO CURSOR cv_out
+                VerifyTable(1,"Deduplicated scalar",TRUE,{{3}})
+                SELECT id FROM cv_src WHERE 0 < (SELECT DISTINCT 2^40 FROM cv_rows) AND ;
+                    0 > (SELECT TOP 1 -(2^40) AS val FROM cv_rows ORDER BY id) INTO CURSOR cv_out
+                VerifyTable(1,"Cardinality after DISTINCT and TOP",TRUE,{{1}})
+                SELECT ISNULL((SELECT EXP(25) FROM cv_rows WHERE id=9)), ;
+                    ISNULL((SELECT MAX(EXP(25)) FROM cv_rows WHERE id=9)) FROM cv_src INTO CURSOR cv_out
+                VerifyTable(1,"Empty scalar and NULL aggregate",TRUE,{{TRUE,TRUE}})
+                Check.Equal(1860u,Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM cv_src WHERE 0 < (SELECT 2^40 FROM cv_rows) INTO CURSOR cv_out
+                }):SubCode)
+                Check.False(Used("cv_out"))
+                UPDATE cv_rows SET hit=1 WHERE 0 < (SELECT EXP(25) FROM cv_src WHERE cv_src.id=cv_rows.id)
+                Check.Equal(1,(INT)_TALLY)
+                DELETE FROM cv_rows WHERE id=2 AND 0 < (SELECT MAX(2^40) FROM cv_src)
+                Check.Equal(1,(INT)_TALLY)
+                SELECT id,hit,DELETED() FROM cv_rows ORDER BY id INTO CURSOR cv_out
+                VerifyTable(3,"DML predicates",TRUE,{{1,1,FALSE},{2,0,TRUE},{3,0,FALSE}})
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NumericStorageErrors(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                FOREACH VAR sql IN <STRING>{"SELECT 2^40 FROM cv_src", ;
+                    "SELECT id FROM cv_rows WHERE 0<(SELECT CAST(2^40 AS N(11)) FROM cv_src)", ;
+                    "SELECT id FROM cv_rows WHERE 0<(SELECT MAX(CAST(2^40 AS N(11))) FROM cv_src)", ;
+                    "SELECT id FROM cv_rows WHERE 0<(SELECT CAST(2^40 AS N(11)) FROM cv_src UNION SELECT 0 FROM cv_src)"}
+                    _TALLY := 77
+                    Check.ThrowsAny<XSharp.RDD.RddError>({ => __SqlSelect(sql+" INTO CURSOR cv_out") })
+                    Check.False(Used("cv_out"))
+                    Check.Equal(77,(INT)_TALLY)
+                NEXT
+                Check.ThrowsAny<XSharp.RDD.RddError>({ =>
+                    UPDATE cv_rows SET hit=1 WHERE 0 < (SELECT CAST(2^40 AS N(11)) FROM cv_src)
+                })
+                Check.ThrowsAny<XSharp.RDD.RddError>({ =>
+                    DELETE FROM cv_rows WHERE 0 < (SELECT CAST(2^40 AS N(11)) FROM cv_src)
+                })
+                SELECT hit,DELETED() FROM cv_rows WHERE 0 < (SELECT 2^40 FROM cv_src) INTO CURSOR cv_out
+                VerifyTable(3,"Retry after failed writes",TRUE,{{0,FALSE},{0,FALSE},{0,FALSE}})
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD AggregateScale(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 VAR scalar := SqlOptimizationCount("InMemoryScalarExecutions")

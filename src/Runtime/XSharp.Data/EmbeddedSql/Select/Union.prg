@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Finish reading all branches before closing an existing destination.
         VAR streamAll := original:Rdd == NULL .AND. selectCtx:OrderByClause:Count == 0 .AND. ;
             lastDistinct == 0 .AND. optimize
-        // Preserve Varchar expressions only for a single-column subquery.
+        // Preserve projected numbers and Varchar lengths in single-column subqueries.
         // Ordinary UNION cursors keep their normal RDD storage semantics.
         VAR capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro
@@ -57,7 +57,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branchIndex == 0
                     branch:TargetDatabase := selectCtx:TargetDatabase
                 ENDIF
-                VAR output := IIF(capture, SqlSelectOutputPlan{} { CaptureVarchar := TRUE }, NULL)
+                VAR output := IIF(capture, SqlSelectOutputPlan{} { UnionBranch := TRUE }, NULL)
                 ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output)
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 cursors:Add(SqlOwnedCursor{branchRdd})

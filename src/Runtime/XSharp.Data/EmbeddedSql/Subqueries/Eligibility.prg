@@ -42,28 +42,38 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
             SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
 
+    // Extrema retain the storage constraints of their argument.
+    INTERNAL STATIC METHOD SubqueryStorageOperand(expression AS SqlExpressionContext) AS SqlExpressionContext
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlAggregateExpressionContext VAR aggregate .AND. ;
+           (aggregate:FunctionToken:Type == XTokenType.MIN .OR. aggregate:FunctionToken:Type == XTokenType.MAX)
+            operand := SqlExpressionContext.Unwrap(aggregate:Argument)
+        ENDIF
+        RETURN operand
+
     PRIVATE STATIC METHOD CanBypassSubqueryStorage(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF column == NULL
             RETURN TRUE
         ENDIF
-        VAR operand := SqlExpressionContext.Unwrap(expression)
         IF column:FieldType == DbFieldType.DateTime
             // DBFVFP promotes dates, stores whole seconds and maps blank nullable timestamps to NULL.
-            RETURN operand IS SqlNameExpressionContext .AND. !column:Flags:HasFlag(DBFFieldFlags.Nullable)
+            RETURN SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext .AND. !column:Flags:HasFlag(DBFFieldFlags.Nullable)
         ENDIF
         IF column:FieldType != DbFieldType.Number .AND. column:FieldType != DbFieldType.Float
             RETURN TRUE
         ENDIF
-        IF operand IS SqlAggregateExpressionContext VAR aggregate .AND. ;
-           (aggregate:FunctionToken:Type == XTokenType.MIN .OR. aggregate:FunctionToken:Type == XTokenType.MAX)
-            operand := SqlExpressionContext.Unwrap(aggregate:Argument)
-        ENDIF
-        IF !(operand IS SqlCastExpressionContext VAR castExpr)
+        IF !(SubqueryStorageOperand(expression) IS SqlCastExpressionContext VAR castExpr)
             RETURN TRUE
         ENDIF
         // A narrowing cast can overflow after rounding. Keep the cursor's actual
         // write error, and decide before evaluating any row or callback.
+        // An inferred calculation width is not an upper bound (e.g. 2^40).
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           !(SqlExpressionContext.Unwrap(castExpr:Expr) IS SqlNameExpressionContext) .AND. ;
+           !SqlExpressionAnalysis.IsIndexLiteral(castExpr:Expr)
+            RETURN FALSE
+        ENDIF
         VAR source := InferScalarProjectionFieldDefinition(castExpr:Expr, aliases)
         VAR available := column:Width - IIF(column:Decimals > 0, column:Decimals + 1, 0)
         IF source?:FieldType == DbFieldType.Integer

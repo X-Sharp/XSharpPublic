@@ -70,19 +70,33 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
-    INTERNAL CaptureVarchar AS LOGIC
+    INTERNAL UnionBranch AS LOGIC
     INTERNAL RawValues AS List<USUAL>
     PRIVATE _scalar AS LOGIC
     PRIVATE _mixed AS LOGIC
+    PRIVATE _numeric AS LOGIC
 
     INTERNAL METHOD CaptureSubquery(subquery AS SqlSubqueryCursorExecution) AS VOID
-        IF SELF:CaptureVarchar .AND. SELF:FieldList:Length == 1 .AND. SELF:FieldList[1]:FieldType == DbFieldType.VarChar
+        IF SELF:FieldList:Length != 1 .OR. ;
+           (!SELF:UnionBranch .AND. (subquery == NULL .OR. subquery:Kind == SqlInMemorySubqueryKind.Exists))
+            RETURN
+        ENDIF
+        VAR column := SELF:FieldList[1]
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           (column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float)
+            // UNION has already checked each branch's casts before the merge.
+            IF SELF:Projections == NULL
+                SELF:_numeric := TRUE
+            ELSE
+                VAR operand := SqlEngine.SubqueryStorageOperand(SELF:Projections[0]:Expression)
+                SELF:_numeric := !(operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext)
+            ENDIF
+        ENDIF
+        SELF:_mixed := subquery?:Result:MembershipType != NULL
+        IF SELF:_mixed .OR. SELF:_numeric .OR. column?:FieldType == DbFieldType.VarChar
             SELF:RawValues := List<USUAL>{}
-        ELSEIF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. SELF:FieldList:Length == 1
-            SELF:_mixed := subquery:Result:MembershipType != NULL
-            IF SELF:_mixed .OR. SELF:FieldList[1]:FieldType == DbFieldType.VarChar
+            IF subquery != NULL
                 SELF:_scalar := subquery:Kind == SqlInMemorySubqueryKind.Scalar
-                SELF:RawValues := List<USUAL>{}
                 subquery:RawValues := SELF:RawValues
             ENDIF
         ENDIF
@@ -134,11 +148,14 @@ INTERNAL CLASS SqlSelectOutputPlan
         RETURN rowsToWrite
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
-        // A mixed membership list cannot be stored in a single typed DBF column.
-        IF !SELF:_mixed
+        // Computed numbers have already taken their projected scale. The
+        // temporary cursor supplies cardinality and UNION record positions only.
+        IF SELF:_numeric .AND. values[1]:IsNumeric
+            SqlWorkarea.AppendChecked(rdd, TRUE)
+        ELSEIF !SELF:_mixed
             SqlCursor.AppendResult(rdd, SELF:FieldList, values)
         ENDIF
-        // Preserve mixed values and VARCHAR trailing spaces after DISTINCT, sorting and TOP.
+        // Capture the final values after DISTINCT, sorting and TOP.
         IF SELF:RawValues != NULL .AND. (SELF:WrittenRowCount == 0 .OR. !SELF:_scalar)
             SELF:RawValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
         ENDIF

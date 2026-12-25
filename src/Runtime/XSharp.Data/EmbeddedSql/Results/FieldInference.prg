@@ -77,6 +77,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD InferExpressionField(expression AS SqlExpressionContext, inference AS SqlFunctionInference, ;
         asOperand AS LOGIC, integerResult OUT LOGIC) AS SqlFieldDefinition
         integerResult := FALSE
+        // A constant subtree has one operand boundary. Its children retain
+        // their literal scales, even when the enclosing calculation needs more.
+        IF !inference:InsideConstant .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           (expression IS SqlBinaryExpressionContext .OR. expression IS SqlPrefixExpressionContext) .AND. ;
+           SqlExpressionAnalysis.IsConstantArithmetic(expression)
+            inference:InsideConstant := TRUE
+            IF asOperand
+                VAR field := InferExpressionField(expression, inference, FALSE, OUT integerResult)
+                RETURN SqlVfpDialectEvaluator.ConstantOperand(expression, field, integerResult)
+            ENDIF
+        ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             IF inference:SubqueryResults != NULL .AND. inference:SubqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
                 RETURN scalarResult:ResultFieldDefinition
@@ -155,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlAggregateState.IsCount(kind)
                 RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            VAR arg := inference:Argument(aggregateExpression:Argument, FALSE)
+            VAR arg := inference:Argument(aggregateExpression:Argument, asOperand)
             IF asOperand
                 VAR nested := SqlDialectEvaluator.Current:AggregateOperand(arg)
                 IF nested != NULL
@@ -176,15 +187,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR operand := SqlExpressionContext.Unwrap(aggregateExpression:Argument)
                     IF operand IS SqlFunctionCallExpressionContext .OR. ;
                        (operand IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS)
-                        RETURN SqlFieldDefinition{NULL, "N", 16, IIF(kind == XTokenType.AVG, 2, 0), NULL, (LONG)DBFFieldFlags.Nullable}
+                        RETURN SqlFunctionInference.NumericAggregate(kind, "N", 16, 0)
                     ENDIF
                     RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 CASE DbFieldType.Double
-                    RETURN SqlFieldDefinition{NULL, "B", 8, arg:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
                 CASE DbFieldType.Number
                 CASE DbFieldType.Float
-                    VAR scale := IIF(kind == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
-                    RETURN SqlFieldDefinition{NULL, arg:TypeCode, Math.Max(16, arg:Width), scale, NULL, (LONG)DBFFieldFlags.Nullable}
+                    RETURN SqlFunctionInference.NumericAggregate(kind, arg:TypeCode, arg:Width, arg:Decimals)
                 END SWITCH
             ENDIF
             RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -399,8 +408,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // constant uses the sum of the literal scales, including zero.
                 IF SqlExpressionAnalysis.IsConstantArithmetic(expression)
                     numericDecimals := Math.Min(18, leftDecimals + rightDecimals)
-                    IF inference:NumericArgument
-                        numericDecimals := SqlVfpDialectEvaluator.QuotientScale(expression, numericDecimals, OUT integerResult)
+                    IF inference:InsideConstant .AND. lhs:IntegerResult .AND. rhs:IntegerResult
+                        integerResult := SqlVfpDialectEvaluator.IntegerQuotient(expression)
                     ENDIF
                     numericWidth := ConstantDivisionWidth(expression, leftWidth, leftDecimals, numericDecimals)
                 ELSE

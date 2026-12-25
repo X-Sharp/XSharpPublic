@@ -37,6 +37,67 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        PRIVATE STATIC METHOD VerifyArithmeticWidths(fields AS ARRAY) AS VOID
+            VAR widths := <INT>{1,2,14,14,16,12,12,12,13,14,14,14,14,16}
+            VAR scales := <INT>{0,0,2,2,2,0,0,1,2,2,2,2,2,4}
+            FOR VAR j := 1 TO widths:Length
+                VerifySchemaColumn(fields,j,"N",widths[j],scales[j],FALSE)
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConsumedArithmetic(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR math_src (id I, amount N(7,2))
+                FOR VAR i := 1 TO 5
+                    INSERT INTO math_src VALUES (i,1.25)
+                NEXT
+                VAR places := RuntimeState.Decimals
+                TRY
+                    RuntimeState.Decimals := 2u
+                    FOREACH VAR predicate IN <STRING>{"id=1","id<0"}
+                        __SqlSelect("SELECT 1/3, 1/3+0, id+1/3, 1.0/3+id, id*(1/2), id+4/2, id+6/(1+1), " + ;
+                            "0.1^2, ABS(0.1^2), id+0.1^2, id+2^3, id+(1/3*1/3), id+(-1/3), id+1.23/7.00 " + ;
+                            "FROM math_src WHERE " + predicate + " INTO CURSOR math_out")
+                        VerifyArithmeticWidths(DbStruct())
+                        IF predicate == "id=1"
+                            VerifyTable(1,"Constant operands",TRUE,{{0,0,1.33,1.33,0.5,3,4,0,0.01,1.01,9,1.11,0.67,1.1757}})
+                        ELSE
+                            VerifyTable(0,"Empty arithmetic result",TRUE)
+                        ENDIF
+                    NEXT
+                    SELECT DISTINCT id*(1/2) AS half FROM math_src ORDER BY 1 INTO CURSOR math_out
+                    VerifyTable(5,"Distinct fractions",TRUE,{{0.5},{1},{1.5},{2},{2.5}})
+                    SELECT TOP 1 id*(1/2) AS half FROM math_src ORDER BY half INTO CURSOR math_out
+                    VerifyTable(1,"No artificial ties",TRUE,{{0.5}})
+                    SELECT id FROM math_src WHERE id < (SELECT id+1/3 FROM math_src WHERE id=1) INTO CURSOR math_out
+                    VerifyTable(1,"Scalar fraction",TRUE,{{1}})
+                    SELECT SUM(id*(1/2)), SUM(1/3), MAX(1/3), AVG(1/3) FROM math_src WHERE id=1 INTO CURSOR math_out
+                    VerifyTable(1,"Aggregate precision",TRUE,{{0.5,0,0,0.33}})
+                    RuntimeState.Decimals := 4u
+                    SELECT id+1/3, id+(1.2*2), id+1.2, id+0.1^2, id+CAST(1/3 AS N(5,1)) ;
+                        FROM math_src WHERE id=1 INTO CURSOR math_out
+                    VerifySchemaColumn(DbStruct(),2,"N",16,4,FALSE)
+                    VerifySchemaColumn(DbStruct(),3,"N",13,1,FALSE)
+                    VerifyTable(1,"Operand and explicit cast scales",TRUE,{{1.3333,3.4,2.2,1.01,1.3}})
+                    SELECT AVG(amount), AVG(1/3), AVG(CAST(amount AS B(3))), SUM(1/3)+0 FROM math_src INTO CURSOR math_out
+                    VerifySchemaColumn(DbStruct(),1,"N",16,4,TRUE)
+                    VerifySchemaColumn(DbStruct(),3,"B",8,4,TRUE)
+                    VerifyTable(1,"Aggregate decimals",TRUE,{{1.25,0.3333,1.25,1.6667}})
+                    SELECT ABS(-1.0), ABS((1/2)*(1/2)), ABS((1+1)/2) FROM math_src WHERE id=1 INTO CURSOR math_out
+                    VerifySchemaColumn(DbStruct(),1,"N",4,1,FALSE)
+                    VerifySchemaColumn(DbStruct(),2,"N",8,4,FALSE)
+                    VerifySchemaColumn(DbStruct(),3,"N",10,0,FALSE)
+                    VerifyTable(1,"Compound arguments",TRUE,{{1,0.25,1}})
+                    RuntimeState.Decimals := 0u
+                    SELECT id+1/3, id+1.0/3, ABS(0.1^2) FROM math_src WHERE id=1 INTO CURSOR math_out
+                    VerifyTable(1,"Literal scales",TRUE,{{1,1.3,0}})
+                FINALLY
+                    RuntimeState.Decimals := places
+                END TRY
+            }, disabled)
+            RETURN
+
         PRIVATE STATIC METHOD VerifyAbsoluteWidths(fields AS ARRAY) AS VOID
             VAR widths := <INT>{10,10,10,10,10,10,10,10,10,10,10,10,10,11,6,8,7,20,6,6,2,12,13,10,5,3,3,10}
             FOR VAR i := 1 TO widths:Length

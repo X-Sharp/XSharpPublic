@@ -68,7 +68,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
                     RETURN SqlEngine.InferFieldDefinitionFromRuntimeValue(operand) ?? column
                 ENDIF
                 IF SELF:_inference:Argument(agg:Argument) == NULL .AND. UsualType(operand) == __UsualType.Long .AND. !SqlAggregateState.IsCount(kind)
-                    RETURN SqlFunctionInference.Definition("N", 16, IIF(kind == XTokenType.AVG, 2, 0))
+                    RETURN SqlFunctionInference.NumericAggregate(kind, "N", 16, 0)
                 ENDIF
             ENDIF
         ELSEIF SELF:_values:Count == 0 .AND. SELF:DefinitionValue(expression, OUT VAR sample)

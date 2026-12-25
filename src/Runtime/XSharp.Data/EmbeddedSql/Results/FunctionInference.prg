@@ -17,7 +17,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // A function with no static definition keeps the runtime projection fallback.
 INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL INITONLY SampleBlank AS LOGIC
-    INTERNAL NumericArgument AS LOGIC
+    INTERNAL InsideConstant AS LOGIC
     INTERNAL Samples AS SqlProjectionSamples
     INTERNAL INITONLY Aliases AS IDictionary<STRING,STRING>
     INTERNAL INITONLY DerivedTables AS Dictionary<STRING,FoxSelectContext>
@@ -239,6 +239,17 @@ INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
 
+    INTERNAL STATIC METHOD NumericAggregate(kind AS XTokenType, code AS STRING, width AS INT, scale AS INT) AS SqlFieldDefinition
+        IF kind == XTokenType.AVG
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro
+                scale := Math.Max(scale, Math.Min(18, (INT)RuntimeState.Decimals))
+                width := Math.Max(width, scale + 2)
+            ELSEIF code != "B"
+                scale := Math.Max(2, scale)
+            ENDIF
+        ENDIF
+        RETURN Definition(code, IIF(code == "B", 8, Math.Max(16, width)), scale)
+
     INTERNAL METHOD ProjectionField(expression AS SqlExpressionContext, incompatible OUT LOGIC, ;
         checkValues OUT LOGIC, membership := FALSE AS LOGIC) AS SqlFieldDefinition
         VAR field := SELF:ResultField(expression, OUT incompatible, OUT checkValues, membership)
@@ -301,13 +312,11 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.MAX
             RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible, OUT integerResult), NULL)
         END SWITCH
-        VAR numeric := SELF
-        numeric:NumericArgument := RuntimeState.Dialect == XSharpDialect.FoxPro
-        VAR number := SqlDialectEvaluator.Current:NumericResult(tokenType, args, numeric, OUT integerResult)
+        VAR number := SqlDialectEvaluator.Current:NumericResult(tokenType, args, SELF, OUT integerResult)
         IF number != NULL
             RETURN number
         ENDIF
-        RETURN numeric:NumericField(tokenType, args, argCount, OUT integerResult) ?? ;
+        RETURN SELF:NumericField(tokenType, args, argCount, OUT integerResult) ?? ;
             SqlDialectEvaluator.Current:CharacterField(functionCall, SELF) ?? SELF:CharacterField(tokenType, args, argCount)
 
     PRIVATE STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING

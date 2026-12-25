@@ -42,21 +42,36 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         RETURN FALSE
 
-    // A numeric function sees the quotient before SQL projects it. Exact
-    // integer division stays integral. Inspect literals without running code.
-    INTERNAL STATIC METHOD QuotientScale(expr AS SqlBinaryExpressionContext, scale AS INT, integerResult OUT LOGIC) AS INT
-        integerResult := FALSE
+    INTERNAL STATIC METHOD IntegerQuotient(expr AS SqlBinaryExpressionContext) AS LOGIC
+        IF SqlExpressionAnalysis.TryExtractIntLiteral(expr:Right, OUT VAR divisor) .AND. ;
+           SqlExpressionAnalysis.TryExtractIntLiteral(expr:Left, OUT VAR dividend)
+            RETURN divisor != 0 .AND. (INT64)dividend % divisor == 0
+        ENDIF
+        // Only compound integer constants reach this path. Use the same
+        // arithmetic as the expression evaluator, without evaluating host calls.
+        RETURN SqlFunctionInference{}:TrySample(expr, OUT VAR result, TRUE) .AND. result:IsNumeric .AND. ;
+            (REAL8)result == Math.Truncate((REAL8)result)
+
+    INTERNAL STATIC METHOD ConstantOperand(expression AS SqlExpressionContext, field AS SqlFieldDefinition, ;
+        integerResult AS LOGIC) AS SqlFieldDefinition
+        IF integerResult .OR. field?:FieldType != DbFieldType.Number
+            RETURN field
+        ENDIF
         VAR places := (INT)RuntimeState.Decimals
-        IF SqlExpressionAnalysis.TryExtractIntLiteral(expr:Right, OUT VAR divisor)
-            IF divisor == 0
+        IF expression IS SqlBinaryExpressionContext VAR binary
+            IF binary:Op:Type == XTokenType.MOD
+                RETURN field
+            ELSEIF binary:Op:Type == XTokenType.DIV .AND. ;
+                   SqlExpressionAnalysis.TryExtractIntLiteral(binary:Right, OUT VAR divisor) .AND. divisor == 0
                 places += 2
-            ELSEIF scale == 0 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(expr:Left, OUT VAR dividend) .AND. ;
-                   (INT64)dividend % divisor == 0
-                integerResult := TRUE
-                RETURN 0
             ENDIF
         ENDIF
-        RETURN Math.Min(18, Math.Max(scale, places))
+        VAR scale := Math.Min(18, places)
+        IF scale <= field:Decimals
+            RETURN field
+        ENDIF
+        VAR width := field:Width + scale - field:Decimals + IIF(field:Decimals == 0, 1, 0)
+        RETURN SqlFunctionInference.Definition("N", Math.Min(20, width), scale)
 
     INTERNAL OVERRIDE METHOD NegatedField(operand AS SqlExpressionDefinition) AS SqlFieldDefinition
         SWITCH operand:Field:FieldType
@@ -84,6 +99,10 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         OTHERWISE
             RETURN NULL
         END SWITCH
+        // A directly signed argument retains its own scale, e.g. ABS(-1.0).
+        IF SqlExpressionContext.Unwrap(args[0]) IS SqlPrefixExpressionContext .AND. SqlExpressionAnalysis.IsConstantArithmetic(args[0])
+            inference:InsideConstant := TRUE
+        ENDIF
         VAR operand := inference:Operand(args[0])
         VAR input := operand:Field
         IF input == NULL .OR. (kind != XTokenType.FN_VAL .AND. !SqlKeySemantics.IsNumeric(input:TypeCode))

@@ -32,7 +32,7 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
-    <None Update="TESTNTX2.DBF;TESTNTX2.NTX" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TESTNTX2.DBF;TESTNTX2.NTX" CopyToOutputDirectory="Always" />
     <None Update="customer.dbf">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

@@ -153,8 +153,8 @@ ENUM Set
     MEMBER ErrorLevel   := 81  // DWORD
     /// <include file="XSharp.CoreDefines.xml" path="members/Set.ErrorBlock/*" />
     MEMBER ErrorBlock   := 82  // Codeblock
-    // <summary>The last error that occurred for a RDD operation.</summary>
-    //MEMBER LastRddError := 84   // Exception object
+    /// <summary>The last RDD error on the current thread.</summary>
+    MEMBER LastRddError := 84   // Exception object
     /// <include file="XSharp.CoreDefines.xml" path="members/Set.LastScriptError/*" />
     MEMBER LastScriptError := 85   // Exception object
     /// <include file="XSharp.CoreDefines.xml" path="members/Set.LastFound/*" />
@@ -1065,6 +1065,7 @@ INTERNAL FUNCTION RuntimeStateDefaultValue(nSet AS XSharp.Set) AS OBJECT
     CASE Set.ErrorBlock     // Codeblock
         RETURN NULL
 
+    CASE Set.LastRddError       // Exception object
     CASE Set.LastScriptError    // Exception object
     CASE Set.SysObject
     CASE Set.RddInfo

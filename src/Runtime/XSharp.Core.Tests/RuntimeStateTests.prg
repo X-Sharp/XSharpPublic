@@ -257,6 +257,60 @@ BEGIN NAMESPACE XSharp.Core.Tests
         // ─────────────────────────────────────────────
 
         [Fact];
+        PUBLIC METHOD LastRddError_IsThreadLocalAcrossDataSessions() AS VOID
+            VAR original := RuntimeState.LastRddError
+            VAR session := RuntimeState.DataSession
+            VAR parentError := Exception{"parent"}
+            VAR workerError := Exception{"worker"}
+            LOCAL afterSwitch := NULL AS Exception
+            LOCAL afterClear := workerError AS Exception
+            TRY
+                RuntimeState.LastRddError := parentError
+                VAR worker := Thread{ThreadStart{ { =>
+                    VAR previous := RuntimeState.SetDataSession(session)
+                    TRY
+                        RuntimeState.LastRddError := workerError
+                    FINALLY
+                        RuntimeState.SetDataSession(previous)
+                    END TRY
+                    afterSwitch := RuntimeState.LastRddError
+                    RuntimeState.LastRddError := NULL
+                    afterClear := RuntimeState.LastRddError
+                }}}
+                worker:Start()
+                Assert.True(worker:Join(10000))
+                Assert.Same(workerError, afterSwitch)
+                Assert.Null(afterClear)
+                Assert.Same(parentError, RuntimeState.LastRddError)
+            FINALLY
+                RuntimeState.LastRddError := original
+            END TRY
+        END METHOD
+
+        [Fact];
+        PUBLIC METHOD LastRddError_UpdatesSettingWithoutRaisingStateChanged() AS VOID
+            VAR original := RuntimeState.LastRddError
+            VAR failure := Exception{"RDD failure"}
+            VAR notified := FALSE
+            VAR handler := StateChanged{ { e =>
+                IF e:Setting == XSharp.Set.LastRddError
+                    notified := TRUE
+                ENDIF
+            }}
+            RuntimeState.StateChanged += handler
+            TRY
+                RuntimeState.LastRddError := failure
+                Assert.Same(failure, RuntimeState.GetValue<Exception>(XSharp.Set.LastRddError))
+                Assert.Same(failure, RuntimeState.SetValue<Exception>(XSharp.Set.LastRddError, NULL))
+                Assert.Null(RuntimeState.LastRddError)
+                Assert.False(notified)
+            FINALLY
+                RuntimeState.StateChanged -= handler
+                RuntimeState.LastRddError := original
+            END TRY
+        END METHOD
+
+        [Fact];
         PUBLIC METHOD RuntimeState_IsThreadLocal() AS VOID
             LOCAL nOrig AS DWORD
             nOrig := RuntimeState.Decimals

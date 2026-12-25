@@ -666,6 +666,10 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			oOldErrorBlock := ErrorBlock({|oError| NIL})
 			TRY
 				Assert.False(DbAppend())
+				// Clearing another thread's error must preserve the failed append.
+				VAR worker := Thread{ThreadStart{ { => RuntimeState.LastRddError := NULL } }}
+				worker:Start()
+				Assert.True(worker:Join(10000))
 				_CheckReadOnlyRddError()
 				DbGoTop()
 				Assert.False(DbDelete())

@@ -512,6 +512,42 @@ PUBLIC CLASS SqlSafetyTests
         }, disabled)
         RETURN
 
+    [Theory, InlineData("DBF", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), InlineData("DBFVFP", FALSE), ;
+        InlineData("DBF", TRUE), InlineData("DBFNTX", TRUE), InlineData("DBFCDX", TRUE), InlineData("DBFVFP", TRUE)];
+    PUBLIC METHOD FailedSourceSave(driver AS STRING, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            Check.True(DbCreate("pending.dbf", {{"id","N",8,0}}, driver, TRUE, "pending"))
+            INSERT INTO pending VALUES (1)
+            INSERT INTO pending VALUES (2)
+            IF driver != "DBF"
+                Check.True(DbCreateIndex("pending", "id"))
+            ENDIF
+            GO 2
+            VAR source := (DBF)RuntimeState.Workareas:CurrentWorkarea
+            Check.True(source:PutValue(1, 3))
+            _TALLY := 77
+            VAR fault := DbfWriteFault{source}
+            TRY
+                VAR failure := Check.Throws<RddError>({ =>
+                    SELECT id FROM pending WHERE id=3 INTO CURSOR saved_rows
+                })
+                Check.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
+                Check.Same(fault:Failure, failure:InnerException)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("saved_rows"))
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(2u, source:RecNo)
+                Check.True(source:IsHot)
+                Check.Equal(3, Convert.ToInt32(source:GetValue(1)))
+            FINALLY
+                fault:Dispose()
+            END TRY
+            SELECT id FROM pending WHERE id=3 INTO CURSOR saved_rows
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, (INT)FieldGet(1))
+        }, disabled)
+        RETURN
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     PUBLIC METHOD FailedCursorFlush(replaceSource AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -526,9 +562,7 @@ PUBLIC CLASS SqlSafetyTests
                     staged := (DBF)sender
                     Check.IsAssignableFrom<FileStream>(sender:Info(DBI_FILESTREAM, NULL))
                     Check.IsAssignableFrom<FileStream>(sender:Info(DBI_MEMOSTREAM, NULL))
-                    // GoTop on a plain result tries to save in both DBFCDX.GoTo and DBF.GoTo
-                    // before the read-only flush. Let the subsequent cleanup write succeed.
-                    fault := DbfWriteFault{staged, IIF(replaceSource, 1, 3)}
+                    fault := DbfWriteFault{staged}
                 ENDIF
             } AS XSharp.DbNotifyEventHandler
             CoreDb.Notify += onCreate

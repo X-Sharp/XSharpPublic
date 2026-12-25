@@ -1714,7 +1714,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #ifdef INPUTBUFFER
                 isOK := _inBuffer:Write(offSet, SELF:_RecordBuffer, SELF:_RecordLength, OUT VAR failure)
                 IF !isOK
-                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", FALSE)
+                    // A SELECT can force a pending edit to disk during positioning.
+                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", ;
+                        DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
                 ENDIF
 #else
                 isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)

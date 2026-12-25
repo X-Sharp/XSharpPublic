@@ -466,7 +466,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR binding := SqlProjectionBinding{}
         IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
-            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL}{SampleBlank := TRUE}
+            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL, TRUE}
             binding := BindProjection(projExpr, NULL, inference, TRUE)
             IF !CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
                 RETURN NULL

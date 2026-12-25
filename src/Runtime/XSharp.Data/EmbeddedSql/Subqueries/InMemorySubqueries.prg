@@ -100,21 +100,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]
             // Only execute callbacks after committing to a result path.
-            IF SqlDialectEvaluator.Current:ProjectionSamples(projExpr, SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}) != NULL
+            VAR membership := kind == SqlInMemorySubqueryKind.ValueList
+            VAR inference := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL, !membership .AND. aliasScope:Parent != NULL}
+            IF SqlDialectEvaluator.Current:ProjectionSamples(projExpr, inference) != NULL
                 RETURN FALSE
             ENDIF
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, aggregates)
-            VAR membership := kind == SqlInMemorySubqueryKind.ValueList
             IF aggregates:Count > 0 .AND. (membership .OR. ;
                HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd))
                 RETURN FALSE
             ENDIF
             // A scalar UNION collects projected values before deciding cardinality.
             // A result field cached by the outer query cannot replace the binding.
-            VAR inference := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL}
-            inference:SampleBlank := !membership .AND. aliasScope:Parent != NULL
             binding := BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
             IF !membership
                 IF binding:Column == NULL

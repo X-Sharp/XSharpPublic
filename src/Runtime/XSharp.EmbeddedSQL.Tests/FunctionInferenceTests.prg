@@ -8,6 +8,45 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NestedInference(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sample_src (id I, txt C(6))
+                INSERT INTO sample_src VALUES (1,'abc')
+                INSERT INTO sample_src VALUES (2,'def')
+                DbGoBottom()
+                SELECT ROUND(1.23,SqlTopSortProbe(id))+0 AS n, ABS(ROUND(1.23,SqlTopSortProbe(id))) AS a, ;
+                    IIF(SqlTopSortProbe(id)=1,'a','long')+'Z' AS label, ;
+                    UPPER(IIF(SqlTopSortProbe(id)=1,'a','long')) AS shortval ;
+                    FROM sample_src WHERE id=2 INTO CURSOR nested_out
+                VerifyTable(1, "Nested function samples", TRUE, {{1.2,1.2,"lo","L"}})
+                DbSelectArea("sample_src")
+                Check.Equal(2, (INT)RecNo())
+                SELECT ROUND(1.23,SqlTopSortProbe(id))+0 AS n FROM sample_src WHERE .F. INTO CURSOR nested_out
+                Check.Equal(1, (INT)DbStruct()[1,4])
+                DbCloseArea()
+                CREATE CURSOR sample_tgt (id I, qty I)
+                INSERT INTO sample_tgt VALUES (1,0)
+                INSERT INTO sample_tgt VALUES (2,0)
+                INSERT INTO sample_tgt VALUES (3,0)
+                INSERT INTO sample_src VALUES (3,'xyz')
+                SELECT a.id, (SELECT ROUND(1.23,b.id) FROM sample_src b WHERE b.id=a.id) AS plain, ;
+                    (SELECT ROUND(1.23,b.id)+0 FROM sample_src b WHERE b.id=a.id) AS pluszero, ;
+                    (SELECT ABS(ROUND(1.23,b.id)) FROM sample_src b WHERE b.id=a.id) AS wrapped, ;
+                    (SELECT ROUND(1.23,b.id)*1 FROM sample_src b WHERE b.id=a.id) AS timesone ;
+                    FROM sample_tgt a ORDER BY 1 INTO CURSOR nested_out
+                VerifyTable(3, "Correlated blank sample", TRUE, {{1,1,1,1,1},{2,1,1,1,1},{3,1,1,1,1}})
+                UPDATE sample_tgt SET qty=42 WHERE 1=(SELECT ROUND(1.23,b.id)+0 FROM sample_src b WHERE b.id=sample_tgt.id)
+                Check.Equal(3, (INT)_TALLY)
+                DELETE FROM sample_tgt WHERE 1.2=(SELECT ROUND(1.23,b.id)*1 FROM sample_src b WHERE b.id=sample_tgt.id)
+                Check.Equal(0, (INT)_TALLY)
+                SELECT qty FROM sample_tgt INTO CURSOR nested_out
+                VerifyTable(3, "Nested projections control writes", TRUE, {{42},{42},{42}})
+                DELETE FROM sample_tgt WHERE 1=(SELECT ABS(ROUND(1.23,b.id)) FROM sample_src b WHERE b.id=sample_tgt.id)
+                Check.Equal(3, (INT)_TALLY)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD MetadataCallbacks(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR cb_src (id I, txt C(6))

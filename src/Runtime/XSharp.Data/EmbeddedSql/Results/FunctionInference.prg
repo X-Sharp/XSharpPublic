@@ -16,24 +16,25 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Recursive metadata inference shares the caller's bindings and schema cache.
 // A function with no static definition keeps the runtime projection fallback.
 INTERNAL STRUCTURE SqlFunctionInference
-    INTERNAL SampleBlank AS LOGIC
+    INTERNAL INITONLY SampleBlank AS LOGIC
     INTERNAL Samples AS SqlProjectionSamples
-    PRIVATE INITONLY _aliases AS IDictionary<STRING,STRING>
-    PRIVATE INITONLY _derivedTables AS Dictionary<STRING,FoxSelectContext>
-    PRIVATE INITONLY _subqueryResults AS SqlSubqueryResultStore
-    PRIVATE INITONLY _schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>
+    INTERNAL INITONLY Aliases AS IDictionary<STRING,STRING>
+    INTERNAL INITONLY DerivedTables AS Dictionary<STRING,FoxSelectContext>
+    INTERNAL INITONLY SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL INITONLY SchemaCache AS Dictionary<STRING, SqlFieldDefinition[]>
 
     INTERNAL CONSTRUCTOR(aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>)
-        SELF:_aliases := aliases
-        SELF:_derivedTables := derivedTables
-        SELF:_subqueryResults := subqueryResults
-        SELF:_schemaCache := schemaCache
+        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
+        sampleBlank := FALSE AS LOGIC)
+        SELF:Aliases := aliases
+        SELF:DerivedTables := derivedTables
+        SELF:SubqueryResults := subqueryResults
+        SELF:SchemaCache := schemaCache
+        SELF:SampleBlank := sampleBlank
         RETURN
 
     INTERNAL METHOD Argument(expression AS SqlExpressionContext, asOperand := TRUE AS LOGIC) AS SqlFieldDefinition
-        RETURN SqlEngine.InferScalarProjectionFieldDefinition(expression, SELF:_aliases, SELF:_derivedTables, ;
-            SELF:_subqueryResults, SELF:_schemaCache, asOperand)
+        RETURN SqlEngine.InferExpressionField(expression, SELF, asOperand)
 
     // IIF and ICASE conditions do not contribute to the result type or nullability.
     PRIVATE STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
@@ -342,7 +343,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         IF expression IS SqlAggregateExpressionContext VAR agg
             expression := agg:Argument
         ENDIF
-        RETURN CanSample(expression, (SELF:_aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:_aliases}, REF table, TRUE, TRUE)
+        RETURN CanSample(expression, (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}, REF table, TRUE, TRUE)
 
     INTERNAL METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL, arithmetic := FALSE AS LOGIC) AS LOGIC
         IF SELF:Samples != NULL .AND. SqlProjectionSamples.HasCallback(expression)
@@ -353,7 +354,7 @@ INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL METHOD EvaluateSample(expression AS SqlExpressionContext, value OUT USUAL, arithmetic AS LOGIC, ;
         host AS LOGIC, required AS LOGIC) AS LOGIC
         value := NIL
-        VAR aliases := (SELF:_aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:_aliases}
+        VAR aliases := (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}
         LOCAL table := NULL AS STRING
         IF !CanSample(expression, aliases, REF table, arithmetic, host)
             RETURN FALSE

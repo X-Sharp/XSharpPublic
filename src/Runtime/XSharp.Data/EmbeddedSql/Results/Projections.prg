@@ -242,9 +242,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         fieldList := SqlFieldDefinition[]{projections:Count}
 
         VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
-        VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache}
-        inference:SampleBlank := !membership .AND. outerScope != NULL .AND. ;
+        VAR sampleBlank := !membership .AND. outerScope != NULL .AND. ;
             (subquery != NULL .OR. HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
+        VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache, sampleBlank}
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
             VAR expression := projection:Expression

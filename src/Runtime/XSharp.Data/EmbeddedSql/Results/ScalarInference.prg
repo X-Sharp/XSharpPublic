@@ -83,9 +83,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // but still samples its own first physical record.
     PRIVATE STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
         VAR aliases := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
-        VAR inference := SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL}
-        inference:SampleBlank := outerScope != NULL .AND. HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
-        RETURN inference
+        RETURN SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL, ;
+            outerScope != NULL .AND. HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
 
     PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition

@@ -33,39 +33,45 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>, asOperand := FALSE AS LOGIC) AS SqlFieldDefinition
+        RETURN SqlFunctionInference{aliases, derivedTables, subqueryResults, schemaCache}:Argument(expression, asOperand)
+
+    // Start a context only at a query boundary. Nested operands share the
+    // projection's sample record and callback observations.
+    INTERNAL STATIC METHOD InferExpressionField(expression AS SqlExpressionContext, inference AS SqlFunctionInference, ;
+        asOperand AS LOGIC) AS SqlFieldDefinition
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            IF subqueryResults != NULL .AND. subqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
+            IF inference:SubqueryResults != NULL .AND. inference:SubqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
                 RETURN scalarResult:ResultFieldDefinition
             ENDIF
             RETURN SqlFieldDefinition.FromLegacy(scalarExpression:ResultFieldDefinition)
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache, asOperand)
+            RETURN inference:Argument(parenExpression:Expr, asOperand)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
-            IF derivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-               derivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
+            IF inference:DerivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
+               inference:DerivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
                 // During parent SELECT execution the materialized derived
                 // source is open and carries the authoritative expanded schema.
-                LOCAL derivedSource := SqlFieldBinding.ResolveSourceTable(nameExpression:Table, aliases) AS STRING
+                LOCAL derivedSource := SqlFieldBinding.ResolveSourceTable(nameExpression:Table, inference:Aliases) AS STRING
                 VAR derivedRdd := SqlWorkarea.TryGetRdd(derivedSource)
                 IF derivedRdd != NULL
                     VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
                     IF derivedFieldPosition > 0
-                        RETURN GetTableStructField(derivedSource, derivedFieldPosition, schemaCache)
+                        RETURN GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
                     ENDIF
                 ENDIF
-                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, subqueryResults, schemaCache)
+                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, inference:SubqueryResults, inference:SchemaCache)
             ENDIF
-            IF nameExpression:IsMemoryVariable(aliases)
+            IF nameExpression:IsMemoryVariable(inference:Aliases)
                 IF XSharp.MemVar.TryGet(nameExpression:Name, OUT VAR memVal)
                     RETURN InferFieldDefinitionFromRuntimeValue(memVal)
                 ENDIF
                 RETURN NULL
             ENDIF
-            VAR sourceRdd := SqlFieldBinding.ResolveFieldSource(nameExpression, aliases, OUT VAR sourceTable)
+            VAR sourceRdd := SqlFieldBinding.ResolveFieldSource(nameExpression, inference:Aliases, OUT VAR sourceTable)
             IF sourceRdd != NULL
                 VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
                 IF fieldPosition > 0
-                    RETURN GetTableStructField(sourceTable, fieldPosition, schemaCache)
+                    RETURN GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
                 ENDIF
             ELSEIF String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                    nameExpression:TryResolveVariableOrConstant(OUT VAR value, OUT VAR _)
@@ -112,8 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlAggregateState.IsCount(kind)
                 RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, ;
-                derivedTables, subqueryResults, schemaCache)
+            VAR arg := inference:Argument(aggregateExpression:Argument, FALSE)
             IF asOperand
                 VAR nested := SqlDialectEvaluator.Current:AggregateOperand(arg)
                 IF nested != NULL
@@ -160,7 +165,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlExpressionAnalysis.CanonicalOperator(prefixExpression:Op:Type) == XTokenType.NOT
                 RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache, TRUE)
+            VAR innerDef := inference:Argument(prefixExpression:Expr)
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
                 VAR negated := SqlDialectEvaluator.Current:NegatedField(innerDef)
                 IF negated != NULL
@@ -174,10 +179,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN innerDef
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            VAR inference := SqlFunctionInference{aliases, derivedTables, subqueryResults, schemaCache}
             RETURN inference:Infer(functionCall)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables, subqueryResults, schemaCache)
+            RETURN InferArithmeticFieldDefinition(binaryExpression, inference)
         ELSEIF expression IS SqlCompositeExpressionContext
             // Chained comparison syntax is retained as a composite node.
             RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -296,16 +300,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN digits + decimals + IIF(decimals > 0, 1, 0)
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
-        aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        inference AS SqlFunctionInference) AS SqlFieldDefinition
         IF IsUntypedAggregate(expression:Left) .OR. IsUntypedAggregate(expression:Right)
             THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
         ENDIF
         LOCAL leftIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Left) AS LOGIC
         LOCAL rightIsNull := SqlExpressionAnalysis.IsNullLiteralExpression(expression:Right) AS LOGIC
-        VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache, TRUE))
-        VAR rightDefinition := IIF(rightIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults, schemaCache, TRUE))
+        VAR leftDefinition := IIF(leftIsNull, NULL, inference:Argument(expression:Left))
+        VAR rightDefinition := IIF(rightIsNull, NULL, inference:Argument(expression:Right))
         IF leftIsNull .AND. rightDefinition != NULL
             RETURN SqlFieldDefinition{NULL, FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL

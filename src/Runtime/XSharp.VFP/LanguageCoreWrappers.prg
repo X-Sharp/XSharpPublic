@@ -275,10 +275,76 @@ FUNCTION Max(uValue1 IN USUAL, uValue2 IN USUAL) AS USUAL
 FUNCTION Min(uValue1 IN USUAL, uValue2 IN USUAL) AS USUAL
     RETURN XSharp.RT.Functions.Min(uValue1, uValue2)
 
+INTERNAL STATIC CLASS FoxModulo
+    // The conversion from REAL8 to Decimal keeps 15 digits
+    INTERNAL CONST MaxExact := 1E15 AS REAL8
+
+    // The remainder in .Net has the sign of the dividend, in VFP it has the sign of the divisor
+    INTERNAL STATIC METHOD Remainder(nDividend AS System.Decimal, nDivisor AS System.Decimal) AS System.Decimal
+        VAR result := System.Decimal.Remainder(nDividend, nDivisor)
+        IF result != 0 .AND. (result < 0) != (nDivisor < 0)
+            result += nDivisor
+        ENDIF
+        RETURN result
+    END METHOD
+
+    INTERNAL STATIC METHOD Remainder(nDividend AS INT64, nDivisor AS INT64) AS INT64
+        // Int64.MinValue % -1 is an overflow in .Net
+        IF nDivisor == -1
+            RETURN 0
+        ENDIF
+        VAR result := nDividend % nDivisor
+        IF result != 0 .AND. (result < 0) != (nDivisor < 0)
+            result += nDivisor
+        ENDIF
+        RETURN result
+    END METHOD
+
+    INTERNAL STATIC METHOD Remainder(nDividend AS REAL8, nDivisor AS REAL8) AS REAL8
+        VAR size := System.Math.Abs(nDivisor)
+        IF System.Math.Abs(nDividend) < MaxExact .AND. size < MaxExact .AND. size > 1 / MaxExact
+            // With Decimal MOD(0.3, 0.1) is 0, like in VFP. With REAL8 it is almost 0.1
+            RETURN (REAL8) Remainder((System.Decimal) nDividend, (System.Decimal) nDivisor)
+        ENDIF
+        RETURN nDividend - System.Math.Floor(nDividend / nDivisor) * nDivisor
+    END METHOD
+
+    INTERNAL STATIC METHOD CheckNumeric(nValue IN USUAL, cName AS STRING, dwPosition AS DWORD) AS VOID
+        IF !nValue:IsNumeric .AND. !nValue:IsNull
+            THROW Error.ArgumentError("MOD", cName, dwPosition)
+        ENDIF
+    END METHOD
+END CLASS
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/mod/*" />
 [FoxProFunction("MOD", FoxFunctionCategory.MathAndNumeric, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Mod(nDividend IN USUAL, nDivisor IN USUAL) AS USUAL
-    RETURN XSharp.RT.Functions.Mod(nDividend, nDivisor)
+    FoxModulo.CheckNumeric(nDividend, NAMEOF(nDividend), 1)
+    FoxModulo.CheckNumeric(nDivisor, NAMEOF(nDivisor), 2)
+    // VFP checks the divisor first: MOD(.NULL., 0) is an error and not .NULL.
+    IF !nDivisor:IsNull .AND. (REAL8) nDivisor == 0
+        THROW DivideByZeroException{}
+    ENDIF
+    IF nDividend:IsNull .OR. nDivisor:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    IF nDividend:IsInteger .AND. nDivisor:IsInteger
+        VAR result := FoxModulo.Remainder((INT64) nDividend, (INT64) nDivisor)
+        IF nDividend:IsLong .AND. nDivisor:IsLong
+            RETURN (LONG) result
+        ENDIF
+        RETURN result
+    ENDIF
+    // An integer with a Currency divisor returns a Currency, a number with decimals does not
+    IF nDividend:IsCurrency .OR. (nDividend:IsLong .AND. nDivisor:IsCurrency)
+        RETURN (CURRENCY) FoxModulo.Remainder((System.Decimal) nDividend, (System.Decimal) nDivisor)
+    ENDIF
+    IF nDividend:IsDecimal .OR. nDivisor:IsDecimal
+        RETURN FoxModulo.Remainder((System.Decimal) nDividend, (System.Decimal) nDivisor)
+    ENDIF
+    // The result has the decimals of the dividend
+    VAR dividend := (FLOAT) nDividend
+    RETURN FLOAT{FoxModulo.Remainder((REAL8) nDividend, (REAL8) nDivisor), dividend:Digits, dividend:Decimals}
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/rand/*" />
 [FoxProFunction("RAND", FoxFunctionCategory.MathAndNumeric, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];

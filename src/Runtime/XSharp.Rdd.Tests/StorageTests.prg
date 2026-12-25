@@ -44,6 +44,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PRIVATE STATIC METHOD AssertFailedFlush(table AS DBF, commitAll := FALSE AS LOGIC) AS VOID
             USING VAR fault := DbfWriteFault{table}
             Assert.False(IIF(commitAll, CoreDb.CommitAll(), table:Flush()))
+            AssertWriteFailure(table, fault)
+            RETURN
+
+        PRIVATE STATIC METHOD AssertWriteFailure(table AS DBF, fault AS DbfWriteFault) AS VOID
             VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
             Assert.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
             Assert.Equal((DWORD)Subcodes.ERDD_WRITE, failure:SubCode)
@@ -52,6 +56,65 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             Assert.Same(fault:Failure, failure:InnerException)
             Assert.True(table:IsHot)
             RuntimeState.LastRddError := NULL
+            RETURN
+
+        PRIVATE STATIC METHOD AssertFailedMove(table AS DBF, move AS Func<LOGIC>) AS VOID
+            VAR record := table:RecNo
+            VAR found := table:Found
+            USING VAR fault := DbfWriteFault{table}
+            Assert.False(move())
+            AssertWriteFailure(table, fault)
+            Assert.Equal(record, table:RecNo)
+            Assert.Equal(found, table:Found)
+            Assert.False(table:BoF)
+            Assert.False(table:EoF)
+            Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
+            RETURN
+
+        PRIVATE STATIC METHOD CheckFailedMoves(table AS DBF, indexed AS LOGIC) AS VOID
+            AssertFailedMove(table, { => table:GoTo(2) })
+            AssertFailedMove(table, { => table:GoTop() })
+            AssertFailedMove(table, { => table:GoBottom() })
+            AssertFailedMove(table, { => table:Skip(1) })
+            AssertFailedMove(table, { => table:Skip(-1) })
+            AssertFailedMove(table, { => table:Skip(0) })
+            AssertFailedMove(table, { => table:Append(TRUE) })
+            IF indexed
+                AssertFailedMove(table, { => table:Seek(DbSeekInfo{}{Value := "Rome"}) })
+            ENDIF
+            Assert.True(table:GoTop())
+            Assert.False(table:IsHot)
+            Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFNTX")];
+        PUBLIC METHOD FailedIndexedNavigation(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"indexed navigation"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), IIF(driver == "DBFCDX", TYPEOF(DBFCDX), TYPEOF(DBFVFP)))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := Path.Combine(dir, "places"), ;
+                        Order := "bycity", Expression := "CITY"}))
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(1, "Paris"))
+                    CheckFailedMoves(table, TRUE)
+                    AssertCdxSeek(table, "Paris", 1)
+                    AssertCdxSeek(table, "Rome", 0)
+                    Assert.Equal(1u, table:RecCount)
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -83,6 +146,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(table:Flush())
                     Assert.True(table:PutValue(1, "Paris"))
                     AssertFailedFlush(table)
+                    CheckFailedMoves(table, FALSE)
                     Assert.True(table:Flush())
                     Assert.False(table:IsHot)
                     Assert.True(table:Refresh())

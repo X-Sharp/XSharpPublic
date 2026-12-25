@@ -161,7 +161,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoTop() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( 1 )
+                IF !SELF:GoTo( 1 )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := TRUE
                 SELF:_Bottom := FALSE
                 SELF:_BufferValid := FALSE
@@ -177,7 +179,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoBottom() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( SELF:RecCount )
+                IF !SELF:GoTo( SELF:RecCount )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := FALSE
                 SELF:_Bottom := TRUE
                 SELF:_BufferValid := FALSE
@@ -194,7 +198,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:IsOpen
             BEGIN LOCK SELF
                 // Validate any pending change
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top    := FALSE
                 SELF:_Bottom := FALSE
                 // On Shared env, it can be correct to guess that some changes have been made
@@ -272,7 +278,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Skip(nToSkip AS INT) AS LOGIC
         LOCAL result := FALSE AS LOGIC
-        SELF:ForceRel()
+        IF !SELF:ForceRel() .OR. (SELF:IsHot .AND. !SELF:GoCold())
+            RETURN FALSE
+        ENDIF
         IF SELF:IsOpen
             IF nToSkip != 0 .OR. !( SELF:_fLocked .OR. SELF:_Locks:Contains( SELF:RecNo ) ) .OR. !SELF:_BufferValid
                 SELF:_Top := FALSE
@@ -288,7 +296,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 // We reached the top ?
                 IF result
                     IF ( nToSkip < 0 ) .AND. SELF:_BoF
-                        SELF:GoTop()
+                        IF !SELF:GoTop()
+                            RETURN FALSE
+                        ENDIF
                         SELF:BoF := TRUE
                     ENDIF
                     // when we land at EOF then do not reset the EOF flag
@@ -313,7 +323,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Refresh current Recno
             LOCAL currentBof := SELF:BoF AS LOGIC
             LOCAL currentEof := SELF:EoF AS LOGIC
-            SELF:GoTo( SELF:_RecNo )
+            isOK := SELF:GoTo( SELF:_RecNo )
             SELF:_SetBOF(currentBof)
             SELF:_SetEOF(currentEof)
         ELSE
@@ -322,7 +332,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 isOK := SELF:GoTo( SELF:_RecNo + nToSkip )
             ELSE
                 isOK := SELF:GoTo( 1 )
-                SELF:_SetBOF(TRUE)
+                IF isOK
+                    SELF:_SetBOF(TRUE)
+                ENDIF
             ENDIF
         ENDIF
         SELF:_CheckEofBof()
@@ -619,7 +631,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:Shared
             BEGIN LOCK SELF
                 //? CurrentThreadId, "UnLock", oRecId
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 TRY
                     recordNbr := Convert.ToUInt32( oRecId )
                 CATCH ex AS Exception
@@ -751,7 +765,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
         IF SELF:Shared .AND. !SELF:_fLocked
             //
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:_Locks:Count > 0
                 // create a copy of the collection by calling ToArray to avoid a runtime error
                 // because the collection will be changed by the call to _unlockRecord()
@@ -2126,7 +2142,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD ChildSync(info AS DbRelInfo) AS LOGIC
-        SELF:GoCold()
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
         SELF:_RelInfoPending := info
         SELF:SyncChildren()
         RETURN TRUE

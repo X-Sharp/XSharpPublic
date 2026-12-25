@@ -38,7 +38,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD OrderListAdd( orderInfo AS DbOrderInfo) AS LOGIC
             BEGIN LOCK SELF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL fullPath AS STRING
                 fullPath := orderInfo:BagName
                 IF String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(fullPath))
@@ -56,13 +58,17 @@ BEGIN NAMESPACE XSharp.RDD
 
             BEGIN LOCK SELF
 
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:_indexList:CloseAll() .and. RuntimeState.LastRddError == null
             END LOCK
 
         OVERRIDE METHOD OrderListFocus(orderInfo AS DbOrderInfo) AS LOGIC
             BEGIN LOCK SELF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:_indexList:SetFocus(orderInfo)  .and. RuntimeState.LastRddError == null
             END LOCK
 
@@ -77,7 +83,9 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:_dbfError( ERDD.READONLY, XSharp.Gencode.EG_READONLY)
                     RETURN FALSE
                 ENDIF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local current := SELF:CurrentOrder as NtxOrder
                 var lOk := SELF:_indexList:Rebuild()  .and. RuntimeState.LastRddError == null
                 IF lOk .and. current != null
@@ -376,6 +384,9 @@ BEGIN NAMESPACE XSharp.RDD
 
             isOk := FALSE
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 var index := SELF:CurrentOrder
                 IF index != NULL
                     isOk := index:Seek(seekInfo)
@@ -389,6 +400,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoBottom() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local result as LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:GoBottom()
@@ -401,6 +415,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTop() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:GoTop()
@@ -417,7 +434,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTo(nRec AS DWORD) AS LOGIC
             local result as LOGIC
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:CurrentOrder != NULL
                 SELF:CurrentOrder:ClearStack() // force to reseek later
             ENDIF
@@ -427,6 +446,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD SkipRaw( move AS LONG ) AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local result as LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:SkipRaw(move)

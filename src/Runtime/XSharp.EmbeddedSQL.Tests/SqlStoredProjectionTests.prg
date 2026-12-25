@@ -28,6 +28,33 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BinaryMemoResults(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR bytes_src (id I, rawnote M NOCPTRANS NULL, payload W NULL)
+                PRIVATE newMemo := 0h00FF802000, newBlob := 0h801A00, editedMemo := 0h001AFF
+                INSERT INTO bytes_src VALUES (1, m.newMemo, m.newBlob)
+                INSERT INTO bytes_src VALUES (2, .NULL., .NULL.)
+                UPDATE bytes_src SET payload=rawnote, rawnote=m.editedMemo WHERE id=1
+                CREATE CURSOR bytes_copy (id I, rawnote M NOCPTRANS NULL, payload W NULL)
+                INSERT INTO bytes_copy SELECT * FROM bytes_src
+                SELECT * FROM bytes_copy ORDER BY id INTO CURSOR bytes_out
+                CheckBinaryFields()
+                SELECT * FROM bytes_out ORDER BY id INTO TABLE bytes_tbl
+                CheckBinaryFields()
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckBinaryFields() AS VOID
+            VAR table := RuntimeState.Workareas:CurrentWorkarea
+            Check.True(table:GoTop())
+            Check.Equal<BYTE>(<BYTE>{0, 26, 255}, (BYTE[])table:GetValue(2))
+            Check.Equal<BYTE>(<BYTE>{0, 255, 128, 32, 0}, (BYTE[])table:GetValue(3))
+            Check.True(table:Skip(1))
+            Check.Same(DBNull.Value, table:GetValue(2))
+            Check.Same(DBNull.Value, table:GetValue(3))
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UnionVarchar(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sp_keys (id I)

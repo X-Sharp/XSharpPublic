@@ -844,8 +844,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         VAR value := column:GetValue(SELF:_ruleBuffer)
         IF column:IsMemo .AND. value IS LONG VAR block
-            IF block > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
-                RETURN memo:DecodeValue(memo:_area:GetBlock(block))
+            IF SELF:_Memo IS FPTMemo VAR memo
+                RETURN memo:DecodeField(column, memo:_area:GetBlock(block), SELF:ReturnRawData)
             ENDIF
             RETURN column:BlankValue()
         ENDIF

@@ -39,6 +39,36 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
 #region Methods that are directly forwared to the FlexArea Class
 
+   PRIVATE METHOD IsBinaryMemo(column AS DbfColumn) AS LOGIC
+      RETURN SELF:_oRdd IS DBFVFP .AND. (column:FieldType == DbFieldType.Blob .OR. ;
+          (column:FieldType == DbFieldType.Memo .AND. column:IsBinary))
+
+   INTERNAL METHOD EncodeField(column AS DbfColumn, value AS OBJECT, raw AS LOGIC) AS BYTE[]
+      IF !column:IsBinary
+         RETURN SELF:EncodeValue(value)
+      ENDIF
+      IF raw .OR. !SELF:IsBinaryMemo(column)
+         RETURN (BYTE[])value
+      ENDIF
+      // VFP stores both W and M NOCPTRANS as type 1, without translating the payload.
+      IF value IS STRING VAR text
+         value := RuntimeState.WinEncoding:GetBytes(text)
+      ENDIF
+      IF value IS BYTE[] VAR bytes
+         RETURN _area:EncodeBytes(bytes, FlexFieldType.String)
+      ENDIF
+      SELF:Error(NULL, ERDD.VAR_TYPE, Gencode.EG_ARG, "FPTMemo.EncodeField")
+      RETURN NULL
+
+   INTERNAL METHOD DecodeField(column AS DbfColumn, block AS BYTE[], raw AS LOGIC) AS OBJECT
+      IF raw
+         RETURN block ?? <BYTE>{}
+      ENDIF
+      IF SELF:IsBinaryMemo(column)
+         RETURN Payload(block) ?? <BYTE>{}
+      ENDIF
+      RETURN IIF(block == NULL, column:BlankValue(), SELF:DecodeValue(block))
+
    INTERNAL METHOD DecodeValue(bData AS BYTE[]) AS OBJECT
       RETURN _area:DecodeValue(bData)
 
@@ -92,13 +122,15 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
    /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValue/*" />
    OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
-      LOCAL block := SELF:GetRawValueWithHeader(nFldPos) AS BYTE[]
-      if block != NULL
-         var result := BYTE[]{block:Length - 8}
-         System.Array.Copy(block, 8, result,0, result:Length)
-         block := result
-      endif
-      RETURN block
+      RETURN Payload(SELF:GetRawValueWithHeader(nFldPos))
+
+   PRIVATE STATIC METHOD Payload(block AS BYTE[]) AS BYTE[]
+      IF block == NULL
+         RETURN NULL
+      ENDIF
+      VAR bytes := BYTE[]{block:Length - FlexMemoToken.TokenLength}
+      System.Array.Copy(block, FlexMemoToken.TokenLength, bytes, 0, bytes:Length)
+      RETURN bytes
 
    /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValueFile/*" />
    OVERRIDE METHOD GetValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC

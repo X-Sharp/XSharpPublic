@@ -13,6 +13,13 @@ BEGIN NAMESPACE XSharp.Core.Tests
     [Collection("Runtime settings")];
     PUBLIC CLASS RuntimeStateTests
 
+        [Theory, InlineData("W", TRUE), InlineData("M", TRUE), InlineData("G", TRUE), ;
+            InlineData("P", TRUE), InlineData("Q", FALSE), InlineData("V", FALSE)];
+        PUBLIC METHOD MemoStorage(fieldType AS STRING, expected AS LOGIC) AS VOID
+            VAR field := RddFieldInfo{"Sample", fieldType, 4, 0}
+            Assert.Equal(expected, field:IsMemo)
+            RETURN
+
         // ─────────────────────────────────────────────
         // Default Values
         // ─────────────────────────────────────────────

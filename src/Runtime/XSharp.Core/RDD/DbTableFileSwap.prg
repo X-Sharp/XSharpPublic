@@ -119,7 +119,7 @@ CLASS DbTableFileSwap
         LOCAL pos := 0 AS INT
         DO WHILE pos + 32 <= fields:Length .AND. fields[pos] != 0x0D
             VAR fieldType := (DbFieldType)fields[pos + 11]
-            hasMemo := hasMemo .OR. fieldType:IsMemo() .OR. fieldType == DbFieldType.Blob
+            hasMemo := hasMemo .OR. fieldType:IsMemo()
             pos += 32
         ENDDO
         IF pos == 0 .OR. pos >= fields:Length .OR. fields[pos] != 0x0D

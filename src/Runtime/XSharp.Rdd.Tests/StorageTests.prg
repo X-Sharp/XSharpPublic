@@ -840,7 +840,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         [Theory, InlineData("G:B"), InlineData("P"), InlineData("M:B")];
         PUBLIC METHOD CursorReaderBinaryMemo(fieldType AS STRING) AS VOID
             WithTemporaryCursor({table, name =>
-                // Binary fields accept a raw FPT block, including its type and length.
+                // G and P have always accepted raw blocks. M requires explicit raw access.
+                table:ReturnRawData := fieldType == "M:B"
                 VAR block := <BYTE>{0, 0, 0, 0, 0, 0, 0, 4, 0, 128, 255, 0}
                 Assert.True(table:Append(TRUE))
                 Assert.True(table:PutValue(1, block))
@@ -850,6 +851,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 reader:ReturnRawData := TRUE
                 Assert.Equal<BYTE>(block, (BYTE[])reader:GetValue(1))
                 Assert.True(table:PutValue(1, <BYTE>{0, 0, 0, 0, 0, 0, 0, 1, 42}))
+                table:ReturnRawData := FALSE
                 Assert.Equal<BYTE>(<BYTE>{42}, (BYTE[])table:GetValue(1))
                 Assert.Equal(1, reader:GetValueLength(1))
                 table:Info(DbInfo.DBI_ROLLBACK, NULL)
@@ -1175,6 +1177,49 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             }, driver, TRUE)
             RETURN
 
+        [Theory, InlineData("W", 4), InlineData("M", 4), InlineData("M", 10)];
+        PUBLIC METHOD BinaryMemoRoundTrip(kind AS STRING, width AS INT) AS VOID
+            WithRddDirectory({dir =>
+                VAR info := DbOpenInfo{Path.Combine(dir, "bytes.dbf"), "bytes", 1, FALSE, FALSE}
+                VAR field := RddFieldInfo{"Payload", kind, width, 0}
+                field:Flags := DBFFieldFlags.Binary
+                VAR payload := <BYTE>{0, 0xFF, 0x1A, 0x80, 0x20, 0}
+                USING VAR table := DBFVFP{}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{field})
+                Assert.True(table:Create(info))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    Assert.Empty((BYTE[])table:GetValue(1))
+                    Assert.True(table:PutValue(1, payload))
+                    Assert.Equal<BYTE>(payload, (BYTE[])table:GetValue(1))
+                    Assert.True(table:Flush())
+                    Assert.Equal(payload:Length, table:GetValueLength(1))
+                    table:ReturnRawData := TRUE
+                    VAR raw := (BYTE[])table:GetValue(1)
+                    Assert.Equal<BYTE>(<BYTE>{0, 0, 0, 1, 0, 0, 0, 6, 0, 0xFF, 0x1A, 0x80, 0x20, 0}, raw)
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, raw))
+                    table:ReturnRawData := FALSE
+                    Assert.Equal<BYTE>(payload, (BYTE[])table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
+                USING VAR reader := DBFVFP{}
+                Assert.True(reader:Open(info))
+                TRY
+                    Assert.True(reader:GoTop())
+                    Assert.Equal<BYTE>(payload, (BYTE[])reader:GetValue(1))
+                    Assert.True(reader:Skip(1))
+                    Assert.Equal<BYTE>(payload, (BYTE[])reader:GetValue(1))
+                    Assert.True(reader:PutValue(1, <BYTE>{}))
+                    Assert.Empty((BYTE[])reader:GetValue(1))
+                FINALLY
+                    reader:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("blob"), InlineData("mixed"), InlineData("custom")];
         PUBLIC METHOD UnsupportedCursorReaders(kind AS STRING) AS VOID
             WithRddDirectory({dir =>
@@ -1190,7 +1235,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, TRUE))
                     VAR table := (DBFVFP)session:CurrentWorkarea
                     Assert.Equal(kind != "custom", File.Exists(name))
-                    Assert.Equal(kind == "mixed", File.Exists(Path.ChangeExtension(name, ".fpt")))
+                    Assert.Equal(kind != "custom", File.Exists(Path.ChangeExtension(name, ".fpt")))
                     IF kind == "custom"
                         Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                         table:OrderInfo(DBOI_CUSTOM, DbOrderInfo{}{Result := TRUE})

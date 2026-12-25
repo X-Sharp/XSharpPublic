@@ -462,6 +462,7 @@ STATIC CLASS RDDExtensions
     STATIC METHOD IsMemo(SELF eType AS DbFieldType ) AS LOGIC
         SWITCH eType
         CASE DbFieldType.Memo
+        CASE DbFieldType.Blob
         CASE DbFieldType.Picture
         CASE DbFieldType.General
             RETURN TRUE

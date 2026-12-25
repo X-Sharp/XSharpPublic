@@ -367,6 +367,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR sourceType := IIF(source == NULL, DbFieldType.Unknown, source:FieldType)
         VAR target := fieldInfo:FieldType
+        IF target == DbFieldType.Blob .OR. (target == DbFieldType.Memo .AND. fieldInfo:IsBinary)
+            RETURN SingleAssignmentValue(fieldInfo, value)
+        ENDIF
         SWITCH target
         CASE DbFieldType.Character
         CASE DbFieldType.VarChar

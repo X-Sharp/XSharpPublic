@@ -38,6 +38,12 @@ FoxPro SQL sizes computed text before applying the output column limits. An empt
 
 When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP uses the stored Varchar length on read, preserving explicit trailing spaces in tables, cursors and materialized query results.
 
+## DBFVFP binary data
+
+Blob (W) and binary Memo (M NOCPTRANS) fields store payloads in the FPT. Normal field access uses bytes. Code that passes complete FPT blocks to binary Memo fields must set `ReturnRawData` for those writes. In that mode, reads also include the eight-byte header.
+
+Older X# builds could create W fields without an FPT or write input bytes directly into the pointer. Back up the DBF and its companions. For affected tables, export the other fields with the original build, recreate the table and reload the binary data from its original source. A pointer alone cannot recover a missing payload.
+
 ## Logical constants
 
 Embedded SQL accepts the X# logical constants `TRUE` and `FALSE` in all supported dialects. FoxPro, VO and Harbour also accept `FALS`. These names are case-insensitive. A matching field or variable takes precedence. Use `.T.` and `.F.` for unambiguous constants and for compatibility with Visual FoxPro 9.

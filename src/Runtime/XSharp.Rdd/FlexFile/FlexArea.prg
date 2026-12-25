@@ -1082,6 +1082,14 @@ INTERNAL CLASS FlexArea
         NEXT
         RETURN aValues
 
+    INTERNAL METHOD EncodeBytes(bytes AS BYTE[], kind AS FlexFieldType) AS BYTE[]
+        VAR data := BYTE[]{bytes:Length + FlexMemoToken.TokenLength}
+        VAR token := FlexMemoToken{data, _oStream}
+        token:DataType := kind
+        token:Length := bytes:Length
+        System.Array.Copy(bytes, 0, data, FlexMemoToken.TokenLength, bytes:Length)
+        RETURN data
+
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.EncodeValue/*" />
     INTERNAL METHOD EncodeValue(oValue AS OBJECT) AS BYTE[]
         LOCAL token AS FlexMemoToken
@@ -1095,23 +1103,10 @@ INTERNAL CLASS FlexArea
         otc   := System.Type.GetTypeCode(oType)
         SWITCH otc
         CASE TypeCode.String
-            VAR sValue := (STRING) oValue
-            var bytes := SELF:_GetBytes(sValue)
-            bData := BYTE[] { bytes:Length+FlexMemoToken.TokenLength}
-            token := FlexMemoToken{bData, _oStream}
-            token:DataType := FlexFieldType.String
-            token:Length   := bytes:Length
-            System.Array.Copy(bytes,0, bData,FlexMemoToken.TokenLength, bytes:Length)
-            RETURN bData
+            RETURN SELF:EncodeBytes(SELF:_GetBytes((STRING)oValue), FlexFieldType.String)
         CASE TypeCode.Object
             IF oValue IS BYTE[] VAR bytes
-                // Store as Picture Type in the FPT
-                bData := BYTE[] { bytes:Length+FlexMemoToken.TokenLength}
-                token := FlexMemoToken{bData, _oStream}
-                token:DataType := FlexFieldType.Picture
-                token:Length   := bytes:Length
-                System.Array.Copy(bytes,0, bData,FlexMemoToken.TokenLength, bytes:Length)
-                RETURN bData
+                RETURN SELF:EncodeBytes(bytes, FlexFieldType.Picture)
             ELSE
                 SELF:Error(NULL, ERDD.VAR_TYPE, Gencode.EG_ARG,"FlexArea.EncodeValue")
             ENDIF

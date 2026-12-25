@@ -1208,6 +1208,29 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(""), InlineData("  "), InlineData("abc  "), InlineData("      "), InlineData("abcde ")];
+        PUBLIC METHOD VarcharLength(value AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR info := DbOpenInfo{Path.Combine(dir, "text.dbf"), "texts", 1, FALSE, FALSE}
+                USING VAR table := DBFVFP{}
+                table:SetFieldExtent(3)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Txt", "V", 6, 0}, RddFieldInfo{"Fixed", "C", 6, 0}, ;
+                    RddFieldInfo{"_NullFlags", "0", 1, 0}})
+                Assert.True(table:Create(info))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, value))
+                Assert.True(table:PutValue(2, value))
+                Assert.Equal(value, (STRING)table:GetValue(1))
+                Assert.True(table:Close())
+                USING VAR reader := DBFVFP{}
+                Assert.True(reader:Open(info))
+                Assert.True(reader:GoTop())
+                Assert.Equal(value, (STRING)reader:GetValue(1))
+                Assert.Equal(value:PadRight(6), (STRING)reader:GetValue(2))
+                Assert.True(reader:Close())
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD MemoryCursorRejectsDuplicatePath() AS VOID
             WithMemoryCursor({table, name =>

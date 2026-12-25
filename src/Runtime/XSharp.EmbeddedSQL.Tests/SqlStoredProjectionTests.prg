@@ -10,6 +10,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Choice := "IIF(id=1,'a',IIF(id=2,'ac','ab'))" AS STRING
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD StoredVarchar(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR stored_v (id I, txt V(6) NULL)
+                INSERT INTO stored_v VALUES (1, "A  ")
+                INSERT INTO stored_v VALUES (2, "      ")
+                INSERT INTO stored_v VALUES (3, "")
+                INSERT INTO stored_v VALUES (4, .NULL.)
+                SELECT id, txt FROM stored_v ORDER BY id INTO CURSOR copied_v
+                SELECT id, txt FROM copied_v INTO TABLE saved_v
+                SELECT id, NVL(LEN(txt),-1) AS n FROM (SELECT id, txt FROM saved_v) d ORDER BY id INTO CURSOR stored_out
+                VerifyTable(4, "Stored Varchar lengths", TRUE, {{1,3},{2,6},{3,0},{4,-1}})
+                SELECT id, txt FROM saved_v WHERE id=1 UNION ALL SELECT id, txt FROM saved_v WHERE id=2 INTO CURSOR merged_v
+                SELECT id, LEN(txt) AS n FROM merged_v ORDER BY id INTO CURSOR merged_out
+                VerifyTable(2, "Materialized UNION preserves Varchar spaces", TRUE, {{1,3},{2,6}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UnionVarchar(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sp_keys (id I)

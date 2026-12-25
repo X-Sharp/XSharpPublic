@@ -36,7 +36,7 @@ In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first ph
 
 FoxPro SQL sizes computed text before applying the output column limits. An empty operand contributes zero characters. The final Character or Varchar column has a width of 1 through 254. A 255-character result is truncated to the column width. A longer result raises error 1903 when read. Older X# versions could promote long concatenations to Memo automatically. Use `CAST(expression AS M)` to retain the complete value. Direct Memo fields retain their type.
 
-When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP can still trim trailing spaces on read, including when a cursor or derived table has been materialized.
+When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP uses the stored Varchar length on read, preserving explicit trailing spaces in tables, cursors and materialized query results.
 
 ## Logical constants
 

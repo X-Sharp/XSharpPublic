@@ -9,7 +9,6 @@
 [P2][VFP] Support the sixth STRTRAN() argument for case handling. Verify direct calls, macros and projected widths.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
-[P1][RDD] Preserve the stored DBFVFP Varchar length and trailing spaces on read. Verify direct writes, cursor and table round trips, derived tables and materialized UNION results.
 [P2][RDD] Investigate DBFVFP Numeric and Float decoding against SQL literals, including cent boundaries, indexed qualification and writes. See README.
 [P3][SELECT] Check scientific-notation literal scales in arithmetic projections. VFP varies the scale with the exponent, while X# infers B(8).
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.

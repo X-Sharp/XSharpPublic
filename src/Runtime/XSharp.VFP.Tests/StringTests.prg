@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -50,6 +50,12 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 CheckStr(block, 1234567, 6, 2, " 1.E+6")
                 CheckStr(block, 12345678901.0, 10, 2, " 1.234E+10")
                 CheckStr(block, -12349999999.0, 10, 2, "-1.234E+10")
+                CheckStr(block, 9999999.9994, 6, 0, " 9.E+6")
+                CheckStr(block, 9999999.9995, 6, 0, " 1.E+7")
+                CheckStr(block, -9999999.9995, 7, 0, "-1.0E+7")
+                CheckStr(block, 999999999.99999, 6, 1, " 1.E+9")
+                CheckStr(block, 999999999.99999, 6, 2, " 9.E+8")
+                CheckStr(block, 9999999.999995, 6, 2, " 1.E+7")
                 CheckStr(block, 12.34, 6, 2, " 12.34")
                 Assert.Equal("",Str(1.23,0,2))
                 Assert.Equal("1.2",Str($1.23,3,2))
@@ -63,6 +69,65 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 SetDecimalSep(point)
                 RuntimeState.Dialect := dialect
             END TRY
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD StrOverflow(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                VAR point := SetDecimalSep()
+                TRY
+                    SetDecimalSep(46u)
+                    Assert.Equal(" 1.234E+10", Str(12345678901))
+                    Assert.Equal(" 1.234E+10", Str(12345678901,10))
+                    Assert.Equal("-1.234E+10", Str(-12345678901,10,0))
+                    Assert.Equal(" 1.234E+10", (STRING)Evaluate("STR(12345678901)"))
+                    Assert.Equal(" 1.234E+10", (STRING)Evaluate("STR(12345678901,10,0)"))
+                    Assert.Equal(" 1.E+10", Str(12345678901,7))
+                    Assert.Equal("******", Str(12345678901,6))
+                    Assert.Equal("12345678901", Str(12345678901,11))
+                    Assert.Equal(" 12345678901", Str(12345678901,12))
+                    Assert.Equal(" -12345678901", Str(-12345678901,13))
+                    Assert.Equal("******", Str(1234567,6))
+                    Assert.Equal("*", Str(12345678,7))
+                    Assert.Equal("***", Str(Int32.MaxValue,9,0))
+                    Assert.Equal("****", (STRING)Evaluate("STR(-2147483647)"))
+                    Assert.Equal(" 2.147E+9", Str(2147483647.0,9))
+                    Assert.Equal(" 1.E+6", Str(1234567.0,6))
+                    Assert.Equal(" 1.E+6", Str($1234567,6))
+                    Assert.Equal(" 2.147E+9", Str(2147483648L,9))
+                    Assert.Equal("-2.1474E+9", Str(Int32.MinValue))
+                    SetDecimalSep(44u)
+                    Assert.Equal(" 1,234E+10", Str(12345678901))
+                    Assert.Equal("-1,234E+10", (STRING)Evaluate("STR(-12345678901,10)"))
+                FINALLY
+                    SetDecimalSep(point)
+                END TRY
+            }, fox2)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD PaddingLengths(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                VAR s := "abc"
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadL(s,Len(s)-9) }):SubCode)
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadR(s,Len(s)-9) }):SubCode)
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadC(s,Len(s)-9) }):SubCode)
+                FOREACH VAR width IN <DWORD>{16777185u, UInt32.MaxValue}
+                    Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadL(s,width,".") }):SubCode)
+                    Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadR(s,width,".") }):SubCode)
+                    Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadC(s,width,".") }):SubCode)
+                NEXT
+                Assert.Equal("", PadL(s,0u))
+                Assert.Equal("ab", PadR(s,2u))
+                Assert.Equal(".abc.", PadC(s,5u,"."))
+                Assert.Equal("  abc", PadL(s,Len(s)+2))
+                Assert.Equal("abc..", PadR(s,5u,"."))
+                FOREACH VAR fn IN <STRING>{"PADL","PADR","PADC"}
+                    VAR block := MCompile("{|s| "+fn+"(s,LEN(s)-9)}")
+                    Assert.Equal(11u, Assert.ThrowsAny<Error>({ => Eval(block,s) }):SubCode)
+                    Assert.Equal("abc", (STRING)Evaluate(fn+"('abc',(DWORD)3)"))
+                NEXT
+            }, fox2)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];

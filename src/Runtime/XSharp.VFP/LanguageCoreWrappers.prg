@@ -15,11 +15,11 @@ INTERNAL STATIC CLASS VfpStringArguments
     // Maximum size of a VFP 9 character expression, including temporary strings.
     INTERNAL CONST MaxLength := 16777184 AS INT
 
-    INTERNAL STATIC METHOD CheckPadding(func AS STRING, nLength AS INT) AS VOID
+    INTERNAL STATIC METHOD CheckPadding(func AS STRING, nLength AS INT64) AS INT
         IF nLength < 0 .OR. nLength > MaxLength
             THROW Failure(func, NAMEOF(nLength), 2)
         ENDIF
-        RETURN
+        RETURN (INT)nLength
 
     INTERNAL STATIC METHOD Failure(func AS STRING, name AS STRING, position AS DWORD, ;
         code := VfpStringError.InvalidArgument AS VfpStringError) AS Error
@@ -200,20 +200,29 @@ FUNCTION ATLine(cSearch AS STRING, cTarget AS STRING) AS DWORD
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
 [FoxProFunction("PADL", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadL(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
-    RETURN XSharp.RT.Functions.PadL(uValue, nLength, cFillChar)
+    RETURN XSharp.RT.Functions.PadL(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
+
+/// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
+FUNCTION PadL(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
+    RETURN XSharp.RT.Functions.PadL(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
 [FoxProFunction("PADR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadR(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
-    RETURN XSharp.RT.Functions.PadR(uValue, nLength, cFillChar)
+    RETURN XSharp.RT.Functions.PadR(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
+
+/// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
+FUNCTION PadR(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
+    RETURN XSharp.RT.Functions.PadR(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
 [FoxProFunction("PADC", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadC(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
-    RETURN XSharp.RT.Functions.PadC(uValue, nLength, cFillChar)
+    RETURN XSharp.RT.Functions.PadC(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
+
+/// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
+FUNCTION PadC(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
+    RETURN XSharp.RT.Functions.PadC(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/proper/*" />
 [FoxProFunction("PROPER", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];

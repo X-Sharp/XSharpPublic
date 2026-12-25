@@ -22,6 +22,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifySchemaColumn(DbStruct(),3,"C",2,0,FALSE)
                 VerifyTable(5,"Narrow numeric text",TRUE,{{"1.2"," 124",".5"},{"1.2"," 124",".5"}, ;
                     {"-.5"," 124",".5"},{" 10"," 124",".5"},{NULL," 124",".5"}})
+                SELECT STR(12345678901), STR(-12345678901,10,0), STR(999999999.99999,6,1), ;
+                    STR(999999999.99999,6,2) FROM str_src WHERE id=1 INTO CURSOR str_out
+                FOR VAR col := 1 TO 4
+                    VerifySchemaColumn(DbStruct(),col,"C",IIF(col<=2,10,6),0,FALSE)
+                NEXT
+                VerifyTable(1,"Scientific notation and carry",TRUE,{{" 1.234E+10","-1.234E+10"," 1.E+9"," 9.E+8"}})
                 SELECT MIN(STR(amount,3,2)), MAX(STR(amount,3,2)) FROM str_src INTO CURSOR str_out
                 VerifyTable(1,"Text extrema after rounding",TRUE,{{" 10","1.2"}})
                 SELECT DISTINCT STR(amount,3,2) AS label FROM str_src WHERE id<=2 INTO CURSOR str_out
@@ -748,7 +754,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2,"Missing delimiter",TRUE,{{0,0,0},{1,1,2}})
                 SELECT REPLICATE('',-1) FROM arg_src WHERE id=1 INTO CURSOR arg_out
                 VerifyTable(1,"Empty input",TRUE,{{""}})
-                FOREACH VAR expr IN <STRING>{"PADL(txt,3-2*id)","SPACE(3-2*id)","REPLICATE(txt,3-2*id)", ;
+                FOREACH VAR expr IN <STRING>{"PADL(txt,LEN(txt)-9)","PADR(txt,LEN(txt)-9)","PADC(txt,LEN(txt)-9)", ;
+                    "PADL(txt,3-2*id)","SPACE(3-2*id)","REPLICATE(txt,3-2*id)", ;
                     "STR(id,3-2*id)","STRTRAN(txt,'a','b',2-id)"}
                     VAR code := IIF(expr:StartsWith("STR("),1908u,IIF(expr:StartsWith("REP"),1903u,11u))
                     Check.Equal((DWORD)code, Check.ThrowsAny<Error>({ =>

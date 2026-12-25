@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -454,10 +454,21 @@ FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
         RETURN ""
     ENDIF
     VAR result := XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
-    IF nNumber:IsNumeric .AND. nLength:IsNumeric .AND. nDecimals:IsNumeric .AND. (INT)nDecimals > 0
-        VAR point := result:Length - (INT)nDecimals - 1
+    IF nNumber:IsNumeric .AND. nLength:IsNumeric .AND. nDecimals:IsNumeric
+        VAR places := (INT)nDecimals
+        IF places == 0
+            IF result:Length == 0 .OR. result[0] != c'*'
+                RETURN result:PadLeft((INT)nLength)
+            ENDIF
+            IF nNumber:IsLong .AND. (INT)nNumber != Int32.MinValue
+                // VFP 9 restarts the integer overflow marker at one asterisk after width six.
+                RETURN IIF(result:Length > 6, result:Substring(6), result)
+            ENDIF
+            RETURN VfpStrFormat.Scientific((REAL8)nNumber, (INT)nLength, 0)
+        ENDIF
+        VAR point := result:Length - places - 1
         IF point < 1 .OR. result[point] != (CHAR)SetDecimalSep()
-            RETURN VfpStrFormat.Narrow((REAL8)nNumber, (INT)nLength, (INT)nDecimals)
+            RETURN VfpStrFormat.Narrow((REAL8)nNumber, (INT)nLength, places)
         ENDIF
     ENDIF
     RETURN result
@@ -465,7 +476,8 @@ FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
 INTERNAL STATIC CLASS VfpStrFormat
     // A clipped RT string has already lost the digits needed for rounding.
     // Retry from the original number, accounting for a carry into the whole part.
-    INTERNAL STATIC METHOD Narrow(number AS REAL8, width AS INT, places AS INT) AS STRING
+    INTERNAL STATIC METHOD Narrow(number AS REAL8, width AS INT, decimals AS INT) AS STRING
+        VAR places := decimals
         VAR magnitude := Math.Abs(number)
         DO WHILE TRUE
             VAR format := IIF(places == 0, "0", "0." + String{c'0', places})
@@ -487,7 +499,15 @@ INTERNAL STATIC CLASS VfpStrFormat
             ENDIF
             places := Math.Max(0, places - (size - width))
         ENDDO
-        // VFP truncates the mantissa and reserves one position for the sign.
+        RETURN Scientific(number, width, decimals)
+
+    INTERNAL STATIC METHOD Scientific(number AS REAL8, width AS INT, decimals AS INT) AS STRING
+        // Round at the requested precision plus three guard digits before truncating the mantissa.
+        VAR magnitude := Math.Abs(number)
+        IF magnitude < 1E15
+            magnitude := (REAL8)Math.Round((System.Decimal)magnitude, decimals + 3, MidpointRounding.AwayFromZero)
+        ENDIF
+        // VFP reserves one position for the sign.
         VAR scientific := magnitude:ToString("E15", CultureInfo.InvariantCulture)
         VAR exponent := scientific:IndexOf(c'E')
         IF exponent > 0

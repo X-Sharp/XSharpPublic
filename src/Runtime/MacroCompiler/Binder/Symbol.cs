@@ -32,24 +32,13 @@ namespace XSharp.MacroCompiler
         internal bool HasInitAccess { get => access_.HasFlag(AccessMode.Init); }
         internal static Symbol Join(Symbol s, Symbol t)
         {
-            if (t != null)
-            {
-                if (s != null)
-                {
-                    if (!(s is SymbolList))
-                        s = new SymbolList(s);
-                    if (!(t is SymbolList))
-                        (s as SymbolList).Add(t);
-                    else
-                    {
-                        foreach (var ts in (t as SymbolList).Symbols)
-                            (s as SymbolList).Add(ts);
-                    }
-                }
-                else
-                    return t;
-            }
-            return s;
+            if (s == null || t == null)
+                return s ?? t;
+
+            // Both inputs can be cached overload lists used by qualified calls.
+            var result = new SymbolList(s);
+            result.Add(t);
+            return result;
         }
     }
     internal abstract partial class TypedSymbol : Symbol
@@ -58,13 +47,63 @@ namespace XSharp.MacroCompiler
         internal override Symbol Lookup(string name) { throw new InternalError(); }
         abstract internal TypeSymbol Type { get; }
     }
+    [Flags]
+    internal enum FunctionSource
+    {
+        None = 0,
+        Instance = 1,
+        Application = 2,
+        Shared = 4,
+        Runtime = 8,
+        FoxPro = 16,
+        VO = 32,
+        XPP = 64,
+        Harbour = 128,
+        Dialects = FoxPro | VO | XPP | Harbour
+    }
+
     internal partial class SymbolList : Symbol
     {
+        internal FunctionSource Sources { get; private set; }
+        private (int Start, int Count) dialectRange;
+
+        internal (int Start, int Count) PreferredRange(XSharpDialect dialect)
+        {
+            var preferred = dialect switch
+            {
+                XSharpDialect.FoxPro => FunctionSource.FoxPro,
+                _ => FunctionSource.None
+            };
+            return preferred != FunctionSource.None && Sources == (FunctionSource.Shared | preferred) ? dialectRange : default;
+        }
+
         internal MemberTypes SymbolTypes = 0;
         internal List<Symbol> Symbols;
         internal SymbolList() { Symbols = new List<Symbol>(); }
         internal SymbolList(Symbol s): this() { Add(s); }
-        internal void Add(Symbol s) { Symbols.Add(s); SymbolTypes |= (s as MemberSymbol)?.MemberType ?? 0; }
+        internal void Add(Symbol s)
+        {
+            // Lookup joins the overloads of each functions class as one contiguous group.
+            var sources = s.FunctionSources();
+            if ((sources & FunctionSource.Dialects) != 0)
+            {
+                var range = s is SymbolList group ? group.dialectRange : (Start: 0, Count: 1);
+                if (dialectRange.Count == 0)
+                    dialectRange.Start = Symbols.Count + range.Start;
+                dialectRange.Count += range.Count;
+            }
+            Sources |= sources;
+            if (s is SymbolList list)
+            {
+                Symbols.AddRange(list.Symbols);
+                SymbolTypes |= list.SymbolTypes;
+            }
+            else
+            {
+                Symbols.Add(s);
+                SymbolTypes |= (s as MemberSymbol)?.MemberType ?? 0;
+            }
+        }
         internal bool HasMethod { get { return SymbolTypes.HasFlag(MemberTypes.Method); } }
         internal bool HasConstructor { get { return SymbolTypes.HasFlag(MemberTypes.Constructor); } }
         internal bool HasProperty { get { return SymbolTypes.HasFlag(MemberTypes.Property); } }

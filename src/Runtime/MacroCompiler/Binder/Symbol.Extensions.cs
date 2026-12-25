@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -17,62 +17,35 @@ namespace XSharp.MacroCompiler
 
         internal static bool IsAssignableFrom(this TypeSymbol ts, TypeSymbol tb) => ts.Type.IsAssignableFrom(tb.Type);
 
-        internal static bool IsMethodOrMethodGroup(this Symbol s)
-        {
-            if (s is MethodBaseSymbol)
-                return true;
-            if (s is SymbolList)
-            {
-                // we can have both types and methods in a list
-                // for example when we search for Type
-                //
-                var list = s as SymbolList;
-                foreach (var m in list.Symbols)
-                {
-                    if (m is MethodBaseSymbol)
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
         internal static bool HasMethods(this Symbol s) => (s is MethodBaseSymbol) || (s as SymbolList)?.HasMethodBase == true;
 
-        internal static bool HasFunctions(this Symbol s)
-        {
-            if ((s as MethodSymbol)?.IsStatic == true)
-                return true;
-            if (s is SymbolList)
-            {
-                foreach (var m in (s as SymbolList).Symbols)
-                {
-                    if ((m as MethodSymbol)?.IsStatic == true)
-                        return true;
-                }
-            }
-            return false;
-        }
+        internal static bool HasFunctions(this Symbol s) => (s.FunctionSources() & ~FunctionSource.Instance) != 0;
 
-        // A group can also contain types or application functions with the same name.
         internal static bool IsRuntimeFunctionGroup(this Symbol symbol)
         {
-            if (symbol is MethodSymbol method)
-                return IsRuntimeFunction(method);
-            if (symbol is not SymbolList { HasMethod: true } list)
-                return false;
-            foreach (var candidate in list.Symbols)
-                if (candidate is MethodSymbol m && !IsRuntimeFunction(m))
-                    return false;
-            return true;
+            var sources = symbol.FunctionSources();
+            return sources != 0 && (sources & (FunctionSource.Instance | FunctionSource.Application)) == 0;
         }
 
-        static bool IsRuntimeFunction(MethodSymbol method) => method.IsStatic && method.DeclaringType.FullName is
-            XSharpSpecialNames.XSharpCoreFunctionsClass or XSharpSpecialNames.XSharpRTFunctionsClass or
-            XSharpSpecialNames.XSharpRDDFunctionsClass or XSharpSpecialNames.XSharpDataFunctionsClass or
-            XSharpSpecialNames.XSharpVFPFunctionsClass or XSharpSpecialNames.XSharpVOFunctionsClass or
-            XSharpSpecialNames.XSharpXPPFunctionsClass or XSharpSpecialNames.XSharpHarbourFunctionsClass;
+        internal static FunctionSource FunctionSources(this Symbol symbol)
+        {
+            if (symbol is SymbolList list)
+                return list.Sources;
+            if (symbol is not MethodSymbol method)
+                return FunctionSource.None;
+            if (!method.IsStatic)
+                return FunctionSource.Instance;
+            return method.Method.DeclaringType.FullName switch
+            {
+                XSharpSpecialNames.XSharpCoreFunctionsClass or XSharpSpecialNames.XSharpRTFunctionsClass => FunctionSource.Shared,
+                XSharpSpecialNames.XSharpRDDFunctionsClass or XSharpSpecialNames.XSharpDataFunctionsClass => FunctionSource.Runtime,
+                XSharpSpecialNames.XSharpVFPFunctionsClass => FunctionSource.FoxPro,
+                XSharpSpecialNames.XSharpVOFunctionsClass => FunctionSource.VO,
+                XSharpSpecialNames.XSharpXPPFunctionsClass => FunctionSource.XPP,
+                XSharpSpecialNames.XSharpHarbourFunctionsClass => FunctionSource.Harbour,
+                _ => FunctionSource.Application
+            };
+        }
 
         internal static bool IsInXSharpRuntime(this Assembly a) => a.GetName().Name.ToLower().StartsWith("xsharp.");
 

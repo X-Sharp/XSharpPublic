@@ -113,49 +113,45 @@ namespace XSharp.MacroCompiler
             {
                 var mbase = symbol as MethodBaseSymbol;
                 CheckArguments(mbase, mbase.Parameters, args, ref ovRes, options);
+                // A failed runtime call returning USUAL is not a dynamically invocable value.
+                if (ovRes?.Valid != true && Options.Dialect == XSharpDialect.FoxPro && symbol.IsRuntimeFunctionGroup())
+                    return null;
             }
-            else if ((symbol as SymbolList)?.HasMethodBase == true)
+            else if (symbol is SymbolList { HasMethodBase: true } methods)
             {
-                // All elements are either methods or constructors
-                var methods = symbol as SymbolList;
-
+                // Visit the dialect range first, then the remaining candidates in their original order.
+                var (start, count) = expr is IdExpr ? methods.PreferredRange(Options.Dialect) : default;
                 for (int i = 0; i < methods.Symbols.Count; i++)
                 {
-                    var mbase = methods.Symbols[i] as MethodBaseSymbol;
-                    if (mbase == null )
-                        continue;
-                    var meth = mbase as MethodSymbol;
-                    TypeSymbol type = null;
-                    if (expr is MemberAccessExpr mae)
+                    if (i == count && count != 0)
                     {
-                        type = mae.Expr.Datatype;
+                        if (ovRes?.Valid == true)
+                            break;
+                        ovRes = null;
                     }
 
-                    // skip abstract methods, but not methods from an interface
-                    // unless the type itself is an interface
-                    if (meth != null && meth.Method.IsAbstract && type != null)
+                    int index = i < count ? start + i : i < start + count ? i - count : i;
+                    if (methods.Symbols[index] is not MethodBaseSymbol method)
+                        continue;
+                    if (method is MethodSymbol m)
                     {
-                        if (type.Type != meth.Method.DeclaringType)
+                        if (m.IsStatic != isStatic)
+                            continue;
+                        // Abstract methods are callable through their declaring interface.
+                        if (m.Method.IsAbstract && expr is MemberAccessExpr mae &&
+                            mae.Expr.Datatype != null && mae.Expr.Datatype.Type != m.Method.DeclaringType)
                             continue;
                     }
 
-                    if (meth?.Method.IsStatic == isStatic || mbase is ConstructorSymbol)
+                    CheckArguments(method, method.Parameters, args, ref ovRes, options);
+                    if (i >= count && ovRes?.Exact == true)
+                        break;
+                    if (ovRes != null && (i >= count || ovRes.Valid))
                     {
-                        CheckArguments(mbase, mbase.Parameters, args, ref ovRes, options);
-                        if (ovRes?.Exact == true)
-                        {
-                            if (isStatic && Options.Dialect == XSharpDialect.FoxPro && i + 1 < methods.Symbols.Count)
-                                CheckFoxOverrides(methods, i + 1, args, ref ovRes, options);
-                            break;
-                        }
-                        if (ovRes != null)
-                        {
-                            if (!matching.Contains(ovRes))
-                                matching.Add(ovRes);
-                            if (ovRes.Equivalent != null && !matching.Contains(ovRes.Equivalent))
-                                matching.Add(ovRes.Equivalent);
-                        }
-
+                        if (!matching.Contains(ovRes))
+                            matching.Add(ovRes);
+                        if (ovRes.Equivalent != null && !matching.Contains(ovRes.Equivalent))
+                            matching.Add(ovRes.Equivalent);
                     }
                 }
             }
@@ -278,20 +274,6 @@ namespace XSharp.MacroCompiler
             return null;
         }
 
-        // Shared runtime methods can be loaded before their FoxPro overrides.
-        // Include only those overrides in the normal overload comparison after an exact match.
-        static void CheckFoxOverrides(SymbolList methods, int start, ArgList args, ref OverloadResult result, BindOptions options)
-        {
-            if (result.Symbol.DeclaringType.FullName is not (XSharpSpecialNames.XSharpRTFunctionsClass or XSharpSpecialNames.XSharpCoreFunctionsClass))
-                return;
-            for (int i = start; i < methods.Symbols.Count; i++)
-            {
-                if (methods.Symbols[i] is MethodSymbol candidate && candidate.Method.IsStatic &&
-                    candidate.DeclaringType.FullName == XSharpSpecialNames.XSharpVFPFunctionsClass)
-                    CheckArguments(candidate, candidate.Parameters, args, ref result, options);
-            }
-        }
-
         static void CheckArguments(MemberSymbol symbol, ParameterListSymbol paramList, ArgList args, ref OverloadResult ovRes, BindOptions options)
         {
             var parameters = paramList.Parameters;
@@ -392,6 +374,9 @@ namespace XSharp.MacroCompiler
                 var conv = ovRes.Conversions[i];
                 var e = args.Args[i].Expr;
                 var parameter = parameters[i];
+                // An assignment shares its target's symbol, but its result has no address.
+                if (conv is ConversionByRef && parameter.IsIn && e is AssignExpr)
+                    Cache(ref args.Args[i].Expr);
                 if (conv.Kind != ConversionKind.Identity)
                     Convert(ref args.Args[i].Expr, FindType(parameter.ParameterType), conv);
                 if (conv is ConversionSymbolToConstant)

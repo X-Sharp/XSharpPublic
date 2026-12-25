@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -151,7 +151,7 @@ namespace XSharp.MacroCompiler.Syntax
             Symbol = b.Lookup(Name);
             if (Affinity != BindAffinity.Invoke && Affinity != BindAffinity.Type)
             {
-                if (Symbol.IsMethodOrMethodGroup())
+                if (Symbol.HasMethods())
                 {
                     // IdExpr can't be a method
                     // TODO (nvk): If delegates are supprted this needs to be revised!
@@ -666,7 +666,7 @@ namespace XSharp.MacroCompiler.Syntax
                 {
                     Expr e = new IdExpr(id.Name) { Token = id.Token };
                     b.Bind(ref e, BindAffinity.Invoke);
-                    if (e.Symbol?.IsMethodOrMethodGroup() == true)
+                    if (e.Symbol?.HasMethods() == true)
                     {
                         // Like the regular compiler, bind known runtime functions directly under /fox2.
                         if (b.Options.UndeclaredVariableResolution == VariableResolution.TreatAsFieldOrMemvar &&

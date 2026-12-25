@@ -49,7 +49,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         // Only compound integer constants reach this path. Use the same
         // arithmetic as the expression evaluator, without evaluating host calls.
-        RETURN SqlFunctionInference{}:TrySample(expr, OUT VAR result, TRUE) .AND. result:IsNumeric .AND. ;
+        RETURN SqlFunctionInference{}:TrySample(expr, OUT VAR result) .AND. result:IsNumeric .AND. ;
             (REAL8)result == Math.Truncate((REAL8)result)
 
     INTERNAL STATIC METHOD ConstantOperand(expression AS SqlExpressionContext, field AS SqlFieldDefinition, ;

@@ -341,7 +341,7 @@ INTERNAL STRUCTURE SqlFunctionInference
 
     // VFP sizes expressions from physical record one, even if WHERE
     // excludes it. Only bound result preparation can opt into host calls.
-    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING, arithmetic AS LOGIC, host AS LOGIC) AS LOGIC
+    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING, host AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext
             RETURN TRUE
@@ -353,17 +353,17 @@ INTERNAL STRUCTURE SqlFunctionInference
             RETURN String.Equals(source, table, StringComparison.OrdinalIgnoreCase)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
             IF !host .AND. !SqlFunctionMetadata.IsSqlScalar(fn) .AND. ;
-               !(arithmetic .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlFunctionClassification.IsPureFunction(fn))
+               !(RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlFunctionClassification.IsPureFunction(fn))
                 RETURN FALSE
             ENDIF
         ELSEIF !(expression IS SqlCompareExpressionContext .OR. expression IS SqlIsNullExpressionContext .OR. ;
                  expression IS SqlLogicExpressionContext .OR. expression IS SqlCastExpressionContext .OR. ;
-                 (arithmetic .AND. (expression IS SqlBinaryExpressionContext .OR. expression IS SqlPrefixExpressionContext)))
+                 (RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (expression IS SqlBinaryExpressionContext .OR. expression IS SqlPrefixExpressionContext)))
             RETURN FALSE
         ENDIF
         VAR sourceTable := table
         VAR safe := TRUE
-        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable, arithmetic, host) })
+        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable, host) })
         table := sourceTable
         RETURN safe
 
@@ -372,20 +372,19 @@ INTERNAL STRUCTURE SqlFunctionInference
         IF expression IS SqlAggregateExpressionContext VAR agg
             expression := agg:Argument
         ENDIF
-        RETURN CanSample(expression, (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}, REF table, TRUE, TRUE)
+        RETURN CanSample(expression, (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}, REF table, TRUE)
 
-    INTERNAL METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL, arithmetic := FALSE AS LOGIC) AS LOGIC
+    INTERNAL METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL) AS LOGIC
         IF SELF:Samples != NULL .AND. SqlProjectionSamples.HasCallback(expression)
             RETURN SELF:Samples:DefinitionValue(expression, OUT value)
         ENDIF
-        RETURN SELF:EvaluateSample(expression, OUT value, arithmetic, FALSE, FALSE)
+        RETURN SELF:EvaluateSample(expression, OUT value, FALSE, FALSE)
 
-    INTERNAL METHOD EvaluateSample(expression AS SqlExpressionContext, value OUT USUAL, arithmetic AS LOGIC, ;
-        host AS LOGIC, required AS LOGIC) AS LOGIC
+    INTERNAL METHOD EvaluateSample(expression AS SqlExpressionContext, value OUT USUAL, host AS LOGIC, required AS LOGIC) AS LOGIC
         value := NIL
         VAR aliases := (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}
         LOCAL table := NULL AS STRING
-        IF !CanSample(expression, aliases, REF table, arithmetic, host)
+        IF !CanSample(expression, aliases, REF table, host)
             RETURN FALSE
         ENDIF
         VAR context := SqlExpressionEvaluationContext{aliases} { DirectFieldScope := aliases }

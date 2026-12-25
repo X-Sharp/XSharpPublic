@@ -251,7 +251,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         VAR scale := lhs:Decimals
         IF lhs:TypeCode == "Y" .OR. rhs:TypeCode == "Y" .OR. ;
            !SqlExpressionAnalysis.IsConstantArithmetic(baseExpr) .OR. !SqlExpressionAnalysis.IsConstantArithmetic(exponent) .OR. ;
-           !SqlFunctionInference{}:TrySample(exponent, OUT VAR powerValue, TRUE) .OR. ;
+           !SqlFunctionInference{}:TrySample(exponent, OUT VAR powerValue) .OR. ;
            !powerValue:IsNumeric .OR. (REAL8)powerValue < 0
             scale := Math.Max(scale, (INT)RuntimeState.Decimals)
         ENDIF
@@ -263,8 +263,8 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         inference AS SqlFunctionInference) AS VOID
         IF op == XTokenType.MOD
             ValidateDivisor(rhs, inference)
-        ELSEIF op == XTokenType.EXP .AND. inference:TrySample(lhs, OUT VAR a, TRUE) .AND. a:IsNumeric .AND. ;
-               inference:TrySample(rhs, OUT VAR b, TRUE) .AND. b:IsNumeric
+        ELSEIF op == XTokenType.EXP .AND. inference:TrySample(lhs, OUT VAR a) .AND. a:IsNumeric .AND. ;
+               inference:TrySample(rhs, OUT VAR b) .AND. b:IsNumeric
             Power(a, b)
         ENDIF
         RETURN
@@ -296,7 +296,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
 
     // Check a safely sampled divisor even if WHERE removes the first record.
     PRIVATE STATIC METHOD ValidateDivisor(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
-        IF inference:TrySample(expression, OUT VAR value, TRUE)
+        IF inference:TrySample(expression, OUT VAR value)
             IF SqlExpressionPlan.IsUnknown(value)
                 // A typed NULL cast supplies a blank in VFP's metadata pass.
                 IF SqlExpressionContext.Unwrap(expression) IS SqlCastExpressionContext

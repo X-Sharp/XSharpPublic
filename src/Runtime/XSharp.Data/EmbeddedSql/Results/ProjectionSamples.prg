@@ -48,7 +48,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         IF SELF:_values:TryGetValue(expression, OUT value)
             RETURN TRUE
         ENDIF
-        IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, TRUE, TRUE)
+        IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, TRUE)
             RETURN FALSE
         ENDIF
         IF expression IS SqlFunctionCallExpressionContext VAR fn .AND. fn:FunctionToken:Type == XTokenType.ID
@@ -61,7 +61,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlAggregateExpressionContext VAR agg
             IF SELF:DefinitionValue(agg:Argument, OUT VAR _) .AND. ;
-               SELF:_inference:EvaluateSample(agg:Argument, OUT VAR operand, TRUE, TRUE, TRUE)
+               SELF:_inference:EvaluateSample(agg:Argument, OUT VAR operand, TRUE, TRUE)
                 VAR kind := agg:FunctionToken:Type
                 SELF:InvalidType := !SqlAggregateState.IsCount(kind) .AND. SqlExpressionPlan.IsUnknown(operand)
                 IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX
@@ -89,7 +89,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         ENDIF
         LOCAL value := NIL AS USUAL
         IF inspect
-            IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, TRUE, FALSE)
+            IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, FALSE)
                 RETURN TRUE
             ENDIF
         ELSEIF !SELF:_values:TryGetValue(expression, OUT value)

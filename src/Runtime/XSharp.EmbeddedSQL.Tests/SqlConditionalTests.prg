@@ -9,6 +9,44 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlConditionalTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NestedConditionalWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sample_src (id I, txt C(6) NULL)
+                INSERT INTO sample_src VALUES (1,"abc")
+                INSERT INTO sample_src VALUES (2,"ab")
+                INSERT INTO sample_src VALUES (3,.NULL.)
+                INSERT INTO sample_src VALUES (4,"")
+                DbGoTo(3)
+                SELECT NVL(LEFT(txt,id),'zzzz'), EVL(LEFT(txt,id),'zzzz'), ;
+                    IIF(LEN(LEFT(txt,id))=1,'x','long'), ICASE(id+1=2,'x',id=2,'two','long') ;
+                    FROM sample_src WHERE id>1 ORDER BY id INTO CURSOR sample_out
+                VAR fields := DbStruct()
+                FOR VAR j := 1 TO 4
+                    Check.Equal(1,(INT)fields[j,3])
+                NEXT
+                VerifyTable(3,"Sample physical row one",TRUE,{{"a","a","l","t"},{"z",NULL,"l","l"},{"","z","l","l"}})
+                DbSelectArea("sample_src")
+                Check.Equal(3u,RecNo())
+                SELECT IIF(UPPER(LEFT(txt,1))='A','x','long') FROM sample_src WHERE .F. INTO CURSOR sample_out
+                VerifySchemaColumn(DbStruct(),1,"C",1,0,FALSE)
+                VerifyTable(0,"Empty result",TRUE)
+                SELECT DISTINCT NVL(LEFT(txt,id),'zzzz') AS val FROM sample_src ORDER BY 1 INTO CURSOR sample_out
+                VerifyTable(3,"Distinct after truncation",TRUE,{{""},{"a"},{"z"}})
+                SELECT MAX(NVL(LEFT(txt,id),'zzzz')) FROM sample_src INTO CURSOR sample_out
+                VerifyTable(1,"Conditional aggregate",TRUE,{{"z"}})
+                SELECT id FROM sample_src WHERE id=2 AND 'a'==(SELECT NVL(LEFT(txt,id),'zzzz') ;
+                    FROM sample_src WHERE id=2) INTO CURSOR sample_out
+                VerifyTable(1,"Conditional scalar",TRUE,{{2}})
+                SELECT q.id FROM sample_src q WHERE 'ab'==(SELECT NVL(LEFT(i.txt,i.id),'zzzz') ;
+                    FROM sample_src i WHERE i.id=q.id) INTO CURSOR sample_out
+                VerifyTable(0,"Correlated blank record",TRUE)
+                SELECT d.val FROM (SELECT NVL(LEFT(txt,id),'zzzz') AS val FROM sample_src WHERE id=2) d ;
+                    UNION ALL SELECT 'xy' FROM sample_src WHERE id=1 INTO CURSOR sample_out
+                VerifyTable(2,"Derived and widened result",TRUE,{{"a"},{"xy"}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD FallbackEvaluation(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR cond_args (id I, saved I)

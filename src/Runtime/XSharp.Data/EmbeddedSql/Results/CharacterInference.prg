@@ -29,7 +29,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
                 RETURN TRUE
             ENDIF
         ENDIF
-        IF inference:TrySample(expr, OUT VAR value, TRUE)
+        IF inference:TrySample(expr, OUT VAR value)
             IF SqlExpressionPlan.IsUnknown(value)
                 amount := 0
                 RETURN TRUE
@@ -81,7 +81,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
             RETURN field:Width
         ENDIF
-        IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value, TRUE)
+        IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value)
             RETURN value:ToString():Length
         ENDIF
         RETURN -1
@@ -219,8 +219,8 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             ENDIF
             expr := SqlExpressionContext.Unwrap(trim:Exprs[0])
         ENDDO
-        IF !inference:TrySample(expr, OUT VAR value, TRUE) .OR. !value:IsString .OR. ;
-           !inference:TrySample(args[1], OUT VAR search, TRUE) .OR. !search:IsString
+        IF !inference:TrySample(expr, OUT VAR value) .OR. !value:IsString .OR. ;
+           !inference:TrySample(args[1], OUT VAR search) .OR. !search:IsString
             RETURN NULL
         ENDIF
         VAR source := inference:Argument(args[0])

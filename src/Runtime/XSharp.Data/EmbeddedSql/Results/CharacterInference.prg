@@ -41,7 +41,11 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         RETURN FALSE
 
-    INTERNAL STATIC METHOD ValidateDimension(kind AS XTokenType, index AS INT, arg AS SqlExpressionContext, inference AS SqlFunctionInference) AS VOID
+    PRIVATE CONST MaxStringLength := 16777184 AS INT
+
+    INTERNAL STATIC METHOD ValidateDimension(fn AS SqlFunctionCallExpressionContext, index AS INT, inference AS SqlFunctionInference) AS VOID
+        VAR kind := fn:FunctionToken:Type
+        VAR arg := fn:Exprs[index]
         SWITCH kind
         CASE XTokenType.FN_STRTRAN
             IF (index == 3 .OR. index == 4) .AND. Dimension(inference, arg, OUT VAR limit) .AND. (limit == 0 .OR. limit < -1)
@@ -56,11 +60,19 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         CASE XTokenType.FN_PADR
         CASE XTokenType.FN_PADL
         CASE XTokenType.FN_PADC
-            IF index == IIF(kind == XTokenType.FN_SPACE, 0, 1) .AND. Dimension(inference, arg, OUT VAR size) .AND. size < 0
+            IF index == IIF(kind == XTokenType.FN_SPACE, 0, 1) .AND. Dimension(inference, arg, OUT VAR size)
                 IF kind == XTokenType.FN_REPLICATE
-                    THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
+                    VAR source := fn:Exprs[0]
+                    VAR width := TextWidth(inference, source, inference:Argument(source))
+                    IF width == 0 .OR. (size >= 0 .AND. (INT64)width * size <= MaxStringLength)
+                        RETURN
+                    ENDIF
+                ELSEIF size >= 0 .AND. size <= MaxStringLength
+                    RETURN
+                ELSEIF size < 0 .OR. kind != XTokenType.FN_SPACE
+                    THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
                 ENDIF
-                THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
+                THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
             ENDIF
         END SWITCH
         RETURN

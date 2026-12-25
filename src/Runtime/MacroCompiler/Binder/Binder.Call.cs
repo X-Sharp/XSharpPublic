@@ -143,7 +143,11 @@ namespace XSharp.MacroCompiler
                     {
                         CheckArguments(mbase, mbase.Parameters, args, ref ovRes, options);
                         if (ovRes?.Exact == true)
+                        {
+                            if (isStatic && Options.Dialect == XSharpDialect.FoxPro && i + 1 < methods.Symbols.Count)
+                                CheckFoxOverrides(methods, i + 1, args, ref ovRes, options);
                             break;
+                        }
                         if (ovRes != null)
                         {
                             if (!matching.Contains(ovRes))
@@ -272,6 +276,20 @@ namespace XSharp.MacroCompiler
             }
 
             return null;
+        }
+
+        // Shared runtime methods can be loaded before their FoxPro overrides.
+        // Include only those overrides in the normal overload comparison after an exact match.
+        static void CheckFoxOverrides(SymbolList methods, int start, ArgList args, ref OverloadResult result, BindOptions options)
+        {
+            if (result.Symbol.DeclaringType.FullName is not (XSharpSpecialNames.XSharpRTFunctionsClass or XSharpSpecialNames.XSharpCoreFunctionsClass))
+                return;
+            for (int i = start; i < methods.Symbols.Count; i++)
+            {
+                if (methods.Symbols[i] is MethodSymbol candidate && candidate.Method.IsStatic &&
+                    candidate.DeclaringType.FullName == XSharpSpecialNames.XSharpVFPFunctionsClass)
+                    CheckArguments(candidate, candidate.Parameters, args, ref result, options);
+            }
         }
 
         static void CheckArguments(MemberSymbol symbol, ParameterListSymbol paramList, ArgList args, ref OverloadResult ovRes, BindOptions options)

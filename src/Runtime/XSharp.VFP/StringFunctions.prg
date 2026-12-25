@@ -444,6 +444,15 @@ FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
     ENDIF
     Default(REF nLength, 10)
     Default(REF nDecimals, 0)
+    IF nLength:IsNumeric .AND. ((INT)nLength < 0 .OR. (INT)nLength > 237)
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nLength), 2, VfpStringError.InvalidFormat)
+    ENDIF
+    IF nDecimals:IsNumeric .AND. ((INT)nDecimals < 0 .OR. (INT)nDecimals > 18)
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nDecimals), 3, VfpStringError.InvalidFormat)
+    ENDIF
+    IF nLength:IsNumeric .AND. (INT)nLength == 0 .AND. nNumber:IsNumeric
+        RETURN ""
+    ENDIF
     RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/strextract/*" />

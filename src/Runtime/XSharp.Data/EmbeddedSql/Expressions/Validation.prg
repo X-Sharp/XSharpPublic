@@ -104,7 +104,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         ValidateProjectionType(arg, scope, query, needsType .AND. ;
                             (kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. kind == XTokenType.FN_ABS))
                         IF fox .AND. needsType
-                            SqlVfpDialectEvaluator.ValidateDimension(kind, i, arg, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
+                            SqlVfpDialectEvaluator.ValidateDimension(fn, i, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
                         ENDIF
                         VAR accepted := SqlFunctionInference.ArgumentTypes(kind, i)
                         IF fox .AND. accepted != NULL

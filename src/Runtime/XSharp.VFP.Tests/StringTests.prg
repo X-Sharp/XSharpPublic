@@ -16,6 +16,46 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
 	CLASS StringTests
 
+        [Fact, Trait("Category", "String")];
+        METHOD SignedArguments() AS VOID
+            XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
+            LOCAL count := -1 AS INT
+            Assert.Equal("", Left("abc", count))
+            Assert.Equal("", Right("abc", count))
+            Assert.Equal("ab", Left("abc", 2u))
+            Assert.Equal("bc", Right("abc", 2))
+            Assert.Equal("", SubStr("abc",0,2))
+            Assert.Equal("", SubStr("abc",-1))
+            Assert.Equal("", SubStr("abc",1,-1))
+            Assert.Equal("bc", SubStr("abc",2))
+            Assert.Equal("", (STRING)Eval(MCompile("{|s,p,n| SUBSTR(s,p,n)}"), "abc", 0, 2))
+            Assert.Equal("rrr", StrTran("aaa","a","r",-1,-1))
+            Assert.Equal("ara", StrTran("aaa","a","r",2,1))
+            FOREACH VAR expr IN <STRING>{"LEFT('abc',n)","RIGHT('abc',n)","SUBSTR('abc',n,2)","SUBSTR('abc',1,n)"}
+                Assert.Equal("", (STRING)Eval(MCompile("{|n| "+expr+"}"), count))
+            NEXT
+            FOREACH VAR expr IN <STRING>{"PADL('abc',n)","PADR('abc',n)","PADC('abc',n)","SPACE(n)", ;
+                "REPLICATE('a',n)","STR(1,n)","STR(1,4,n)"}
+                VAR block := MCompile("{|n| "+expr+"}")
+                VAR failure := Assert.ThrowsAny<Error>({ => Eval(block,count) })
+                Assert.Equal((DWORD)IIF(expr:StartsWith("REP"),1903u,IIF(expr:StartsWith("STR"),1908u,11u)),failure:SubCode)
+            NEXT
+            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrTran("abc","a","x",0) }):SubCode)
+            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrTran("abc","a","x",1,0) }):SubCode)
+            Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Str(1,238) }):SubCode)
+            Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Str(1,4,19) }):SubCode)
+            Assert.Equal("",Str(1.25,0))
+            Assert.Equal("",Replicate("",count))
+            Assert.Equal("abcabc",Replicate("abc",2))
+            Assert.Equal("   ",Space(3))
+            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Space(count) }):SubCode)
+            Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Replicate("a",count) }):SubCode)
+            Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Space(16777185) }):SubCode)
+            Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Replicate("aa",8388593) }):SubCode)
+            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadR("a",16777185) }):SubCode)
+            Assert.Equal(237, Str(1,237):Length)
+            RETURN
+
 		[Fact, Trait("Category", "String")];
 		METHOD JustFunctionTests() AS VOID
             Assert.Equal("C:", JustDrive("C:\Folder\test.txt") )

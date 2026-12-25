@@ -17,6 +17,27 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 		STATIC CONSTRUCTOR
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
 
+        PRIVATE STATIC METHOD VerifyCurrencyRounding(sample AS DECIMAL, down AS DECIMAL, up AS DECIMAL) AS VOID
+            VAR amount := (CURRENCY)sample
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Floor(amount)))
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Ceiling(amount)))
+            Assert.Equal(down, (DECIMAL)(CURRENCY)Floor(amount))
+            Assert.Equal(up, (DECIMAL)(CURRENCY)Ceiling(amount))
+            Assert.Equal(down, (DECIMAL)(CURRENCY)Eval(MCompile("{|x| FLOOR(x)}"), amount))
+            Assert.Equal(up, (DECIMAL)(CURRENCY)Eval(MCompile("{|x| CEILING(x)}"), amount))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD CurrencyRounding() AS VOID
+            VerifyCurrencyRounding(-2.25m, -2m, -3m)
+            VerifyCurrencyRounding(-0.0001m, 0m, -1m)
+            VerifyCurrencyRounding(-2m, -2m, -2m)
+            VerifyCurrencyRounding(0m, 0m, 0m)
+            VerifyCurrencyRounding(2.25m, 2m, 3m)
+            Assert.Equal(-3, (INT)Floor(-2.25))
+            Assert.Equal(-2, (INT)Ceiling(-2.25))
+            RETURN
+
 		[Fact, Trait("Category", "Numeric")];
 		METHOD ConversionTests() AS VOID
             LOCAL c1 AS CURRENCY

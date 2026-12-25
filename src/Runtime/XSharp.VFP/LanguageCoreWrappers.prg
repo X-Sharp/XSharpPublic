@@ -5,15 +5,52 @@
 //
 USING XSharp.Internal
 
+INTERNAL ENUM VfpStringError AS DWORD
+    MEMBER InvalidArgument := 11
+    MEMBER StringTooLong := 1903
+    MEMBER InvalidFormat := 1908
+END ENUM
+
+INTERNAL STATIC CLASS VfpStringArguments
+    // Maximum size of a VFP 9 character expression, including temporary strings.
+    INTERNAL CONST MaxLength := 16777184 AS INT
+
+    INTERNAL STATIC METHOD CheckPadding(func AS STRING, nLength AS INT) AS VOID
+        IF nLength < 0 .OR. nLength > MaxLength
+            THROW Failure(func, NAMEOF(nLength), 2)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD Failure(func AS STRING, name AS STRING, position AS DWORD, ;
+        code := VfpStringError.InvalidArgument AS VfpStringError) AS Error
+        VAR err := Error.ArgumentError(func, name, position)
+        err:SubCode := (DWORD)code
+        RETURN err
+END CLASS
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/left/*" />
 [FoxProFunction("LEFT", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Left(cString AS STRING, dwCount AS DWORD) AS STRING
+    IF dwCount > System.Int32.MaxValue
+        RETURN ""
+    ENDIF
     RETURN XSharp.Core.Functions.Left(cString, dwCount)
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/left/*" />
+FUNCTION Left(cExpression AS STRING, nExpression AS INT) AS STRING
+    RETURN XSharp.Core.Functions.Left(cExpression, (DWORD)System.Math.Max(0, nExpression))
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/right/*" />
 [FoxProFunction("RIGHT", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Right(cString AS STRING, dwCount AS DWORD) AS STRING
+    IF dwCount > System.Int32.MaxValue
+        RETURN ""
+    ENDIF
     RETURN XSharp.Core.Functions.Right(cString, dwCount)
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/right/*" />
+FUNCTION Right(cExpression AS STRING, nCharacters AS INT) AS STRING
+    RETURN XSharp.Core.Functions.Right(cExpression, (DWORD)System.Math.Max(0, nCharacters))
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/len/*" />
 [FoxProFunction("LEN", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -57,6 +94,16 @@ FUNCTION Occurs(uSearch AS STRING, cTarget AS STRING) AS DWORD
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/strtran/*" />
 [FoxProFunction("STRTRAN", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION StrTran(uTarget, uSearch, uReplace, uStart, uCount) AS STRING CLIPPER
+    IF uStart:IsNumeric
+        IF (INT)uStart == -1
+            uStart := 1
+        ELSEIF (INT)uStart < 1
+            THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(uStart), 4)
+        ENDIF
+    ENDIF
+    IF uCount:IsNumeric .AND. ((INT)uCount == 0 .OR. (INT)uCount < -1)
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(uCount), 5)
+    ENDIF
     switch PCount()
     case 3
         RETURN XSharp.RT.Functions.StrTran(uTarget, uSearch, uReplace)
@@ -138,16 +185,19 @@ FUNCTION ATLine(cSearch AS STRING, cTarget AS STRING) AS DWORD
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
 [FoxProFunction("PADL", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadL(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
+    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
     RETURN XSharp.RT.Functions.PadL(uValue, nLength, cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
 [FoxProFunction("PADR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadR(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
+    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
     RETURN XSharp.RT.Functions.PadR(uValue, nLength, cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
 [FoxProFunction("PADC", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadC(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
+    VfpStringArguments.CheckPadding(__FUNCTION__, nLength)
     RETURN XSharp.RT.Functions.PadC(uValue, nLength, cFillChar)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/proper/*" />
@@ -163,7 +213,20 @@ FUNCTION RAtLine(cSearch AS STRING, cTarget AS STRING) AS DWORD
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/replicate/*" />
 [FoxProFunction("REPLICATE", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Replicate(cString AS STRING, dwCount AS DWORD) AS STRING
+    IF System.String.IsNullOrEmpty(cString)
+        RETURN ""
+    ENDIF
+    IF (INT64)dwCount * cString:Length > VfpStringArguments.MaxLength
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(dwCount), 2, VfpStringError.StringTooLong)
+    ENDIF
     RETURN XSharp.Core.Functions.Replicate(cString, dwCount)
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/replicate/*" />
+FUNCTION Replicate(cExpression AS STRING, nTimes AS INT) AS STRING
+    IF nTimes < 0 .AND. !System.String.IsNullOrEmpty(cExpression)
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nTimes), 2, VfpStringError.StringTooLong)
+    ENDIF
+    RETURN Replicate(cExpression, (DWORD)System.Math.Max(0, nTimes))
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/soundex/*" />
 [FoxProFunction("SOUNDEX", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
@@ -173,7 +236,20 @@ FUNCTION SoundEx(cString AS STRING) AS STRING
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/space/*" />
 [FoxProFunction("SPACE", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Space(dwSize AS DWORD) AS STRING
+    IF dwSize > System.Int32.MaxValue
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(dwSize), 1)
+    ENDIF
+    IF dwSize > VfpStringArguments.MaxLength
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(dwSize), 1, VfpStringError.StringTooLong)
+    ENDIF
     RETURN XSharp.Core.Functions.Space(dwSize)
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/space/*" />
+FUNCTION Space(nSpaces AS INT) AS STRING
+    IF nSpaces < 0
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nSpaces), 1)
+    ENDIF
+    RETURN Space((DWORD)nSpaces)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/stuff/*" />
 [FoxProFunction("STUFF", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
@@ -182,7 +258,11 @@ FUNCTION Stuff(cTarget AS STRING, dwStart AS DWORD, dwDelete AS DWORD, cInsert A
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/substr/*" />
 [FoxProFunction("SUBSTR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION SubStr(cTarget AS USUAL, nStart AS USUAL, nCount AS USUAL) AS STRING
+FUNCTION SubStr(cTarget AS USUAL, nStart AS USUAL, nCount := NIL AS USUAL) AS STRING
+    IF cTarget:IsString .AND. nStart:IsNumeric .AND. (nCount:IsNil .OR. nCount:IsNumeric) .AND. ;
+       ((INT)nStart <= 0 .OR. (!nCount:IsNil .AND. (INT)nCount <= 0))
+        RETURN ""
+    ENDIF
     RETURN XSharp.RT.Functions.SubStr(cTarget, nStart, nCount)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/max/*" />

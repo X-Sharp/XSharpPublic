@@ -21,6 +21,9 @@ STATIC FUNCTION CreateScalarRows() AS VOID
 
 FUNCTION CheckScalarProjections() AS VOID
     CreateScalarRows()
+    // The FoxPro Currency overload must not change shared runtime calls.
+    VAR amount := (CURRENCY)(-2.25m)
+    Assert.Equal(-3, (INT)Eval(MCompile("{|x| FLOOR(x)}"), amount))
     // Host dialects retain X# DateTime offsets in days.
     SELECT stamp + 1 AS tomorrow FROM scalar_src WHERE id = 2 INTO CURSOR scalar_time
     Assert.Equal(System.DateTime{2024, 3, 1, 12, 34, 56}, (System.DateTime)FieldGet(1))

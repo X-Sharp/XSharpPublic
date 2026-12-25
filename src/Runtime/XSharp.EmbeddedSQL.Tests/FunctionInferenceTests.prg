@@ -161,6 +161,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         __SqlSelect(i"SELECT {expr} FROM sizes WHERE .F. INTO CURSOR fn_out")
                     }):SubCode)
                 NEXT
+                FOREACH VAR expr IN <STRING>{"SPACE(16777185)","REPLICATE('aa',8388593)","PADL(txt,16777185)"}
+                    Check.Equal((DWORD)IIF(expr:StartsWith("PAD"),11u,1903u), Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM sizes WHERE .F. INTO CURSOR fn_out")
+                    }):SubCode)
+                NEXT
                 FOREACH VAR expr IN <STRING>{"SPACE(256)","REPLICATE('ab',128)","PADL(txt,256)"}
                     Check.Equal(1903u, Check.ThrowsAny<Error>({ =>
                         __SqlSelect(i"SELECT {expr} FROM sizes INTO CURSOR fn_out")
@@ -420,6 +425,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD HostStringArguments(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR arg_src (id I, txt C(6), qty I)
+                INSERT INTO arg_src VALUES (1,"abc",0)
+                INSERT INTO arg_src VALUES (2,"az",0)
+                SELECT LEN(LEFT(txt,AT('z',txt)-1)), LEN(RIGHT(txt,AT('z',txt)-1)), ;
+                    LEN(SUBSTR(txt,AT('z',txt),2)) FROM arg_src ORDER BY id INTO CURSOR arg_out
+                VerifyTable(2,"Missing delimiter",TRUE,{{0,0,0},{1,1,2}})
+                SELECT REPLICATE('',-1) FROM arg_src WHERE id=1 INTO CURSOR arg_out
+                VerifyTable(1,"Empty input",TRUE,{{""}})
+                FOREACH VAR expr IN <STRING>{"PADL(txt,3-2*id)","SPACE(3-2*id)","REPLICATE(txt,3-2*id)", ;
+                    "STR(id,3-2*id)","STRTRAN(txt,'a','b',2-id)"}
+                    VAR code := IIF(expr:StartsWith("STR("),1908u,IIF(expr:StartsWith("REP"),1903u,11u))
+                    Check.Equal((DWORD)code, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM arg_src INTO CURSOR arg_out")
+                    }):SubCode)
+                    Check.False(Used("arg_out"))
+                NEXT
+                UPDATE arg_src SET qty=1 WHERE LEN(LEFT(txt,AT('z',txt)-1))=0
+                Check.Equal(1,(INT)_TALLY)
+                DELETE FROM arg_src WHERE LEN(SUBSTR(txt,AT('z',txt),2))=0
+                Check.Equal(1,(INT)_TALLY)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NumericWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR amounts (id I, amount N(9,2) NULL, price Y, txt C(3))
@@ -447,7 +478,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifySchemaColumn(schema,13,"N",10,0,TRUE)
                     IF predicate == "id>0"
                         VerifyTable(2,"Scalar operand widths",TRUE, ;
-                            {{65,-14,-13,1,-1,-2,-13,-13,-3,-2,0,-1,-13},{66,NULL,NULL,2,-1,0,NULL,NULL,0,0,NULL,-1,NULL}})
+                            {{65,-14,-13,1,-1,-2,-13,-13,-2,-3,0,-1,-13},{66,NULL,NULL,2,-1,0,NULL,NULL,0,0,NULL,-1,NULL}})
                     ELSE
                         Check.Equal(0,(INT)_TALLY)
                         DbCloseArea()

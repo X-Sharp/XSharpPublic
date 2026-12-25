@@ -238,7 +238,11 @@ INTERNAL CLASS FlexArea
         IF blockNbr == 0
             RETURN NULL
         ENDIF
-        VAR length := SELF:GetBlockLen(blockNbr)
+        VAR length := SELF:ReadDataLength(blockNbr, OUT VAR complete, FALSE)
+        IF !complete
+            RETURN NULL
+        ENDIF
+        length += FlexMemoToken.TokenLength
         VAR block := BYTE[]{length}
         IF !_oStream:SafeReadAt((INT64)blockNbr * SELF:_blockSize, block, length)
             SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.GetBlock")
@@ -279,26 +283,39 @@ INTERNAL CLASS FlexArea
         RETURN FALSE
 
     INTERNAL METHOD GetDataLen(blockNbr AS LONG) AS LONG
+        RETURN SELF:ReadDataLength(blockNbr, OUT NULL, TRUE)
+
+    PRIVATE METHOD ReadDataLength(blockNbr AS LONG, complete OUT LOGIC, lengthOnly AS LOGIC, forWrite := FALSE AS LOGIC) AS LONG
+        complete := TRUE
         IF blockNbr == 0
             RETURN 0
         ENDIF
         VAR offset := (INT64)blockNbr * SELF:_blockSize
+        // A buffered stream can still supply token bytes beyond the current EOF.
+        VAR available := IIF(SELF:IsOpen, _oStream:Length - offset, -1L)
+        IF available >= 0 .AND. available < FlexMemoToken.TokenLength .AND. lengthOnly .AND. ;
+                !forWrite .AND. !SELF:_oRdd:CheckedMemoAccess()
+            RETURN 0
+        ENDIF
         VAR token := FlexMemoToken{NULL, _oStream}
-        IF blockNbr < 0 .OR. !SELF:IsOpen .OR. !_oStream:SafeSetPos(offset) .OR. !token:Read()
+        IF blockNbr < 0 .OR. available < FlexMemoToken.TokenLength .OR. !_oStream:SafeSetPos(offset) .OR. !token:Read()
             SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.GetDataLen")
             RETURN 0
         ENDIF
         // Check the complete block before adding the token size or allocating a buffer.
         VAR length := token:Length
+        // A classic length query reports the declared size even when the payload is short.
+        // Reading the value then returns blank without allocating from the untrusted length.
+        complete := length <= available - FlexMemoToken.TokenLength
         IF length < 0 .OR. length > Int32.MaxValue - FlexMemoToken.TokenLength .OR. ;
-                length > _oStream:Length - offset - FlexMemoToken.TokenLength
+                (!complete .AND. (forWrite .OR. SELF:_oRdd:CheckedMemoAccess()))
             SELF:Error(NULL, Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, "FlexArea.GetDataLen")
             RETURN 0
         ENDIF
         RETURN length
 
-    INTERNAL METHOD GetBlockLen(blockNbr AS LONG) AS LONG
-        RETURN SELF:GetDataLen(blockNbr) + FlexMemoToken.TokenLength
+    INTERNAL METHOD GetBlockLen(blockNbr AS LONG, forWrite := FALSE AS LOGIC) AS LONG
+        RETURN SELF:ReadDataLength(blockNbr, OUT NULL, TRUE, forWrite) + FlexMemoToken.TokenLength
 
     INTERNAL METHOD GetBlockPos(blockNbr AS LONG) AS LONG
         RETURN blockNbr * SELF:_blockSize
@@ -483,7 +500,7 @@ INTERNAL CLASS FlexArea
         LOCAL blockNr := -1 AS INT
         TRY
             VAR neededLen := (DWORD)SELF:RoundToBlockSize(bytes:Length)
-            IF nOldPtr != 0 .AND. SELF:RoundToBlockSize(SELF:GetBlockLen(nOldPtr)) >= neededLen
+            IF nOldPtr != 0 .AND. SELF:RoundToBlockSize(SELF:GetBlockLen(nOldPtr, TRUE)) >= neededLen
                 SELF:WriteBlockAt((INT64)nOldPtr * _blockSize, bytes)
                 blockNr := nOldPtr
             ELSE

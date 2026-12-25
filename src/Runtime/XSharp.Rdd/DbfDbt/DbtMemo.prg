@@ -55,7 +55,7 @@ BEGIN NAMESPACE XSharp.RDD
         VIRTUAL PROTECTED METHOD _getValueLength(nFldPos AS INT) AS INT
             RETURN SELF:ReadMemoLength(SELF:_oRdd:_getMemoBlockNumber(nFldPos))
 
-        PRIVATE METHOD ReadMemoLength(blockNbr AS INT) AS INT
+        PRIVATE METHOD ReadMemoLength(blockNbr AS INT, forWrite := FALSE AS LOGIC) AS INT
             IF blockNbr == 0
                 RETURN 0
             ENDIF
@@ -73,7 +73,6 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !_oStream:SafeRead(buffer, requested, OUT VAR count) .OR. count <= 0
                     EXIT
                 ENDIF
-                remaining -= count
                 VAR endPos := Array.IndexOf<BYTE>(buffer, 0x1A, 0, count)
                 IF length > Int32.MaxValue - count
                     EXIT
@@ -82,8 +81,12 @@ BEGIN NAMESPACE XSharp.RDD
                     RETURN length + endPos
                 ENDIF
                 length += count
+                remaining -= count
             ENDDO
-            // A nonzero DBT pointer must lead to a terminated payload, even in the final partial block.
+            // Classic DBT accepts a final memo ending at EOF. Never reuse an unterminated block.
+            IF remaining == 0 .AND. length > 0 .AND. !forWrite .AND. !SELF:_oRdd:CheckedMemoAccess()
+                RETURN length
+            ENDIF
             SELF:Error(FException(), ERDD.READ, Gencode.EG_READ, "DBTMemo.GetValueLength")
             RETURN 0
 
@@ -131,7 +134,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             ENDIF
             VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
-            VAR blockLen := SELF:ReadMemoLength(blockNbr)
+            VAR blockLen := SELF:ReadMemoLength(blockNbr, TRUE)
             VAR allocate := blockLen == 0 .OR. nLen / SELF:BlockSize > blockLen / SELF:BlockSize
             IF allocate .AND. SELF:Shared
                 locked := _oStream:TryMemoLock(SELF:_lockScheme:Offset, FALSE, OUT VAR lockFailure)

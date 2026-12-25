@@ -3375,7 +3375,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             RETURN
 
         [Theory, InlineData("DBFDBT", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), ;
-            InlineData("DBFFPT", TRUE), InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
+            InlineData("DBFFPT", TRUE), InlineData("DBFFPT", FALSE), InlineData("DBFMEMO", FALSE), ;
+            InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
         PUBLIC METHOD IncompleteMemo(driver AS STRING, truncateHeader AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 USING VAR table := NewTable(driver)
@@ -3400,8 +3401,25 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     // Keep all DBT text but lose the terminator. For FPT truncate the token or its payload.
                     memo:SetLength(IIF(truncateHeader, first - 1, first + contents:Length - IIF(dbt, 0, 1)))
                     TRY
-                        Assert.Throws<RddError>({ => table:GetValueLength(1) })
-                        Assert.Throws<RddError>({ => table:GetValue(1) })
+                        IF driver != "DBFVFP"
+                            // Unchecked VO reads retain the DBT text or report the FPT token length.
+                            Assert.Equal(IIF(truncateHeader, 0, contents:Length), table:GetValueLength(1))
+                            IF truncateHeader
+                                Assert.Throws<RddError>({ => table:GetValue(1) })
+                                RuntimeState.LastRddError := NULL
+                            ELSE
+                                Assert.Equal(IIF(dbt, contents, ""), (STRING)table:GetValue(1))
+                                Assert.Null(RuntimeState.LastRddError)
+                            ENDIF
+                        ENDIF
+                        BEGIN USING VAR scope := IIF(driver == "DBFVFP", NULL, DbStatementReads.BeginCheckedReads())
+                            Assert.Throws<RddError>({ => table:GetValueLength(1) })
+                            Assert.Throws<RddError>({ => table:GetValue(1) })
+                        END USING
+                        IF driver != "DBFVFP" .AND. !truncateHeader
+                            RuntimeState.LastRddError := NULL
+                            Assert.Equal(IIF(dbt, contents, ""), (STRING)table:GetValue(1))
+                        ENDIF
                     FINALLY
                         RuntimeState.LastRddError := NULL
                         Assert.True(memo:SafeWriteAt(0, data, data:Length))

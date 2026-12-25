@@ -15,6 +15,19 @@ INTERNAL STATIC CLASS VfpStringArguments
     // Maximum size of a VFP 9 character expression, including temporary strings.
     INTERNAL CONST MaxLength := 16777184 AS INT
 
+    // Check both arguments for FoxPro NULL before converting either to a typed value.
+    INTERNAL STATIC METHOD CheckStringCount(func AS STRING, cExpression IN USUAL, nCount IN USUAL) AS LOGIC
+        IF cExpression:IsNull .OR. nCount:IsNull
+            RETURN FALSE
+        ENDIF
+        IF !cExpression:IsString .AND. !cExpression:IsBinary .AND. !cExpression:IsSymbol
+            THROW Failure(func, NAMEOF(cExpression), 1)
+        ENDIF
+        IF !nCount:IsNumeric
+            THROW Failure(func, NAMEOF(nCount), 2)
+        ENDIF
+        RETURN TRUE
+
     INTERNAL STATIC METHOD CheckPadding(func AS STRING, nLength AS INT64) AS INT
         IF nLength < 0 .OR. nLength > MaxLength
             THROW Failure(func, NAMEOF(nLength), 2)
@@ -40,6 +53,13 @@ FUNCTION Left(cString AS STRING, dwCount AS DWORD) AS STRING
 FUNCTION Left(cExpression AS STRING, nExpression AS INT) AS STRING
     RETURN XSharp.Core.Functions.Left(cExpression, (DWORD)System.Math.Max(0, nExpression))
 
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/left/*" />
+FUNCTION Left(cExpression AS USUAL, nExpression AS USUAL) AS USUAL
+    IF !VfpStringArguments.CheckStringCount(__FUNCTION__, cExpression, nExpression)
+        RETURN DBNull.Value
+    ENDIF
+    RETURN Left((STRING)cExpression, (INT)nExpression)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/right/*" />
 [FoxProFunction("RIGHT", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Right(cString AS STRING, dwCount AS DWORD) AS STRING
@@ -51,6 +71,13 @@ FUNCTION Right(cString AS STRING, dwCount AS DWORD) AS STRING
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/right/*" />
 FUNCTION Right(cExpression AS STRING, nCharacters AS INT) AS STRING
     RETURN XSharp.Core.Functions.Right(cExpression, (DWORD)System.Math.Max(0, nCharacters))
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/right/*" />
+FUNCTION Right(cExpression AS USUAL, nCharacters AS USUAL) AS USUAL
+    IF !VfpStringArguments.CheckStringCount(__FUNCTION__, cExpression, nCharacters)
+        RETURN DBNull.Value
+    ENDIF
+    RETURN Right((STRING)cExpression, (INT)nCharacters)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/len/*" />
 [FoxProFunction("LEN", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -252,6 +279,13 @@ FUNCTION Replicate(cExpression AS STRING, nTimes AS INT) AS STRING
     ENDIF
     RETURN Replicate(cExpression, (DWORD)System.Math.Max(0, nTimes))
 
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/replicate/*" />
+FUNCTION Replicate(cExpression AS USUAL, nTimes AS USUAL) AS USUAL
+    IF !VfpStringArguments.CheckStringCount(__FUNCTION__, cExpression, nTimes)
+        RETURN DBNull.Value
+    ENDIF
+    RETURN Replicate((STRING)cExpression, (INT)nTimes)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/soundex/*" />
 [FoxProFunction("SOUNDEX", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
 FUNCTION SoundEx(cString AS STRING) AS STRING
@@ -274,6 +308,16 @@ FUNCTION Space(nSpaces AS INT) AS STRING
         THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nSpaces), 1)
     ENDIF
     RETURN Space((DWORD)nSpaces)
+
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/space/*" />
+FUNCTION Space(nSpaces AS USUAL) AS USUAL
+    IF nSpaces:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    IF !nSpaces:IsNumeric
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nSpaces), 1)
+    ENDIF
+    RETURN Space((INT)nSpaces)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/stuff/*" />
 [FoxProFunction("STUFF", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];

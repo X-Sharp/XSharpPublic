@@ -131,6 +131,43 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD NullStringArguments(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                LOCAL missing := .NULL. AS USUAL
+                VAR nullType := (DWORD)__UsualType.Null
+                Assert.Equal(nullType, UsualType(Left(.NULL.,1)))
+                Assert.Equal(nullType, UsualType(Right("abc",.NULL.)))
+                Assert.Equal(nullType, UsualType(Replicate(.NULL.,-1)))
+                Assert.Equal(nullType, UsualType(Space(.NULL.)))
+                Assert.Equal(nullType, UsualType(Left(missing,1u)))
+                Assert.Equal(nullType, UsualType(Right(missing,1)))
+                Assert.Equal(nullType, UsualType(Replicate("",missing)))
+                Assert.Equal(nullType, UsualType(Space(missing)))
+                Assert.Equal(nullType, UsualType(Right(Left(missing,2),1)))
+
+                FOREACH VAR fn IN <STRING>{"LEFT","RIGHT","REPLICATE"}
+                    FOREACH VAR args IN <STRING>{".NULL.,1", "'abc',.NULL.", ".NULL.,.NULL.", ;
+                        ".NULL.,-1", ".NULL.,'bad'", "1,.NULL.", "SPACE(.NULL.),1"}
+                        Assert.Equal(nullType, UsualType(Evaluate(fn+"("+args+")")))
+                    NEXT
+                    VAR block := MCompile("{|s,n| "+fn+"(s,n)}")
+                    Assert.Equal(nullType, UsualType(Eval(block,missing,1)))
+                    Assert.Equal(nullType, UsualType(Eval(block,"abc",missing)))
+                    Assert.Equal(nullType, UsualType(Eval(block,missing,missing)))
+                    Assert.Equal((DWORD)__UsualType.String, UsualType(Eval(block,"abc",0)))
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,1,1) }):SubCode)
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,"abc","bad") }):SubCode)
+                NEXT
+                Assert.Equal(nullType, UsualType(Evaluate("SPACE(.NULL.)")))
+                Assert.Equal(nullType, UsualType(Eval(MCompile("{|n| SPACE(n)}"),missing)))
+                Assert.Equal(nullType, UsualType(Evaluate("RIGHT(LEFT(.NULL.,1),1)")))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Evaluate("SPACE(.T.)") }):SubCode)
+                VAR once := MCompile("{|n| LEFT(.NULL.,n := n+1),n}")
+                Assert.Equal(1, (INT)Eval(once,0))
+            }, fox2)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
         METHOD NumericStringCounts(fox2 AS LOGIC) AS VOID
             RunWithFoxParenArrayAccess({ =>
                 VAR takeLeft := MCompile("{|s,n| LEFT(s,n)}")

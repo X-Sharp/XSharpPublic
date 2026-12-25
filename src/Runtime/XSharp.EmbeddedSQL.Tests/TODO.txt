@@ -1,7 +1,7 @@
 [P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
 [P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC() across dialects. Verify nullable arguments.
 [P2][COMPILER] Decide whether strongly typed FoxPro INT arithmetic should widen at signed limits like USUAL and macros. Compiled INT32 locals currently wrap on +1, -1 and multiplication by -1.
-[P2][VFP] Investigate safe .NULL. propagation in macro calls to LEFT, RIGHT, SPACE, REPLICATE, PADL, PADR, PADC and STR. Preserve typed calls, USUAL arguments and STR's CLIPPER signature.
+[P2][VFP] Investigate safe .NULL. propagation in macro calls to PADL, PADR, PADC and STR. Preserve typed calls, USUAL arguments and STR's CLIPPER signature.
 [P2][VFP] Correct runtime CHRTRAN replacement order, BINTOC B/F bytes and flag validation, and one-argument TRANSFORM NULL rendering. Verify through SQL.
 [P2][VFP] Support the sixth STRTRAN() argument for case handling. Verify direct calls, macros and projected widths.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.

@@ -664,11 +664,13 @@ namespace XSharp.MacroCompiler.Syntax
                 }
                 else
                 {
-                    Expr e = new IdExpr(id.Name);
+                    Expr e = new IdExpr(id.Name) { Token = id.Token };
                     b.Bind(ref e, BindAffinity.Invoke);
                     if (e.Symbol?.IsMethodOrMethodGroup() == true)
                     {
-                        if (b.Options.UndeclaredVariableResolution == VariableResolution.TreatAsFieldOrMemvar)
+                        // Like the regular compiler, bind known runtime functions directly under /fox2.
+                        if (b.Options.UndeclaredVariableResolution == VariableResolution.TreatAsFieldOrMemvar &&
+                            (b.Options.Dialect != XSharpDialect.FoxPro || !e.Symbol.IsRuntimeFunctionGroup()))
                         {
                             // transform to call to __FoxArrayAccess()
                             var m = (Args.Args.Count == 1) ? WellKnownMembers.XSharp_VFP_Functions___FoxArrayAccess_1 : WellKnownMembers.XSharp_VFP_Functions___FoxArrayAccess_2;
@@ -679,6 +681,7 @@ namespace XSharp.MacroCompiler.Syntax
                                 av.Safe = true;
                             return MethodCallExpr.Bound(b, null, Compilation.Get(m), null, Args);
                         }
+                        Expr = e;
                     }
                     else
                     {

@@ -55,6 +55,25 @@ namespace XSharp.MacroCompiler
             return false;
         }
 
+        // A group can also contain types or application functions with the same name.
+        internal static bool IsRuntimeFunctionGroup(this Symbol symbol)
+        {
+            if (symbol is MethodSymbol method)
+                return IsRuntimeFunction(method);
+            if (symbol is not SymbolList { HasMethod: true } list)
+                return false;
+            foreach (var candidate in list.Symbols)
+                if (candidate is MethodSymbol m && !IsRuntimeFunction(m))
+                    return false;
+            return true;
+        }
+
+        static bool IsRuntimeFunction(MethodSymbol method) => method.IsStatic && method.DeclaringType.FullName is
+            XSharpSpecialNames.XSharpCoreFunctionsClass or XSharpSpecialNames.XSharpRTFunctionsClass or
+            XSharpSpecialNames.XSharpRDDFunctionsClass or XSharpSpecialNames.XSharpDataFunctionsClass or
+            XSharpSpecialNames.XSharpVFPFunctionsClass or XSharpSpecialNames.XSharpVOFunctionsClass or
+            XSharpSpecialNames.XSharpXPPFunctionsClass or XSharpSpecialNames.XSharpHarbourFunctionsClass;
+
         internal static bool IsInXSharpRuntime(this Assembly a) => a.GetName().Name.ToLower().StartsWith("xsharp.");
 
         internal static bool IsInXSharpRuntime(this MethodSymbol s) => s.Method.DeclaringType.Assembly.IsInXSharpRuntime();

@@ -721,13 +721,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO count_src VALUES (1,"abc",1.9,2)
                 INSERT INTO count_src VALUES (2,"xyz",0.0,1)
                 INSERT INTO count_src VALUES (3,"def",.NULL.,0)
-                SELECT LEFT(txt,n), RIGHT(txt,n), LEN(SPACE(n)), LEN(REPLICATE(txt,n)), ;
-                    LEFT(txt,units), RIGHT(txt,1.9), LEFT(txt,id+0.0) FROM count_src ORDER BY id INTO CURSOR count_out
-                VerifyTable(3,"Numeric string counts",TRUE,{{"a","c",1,3,"ab","c","a"}, ;
-                    {"","",0,0,"x","z","x"},{NULL,NULL,NULL,NULL,"","f","d"}})
-                SELECT id FROM count_src WHERE RIGHT(LEFT(txt,n),1.0)=='a' AND ;
-                    REPLICATE(txt,n)==txt AND LEN(SPACE(n))=1 INTO CURSOR count_out
-                VerifyTable(1,"Nested numeric count predicates",TRUE,{{1}})
+                FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+                    RunWithFoxParenArrayAccess({ =>
+                        SELECT LEFT(txt,n), RIGHT(txt,n), LEN(SPACE(n)), LEN(REPLICATE(txt,n)), ;
+                            LEFT(txt,units), RIGHT(txt,1.9), LEFT(txt,id+0.0) FROM count_src ORDER BY id INTO CURSOR count_out
+                        VerifyTable(3,"Numeric string counts",TRUE,{{"a","c",1,3,"ab","c","a"}, ;
+                            {"","",0,0,"x","z","x"},{NULL,NULL,NULL,NULL,"","f","d"}})
+                        SELECT id FROM count_src WHERE RIGHT(LEFT(txt,n),1.0)=='a' AND ;
+                            REPLICATE(txt,n)==txt AND LEN(SPACE(n))=1 INTO CURSOR count_out
+                        VerifyTable(1,"Nested numeric count predicates",TRUE,{{1}})
+                        SELECT id, EMPTY(txt) FROM count_src WHERE EMPTY(LEFT(txt,units)) INTO CURSOR count_out
+                        VerifyTable(1,"Empty slice",TRUE,{{3,FALSE}})
+                    }, fox2)
+                NEXT
             }, disabled)
             RETURN
 

@@ -1,6 +1,24 @@
 ﻿USING System
 USING XSharp.VFP
 
+// MCompile can already have cached its compiler before the test selected /fox2.
+FUNCTION RunWithFoxParenArrayAccess(work AS Action, enabled AS LOGIC) AS VOID
+    VAR dialect := RuntimeState.Dialect
+    TRY
+        RuntimeState.Dialect := XSharpDialect.FoxPro
+        VAR options := ((XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler):Options
+        VAR previous := options:FoxParenArrayAccess
+        TRY
+            options:FoxParenArrayAccess := enabled
+            work()
+        FINALLY
+            options:FoxParenArrayAccess := previous
+        END TRY
+    FINALLY
+        RuntimeState.Dialect := dialect
+    END TRY
+    RETURN
+
 FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS VOID
     LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
     AppContext.TryGetSwitch(switchName, OUT VAR previousSwitch)

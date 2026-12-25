@@ -65,21 +65,14 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             END TRY
             RETURN
 
-        [Fact, Trait("Category", "String")];
-        METHOD NumericStringCounts() AS VOID
-            VAR dialect := RuntimeState.Dialect
-            TRY
-                RuntimeState.Dialect := XSharpDialect.FoxPro
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD NumericStringCounts(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
                 VAR takeLeft := MCompile("{|s,n| LEFT(s,n)}")
                 VAR takeRight := MCompile("{|s,n| RIGHT(s,n)}")
                 VAR spaces := MCompile("{|n| SPACE(n)}")
                 VAR copies := MCompile("{|s,n| REPLICATE(s,n)}")
                 FOREACH VAR n IN <USUAL>{1,1u,1.0,1.9,1.9d,$1.90}
-                    // A test host may have initialized the macro compiler with /fox2-.
-                    Assert.Equal("a", (STRING)__FoxArrayAccess("LEFT",NIL,"abc",n))
-                    Assert.Equal("c", (STRING)__FoxArrayAccess("RIGHT",NIL,"abc",n))
-                    Assert.Equal(" ", (STRING)__FoxArrayAccess("SPACE",NIL,n))
-                    Assert.Equal("abc", (STRING)__FoxArrayAccess("REPLICATE",NIL,"abc",n))
                     Assert.Equal("a", (STRING)Eval(takeLeft,"abc",n))
                     Assert.Equal("c", (STRING)Eval(takeRight,"abc",n))
                     Assert.Equal(" ", (STRING)Eval(spaces,n))
@@ -91,12 +84,40 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(spaces,-1.9) }):SubCode)
                 Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Eval(copies,"a",-1.9) }):SubCode)
                 Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Eval(spaces,16777185.0) }):SubCode)
+                VAR isEmpty := MCompile("{|z| EMPTY(z)}")
+                Assert.True((LOGIC)Eval(isEmpty," "))
+                Assert.False((LOGIC)Eval(isEmpty,1.9))
+                Assert.Equal("a", (STRING)Eval(MCompile("{|| RIGHT(LEFT('abc',1.9),1)}")))
+                VAR once := MCompile("{|n| LEFT('abc',n := n+1)+STR(n,1)}")
+                Assert.Equal("a1", (STRING)Eval(once,0))
+            }, fox2)
+            RETURN
+
+        [Fact, Trait("Category", "String")];
+        METHOD MacroArrayPrecedence() AS VOID
+            RunWithFoxParenArrayAccess({ =>
                 LOCAL ARRAY items(1)
+                LOCAL ARRAY grid(2,2)
                 items[1] := "array"
-                Assert.Equal("array",(STRING)__FoxArrayAccess("SPACE",items,1))
-            FINALLY
-                RuntimeState.Dialect := dialect
-            END TRY
+                grid[1,2] := "cell"
+                VAR probe := MCompile("{|| FoxArrayProbe(1)}")
+                MemVarPut("SPACE", items)
+                MemVarPut("FoxArrayProbe", items)
+                MemVarPut("FoxGrid", grid)
+                TRY
+                    Assert.Equal(" ", (STRING)Eval(MCompile("{|| SPACE(1)}")))
+                    Assert.Equal("array", (STRING)Eval(MCompile("{|| SPACE[1]}")))
+                    Assert.Equal("cell", (STRING)Eval(MCompile("{|| FoxGrid(1,2)}")))
+                    Eval(MCompile("{|| FoxGrid(2,1) := 'changed'}"))
+                    Assert.Equal("changed", (STRING)grid[2,1])
+                    Assert.Equal("array", (STRING)Eval(probe))
+                FINALLY
+                    MemVarRelease("SPACE")
+                    MemVarRelease("FoxGrid")
+                    MemVarRelease("FoxArrayProbe")
+                END TRY
+                Assert.Equal("function", (STRING)Eval(probe))
+            }, TRUE)
             RETURN
 
         [Fact, Trait("Category", "String")];
@@ -488,3 +509,6 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 	END CLASS
 
 END NAMESPACE
+
+FUNCTION FoxArrayProbe(index AS INT) AS STRING
+    RETURN "function"

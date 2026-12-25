@@ -73,6 +73,36 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
+FUNCTION MacroStringCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR macro_rows (label C(6), qty N(6,2))
+    FOR VAR n := 1 TO 10000
+        INSERT INTO macro_rows VALUES ("abcdef", IIF(n % 2 == 1, 2.9, 1.9))
+    NEXT
+
+    VAR options := ((XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler):Options
+    VAR previous := options:FoxParenArrayAccess
+    TRY
+        FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+            options:FoxParenArrayAccess := fox2
+            Console.WriteLine("  " + IIF(fox2, "/fox2+", "/fox2-"))
+            ReportBenchmark("SELECT LEFT(label,qty)+RIGHT(label,qty) AS part FROM macro_rows INTO CURSOR macro_out", ;
+                "macro_out", warmups, iterations, { => VerifyMacroStringCounts() }, FALSE)
+        NEXT
+    FINALLY
+        options:FoxParenArrayAccess := previous
+    END TRY
+    RETURN
+
+STATIC FUNCTION VerifyMacroStringCounts() AS VOID
+    IF RecCount() != 10000 .OR. (STRING)FieldGet(1) != "abef"
+        THROW Exception{"Unexpected macro projection"}
+    ENDIF
+    DbGoBottom()
+    IF ((STRING)FieldGet(1)):TrimEnd() != "af"
+        THROW Exception{"Unexpected fractional string count"}
+    ENDIF
+    RETURN
+
 FUNCTION DirectFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF

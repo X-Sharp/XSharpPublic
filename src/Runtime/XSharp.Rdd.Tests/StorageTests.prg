@@ -1301,6 +1301,38 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             ENDIF
             RETURN
 
+        [Fact];
+        PUBLIC METHOD ConcurrentKeyWidths() AS VOID
+            VAR helpers := TYPEOF(DBFVFP):Assembly:GetType("XSharp.RDD.CDX.CdxHelpers", TRUE)
+            VAR methodInfo := helpers:GetMethod("GetBits", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            VAR width := (Func<WORD, BYTE>)methodInfo:CreateDelegate(TYPEOF(Func<WORD, BYTE>))
+            // Each width changes at the next power of two, including zero and the full WORD range.
+            LOCAL verify := { =>
+                VAR first := 0
+                FOR VAR bits := 0 TO 16
+                    VAR limit := 1 << bits
+                    FOR VAR length := first TO limit - 1
+                        Assert.Equal(bits, (INT)width((WORD)length))
+                    NEXT
+                    first := limit
+                NEXT
+            } AS Action
+            System.Threading.Tasks.Parallel.Invoke(verify, verify)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ConcurrentCdxTables() AS VOID
+            LOCAL verify := { =>
+                WithCdxTable({table, name, indexName =>
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY"}))
+                    Assert.True(RuntimeState.Workareas:CloseArea(table))
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                    AssertCdxSeek(RuntimeState.Workareas:CurrentWorkarea, "Rome", 1)
+                }, "DBFVFP")
+            } AS Action
+            System.Threading.Tasks.Parallel.Invoke(verify, verify)
+            RETURN
+
         PRIVATE STATIC METHOD CreatePositionOrder(table AS DBFCDX) AS VOID
             // Reverse physical order, with three records per key across multiple leaves.
             FOR VAR id := 256 DOWNTO 1

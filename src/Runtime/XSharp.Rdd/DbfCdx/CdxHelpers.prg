@@ -34,23 +34,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             RETURN sb:ToString()
-        STATIC CONSTRUCTOR
-            KeyBitsTable := Dictionary <WORD, BYTE>{}
 
-        INTERNAL STATIC KeyBitsTable AS Dictionary <WORD, BYTE>
         INTERNAL STATIC METHOD GetBits(wLength AS WORD) AS BYTE
-            LOCAL bits AS BYTE
-
-            IF KeyBitsTable:TryGetValue(wLength, OUT bits)
-                RETURN bits
-            ENDIF
-            bits := 0
-            LOCAL original := wLength AS WORD
+            // At most 16 shifts, with no mutable cache shared by concurrent indexes.
+            LOCAL bits := 0 AS BYTE
             DO WHILE wLength > 0
                 bits++
                 wLength >>= 1
             ENDDO
-            KeyBitsTable:Add(original, bits)
             RETURN bits
     END CLASS
 

@@ -6,6 +6,8 @@ For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work
 
 ## Verifying SQL compatibility
 
+The FoxPro test projects, transaction worker and benchmark use `/dialect:FoxPro /vo10+ /vo11- /vo12+ /vo13+ /vo14+` via `TestSupport/FoxCompatibility.props`. These options cover mixed conditional branches, truncating conversions, fractional division, string comparison and FLOAT literals in compiled code. The VFP tests also enable `/fox2+` to exercise parenthesized array access. The SQL tests use `/fox2-`. Compare direct calls, macros and SQL separately. Macros have their own compiler options and SQL also applies result column conversions.
+
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.
 
 The normal test run replays all 155 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.

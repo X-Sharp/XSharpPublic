@@ -10,6 +10,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlExpressionParityTests
         PRIVATE CONST Guarded := "IIF(a.id = 1, 0, 1 / (a.id - 1))" AS STRING
 
+        [Fact];
+        PUBLIC METHOD FoxProCompilerOptions() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR text := "abc"
+                VAR prefix := "ab"
+                LOCAL fraction := 1.9 AS USUAL
+                VAR literal := 1.25
+                VAR choose := text:Length == 3
+                Check.Equal(1, (INT)IIF(choose, 1, text))
+                Check.Equal(text, (STRING)IIF(!choose, 1, text))
+                Check.Equal(1, (INT)fraction)
+                Check.Equal(1.5d, (REAL8)(1 + 1 / 2))
+                Check.Equal(TYPEOF(FLOAT), literal:GetType())
+                VAR exact := RuntimeState.GetValue<LOGIC>(Set.Exact)
+                TRY
+                    RuntimeState.SetValue(Set.Exact, FALSE)
+                    Check.False(text > prefix)
+                    Check.True(text = prefix)
+                    Check.False(text == prefix)
+                FINALLY
+                    RuntimeState.SetValue(Set.Exact, exact)
+                END TRY
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR xp_key (wanted I)

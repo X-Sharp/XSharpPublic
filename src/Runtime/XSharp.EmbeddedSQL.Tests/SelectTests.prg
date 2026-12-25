@@ -7818,7 +7818,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             VerifySchemaColumn(s, 41, "L", 1, 0, TRUE)       // CAST(.NULL. AS L)
             IF whereClause == "Id > 0"
                 DbGoTop()
-                Xunit.Assert.Equal(0.0, Convert.ToDouble(FieldGet(1)))
+                Xunit.Assert.Equal(0.0d, Convert.ToDouble(FieldGet(1)))
                 Xunit.Assert.True((DATE)FieldGet(2) == {^2025-01-01})
                 Xunit.Assert.True(IsNull(FieldGet(4)))
                 Xunit.Assert.True(IsNull(FieldGet(6)))
@@ -7828,7 +7828,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
                 Xunit.Assert.Equal(2025, Convert.ToInt32(FieldGet(27)))
                 Xunit.Assert.Equal(1, Convert.ToInt32(FieldGet(28)))
                 Xunit.Assert.Equal(10, Convert.ToInt32(FieldGet(29)))
-                Xunit.Assert.Equal(10.5, Convert.ToDouble(FieldGet(33)))
+                Xunit.Assert.Equal(10.5d, Convert.ToDouble(FieldGet(33)))
                 Xunit.Assert.False((LOGIC)FieldGet(37))
                 Xunit.Assert.True((LOGIC)FieldGet(39))
                 Xunit.Assert.Equal(10, Convert.ToInt32(FieldGet(40)))

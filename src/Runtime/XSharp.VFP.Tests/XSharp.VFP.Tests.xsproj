@@ -2,12 +2,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\Runtime.Sdk.props" />
   <Import Project="..\TestSupport\RuntimeTests.props" />
+  <Import Project="..\TestSupport\FoxCompatibility.props" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>XSharp.Runtime.VFP.Tests</RootNamespace>
     <Name>XSharp.VFP.Tests</Name>
     <XscEnvironment>INCLUDE=$(CommonInclude)</XscEnvironment>
-    <Dialect>FoxPro</Dialect>
     <AZ>false</AZ>
     <CS>false</CS>
     <LB>true</LB>
@@ -15,8 +15,6 @@
     <Unsafe>true</Unsafe>
     <INS>false</INS>
     <NS>false</NS>
-    <VO13>true</VO13>
-    <VO14>true</VO14>
     <VO15>true</VO15>
     <VO16>false</VO16>
     <Nostandarddefs>False</Nostandarddefs>

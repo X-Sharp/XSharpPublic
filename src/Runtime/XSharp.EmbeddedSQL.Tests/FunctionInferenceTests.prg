@@ -433,7 +433,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         Check.Equal("AB", AllTrim((STRING)FieldGet(1)))
                         Check.Equal(254, ((STRING)FieldGet(2)):Length)
                         Check.Equal(254, ((STRING)FieldGet(3)):Length)
-                        Check.Equal(1.25, Convert.ToDouble(FieldGet(4)))
+                        Check.Equal(1.25d, Convert.ToDouble(FieldGet(4)))
                         Check.Equal("x", AllTrim((STRING)FieldGet(6)))
                         Check.True(IsNull(FieldGet(7)))
                         Check.True(IsNull(FieldGet(8)))

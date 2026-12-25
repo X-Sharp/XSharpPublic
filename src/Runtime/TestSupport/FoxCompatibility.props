@@ -1,0 +1,10 @@
+﻿<Project>
+  <PropertyGroup>
+    <Dialect>FoxPro</Dialect>
+    <VO10>true</VO10>
+    <VO11>false</VO11>
+    <VO12>true</VO12>
+    <VO13>true</VO13>
+    <VO14>true</VO14>
+  </PropertyGroup>
+</Project>

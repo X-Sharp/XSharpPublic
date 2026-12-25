@@ -334,7 +334,7 @@ STATIC FUNCTION MeasureStatement(execute AS Action, resultAlias AS STRING, warmu
 FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
     LOCAL iterations := samples:Count AS INT
     samples:Sort()
-    LOCAL middle := (iterations - iterations % 2) / 2 AS INT
+    LOCAL middle := (INT)(iterations / 2) AS INT
     IF iterations % 2 == 0
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
@@ -975,7 +975,7 @@ FUNCTION HashKeyBenchmark(warmups AS INT, iterations AS INT, keyCount AS INT, co
     CREATE CURSOR bench_hj_r (Id I, Bucket I)
     // Each right row has one matching probe. Vary only the number and width of stored keys.
     FOR LOCAL i := 0 AS INT TO 4095
-        LOCAL bucket := (i - i % keyCount) / keyCount AS INT
+        LOCAL bucket := (INT)(i / keyCount) AS INT
         INSERT INTO bench_hj_l VALUES (IIF(composite, i % keyCount, i), bucket)
         IF i < 2048
             INSERT INTO bench_hj_r VALUES (i % keyCount, bucket % 4)

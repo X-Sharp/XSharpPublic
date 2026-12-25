@@ -17,6 +17,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // A function with no static definition keeps the runtime projection fallback.
 INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL INITONLY SampleBlank AS LOGIC
+    INTERNAL NumericArgument AS LOGIC
     INTERNAL Samples AS SqlProjectionSamples
     INTERNAL INITONLY Aliases AS IDictionary<STRING,STRING>
     INTERNAL INITONLY DerivedTables AS Dictionary<STRING,FoxSelectContext>
@@ -34,10 +35,18 @@ INTERNAL STRUCTURE SqlFunctionInference
         RETURN
 
     INTERNAL METHOD Argument(expression AS SqlExpressionContext, asOperand := TRUE AS LOGIC) AS SqlFieldDefinition
-        RETURN SqlEngine.InferExpressionField(expression, SELF, asOperand)
+        RETURN SqlEngine.InferExpressionField(SqlExpressionContext.Unwrap(expression), SELF, asOperand, OUT VAR _)
 
     INTERNAL METHOD Operand(expression AS SqlExpressionContext, isNullLiteral := FALSE AS LOGIC) AS SqlExpressionDefinition
-        RETURN SqlExpressionDefinition{expression, IIF(isNullLiteral, NULL, SELF:Argument(expression))}
+        expression := SqlExpressionContext.Unwrap(expression)
+        IF isNullLiteral
+            RETURN SqlExpressionDefinition{expression, NULL}
+        ENDIF
+        VAR field := SqlEngine.InferExpressionField(expression, SELF, TRUE, OUT VAR integerResult)
+        IF !integerResult .AND. field != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            integerResult := SqlVfpDialectEvaluator.IntegerOperand(expression, field)
+        ENDIF
+        RETURN SqlExpressionDefinition{expression, field, integerResult}
 
     // IIF and ICASE conditions do not contribute to the result type or nullability.
     PRIVATE STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
@@ -239,7 +248,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         checkValues OUT LOGIC, membership := FALSE AS LOGIC) AS SqlFieldDefinition
         checkValues := FALSE
         IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
-            VAR field := SELF:Infer(fn, OUT incompatible)
+            VAR field := SELF:Infer(fn, OUT incompatible, OUT VAR _)
             IF !membership .AND. fn:FunctionToken != NULL .AND. fn:Exprs?:Count >= 2
                 SWITCH fn:FunctionToken:Type
                 CASE XTokenType.FN_IIF
@@ -254,11 +263,9 @@ INTERNAL STRUCTURE SqlFunctionInference
         incompatible := FALSE
         RETURN SELF:Argument(expression, FALSE)
 
-    INTERNAL METHOD Infer(functionCall AS SqlFunctionCallExpressionContext) AS SqlFieldDefinition
-        RETURN SELF:Infer(functionCall, OUT VAR _)
-
-    PRIVATE METHOD Infer(functionCall AS SqlFunctionCallExpressionContext, incompatible OUT LOGIC) AS SqlFieldDefinition
+    INTERNAL METHOD Infer(functionCall AS SqlFunctionCallExpressionContext, incompatible OUT LOGIC, integerResult OUT LOGIC) AS SqlFieldDefinition
         incompatible := FALSE
+        integerResult := FALSE
         IF functionCall:FunctionToken == NULL
             RETURN NULL
         ENDIF
@@ -292,10 +299,15 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_ICASE
         CASE XTokenType.MIN
         CASE XTokenType.MAX
-            RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible), NULL)
+            RETURN IIF(argCount >= 2, SELF:Widen(tokenType, args, OUT incompatible, OUT integerResult), NULL)
         END SWITCH
-        RETURN SqlDialectEvaluator.Current:NumericResult(tokenType, args, SELF) ?? ;
-            SELF:NumericField(tokenType, args, argCount) ?? ;
+        VAR numeric := SELF
+        numeric:NumericArgument := RuntimeState.Dialect == XSharpDialect.FoxPro
+        VAR number := SqlDialectEvaluator.Current:NumericResult(tokenType, args, numeric, OUT integerResult)
+        IF number != NULL
+            RETURN number
+        ENDIF
+        RETURN numeric:NumericField(tokenType, args, argCount, OUT integerResult) ?? ;
             SqlDialectEvaluator.Current:CharacterField(functionCall, SELF) ?? SELF:CharacterField(tokenType, args, argCount)
 
     PRIVATE STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING
@@ -431,8 +443,9 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN NULL
 
-    PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, incompatible OUT LOGIC) AS SqlFieldDefinition
+    PRIVATE METHOD Widen(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, incompatible OUT LOGIC, integerResult OUT LOGIC) AS SqlFieldDefinition
         incompatible := FALSE
+        integerResult := TRUE
         VAR sampled := FALSE
         VAR preferred := -1
         LOCAL chosen := NULL AS SqlFieldDefinition
@@ -446,7 +459,9 @@ INTERNAL STRUCTURE SqlFunctionInference
                 sawNull := TRUE
                 LOOP
             ENDIF
-            VAR branch := SELF:Argument(args[i])
+            VAR operand := SELF:Operand(args[i])
+            integerResult := integerResult .AND. operand:IntegerResult
+            VAR branch := operand:Field
             IF branch == NULL
                 RETURN NULL
             ENDIF
@@ -482,17 +497,21 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN merged
 
-    PRIVATE METHOD NumericField(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, argCount AS INT) AS SqlFieldDefinition
+    PRIVATE METHOD NumericField(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, argCount AS INT, ;
+        integerResult OUT LOGIC) AS SqlFieldDefinition
+        integerResult := FALSE
         SWITCH tokenType
         CASE XTokenType.FN_YEAR
-            RETURN IIF(argCount == 1, Definition("N", 4), NULL)
+            RETURN IIF(argCount == 1, SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 4), NULL)
         CASE XTokenType.FN_MONTH
         CASE XTokenType.FN_DAY
         CASE XTokenType.FN_DOW
         CASE XTokenType.FN_WEEK
+            RETURN IIF(argCount >= 1, SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 2), NULL)
         CASE XTokenType.FN_HOUR
         CASE XTokenType.FN_MINUTE
         CASE XTokenType.FN_SEC
+            integerResult := TRUE
             RETURN IIF(argCount >= 1, SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 2), NULL)
         CASE XTokenType.FN_LEN
         CASE XTokenType.FN_RECNO
@@ -503,11 +522,14 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_OCCURS
         CASE XTokenType.FN_ASC
         CASE XTokenType.FN_SIGN
+            integerResult := TRUE
             RETURN SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 10)
         CASE XTokenType.FN_INT
         CASE XTokenType.FN_FLOOR
         CASE XTokenType.FN_CEILING
-            RETURN SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 10, IIF(argCount == 1, SELF:Argument(args[0]), NULL))
+            VAR source := IIF(argCount == 1, SELF:Argument(args[0]), NULL)
+            integerResult := source?:FieldType != DbFieldType.Currency
+            RETURN SqlDialectEvaluator.Current:NumericFunctionField(tokenType, 10, source)
         CASE XTokenType.FN_VAL
             RETURN IIF(argCount == 1, Definition("N", 20, 4), NULL)
         CASE XTokenType.FN_ABS
@@ -525,10 +547,12 @@ INTERNAL STRUCTURE SqlFunctionInference
         CASE XTokenType.FN_MOD
             IF argCount == 2
                 IF SqlFunctionMetadata.TryGetSqlScalarArity(tokenType, OUT VAR _, OUT VAR _)
-                    RETURN SqlDialectEvaluator.Current:ArithmeticField(XTokenType.MOD, args[0], args[1], ;
-                        SELF:Argument(args[0]), SELF:Argument(args[1]))
+                    VAR lhs := SELF:Operand(args[0])
+                    VAR rhs := SELF:Operand(args[1])
+                    integerResult := lhs:IntegerResult .AND. rhs:IntegerResult
+                    RETURN SqlDialectEvaluator.Current:ArithmeticField(XTokenType.MOD, args[0], args[1], lhs:Field, rhs:Field)
                 ENDIF
-                RETURN SELF:Widen(tokenType, args, OUT VAR _) ?? Definition("N", 20, 4)
+                RETURN SELF:Widen(tokenType, args, OUT VAR _, OUT VAR _) ?? Definition("N", 20, 4)
             ENDIF
         END SWITCH
         RETURN NULL

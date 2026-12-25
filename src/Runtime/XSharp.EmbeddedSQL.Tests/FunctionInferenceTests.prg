@@ -7,6 +7,66 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
+        PRIVATE STATIC METHOD VerifyAbsoluteWidths(fields AS ARRAY) AS VOID
+            VAR widths := <INT>{10,10,10,10,10,10,10,10,10,10,10,10,10,11,6,8,7,20,6,6,2,12,13,10,5,3,3,10}
+            FOR VAR i := 1 TO widths:Length
+                VerifySchemaColumn(fields,i,"N",widths[i],0,FALSE)
+            NEXT
+            VerifySchemaColumn(fields,29,"N",10,2,FALSE)
+            VerifySchemaColumn(fields,30,"Y",8,4,FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AbsoluteWidths(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR abs_src (id I, small N(5), n9 N(9), n10 N(10), amount N(9,2), stamp T)
+                INSERT INTO abs_src VALUES (2,2,2,2,1.25,{^2024-02-29 12:34:56})
+                FOREACH VAR predicate IN <STRING>{"id=2","id<0"}
+                    __SqlSelect("SELECT ABS(-id), ABS((id+1)*id), ABS(-INT(amount)), ABS(FLOOR(amount)), " + ;
+                        "ABS(CEILING(amount)), ABS(SIGN(id)), ABS(MOD(id,3)), ABS(id%3), ABS(NVL(id,1)), " + ;
+                        "ABS(IIF(id>0,id+1,0)), ABS(-ABS(id)), ABS(small), ABS(n9*id), ABS(-n10), " + ;
+                        "ABS(CAST(id AS N(6))), ABS(-CAST(id AS N(7))), ABS(CAST(id AS F(7,0))), " + ;
+                        "ABS(CAST(id AS B(0))), ABS(CAST(id AS N(5))+1), ABS(-ABS(CAST(id AS N(5)))), " + ;
+                        "ABS(ROUND(1,0)), ABS(ROUND(id,0)), ABS(ROUND(id,0)+1), ABS(ROUND(amount,0)), " + ;
+                        "ABS(YEAR(stamp)), ABS(MONTH(stamp)), ABS(DAY(stamp)), ABS(HOUR(stamp)), " + ;
+                        "ABS(-amount), ABS(CAST(id AS Y)) FROM abs_src WHERE " + predicate + " INTO CURSOR abs_out")
+                    VerifyAbsoluteWidths(DbStruct())
+                    IF RecCount() > 0
+                        VerifyTable(1,"Integer and declared numeric operands",TRUE, ;
+                            {{2,6,1,1,2,1,2,2,2,3,2,2,4,2,2,2,2,2,3,2,1,2,3,1,2024,2,29,12,1.25,$2.00}})
+                    ELSE
+                        DbCloseArea()
+                    ENDIF
+                NEXT
+                SELECT ABS(CAST(id AS N(6)))+1, ROUND(ABS(-id),0), ABS(SUM(id)) FROM abs_src GROUP BY id INTO CURSOR abs_out
+                VerifySchemaColumn(DbStruct(),1,"N",7,0,FALSE)
+                VerifySchemaColumn(DbStruct(),2,"N",11,0,FALSE)
+                VerifySchemaColumn(DbStruct(),3,"N",10,0,TRUE)
+                VerifyTable(1,"Widths consumed by outer expressions",TRUE,{{3,2,2}})
+                SELECT ABS(CAST(id AS N(6))) AS n FROM abs_src WHERE id<0 ;
+                    UNION ALL SELECT ABS(CAST(id AS N(7))) FROM abs_src INTO CURSOR abs_out
+                VerifySchemaColumn(DbStruct(),1,"N",7,0,FALSE)
+                VerifyTable(1,"UNION retains the wider declared type",TRUE,{{2}})
+                VAR places := RuntimeState.Decimals
+                TRY
+                    RuntimeState.Decimals := 2u
+                    SELECT ABS(7/2), ABS(6/2), ABS((7/2)*2), ROUND(7/2,1), 7/2 FROM abs_src INTO CURSOR abs_out
+                    VAR schema := DbStruct()
+                    VerifySchemaColumn(schema,1,"N",4,2,FALSE)
+                    VerifySchemaColumn(schema,2,"N",10,0,FALSE)
+                    VerifySchemaColumn(schema,3,"N",6,2,FALSE)
+                    VerifySchemaColumn(schema,4,"N",5,1,FALSE)
+                    VerifySchemaColumn(schema,5,"N",1,0,FALSE)
+                    VerifyTable(1,"Numeric functions consume the quotient before projection",TRUE,{{3.5,3,7,3.5,4}})
+                FINALLY
+                    RuntimeState.Decimals := places
+                END TRY
+                Check.Equal(11u, Check.ThrowsAny<Error>({ =>
+                    SELECT ABS('bad') FROM abs_src WHERE .F. INTO CURSOR abs_out
+                }):SubCode)
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD TextOperands(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -695,7 +755,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 SELECT INT(id) AS whole, MONTH(stamp) AS mo, SIGN(0) AS zero FROM fn_rows WHERE id=1 INTO CURSOR fn_out
                 VAR fields := DbStruct()
                 VerifySchemaColumn(fields, 1, "N", 11, 0, FALSE)
-                VerifySchemaColumn(fields, 2, "N", 2, 0, TRUE)
+                VerifySchemaColumn(fields, 2, "N", 3, 0, TRUE)
                 VerifySchemaColumn(fields, 3, "N", 20, 0, FALSE)
                 VerifyTable(1, "Neighbouring functions keep their own widths", TRUE, {{1,1,0}})
                 FOREACH VAR expr IN <STRING>{"CEILING('bad')","SIGN('bad')","HOUR(1)","MINUTE(1)","SEC(1)"}

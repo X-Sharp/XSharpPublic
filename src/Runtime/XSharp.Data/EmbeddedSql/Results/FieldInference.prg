@@ -23,9 +23,11 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STRUCTURE SqlExpressionDefinition
     INTERNAL INITONLY Expression AS SqlExpressionContext
     INTERNAL INITONLY Field AS SqlFieldDefinition
+    INTERNAL INITONLY IntegerResult AS LOGIC
 
-    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, field AS SqlFieldDefinition)
-        SELF:Expression := SqlExpressionContext.Unwrap(expression)
+    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, field AS SqlFieldDefinition, integerResult := FALSE AS LOGIC)
+        SELF:Expression := expression
+        SELF:IntegerResult := integerResult
         SELF:Field := field
         RETURN
 
@@ -73,14 +75,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Start a context only at a query boundary. Nested operands share the
     // projection's sample record and callback observations.
     INTERNAL STATIC METHOD InferExpressionField(expression AS SqlExpressionContext, inference AS SqlFunctionInference, ;
-        asOperand AS LOGIC) AS SqlFieldDefinition
+        asOperand AS LOGIC, integerResult OUT LOGIC) AS SqlFieldDefinition
+        integerResult := FALSE
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             IF inference:SubqueryResults != NULL .AND. inference:SubqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
                 RETURN scalarResult:ResultFieldDefinition
             ENDIF
             RETURN SqlFieldDefinition.FromLegacy(scalarExpression:ResultFieldDefinition)
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN inference:Argument(parenExpression:Expr, asOperand)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             IF inference:DerivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                inference:DerivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
@@ -202,6 +203,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             VAR operandDef := inference:Operand(prefixExpression:Expr)
+            integerResult := operandDef:IntegerResult
             VAR innerDef := operandDef:Field
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
                 VAR negated := SqlDialectEvaluator.Current:NegatedField(operandDef)
@@ -216,9 +218,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN innerDef
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN inference:Infer(functionCall)
+            RETURN inference:Infer(functionCall, OUT VAR _, OUT integerResult)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN InferArithmeticFieldDefinition(binaryExpression, inference)
+            RETURN InferArithmeticFieldDefinition(binaryExpression, inference, OUT integerResult)
         ELSEIF expression IS SqlCompositeExpressionContext
             // Chained comparison syntax is retained as a composite node.
             RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -340,7 +342,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN digits + decimals + IIF(decimals > 0, 1, 0)
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
-        inference AS SqlFunctionInference) AS SqlFieldDefinition
+        inference AS SqlFunctionInference, integerResult OUT LOGIC) AS SqlFieldDefinition
+        integerResult := FALSE
         IF IsUntypedAggregate(expression:Left) .OR. IsUntypedAggregate(expression:Right)
             THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
         ENDIF
@@ -357,14 +360,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
+        VAR opType := expression:Op:Type
+        integerResult := lhs:IntegerResult .AND. rhs:IntegerResult .AND. ;
+            (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS .OR. opType == XTokenType.MULT .OR. opType == XTokenType.MOD)
         VAR dialect := SqlDialectEvaluator.Current
-        VAR dialectField := dialect:ArithmeticField(expression:Op:Type, expression:Left, expression:Right, leftDefinition, rightDefinition)
+        VAR dialectField := dialect:ArithmeticField(opType, expression:Left, expression:Right, leftDefinition, rightDefinition)
         IF dialectField != NULL
             RETURN dialectField
         ENDIF
         VAR leftType := FieldTypeCode(leftDefinition)
         VAR rightType := FieldTypeCode(rightDefinition)
-        VAR opType := expression:Op:Type
         LOCAL leftNumeric := SqlKeySemantics.IsNumeric(leftType) AS LOGIC
         LOCAL rightNumeric := SqlKeySemantics.IsNumeric(rightType) AS LOGIC
         IF leftNumeric .AND. rightNumeric
@@ -394,6 +399,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // constant uses the sum of the literal scales, including zero.
                 IF SqlExpressionAnalysis.IsConstantArithmetic(expression)
                     numericDecimals := Math.Min(18, leftDecimals + rightDecimals)
+                    IF inference:NumericArgument
+                        numericDecimals := SqlVfpDialectEvaluator.QuotientScale(expression, numericDecimals, OUT integerResult)
+                    ENDIF
                     numericWidth := ConstantDivisionWidth(expression, leftWidth, leftDecimals, numericDecimals)
                 ELSE
                     numericDecimals := Math.Min(18, Math.Max((INT)RuntimeState.Decimals + 2, numericDecimals))

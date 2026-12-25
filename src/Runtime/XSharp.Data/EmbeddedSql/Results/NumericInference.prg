@@ -24,6 +24,40 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         RETURN SUPER:ProjectNumber(value, scale)
 
+    // Scale zero alone does not imply an integer. In particular a numeric CAST
+    // and ROUND retain their declared widths, even for small whole values.
+    INTERNAL STATIC METHOD IntegerOperand(expr AS SqlExpressionContext, field AS SqlFieldDefinition) AS LOGIC
+        IF field:FieldType == DbFieldType.Integer
+            RETURN TRUE
+        ENDIF
+        IF field:Decimals != 0 .OR. (field:FieldType != DbFieldType.Number .AND. field:FieldType != DbFieldType.Float)
+            RETURN FALSE
+        ENDIF
+        IF expr IS SqlNameExpressionContext
+            RETURN field:Width < 10
+        ELSEIF expr IS SqlLiteralExpressionContext VAR literal
+            RETURN SqlExpressionAnalysis.TryExtractIntLiteral(literal, OUT VAR _)
+        ELSEIF expr IS SqlAggregateExpressionContext
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
+    // A numeric function sees the quotient before SQL projects it. Exact
+    // integer division stays integral. Inspect literals without running code.
+    INTERNAL STATIC METHOD QuotientScale(expr AS SqlBinaryExpressionContext, scale AS INT, integerResult OUT LOGIC) AS INT
+        integerResult := FALSE
+        VAR places := (INT)RuntimeState.Decimals
+        IF SqlExpressionAnalysis.TryExtractIntLiteral(expr:Right, OUT VAR divisor)
+            IF divisor == 0
+                places += 2
+            ELSEIF scale == 0 .AND. SqlExpressionAnalysis.TryExtractIntLiteral(expr:Left, OUT VAR dividend) .AND. ;
+                   (INT64)dividend % divisor == 0
+                integerResult := TRUE
+                RETURN 0
+            ENDIF
+        ENDIF
+        RETURN Math.Min(18, Math.Max(scale, places))
+
     INTERNAL OVERRIDE METHOD NegatedField(operand AS SqlExpressionDefinition) AS SqlFieldDefinition
         SWITCH operand:Field:FieldType
         CASE DbFieldType.Integer
@@ -33,7 +67,9 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         END SWITCH
         RETURN NULL
 
-    INTERNAL OVERRIDE METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, inference AS SqlFunctionInference) AS SqlFieldDefinition
+    INTERNAL OVERRIDE METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, ;
+        inference AS SqlFunctionInference, integerResult OUT LOGIC) AS SqlFieldDefinition
+        integerResult := FALSE
         SWITCH kind
         CASE XTokenType.FN_ROUND
         CASE XTokenType.FN_ABS
@@ -75,8 +111,9 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
                 RETURN input
             ENDIF
             scale := input:Decimals
-            IF scale == 0
-                width := Math.Max(10, (INT)input:Width)
+            integerResult := operand:IntegerResult
+            IF integerResult
+                width := 10
             ENDIF
         CASE XTokenType.FN_SQRT
             width += scale - (INT)input:Decimals + IIF(input:Decimals == 0, 1, 0)

@@ -41,7 +41,9 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD ProjectNumber(value AS REAL8, scale AS INT) AS REAL8
         RETURN Math.Round(value, scale, MidpointRounding.AwayFromZero)
 
-    INTERNAL VIRTUAL METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, inference AS SqlFunctionInference) AS SqlFieldDefinition
+    INTERNAL VIRTUAL METHOD NumericResult(kind AS XTokenType, args AS IList<SqlExpressionContext>, ;
+        inference AS SqlFunctionInference, integerResult OUT LOGIC) AS SqlFieldDefinition
+        integerResult := FALSE
         RETURN NULL
 
     INTERNAL VIRTUAL METHOD NegatedField(operand AS SqlExpressionDefinition) AS SqlFieldDefinition
@@ -107,6 +109,10 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
 
     INTERNAL OVERRIDE METHOD NumericFunctionField(kind AS XTokenType, width AS INT, operand := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
         SWITCH kind
+        CASE XTokenType.FN_YEAR
+            width := 5
+        CASE XTokenType.FN_MONTH
+        CASE XTokenType.FN_DAY
         CASE XTokenType.FN_HOUR
         CASE XTokenType.FN_MINUTE
         CASE XTokenType.FN_SEC

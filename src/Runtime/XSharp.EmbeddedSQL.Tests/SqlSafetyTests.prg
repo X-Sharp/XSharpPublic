@@ -569,6 +569,14 @@ PUBLIC CLASS SqlSafetyTests
             FINALLY
                 fault:Dispose()
             END TRY
+            IF driver == "DBFNTX" .OR. driver == "DBFCDX"
+                // The failed SELECT must not leave the proposed key in the live order.
+                source:Info(DBI_ROLLBACK, NULL)
+                Check.False(DbSeek(3))
+                Check.True(DbSeek(2))
+                Check.Equal(2u, source:RecNo)
+                Check.True(source:PutValue(1, 3))
+            ENDIF
             SELECT id FROM pending WHERE id=3 INTO CURSOR saved_rows
             Check.Equal(1, (INT)_TALLY)
             Check.Equal(3, (INT)FieldGet(1))

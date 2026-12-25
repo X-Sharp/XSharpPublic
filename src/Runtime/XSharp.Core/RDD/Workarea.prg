@@ -33,6 +33,8 @@ BEGIN NAMESPACE XSharp.RDD
         PROTECTED _BoF			    AS LOGIC
         PROTECTED _Bottom		    AS LOGIC
         PROTECTED _Closed           AS LOGIC
+        // A driver can decline to close while an edit is still recoverable.
+        PROTECTED INTERNAL PROPERTY ClosePending AS LOGIC AUTO
         PROTECTED _EoF			    AS LOGIC
         PROTECTED _Found			AS LOGIC
         PROTECTED _Top			    AS LOGIC

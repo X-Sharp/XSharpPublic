@@ -616,8 +616,8 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Close() AS LOGIC
             BEGIN LOCK SELF
                 TRY
-                    VAR saved := SELF:GoCold()
-                    IF !saved .AND. SELF:HasOtherAreas
+                    VAR saved := SELF:SaveBeforeClose()
+                    IF !saved .AND. (SELF:ClosePending .OR. SELF:HasOtherAreas)
                         RETURN FALSE
                     ENDIF
                     VAR closed := SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
@@ -899,12 +899,14 @@ BEGIN NAMESPACE XSharp.RDD
                     NEXT
                 ENDIF
                 VAR saved := FALSE
+                SELF:_recordWritten := FALSE
                 TRY
                     saved := SELF:_indexList:GoCold() .AND. SUPER:GoCold()
                     IF !saved
                         RETURN FALSE
                     ENDIF
                 FINALLY
+                    SELF:CompleteKeyChanges()
                     // A fresh attachment must not accept pages written before a failed DBF save.
                     IF !saved .AND. !SELF:Shared
                         FOREACH VAR bag IN SELF:_indexList:Bags

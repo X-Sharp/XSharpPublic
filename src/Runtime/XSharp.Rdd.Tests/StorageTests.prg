@@ -117,6 +117,115 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("DBFNTX", FALSE), InlineData("DBFNTX", TRUE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE)];
+        PUBLIC METHOD IndexedSaveRecovery(driver AS STRING, shared AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"indexed recovery"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR bag := Path.Combine(dir, "city" + IIF(driver == "DBFNTX", ".ntx", ".cdx"))
+                    VAR second := IIF(driver == "DBFNTX", Path.Combine(dir, "live.ntx"), bag)
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), TYPEOF(DBFCDX))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    FOREACH VAR city IN <STRING>{"AA", "BB", "CC", "DD"}
+                        Assert.True(table:Append(TRUE))
+                        Assert.True(table:PutValue(1, city))
+                    NEXT
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := bag, Order := "bycity", Expression := "CITY"}))
+                    Assert.True(table:OrderCondition(DbOrderCondInfo{}{ForExpression := "!DELETED()"}))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := second, Order := "live", Expression := "CITY", Unique := TRUE}))
+                    Assert.True(CoreDb.CloseArea())
+                    FOREACH VAR operation IN <STRING>{"commit", "skip", "close", "all", "replace", "duplicate", "delete", "append", "retry"}
+                        Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", shared, FALSE))
+                        table := (DBF)session:CurrentWorkarea
+                        Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                        IF second != bag
+                            Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := second}))
+                        ENDIF
+                        FOR VAR pos := 2 DOWNTO 1
+                            Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := pos}))
+                            Assert.True(table:Seek(DbSeekInfo{}{Value := "BB"}))
+                            Assert.True(table:Found .AND. table:RecNo == 2, operation + " order " + pos:ToString())
+                            AssertCdxSeek(table, "ZZ", 0)
+                            AssertCdxSeek(table, "AA", 1)
+                        NEXT
+                        Assert.True(table:GoTo(2))
+                        IF shared
+                            VAR recordLock := DbLockInfo{}
+                            recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
+                            Assert.True(table:Lock(REF recordLock))
+                        ENDIF
+                        IF operation == "append"
+                            Assert.True(table:Append(TRUE))
+                        ENDIF
+                        IF operation == "delete"
+                            Assert.True(table:Delete())
+                        ELSE
+                            Assert.True(table:PutValue(1, IIF(operation == "duplicate", "AA", "ZZ")))
+                        ENDIF
+                        BEGIN USING VAR fault := DbfWriteFault{table, IIF(operation == "retry", 1, 10)}
+                            DO CASE
+                            CASE operation == "retry"
+                                Assert.True(CoreDb.CloseArea())
+                                LOOP
+                            CASE operation == "commit"
+                                Assert.False(CoreDb.CommitAll())
+                            CASE operation == "duplicate" .OR. operation == "delete" .OR. operation == "append"
+                                Assert.False(table:Flush())
+                            CASE operation == "skip"
+                                Assert.False(table:Skip(1))
+                            CASE operation == "close"
+                                Assert.False(CoreDb.CloseArea())
+                            CASE operation == "replace"
+                                VAR replacement := Path.Combine(dir, "replacement.dbf")
+                                Assert.False(CoreDb.Create(replacement, fields, driverType, FALSE, "other", "", TRUE, FALSE, 1252))
+                                Assert.False(File.Exists(replacement))
+                            OTHERWISE
+                                Assert.False(session:CloseAll())
+                            ENDCASE
+                            Assert.Same(table, session:CurrentWorkarea)
+                            AssertWriteFailure(table, fault)
+                        END USING
+                        IF operation == "append"
+                            Assert.True(table:Refresh())
+                        ELSE
+                            table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                        ENDIF
+                        Assert.True(CoreDb.CloseArea())
+                    NEXT
+                    Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", FALSE, TRUE))
+                    table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                    AssertCdxSeek(table, "BB", 0)
+                    AssertCdxSeek(table, "ZZ", 2)
+                    Assert.Equal("ZZ", ((STRING)table:GetValue(1)):Trim())
+                    Assert.True(table:GoTop())
+                    // Shared append publishes a blank record under the header lock before editing.
+                    VAR expected := IIF(shared, <STRING>{"", "AA", "CC", "DD", "ZZ"}, <STRING>{"AA", "CC", "DD", "ZZ"})
+                    Assert.Equal((DWORD)expected:Length, table:RecCount)
+                    FOREACH VAR city IN expected
+                        Assert.Equal(city, ((STRING)table:GetValue(1)):Trim())
+                        Assert.True(table:Skip(1))
+                    NEXT
+                    Assert.True(table:Eof)
+                    Array.Reverse(expected)
+                    FOREACH VAR city IN expected
+                        Assert.True(table:Skip(-1))
+                        Assert.Equal(city, ((STRING)table:GetValue(1)):Trim())
+                    NEXT
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD InputBufferWrite(writable AS LOGIC) AS VOID
             USING VAR stream := MemoryStream{<BYTE>{1, 2, 3}, writable}

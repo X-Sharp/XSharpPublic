@@ -345,7 +345,10 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD Close() AS LOGIC
             BEGIN LOCK SELF
-                VAR saved := SELF:GoCold()
+                VAR saved := SELF:SaveBeforeClose()
+                IF SELF:ClosePending
+                    RETURN FALSE
+                ENDIF
                 VAR closed := SELF:_indexList:CloseAll()
                 RETURN SELF:CloseTable(saved) .AND. closed
             END LOCK
@@ -460,18 +463,16 @@ BEGIN NAMESPACE XSharp.RDD
 
         #REGION GoCold, GoHot, Flush
         OVERRIDE METHOD GoCold() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
                 IF !SELF:IsHot
-                    RETURN isOk
+                    RETURN TRUE
                 ENDIF
-                isOk := SELF:_indexList:GoCold()
-                IF !isOk
-                    RETURN isOk
-                ENDIF
-                RETURN SUPER:GoCold()
+                SELF:_recordWritten := FALSE
+                TRY
+                    RETURN SELF:_indexList:GoCold() .AND. SUPER:GoCold()
+                FINALLY
+                    SELF:CompleteKeyChanges()
+                END TRY
             END LOCK
 
         OVERRIDE METHOD GoHot() AS LOGIC

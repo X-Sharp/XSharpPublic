@@ -1121,6 +1121,55 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN
 
     /// <inheritdoc />
+    PRIVATE _keyChanges AS List<IRecordKeyChange>
+    PRIVATE PROTECTED _recordWritten AS LOGIC
+
+    INTERNAL METHOD TrackKeyChange(change AS IRecordKeyChange) AS VOID
+        SELF:_keyChanges ??= List<IRecordKeyChange>{}
+        SELF:_keyChanges:Add(change)
+        RETURN
+
+    PRIVATE PROTECTED METHOD CompleteKeyChanges() AS VOID
+        IF SELF:_keyChanges != NULL .AND. SELF:_keyChanges:Count > 0
+            IF SELF:_recordWritten
+                SELF:_NewRecord := FALSE
+            ENDIF
+            VAR failure := RuntimeState.LastRddError
+            TRY
+                FOR VAR i := SELF:_keyChanges:Count - 1 DOWNTO 0
+                    SELF:_keyChanges[i]:CompleteKeyChange(SELF:_recordWritten)
+                NEXT
+            FINALLY
+                SELF:_keyChanges:Clear()
+                IF failure != NULL
+                    RuntimeState.LastRddError := failure
+                ENDIF
+            END TRY
+        ENDIF
+        RETURN
+
+    // Classic indexed drivers used to retry a failed write while closing the orders.
+    // Retry while all orders are still available and retain the area on persistent failure.
+    PRIVATE PROTECTED METHOD SaveBeforeClose() AS LOGIC
+        SELF:ClosePending := FALSE
+        IF SELF IS DBFVFP .OR. DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            RETURN SELF:GoCold()
+        ENDIF
+        SELF:ClosePending := TRUE
+        IF !SELF:GoCold()
+            VAR failure := RuntimeState.LastRddError
+            IF !(failure IS RddError VAR err) .OR. err:SubCode != (DWORD)Subcodes.ERDD_WRITE
+                RETURN FALSE
+            ENDIF
+            RuntimeState.LastRddError := NULL
+            IF !SELF:GoCold()
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        SELF:ClosePending := FALSE
+        RETURN TRUE
+
     OVERRIDE METHOD Close() 			AS LOGIC
         RETURN SELF:CloseTable(TRUE)
 
@@ -1731,7 +1780,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
                 IF isOK
-                    // Write Record
+                    // A subsequent header failure must not undo the keys of a written row.
+                    SELF:_recordWritten := TRUE
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)
                         IF SELF:Shared

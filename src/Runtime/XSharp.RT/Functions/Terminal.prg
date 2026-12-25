@@ -27,15 +27,6 @@ using XSharp.Internal
 
 #region SET ALTERNATE
 
-INTERNAL FUNCTION AltFileOpen(lAdditive as LOGIC) AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.AltFileHandle)
-    ConsoleHelpers.AltFileHandle := ConsoleHelpers.FileOpen(RuntimeState.AltFile, lAdditive)
-    RETURN
-
-INTERNAL FUNCTION AltFileClose() AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.AltFileHandle)
-    RETURN
-
 INTERNAL FUNCTION AltWrite(cText as STRING) AS VOID
     IF RuntimeState.Alternate
         ConsoleHelpers.Write(ConsoleHelpers.AltFileHandle, cText)
@@ -64,21 +55,16 @@ FUNCTION _TextSave(cFile AS STRING) AS VOID
     SetTextOutPut(TRUE)
     RETURN
 
-INTERNAL FUNCTION TextFileOpen(lAdditive as LOGIC) AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.TextFileHandle)
-    ConsoleHelpers.TextFileHandle := ConsoleHelpers.FileOpen(ConsoleHelpers.TextFile, lAdditive)
-    RETURN
-
-INTERNAL FUNCTION TextFileClose() AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.TextFileHandle)
-    RETURN
-
 INTERNAL FUNCTION TextWrite(cText as STRING) AS VOID
-    ConsoleHelpers.Write(ConsoleHelpers.TextFileHandle, cText)
+    IF ConsoleHelpers.TextOutPut
+        ConsoleHelpers.Write(ConsoleHelpers.TextFileHandle, cText)
+    ENDIF
     RETURN
 
 INTERNAL FUNCTION TextWriteLine() AS VOID
-    ConsoleHelpers.WriteLine(ConsoleHelpers.TextFileHandle)
+    IF ConsoleHelpers.TextOutPut
+        ConsoleHelpers.WriteLine(ConsoleHelpers.TextFileHandle)
+    ENDIF
     RETURN
 
 #endregion
@@ -365,9 +351,13 @@ FUNCTION SetColor(cNewColor as STRING) AS STRING
 
 #pragma options ("az", on)
 INTERNAL STATIC CLASS ConsoleHelpers
+    [ThreadStatic];
     INTERNAL STATIC AltFileHandle := IntPtr.Zero as IntPtr
+    [ThreadStatic];
     INTERNAL STATIC TextFileHandle := IntPtr.Zero as IntPtr
+    [ThreadStatic];
     INTERNAL STATIC TextOutPut       AS LOGIC
+    [ThreadStatic];
     INTERNAL STATIC TextFile         AS STRING
     [ThreadStatic];
     INTERNAL STATIC DevFileHandle := IntPtr.Zero AS IntPtr
@@ -443,7 +433,11 @@ INTERNAL STATIC CLASS ConsoleHelpers
             ENDIF
             IF File(cFile) .and. lAdditive
                 hFile := FOpen2(cFile,FO_WRITE)
-                FSeek(ConsoleHelpers.AltFileHandle, FS_END, 0)
+                IF hFile != F_ERROR .AND. FSeek64(hFile, 0, FS_END) < 0
+                    VAR failure := RuntimeState.FileException
+                    FClose(hFile)
+                    Error{failure}:Throw()
+                ENDIF
             ELSE
                 hFile := FCreate(cFile)
             endif

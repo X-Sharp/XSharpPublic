@@ -242,15 +242,16 @@ FUNCTION SetAltFile() AS STRING
 
 FUNCTION SetAltFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
     var old := RuntimeState.AltFile
-    IF String.IsNullOrEmpty(cFileName)
+    ConsoleHelpers.FileClose(REF ConsoleHelpers.AltFileHandle)
+    TRY
+        ConsoleHelpers.AltFileHandle := ConsoleHelpers.FileOpen(cFileName, lAdditive)
+    CATCH
+        RuntimeState.AltFile := ""
         SetAlternate(FALSE)
-        AltFileClose()
-    ENDIF
+        THROW
+    END TRY
     RuntimeState.AltFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        AltFileOpen(lAdditive)
-        SetAlternate(TRUE)
-    ENDIF
+    SetAlternate(!String.IsNullOrEmpty(cFileName))
     RETURN old
 
 FUNCTION SetAlternate(lNewSetting AS LOGIC) AS LOGIC
@@ -275,15 +276,16 @@ FUNCTION SetTextFile() AS STRING
 
 FUNCTION SetTextFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
     var old := ConsoleHelpers.TextFile
-    IF String.IsNullOrEmpty(cFileName)
+    ConsoleHelpers.FileClose(REF ConsoleHelpers.TextFileHandle)
+    TRY
+        ConsoleHelpers.TextFileHandle := ConsoleHelpers.FileOpen(cFileName, lAdditive)
+    CATCH
+        ConsoleHelpers.TextFile := ""
         SetTextOutPut(FALSE)
-        TextFileClose()
-    ENDIF
+        THROW
+    END TRY
     ConsoleHelpers.TextFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        TextFileOpen(lAdditive)
-        SetTextOutPut(TRUE)
-    ENDIF
+    SetTextOutPut(!String.IsNullOrEmpty(cFileName))
     RETURN old
 
 FUNCTION SetTextOutPut(lNewSetting AS LOGIC) AS LOGIC

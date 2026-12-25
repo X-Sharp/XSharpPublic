@@ -561,6 +561,9 @@ INTERNAL STRUCTURE SqlFunctionInference
                 VAR source := SELF:Argument(args[0])
                 IF source != NULL .AND. (source:FieldType == DbFieldType.Character .OR. ;
                    source:FieldType == DbFieldType.VarChar .OR. source:FieldType == DbFieldType.Memo)
+                    IF source:FieldType == DbFieldType.Memo .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                        RETURN SqlVfpDialectEvaluator.MemoText(args[0], source, SELF)
+                    ENDIF
                     RETURN Definition(source:TypeCode, source:Width)
                 ENDIF
             ENDIF

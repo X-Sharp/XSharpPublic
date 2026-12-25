@@ -32,11 +32,6 @@ INTERNAL STRUCTURE SqlExpressionDefinition
     INTERNAL PROPERTY NaturalWidth AS INT
         GET
             SWITCH SELF:Field:FieldType
-            CASE DbFieldType.Character
-            CASE DbFieldType.VarChar
-                IF SELF:Expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.STRING_CONST
-                    RETURN literal:DecodeString():Length
-                ENDIF
             CASE DbFieldType.Integer
                 RETURN IIF(SELF:Expression IS SqlAggregateExpressionContext, 10, 11)
             CASE DbFieldType.Double
@@ -139,7 +134,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.STRING_CONST
                 VAR stringText := literalExpression:DecodeString() ?? token:Text
-                RETURN SqlFieldDefinition{NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
+                VAR width := IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, stringText:Length, Math.Min(254, Math.Max(1, stringText:Length)))
+                RETURN SqlFieldDefinition{NULL, "C", width, 0, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.TRUE_CONST
             CASE XTokenType.FALSE_CONST
@@ -266,7 +262,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE __UsualType.Memo
             LOCAL textLen := val:ToString():Length AS INT
             IF textLen > 254
-                RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, flags}
+                IF RuntimeState.Dialect != XSharpDialect.FoxPro .OR. UsualType(val) == __UsualType.Memo
+                    RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, flags}
+                ENDIF
+                textLen := 254
             ENDIF
             RETURN SqlFieldDefinition{NULL, "C", Math.Max(1, textLen), 0, NULL, flags}
         CASE __UsualType.Binary
@@ -418,6 +417,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF IsTextField(leftType) .AND. IsTextField(rightType)
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro
+                    RETURN SqlVfpDialectEvaluator.Concatenation(lhs, rhs, inference)
+                ENDIF
                 IF leftType == "M" .OR. rightType == "M"
                     RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 ENDIF

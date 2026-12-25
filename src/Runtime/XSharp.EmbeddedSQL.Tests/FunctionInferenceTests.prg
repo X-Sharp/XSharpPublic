@@ -8,6 +8,72 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TextOperands(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR widths (id I, txt C(6))
+                INSERT INTO widths VALUES (1,'abc')
+                INSERT INTO widths VALUES (2,'abc')
+                INSERT INTO widths VALUES (3,'abc')
+                SELECT ''+'Z', SPACE(0)+'Z', LEFT(txt,0)+txt, RIGHT(txt,0)-'Z', ;
+                    SUBSTR(txt,9,1)+'Z', LEFT(txt,id-1)+'Z', IIF(id=1,'','a')+'Z', ;
+                    LEFT(txt,id-1)+'Z'+RIGHT(txt,id-1), REPLICATE('a',0)+'Z', ''+'' ;
+                    FROM widths WHERE id=2 INTO CURSOR w_out
+                VAR fields := DbStruct()
+                FOR VAR i := 1 TO 10
+                    VerifySchemaColumn(fields,i,"C",IIF(i==3,6,1),0,FALSE)
+                NEXT
+                VerifyTable(1,"Empty operands",TRUE,{{"Z","Z","abc","Z","Z","a","a","a","Z",""}})
+                SELECT DISTINCT LEFT(txt,id-1)+'Z' AS label FROM widths ORDER BY 1 INTO CURSOR w_out
+                VerifyTable(2,"Width before DISTINCT",TRUE,{{"Z"},{"a"}})
+                SELECT LEFT(txt,id-1)+'Z' AS label FROM widths WHERE id<0 ;
+                    UNION ALL SELECT 'ab' FROM widths WHERE id=1 INTO CURSOR w_out
+                VerifySchemaColumn(DbStruct(),1,"C",2,0,FALSE)
+                VerifyTable(1,"Union of independently sized arms",TRUE,{{"ab"}})
+                SELECT a.id FROM widths a WHERE 'a' == (SELECT LEFT(b.txt,b.id)+'!' FROM widths b WHERE b.id=a.id) ;
+                    ORDER BY 1 INTO CURSOR w_out
+                VerifyTable(3,"Blank sample in a nested operand",TRUE,{{1},{2},{3}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TextProjectionLimits(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR bounds (id I, note M)
+                INSERT INTO bounds VALUES (1,'abc')
+                INSERT INTO bounds VALUES (2,REPLICATE('m',260))
+                SELECT SPACE(254)+'AB', SPACE(253)+'AB', ''+SPACE(254), SPACE(200)-SPACE(56), ;
+                    LEFT('ab',254)+LEFT('cd',254) FROM bounds WHERE .F. INTO CURSOR w_out
+                FOR VAR i := 1 TO 5
+                    VerifySchemaColumn(DbStruct(),i,"C",254,0,FALSE)
+                NEXT
+                DbCloseArea()
+                SELECT REPLICATE('x',253)+'AB', LEFT(SPACE(254)+'AB',254), ;
+                    CAST(SPACE(254)+'AB' AS M), CAST(SPACE(254)+'AB' AS C(254)), note ;
+                    FROM bounds WHERE id=2 INTO CURSOR w_out
+                Check.Equal(Replicate("x",253)+"A", (STRING)FieldGet(1))
+                Check.Equal(254, ((STRING)FieldGet(2)):Length)
+                Check.Equal(256, ((STRING)FieldGet(3)):Length)
+                Check.Equal(254, ((STRING)FieldGet(4)):Length)
+                Check.Equal(260, ((STRING)FieldGet(5)):Length)
+                DbCloseArea()
+                SELECT note+'x', UPPER(note), note+note FROM bounds WHERE id=1 INTO CURSOR w_out
+                VerifySchemaColumn(DbStruct(),1,"C",4,0,FALSE)
+                VerifySchemaColumn(DbStruct(),2,"C",3,0,FALSE)
+                VerifySchemaColumn(DbStruct(),3,"C",6,0,FALSE)
+                VerifyTable(1,"Computed Memo text",TRUE,{{"abcx","ABC","abcabc"}})
+                FOREACH VAR expr IN <STRING>{"SPACE(254)+'AB'","SPACE(200)-SPACE(56)","SPACE(253)+SPACE(id+1)", ;
+                    "UPPER(SPACE(254)+'AB')","note+'x'","LOWER(note)","SqlWideText(id)"}
+                    Check.Equal(1903u, Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} AS val FROM bounds INTO CURSOR w_out")
+                    }):SubCode)
+                    Check.False(Used("w_out"))
+                NEXT
+                SELECT DISTINCT SPACE(254)+STR(id,1) AS label FROM bounds INTO CURSOR w_out
+                VerifyTable(1,"Retry after overflow",TRUE,{{""}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ExpressionDefinitions(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR def_src (id I, txt C(6) NULL, n N(6,2))
@@ -685,3 +751,6 @@ FUNCTION SqlDeferredText(id AS INT) AS USUAL
         RETURN .NULL.
     ENDIF
     RETURN Replicate("x",(DWORD)(id-1))
+
+FUNCTION SqlWideText(id AS INT) AS STRING
+    RETURN Replicate("x", 254+id)

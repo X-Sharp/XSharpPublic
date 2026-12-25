@@ -7858,7 +7858,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         SELECT OrderDate + 7 AS NextWeek, OrderDate - {^2025-01-01} AS DayDiff, ;
             Stamp + 60 AS PlusMin, PriceY * 2 AS DoubleY, PriceY + PriceY AS SumY, ;
             Name - "!" AS TrimCat, VarCol + "!" AS VarCat, ;
-            REPLICATE("x", 150) + REPLICATE("y", 150) AS LongMemo, Price + CAST(NULL AS N(8,2)) AS NullSum ;
+            CAST(REPLICATE("x", 150) + REPLICATE("y", 150) AS M) AS LongMemo, Price + CAST(NULL AS N(8,2)) AS NullSum ;
             FROM infer_src WHERE Id = 1 INTO CURSOR infer_res
         VAR arithSchema := DbStruct()
         VerifySchemaColumn(arithSchema, 1, "D", 8, 0, FALSE)
@@ -7942,10 +7942,13 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             SELECT IIF(Id = 3, "42.125", SqlDynamicDecimalUdf(Id+m.probeOffset)) AS DynDec FROM infer_src INTO CURSOR infer_res
         }):SubCode)
 
-        // 6. Dynamic UDF returning >254-char string promotes to Memo without truncation.
+        // 6. A long dynamic string needs an explicit Memo projection.
         CREATE CURSOR infer_memo_src (Id I)
         INSERT INTO infer_memo_src VALUES (100)
-        SELECT SqlDynamicStringUdf(Id) AS LongVal FROM infer_memo_src INTO CURSOR infer_res
+        Xunit.Assert.Equal(1903u, Xunit.Assert.ThrowsAny<Error>({ =>
+            SELECT SqlDynamicStringUdf(Id) AS LongVal FROM infer_memo_src INTO CURSOR infer_res
+        }):SubCode)
+        SELECT CAST(SqlDynamicStringUdf(Id) AS M) AS LongVal FROM infer_memo_src INTO CURSOR infer_res
         VerifySchemaColumn(DbStruct(), 1, "M", 4, 0, FALSE)
         DbGoTop()
         Xunit.Assert.Equal(270, ((STRING)FieldGet(1)):Length)

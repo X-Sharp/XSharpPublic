@@ -283,11 +283,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN TRUE
             ENDIF
             LOCAL maxWidth := Math.Max((INT)firstField:Width, (INT)secondField:Width) AS INT
-            IF maxWidth > 254
+            VAR fox := RuntimeState.Dialect == XSharpDialect.FoxPro
+            IF !fox .AND. maxWidth > 254
                 merged := SqlFieldDefinition{firstField:Name, "M", 4, 0, firstField:Name, mergedFlags}
             ELSE
                 LOCAL textType := IIF(firstCode == "V" .OR. secondCode == "V", "V", "C") AS STRING
-                merged := SqlFieldDefinition{firstField:Name, textType, Math.Max(1, maxWidth), 0, firstField:Name, mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, textType, IIF(fox, maxWidth, Math.Max(1, maxWidth)), 0, firstField:Name, mergedFlags}
             ENDIF
             RETURN TRUE
         ENDIF

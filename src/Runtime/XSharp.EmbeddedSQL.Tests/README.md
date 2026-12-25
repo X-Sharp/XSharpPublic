@@ -32,6 +32,8 @@ X# accepts the following forms that VFP 9 rejects.
 
 In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first physical record even when WHERE excludes it. Later rows can be truncated before DISTINCT or ORDER BY. Use an explicit width for predictable output.
 
+FoxPro SQL sizes computed text before applying the output column limits. An empty operand contributes zero characters. The final Character or Varchar column has a width of 1 through 254. A 255-character result is truncated to the column width. A longer result raises error 1903 when read. Older X# versions could promote long concatenations to Memo automatically. Use `CAST(expression AS M)` to retain the complete value. Direct Memo fields retain their type.
+
 When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP can still trim trailing spaces on read, including when a cursor or derived table has been materialized.
 
 ## Logical constants

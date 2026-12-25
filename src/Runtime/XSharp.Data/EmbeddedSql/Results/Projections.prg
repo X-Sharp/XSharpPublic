@@ -35,16 +35,15 @@ INTERNAL STRUCTURE SqlProjectionBinding
     INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         membership := FALSE AS LOGIC, incompatible := FALSE AS LOGIC)
         SELF:Column := column
+        VAR item := SqlExpressionContext.Unwrap(expression)
         IF column == NULL
-            VAR item := SqlExpressionContext.Unwrap(expression)
             IF !(item IS SqlAggregateExpressionContext VAR agg .AND. ;
                (SqlAggregateState.IsCount(agg:FunctionToken:Type) .OR. SqlAggregateState.IsTotal(agg:FunctionToken:Type)))
                 SELF:TypeState := IIF(incompatible, SqlProjectionType.Incompatible, SqlProjectionType.Unknown)
             ENDIF
         ENDIF
         SELF:_checkLength := !membership .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
-            (column?:FieldType == DbFieldType.Character .OR. column?:FieldType == DbFieldType.VarChar) .AND. ;
-            SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext
+            (item IS SqlFunctionCallExpressionContext .OR. item IS SqlBinaryExpressionContext)
         SELF:_conversion := IIF(membership, SqlSelectProjection.NumericConversion(expression, column), ;
             SqlSelectProjection.ProjectionConversion(expression, column))
         RETURN
@@ -64,7 +63,8 @@ INTERNAL STRUCTURE SqlProjectionBinding
         ELSEIF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
             value := SqlVfpDialectEvaluator.ConditionalValue(value, SELF:Column)
         ENDIF
-        IF SELF:_checkLength .AND. value:IsString .AND. ((STRING)value):Length > 255
+        IF SELF:_checkLength .AND. value:IsString .AND. ((STRING)value):Length > 255 .AND. ;
+           (SELF:Column?:FieldType == DbFieldType.Character .OR. SELF:Column?:FieldType == DbFieldType.VarChar)
             THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
         ENDIF
         RETURN SqlSelectProjection.ConvertValue(value, SELF:_conversion)

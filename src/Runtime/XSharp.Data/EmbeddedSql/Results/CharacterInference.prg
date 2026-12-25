@@ -79,15 +79,32 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
 
     PRIVATE STATIC METHOD TextWidth(inference AS SqlFunctionInference, expr AS SqlExpressionContext, field AS SqlFieldDefinition) AS INT
         IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
-            RETURN SqlExpressionDefinition{expr, field}:NaturalWidth
+            RETURN field:Width
         ENDIF
         IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value, TRUE)
             RETURN value:ToString():Length
         ENDIF
         RETURN -1
 
-    PRIVATE STATIC METHOD SizedText(width AS INT, source := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
-        RETURN SqlFunctionInference.Definition(IIF(source?:FieldType == DbFieldType.VarChar, "V", "C"), Math.Max(1, Math.Min(254, width)))
+    // Zero and over-wide operands participate in enclosing expressions.
+    // The projected column is capped separately from the value length check.
+    PRIVATE STATIC METHOD SizedText(width AS INT64, source := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
+        VAR length := (INT)Math.Max((INT64)0, Math.Min((INT64)MaxStringLength, width))
+        RETURN SqlFunctionInference.Definition(IIF(source?:FieldType == DbFieldType.VarChar, "V", "C"), length)
+
+    INTERNAL STATIC METHOD Concatenation(lhs AS SqlExpressionDefinition, rhs AS SqlExpressionDefinition, ;
+        inference AS SqlFunctionInference) AS SqlFieldDefinition
+        VAR leftWidth := TextWidth(inference, lhs:Expression, lhs:Field)
+        VAR rightWidth := TextWidth(inference, rhs:Expression, rhs:Field)
+        IF leftWidth < 0 .OR. rightWidth < 0
+            RETURN NULL
+        ENDIF
+        RETURN SizedText((INT64)leftWidth + rightWidth, IIF(lhs:Field:FieldType == DbFieldType.VarChar, lhs:Field, rhs:Field))
+
+    INTERNAL STATIC METHOD MemoText(expr AS SqlExpressionContext, source AS SqlFieldDefinition, ;
+        inference AS SqlFunctionInference) AS SqlFieldDefinition
+        VAR width := TextWidth(inference, expr, source)
+        RETURN IIF(width < 0, NULL, SizedText(width))
 
     INTERNAL OVERRIDE METHOD CharacterField(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS SqlFieldDefinition
         VAR args := fn:Exprs
@@ -125,7 +142,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
                 RETURN NULL
             ENDIF
             IF kind == XTokenType.FN_REPLICATE
-                RETURN SizedText(Math.Min(254, width) * Math.Max(0, Math.Min(254, size)), source)
+                RETURN SizedText((INT64)width * size, source)
             ENDIF
             VAR count := width
             IF args:Count > 2 .AND. !Dimension(inference, args[2], OUT count)
@@ -138,7 +155,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             IF args:Count == 4
                 VAR inserted := TextWidth(inference, args[3], inference:Argument(args[3]))
                 IF inserted >= 0
-                    RETURN SizedText(width - Math.Min(available, Math.Max(0, count)) + inserted, source)
+                    RETURN SizedText((INT64)width - Math.Min(available, Math.Max(0, count)) + inserted, source)
                 ENDIF
             ENDIF
         CASE XTokenType.FN_STRTRAN
@@ -207,7 +224,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             RETURN NULL
         ENDIF
         VAR source := inference:Argument(args[0])
-        VAR width := TextWidth(inference, args[0], source)
+        LOCAL width := TextWidth(inference, args[0], source) AS INT64
         VAR inserted := 0
         IF args:Count >= 3
             inserted := TextWidth(inference, args[2], inference:Argument(args[2]))

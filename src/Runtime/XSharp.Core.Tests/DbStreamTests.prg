@@ -462,6 +462,24 @@ BEGIN NAMESPACE XSharp.Core.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD SharedLockReportsContention() AS VOID
+            File.WriteAllBytes(SELF:FileName, <BYTE>{42})
+            USING VAR stream := DbStream{FOpen(SELF:FileName, FO_READWRITE | FO_SHARED)}
+            USING VAR blocker := FileStream{SELF:FileName, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+            blocker:Lock(0, 1)
+            TRY
+                VAR failure := Assert.Throws<IOException>({ => stream:FileStream:Lock(0, 1) })
+                Assert.Equal(33, failure:HResult & 65535)
+                Assert.True(NetErr())
+            FINALLY
+                blocker:Unlock(0, 1)
+                NetErr(FALSE)
+            END TRY
+            Assert.True(stream:SafeLock(0, 1))
+            Assert.True(stream:SafeUnlock(0, 1))
+            RETURN
+
+        [Fact];
         PUBLIC METHOD SafeLocksAndFileStreamExtensionsShareTheBackingFile() AS VOID
             USING VAR stream := DbStream{SELF:FileName}
             Assert.False(stream:SafeLock(0, 1))

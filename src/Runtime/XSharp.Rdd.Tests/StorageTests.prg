@@ -3269,6 +3269,59 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD WhileMemoLocked(path AS STRING, operation AS Action) AS VOID
+            USING VAR blocker := FileStream{path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+            blocker:Lock(0, 1)
+            VAR release := System.Threading.Thread{System.Threading.ThreadStart{ { =>
+                System.Threading.Thread.Sleep(300)
+                blocker:Unlock(0, 1)
+            }}}
+            release:Start()
+            TRY
+                operation()
+            FINALLY
+                Assert.True(release:Join(5000))
+            END TRY
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFBLOB")];
+        PUBLIC METHOD ClassicMemoContention(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR blob := driver == "DBFBLOB"
+                VAR name := Path.Combine(dir, IIF(blob, "test.dbv", "test.dbf"))
+                VAR memoPath := Path.ChangeExtension(name, IIF(blob .OR. driver == "DBFMEMO", ".dbv", ".fpt"))
+                USING VAR creator := IIF(blob, (Workarea)DBFBLOB{}, (Workarea)NewTable(driver))
+                creator:SetFieldExtent(1)
+                creator:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 10, 0}})
+                Assert.True(creator:Create(DbOpenInfo{name, "test", 1, FALSE, FALSE}))
+                Assert.True(creator:Close())
+                USING VAR table := IIF(blob, (Workarea)DBFBLOB{}, (Workarea)NewTable(driver))
+                VAR tries := RuntimeState.LockTries
+                TRY
+                    RuntimeState.LockTries := 1
+                    WhileMemoLocked(memoPath, { => Assert.True(table:Open(DbOpenInfo{name, "test", 1, TRUE, FALSE})) })
+                    IF !blob
+                        Assert.True(table:Append(TRUE))
+                        WhileMemoLocked(memoPath, { => Assert.True(table:PutValue(1, "original")) })
+                        Assert.True(table:Flush())
+                        Assert.Equal("original", (STRING)table:GetValue(1))
+                    ENDIF
+                    VAR data := BlobData{}{Data := "first", Length := Int32.MaxValue}
+                    WhileMemoLocked(memoPath, { =>
+                        data:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
+                        Assert.True(data:Pointer > 0)
+                    })
+                    data:Data := String{'a', 2050}
+                    data:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
+                    Assert.True(data:Pointer > 0)
+                    Assert.Equal(data:Data, table:Info(DbInfo.BLOB_DIRECT_GET, data))
+                FINALLY
+                    RuntimeState.LockTries := tries
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
         PUBLIC METHOD MemoWriteRetry(driver AS STRING) AS VOID
             WithRddDirectory({dir =>
@@ -3303,13 +3356,12 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     RuntimeState.LastRddError := NULL
                     Assert.Equal("original", (STRING)sharedTable:GetValue(1))
                     IF driver != "DBFNTX"
-                        // An exception during the write must not leave the FPT header locked.
-                        blocker:Lock(0, 1)
-                        TRY
-                            Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
-                        FINALLY
-                            blocker:Unlock(0, 1)
-                        END TRY
+                        // Checked operations and DBFVFP retain bounded retries.
+                        USING VAR scope := IIF(driver == "DBFVFP", NULL, DbStatementReads.BeginCheckedReads())
+                        WhileMemoLocked(memo:Name, { =>
+                            VAR failure := Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
+                            Assert.Equal((DWORD)Gencode.EG_LOCK_TIMEOUT, failure:GenCode)
+                        })
                         RuntimeState.LastRddError := NULL
                     ENDIF
                     Assert.True(sharedTable:PutValue(1, payload))

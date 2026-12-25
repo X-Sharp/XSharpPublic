@@ -11,19 +11,40 @@ USING System.Text
 
 INTERNAL STATIC CLASS RddExtensions
 
-    // Both DBT allocation and the FPT header use a one-byte lock.
-    STATIC METHOD TryMemoLock(SELF stream AS XSharp.IO.DbStream, offset AS INT64) AS LOGIC
+    PRIVATE CONST LockViolation := 33 AS INT // ERROR_LOCK_VIOLATION
+
+    STATIC METHOD IsMemoContention(ex AS Exception) AS LOGIC
+        RETURN ex IS System.IO.IOException .AND. (ex:HResult & 0xFFFF) == LockViolation
+
+    // Only a competing byte-range lock is retryable. SafeLock discards the exception.
+    STATIC METHOD TryMemoLock(SELF stream AS XSharp.IO.DbStream, offset AS INT64, wait AS LOGIC, failure OUT Exception) AS LOGIC
+        VAR file := stream:FileStream
+        failure := NULL
+        IF file == NULL
+            RETURN FALSE
+        ENDIF
         VAR tries := (INT)RuntimeState.LockTries
         REPEAT
-            IF stream:SafeLock(offset, 1)
+            TRY
+                file:Lock(offset, 1)
                 RETURN TRUE
-            ENDIF
-            tries--
-            IF tries > 0
-                System.Threading.Thread.Sleep(1)
-            ENDIF
-        UNTIL tries <= 0
-        RETURN FALSE
+            CATCH ex AS System.IO.IOException WHEN IsMemoContention(ex)
+                IF !wait
+                    tries--
+                    IF tries <= 0
+                        failure := ex
+                        RETURN FALSE
+                    ENDIF
+                ENDIF
+            CATCH ex AS Exception
+                failure := ex
+                RETURN FALSE
+            END TRY
+            System.Threading.Thread.Sleep(1)
+        UNTIL FALSE
+
+    STATIC METHOD CheckedMemoAccess(SELF area AS XSharp.RDD.Workarea) AS LOGIC
+        RETURN area IS XSharp.RDD.DBFVFP .OR. XSharp.RDD.DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
 
     STATIC METHOD SupportsAnsi(SELF dialect as XSharpDialect) AS LOGIC
         SWITCH dialect

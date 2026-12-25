@@ -134,9 +134,9 @@ BEGIN NAMESPACE XSharp.RDD
             VAR blockLen := SELF:ReadMemoLength(blockNbr)
             VAR allocate := blockLen == 0 .OR. nLen / SELF:BlockSize > blockLen / SELF:BlockSize
             IF allocate .AND. SELF:Shared
-                locked := _oStream:TryMemoLock(SELF:_lockScheme:Offset)
+                locked := _oStream:TryMemoLock(SELF:_lockScheme:Offset, FALSE, OUT VAR lockFailure)
                 IF !locked
-                    SELF:Error(FException(), Subcodes.ERDD_INIT_LOCK, Gencode.EG_LOCK_ERROR, "DBTMemo.PutValue")
+                    SELF:Error(lockFailure, Subcodes.ERDD_INIT_LOCK, Gencode.EG_LOCK_ERROR, "DBTMemo.PutValue")
                     RETURN FALSE
                 ENDIF
             ENDIF

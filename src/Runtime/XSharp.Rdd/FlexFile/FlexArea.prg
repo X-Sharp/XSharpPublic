@@ -177,8 +177,12 @@ INTERNAL CLASS FlexArea
         ENDIF
 
     PRIVATE METHOD LockHeader(refreshHeaders AS LOGIC) AS LOGIC
-        IF SELF:Shared .AND. SELF:_lockCount == 0 .AND. !_oStream:TryMemoLock(0)
-            SELF:Error(FException(), Subcodes.ERDD_WRITE_LOCK_TIMEOUT, Gencode.EG_LOCK_TIMEOUT, "FlexArea.LockHeader")
+        IF SELF:Shared .AND. SELF:_lockCount == 0 .AND. !_oStream:TryMemoLock(0, !SELF:_oRdd:CheckedMemoAccess(), OUT VAR failure)
+            IF RddExtensions.IsMemoContention(failure)
+                SELF:Error(failure, Subcodes.ERDD_WRITE_LOCK_TIMEOUT, Gencode.EG_LOCK_TIMEOUT, "FlexArea.LockHeader")
+            ELSE
+                SELF:Error(failure, Subcodes.ERDD_INIT_LOCK, Gencode.EG_LOCK_ERROR, "FlexArea.LockHeader")
+            ENDIF
             RETURN FALSE
         ENDIF
         SELF:_lockCount++

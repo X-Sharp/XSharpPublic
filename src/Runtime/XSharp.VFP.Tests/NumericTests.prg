@@ -28,6 +28,28 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Fact, Trait("Category", "Numeric")];
+        METHOD IntegerTruncation() AS VOID
+            Assert.Equal(3000000000L, (INT64)Int(3000000000.50))
+            Assert.Equal(29, (INT)Int(0.29 * 100))
+            Assert.Equal(-3, (INT)Int(-0.3 / 0.1))
+            Assert.Equal(2, (INT)Int(2.999999999999999))
+            Assert.Equal(-2, (INT)Int(-2.9999999999999996))
+            Assert.Equal(28, (INT)Int(28.999999999999996))
+            Assert.Equal(1, (INT)Int(0.9999999999999999))
+            Assert.Equal(0, (INT)Int(0.9999999999999998))
+            Assert.Equal(29, (INT)Int(0.29000000000 * 100))
+            Assert.Equal(28, (INT)Int(0.290000000000 * 100))
+            Assert.Equal(57000000000L, (INT64)Int(0.57 * 100000000000L))
+            Assert.Equal(56999999999L, (INT64)Int(0.570 * 100000000000L))
+            Assert.Equal(4, (INT)MExec(MCompile("INT(_CAST, 4)")))
+            Assert.Equal(3000000000L, (INT64)MExec(MCompile("INT(3000000000.50)")))
+            Assert.Equal(29, (INT)MExec(MCompile("INT(0.29 * 100)")))
+            Assert.Equal(-3, (INT)MExec(MCompile("INT(-0.3 / 0.1)")))
+            Assert.Equal(2, (INT)MExec(MCompile("INT(2.999999999999999)")))
+            Assert.Equal(-2, (INT)Eval(MCompile("{|x| INT(x)}"), -2.99))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
         METHOD CurrencyRounding() AS VOID
             VerifyCurrencyRounding(-2.25m, -2m, -3m)
             VerifyCurrencyRounding(-0.0001m, 0m, -1m)

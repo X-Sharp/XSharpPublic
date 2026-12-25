@@ -122,6 +122,18 @@ FUNCTION Val(cNumber AS STRING) AS USUAL
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/int/*" />
 [FoxProFunction("INT", FoxFunctionCategory.MathAndNumeric, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Int(nValue IN USUAL) AS USUAL
+    IF UsualType(nValue) == __UsualType.Float
+        // A product or quotient can land one representable step below an integer.
+        // VFP retains the fraction once magnitude and scale exceed 13 digits.
+        VAR number := (FLOAT)nValue
+        VAR magnitude := System.Math.Abs((REAL8)number)
+        VAR nearest := System.Math.Round(magnitude)
+        IF nearest > magnitude .AND. ;
+                System.BitConverter.DoubleToInt64Bits(nearest) - System.BitConverter.DoubleToInt64Bits(magnitude) == 1 .AND. ;
+                (nearest == 1 .OR. magnitude < System.Math.Pow(10.0d, 13 - (INT)number:Decimals))
+            RETURN XSharp.RT.Functions.Integer((FLOAT)System.Math.Round((REAL8)number))
+        ENDIF
+    ENDIF
     RETURN XSharp.RT.Functions.Integer(nValue)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/abs/*" />

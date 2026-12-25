@@ -55,6 +55,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IntegerTruncation(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR int_src (amount N(14,2), rate N(5,2))
+                INSERT INTO int_src VALUES (3000000000.50, 0.29)
+                INSERT INTO int_src VALUES (-3000000000.50, -0.29)
+                FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+                    RunWithFoxParenArrayAccess({ =>
+                        SELECT INT(amount) AS n, INT(rate * 100) AS r, INT(0.3 / 0.1) AS q, INT(3000000000.50) AS bigval ;
+                            FROM int_src WHERE ABS(INT(rate * 100)) = 29 ORDER BY amount INTO CURSOR int_out
+                        VerifyTable(2, "INT uses FoxPro numeric truncation", TRUE, ;
+                            {{-3000000000,-29,3,3000000000},{3000000000,29,3,3000000000}})
+                    }, enabled)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UnionVarchar(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sp_keys (id I)

@@ -16,11 +16,20 @@ The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, t
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
-## Recompiling FoxPro string calls
+## FoxPro string results and NULL
 
-Rebuild applications and libraries that call the previous `XSharp.VFP` signatures of `PADL()`, `PADR()`, `PADC()` or `STR()`. Replacing the runtime alone can cause a `MissingMethodException`.
+Compiled calls to `STR()`, `PADL()`, `PADR()` and `PADC()` return `STRING`, including calls with a `USUAL` value. This preserves the released XSharp signatures and conversions. For example, `STR(.NULL.)` formats zero in a compiled call. To propagate a FoxPro NULL in compiled code, call `StrNullable()`, `PadLNullable()`, `PadRNullable()` or `PadCNullable()`. These return `USUAL`.
 
-`STR()` retains the CLIPPER calling convention and now returns `USUAL` to preserve `.NULL.`. The padding functions return `STRING` for two arguments typed as `STRING` and `INT` or `DWORD`. Their other overloads return `USUAL`. Check for NULL before casting a result to `STRING` for typed member access, as in `((STRING)result):Trim()`.
+The runtime macro compiler binds unqualified calls to these four built-ins to their nullable versions by default in FoxPro. To use the ordinary string functions in newly compiled macros, set `FoxNullableFunctions` to `FALSE` on the active compiler after selecting the dialect.
+
+```xsharp
+VAR compiler := (XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler
+compiler:Options:FoxNullableFunctions := FALSE
+```
+
+Previously compiled codeblocks keep their binding. Qualified calls such as `XSharp.VFP.Functions.Str()` always select the named implementation. FoxPro SQL uses the nullable functions in either mode. This applies to expressions evaluated by SQL. Values already evaluated by the host retain their original semantics.
+
+Applications built against the temporary `USUAL`-returning signatures must be recompiled when moving to the restored `STRING` signatures. Use the nullable functions explicitly where those applications relied on direct NULL propagation.
 
 ## Expression NULL tests
 

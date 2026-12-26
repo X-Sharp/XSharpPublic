@@ -11,6 +11,69 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
     CLASS MacroBindingTests
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "Macro")];
+        METHOD NullableFunctions(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                VAR compiler := (XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler
+                VAR options := compiler:Options
+                VAR previous := options:FoxNullableFunctions
+                TRY
+                    options:FoxNullableFunctions := TRUE
+                    VAR nullable := MCompile("{|n| STR(n)}")
+                    VAR nullType := (DWORD)__UsualType.Null
+                    options:FoxNullableFunctions := FALSE
+                    VAR legacy := MCompile("{|n| STR(n)}")
+                    FOREACH VAR enabled IN <LOGIC>{FALSE,TRUE,FALSE}
+                        options:FoxNullableFunctions := enabled
+                        FOREACH VAR fn IN <STRING>{"sTr","PadL","PADR","padc"}
+                            VAR args := IIF(fn == "sTr","(.NULL.)","(.NULL.,5,'.')")
+                            Assert.Equal(enabled, UsualType(Evaluate(fn+args)) == nullType)
+                            Assert.Equal(nullType, UsualType(Evaluate(fn+"Nullable"+args)))
+                            Assert.Equal((DWORD)__UsualType.String, UsualType(Evaluate("XSharp.VFP.Functions."+fn+args)))
+                        NEXT
+                        Assert.Equal(enabled, UsualType(Evaluate("PADL(STR(.NULL.),12)")) == nullType)
+                        Assert.Equal("  1", (STRING)Evaluate("STR(1,3)"))
+                        Assert.Equal("..x", (STRING)Evaluate("PADL('x',3,'.')"))
+                        Assert.Equal(nullType, UsualType(Eval(nullable,.NULL.)))
+                        Assert.Equal("         0", (STRING)Eval(legacy,.NULL.))
+                        Assert.Equal(enabled, Convert.IsDBNull(compiler:Compile("STR(.NULL.)"):EvalBlock()))
+                        Assert.Throws<XSharp.MacroCompiler.CompilationError>({ => MCompile("PADL('a',2,'x',4)") })
+                    NEXT
+                FINALLY
+                    options:FoxNullableFunctions := previous
+                END TRY
+            }, fox2)
+            RETURN
+
+        [Fact, Trait("Category", "Macro")];
+        METHOD NullableFunctionDefaults() AS VOID
+            VAR options := XSharp.MacroCompiler.MacroOptions.Default
+            Assert.False(options:FoxNullableFunctions)
+            Assert.False(XSharp.MacroCompiler.MacroOptions.VisualObjects:FoxNullableFunctions)
+            Assert.True(XSharp.MacroCompiler.MacroOptions.FoxPro:FoxNullableFunctions)
+            options:Dialect := XSharpDialect.FoxPro
+            Assert.True(options:FoxNullableFunctions)
+            options:FoxNullableFunctions := FALSE
+            RunWithFoxParenArrayAccess({ =>
+                VAR direct := XSharp.MacroCompiler.Compilation.Create<USUAL>(options)
+                VAR fox := XSharp.MacroCompiler.Compilation.Create<USUAL>(XSharp.MacroCompiler.MacroOptions.FoxPro)
+                VAR source := "STR(.NULL.)"
+                VAR args := USUAL[]{0}
+                Assert.Equal("         0", (STRING)direct:Compile(source):Macro:Invoke(args))
+                Assert.True(UsualType(fox:Compile(source):Macro:Invoke(args)) == (DWORD)__UsualType.Null)
+                Assert.False(UsualType(direct:Compile(source):Macro:Invoke(args)) == (DWORD)__UsualType.Null)
+                VAR voOptions := XSharp.MacroCompiler.MacroOptions.VisualObjects
+                voOptions:FoxNullableFunctions := TRUE
+                VAR vo := XSharp.MacroCompiler.Compilation.Create<USUAL>(voOptions)
+                Assert.Equal((DWORD)__UsualType.String, UsualType(vo:Compile("{|v| STR(v)}"):Macro:Invoke(<USUAL>{.NULL.})))
+                options:ParseMode := XSharp.MacroCompiler.ParseMode.Statements
+                VAR script := XSharp.MacroCompiler.Compilation.Create<USUAL>(options)
+                Assert.False(UsualType(script:Compile("RETURN STR(.NULL.)"):Macro:Invoke(args)) == (DWORD)__UsualType.Null)
+                options:FoxNullableFunctions := TRUE
+                Assert.True(UsualType(script:Compile("RETURN STR(.NULL.)"):Macro:Invoke(args)) == (DWORD)__UsualType.Null)
+            }, TRUE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "Macro")];
         METHOD ModOverloads(fox2 AS LOGIC) AS VOID
             RunWithFoxParenArrayAccess({ =>
                 Assert.Equal(1, (INT)Evaluate("MOD(-5,3)"))

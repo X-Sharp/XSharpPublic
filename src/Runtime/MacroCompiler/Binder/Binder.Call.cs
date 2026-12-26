@@ -17,6 +17,16 @@ namespace XSharp.MacroCompiler
         {
             OverloadResult ovRes = null;
 
+            // Redirect only resolved FoxPro built-ins, before overload conversion can discard NULL.
+            if (Options.Dialect == XSharpDialect.FoxPro && Options.FoxNullableFunctions &&
+                expr is IdExpr id && symbol.IsRuntimeFunctionGroup() &&
+                (symbol.FunctionSources() & FunctionSource.FoxPro) != 0 &&
+                (LookupComparer.Equals(id.Name, "STR") || LookupComparer.Equals(id.Name, "PADL") ||
+                 LookupComparer.Equals(id.Name, "PADR") || LookupComparer.Equals(id.Name, "PADC")))
+            {
+                symbol = LookupFullName(XSharpSpecialNames.XSharpVFPFunctionsClass + "." + id.Name + "Nullable") ?? symbol;
+            }
+
             var res = TryBindCall(expr, symbol, args, out self, out writeBack, ref ovRes, Options.Binding);
 
             if (res != null)

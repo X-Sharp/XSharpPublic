@@ -72,6 +72,15 @@ namespace XSharp.MacroCompiler
 
         public bool FoxParenArrayAccess = false;
 
+        private bool? foxNullableFunctions;
+
+        /// <summary>Bind unqualified FoxPro STR and padding calls to their NULL-propagating variants.</summary>
+        public bool FoxNullableFunctions
+        {
+            get => foxNullableFunctions ?? Dialect == XSharpDialect.FoxPro;
+            set => foxNullableFunctions = value;
+        }
+
         public bool AllowMemvarAlias = true;
         public bool AllowDotAccess = true;
 

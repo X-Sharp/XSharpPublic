@@ -743,9 +743,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD NullablePaddingAndStr(disabled AS LOGIC) AS VOID
+        PRIVATE STATIC METHOD RunWithStringOptions(work AS Action, disabled AS LOGIC, nullable AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
+                VAR options := ((XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler):Options
+                VAR previous := options:FoxNullableFunctions
+                TRY
+                    options:FoxNullableFunctions := nullable
+                    Check.Equal(nullable, UsualType(Evaluate("STR(.NULL.)")) == (DWORD)__UsualType.Null)
+                    work()
+                    Check.Equal(nullable, options:FoxNullableFunctions)
+                    Check.Equal(nullable, UsualType(Evaluate("STR(.NULL.)")) == (DWORD)__UsualType.Null)
+                FINALLY
+                    options:FoxNullableFunctions := previous
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE,FALSE), InlineData(FALSE,TRUE), InlineData(TRUE,FALSE), InlineData(TRUE,TRUE)];
+        PUBLIC METHOD NullablePaddingAndStr(disabled AS LOGIC, nullable AS LOGIC) AS VOID
+            RunWithStringOptions({ =>
                 CREATE CURSOR pad_src (id I, txt C(1) NULL, width I NULL, fill C(1) NULL, places I NULL)
                 INSERT INTO pad_src VALUES (1,"x",3,".",0)
                 INSERT INTO pad_src VALUES (2,.NULL.,3,".",.NULL.)
@@ -768,12 +784,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         VerifyTable(1,"Nullable string predicates",TRUE,{{2}})
                     }, fox2)
                 NEXT
-            }, disabled)
+            }, disabled, nullable)
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD NullableFunctionFallback(disabled AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ =>
+        [Theory, InlineData(FALSE,FALSE), InlineData(FALSE,TRUE), InlineData(TRUE,FALSE), InlineData(TRUE,TRUE)];
+        PUBLIC METHOD NullableFunctionFallback(disabled AS LOGIC, nullable AS LOGIC) AS VOID
+            RunWithStringOptions({ =>
                 CREATE CURSOR fallback_src (id I, n I NULL)
                 INSERT INTO fallback_src VALUES (1,1)
                 INSERT INTO fallback_src VALUES (2,.NULL.)
@@ -795,12 +811,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 FINALLY
                     RuntimeState.MacroCompiler := previous
                 END TRY
-            }, disabled)
+            }, disabled, nullable)
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD RuntimeStringNulls(disabled AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ =>
+        [Theory, InlineData(FALSE,FALSE), InlineData(FALSE,TRUE), InlineData(TRUE,FALSE), InlineData(TRUE,TRUE)];
+        PUBLIC METHOD RuntimeStringNulls(disabled AS LOGIC, nullable AS LOGIC) AS VOID
+            RunWithStringOptions({ =>
                 CREATE CURSOR str_key (id I)
                 INSERT INTO str_key VALUES (1)
                 INSERT INTO str_key VALUES (2)
@@ -832,12 +848,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 END TRY
                 DELETE FROM str_arg WHERE ISNULL(RIGHT(result,1))
                 Check.Equal(1,(INT)_TALLY)
-            }, disabled)
+            }, disabled, nullable)
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD NullStringDimensions(disabled AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ =>
+        [Theory, InlineData(FALSE,FALSE), InlineData(FALSE,TRUE), InlineData(TRUE,FALSE), InlineData(TRUE,TRUE)];
+        PUBLIC METHOD NullStringDimensions(disabled AS LOGIC, nullable AS LOGIC) AS VOID
+            RunWithStringOptions({ =>
                 CREATE CURSOR fmt_rows (id I, txt C(6) NULL, n I NULL, w I NULL, d I NULL)
                 INSERT INTO fmt_rows VALUES (1,.NULL.,.NULL.,-1,.NULL.)
                 INSERT INTO fmt_rows VALUES (2,"abcdef",1,.NULL.,19)
@@ -881,7 +897,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 }):SubCode)
                 SELECT id, txt FROM fmt_rows ORDER BY id INTO CURSOR fmt_out
                 VerifyTable(2,"UPDATE stops at the invalid format",TRUE,{{1,"  1"},{2,"abcdef"}})
-            }, disabled)
+            }, disabled, nullable)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

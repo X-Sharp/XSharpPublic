@@ -130,6 +130,37 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, fox2)
             RETURN
 
+        [Fact, Trait("Category", "String")];
+        METHOD StringReturnTypes() AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                LOCAL number := 23 AS USUAL
+                VAR s := Str(number)
+                s := s:Replace("2","4")
+                Assert.Equal("43", s:Trim())
+                Assert.Equal("", Str())
+                Assert.Equal("", Str(1,2,3,4))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Str(1,,2) }):SubCode)
+                Assert.Equal("023", PadL(number,5,"0"):Substring(2))
+                Assert.Equal("23", PadR(number,5u):Trim())
+                Assert.Equal("23", PadC(number,4,"."):Substring(1,2))
+                Assert.Equal(3, PadL("a",3u):Length)
+                Assert.Equal("ab", Left("abc",2):Trim())
+                Assert.Equal("bc", Right("abc",2u):Trim())
+                Assert.Equal(2, Space(2):Length)
+                Assert.Equal(4, Replicate("ab",2):Length)
+
+                LOCAL missing := .NULL. AS USUAL
+                Assert.Equal("         0", Str(missing))
+                Assert.Equal("         1", Str(1,missing))
+                Assert.Equal("  1", Str(1,3,missing))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadL(TRUE,5) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadC("x",5u,"") }):SubCode)
+                Assert.Equal(".NULL", PadL(missing,5,"."))
+                Assert.Equal("NULL.", PadR(missing,5,"."))
+                Assert.Equal(".NULL.", PadC(missing,6,"."))
+            }, TRUE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
         METHOD NullableStr(fox2 AS LOGIC) AS VOID
             RunWithFoxParenArrayAccess({ =>
@@ -287,10 +318,13 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 items[1] := "array"
                 grid[1,2] := "cell"
                 VAR probe := MCompile("{|| FoxArrayProbe(1)}")
+                MemVarPut("STR", items)
                 MemVarPut("SPACE", items)
                 MemVarPut("FoxArrayProbe", items)
                 MemVarPut("FoxGrid", grid)
                 TRY
+                    Assert.Equal("         1", (STRING)Eval(MCompile("{|| STR(1)}")))
+                    Assert.Equal("array", (STRING)Eval(MCompile("{|| STR[1]}")))
                     Assert.Equal(" ", (STRING)Eval(MCompile("{|| SPACE(1)}")))
                     Assert.Equal("array", (STRING)Eval(MCompile("{|| SPACE[1]}")))
                     Assert.Equal("cell", (STRING)Eval(MCompile("{|| FoxGrid(1,2)}")))
@@ -298,6 +332,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     Assert.Equal("changed", (STRING)grid[2,1])
                     Assert.Equal("array", (STRING)Eval(probe))
                 FINALLY
+                    MemVarRelease("STR")
                     MemVarRelease("SPACE")
                     MemVarRelease("FoxGrid")
                     MemVarRelease("FoxArrayProbe")
@@ -343,7 +378,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Space(16777185) }):SubCode)
             Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Replicate("aa",8388593) }):SubCode)
             Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadR("a",16777185) }):SubCode)
-            Assert.Equal(237, ((STRING)Str(1,237)):Length)
+            Assert.Equal(237, Str(1,237):Length)
             RETURN
 
 		[Fact, Trait("Category", "String")];
@@ -606,9 +641,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(",", SET("POINT") )
                 Assert.Equal(".", SET("SEPARATOR") )
 
-                Assert.Equal("123,456", ((STRING)Str(123.456, 10,3)):Trim() )
+                Assert.Equal("123,456", Str(123.456, 10,3):Trim() )
                 SET("POINT","_")
-                Assert.Equal("123_456", ((STRING)Str(123.456, 10,3)):Trim() )
+                Assert.Equal("123_456", Str(123.456, 10,3):Trim() )
 
                 Set(Set.Point, dwOldPoint)
                 Set(Set.Separator, dwOldSep)

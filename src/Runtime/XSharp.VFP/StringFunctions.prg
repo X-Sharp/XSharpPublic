@@ -438,26 +438,43 @@ FUNCTION Transform( uValue AS USUAL ) AS STRING
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/str/*" />
 [FoxProFunction("STR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION Str(nNumber, nLength, nDecimals) AS USUAL CLIPPER
-    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, PCount())
+FUNCTION Str(nNumber, nLength, nDecimals) AS STRING CLIPPER
+    IF !VfpStrFormat.CheckArguments(PCount(), nLength)
+        RETURN ""
+    ENDIF
+    Default(REF nLength, 10)
+    Default(REF nDecimals, 0)
+    IF nNumber:IsNull .OR. nLength:IsNull .OR. nDecimals:IsNull
+        // Preserve the released STRING API's conversions for legacy callers.
+        RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+    ENDIF
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, VfpStrFormat.Width(nLength))
 
 /// <summary>Formats a number like STR and propagates FoxPro NULL arguments.</summary>
 FUNCTION StrNullable(nNumber, nLength, nDecimals) AS USUAL CLIPPER
-    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, PCount())
+    IF !VfpStrFormat.CheckArguments(PCount(), nLength)
+        RETURN ""
+    ENDIF
+    IF nNumber:IsNull .OR. nLength:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    // VFP checks the width before a NULL decimals argument.
+    Default(REF nLength, 10)
+    VAR width := VfpStrFormat.Width(nLength)
+    IF nDecimals:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    Default(REF nDecimals, 0)
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width)
 
 INTERNAL STATIC CLASS VfpStrFormat
-    INTERNAL STATIC METHOD Format(nNumber AS USUAL, nLength AS USUAL, nDecimals AS USUAL, argCount AS INT) AS USUAL
-        IF argCount < 1 .OR. argCount > 3
-            RETURN ""
-        ENDIF
-        IF argCount == 3 .AND. nLength:IsNil
+    INTERNAL STATIC METHOD CheckArguments(count AS INT, nLength IN USUAL) AS LOGIC
+        IF count == 3 .AND. nLength:IsNil
             THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
         ENDIF
-        // VFP checks the width before a NULL decimals argument.
-        IF nNumber:IsNull .OR. nLength:IsNull
-            RETURN DBNull.Value
-        ENDIF
-        Default(REF nLength, 10)
+        RETURN count >= 1 .AND. count <= 3
+
+    INTERNAL STATIC METHOD Width(nLength IN USUAL) AS INT
         IF !nLength:IsNumeric
             THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
         ENDIF
@@ -465,10 +482,9 @@ INTERNAL STATIC CLASS VfpStrFormat
         IF width < 0 .OR. width > 237
             THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2, VfpStringError.InvalidFormat)
         ENDIF
-        IF nDecimals:IsNull
-            RETURN DBNull.Value
-        ENDIF
-        Default(REF nDecimals, 0)
+        RETURN width
+
+    INTERNAL STATIC METHOD Format(nNumber IN USUAL, nLength IN USUAL, nDecimals IN USUAL, width AS INT) AS STRING
         IF !nDecimals:IsNumeric
             THROW VfpStringArguments.Failure("Str", NAMEOF(nDecimals), 3)
         ENDIF

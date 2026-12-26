@@ -79,14 +79,20 @@ FUNCTION MacroStringCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
         INSERT INTO macro_rows VALUES ("abcdef", IIF(n % 2 == 1, 2.9, 1.9))
     NEXT
 
+    BenchmarkFoxArrayModes({ =>
+        ReportBenchmark("SELECT LEFT(label,qty)+RIGHT(label,qty) AS part FROM macro_rows INTO CURSOR macro_out", ;
+            "macro_out", warmups, iterations, { => VerifyMacroStringCounts() }, FALSE)
+    })
+    RETURN
+
+STATIC FUNCTION BenchmarkFoxArrayModes(measure AS Action) AS VOID
     VAR options := ((XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler):Options
     VAR previous := options:FoxParenArrayAccess
     TRY
         FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
             options:FoxParenArrayAccess := fox2
             Console.WriteLine("  " + IIF(fox2, "/fox2+", "/fox2-"))
-            ReportBenchmark("SELECT LEFT(label,qty)+RIGHT(label,qty) AS part FROM macro_rows INTO CURSOR macro_out", ;
-                "macro_out", warmups, iterations, { => VerifyMacroStringCounts() }, FALSE)
+            measure()
         NEXT
     FINALLY
         options:FoxParenArrayAccess := previous
@@ -100,6 +106,50 @@ STATIC FUNCTION VerifyMacroStringCounts() AS VOID
     DbGoBottom()
     IF ((STRING)FieldGet(1)):TrimEnd() != "af"
         THROW Exception{"Unexpected fractional string count"}
+    ENDIF
+    RETURN
+
+FUNCTION NestedStringsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR str_rows (id I, label C(6), qty N(6,2) NULL)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, "abcdef")
+        FieldPut(3, IIF(n % 4 == 0, (USUAL).NULL., (USUAL)2.9))
+    NEXT
+
+    BenchmarkFoxArrayModes({ =>
+        Console.WriteLine("  Single function")
+        ReportBenchmark("SELECT LEFT(label,qty) FROM str_rows INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { => VerifyStringPart("ab") }, FALSE)
+        Console.WriteLine("  Nested projection")
+        ReportBenchmark("SELECT RIGHT(LEFT(label,qty),1), PADL(STR(id,6),10,'0'), " + ;
+            "LEFT(PADR(label,20),10), RIGHT(REPLICATE(label,3),5) FROM str_rows INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { =>
+                IF (STRING)FieldGet(2) != "0000     1" .OR. (STRING)FieldGet(3) != "abcdef    " .OR. ;
+                    (STRING)FieldGet(4) != "bcdef"
+                    THROW Exception{"Unexpected nested string projection"}
+                ENDIF
+                VerifyStringPart("b")
+            }, FALSE)
+        Console.WriteLine("  Nested predicate")
+        ReportBenchmark("SELECT id FROM str_rows WHERE RIGHT(LEFT(label,qty),1)=='b' INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { =>
+                IF RecCount() != 7500 .OR. (INT)FieldGet(1) != 1
+                    THROW Exception{"Unexpected nested string filter"}
+                ENDIF
+            }, FALSE)
+    })
+    RETURN
+
+STATIC FUNCTION VerifyStringPart(expected AS STRING) AS VOID
+    IF RecCount() != 10000 .OR. (STRING)FieldGet(1) != expected
+        THROW Exception{"Unexpected string projection"}
+    ENDIF
+    DbGoBottom()
+    IF !IsNull(FieldGet(1))
+        THROW Exception{"Expected a NULL string"}
     ENDIF
     RETURN
 

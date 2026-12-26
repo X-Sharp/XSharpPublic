@@ -53,6 +53,53 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NestedStringCalls(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+                    RunWithFoxParenArrayAccess({ =>
+                        SELECT RIGHT(LEFT(Label,Qty),1), PADL(STR(Id,1),3,"0"), LEFT(PADR(Label,7),3), ;
+                            RIGHT(REPLICATE(Label,2),5), PADC(SPACE(Id),4,".") FROM bind_rows INTO CURSOR bind_out
+                        VerifyTable(2, "Nested strings", TRUE, {{NULL,"002","alp","lpha",".  ."}, ;
+                            {"t","001","bet","eta",". .."}})
+                        VAR sql := "SELECT Id FROM bind_rows WHERE RIGHT(LEFT(Label,Qty),1)=='t'"
+                        Verify(sql, {{1}}, 3)
+                        SET OPTIMIZE OFF
+                        Verify(sql, {{1}}, 3)
+                        SET OPTIMIZE ON
+                    }, fox2)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NestedStringBoundaries(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                SELECT RIGHT(LEFT(Label,Id),Id), LEFT(STR(Qty,5,2),5), RIGHT(LEFT(Label,Id+1),1), ;
+                    LEFT(IIF(Id=1,RIGHT(Label,1),"z"),1) FROM bind_rows INTO CURSOR bind_out
+                VerifyTable(2, "Separate SQL operands", TRUE, {{"al",NULL,"p","z"},{"b"," 3.25","e",""}})
+                Check.Equal(1908u, Check.ThrowsAny<Error>({ =>
+                    SELECT Id FROM bind_rows WHERE ISNULL(LEFT(STR(Qty,-1),1)) INTO CURSOR bind_out
+                }):SubCode)
+                VAR calls := System.Collections.Generic.List<INT>{}
+                DifferentialTests.Calls := calls
+                TRY
+                    SELECT Id FROM bind_rows WHERE RIGHT(LEFT(Label,SqlParityProbe(Id)), ;
+                        SqlParityProbe(Id+1))=="al" INTO CURSOR bind_out
+                    VerifyTable(1, "Nested callback order", TRUE, {{2}})
+                    Check.Equal("2,3,1,2", String.Join(",", calls))
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+
+                PRIVATE Label := "orange"
+                CREATE CURSOR m (Label C(6))
+                INSERT INTO m VALUES ("alpha")
+                SELECT RIGHT(LEFT(m.Label,2),1) FROM m INTO CURSOR bind_out
+                VerifyTable(1, "Physical M uses the memory variable", TRUE, {{"r"}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD RepeatedBinding(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 VAR sql := "SELECT Id FROM bind_rows WHERE Qty IS NULL"

@@ -537,6 +537,15 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN token == XTokenType.FN_EVL .AND. Empty(value)
 
+    // Keep a reused buffer private until evaluation succeeds, even on reentry.
+    PRIVATE METHOD TakeArguments() AS USUAL[]
+        VAR values := SELF:_listValues
+        IF values == NULL
+            RETURN USUAL[]{SELF:Items:Count}
+        ENDIF
+        SELF:_listValues := NULL
+        RETURN values
+
     PRIVATE METHOD EvaluateFunction() AS USUAL
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
@@ -595,7 +604,7 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN Round(number, (INT)places)
         END SWITCH
-        VAR arguments := USUAL[]{SELF:Items:Count}
+        VAR arguments := SELF:TakeArguments()
         VAR hasNull := FALSE
         FOR VAR i := 1 TO arguments:Length
             arguments[i] := SELF:Items[i - 1]:Value()
@@ -612,7 +621,11 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         TRY
             IF SELF:ValueEvaluator != NULL
-                RETURN SELF:ValueEvaluator:Eval(arguments)
+                VAR result := SELF:ValueEvaluator:Eval(arguments)
+                IF SELF:ReuseList
+                    SELF:_listValues := arguments
+                ENDIF
+                RETURN result
             ENDIF
             RETURN SELF:EvaluateUnboundFunction(arguments)
         CATCH failure AS Exception WHEN SELF:NullMode != SqlFunctionNullMode.Runtime .AND. ;
@@ -747,9 +760,7 @@ INTERNAL CLASS SqlExpressionPlan
             IF SELF:LiteralList .AND. SELF:_listValues != NULL
                 RETURN SELF:MembershipState(candidate, SELF:_listValues, reusable)
             ENDIF
-            // Keep the buffer private until all arguments and comparisons finish, even on reentry.
-            VAR values := SELF:_listValues ?? USUAL[]{SELF:Items:Count}
-            SELF:_listValues := NULL
+            VAR values := SELF:TakeArguments()
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT

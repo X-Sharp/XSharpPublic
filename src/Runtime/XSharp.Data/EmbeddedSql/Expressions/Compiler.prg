@@ -471,6 +471,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                         node:NullSourceWidth := source?:Width ?? 1
                     ENDIF
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
+                    node:ReuseList := context:ReuseValues .AND. node:NullMode == SqlFunctionNullMode.Runtime
                 ENDIF
             ENDIF
         ELSEIF expression IS SqlBinaryExpressionContext VAR arithmeticExpression

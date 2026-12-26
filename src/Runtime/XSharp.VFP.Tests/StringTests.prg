@@ -139,7 +139,6 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal("43", s:Trim())
                 Assert.Equal("", Str())
                 Assert.Equal("", Str(1,2,3,4))
-                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Str(1,,2) }):SubCode)
                 Assert.Equal("023", PadL(number,5,"0"):Substring(2))
                 Assert.Equal("23", PadR(number,5u):Trim())
                 Assert.Equal("23", PadC(number,4,"."):Substring(1,2))
@@ -153,11 +152,38 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal("         0", Str(missing))
                 Assert.Equal("         1", Str(1,missing))
                 Assert.Equal("  1", Str(1,3,missing))
-                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadL(TRUE,5) }):SubCode)
-                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadC("x",5u,"") }):SubCode)
                 Assert.Equal(".NULL", PadL(missing,5,"."))
                 Assert.Equal("NULL.", PadR(missing,5,"."))
                 Assert.Equal(".NULL.", PadC(missing,6,"."))
+            }, TRUE)
+            RETURN
+
+        [Fact, Trait("Category", "String")];
+        METHOD LegacyStringConversions() AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                LOCAL missing := .NULL. AS USUAL
+                LOCAL emptyArg := NIL AS USUAL
+                Assert.Equal(Str(1,10,2), Str(1,,2))
+                Assert.Equal("   1", Str(TRUE,4))
+                Assert.Equal("   0", Str(FALSE,4))
+                Assert.Equal("  0", Str(emptyArg,3))
+                Assert.Equal(XSharp.RT.Functions.Str(12,"bad",0), Str(12,"bad"))
+                Assert.Equal(XSharp.RT.Functions.Str(1,4,"bad"), Str(1,4,"bad"))
+                Assert.Equal("", Str(1,0,"bad"))
+                Assert.Equal(1908u, Assert.ThrowsAny<Error>({ => Str(missing,238) }):SubCode)
+                Assert.Equal(1908u, Assert.ThrowsAny<Error>({ => Str(1,missing,19) }):SubCode)
+                Assert.Equal(1908u, Assert.ThrowsAny<Error>({ => Str(1,-1,missing) }):SubCode)
+                Assert.Equal("  .T.", PadL(TRUE,5))
+                Assert.Equal(".F.  ", PadR(FALSE,5u))
+                Assert.Equal(" .T. ", PadC(TRUE,5))
+                Assert.Equal("---", PadL(emptyArg,3,"-"))
+                Assert.Equal("---", PadR(emptyArg,3u,"-"))
+                Assert.Equal("---", PadC(emptyArg,3,"-"))
+                Assert.Equal("  x", PadL("x",3,""))
+                Assert.Equal("x  ", PadR("x",3,NULL_STRING))
+                Assert.Equal(" x ", PadC("x",3u,""))
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadL(missing,-1) }):SubCode)
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => PadR(TRUE,UInt32.MaxValue) }):SubCode)
             }, TRUE)
             RETURN
 
@@ -180,6 +206,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal("  1", (STRING)StrNullable(1,3))
                 Assert.Equal("1.2", (STRING)StrNullable(1.23,3,2))
                 Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrNullable(1,,.NULL.) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrNullable(1,,2) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrNullable(TRUE,4) }):SubCode)
 
                 FOREACH VAR args IN <STRING>{".NULL.", ".NULL.,3", "1,.NULL.", "1,3,.NULL.", ;
                     ".NULL.,.NULL.,.NULL.", ".NULL.,-1,19", "'bad',.NULL.", "1,.NULL.,19", ;
@@ -220,6 +248,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal("x  ", (STRING)PadRNullable("x",3))
                 Assert.Equal(" x ", (STRING)PadCNullable("x",3))
                 Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadCNullable("x",3,"") }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadLNullable(TRUE,5) }):SubCode)
 
                 FOREACH VAR fn IN <STRING>{"PADL","PADR","PADC"}
                     FOREACH VAR args IN <STRING>{".NULL.,3", "'x',.NULL.", "'x',3,.NULL.", ".NULL.,3,'.'", ;

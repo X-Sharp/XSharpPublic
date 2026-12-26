@@ -31,25 +31,11 @@ INTERNAL STATIC CLASS VfpStringArguments
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD CheckValue(func AS STRING, uValue IN USUAL) AS VOID
-        IF !IsText(uValue) .AND. !uValue:IsNumeric .AND. !uValue:IsDate .AND. !uValue:IsDateTime .AND. !uValue:IsNull
-            THROW Failure(func, NAMEOF(uValue), 1)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD CheckLength(func AS STRING, nLength AS INT64) AS INT
+    INTERNAL STATIC METHOD CheckPadding(func AS STRING, nLength AS INT64) AS INT
         IF nLength < 0 .OR. nLength > MaxLength
             THROW Failure(func, NAMEOF(nLength), 2)
         ENDIF
         RETURN (INT)nLength
-
-    INTERNAL STATIC METHOD CheckPadding(func AS STRING, uValue IN USUAL, nLength AS INT64, cFillChar AS STRING) AS INT
-        CheckValue(func, uValue)
-        VAR length := CheckLength(func, nLength)
-        IF String.IsNullOrEmpty(cFillChar)
-            THROW Failure(func, NAMEOF(cFillChar), 3)
-        ENDIF
-        RETURN length
 
     INTERNAL STATIC METHOD TryPadding(func AS STRING, uValue IN USUAL, nLength IN USUAL, ;
         cFillChar IN USUAL, length OUT INT, fill OUT STRING) AS LOGIC
@@ -58,11 +44,13 @@ INTERNAL STATIC CLASS VfpStringArguments
             fill := NULL_STRING
             RETURN FALSE
         ENDIF
-        CheckValue(func, uValue)
+        IF !IsText(uValue) .AND. !uValue:IsNumeric .AND. !uValue:IsDate .AND. !uValue:IsDateTime
+            THROW Failure(func, NAMEOF(uValue), 1)
+        ENDIF
         IF !nLength:IsNumeric
             THROW Failure(func, NAMEOF(nLength), 2)
         ENDIF
-        length := CheckLength(func, (INT64)nLength)
+        length := CheckPadding(func, (INT64)nLength)
         IF !IsText(cFillChar)
             THROW Failure(func, NAMEOF(cFillChar), 3)
         ENDIF
@@ -265,13 +253,11 @@ FUNCTION ATLine(cSearch AS STRING, cTarget AS STRING) AS DWORD
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
 [FoxProFunction("PADL", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadL(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadL(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadL(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
 FUNCTION PadL(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadL(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadL(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <summary>Applies PADL with a space fill and propagates FoxPro NULL arguments.</summary>
 FUNCTION PadLNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL
@@ -287,13 +273,11 @@ FUNCTION PadLNullable(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
 [FoxProFunction("PADR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadR(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadR(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadR(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
 FUNCTION PadR(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadR(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadR(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <summary>Applies PADR with a space fill and propagates FoxPro NULL arguments.</summary>
 FUNCTION PadRNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL
@@ -309,13 +293,11 @@ FUNCTION PadRNullable(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
 [FoxProFunction("PADC", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION PadC(uValue AS USUAL, nLength AS INT, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadC(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadC(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
 FUNCTION PadC(uValue AS USUAL, nLength AS DWORD, cFillChar := " " AS STRING) AS STRING
-    VAR length := VfpStringArguments.CheckPadding(__FUNCTION__, uValue, nLength, cFillChar)
-    RETURN XSharp.RT.Functions.PadC(uValue, length, cFillChar)
+    RETURN XSharp.RT.Functions.PadC(uValue, VfpStringArguments.CheckPadding(__FUNCTION__, nLength), cFillChar)
 
 /// <summary>Applies PADC with a space fill and propagates FoxPro NULL arguments.</summary>
 FUNCTION PadCNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL

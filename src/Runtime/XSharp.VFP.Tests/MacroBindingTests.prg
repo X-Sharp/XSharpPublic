@@ -31,6 +31,16 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                             Assert.Equal((DWORD)__UsualType.String, UsualType(Evaluate("XSharp.VFP.Functions."+fn+args)))
                         NEXT
                         Assert.Equal(enabled, UsualType(Evaluate("PADL(STR(.NULL.),12)")) == nullType)
+                        IF enabled
+                            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Evaluate("STR(1,,2)") }):SubCode)
+                            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Evaluate("PADL(.T.,5)") }):SubCode)
+                            Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Evaluate("PADC('x',3,'')") }):SubCode)
+                        ELSE
+                            Assert.Equal(Str(1,10,2), (STRING)Evaluate("STR(1,,2)"))
+                            Assert.Equal("  .T.", (STRING)Evaluate("PADL(.T.,5)"))
+                            Assert.Equal(" x ", (STRING)Evaluate("PADC('x',3,'')"))
+                            Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Evaluate("STR(.NULL.,238)") }):SubCode)
+                        ENDIF
                         Assert.Equal("  1", (STRING)Evaluate("STR(1,3)"))
                         Assert.Equal("..x", (STRING)Evaluate("PADL('x',3,'.')"))
                         Assert.Equal(nullType, UsualType(Eval(nullable,.NULL.)))

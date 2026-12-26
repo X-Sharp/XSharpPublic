@@ -18,7 +18,9 @@ By default the suite also compares ten deterministic seeds each for reads and wr
 
 ## FoxPro string results and NULL
 
-Compiled calls to `STR()`, `PADL()`, `PADR()` and `PADC()` return `STRING`, including calls with a `USUAL` value. This preserves the released XSharp signatures and conversions. For example, `STR(.NULL.)` formats zero in a compiled call. To propagate a FoxPro NULL in compiled code, call `StrNullable()`, `PadLNullable()`, `PadRNullable()` or `PadCNullable()`. These return `USUAL`.
+Compiled calls to `STR()`, `PADL()`, `PADR()` and `PADC()` return `STRING`, including calls with a `USUAL` value. These calls preserve the earlier XSharp conversions. For example, `STR(.NULL.)` formats zero, `STR(1,,2)` uses the default width of ten, and an empty padding fill uses a space. Invalid numeric dimensions still raise errors.
+
+For strict VFP argument checks and FoxPro NULL propagation in compiled code, call `StrNullable()`, `PadLNullable()`, `PadRNullable()` or `PadCNullable()`. These return `USUAL`.
 
 The runtime macro compiler binds unqualified calls to these four built-ins to their nullable versions by default in FoxPro. To use the ordinary string functions in newly compiled macros, set `FoxNullableFunctions` to `FALSE` on the active compiler after selecting the dialect.
 

@@ -439,21 +439,29 @@ FUNCTION Transform( uValue AS USUAL ) AS STRING
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/str/*" />
 [FoxProFunction("STR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Str(nNumber, nLength, nDecimals) AS STRING CLIPPER
-    IF !VfpStrFormat.CheckArguments(PCount(), nLength)
+    IF PCount() < 1 .OR. PCount() > 3
         RETURN ""
     ENDIF
     Default(REF nLength, 10)
     Default(REF nDecimals, 0)
-    IF nNumber:IsNull .OR. nLength:IsNull .OR. nDecimals:IsNull
-        // Preserve the released STRING API's conversions for legacy callers.
+    // Legacy calls check numeric dimensions even when another argument needs RT conversion.
+    VAR width := IIF(nLength:IsNumeric, VfpStrFormat.Width(nLength), -1)
+    VAR places := IIF(nDecimals:IsNumeric, VfpStrFormat.Places(nDecimals), -1)
+    IF width == 0 .AND. nNumber:IsNumeric
+        RETURN ""
+    ENDIF
+    IF !nNumber:IsNumeric .OR. width < 0 .OR. places < 0
         RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
     ENDIF
-    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, VfpStrFormat.Width(nLength))
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width, places)
 
 /// <summary>Formats a number like STR and propagates FoxPro NULL arguments.</summary>
 FUNCTION StrNullable(nNumber, nLength, nDecimals) AS USUAL CLIPPER
-    IF !VfpStrFormat.CheckArguments(PCount(), nLength)
+    IF PCount() < 1 .OR. PCount() > 3
         RETURN ""
+    ENDIF
+    IF PCount() == 3 .AND. nLength:IsNil
+        THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
     ENDIF
     IF nNumber:IsNull .OR. nLength:IsNull
         RETURN DBNull.Value
@@ -465,15 +473,16 @@ FUNCTION StrNullable(nNumber, nLength, nDecimals) AS USUAL CLIPPER
         RETURN DBNull.Value
     ENDIF
     Default(REF nDecimals, 0)
-    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width)
+    VAR places := VfpStrFormat.Places(nDecimals)
+    IF !nNumber:IsNumeric
+        THROW VfpStringArguments.Failure("Str", NAMEOF(nNumber), 1)
+    ENDIF
+    IF width == 0
+        RETURN ""
+    ENDIF
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width, places)
 
 INTERNAL STATIC CLASS VfpStrFormat
-    INTERNAL STATIC METHOD CheckArguments(count AS INT, nLength IN USUAL) AS LOGIC
-        IF count == 3 .AND. nLength:IsNil
-            THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
-        ENDIF
-        RETURN count >= 1 .AND. count <= 3
-
     INTERNAL STATIC METHOD Width(nLength IN USUAL) AS INT
         IF !nLength:IsNumeric
             THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
@@ -484,7 +493,7 @@ INTERNAL STATIC CLASS VfpStrFormat
         ENDIF
         RETURN width
 
-    INTERNAL STATIC METHOD Format(nNumber IN USUAL, nLength IN USUAL, nDecimals IN USUAL, width AS INT) AS STRING
+    INTERNAL STATIC METHOD Places(nDecimals IN USUAL) AS INT
         IF !nDecimals:IsNumeric
             THROW VfpStringArguments.Failure("Str", NAMEOF(nDecimals), 3)
         ENDIF
@@ -492,12 +501,9 @@ INTERNAL STATIC CLASS VfpStrFormat
         IF places < 0 .OR. places > 18
             THROW VfpStringArguments.Failure("Str", NAMEOF(nDecimals), 3, VfpStringError.InvalidFormat)
         ENDIF
-        IF !nNumber:IsNumeric
-            THROW VfpStringArguments.Failure("Str", NAMEOF(nNumber), 1)
-        ENDIF
-        IF width == 0
-            RETURN ""
-        ENDIF
+        RETURN places
+
+    INTERNAL STATIC METHOD Format(nNumber IN USUAL, nLength IN USUAL, nDecimals IN USUAL, width AS INT, places AS INT) AS STRING
         VAR result := XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
         IF places == 0
             IF result:Length == 0 .OR. result[0] != c'*'

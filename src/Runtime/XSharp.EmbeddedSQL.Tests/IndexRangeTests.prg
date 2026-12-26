@@ -8,6 +8,78 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS IndexRangeTests
+        PRIVATE STATIC METHOD WithNtx(disabled AS LOGIC, work AS Action) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR savedOptimize := RuntimeState.Optimize
+                VAR savedDeleted := SetDeleted(FALSE)
+                TRY
+                    SET OPTIMIZE ON
+                    Check.True(DbCreate("points.dbf", {{"id","N",8,0},{"seq","N",5,0},{"stamp","D",8,0}}, "DBFNTX", TRUE, "points"))
+                    VAR ids := <INT>{5, -2, 5, 9, 1, 0}
+                    FOR VAR n := 1 TO ids:Length
+                        DbAppend()
+                        FieldPut(1, ids[n])
+                        FieldPut(2, n)
+                        FieldPut(3, SToD("20250601") + ids[n])
+                    NEXT
+                    DbCommit()
+                    Check.True(DbCreateIndex("points.ntx", "id", {|| FieldGet(1)}, FALSE))
+                    OrdSetFocus(0)
+                    DbGoTo(4)
+                    work()
+                FINALLY
+                    RuntimeState.Optimize := savedOptimize
+                    SetDeleted(savedDeleted)
+                END TRY
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyNtx(predicate AS STRING, expected AS System.Collections.Generic.IList<INT>, eligible := TRUE AS LOGIC) AS VOID
+            VAR seeks := QueryOptimizerIndexSeekCount()
+            VAR position := i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}"
+            __SqlSelect("SELECT seq FROM points WHERE " + predicate + " ORDER BY seq INTO CURSOR matches")
+            Check.Equal(expected:Count, (INT)_TALLY)
+            FOREACH VAR number IN expected
+                Check.Equal(number, (INT)FieldGet(1))
+                DbSkip()
+            NEXT
+            DbCloseArea()
+            DbSelectArea("points")
+            Check.Equal(position, i"{RecNo()}:{Bof()}:{Eof()}:{Found()}:{OrdName()}")
+            Check.Equal(eligible .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), QueryOptimizerIndexSeekCount() > seeks)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NtxEquality(disabled AS LOGIC) AS VOID
+            WithNtx(disabled, { =>
+                VerifyNtx("id=5", <INT>{1,3})
+                VerifyNtx("id==2", INT[]{0})
+                VerifyNtx("id=0", <INT>{6}, FALSE)
+                VerifyNtx("id=5.1", INT[]{0}, FALSE)
+                VerifyNtx("id=5.0", <INT>{1,3}, FALSE)
+                VerifyNtx("seq=2", <INT>{2}, FALSE)
+                OrdSetFocus(1)
+                Check.True(DbSeek(5))
+                VerifyNtx("id=9", <INT>{4})
+                OrdScope(0, 5)
+                VerifyNtx("id=5", <INT>{1,3}, FALSE)
+                Check.Equal(5, (INT)OrdScope(0))
+                OrdScope(0, NIL)
+                DbGoTo(1)
+                DbDelete()
+                SetDeleted(TRUE)
+                VerifyNtx("id=5", <INT>{3})
+                SetDeleted(FALSE)
+                DbClearIndex()
+                Check.True(DbCreateIndex("dates.ntx", "stamp", {|| FieldGet(3)}, FALSE))
+                VerifyNtx("stamp={^2025-06-06}", <INT>{1,3})
+                DbClearIndex()
+                Check.True(DbCreateIndex("unique.ntx", "id", {|| FieldGet(1)}, TRUE))
+                OrdSetFocus(0)
+                VerifyNtx("id=5", <INT>{1,3}, FALSE)
+            })
+            RETURN
+
         PRIVATE STATIC METHOD WithRows(disabled AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR savedOptimize := RuntimeState.Optimize

@@ -43,7 +43,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN FALSE
 
     PRIVATE STATIC METHOD ExactKeyType(meta AS SqlIndexFieldMetadata, tag AS SqlIndexTagMatch) AS STRING
-        RETURN IIF(HasExactKey(tag, meta:FieldType, meta:FieldLength, meta:NullableField), meta:FieldType, NULL)
+        RETURN IIF(!tag:TypedSeek .AND. HasExactKey(tag, meta:FieldType, meta:FieldLength, meta:NullableField), meta:FieldType, NULL)
 
     PRIVATE STATIC METHOD IsExactLiteral(fieldType AS STRING, expression AS SqlExpressionContext, value AS OBJECT) AS LOGIC
         IF fieldType == NULL
@@ -311,6 +311,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(tableName, target:CanonicalExpression, ;
             target:IsSimpleField, target:ExpectedPrefixWidth, target:IsDeletedExpression, ;
             FALSE, allowNotDeleted) AS SqlIndexTagMatch
+        IF tagMatch == NULL .AND. target:IsSimpleField .AND. (opText == XTokenType.EQ .OR. opText == XTokenType.EEQ)
+            IF meta:FieldType == "N" .AND. !(invariantValue IS LONG)
+                RETURN NULL
+            ENDIF
+            tagMatch := SqlIndexHelper.FindTypedOrder(RuntimeState.DataSession:CurrentWorkarea, meta:FieldPosition)
+        ENDIF
         IF tagMatch == NULL
             RETURN NULL
         ENDIF

@@ -289,6 +289,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             SqlWorkarea.GoTopChecked(cloneRdd)
         FINALLY
             saved:Restore()
+            baseRdd:Found := saved:Found
         END TRY
         RETURN
 
@@ -322,6 +323,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 TRY
                     IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd)
                         saved:RestoreIfChanged()
+                        rdd:Found := saved:Found
                     ENDIF
                 CATCH failure AS Exception
                     SqlCleanup.RecordFailure(REF failures, failure)

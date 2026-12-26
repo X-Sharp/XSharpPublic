@@ -89,11 +89,13 @@ PUBLIC STATIC CLASS SqlRddDrivers
             CASE "CSV"
             CASE "TSV"
                 RETURN SqlRddCapabilities.Sequential
+            CASE "DBFNTX"
+                RETURN SqlRddCapabilities.AutoOpen | SqlRddCapabilities.IndependentReaders | ;
+                    SqlRddCapabilities.Write | SqlRddCapabilities.StableFields | SqlRddCapabilities.TypedSeek
             CASE "CAVODBF"
             CASE "DBF"
             CASE "DBFCDX"
             CASE "DBFVFP"
-            CASE "DBFNTX"
             CASE "DBFDBT"
             CASE "DBFFPT"
             CASE "DBFMEMO"

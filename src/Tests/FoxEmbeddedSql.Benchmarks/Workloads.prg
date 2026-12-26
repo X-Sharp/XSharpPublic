@@ -19,6 +19,14 @@ FUNCTION NtxAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     Console.WriteLine("  DBFNTX aggregate")
     ReportBenchmark("SELECT COUNT(1) AS total FROM ntx_data INTO CURSOR hits", "hits", warmups, iterations, ;
         { => VerifyResultCount(20000) }, FALSE)
+    DbSelectArea("ntx_data")
+    IF !DbCreateIndex(path + ".ntx", "id", {|| FieldGet(1)}, FALSE)
+        THROW Exception{"Cannot create NTX order"}
+    ENDIF
+    OrdSetFocus(0)
+    Console.WriteLine("  DBFNTX equality")
+    ReportBenchmark("SELECT COUNT(*) AS total FROM ntx_data WHERE id=4001 INTO CURSOR hits", "hits", warmups, iterations, ;
+        { => VerifyResultCount(2) }, FALSE)
     RETURN
 
 FUNCTION SourceAndSchemaSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID

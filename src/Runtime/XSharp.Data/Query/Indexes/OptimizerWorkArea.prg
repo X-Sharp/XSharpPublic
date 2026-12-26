@@ -20,7 +20,6 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
     PRIVATE _area AS SqlWorkAreaScope
     PRIVATE _opened AS SqlOwnedCursor
     PRIVATE _position AS SqlRecordPosition
-    PRIVATE _found AS LOGIC
     PRIVATE _filter AS DbFilterInfo
 
     INTERNAL STATIC METHOD TryEnter(tableName AS STRING, scope OUT SqlOptimizerWorkAreaScope) AS LOGIC
@@ -57,7 +56,6 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
                 ENDIF
                 SqlWorkarea.SelectAreaFast(rdd:Area)
                 captured:_position := SqlRecordPosition{rdd}
-                captured:_found := rdd:Found
             ENDIF
             captured:SavedOrder := SqlWorkarea.CurrentOrder(rdd)
             IF rdd IS Workarea VAR workarea
@@ -149,7 +147,7 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         CATCH failure AS Exception
             SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
-        rdd:Found := SELF:_found
+        rdd:Found := SELF:_position:Found
         RETURN
 END CLASS
 

@@ -200,7 +200,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR saved := SqlRecordPosition{area}
-            VAR wasFound := area:Found
             LOCAL readFailure := NULL AS Exception
             TRY
                 LOCAL innerBitmap := NULL AS RecordBitmap
@@ -254,7 +253,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW
             FINALLY
                 VAR focus := SqlOrderScope{}
-                focus:RestoreProbe(saved, wasFound, readFailure)
+                focus:RestoreProbe(saved, readFailure)
             END TRY
         FINALLY
             areaScope:Restore()
@@ -315,7 +314,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR saved := SqlRecordPosition{area}
-        VAR wasFound := area:Found
         VAR focus := SqlOrderScope{}
         LOCAL readFailure := NULL AS Exception
         LOCAL savedDeleted := SetDeleted() AS LOGIC
@@ -342,7 +340,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         FINALLY
             SetDeleted(savedDeleted)
-            focus:RestoreProbe(saved, wasFound, readFailure)
+            focus:RestoreProbe(saved, readFailure)
         END TRY
 
     INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;

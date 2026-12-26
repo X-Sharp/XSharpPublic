@@ -31,6 +31,7 @@ PUBLIC CLASS SqlIndexTagMatch
     PUBLIC PrefixWidth AS INT
     PUBLIC IsNotDeletedFiltered AS LOGIC
     PUBLIC KeyCodeBlock AS ICodeblock
+    INTERNAL TypedSeek AS LOGIC
 END CLASS
 
 /// <summary>
@@ -106,6 +107,36 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
     /// Returns TRUE when the given orderNumber in the currently selected workarea
     /// is a non-unique, unfiltered, unscoped simple-field key matching fieldName.
     /// </summary>
+    // Typed seeks use ordinary RDD values. They never authorize CDX byte keys,
+    // prefix comparisons, or eliding the SQL residual predicate.
+    INTERNAL STATIC METHOD FindTypedOrder(rdd AS IRdd, fieldPos AS INT) AS SqlIndexTagMatch
+        IF !SqlRddDrivers.Capabilities(rdd):HasFlag(SqlRddCapabilities.TypedSeek) .OR. ;
+            !SqlSourceStability.IsStableFieldSource(rdd) .OR. fieldPos <= 0
+            RETURN NULL
+        ENDIF
+        VAR field := rdd:GetField(fieldPos)
+        IF field == NULL .OR. field:IsNullable .OR. field:Flags:HasFlag(DBFFieldFlags.Binary) .OR. ;
+            !(field:FieldType == DbFieldType.Date .OR. (field:FieldType == DbFieldType.Number .AND. ;
+              field:Decimals == 0 .AND. field:Length <= 9 .AND. RuntimeState.FloatDelta == 0))
+            RETURN NULL
+        ENDIF
+        VAR orders := GetOrderIntDirect(rdd, DBOI_ORDERCOUNT)
+        FOR VAR number := 1 TO orders
+            IF !IsSimpleFieldOrderNumber(number, field:Name) .OR. (LOGIC)DbOrderInfo(DBOI_ISDESC, "", number)
+                LOOP
+            ENDIF
+            VAR keyType := (INT)DbOrderInfo(DBOI_KEYTYPE, "", number)
+            VAR length := (INT)DbOrderInfo(DBOI_KEYSIZE, "", number)
+            IF length != field:Length .OR. (INT)DbOrderInfo(DBOI_KEYDEC, "", number) != 0 .OR. ;
+               !IIF(field:FieldType == DbFieldType.Date, keyType == (INT)__UsualType.Date, ;
+                    keyType == (INT)__UsualType.Long .OR. keyType == (INT)__UsualType.Float)
+                LOOP
+            ENDIF
+            RETURN SqlIndexTagMatch{}{OrderNumber := number, MatchKind := SqlIndexMatchKind.SimpleField, ;
+                KeyType := keyType, KeySize := length, TypedSeek := TRUE}
+        NEXT
+        RETURN NULL
+
     PRIVATE STATIC METHOD IsSimpleFieldOrderNumber(orderNumber AS LONG, fieldName AS STRING) AS LOGIC
         IF !TryValidateOrderBase(orderNumber, FALSE, OUT VAR keyExpression, OUT VAR _)
             RETURN FALSE

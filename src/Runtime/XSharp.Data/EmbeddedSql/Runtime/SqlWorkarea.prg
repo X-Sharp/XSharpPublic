@@ -121,7 +121,7 @@ INTERNAL STRUCTURE SqlOrderScope
         END TRY
         RETURN
 
-    INTERNAL METHOD RestoreProbe(saved AS SqlRecordPosition, wasFound AS LOGIC, readFailure AS Exception) AS VOID
+    INTERNAL METHOD RestoreProbe(saved AS SqlRecordPosition, readFailure AS Exception) AS VOID
         LOCAL failures := NULL AS List<Exception>
         TRY
             SELF:Restore()
@@ -134,7 +134,7 @@ INTERNAL STRUCTURE SqlOrderScope
             SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
         TRY
-            saved:Rdd:Found := wasFound
+            saved:Rdd:Found := saved:Found
         CATCH failure AS Exception
             SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
@@ -378,7 +378,6 @@ INTERNAL STATIC CLASS SqlWorkarea
     INTERNAL STATIC METHOD RunIndexProbe(rdd AS IRdd, work AS Func<LOGIC>, order := 0 AS LONG) AS LOGIC
         USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(rdd:Area)
         VAR saved := SqlRecordPosition{rdd}
-        VAR wasFound := rdd:Found
         VAR focus := SqlOrderScope{}
         LOCAL readFailure := NULL AS Exception
         TRY
@@ -390,7 +389,7 @@ INTERNAL STATIC CLASS SqlWorkarea
             readFailure := failure
             THROW
         FINALLY
-            focus:RestoreProbe(saved, wasFound, readFailure)
+            focus:RestoreProbe(saved, readFailure)
         END TRY
 
     INTERNAL STATIC METHOD PositionVisibleRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC

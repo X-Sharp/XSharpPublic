@@ -13,12 +13,14 @@ INTERNAL STRUCTURE SqlRecordPosition
     PRIVATE _record AS LONG
     PRIVATE _bof AS LOGIC
     PRIVATE _eof AS LOGIC
+    INTERNAL Found AS LOGIC
 
     INTERNAL CONSTRUCTOR(source AS IRdd)
         SELF:Rdd := source
         SELF:_record := (LONG)source:RecNo
         SELF:_bof := source:BoF
         SELF:_eof := source:EoF
+        SELF:Found := source:Found
         RETURN
 
     INTERNAL METHOD RestoreIfChanged() AS VOID
@@ -36,7 +38,6 @@ END STRUCTURE
 INTERNAL STRUCTURE SqlSubqueryPosition
     PRIVATE _area AS SqlWorkAreaScope
     PRIVATE _saved AS SqlRecordPosition
-    PRIVATE _found AS LOGIC
 
     INTERNAL STATIC METHOD TryEnter(table AS STRING, position OUT SqlSubqueryPosition, rdd OUT IRdd) AS LOGIC
         position := SqlSubqueryPosition{}
@@ -45,7 +46,6 @@ INTERNAL STRUCTURE SqlSubqueryPosition
         ENDIF
         TRY
             position:_saved := SqlRecordPosition{rdd}
-            position:_found := rdd:Found
         CATCH
             position:_area:Restore()
             THROW
@@ -58,7 +58,7 @@ INTERNAL STRUCTURE SqlSubqueryPosition
         FINALLY
             SELF:_area:Restore()
         END TRY
-        SELF:_saved:Rdd:Found := SELF:_found
+        SELF:_saved:Rdd:Found := SELF:_saved:Found
         RETURN
 END STRUCTURE
 

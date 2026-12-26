@@ -134,6 +134,53 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 table:PutValue(4, DateTime.Today)
             NEXT
 
+        PRIVATE STATIC METHOD CheckKeyCount(table AS DbfNtx, expected AS DWORD) AS VOID
+            VAR record := table:RecNo
+            Assert.Equal(expected, (DWORD)table:OrderInfo(DBOI_KEYCOUNT, DbOrderInfo{}))
+            Assert.Equal(record, table:RecNo)
+            RETURN
+
+        [Fact, Trait("DbfNtx", "Orders")];
+        METHOD KeyCountAndPosition() AS VOID
+            SELF:WithIndex(SELF:TempFileName(), TRUE, { table =>
+                CheckKeyCount(table, 0)
+                AppendData(table)
+                Assert.True(table:GoTop())
+                Assert.True(table:Skip(-1))
+                Assert.True(table:BoF)
+                CheckKeyCount(table, 5)
+                Assert.True(table:GoBottom())
+                Assert.True(table:Skip(1))
+                Assert.True(table:EoF)
+                CheckKeyCount(table, 5)
+                Assert.True(table:Seek(DbSeekInfo{}{Value := 3}))
+                Assert.Equal(3u, (DWORD)table:OrderInfo(DBOI_POSITION, DbOrderInfo{}{Order := 1}))
+                Assert.Equal(4u, table:RecNo)
+                table:OrderInfo(DBOI_SCOPETOP, DbOrderInfo{}{Result := 2})
+                table:OrderInfo(DBOI_SCOPEBOTTOM, DbOrderInfo{}{Result := 4})
+                CheckKeyCount(table, 3)
+                table:OrderInfo(DBOI_SCOPETOPCLEAR, DbOrderInfo{})
+                table:OrderInfo(DBOI_SCOPEBOTTOMCLEAR, DbOrderInfo{})
+                Assert.True(table:SetFilter(DbFilterInfo{}{FilterText := "ID > 1"}))
+                CheckKeyCount(table, 4)
+                Assert.True(table:ClearFilter())
+                AppendData(table)
+                CheckKeyCount(table, 10)
+            })
+            RETURN
+
+        [Theory, InlineData("NAME"), InlineData("BIRTHDAY")];
+        METHOD DescendingKeyCount(expression AS STRING) AS VOID
+            SELF:WithIndex(SELF:TempFileName(), TRUE, { table =>
+                AppendData(table)
+                Assert.True(table:OrderCondition(DbOrderCondInfo{}{Descending := TRUE}))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := SELF:TempFileName() + ".ntx", ;
+                    Expression := expression, Unique := TRUE}))
+                Assert.True(table:GoTop())
+                CheckKeyCount(table, (DWORD)IIF(expression == "NAME", 5, 1))
+            })
+            RETURN
+
         [Fact, Trait("DbfNtx", "CreateAppend")];
         METHOD CreateAppend() AS VOID
             VAR name := SELF:TempFileName()

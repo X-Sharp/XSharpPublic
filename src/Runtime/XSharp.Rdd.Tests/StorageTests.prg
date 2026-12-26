@@ -117,6 +117,46 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD CheckFailedNtxQueries(table AS DBF, bag AS STRING) AS VOID
+            VAR record := table:RecNo
+            VAR found := table:Found
+            VAR deleted := RuntimeState.Deleted
+            TRY
+                FOR VAR mode := 0 TO 3
+                    SWITCH mode
+                    CASE 1
+                        RuntimeState.Deleted := TRUE
+                    CASE 2
+                        RuntimeState.Deleted := FALSE
+                        Assert.True(table:SetFilter(DbFilterInfo{}{FilterText := "City != 'AA'"}))
+                    CASE 3
+                        Assert.True(table:ClearFilter())
+                        table:OrderInfo(DBOI_SCOPETOP, DbOrderInfo{}{Result := "BB"})
+                    END SWITCH
+                    FOREACH VAR operation IN <DWORD>{DBOI_KEYCOUNT, DBOI_POSITION}
+                        VAR request := DbOrderInfo{}
+                        IF mode == 1
+                            request:Order := 2
+                        ENDIF
+                        USING VAR fault := DbfWriteFault{table, IIF(mode == 0, 1, 3)}
+                        table:OrderInfo(operation, request)
+                        AssertWriteFailure(table, fault)
+                        Assert.Equal(record, table:RecNo)
+                        Assert.Equal(found, table:Found)
+                        Assert.Equal("ZZ", ((STRING)table:GetValue(1)):Trim())
+                    NEXT
+                NEXT
+                USING VAR failure := DbfWriteFault{table}
+                Assert.False(table:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                AssertWriteFailure(table, failure)
+                Assert.Equal(1, Convert.ToInt32(table:OrderInfo(DBOI_NUMBER, DbOrderInfo{})))
+            FINALLY
+                RuntimeState.Deleted := deleted
+                table:ClearFilter()
+                table:OrderInfo(DBOI_SCOPETOPCLEAR, DbOrderInfo{})
+            END TRY
+            RETURN
+
         [Theory, InlineData("DBFNTX", FALSE), InlineData("DBFNTX", TRUE), ;
             InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE)];
         PUBLIC METHOD IndexedSaveRecovery(driver AS STRING, shared AS LOGIC) AS VOID
@@ -167,6 +207,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                             Assert.True(table:Delete())
                         ELSE
                             Assert.True(table:PutValue(1, IIF(operation == "duplicate", "AA", "ZZ")))
+                        ENDIF
+                        IF driver == "DBFNTX" .AND. (operation == "commit" .OR. operation == "append" .OR. operation == "retry")
+                            CheckFailedNtxQueries(table, second)
                         ENDIF
                         BEGIN USING VAR fault := DbfWriteFault{table, IIF(operation == "retry", 1, 10)}
                             DO CASE

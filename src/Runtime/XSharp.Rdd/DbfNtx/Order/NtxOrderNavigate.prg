@@ -30,7 +30,9 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                 IF SELF:_Scopes[BOTTOMSCOPE]:IsSet
                     result := SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPEBOTTOM)
                 ELSE
-                    SELF:_oRdd:GoCold()
+                    IF !SELF:_oRdd:GoCold()
+                        RETURN FALSE
+                    ENDIF
                     SELF:_oRdd:Top := FALSE
                     SELF:_oRdd:Bottom := TRUE
                     locked := SELF:_lockForRead()
@@ -56,7 +58,9 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             LOCAL result AS LOGIC
             locked := FALSE
             TRY
-                SELF:_oRdd:GoCold()
+                IF !SELF:_oRdd:GoCold()
+                    RETURN FALSE
+                ENDIF
 
                 IF SELF:_Scopes[TOPSCOPE]:IsSet
                     result := SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPETOP)
@@ -152,7 +156,9 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
             TRY
                 orgToSkip := nToSkip
-                SELF:_oRdd:GoCold()
+                IF !SELF:_oRdd:GoCold()
+                    RETURN FALSE
+                ENDIF
                 locked := SELF:_lockForRead()
                 IF !locked
                     RETURN FALSE
@@ -306,17 +312,18 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
 
 
-        PRIVATE METHOD _getScopePos() AS DWORD
+        PRIVATE METHOD _getScopePos(position OUT DWORD) AS LOGIC
+            position := 0
             LOCAL first AS DWORD
             LOCAL last AS DWORD
             IF SELF:_Scopes[TOPSCOPE]:IsSet
                 IF SELF:__Compare(SELF:_currentvalue:Key, SELF:_Scopes[TOPSCOPE]:Buffer, SELF:_Scopes[TOPSCOPE]:Size) < 0
-                    RETURN 0
+                    RETURN TRUE
                 ENDIF
             ENDIF
             IF SELF:_Scopes[BOTTOMSCOPE]:IsSet
                 IF SELF:__Compare(SELF:_currentvalue:Key, SELF:_Scopes[BOTTOMSCOPE]:Buffer, SELF:_Scopes[BOTTOMSCOPE]:Size) > 0
-                    RETURN 0
+                    RETURN TRUE
                 ENDIF
             ENDIF
             first := 0
@@ -325,15 +332,15 @@ BEGIN NAMESPACE XSharp.RDD.NTX
                 NOP
             ENDDO
             IF SELF:_Scopes[TOPSCOPE]:IsSet
-                SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPETOP)
+                IF !SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPETOP)
+                    RETURN FALSE
+                ENDIF
                 DO WHILE SELF:_findItemPos(REF first, FALSE)
                     NOP
                 ENDDO
             ENDIF
-            IF last > first
-            RETURN last - first + 1
-            ENDIF
-            RETURN first - last + 1
+            position := IIF(last > first, last - first + 1, first - last + 1)
+            RETURN TRUE
 
 
         INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC

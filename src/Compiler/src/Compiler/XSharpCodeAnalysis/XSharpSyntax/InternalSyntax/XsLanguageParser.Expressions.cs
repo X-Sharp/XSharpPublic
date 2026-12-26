@@ -958,6 +958,10 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 return null;
             }
+            if (PeekKind(typeEnd + 1) == XsSyntaxKind.LPAREN && PeekKind(typeEnd + 2) == XsSyntaxKind.RPAREN)
+            {
+                return null;        // (f)(): '()' is no operand, the delegate f is called
+            }
             // IsTypeCastAllowed's quick check: InputStream.La(3) == RPAREN && XSharpLexer.IsType(InputStream.La(2))
             bool quickCheck = IsTypeKeyword(first) && typeEnd == 2;
             int operandAt = typeEnd + 1;
@@ -1011,7 +1015,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// SELECT (a), ORDERBY (x) DESCENDING; where the rest of the query still parses ANTLR casts them, IN (l) WHERE (c) SELECT x),
         /// except where no clause can start behind them because the expression ends there (SELECT (INT)
         /// group, SELECT (c) into, BY (INT) into followed by the end of the statement, ')', ']', '}' or ','; ASCENDING and DESCENDING
-        /// end an ordering without anything behind them and stay no operand). Which tokens can follow the soft-keyword operand
+        /// end an ordering without anything behind them and are the operand only of a cast to a type keyword). Which tokens can follow the soft-keyword operand
         /// depends on the clause around it (<see cref="CanFollowOperandHere"/>: WHERE (LOGIC) record SELECT c, FOR VAR i := (INT)
         /// record TO 10). AWAIT is the operand when it is the operator (<see cref="IsAwaitOperatorAt"/>: (INT) AWAIT t), ASYNC when it
         /// starts an anonymous method (<see cref="IsAnonymousMethodAt"/>: (Func&lt;Task&gt;) ASYNC DELEGATE() {...}), FROM when it
@@ -1037,7 +1041,12 @@ namespace XSharp.Syntax.InternalSyntax
             if (_queryDepth > 0 && IsQueryClauseKeyword(kind))
             {
                 // a clause keyword starts the next clause, unless the expression ends right behind it (no clause has nothing behind its keyword)
-                return kind is not (XsSyntaxKind.ASCENDING or XsSyntaxKind.DESCENDING) && IsExpressionEndKind(PeekKind(offset + 1));
+                if (kind is XsSyntaxKind.ASCENDING or XsSyntaxKind.DESCENDING)
+                {
+                    // (INT) is no value that could be ordered: ORDERBY (INT) descending SELECT z orders by the variable
+                    return PeekKind(offset - 1) == XsSyntaxKind.RPAREN && IsTypeKeyword(PeekKind(offset - 2)) && PeekKind(offset - 3) == XsSyntaxKind.LPAREN;
+                }
+                return IsExpressionEndKind(PeekKind(offset + 1));
             }
             // the soft keyword starts an expression of several tokens, it is no name. Only GLOBAL in front of '::' is an alias here:
             // behind any other keyword ::Name can be the member of SELF (TO (n) STEP ::nStep, CASE (c) WHEN ::lOk)
@@ -2111,7 +2120,7 @@ namespace XSharp.Syntax.InternalSyntax
                         // The generic arguments of a name in a member value (B := Dictionary<ValueTuple<a, b>, c>{}) are skipped
                         // whole, by the rule that makes a name in an expression generic (IsAtGenericArgumentsInExpression); their
                         // commas are no member separators. A comparison (A := x < y, B := 1) is no generic argument list.
-                        if (i > offset && IsIdentifierLike(PeekKind(i - 1)) && ScanTypeArgumentList(i, out int end) && IsGenericNameFollower(PeekKind(end)))
+                        if (i > offset && IsIdentifierLike(PeekKind(i - 1)) && ScanTypeArgumentList(i, out int end) && IsGenericNameEndAt(end))
                         {
                             i = end - 1;
                         }
@@ -2173,8 +2182,8 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// XSharp.g4 1025 collectioninitializer and 1018 complexInitExpr: '{' initializerMember {',' initializerMember} '}';
         /// 1021 initializerMember: complexInitExpr | expression. An element that starts with '{' is a nested collection initializer
-        /// unless it is empty ({}, a literal array: complexInitExpr needs a member) or a codeblock or lambda. A missing element
-        /// is a missing name. Resync: the closing '}'.
+        /// unless it is empty ({}, a literal array: complexInitExpr needs a member), has an omitted element ({1, , 2}, a literal array as
+        /// well: <see cref="HasOmittedElementAt"/>) or is a codeblock or lambda. A missing element is a missing name. Resync: the closing '}'.
         /// </summary>
         private CollectionInitializerExpressionSyntax ParseCollectionInitializer()
         {
@@ -2202,7 +2211,7 @@ namespace XSharp.Syntax.InternalSyntax
                 {
                     elements.Add(CreateMissingName());
                 }
-                else if (CurrentKind == XsSyntaxKind.LCURLY && PeekKind(1) != XsSyntaxKind.RCURLY && !IsCodeblockOrLambdaAt(0))
+                else if (CurrentKind == XsSyntaxKind.LCURLY && PeekKind(1) != XsSyntaxKind.RCURLY && !IsCodeblockOrLambdaAt(0) && !HasOmittedElementAt(0))
                 {
                     elements.Add(ParseCollectionInitializer());
                 }
@@ -2219,6 +2228,42 @@ namespace XSharp.Syntax.InternalSyntax
             LeaveBracketContext(context);
             var close = EatToken(XsSyntaxKind.RCURLY);
             return XsSyntaxFactory.CollectionInitializerExpression(open, _pool.ToListAndFree(elements), close);
+        }
+
+        /// <summary>
+        /// Speculative scan (nothing is consumed): the braces that open at <paramref name="offset"/> have an omitted element ({1, , 2},
+        /// {, 1}, {1, }), which only XSharp.g4 literalArray allows. False for braces that are not closed.
+        /// </summary>
+        private bool HasOmittedElementAt(int offset)
+        {
+            int depth = 0;
+            bool omitted = false;
+            for (int i = offset; ; i++)
+            {
+                switch (PeekKind(i))
+                {
+                    case XsSyntaxKind.LCURLY:
+                    case XsSyntaxKind.LPAREN:
+                    case XsSyntaxKind.LBRKT:
+                        depth++;
+                        omitted |= depth == 1 && PeekKind(i + 1) == XsSyntaxKind.COMMA;
+                        break;
+                    case XsSyntaxKind.RCURLY:
+                    case XsSyntaxKind.RPAREN:
+                    case XsSyntaxKind.RBRKT:
+                        if (--depth == 0)
+                        {
+                            return omitted;
+                        }
+                        break;
+                    case XsSyntaxKind.COMMA when depth == 1:
+                        omitted |= PeekKind(i + 1) is XsSyntaxKind.COMMA or XsSyntaxKind.RCURLY;
+                        break;
+                    case XsSyntaxKind.EOS when depth == 1 || IsEntityKeywordAt(i + 1):      // a block lambda has several lines
+                    case XsSyntaxKind.EndOfFileToken:
+                        return false;
+                }
+            }
         }
 
         /// <summary>
@@ -2623,7 +2668,8 @@ namespace XSharp.Syntax.InternalSyntax
         /// <paramref name="offset"/> (relative to the current token). True when the scan reaches the matching '&gt;';
         /// <paramref name="end"/> is then the offset of the token after it.
         /// By design (the same rule as C#), F(a &lt; b, c &gt; (d)) is read as a call of the generic method a&lt;b, c&gt; with
-        /// argument (d): the scan reaches '&gt;' and '(' may follow a generic name. F(a &lt; b, c &gt; d) stays two comparisons.
+        /// argument (d): the scan reaches '&gt;' and '(' may follow a generic name. F(a &lt; b, c &gt; d) stays two comparisons, and so does
+        /// F(a &lt; b, c &gt; (INT) d) (<see cref="IsGenericNameEndAt"/>).
         /// </summary>
         internal bool ScanTypeArgumentList(int offset, out int end)
         {
@@ -2752,10 +2798,37 @@ namespace XSharp.Syntax.InternalSyntax
             => kind is XsSyntaxKind.LCURLY or XsSyntaxKind.LPAREN or XsSyntaxKind.DOT or XsSyntaxKind.COLON or XsSyntaxKind.RPAREN
                 or XsSyntaxKind.COMMA or XsSyntaxKind.EOS or XsSyntaxKind.EndOfFileToken or XsSyntaxKind.AS;
 
+        /// <summary>
+        /// The token at <paramref name="offset"/>, behind a generic argument list, makes the name in front of the list a generic name
+        /// (<see cref="IsGenericNameFollower"/>). A '(' does not when it starts a cast, whose operand no argument list can have behind it:
+        /// IIF(a &lt; b, c &gt; (INT) d, x) has two comparisons.
+        /// </summary>
+        private bool IsGenericNameEndAt(int offset)
+        {
+            if (!IsGenericNameFollower(PeekKind(offset)))
+            {
+                return false;
+            }
+            int end = offset + 1;
+            if (PeekKind(offset) != XsSyntaxKind.LPAREN || !ScanType(ref end) || PeekKind(end) != XsSyntaxKind.RPAREN)
+            {
+                return true;
+            }
+            var operand = PeekKind(end + 1);
+            if (IsIdentifierLike(operand) && operand != XsSyntaxKind.ID)
+            {
+                // a soft keyword can continue the clause (FOR i := a<b, c>(d) TO 10) unless the brackets end behind it (c > (T) record)
+                bool isOperand = PeekKind(end + 2) is XsSyntaxKind.RPAREN or XsSyntaxKind.RBRKT or XsSyntaxKind.RCURLY or XsSyntaxKind.COMMA
+                    || (end == offset + 2 && IsTypeKeyword(PeekKind(offset + 1)));
+                return !isOperand || !IsCastOperandAt(end + 1);
+            }
+            return CanFollowOperand(operand) && operand != XsSyntaxKind.LCURLY;
+        }
+
         /// <summary>True when the current token is '&lt;' and starts generic arguments of the name before it (see <see cref="ScanTypeArgumentList"/>).</summary>
         private bool IsAtGenericArgumentsInExpression()
             => CurrentKind == XsSyntaxKind.LT && ScanTypeArgumentList(0, out int end)
-                && (IsGenericNameFollower(PeekKind(end)) || IsArrayRanksBeforeBraceAt(end));       // List<INT>[]{2}: an array creation
+                && (IsGenericNameEndAt(end) || IsArrayRanksBeforeBraceAt(end));       // List<INT>[]{2}: an array creation
 
         /// <summary>The name form of a type-like expression (Name, a.b, a.b&lt;T&gt;), or null when it is not one.</summary>
         private static NameSyntax? AsName(ExpressionSyntax expression)

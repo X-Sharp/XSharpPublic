@@ -161,6 +161,9 @@ namespace XSharp.Syntax.Tests
             "PROCEDURE F(a, b, c, d, x)~WITH d~IF(a < b, c > :P)~y()~ENDIF~END WITH~RETURN",
             "PROCEDURE F(a, b, c, d, x)~IF(T<INT,STRING>.P)~y()~ENDIF~RETURN",
             "PROCEDURE F(a, b, c, d, x)~IF(x, a < b, c > {d})~RETURN",
+            "PROCEDURE F(a, b, c, d, x)~IF(a < b, T<INT, STRING>.P > (d), x)~RETURN",
+            "PROCEDURE F(a, b, c, d, x)~IF(a < b, T<INT, STRING>.P > (d), x)~y()~ENDIF~RETURN",
+            "PROCEDURE F(a, b, c, d, x)~IF(a < b, T<INT, STRING>.P > (d))~y()~ENDIF~RETURN",
         };
 
         /// <summary>
@@ -231,6 +234,10 @@ namespace XSharp.Syntax.Tests
             "PROCEDURE F(c)~IF(c, IF(c, a(), b()), IF(c, a(), b()))~RETURN",
             "PROCEDURE F(c)~IF(c, {1,2}, G(1,2,3))~RETURN",
             "PROCEDURE F(c)~IF(G(1,2,3))~x()~ENDIF~RETURN",
+            "PROCEDURE F(c)~IF(G(1) < b, c > {d}, x)~RETURN",
+            "PROCEDURE F(c)~IF(a[1] < b, c > {d}, x)~RETURN",
+            "PROCEDURE F(c)~IF(1 < b, c > {d}, x)~RETURN",
+            "PROCEDURE F(c)~IF(c, <INT>{d}, x)~RETURN",
             "PROCEDURE F(c)~IF(c, a(), b()); x()~RETURN",
             "PROCEDURE F(c)~x(); IF(c, a(), b())~RETURN",
             "PROCEDURE F(c)~DO CASE~CASE c~IF(c, a(), b())~ENDCASE~RETURN",
@@ -261,6 +268,92 @@ namespace XSharp.Syntax.Tests
             "CLASS X~METHOD F(c)~IF(c, a(), b())~RETURN 1~METHOD G(c)~IF(c, a(), b())~x()~ENDIF~RETURN 1~END CLASS",
             "CLASS X~PROPERTY P AS INT~GET~IF(c, a(), b())~RETURN 1~END GET~SET~IF(c, a(), b())~x()~END~END SET~END PROPERTY~END CLASS",
             "CLASS X~PROPERTY P AS INT~GET~IF(c, a(), b())~RETURN 1~END~END PROPERTY~END CLASS",
+        };
+
+        /// <summary>
+        /// Shapes with two readings of which only one is valid code: a parenthesized delegate or a cast, a nested initializer or an array with
+        /// omitted elements, two comparisons or generic arguments, the operand of a cast or the direction of an ordering.
+        /// </summary>
+        private static readonly string[] s_oneValidReading =
+        {
+            // '()' is no operand of a cast
+            "FUNCTION F(f)~x := (f)()~RETURN 1",
+            "FUNCTION F(f)~(f)()~RETURN 1",
+            "FUNCTION F(f)~x := (f)():ToString() + (f)()~RETURN 1",
+            "FUNCTION F(f)~x := (f)()()~RETURN 1",
+            "FUNCTION F(f)~x := G((f)(), (a.b)(), 1)~RETURN 1",
+            "FUNCTION F(f)~IF (f)()~x := 1~ENDIF~RETURN 1",
+            "FUNCTION F(f)~x := (f)(1)~RETURN 1",
+            "FUNCTION F(f)~x := (f)((1))~RETURN 1",
+            // an array with omitted elements is no nested initializer
+            "FUNCTION F(c)~x := List<OBJECT>{}{{1, , 2}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{, 1}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{1, }}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{,}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{1, 2}, {1, , 2}, 3}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{{1, , 2}, 3}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{{1, 2}, , 3}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{G(1, , 2), 3}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{typeof(Dictionary<,>), 3}}~RETURN 1",
+            "FUNCTION F(c)~x := List<OBJECT>{}{{{||~G(1, 2)~RETURN 1~}, , 2}}~RETURN 1",
+            "FUNCTION F(c)~x := OBJECT[]{1}{{1, , 2}}~RETURN 1",
+            "FUNCTION F(c)~x := Foo{}{A := {{1, , 2}}}~RETURN 1",
+            "FUNCTION F(c)~x := Foo{}{A := {1, 2}, B := 3}~RETURN 1",
+            // a cast behind the '>' ends the reading as generic arguments
+            "FUNCTION F(c)~x := IIF(a < b, c > (INT) d, x)~RETURN 1",
+            "FUNCTION F(c)~x := IF(a < b, c > (INT) d, x)~RETURN 1",
+            "FUNCTION F(c)~IF(a < b, c > (INT) d, x)~RETURN 1",
+            "FUNCTION F(c)~IF(a < b, c > (INT) d, x)~x := 1~ENDIF~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (List<INT>) d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (REAL8) 3)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) SELF:d)~RETURN 1",
+            "FUNCTION F(c)~x := {a < b, c > (INT) d}~RETURN 1",
+            "FUNCTION F(c)~x := Foo{}{A := a < b, C := c > (INT) d}~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) -d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) !d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) (d))~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) {d})~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) record)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) record)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) @d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) !d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) (d))~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) -d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) SELF)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) ::d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) ::d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) .d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) IIF(c, 1, 2))~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) typeof(INT))~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) record:d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) &c)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT) d + 1)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT PTR) d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (INT[]) d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a < b, c > (T) .NOT. d)~RETURN 1",
+            // these stay generic calls
+            "FUNCTION F(c)~SWITCH c~CASE a<b, c>(d) WHEN (x)~x := 1~END SWITCH~RETURN 1",
+            "FUNCTION F(c)~x := G(a<b, c>(d) .AND. x)~RETURN 1",
+            "FUNCTION F(c)~x := FROM y IN c ORDERBY a<b, c>(d) DESCENDING, y SELECT y~RETURN 1",
+            "FUNCTION F(c)~x := FROM y IN c GROUP a<b, c>(d) BY a<b, c>(d) INTO g SELECT g~RETURN 1",
+            "FUNCTION F(c)~x := a<b, c>(d)~RETURN 1",
+            "FUNCTION F(c)~x := G(a<b, c>(d):e, 1)~RETURN 1",
+            "FUNCTION F(c)~x := G(a<b, c>(d) + 1)~RETURN 1",
+            "FUNCTION F(c)~x := G(a<b, c>(d) - 1)~RETURN 1",
+            "FUNCTION F(c)~x := a<INT>(d) + 1~RETURN 1",
+            "FUNCTION F(c)~FOR VAR i := a<b, c>(d) TO a<b, c>(d) STEP 2~NEXT~RETURN 1",
+            "FUNCTION F(c)~x := FROM y IN a<b, c>(d) WHERE a<b, c>(y) SELECT y~RETURN 1",
+            "FUNCTION F(c)~x := a<b, c>(d) IS INT~RETURN 1",
+            // the direction is the operand of a cast to a type keyword
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (INT) descending SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (INT) ascending SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (INT) descending DESCENDING SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (INT) descending, z SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (INT) z DESCENDING SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY (z + 1) DESCENDING SELECT z~RETURN 1",
+            "FUNCTION F(c)~x := FROM z IN c ORDERBY z DESCENDING, (z:a) ASCENDING SELECT z~RETURN 1",
         };
 
         /// <summary>AWAIT in front of an implicit member, a prefix operator, a macro ... is the operator; else a name.</summary>
@@ -458,6 +551,10 @@ namespace XSharp.Syntax.Tests
 
         [Theory]
         [MemberData(nameof(Dialects))]
+        public void OneValidReading_SameAsAntlr(string dialect) => AssertAllSameAsAntlr(s_oneValidReading, dialect);
+
+        [Theory]
+        [MemberData(nameof(Dialects))]
         public void Await_SameAsAntlr(string dialect) => AssertAllSameAsAntlr(s_awaits, dialect);
 
         [Theory]
@@ -466,17 +563,26 @@ namespace XSharp.Syntax.Tests
 
         private static void AssertAllSameAsAntlr(string[] sources, string dialect)
         {
+            var failures = new List<string>();
             foreach (var source in sources)
             {
-                AssertSameAsAntlr(source.Replace("~", "\r\n").Replace('¬', '~') + "\r\n", dialect, "memvar+");
+                try
+                {
+                    AssertSameAsAntlr(source.Replace("~", "\r\n").Replace('¬', '~') + "\r\n", dialect, "memvar+");
+                }
+                catch (Xunit.Sdk.XunitException e)
+                {
+                    failures.Add(source + "\n    " + e.Message);
+                }
             }
+            Assert.True(failures.Count == 0, failures.Count + " of " + sources.Length + ":\n" + string.Join("\n", failures));
         }
 
         /// <summary>Both modes read an IF line alike, so the editor shows the blocks the compiler sees.</summary>
         [Fact]
         public void ConditionalCallAsStatement_SameInIdeMode()
         {
-            foreach (var source in s_conditionalCalls.Concat(s_ambiguousConditionalCalls))
+            foreach (var source in s_conditionalCalls.Concat(s_ambiguousConditionalCalls).Concat(s_oneValidReading))
             {
                 var text = SourceText.From(source.Replace("~", "\r\n") + "\r\n");
                 int Ifs(XsParseMode mode) => XsSyntaxTree.ParseText(text, XSharpParseOptions.Default, mode).Root.DescendantNodes().OfType<IfStatementSyntax>().Count();

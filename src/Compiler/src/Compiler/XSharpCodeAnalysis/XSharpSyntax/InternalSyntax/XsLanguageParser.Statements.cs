@@ -2194,7 +2194,8 @@ namespace XSharp.Syntax.InternalSyntax
                             && PeekKind(end) is XsSyntaxKind.LPAREN or XsSyntaxKind.LCURLY or XsSyntaxKind.COLON or XsSyntaxKind.DOT)
                         {
                             // a < b, c > (d) is a generic call or two comparisons (also with an array, or with :P and .P in a WITH block)
-                            commas |= commas << CommasOfTypeArguments(i, end);
+                            // the commas of generic arguments in the second comparison (a < b, c<INT, STRING>.d > (e)) separate no arguments
+                            commas |= commas << CommasOfTypeArguments(i, end, nested: true) | commas << CommasOfTypeArguments(i, end, nested: false);
                         }
                         i = end;
                         continue;
@@ -2266,20 +2267,26 @@ namespace XSharp.Syntax.InternalSyntax
             {
                 return offset + 1;
             }
-            bool isType = IsIdentifierLike(PeekKind(offset - 1))
-                ? IsGenericNameFollower(PeekKind(end)) || IsArrayRanksBeforeBraceAt(end)
-                : PeekKind(end) == XsSyntaxKind.LCURLY;
+            var previous = PeekKind(offset - 1);
+            bool isType = IsIdentifierLike(previous)
+                ? IsGenericNameEndAt(end) || IsArrayRanksBeforeBraceAt(end)
+                : PeekKind(end) == XsSyntaxKind.LCURLY && !IsOperandEnd(previous);
             return isType ? end : offset + 1;
         }
 
+        /// <summary>A token that ends an operand and is no name: a '&lt;' behind it compares (A(1) &lt; b, c &gt; {d}).</summary>
+        private static bool IsOperandEnd(XsSyntaxKind kind)
+            => kind is XsSyntaxKind.RPAREN or XsSyntaxKind.RBRKT or XsSyntaxKind.RCURLY || IsLiteral(kind);
+
         /// <summary>
         /// The commas between the generic arguments from the '&lt;' at token <paramref name="offset"/> up to <paramref name="end"/>, the
-        /// nested lists included and array ranks not; 3 stands for more (<see cref="IfLineAt"/> looks for two).
+        /// nested lists included if <paramref name="nested"/> and array ranks not; 3 stands for more (<see cref="IfLineAt"/> looks for two).
         /// </summary>
-        private int CommasOfTypeArguments(int offset, int end)
+        private int CommasOfTypeArguments(int offset, int end, bool nested)
         {
             int commas = 0;
             int brackets = 0;
+            int lists = 0;
             for (int i = offset; i < end && commas < 3; i++)
             {
                 switch (PeekKind(i))
@@ -2290,7 +2297,13 @@ namespace XSharp.Syntax.InternalSyntax
                     case XsSyntaxKind.RBRKT:
                         brackets--;
                         break;
-                    case XsSyntaxKind.COMMA when brackets == 0:
+                    case XsSyntaxKind.LT:
+                        lists++;
+                        break;
+                    case XsSyntaxKind.GT:
+                        lists--;
+                        break;
+                    case XsSyntaxKind.COMMA when brackets == 0 && (nested || lists == 1):
                         commas++;
                         break;
                 }

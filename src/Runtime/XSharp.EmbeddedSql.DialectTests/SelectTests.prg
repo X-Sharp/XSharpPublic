@@ -5,6 +5,7 @@ USING XSharp
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 PUBLIC CLASS SelectTests
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD CursorResults(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path =>
             Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "items"))
@@ -13,6 +14,24 @@ PUBLIC CLASS SelectTests
                 FieldPut(1, n)
             NEXT
             CheckResults(1)
+            IF driver == "DBFDBT" .OR. driver == "DBFFPT" .OR. driver:StartsWith("DBFMEMO")
+                Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM items WHERE id=2") })
+                DbSelectArea("items")
+                Assert.Equal(3, (INT)RecCount())
+            ENDIF
+        })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD IndependentSource() AS VOID
+        SELF:RunWithDriver("DBF", { path =>
+            Assert.True(CoreDb.UseArea(TRUE, TYPEOF(MemoryRows), path, "items", FALSE, FALSE))
+            CheckResults(1)
+            Assert.ThrowsAny<Exception>({ => __SqlUpdateCommon("UPDATE items SET id=5 WHERE id=2") })
+            SELECT id FROM items ORDER BY id INTO CURSOR unchanged
+            Assert.Equal(3, RuntimeState.Tally)
+            DbGoTo(2)
+            Assert.Equal(2, (INT)FieldGet(1))
         })
         RETURN
 

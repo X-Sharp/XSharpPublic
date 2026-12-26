@@ -71,6 +71,10 @@ The parser also recognizes the following scalar calls. Their availability and be
 | Work areas | DELETED, RECNO, RECCOUNT, BOF, EOF, FOUND, ALIAS, SELECT, USED |
 | Runtime and evaluation | TYPE, SYS, RAND, EVAL, EVALUATE, EXECSCRIPT |
 
+## Reading additional drivers
+
+The shared SELECT tests exercise open DBFDBT, DBFFPT, DBFMEMO and DBFMEMOCDX tables alongside DBF, DBFNTX, DBFCDX and DBFVFP. They also run against a standalone in-memory Workarea without a backing file. The tests cover joins, grouping, subqueries, empty results and failures with optimization enabled and disabled.
+
 ## Cursors and free tables
 
 - CREATE CURSOR creates a writable temporary DBFVFP cursor. An existing alias can be replaced only if it is a writable temporary DBFVFP cursor.

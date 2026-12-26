@@ -172,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TemporaryJoin(scope AS SqlCorrelationScope, query AS FoxSelectContext, ;
         clause AS SqlExpressionContext, outerTables AS IList<STRING>, innerTables AS IList<STRING>, ;
         probes AS LONG, records AS IList<LONG>, nulls AS Dictionary<STRING,LOGIC>, ;
-        rows := NULL AS List<LONG[]>, position := NULL AS Action<INT>) AS SqlTemporaryLookup
+        rows := NULL AS List<LONG[]>, position := NULL AS Action<INT>, aliases := NULL AS SqlAliasScope) AS SqlTemporaryLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. clause == NULL .OR. probes < 16 .OR. ;
            SetDeleted() .OR. !StableJoinSources(query) .OR. HasVolatileOutput(query, NULL) .OR. HasUnorderedTop(query)
             RETURN NULL
@@ -182,7 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
         NEXT
-        VAR aliases := scope:AliasScope
+        aliases ??= scope:AliasScope
         VAR context := SqlExpressionEvaluationContext{aliases, NULL, NULL, nulls}{DirectFieldScope := aliases}
         VAR lookup := SqlTemporaryLookup{}
         IF !TemporaryTerms(clause, aliases, innerTables, outerTables, context, context, lookup) .OR. lookup:Bounds:Count == 0

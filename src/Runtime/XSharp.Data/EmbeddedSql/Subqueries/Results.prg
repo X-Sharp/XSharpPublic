@@ -32,6 +32,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL IsDistinct AS LOGIC
     INTERNAL CanStopEarly AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap
+    INTERNAL Temporary AS SqlTemporaryLookup
 END CLASS
 
 /// Runtime result values for one subquery expression node during a single query execution.

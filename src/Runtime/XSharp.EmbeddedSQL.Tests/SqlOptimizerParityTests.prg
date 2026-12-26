@@ -144,6 +144,39 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporaryIndexCorrelation(enabled AS LOGIC) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+                    VAR source := "FROM ti_left a WHERE "
+                    VAR span := " FROM ti_right b WHERE b.Id >= a.Id AND b.Id < a.Hi"
+                    VAR exists := "EXISTS (SELECT *" + span + ")"
+                    VerifyTemporary(source + exists, 64, enabled)
+                    VerifyTemporary(source + "NOT " + exists, 0, enabled)
+                    VerifyTemporary(source + "a.Id IN (SELECT b.Id" + span + ")", 64, enabled)
+                    VerifyTemporary(source + "a.Id NOT IN (SELECT b.Opt" + span + ")", 0, enabled)
+                    VerifyTemporary(source + "(SELECT COUNT(*)" + span + ") = 2", 64, enabled)
+                    VerifyTemporary(source + "(SELECT b.Id" + span + " AND b.Seq <= 64) = a.Id", 64, enabled)
+                    VerifyTemporary(source + "(SELECT COUNT(*) FROM ti_right b WHERE b.Id > a.Hi AND b.Id < a.Id) = 0", 64, enabled)
+                    VAR before := SqlOptimizationCount("TemporaryIndexReuses")
+                    VerifyTemporary(source + exists + " AND a.Id IN (SELECT b.Id" + span + ")", 64, enabled)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexReuses") > before)
+                    VerifyTemporary(source + "a.Id IN (SELECT b.Id" + span + " UNION ALL SELECT b.Id" + span + ")", 64, enabled)
+                    Check.ThrowsAny<Error>({ => __SqlSelect("SELECT a.Id " + source + "(SELECT b.Id" + span + ") = 1 INTO CURSOR ti_out") })
+                    Check.False(Used("ti_out"))
+                    DbSelectArea("ti_right")
+                    DbAppend()
+                    FieldPut(1, 1)
+                    VerifyTemporary(source + "(SELECT COUNT(*)" + span + ") = 2", 63, enabled)
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
         PRIVATE STATIC METHOD VerifyExpression(predicate AS STRING, seek AS LOGIC, ids PARAMS INT[]) AS VOID
             VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
             VAR exact := SqlOptimizationCount("ExactBitmapPlans")

@@ -182,6 +182,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             InnerBitmap := innerBitmap }
         RETURN TRUE
 
+    // Only the parent owns a reusable snapshot. Duplicate source cursors have a
+    // different lifetime and cannot be retained across correlated executions.
+    PRIVATE STATIC METHOD TemporaryCorrelation(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
+        aliases AS SqlAliasScope) AS SqlTemporaryLookup
+        IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
+           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !CanBindSubqueryFields(owner, query)
+            RETURN NULL
+        ENDIF
+        VAR outer := owner:CollectAllTableNames()
+        IF outer:Count != 1 .OR. IsSourceTableName(outer, query:TableList[0])
+            RETURN NULL
+        ENDIF
+        VAR parent := SqlWorkarea.TryGetRdd(outer[0])
+        IF !StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
+            RETURN NULL
+        ENDIF
+        RETURN TemporaryJoin(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
+            NULL, NULL, NULL, NULL, aliases)
+
     PRIVATE STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
@@ -205,6 +224,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         correlated .AND. outerScope?:HasVolatileExpressions == TRUE)
                         result:InMemoryPlanUnavailable := TRUE
                         RETURN FALSE
+                    ENDIF
+                    IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
+                       cachedPlan:AggregationContext?:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
+                        cachedPlan:Temporary := TemporaryCorrelation(query, outerScope, aliasScope)
                     ENDIF
                     result:InMemoryPlan := cachedPlan
                 FINALLY
@@ -300,8 +323,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
             VAR predicate := plan:WherePlan
 
-            IF useDirectBitmap
-                VAR nextRec := firstMatch
+            VAR candidates := plan:Temporary?:FindMatches()
+            IF useDirectBitmap .OR. candidates != NULL
+                VAR pos := 0
+                VAR nextRec := IIF(candidates == NULL, firstMatch, IIF(candidates:Count > 0, candidates[0], 0))
                 DO WHILE nextRec > 0
                     IF SqlWorkarea.PositionVisibleRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
@@ -310,7 +335,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             EXIT
                         ENDIF
                     ENDIF
-                    nextRec := bitmap:NextMatch(nextRec + 1)
+                    IF candidates != NULL
+                        pos++
+                        nextRec := IIF(pos < candidates:Count, candidates[pos], 0)
+                    ELSE
+                        nextRec := bitmap:NextMatch(nextRec + 1)
+                    ENDIF
                 ENDDO
             ELSE
                 SqlWorkarea.GoTopChecked(innerRdd)

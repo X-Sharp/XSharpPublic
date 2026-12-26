@@ -2640,6 +2640,8 @@ FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
             measure("FROM ti_outer a JOIN (SELECT Id FROM ti_inner) b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
             measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id", 57408)
+            measure("FROM ti_outer a WHERE EXISTS (SELECT * FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi)", 128)
+            measure("FROM ti_outer a WHERE (SELECT COUNT(*) FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi) = 2", 128)
         NEXT
     FINALLY
         RuntimeState.SqlOptimizeTemporaryIndexes := saved

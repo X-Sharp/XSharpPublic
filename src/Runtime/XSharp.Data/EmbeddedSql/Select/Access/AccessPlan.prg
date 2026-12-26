@@ -132,6 +132,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
+        IF canPrune .AND. correlation?:Parent != NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
+           !predicateBitmapIsExact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
+            VAR temporary := TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases)
+            IF temporary != NULL
+                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+                candidateRows[tableNames[0]] := temporary:FindMatches()
+                candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
+            ENDIF
+        ENDIF
+
         LOCAL rowSource AS ISqlSelectRowSource
         IF hasOuterJoinRows
             rowSource := outerJoinState:OuterJoinRows

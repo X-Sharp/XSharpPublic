@@ -438,38 +438,56 @@ FUNCTION Transform( uValue AS USUAL ) AS STRING
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/str/*" />
 [FoxProFunction("STR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
-    IF PCount() < 1 .or. pCount() > 3
+FUNCTION Str(nNumber, nLength, nDecimals) AS USUAL CLIPPER
+    IF PCount() < 1 .OR. PCount() > 3
         RETURN ""
     ENDIF
+    IF PCount() == 3 .AND. nLength:IsNil
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nLength), 2)
+    ENDIF
+    // VFP checks the width before a NULL decimals argument.
+    IF nNumber:IsNull .OR. nLength:IsNull
+        RETURN DBNull.Value
+    ENDIF
     Default(REF nLength, 10)
-    Default(REF nDecimals, 0)
-    IF nLength:IsNumeric .AND. ((INT)nLength < 0 .OR. (INT)nLength > 237)
+    IF !nLength:IsNumeric
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nLength), 2)
+    ENDIF
+    VAR width := (INT)nLength
+    IF width < 0 .OR. width > 237
         THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nLength), 2, VfpStringError.InvalidFormat)
     ENDIF
-    IF nDecimals:IsNumeric .AND. ((INT)nDecimals < 0 .OR. (INT)nDecimals > 18)
+    IF nDecimals:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    Default(REF nDecimals, 0)
+    IF !nDecimals:IsNumeric
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nDecimals), 3)
+    ENDIF
+    VAR places := (INT)nDecimals
+    IF places < 0 .OR. places > 18
         THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nDecimals), 3, VfpStringError.InvalidFormat)
     ENDIF
-    IF nLength:IsNumeric .AND. (INT)nLength == 0 .AND. nNumber:IsNumeric
+    IF !nNumber:IsNumeric
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nNumber), 1)
+    ENDIF
+    IF width == 0
         RETURN ""
     ENDIF
     VAR result := XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
-    IF nNumber:IsNumeric .AND. nLength:IsNumeric .AND. nDecimals:IsNumeric
-        VAR places := (INT)nDecimals
-        IF places == 0
-            IF result:Length == 0 .OR. result[0] != c'*'
-                RETURN result:PadLeft((INT)nLength)
-            ENDIF
-            IF nNumber:IsLong .AND. (INT)nNumber != Int32.MinValue
-                // VFP 9 restarts the integer overflow marker at one asterisk after width six.
-                RETURN IIF(result:Length > 6, result:Substring(6), result)
-            ENDIF
-            RETURN VfpStrFormat.Scientific((REAL8)nNumber, (INT)nLength, 0)
+    IF places == 0
+        IF result:Length == 0 .OR. result[0] != c'*'
+            RETURN result:PadLeft(width)
         ENDIF
-        VAR point := result:Length - places - 1
-        IF point < 1 .OR. result[point] != (CHAR)SetDecimalSep()
-            RETURN VfpStrFormat.Narrow((REAL8)nNumber, (INT)nLength, places)
+        IF nNumber:IsLong .AND. (INT)nNumber != Int32.MinValue
+            // VFP 9 restarts the integer overflow marker at one asterisk after width six.
+            RETURN IIF(result:Length > 6, result:Substring(6), result)
         ENDIF
+        RETURN VfpStrFormat.Scientific((REAL8)nNumber, width, 0)
+    ENDIF
+    VAR point := result:Length - places - 1
+    IF point < 1 .OR. result[point] != (CHAR)SetDecimalSep()
+        RETURN VfpStrFormat.Narrow((REAL8)nNumber, width, places)
     ENDIF
     RETURN result
 

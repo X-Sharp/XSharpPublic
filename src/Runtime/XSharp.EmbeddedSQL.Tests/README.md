@@ -16,6 +16,12 @@ The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, t
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
+## Recompiling FoxPro string calls
+
+Rebuild applications and libraries that call the previous `XSharp.VFP` signatures of `PADL()`, `PADR()`, `PADC()` or `STR()`. Replacing the runtime alone can cause a `MissingMethodException`.
+
+`STR()` retains the CLIPPER calling convention and now returns `USUAL` to preserve `.NULL.`. The padding functions return `STRING` for two arguments typed as `STRING` and `INT` or `DWORD`. Their other overloads return `USUAL`. Check for NULL before casting a result to `STRING` for typed member access, as in `((STRING)result):Trim()`.
+
 ## Expression NULL tests
 
 X# evaluates `IS NULL`, `IS NOT NULL` and `ISNULL()` on each row. This also applies to expressions such as `amount + 1 IS NULL`, `ISNULL(amount > 1)` and `ISNULL(txt + 'a')`.

@@ -744,6 +744,34 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullablePaddingAndStr(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR pad_src (id I, txt C(1) NULL, width I NULL, fill C(1) NULL, places I NULL)
+                INSERT INTO pad_src VALUES (1,"x",3,".",0)
+                INSERT INTO pad_src VALUES (2,.NULL.,3,".",.NULL.)
+                INSERT INTO pad_src VALUES (3,"y",.NULL.,"-",0)
+                INSERT INTO pad_src VALUES (4,"z",3,.NULL.,0)
+                FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+                    RunWithFoxParenArrayAccess({ =>
+                        SELECT PADL(txt,3,"."), PADR(txt,width,"."), PADC(txt,3,fill), ;
+                            STR(id,width), STR(id,3,places), PADL(STR(width,1),3,"0") ;
+                            FROM pad_src ORDER BY id INTO CURSOR pad_out
+                        VAR fields := DbStruct()
+                        FOR VAR col := 1 TO 6
+                            VerifySchemaColumn(fields,col,"C",3,0,TRUE)
+                        NEXT
+                        VerifyTable(4,"Nullable padding and formatting",TRUE,{{"..x","x..",".x.","  1","  1","003"}, ;
+                            {NULL,NULL,NULL,"  2",NULL,"003"},{"..y",NULL,"-y-",NULL,"  3",NULL}, ;
+                            {"..z","z..",NULL,"  4","  4","003"}})
+                        SELECT id FROM pad_src WHERE ISNULL(PADC(txt,width,fill)) AND ;
+                            ISNULL(STR(id,3,places)) INTO CURSOR pad_out
+                        VerifyTable(1,"Nullable string predicates",TRUE,{{2}})
+                    }, fox2)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD HostStringArguments(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR arg_src (id I, txt C(6), qty I)

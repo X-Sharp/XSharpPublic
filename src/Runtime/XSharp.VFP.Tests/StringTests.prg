@@ -131,6 +131,80 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD NullableStr(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                LOCAL missing := .NULL. AS USUAL
+                VAR nullType := (DWORD)__UsualType.Null
+                Assert.Equal(nullType, UsualType(Str(.NULL.)))
+                Assert.Equal(nullType, UsualType(Str(missing,3)))
+                Assert.Equal(nullType, UsualType(Str(1,missing)))
+                Assert.Equal(nullType, UsualType(Str(1,3,missing)))
+                Assert.Equal(nullType, UsualType(Str(.NULL.,-1)))
+                Assert.Equal(nullType, UsualType(Str(1,.NULL.,19)))
+                Assert.Equal(nullType, UsualType(PadL(Str(missing),12,".")))
+                Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Str(1,-1,.NULL.) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Str(1,"bad",.NULL.) }):SubCode)
+
+                FOREACH VAR args IN <STRING>{".NULL.", ".NULL.,3", "1,.NULL.", "1,3,.NULL.", ;
+                    ".NULL.,.NULL.,.NULL.", ".NULL.,-1,19", "'bad',.NULL.", "1,.NULL.,19", ;
+                    "1,0,.NULL.", "'bad',3,.NULL.", "1,.NULL.,'bad'"}
+                    Assert.Equal(nullType, UsualType(Evaluate("STR("+args+")")))
+                NEXT
+                VAR block := MCompile("{|v,w,d| STR(v,w,d)}")
+                Assert.Equal(nullType, UsualType(Eval(block,missing,3,0)))
+                Assert.Equal(nullType, UsualType(Eval(block,1,missing,0)))
+                Assert.Equal(nullType, UsualType(Eval(block,1,3,missing)))
+                Assert.Equal("  1", (STRING)Eval(block,1,3,0))
+                Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Eval(block,1,238,missing) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,1,"bad",missing) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Evaluate("STR(1,,.NULL.)") }):SubCode)
+                Assert.Equal(nullType, UsualType(Evaluate("PADR(STR(.NULL.),12)")))
+                VAR once := MCompile("{|n| STR(.NULL.,n := n+1),n}")
+                Assert.Equal(1, (INT)Eval(once,0))
+            }, fox2)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
+        METHOD NullablePadding(fox2 AS LOGIC) AS VOID
+            RunWithFoxParenArrayAccess({ =>
+                LOCAL missing := .NULL. AS USUAL
+                VAR nullType := (DWORD)__UsualType.Null
+                Assert.Equal(nullType, UsualType(PadL(missing,3)))
+                Assert.Equal(nullType, UsualType(PadR("x",missing)))
+                Assert.Equal(nullType, UsualType(PadC(.NULL.,3u)))
+                Assert.Equal(nullType, UsualType(PadL("x",3,missing)))
+                Assert.Equal(nullType, UsualType(PadR(missing,3,".")))
+                Assert.Equal(nullType, UsualType(PadC("x",missing,".")))
+                Assert.Equal(nullType, UsualType(PadL("x",-1,.NULL.)))
+                Assert.Equal("00012", (STRING)PadL(12,5,"0"))
+                Assert.Equal("x.", (STRING)PadR("x",2.9,".x"))
+                Assert.Equal(".x.", (STRING)PadC("x",3u,"."))
+
+                FOREACH VAR fn IN <STRING>{"PADL","PADR","PADC"}
+                    FOREACH VAR args IN <STRING>{".NULL.,3", "'x',.NULL.", "'x',3,.NULL.", ".NULL.,3,'.'", ;
+                        "'x',.NULL.,'.'", ".NULL.,.NULL.,.NULL.", ".NULL.,-1", "'x',-1,.NULL.", ;
+                        ".NULL.,'bad',1", ".T.,.NULL.,''", "LEFT(.NULL.,1),3"}
+                        Assert.Equal(nullType, UsualType(Evaluate(fn+"("+args+")")))
+                    NEXT
+                    FOREACH VAR args IN <STRING>{"s,3","'x',s","s,3,'.'","'x',s,'.'","'x',3,s"}
+                        Assert.Equal(nullType, UsualType(Eval(MCompile("{|s| "+fn+"("+args+")}"),missing)))
+                    NEXT
+                    VAR block := MCompile("{|s,n,f| "+fn+"(s,n,f)}")
+                    Assert.Equal(nullType, UsualType(Eval(block,missing,3,".")))
+                    Assert.Equal(nullType, UsualType(Eval(block,"x",missing,".")))
+                    Assert.Equal(nullType, UsualType(Eval(block,"x",3,missing)))
+                    Assert.Equal("xx", (STRING)Eval(block,"xxx",2.9,"."))
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,TRUE,3,".") }):SubCode)
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,"x","3",".") }):SubCode)
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,"x",3,1) }):SubCode)
+                    Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Eval(block,"x",3,"") }):SubCode)
+                NEXT
+                VAR once := MCompile("{|n| PADL(.NULL.,n := n+1),n}")
+                Assert.Equal(1, (INT)Eval(once,0))
+            }, fox2)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
         METHOD NullStringArguments(fox2 AS LOGIC) AS VOID
             RunWithFoxParenArrayAccess({ =>
                 LOCAL missing := .NULL. AS USUAL
@@ -259,7 +333,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Space(16777185) }):SubCode)
             Assert.Equal(1903u,Assert.ThrowsAny<Error>({ => Replicate("aa",8388593) }):SubCode)
             Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadR("a",16777185) }):SubCode)
-            Assert.Equal(237, Str(1,237):Length)
+            Assert.Equal(237, ((STRING)Str(1,237)):Length)
             RETURN
 
 		[Fact, Trait("Category", "String")];
@@ -522,9 +596,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(",", SET("POINT") )
                 Assert.Equal(".", SET("SEPARATOR") )
 
-                Assert.Equal("123,456", Str(123.456, 10,3):Trim() )
+                Assert.Equal("123,456", ((STRING)Str(123.456, 10,3)):Trim() )
                 SET("POINT","_")
-                Assert.Equal("123_456", Str(123.456, 10,3):Trim() )
+                Assert.Equal("123_456", ((STRING)Str(123.456, 10,3)):Trim() )
 
                 Set(Set.Point, dwOldPoint)
                 Set(Set.Separator, dwOldSep)

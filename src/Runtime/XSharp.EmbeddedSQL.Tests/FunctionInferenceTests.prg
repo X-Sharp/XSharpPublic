@@ -772,6 +772,43 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RuntimeStringNulls(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR str_key (id I)
+                INSERT INTO str_key VALUES (1)
+                INSERT INTO str_key VALUES (2)
+                CREATE CURSOR str_arg (id I, txt C(2) NULL, n I NULL, result C(4) NULL)
+                INSERT INTO str_arg VALUES (1,"ab",2,"")
+                SELECT k.id, RIGHT(LEFT(a.txt,2),1), PADL(a.txt,4,"."), PADR(a.txt,4,"."), ;
+                    PADC(a.txt,4,"."), LEN(SPACE(a.n)) FROM str_key k LEFT JOIN str_arg a ;
+                    ON k.id=a.id ORDER BY k.id INTO CURSOR str_out
+                VerifyTable(2,"Outer join string arguments",TRUE,{{1,"b","..ab","ab..",".ab.",2}, ;
+                    {2,NULL,NULL,NULL,NULL,NULL}})
+
+                INSERT INTO str_arg VALUES (2,.NULL.,.NULL.,"")
+                UPDATE str_arg SET result=PADL(LEFT(txt,n),4,".")
+                Check.Equal(2,(INT)_TALLY)
+                SELECT id, result FROM str_arg ORDER BY id INTO CURSOR str_out
+                VerifyTable(2,"Nullable string assignment",TRUE,{{1,"..ab"},{2,NULL}})
+                SELECT COUNT(RIGHT(txt,n)), MAX(PADR(txt,4,".")) FROM str_arg INTO CURSOR str_out
+                VerifyTable(1,"Nullable aggregate operands",TRUE,{{1,"ab.."}})
+
+                VAR calls := System.Collections.Generic.List<INT>{}
+                DifferentialTests.Calls := calls
+                TRY
+                    SELECT id FROM str_arg WHERE ISNULL(PADL(.NULL.,SqlParityProbe(id), ;
+                        SqlParityProbe(id+10))) INTO CURSOR str_out
+                    VerifyTable(2,"NULL before invalid fill",TRUE,{{1},{2}})
+                    Check.Equal("1,11,2,12",String.Join(",",calls))
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+                DELETE FROM str_arg WHERE ISNULL(RIGHT(result,1))
+                Check.Equal(1,(INT)_TALLY)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD HostStringArguments(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR arg_src (id I, txt C(6), qty I)

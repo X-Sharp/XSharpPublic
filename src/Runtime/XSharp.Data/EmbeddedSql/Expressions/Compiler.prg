@@ -460,10 +460,10 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 IF node:FunctionToken:Type == XTokenType.FN_VARTYPE .AND. node:Items:Count == 2
                     node:NullType := InferNullType(functionCall:Exprs[0], context)
                 ELSEIF node:FunctionToken:Type == XTokenType.FN_MOD .AND. SqlFunctionMetadata.IsSqlScalar(functionCall)
-                    node:PropagateNull := TRUE
+                    node:NullMode := SqlFunctionNullMode.Propagate
                     node:ValueEvaluator := context:Dialect:BindOperation(XTokenType.MOD)
                 ELSEIF !SqlFunctionMetadata.IsSqlScalar(functionCall)
-                    node:PropagateNull := SqlFunctionInference.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type)
+                    node:NullMode := context:Dialect:FunctionNullMode(node:FunctionToken:Type, node:Items:Count)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

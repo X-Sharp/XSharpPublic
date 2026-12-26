@@ -13,6 +13,12 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL ENUM SqlFunctionNullMode
+    MEMBER PassThrough := 0
+    MEMBER Propagate := 1
+    MEMBER Runtime := 2
+END ENUM
+
 // Stateless policies. Bind once per expression plan, never on a cached syntax node.
 INTERNAL CLASS SqlDialectEvaluator
     PRIVATE STATIC INITONLY host := SqlDialectEvaluator{} AS SqlDialectEvaluator
@@ -31,6 +37,10 @@ INTERNAL CLASS SqlDialectEvaluator
 
     INTERNAL VIRTUAL METHOD RequiresToken(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.DOLLAR
+
+    INTERNAL VIRTUAL METHOD FunctionNullMode(kind AS XTokenType, count AS INT) AS SqlFunctionNullMode
+        RETURN IIF(SqlFunctionInference.IsKnownNullPropagatingFunction(kind), ;
+            SqlFunctionNullMode.Propagate, SqlFunctionNullMode.PassThrough)
 
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         RETURN NULL
@@ -84,6 +94,27 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
     INTERNAL OVERRIDE METHOD RequiresToken(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.DATE_CONST .OR. kind == XTokenType.DATETIME_CONST .OR. ;
             kind == XTokenType.MOD .OR. kind == XTokenType.EXP .OR. SUPER:RequiresToken(kind)
+
+    // Only the VFP overloads that accept USUAL in every position handle NULL themselves.
+    INTERNAL OVERRIDE METHOD FunctionNullMode(kind AS XTokenType, count AS INT) AS SqlFunctionNullMode
+        SWITCH kind
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+            IF count == 2
+                RETURN SqlFunctionNullMode.Runtime
+            ENDIF
+        CASE XTokenType.FN_SPACE
+            IF count == 1
+                RETURN SqlFunctionNullMode.Runtime
+            ENDIF
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADC
+            IF count == 2 .OR. count == 3
+                RETURN SqlFunctionNullMode.Runtime
+            ENDIF
+        END SWITCH
+        RETURN SUPER:FunctionNullMode(kind, count)
 
     INTERNAL OVERRIDE METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
         SWITCH kind

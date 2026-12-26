@@ -64,6 +64,20 @@ FUNCTION CheckScalarProjections() AS VOID
     Assert.Equal(25, (INT)FieldGet(3))
     DbCloseArea()
 
+    // Shared dialects propagate SQL NULL before calling the host string functions.
+    SELECT ISNULL(LEFT(opt,1)), ISNULL(RIGHT(opt,1)), ISNULL(SPACE(qty)), ;
+        ISNULL(PADL(opt,4)), ISNULL(PADR(opt,4)), ISNULL(PADC(opt,4)), ;
+        ISNULL(STR(qty,3)), ISNULL(REPLICATE(opt,2)) ;
+        FROM scalar_src WHERE id<=2 ORDER BY id INTO CURSOR scalar_text
+    Assert.Equal(2, RuntimeState.Tally)
+    FOR VAR row := 1 TO 2
+        FOR VAR col := 1 TO 8
+            Assert.Equal(IIF(col==3 .OR. col==7, row==1, row==2), (LOGIC)FieldGet(col))
+        NEXT
+        DbSkip()
+    NEXT
+    DbCloseArea()
+
     SELECT iSnUlL(qty) AS missing, INLIST(qty, .NULL., 25) AS listed, BETWEEN(qty, 1, 25) AS inrange, ;
         ROUND(qty, -1) AS rounded, dToT(dayval) AS midnight, TTOD(stamp) AS daycopy ;
         FROM scalar_src ORDER BY id INTO CURSOR scalar_values

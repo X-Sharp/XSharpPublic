@@ -56,7 +56,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
     INTERNAL NullType AS STRING
-    INTERNAL PropagateNull AS LOGIC
+    INTERNAL NullMode AS SqlFunctionNullMode
     INTERNAL CastField AS SqlFieldDefinition
     INTERNAL CastInput AS SqlFieldDefinition
     INTERNAL Negated AS LOGIC
@@ -598,24 +598,34 @@ INTERNAL CLASS SqlExpressionPlan
         VAR hasNull := FALSE
         FOR VAR i := 1 TO arguments:Length
             arguments[i] := SELF:Items[i - 1]:Value()
-            hasNull := hasNull .OR. (SELF:PropagateNull .AND. IsUnknown(arguments[i]))
+            IF SELF:NullMode == SqlFunctionNullMode.Runtime
+                IF IsNil(arguments[i])
+                    arguments[i] := SqlValue.NullValue
+                ENDIF
+            ELSEIF SELF:NullMode == SqlFunctionNullMode.Propagate .AND. IsUnknown(arguments[i])
+                hasNull := TRUE
+            ENDIF
         NEXT
         IF hasNull
             RETURN SqlValue.NullValue
         ENDIF
-        IF SELF:ValueEvaluator != NULL
-            TRY
+        TRY
+            IF SELF:ValueEvaluator != NULL
                 RETURN SELF:ValueEvaluator:Eval(arguments)
-            CATCH failure AS Exception WHEN RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SqlErrors.IsFatalOrStorageException(failure)
-                FOR VAR i := 1 TO arguments:Length
-                    VAR accepted := SqlFunctionInference.ArgumentTypes(SELF:FunctionToken:Type, i - 1)
-                    IF accepted != NULL .AND. !IsUnknown(arguments[i])
-                        SqlFunctionInference.ValidateArgument(accepted, ValType(arguments[i]))
-                    ENDIF
-                NEXT
-                THROW
-            END TRY
-        ENDIF
+            ENDIF
+            RETURN SELF:EvaluateUnboundFunction(arguments)
+        CATCH failure AS Exception WHEN SELF:NullMode != SqlFunctionNullMode.Runtime .AND. ;
+            RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SqlErrors.IsFatalOrStorageException(failure)
+            FOR VAR i := 1 TO arguments:Length
+                VAR accepted := SqlFunctionInference.ArgumentTypes(SELF:FunctionToken:Type, i - 1)
+                IF accepted != NULL .AND. !IsUnknown(arguments[i])
+                    SqlFunctionInference.ValidateArgument(accepted, ValType(arguments[i]))
+                ENDIF
+            NEXT
+            THROW
+        END TRY
+
+    PRIVATE METHOD EvaluateUnboundFunction(arguments AS USUAL[]) AS USUAL
         IF SELF:Items:Count == 1 .AND. SqlAggregateState.IsSupported(SELF:FunctionToken:Type)
             THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Function '" + SELF:FunctionToken:Text + "' is not found.")
         ENDIF

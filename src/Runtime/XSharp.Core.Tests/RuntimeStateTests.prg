@@ -266,17 +266,21 @@ BEGIN NAMESPACE XSharp.Core.Tests
         [Fact];
         PUBLIC METHOD SqlOptimizeExpressionIndexes_IsThreadLocal() AS VOID
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes
+            VAR temporary := RuntimeState.SqlOptimizeTemporaryIndexes
             VAR session := RuntimeState.DataSession
             VAR inherited := TRUE
             VAR afterSwitch := FALSE
             TRY
                 RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
                 VAR worker := Thread{ThreadStart{ { =>
-                    inherited := RuntimeState.SqlOptimizeExpressionIndexes
+                    inherited := RuntimeState.SqlOptimizeExpressionIndexes .OR. RuntimeState.SqlOptimizeTemporaryIndexes
+                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
                     RuntimeState.SqlOptimizeExpressionIndexes := TRUE
                     VAR previous := RuntimeState.SetDataSession(session)
                     TRY
-                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes
+                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
+                        RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                         RuntimeState.SqlOptimizeExpressionIndexes := FALSE
                     FINALLY
                         RuntimeState.SetDataSession(previous)
@@ -287,8 +291,10 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.False(inherited)
                 Assert.True(afterSwitch)
                 Assert.True(RuntimeState.SqlOptimizeExpressionIndexes)
+                Assert.True(RuntimeState.SqlOptimizeTemporaryIndexes)
             FINALLY
                 RuntimeState.SqlOptimizeExpressionIndexes := original
+                RuntimeState.SqlOptimizeTemporaryIndexes := temporary
             END TRY
         END METHOD
 

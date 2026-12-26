@@ -18,6 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _outerRdd AS IRdd
+    PRIVATE _temporary AS SqlTemporaryLookup
     PRIVATE _hashLookup AS SqlJoinHashLookup
     PRIVATE _indexLookup AS SqlJoinIndexLookup
     INTERNAL INITONLY OuterCandidates AS List<LONG>
@@ -32,6 +33,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS List<LONG>, lookup AS SqlJoinLookup, countOnly AS LOGIC)
         SELF:CountOnly := countOnly
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "join outer table")
+        SELF:_temporary := lookup:Temporary
         SELF:_hashLookup := lookup:HashLookup
         SELF:_indexLookup := lookup:IndexLookup
         SELF:OuterCandidates := outerCandidates
@@ -81,7 +83,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 SELF:MatchCount := count:Matches
                 RETURN TRUE
             ENDIF
-            SELF:_currentMatches := IIF(SELF:_indexLookup != NULL, SELF:_indexLookup:FindMatches(), SELF:_hashLookup:FindMatches())
+            SELF:_currentMatches := SELF:_indexLookup?:FindMatches() ?? SELF:_hashLookup?:FindMatches() ?? SELF:_temporary:FindMatches()
             SELF:_matchIndex := 0
         ENDDO
 END CLASS
@@ -163,6 +165,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL BuildHash AS Func<SqlJoinHashLookup>
     INTERNAL ProbeLimit AS LONG
     INTERNAL RemainingCandidates AS INT64
+    INTERNAL Temporary AS SqlTemporaryLookup
     INTERNAL IndexLookup AS SqlJoinIndexLookup
     INTERNAL HashLookup AS SqlJoinHashLookup
     INTERNAL RightRecords AS List<LONG>
@@ -375,7 +378,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
                 SELF:_candidates := IIF(SELF:BuildHash != NULL, SELF:FindAdaptiveMatches(), ;
-                    SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:RightRecords)
+                    SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:Temporary?:FindMatches() ?? SELF:RightRecords)
                 // A failed residual can depend on earlier sources. Only cache a missing hash key.
                 IF SELF:_missSource != NULL .AND. SELF:_candidates:Count == 0
                     SELF:SkipMissingKey()

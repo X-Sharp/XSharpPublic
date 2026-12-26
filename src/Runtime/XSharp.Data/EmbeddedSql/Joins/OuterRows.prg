@@ -182,6 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     joinContext:Kind, joinBundle:Plans[joinIndex]?:Plan, runtimeState}
                 firstStep:IndexLookup := lookup:IndexLookup
                 firstStep:HashLookup := lookup:HashLookup
+                firstStep:Temporary := lookup:Temporary
                 firstStep:RightRecords := rightRecords
                 input := firstStep
                 LOOP
@@ -241,6 +242,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
                         leftTables, rightTableName, current:RightRecords, runtimeState)
                 ENDIF
+                IF current:HashLookup == NULL .AND. current:IndexLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                    current:Temporary := TemporaryJoin(sources:Predicates:ChildScope, selectCtx, joinContext:OnClause ?? sources:WhereKeys, ;
+                        leftTables, <STRING>{rightTableName}, sources:FirstRecords:Count, current:RightRecords, runtimeState:NullExtendedTables)
+                ENDIF
                 IF sources:Adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
                     VAR outerTable := pair:OuterTable
                     VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
@@ -273,7 +278,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
             ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
 
-            VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? rightRecords
+            VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? lookup:Temporary?:FindMatches() ?? rightRecords
             FOREACH VAR rightRecord IN matches
                 sources:State?:SetNullExtended(rightTableName, FALSE)
                 SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
@@ -383,8 +388,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;
             state?:NullExtendedTables, state?:DirectFieldScope}
-        RETURN TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
+        VAR selected := TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
             NULL, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
+        IF !selected:HasLookup .AND. SqlTemporaryIndexStore.Enabled
+            selected:Temporary := TemporaryJoin(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
+                leftRowCount, rightRecords ?? IIF(rightBitmap != NULL, getHashInnerRecords(), NULL), state?:NullExtendedTables)
+        ENDIF
+        RETURN selected
 
     // Only the final join may send rows directly to the consumer.
     PRIVATE STATIC METHOD AddJoinRow(rows AS List<LONG[]>, row AS LONG[], emit AS Action<LONG[]>) AS VOID

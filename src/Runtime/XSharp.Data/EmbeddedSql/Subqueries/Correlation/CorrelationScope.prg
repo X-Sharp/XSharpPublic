@@ -24,6 +24,9 @@ INTERNAL CLASS SqlCorrelationScope
     INTERNAL OuterSource AS IRdd
     INTERNAL OuterCount AS LONG
     INTERNAL OuterRecords AS List<LONG>
+    PRIVATE _temporaryIndexes AS SqlTemporaryIndexStore
+    INTERNAL PROPERTY TemporaryIndexes AS SqlTemporaryIndexStore GET ;
+        SELF:_temporaryIndexes ??= SELF:Parent?:TemporaryIndexes ?? SqlTemporaryIndexStore{}
     INTERNAL LastLookup AS SqlCorrelationRecords
     INTERNAL HasVolatileExpressions AS LOGIC
     INTERNAL INITONLY OwnAliases AS Dictionary<STRING,STRING>

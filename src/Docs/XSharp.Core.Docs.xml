@@ -4268,6 +4268,10 @@
       <remarks>Clients can refresh cached information by registering to this event</remarks>
       <seealso cref="CollationMode"/>
     </RuntimeState.OnCollationChanged>
+    <RuntimeState.SqlOptimizeTemporaryIndexes>
+        <summary>Allow embedded SQL to build statement-local in-memory indexes on this thread. Defaults to FALSE.</summary>
+        <remarks>SET OPTIMIZE must be enabled. With SqlOptimizeExpressionIndexes, opaque keys may be evaluated early or more often.</remarks>
+    </RuntimeState.SqlOptimizeTemporaryIndexes>
     <RuntimeState.SqlOptimizeExpressionIndexes>
         <summary>Allow embedded SQL to use matching complex index expressions on the current thread. Defaults to false.</summary>
         <remarks>Enable only when index expressions are stable, have no side effects and agree with SQL evaluation.</remarks>

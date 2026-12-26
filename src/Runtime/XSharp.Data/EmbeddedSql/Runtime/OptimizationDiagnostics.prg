@@ -28,6 +28,10 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedQuantifiedPlans AS INT
     INTERNAL STATIC QuantifiedExtrema AS INT
     INTERNAL STATIC DirectFieldBindings AS INT
+    INTERNAL STATIC TemporaryIndexBuilds AS INT
+    INTERNAL STATIC TemporaryIndexReuses AS INT
+    INTERNAL STATIC TemporaryIndexProbes AS INT
+    INTERNAL STATIC TemporaryIndexRejections AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
     INTERNAL STATIC CompactDmlRows AS INT

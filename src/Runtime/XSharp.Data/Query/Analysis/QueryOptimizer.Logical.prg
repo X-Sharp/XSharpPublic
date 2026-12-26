@@ -387,6 +387,15 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END SWITCH
         RETURN FALSE
 
+    INTERNAL STATIC METHOD ReverseComparison(op AS XTokenType) AS XTokenType
+        SWITCH op
+        CASE XTokenType.LT;  RETURN XTokenType.GT
+        CASE XTokenType.GT;  RETURN XTokenType.LT
+        CASE XTokenType.LTE; RETURN XTokenType.GTE
+        CASE XTokenType.GTE; RETURN XTokenType.LTE
+        END SWITCH
+        RETURN op
+
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
         info := NULL
@@ -411,15 +420,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             tableName := fieldDeps[0]
         ENDIF
 
-        LOCAL normalizedOp := compareExpr:Op:Type AS XTokenType
-        IF fieldOnRight
-            SWITCH normalizedOp
-            CASE XTokenType.LT;  normalizedOp := XTokenType.GT
-            CASE XTokenType.GT;  normalizedOp := XTokenType.LT
-            CASE XTokenType.LTE; normalizedOp := XTokenType.GTE
-            CASE XTokenType.GTE; normalizedOp := XTokenType.LTE
-            END SWITCH
-        ENDIF
+        VAR normalizedOp := IIF(fieldOnRight, ReverseComparison(compareExpr:Op:Type), compareExpr:Op:Type)
 
         info := SimpleComparisonInfo{}
         info:TableName := tableName

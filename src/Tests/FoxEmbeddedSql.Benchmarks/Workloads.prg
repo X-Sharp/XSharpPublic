@@ -2618,6 +2618,36 @@ FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS 
     END TRY
     RETURN
 
+FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+    CREATE CURSOR ti_outer (Id I, Hi I)
+    CREATE CURSOR ti_inner (Id I)
+    TRY
+        FOR VAR i := 1 TO 512
+            INSERT INTO ti_inner VALUES (i)
+            IF i <= 128
+                INSERT INTO ti_outer VALUES (i, i + 2)
+            ENDIF
+        NEXT
+        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+            Console.WriteLine(i"  SqlOptimizeTemporaryIndexes = {enabled}")
+            LOCAL measure := { query, expected =>
+                Console.WriteLine("  " + query)
+                ReportBenchmark("SELECT COUNT(*) " + query + " INTO CURSOR ti_result", "ti_result", ;
+                    warmups, iterations, { => VerifyResultCount(expected) }, FALSE)
+            } AS Action<STRING, INT>
+            measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
+            measure("FROM ti_outer a JOIN (SELECT Id FROM ti_inner) b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
+            measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id", 57408)
+        NEXT
+    FINALLY
+        RuntimeState.SqlOptimizeTemporaryIndexes := saved
+        USE IN ti_outer
+        USE IN ti_inner
+    END TRY
+    RETURN
+
 FUNCTION ComplexExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
     CREATE CURSOR expr_bench (Id I, Code C(6))

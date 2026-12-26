@@ -198,6 +198,12 @@ In X#, either `SET OPTIMIZE OFF` or the AppContext switch
 seeks. On a nonempty table the target then ends on the last physical
 record, even when no rows change.
 
+## Temporary SQL indexes
+
+Set `RuntimeState.SqlOptimizeTemporaryIndexes := TRUE` on the executing thread to let SQL build private, in-memory indexes for repeated lookups on stable tables and intermediate cursors. The flag defaults to `FALSE` on each new thread and applies across data sessions. Save and restore it in a `TRY ... FINALLY` when enabling it for one operation. `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.
+
+SQL can decline a build when the input is small, already indexed, unstable or exceeds the statement's estimated memory budget. Indexes expire with execution and leave no tags or files behind. With `SqlOptimizeExpressionIndexes` also enabled, SQL may evaluate opaque key expressions earlier or more often. Only enable both when those keys are deterministic, have no side effects and depend only on the identified source. A predicate recheck cannot recover a row excluded by an unstable key.
+
 ## Opting into complex expression indexes
 
 `RuntimeState.SqlOptimizeExpressionIndexes` defaults to `FALSE` on each new thread. Enable it on the thread executing SQL to let SELECT, UPDATE and DELETE use a matching whole index expression when ordinary index matching fails. Existing optimizations such as `UPPER(Name)` still work with the flag off. Both `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.

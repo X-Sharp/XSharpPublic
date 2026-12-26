@@ -27,6 +27,123 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        PRIVATE STATIC METHOD TemporarySources() AS VOID
+            CREATE CURSOR ti_left (Id I, Hi I, Code C(4), Stamp D, Opt I NULL)
+            CREATE CURSOR ti_right (Id I, Seq I, Code C(4), Stamp D, Opt I NULL)
+            FOR VAR i := 1 TO 64
+                VAR code := i:ToString("D4")
+                VAR stamp := {^2025-01-01} + i
+                INSERT INTO ti_left VALUES (i, i + 1, code, stamp, IIF(i == 1, NULL, i))
+                INSERT INTO ti_right VALUES (i, i, code, stamp, IIF(i == 1, NULL, i))
+                INSERT INTO ti_right VALUES (i, i + 64, code, stamp, IIF(i == 1, NULL, i))
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyTemporary(sql AS STRING, expected AS INT, builds := TRUE AS LOGIC) AS VOID
+            VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+            __SqlSelect("SELECT COUNT(*) " + sql + " INTO CURSOR ti_out")
+            Check.Equal(expected, (INT)FieldGet(1))
+            USE IN ti_out
+            Check.True(builds == (SqlOptimizationCount("TemporaryIndexBuilds") > before), sql)
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE, TRUE), InlineData(FALSE, TRUE, FALSE), ;
+            InlineData(TRUE, TRUE, TRUE), InlineData(FALSE, FALSE, TRUE)];
+        PUBLIC METHOD TemporaryIndexes(disabled AS LOGIC, optimize AS LOGIC, enabled AS LOGIC) AS VOID
+            WithOptimizer(disabled, optimize, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+                    VAR build := enabled .AND. optimize .AND. !disabled
+                    VAR join := "FROM ti_left a JOIN ti_right b ON "
+                    VerifyTemporary(join + "a.Id <= b.Id AND b.Id < a.Hi", 128, build)
+                    VerifyTemporary(join + "b.Id > a.Id AND a.Hi >= b.Id", 126, build)
+                    VerifyTemporary(join + "b.Id > a.Hi AND b.Id < a.Id", 0, build)
+                    VerifyTemporary(join + "a.Opt <= b.Opt AND b.Opt <= a.Opt", 126, build)
+                    VerifyTemporary(join + "a.Stamp <= b.Stamp AND b.Stamp <= a.Stamp", 128, build)
+                    VerifyTemporary(join + "a.Code <= b.Code AND b.Code <= a.Code", 128, build)
+                    VerifyTemporary(join + "a.Id = b.Id", 128, FALSE)
+                    VerifyTemporary("FROM ti_left a JOIN (SELECT Id FROM ti_right) b ON b.Id >= a.Id AND b.Id < a.Hi", 128, build)
+                    VerifyTemporary("FROM ti_left a LEFT JOIN ti_right b ON b.Id > a.Id AND b.Id <= a.Hi", 127, build)
+                    VerifyTemporary("FROM ti_left a, ti_right b WHERE b.Id >= a.Id AND b.Id < a.Hi", 128, build)
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryIndexKeys() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR delta := RuntimeState.FloatDelta
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                TRY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    RuntimeState.FloatDelta := 0
+                    RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+                    TemporarySources()
+                    CREATE CURSOR ti_types (Num N(8,2), Dbl B, Amt Y, Flt F(8,2), Moment T, Flag L, Txt V(6))
+                    FOR VAR i := 1 TO 64
+                        VAR stamp := DToT({^2025-01-01} + i)
+                        VAR flag := i <= 32
+                        VAR txt := i:ToString("D4")
+                        INSERT INTO ti_types VALUES (i, i, i, i, stamp, flag, txt)
+                    NEXT
+                    VAR join := "FROM ti_left a JOIN ti_types b ON "
+                    FOREACH VAR col IN <STRING>{"Num", "Dbl", "Amt", "Flt"}
+                        VerifyTemporary(join + "a.Id <= b." + col + " AND b." + col + " < a.Hi", 64)
+                    NEXT
+                    VerifyTemporary(join + "a.Stamp <= b.Moment AND b.Moment <= a.Stamp", 64)
+                    VerifyTemporary(join + "a.Code <= b.Txt AND b.Txt <= a.Code", 64)
+                    VerifyTemporary("FROM ti_types a JOIN ti_types b ON a.Flag = b.Flag", 2048, FALSE)
+                    RuntimeState.FloatDelta := 0.0001
+                    VerifyTemporary(join + "a.Id <= b.Num AND b.Num < a.Hi", 64, FALSE)
+                    RuntimeState.FloatDelta := 0
+                    join := "FROM ti_left a JOIN ti_right b ON "
+                    VerifyTemporary(join + "UPPER(b.Code) = a.Code AND b.Id < a.Hi", 128)
+                    VerifyTemporary(join + "b.Id + b.Id = a.Id", 64)
+                    VerifyTemporary(join + "a.Id <= b.Id OR a.Id > b.Id", 8192, FALSE)
+                    VerifyTemporary(join + "a.Id <= b.Id AND b.Id < a.Hi WHERE a.Id = 1", 2)
+                    FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
+                        RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                        VerifyTemporary(join + "@@UPPER(ti_right->Code) = a.Code", 128, enabled)
+                    NEXT
+                    VerifyTemporary("FROM ti_left a FULL JOIN ti_right b ON b.Id > a.Id AND b.Id <= a.Hi", 129)
+                    VerifyTemporary("FROM ti_left a JOIN (ti_right b JOIN ti_types c ON c.Num = b.Id) " + ;
+                        "ON b.Id >= a.Id AND b.Id < a.Hi", 128)
+                    VAR cmd := "SELECT a.Id, b.Seq " + join + "a.Id <= b.Id AND b.Id < a.Hi INTO CURSOR ti_out"
+                    VAR parsed := FoxEmbeddedSQL.ParseSqlSelect(cmd)
+                    FOR VAR attempt := 1 TO 2
+                        FoxEmbeddedSQL.ExecuteSelect(parsed)
+                        DbGoTop()
+                        FOR VAR i := 1 TO 64
+                            Check.Equal(i, (INT)FieldGet(1))
+                            Check.Equal(i, (INT)FieldGet(2))
+                            DbSkip()
+                            Check.Equal(i + 64, (INT)FieldGet(2))
+                            DbSkip()
+                        NEXT
+                        Check.True(Eof())
+                        USE IN ti_out
+                    NEXT
+                    SET DELETED ON
+                    VerifyTemporary(join + "a.Id <= b.Id AND b.Id < a.Hi", 128, FALSE)
+                    SET DELETED OFF
+                    CREATE CURSOR ti_tiny (Id I)
+                    INSERT INTO ti_tiny VALUES (1)
+                    VerifyTemporary("FROM ti_tiny a JOIN ti_right b ON b.Id <= a.Id", 2, FALSE)
+                FINALLY
+                    RuntimeState.FloatDelta := delta
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                    RuntimeState.SqlOptimizeExpressionIndexes := expressions
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
         PRIVATE STATIC METHOD VerifyExpression(predicate AS STRING, seek AS LOGIC, ids PARAMS INT[]) AS VOID
             VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
             VAR exact := SqlOptimizationCount("ExactBitmapPlans")

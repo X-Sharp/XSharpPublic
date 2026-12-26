@@ -54,6 +54,7 @@ END STRUCTURE
 
 // The default result leaves the join on its ordinary scan.
 INTERNAL STRUCTURE SqlJoinLookup
+    INTERNAL Temporary AS SqlTemporaryLookup
     INTERNAL INITONLY IndexLookup AS SqlJoinIndexLookup
     INTERNAL INITONLY HashLookup AS SqlJoinHashLookup
 
@@ -65,7 +66,7 @@ INTERNAL STRUCTURE SqlJoinLookup
         SELF:HashLookup := lookup
         SELF:IndexLookup := NULL
 
-    INTERNAL PROPERTY HasLookup AS LOGIC GET SELF:IndexLookup != NULL .OR. SELF:HashLookup != NULL
+    INTERNAL PROPERTY HasLookup AS LOGIC GET SELF:IndexLookup != NULL .OR. SELF:HashLookup != NULL .OR. SELF:Temporary != NULL
 END STRUCTURE
 
 INTERNAL CLASS SqlSelectJoinPlan
@@ -219,7 +220,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
 
         // Keep the full predicates even when only a prefix supplies lookup keys.
-        IF EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !effectiveScope:HasVolatileExpressions .AND. !selectCtx:HasNestedJoinGroups .AND. ;
+        VAR opaque := effectiveScope:HasVolatileExpressions .AND. SqlTemporaryIndexStore.Enabled .AND. ;
+            RuntimeState.SqlOptimizeExpressionIndexes .AND. effectiveScope:Parent == NULL .AND. selectCtx:WhereClause == NULL
+        IF EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. (!effectiveScope:HasVolatileExpressions .OR. opaque) .AND. ;
+           !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross)
@@ -227,12 +231,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR innerTable := tableNames[1]
 
             VAR onClause := selectCtx:Joins[0]:OnClause
-            VAR onKeys := JoinCandidate(onClause, effectiveScope, FALSE)
+            VAR onKeys := IIF(opaque, NULL, JoinCandidate(onClause, effectiveScope, FALSE))
             LOCAL whereKeys := NULL AS SqlExpressionContext
             IF onKeys == onClause .AND. wherePlan != NULL .AND. !wherePlan:NeedsPerRowSubqueryRefresh
                 whereKeys := wherePlan:CandidateClause
             ENDIF
-            IF onKeys == NULL .AND. whereKeys == NULL
+            IF onKeys == NULL .AND. whereKeys == NULL .AND. !SqlTemporaryIndexStore.Enabled
                 RETURN plan
             ENDIF
 
@@ -273,6 +277,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     { => multiTableWhereCandidates?:GetOrMaterializeRows(innerTable) }, keys, ;
                     selectCtx, getOuterRecords, buildLeft, NULL, countOnly)
 
+                IF !lookup:HasLookup .AND. SqlTemporaryIndexStore.Enabled .AND. CanFilterJoinSources(selectCtx) .AND. ;
+                   wherePlan?:NeedsPerRowSubqueryRefresh != TRUE
+                    lookup:Temporary := TemporaryJoin(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
+                        input:OuterTables, <STRING>{innerTable}, outerEst, multiTableWhereCandidates?:GetOrMaterializeRows(innerTable), NULL)
+                    countOnly := FALSE
+                ENDIF
                 IF lookup:HasLookup
                     LOCAL outerCandidates := NULL AS List<LONG>
                     IF lookup:HashLookup != NULL .AND. outerEst > innerEst .AND. scope != NULL .AND. ;

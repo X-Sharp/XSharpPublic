@@ -3,6 +3,7 @@ USING System.Collections.Generic
 USING System.IO
 USING XSharp.Data
 USING XSharp.Data.Query
+USING XSharp.Data.Sql
 USING XSharp.RDD
 USING XSharp.TestSupport
 USING Xunit
@@ -151,6 +152,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     END CLASS
     #pragma options("memvar", default)
 
+    PUBLIC CLASS StableReadFaultRdd INHERIT ReadFaultRdd
+    END CLASS
+
     PUBLIC CLASS RddReadFailureTests
         PRIVATE STATIC METHOD Prepare(driver AS Type, shared := TRUE AS LOGIC) AS IRdd
             CREATE TABLE faultrows FREE (id I, qty I NULL)
@@ -292,6 +296,44 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             FINALLY
                 Check.True(stream:SafeWriteAt(offset, tail, tail:Length))
             END TRY
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryIndexReadFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    SET DELETED OFF
+                    SET OPTIMIZE ON
+                    SqlRddDrivers.Register(TYPEOF(StableReadFaultRdd), SqlRddCapabilities.StableFields)
+                    CREATE TABLE faultrows FREE (id I)
+                    FOR VAR i := 1 TO 128
+                        INSERT INTO faultrows VALUES (i)
+                    NEXT
+                    VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(StableReadFaultRdd), FALSE)
+                    CREATE CURSOR feed (id I)
+                    FOR VAR i := 1 TO 32
+                        INSERT INTO feed VALUES (1)
+                    NEXT
+                    DbSelectArea("faultrows")
+                    DbGoTo(64)
+                    VAR sql := "SELECT COUNT(*) FROM feed f JOIN faultrows b ON b.Id >= f.Id AND b.Id <= f.Id"
+                    VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    driver:Fault := "id"
+                    Check.ThrowsAny<IOException>({ => __SqlSelect(sql + " INTO CURSOR broad_out") })
+                    Check.False(Used("broad_out"))
+                    Check.Equal("FAULTROWS", Alias())
+                    Check.Equal(64, (INT)RecNo())
+                    Check.Equal(0, (INT)IndexOrd())
+                    Check.Equal(before, SqlOptimizationCount("TemporaryIndexBuilds"))
+                    __SqlSelect(sql + " INTO CURSOR broad_out")
+                    VerifyTable(1, sql, TRUE, {{32}})
+                    Check.Equal(before + 1, SqlOptimizationCount("TemporaryIndexBuilds"))
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            }, FALSE)
             RETURN
 
         [Fact];

@@ -77,6 +77,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF hasLeft .AND. node:OnClause != NULL
                         current:HashLookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
+                        IF current:HashLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                            current:Temporary := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                                leftCount, current:RightRecords, state:NullExtendedTables)
+                        ENDIF
                     ENDIF
                 ENDIF
             }
@@ -86,6 +90,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF hasLeft .AND. current:RightRows:Count > 0 .AND. node:OnClause != NULL
                     current:HashLookup := TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
                         rdds, leftTables, rightTables, rightLeaves, current:RightRows, state)
+                    IF current:HashLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                        current:Temporary := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                            leftCount, NULL, state:NullExtendedTables, current:RightRows, ;
+                            { slot => PositionJoinLeafSources(query, rdds, rightLeaves, current:RightRows[slot - 1], state) })
+                    ENDIF
                 ENDIF
             }
         ENDIF
@@ -334,14 +343,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
+        LOCAL temporary := NULL AS SqlTemporaryLookup
+        IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
+            temporary := TemporaryJoin(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
+                leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
+                { slot => PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
+        ENDIF
         VAR matchedRightRows := IIF(preserveRight, LOGIC[]{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]
         FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
             LOCAL candidates := NULL AS List<LONG>
-            IF lookup != NULL
+            IF lookup != NULL .OR. temporary != NULL
                 PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
-                candidates := lookup:FindMatches()
+                candidates := lookup?:FindMatches() ?? temporary:FindMatches()
             ENDIF
             VAR count := IIF(candidates != NULL, candidates:Count, rightRows:Count)
             FOR LOCAL i := 0 AS INT TO count - 1

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -19,15 +19,7 @@ namespace XSharp.MacroCompiler
                 bool isStatic = self == null;
                 if (symbol is SymbolList sl)
                 {
-                    bool validStatic = false;
-                    foreach (var s in sl.Symbols)
-                    {
-                        if (s is MethodSymbol ms && ms.Method.IsStatic == isStatic)
-                            validStatic = true;
-                        if (symbol is ConstructorSymbol cs && cs.Constructor.IsStatic == isStatic)
-                            validStatic = true;
-                    }
-                    if (validStatic)
+                    if (isStatic ? sl.HasFunctions() : (sl.Sources & FunctionSource.Instance) != 0)
                         return expr.Error(ErrorCode.NoSuitableOverload, symbol.MemberName());
                     else if (isStatic)
                         return expr.Error(ErrorCode.NoStaticOverload, symbol.MemberName());

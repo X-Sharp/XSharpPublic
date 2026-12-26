@@ -80,6 +80,88 @@ OFF	select sum(id) as val from samples where amount is null into cursor actual r
 OFF	select avg(id) as val from samples into cursor actual readwrite	1|I:4:0|3.000000000000
 OFF	select avg(id) as val from samples where id<0 into cursor actual readwrite	1|I:4:0|NULL
 OFF	select avg(id) as val from samples where amount is null into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select cast((select min(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|-10.000000000000
+OFF	select cast((select max(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|30.000000000000
+OFF	select cast((select sum(cast(amount as n(6,0))) from samples)*10 as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|30.000000000000
+OFF	select cast((select sum(cast(s.amount as n(6,0))) from samples s where s.id=p.id)*10 as i) as val from precisionrows p order by p.id into cursor actual readwrite	5|I:4:0|10.000000000000|-10.000000000000|NULL|30.000000000000|0.000000000000
+OFF	select cast((select sum(cast(amount as n(6,0)))*100 from samples) as i) as val from precisionrows where id=1 into cursor actual readwrite	1|I:4:0|256.000000000000
+OFF	select len((select upper(alltrim(txt)) from samples where id=1)) as val from precisionrows where id=1 into cursor actual readwrite	1|N:10:0|2.000000000000
+OFF	select len((select upper(alltrim(s.txt)) from samples s where s.id=p.id)) as val from precisionrows p order by p.id into cursor actual readwrite	5|N:10:0|2.000000000000|3.000000000000|2.000000000000|2.000000000000|1.000000000000
+OFF	select id from samples where txt in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	3|I:4:0|1.000000000000|2.000000000000|4.000000000000
+OFF	select id from samples where txt not in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|3.000000000000|5.000000000000
+OFF	select id from samples where txt in (select cast(alltrim(s.txt) as c(4)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+OFF	select id from precisionrows where id=(select max(cast(1.40 as n(6,0))) from samples) into cursor actual readwrite	1|I:4:0|1.000000000000
+OFF	select (select count(*) from samples i where i.txt==p.txt and i.id=1) as hits from samples p group by p.txt having hits>0 into cursor actual readwrite	1|N:10:0|1.000000000000
+OFF	select (select count(*) from samples i where i.txt==p.txt and i.id=1) as hits from samples p group by p.txt having hits=0 into cursor actual readwrite	3|N:10:0|0.000000000000|0.000000000000|0.000000000000
+OFF	select sum((select count(*) from samples i where i.txt==p.txt and i.id=1)) as val from samples p group by p.txt order by val into cursor actual readwrite	4|N:16:0|0.000000000000|0.000000000000|0.000000000000|2.000000000000
+OFF	select sum((select count(*) from samples i where i.txt==p.txt and i.id=1)) as val from samples p into cursor actual readwrite	1|N:16:0|2.000000000000
+OFF	select (select count(*) from precisionrows i where i.id=q.id and i.id=1) as val from samples p, samples q group by p.id into cursor actual readwrite	ERR1807
+OFF	select (select count(*) from precisionrows i where i.id=q.id and i.id=1) as val from samples p, samples q group by q.id order by val into cursor actual readwrite	5|N:10:0|0.000000000000|0.000000000000|0.000000000000|0.000000000000|1.000000000000
+OFF	select (select count(*) from precisionrows i where i.id=p.id and i.id=1) as hits from samples p group by p.id having hits+1>1 into cursor actual readwrite	1|N:10:0|1.000000000000
+OFF	select cast(sum((select count(*) from precisionrows i where i.id=p.id and i.id<3)) as i) as val from samples p group by p.id order by val into cursor actual readwrite	5|I:4:0|0.000000000000|0.000000000000|0.000000000000|1.000000000000|1.000000000000
+OFF	select nvl(iif(id=2,.null.,txt),"missing") as val from samples where id=2 into cursor actual readwrite	1|C:4:0|6D697373
+OFF	select nvl(iif(id=1,.null.,txt),"missing") as val from samples where id=2 into cursor actual readwrite	1|C:7:0|41424320202020
+OFF	select evl(iif(id=2,"    ",txt),"missing") as val from samples where id=2 into cursor actual readwrite	1|C:4:0|6D697373
+OFF	select evl(iif(id=1,"    ",txt),"missing") as val from samples where id=2 into cursor actual readwrite	1|C:7:0|41424320202020
+OFF	select nvl(amount,0) as val from samples order by id into cursor actual readwrite	5|N:10:2|1.250000000000|-1.250000000000|0.000000000000|2.550000000000|0.010000000000
+OFF	select evl(amount,0) as val from samples where id=3 into cursor actual readwrite	1|N:10:2|NULL
+OFF	select nvl(.null.,"missing") as val from samples where id=1 into cursor actual readwrite	1|C:7:0|6D697373696E67
+OFF	select nvl(.null.,.null.) as val from samples where id=1 into cursor actual readwrite	ERR1890
+OFF	select evl(.null.,"missing") as val from samples where id=1 into cursor actual readwrite	ERR1890
+OFF	select iif(id=1,"a","long") as val from samples where id=2 into cursor actual readwrite	1|C:1:0|6C
+OFF	select iif(id=2,"a","long") as val from samples where id=2 into cursor actual readwrite	1|C:4:0|61202020
+OFF	select iif(id=1,"a","long") as val from samples where id<0 into cursor actual readwrite	0|C:1:0
+OFF	select icase(id=1,"a",id=2,"long") as val from samples where id>1 order by id into cursor actual readwrite	4|C:1:0|6C|NULL|NULL|NULL
+OFF	select icase(id=2,"a","long") as val from samples where id=2 into cursor actual readwrite	1|C:4:0|61202020
+OFF	select id from precisionrows where isblank(amt) order by id into cursor actual readwrite	0|I:4:0
+OFF	select id from samples where isblank(amount) order by id into cursor actual readwrite	0|I:4:0
+OFF	select id from samples where isblank(iif(id=2," ",txt)) order by id into cursor actual readwrite	1|I:4:0|2.000000000000
+OFF	select vartype(amount) as val from samples order by id into cursor actual readwrite	5|C:1:0|4E|4E|58|4E|4E
+OFF	select vartype(amount,.t.) as val from samples order by id into cursor actual readwrite	5|C:1:0|4E|4E|4E|4E|4E
+OFF	select vartype(cashval,.t.) as val from samples order by id into cursor actual readwrite	5|C:1:0|59|59|59|59|59
+OFF	select vartype(.null.,.t.) as val from samples where id=1 into cursor actual readwrite	1|C:1:0|58
+OFF	select vartype(cast(.null. as c(4) null),.t.) as val from samples where id=1 into cursor actual readwrite	1|C:1:0|43
+OFF	select nvl(id,cast(.null. as i not null)) as val from samples where id=1 into cursor actual readwrite	ERR2159
+OFF	select evl(id,cast(.null. as i not null)) as val from samples where id=1 into cursor actual readwrite	ERR2159
+OFF	select iif(.t.,txt,cast(.null. as c(4) not null)) as val from samples where id=2 into cursor actual readwrite	1|C:4:0|41424320
+OFF	select icase(.t.,txt,cast(.null. as c(4) not null)) as val from samples where id=2 into cursor actual readwrite	1|C:4:0|41424320
+OFF	select id from samples where iif(id=1,"a","long")="long" order by id into cursor actual readwrite	4|I:4:0|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select nvl(iif(id=2,.null.,txt),"missing") as val from samples where id<0 into cursor actual readwrite	0|C:4:0
+OFF	select evl(iif(id=1,"    ",txt),"missing") as val from samples where id<0 into cursor actual readwrite	0|C:7:0
+OFF	select nvl(cast(.null. as c(4) null),"missing") as val from samples where id=1 into cursor actual readwrite	1|C:4:0|6D697373
+OFF	select evl(cast(.null. as c(4) null),"missing") as val from samples where id=1 into cursor actual readwrite	1|C:7:0|NULL
+OFF	select id+1/3 as val from samples order by id into cursor actual readwrite	5|N:14:2|1.330000000000|2.330000000000|3.330000000000|4.330000000000|5.330000000000
+OFF	select id*(1/2) as val from samples order by id into cursor actual readwrite	5|N:16:2|0.500000000000|1.000000000000|1.500000000000|2.000000000000|2.500000000000
+OFF	select distinct id*(1/2) as val from samples order by val into cursor actual readwrite	5|N:16:2|0.500000000000|1.000000000000|1.500000000000|2.000000000000|2.500000000000
+OFF	select abs(0.1^2) as val from samples where id=1 into cursor actual readwrite	1|N:13:2|0.010000000000
+OFF	select id+0.1^2 as val from samples order by id into cursor actual readwrite	5|N:14:2|1.010000000000|2.010000000000|3.010000000000|4.010000000000|5.010000000000
+OFF	select sum(id*(1/2)) as val from samples into cursor actual readwrite	1|N:16:2|7.500000000000
+OFF	select sum(1/3) as val from samples where id=1 into cursor actual readwrite	1|N:16:0|0.000000000000
+OFF	select avg(1/3) as val from samples into cursor actual readwrite	1|N:16:2|0.330000000000
+OFF	select id from samples where 1<(select id+1/3 from samples where id=1) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select nvl(left(txt,id),'zzzz') as val from samples where id=2 into cursor actual readwrite	1|C:1:0|41
+OFF	select evl(left(txt,id),'zzzz') as val from samples where id=2 into cursor actual readwrite	1|C:1:0|41
+OFF	select iif(len(left(txt,id))=1,'x','long') as val from samples order by id into cursor actual readwrite	5|C:1:0|78|6C|6C|6C|6C
+OFF	select icase(id+1=2,'x',id=2,'two','long') as val from samples order by id into cursor actual readwrite	5|C:1:0|78|74|6C|6C|6C
+OFF	select id from samples where 'A'==(select nvl(left(txt,id),'zzzz') from samples where id=2) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select left(txt,amount) as val from samples where id=1 into cursor actual readwrite	1|C:1:0|41
+OFF	select right(txt,whole) as val from samples where id=2 into cursor actual readwrite	1|C:1:0|43
+OFF	select space(amount) as val from samples where id=1 into cursor actual readwrite	1|C:1:0|20
+OFF	select replicate(txt,amount) as val from samples where id=1 into cursor actual readwrite	1|C:4:0|41422020
+OFF	select str(amount,3,2) as val from samples where id=1 into cursor actual readwrite	1|C:3:0|312E33
+OFF	select id from samples where 0<(select exp(25) from samples where id=1) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select id from samples where 0<(select max(2^40) from samples) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select id from samples where id in (select id+1/3 from samples) order by id into cursor actual readwrite	0|I:4:0
+OFF	select id from samples where 0<any (select exp(25) from samples where id=1) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select id from samples where 1<(select id+1/3 from samples where id=1) and 'A'==(select nvl(left(txt,id),'zzzz') from samples where id=2) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select distinct iif(id+1=2,'x','long') as val from samples order by val into cursor actual readwrite	2|C:1:0|6C|78
+OFF	select id from samples where id+1/3>id and 0<(select max(exp(25)) from samples) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select id+1/3 as val from samples where id=1 union all select id+0.1^2 from samples where id=2 order by 1 into cursor actual readwrite	2|N:14:2|1.330000000000|2.010000000000
+OFF	select val from (select id+1/3 as val from samples where id=1) d into cursor actual readwrite	1|N:14:2|1.330000000000
+OFF	select sum(id*(1/2)) as val from samples group by whole having sum(id*(1/2))>1 order by val into cursor actual readwrite	3|N:16:2|1.500000000000|2.000000000000|2.500000000000
+OFF	select top 1 id*(1/2) as val from samples order by val into cursor actual readwrite	1|N:16:2|0.500000000000
+OFF	select iif(len(left(txt,id))=1,left(txt,id),'long') as val from samples order by id into cursor actual readwrite	5|C:1:0|41|6C|6C|6C|6C
+OFF	select id from samples where 0<(select exp(25) from samples where id=1) and 1<(select id+1/3 from samples where id=1) order by id into cursor actual readwrite	5|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000|5.000000000000
 ON	select id from samples where txt = "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt == "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
 ON	select id from samples where txt = "ab" order by id into cursor actual readwrite	1|I:4:0|3.000000000000
@@ -91,6 +173,8 @@ ON	select a.id as val from samples a join samples b on a.txt=b.txt order by val 
 ON	select sum(amount) as val from samples group by txt having count(*)>1 into cursor actual readwrite	1|N:16:2|3.800000000000
 ON	select id from samples where txt <> "ABC" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|3.000000000000|4.000000000000|5.000000000000
 ON	select id from samples where txt <= "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt not in (select upper(alltrim(s.txt)) from samples s where s.id=1) order by id into cursor actual readwrite	3|I:4:0|2.000000000000|3.000000000000|5.000000000000
 GENERAL	select id from samples where txt = "AB" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000
 GENERAL	select id from samples where txt == "AB" order by id into cursor actual readwrite	3|I:4:0|1.000000000000|3.000000000000|4.000000000000
 GENERAL	select id from samples where txt = "ab" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000

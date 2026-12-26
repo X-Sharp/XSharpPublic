@@ -961,6 +961,15 @@ namespace XSharp.Syntax.Tests
         public void IsFoxDefineClass_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsFoxDefineClass), MemberSources);
 
         [Fact]
+        public void IsFoxClassField_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsFoxClassField), MemberSources);
+
+        [Fact]
+        public void FoxInheritableProperties_TreeEqualsContext()
+            // the transformation fills the set in: the fact stays with the context for a DEFINE CLASS
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.FoxInheritableProperties),
+                x => x.Context is XP.FoxclassContext || x.Context.GetChild(0) is XP.FoxclassContext, MemberSources);
+
+        [Fact]
         public void MemberData_SameInstanceAsContext()
         {
             // the transformation fills the member data in: the tree answers the context's own instance
@@ -1082,6 +1091,10 @@ namespace XSharp.Syntax.Tests
             {
                 return !methodCallOnly && doStmt.ArgList != null && doStmt.ArgList._Args.Count > 0 && !doStmt.ArgList.IsMissing;
             }
+            if (context is XP.ArrayAccessContext access)
+            {
+                return access.ArgList != null && access.ArgList._Args.Any(a => a.Expr is XP.PrefixExpressionContext pe && pe.Op.Type == XSharpLexer.ADDROF);
+            }
             if (context is not XP.ICallContext call || (methodCallOnly && context is not XP.MethodCallContext) || call.Arguments == null)
             {
                 return false;
@@ -1124,6 +1137,14 @@ namespace XSharp.Syntax.Tests
 
         [Fact]
         public void IsCall_TreeEqualsContext() => AssertTreeEqualsContext(nameof(IXNodeFacts.IsCall), CallSources);
+
+        /// <summary>The ranks of a type written as an element access are no call.</summary>
+        [Fact]
+        public void IsCall_RanksOfAType_TreeEqualsContext()
+            => AssertTreeEqualsContext(nameof(IXNodeFacts.IsCall), new[]
+            {
+                (XSharpDialect.VO, "FUNCTION Ranks(a AS INT[]) AS VOID\r\n    VAR t := TYPEOF(BYTE[])\r\n    t := TYPEOF(INT[,])\r\n    ? a[1]\r\n    RETURN\r\n"),
+            });
 
         [Fact]
         public void CallHasRefArguments_TreeEqualsContext()

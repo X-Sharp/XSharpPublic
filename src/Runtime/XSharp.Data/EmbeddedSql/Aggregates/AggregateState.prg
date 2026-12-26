@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -18,6 +19,7 @@ INTERNAL CLASS SqlAggregateState
     PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
     INTERNAL CurrencyTotal AS System.Decimal
     INTERNAL INITONLY IsCurrency AS LOGIC
+    PRIVATE INITONLY _dialect AS SqlDialectEvaluator
     PUBLIC PROPERTY Value AS USUAL AUTO
     PUBLIC PROPERTY HasValue AS LOGIC AUTO
 
@@ -27,11 +29,17 @@ INTERNAL CLASS SqlAggregateState
     INTERNAL STATIC METHOD IsTotal(kind AS XTokenType) AS LOGIC
         RETURN kind == XTokenType.SUM .OR. kind == XTokenType.AVG
 
+    INTERNAL STATIC METHOD NumericOperandError(kind AS XTokenType) AS Error
+        RETURN SqlErrors.Create(SqlErrorCode.NonNumericAggregate, i"{kind} requires a numeric expression")
+
     INTERNAL STATIC METHOD IsSupported(kind AS XTokenType) AS LOGIC
         RETURN IsCount(kind) .OR. IsTotal(kind) .OR. kind == XTokenType.MIN .OR. kind == XTokenType.MAX
 
     INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC, isCurrency := FALSE AS LOGIC)
         SELF:FunctionType := functionType
+        IF functionType == XTokenType.MIN .OR. functionType == XTokenType.MAX
+            SELF:_dialect := SqlDialectEvaluator.Current
+        ENDIF
         SELF:IsDistinct := isDistinct
         IF isDistinct
             SELF:DistinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
@@ -60,19 +68,24 @@ INTERNAL CLASS SqlAggregateState
             RETURN
         ENDIF
         IF IsTotal(SELF:FunctionType)
+            // Wrapped totals and HAVING can expose a single non-numeric input.
+            // Combining a second value requires a numeric operand.
+            IF SELF:HasValue .OR. (SELF:Count != 0 .AND. !value:IsNumeric)
+                THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
+            ENDIF
             IF value:IsNumeric
                 IF SELF:IsCurrency
-                    SELF:CurrencyTotal += (System.Decimal)(CURRENCY)value
-                    IF SELF:CurrencyTotal > 922337203685477.5807m .OR. ;
-                       SELF:CurrencyTotal < -922337203685477.5808m
-                        THROW OverflowException{"Currency value is out of range."}
+                    SELF:CurrencyTotal += SqlCurrency.Operand(value)
+                    IF !SqlCurrency.InRange(SELF:CurrencyTotal)
+                        THROW SqlCurrency.OutOfRange()
                     ENDIF
                 ELSE
                     SELF:NumericTotal += (FLOAT)value
                 ENDIF
                 SELF:Count++
             ELSE
-                THROW Error{i"{SELF:FunctionType} requires a numeric expression"}
+                SELF:HasValue := TRUE
+                SELF:Value := value
             ENDIF
             RETURN
         ENDIF
@@ -81,7 +94,7 @@ INTERNAL CLASS SqlAggregateState
             SELF:HasValue := TRUE
             RETURN
         ENDIF
-        VAR comparison := value:CompareTo(SELF:Value)
+        VAR comparison := SELF:_dialect:CompareAggregate(value, SELF:Value)
         IF (SELF:FunctionType == XTokenType.MIN .AND. comparison < 0) .OR. ;
            (SELF:FunctionType == XTokenType.MAX .AND. comparison > 0)
             SELF:Value := value
@@ -90,6 +103,9 @@ INTERNAL CLASS SqlAggregateState
         RETURN
 
     INTERNAL METHOD Result(hasInputRows AS LOGIC, kind AS XTokenType) AS USUAL
+        IF SELF:HasValue .AND. IsTotal(kind)
+            RETURN SELF:Value
+        ENDIF
         SWITCH kind
         CASE XTokenType.COUNT
         CASE XTokenType.CNT

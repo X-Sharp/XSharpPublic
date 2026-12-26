@@ -24,7 +24,7 @@ INTERNAL STATIC CLASS SqlFieldBinding
         IF String.IsNullOrEmpty(aliasOrTable) .OR. aliases == NULL
             RETURN aliasOrTable
         ENDIF
-        IF aliases:TryGetValue(aliasOrTable, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
+        IF SqlAliasScope.TryResolveQualifier(aliasOrTable, aliases, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
             RETURN resolved
         ENDIF
         RETURN aliasOrTable
@@ -52,13 +52,11 @@ INTERNAL STATIC CLASS SqlFieldBinding
             IF aliasScope:TryResolveField(nameExpr, OUT VAR _, OUT VAR scopeDepth, FALSE)
                 RETURN scopeDepth == 0
             ENDIF
-            RETURN !String.IsNullOrEmpty(nameExpr:Table) .AND. ;
-                   nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
-            RETURN nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
+            RETURN SqlAliasScope.TryResolveQualifier(nameExpr:Table, context:TableAliases, OUT VAR _)
         ENDIF
-        IF selectCtx == NULL .OR. selectCtx:TableList == NULL
+        IF context:TableAliases IS SqlAliasScope .OR. selectCtx == NULL .OR. selectCtx:TableList == NULL
             RETURN FALSE
         ENDIF
         FOREACH VAR tableName IN selectCtx:TableList
@@ -68,21 +66,6 @@ INTERNAL STATIC CLASS SqlFieldBinding
             ENDIF
         NEXT
         RETURN FALSE
-
-    INTERNAL STATIC METHOD TryResolveNameTable(nameExpr AS SqlNameExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
-        tableName := NULL
-        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(tableAliases)
-            RETURN FALSE
-        ENDIF
-        IF tableAliases IS SqlAliasScope VAR aliasScope
-            RETURN aliasScope:TryResolveField(nameExpr, OUT tableName, OUT VAR _, FALSE)
-        ENDIF
-        IF !String.IsNullOrEmpty(nameExpr:Table)
-            tableName := ResolveSourceTable(nameExpr:Table, tableAliases)
-            RETURN !String.IsNullOrEmpty(tableName)
-        ENDIF
-        RETURN SqlAliasScope.FindFieldSource(tableAliases, nameExpr:Name, OUT tableName) != NULL
 
     INTERNAL STATIC METHOD TryResolveDirectField(nameExpr AS SqlNameExpressionContext, ;
         context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldRdd OUT IRdd, fieldPos OUT DWORD) AS LOGIC
@@ -154,10 +137,10 @@ INTERNAL STATIC CLASS SqlFieldBinding
             RETURN NULL
         ENDIF
         rdd := SqlWorkarea.TryGetRdd(tableName)
-        VAR pos := IIF(rdd != NULL, rdd:FieldIndex(name:Name), 0)
+        VAR pos := IIF(rdd != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(rdd), rdd:FieldIndex(name:Name), 0)
         VAR field := IIF(pos > 0, rdd:GetField(pos), NULL)
         // A later memo read can fail even in a simple field projection or IS NULL test.
-        IF field == NULL .OR. field:IsMemo .OR. field:FieldType == DbFieldType.Blob .OR. field:FieldType == DbFieldType.Unknown
+        IF field == NULL .OR. field:IsMemo .OR. field:FieldType == DbFieldType.Unknown
             RETURN NULL
         ENDIF
         RETURN field

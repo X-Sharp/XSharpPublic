@@ -4796,7 +4796,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             expr = MacroPart(context).Get<ExpressionSyntax>();
             var args = MakeArgumentList(MakeArgument(expr));
             context.SetSequencePoint();
-            string methodName = XSharpQualifiedFunctionNames.Evaluate;
+            string methodName = ReservedNames.Evaluate;
             expr = GenerateMethodCall(methodName, args, true);
             context.Put(expr);
             return;
@@ -4820,7 +4820,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 var name = nameContext.Get<IdentifierNameSyntax>();
                 var args = MakeArgumentList(MakeArgument(name));
-                string methodName = XSharpQualifiedFunctionNames.Evaluate;
+                string methodName = ReservedNames.Evaluate;
                 var expr = GenerateMethodCall(methodName, args, true);
                 context.Put(expr);
             }

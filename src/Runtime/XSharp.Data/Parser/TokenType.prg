@@ -369,6 +369,8 @@ ENUM XTokenType
     MEMBER LAST_VOLATILE_FUNCTION
 #endregion
 
+    MEMBER ESCAPE
+
 END ENUM
 
 

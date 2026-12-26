@@ -47,7 +47,7 @@ INTERNAL STRUCTURE SqlJoinLookupInput
         SELF:DirectScope := directScope
 
     INTERNAL METHOD OuterContext() AS SqlExpressionEvaluationContext
-        VAR context := SqlExpressionEvaluationContext{SELF:TableAliases, NULL, NULL, NULL, SELF:NullExtendedTables}
+        VAR context := SqlExpressionEvaluationContext{SELF:TableAliases, NULL, NULL, SELF:NullExtendedTables}
         context:DirectFieldScope := SELF:DirectScope
         RETURN context
 END STRUCTURE
@@ -164,7 +164,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate
         VAR refresh := PrepareSubqueryExpression(expression, scope, ;
             SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
-        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompileValue(expression, context), IIF(refresh, expression, NULL)}
+        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompilePredicate(expression, context), IIF(refresh, expression, NULL)}
 
     PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS SqlJoinLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID

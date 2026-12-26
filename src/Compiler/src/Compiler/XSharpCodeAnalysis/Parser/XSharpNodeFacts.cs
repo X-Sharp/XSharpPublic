@@ -5,6 +5,7 @@
 //
 #if !VSPARSER
 #nullable disable
+using System.Collections.Generic;
 using Antlr4.Runtime;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -85,6 +86,15 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// <summary>Is this type a FoxPro DEFINE CLASS?</summary>
         bool IsFoxDefineClass { get; }
 
+        /// <summary>
+        /// The properties of a FoxPro DEFINE CLASS (this node or the declaration it directly wraps) that are not generated when a base
+        /// class already has them; null when this is no DEFINE CLASS.
+        /// </summary>
+        HashSet<string> FoxInheritableProperties { get; }
+
+        /// <summary>Is this a property with a value (<c>Name = value</c>) of a FoxPro DEFINE CLASS?</summary>
+        bool IsFoxClassField { get; }
+
         // ---------------------------------------------------------------- member access, calls, arguments
 
         /// <summary>Is this a member access (<c>a.b</c>, <c>a:b</c>, <c>a::b</c>, <c>a.:b</c>)?</summary>
@@ -114,13 +124,13 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// <summary>The value of an assignment expression; else null.</summary>
         IXNodeFacts AssignmentRight { get; }
 
-        /// <summary>Is this a call (method call or constructor call)?</summary>
+        /// <summary>Is this a call (method call or constructor call), or an element access, which can be a method call in FoxPro (<c>o.Item[1]</c>)?</summary>
         bool IsCall { get; }
 
         /// <summary>Was this call written with REF (@) arguments? False when this is no call.</summary>
         bool CallHasRefArguments { get; }
 
-        /// <summary>Was this method call written with REF (@) arguments? False when this is no method call.</summary>
+        /// <summary>Was this method call (also with brackets, in FoxPro) written with REF (@) arguments? False when this is no method call.</summary>
         bool MethodCallHasRefArguments { get; }
 
         /// <summary>Is this a constructor call (inside its primary expression) written with REF (@) arguments?</summary>

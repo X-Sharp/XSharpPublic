@@ -5,6 +5,7 @@
 // See License.txt in the project root for license information.
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.ComponentModel
 USING System.Data
@@ -24,7 +25,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 /// <see cref="BackStyle"/> (0=Transparent, 1=Opaque) controls background rendering.
 /// </summary>
 	PUBLIC PARTIAL CLASS OptionGroup ;
-			INHERIT System.Windows.Forms.UserControl
+			INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPBoundValue
 
 		#include "ControlProperties.xh"
 
@@ -93,6 +94,16 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		PRIVATE buttons AS List<OptionButton>
 
+		// oGroup.Option1 or, when the button has another name, oGroup.cmdName
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR aMembers := List<NameValuePair>{}
+			FOREACH oButton AS OptionButton IN SELF:buttons
+				IF ! String.IsNullOrEmpty( oButton:Name )
+					aMembers:Add( NameValuePair{ oButton:Name, oButton } )
+				ENDIF
+			NEXT
+			RETURN aMembers
+
 		/// <summary>
 		/// Optional factory delegate used to create <see cref="OptionButton"/> instances.<br/>
 		/// Set by generated code when the VFP form uses a custom <c>MemberClass</c> for the buttons.
@@ -129,10 +140,10 @@ BEGIN NAMESPACE XSharp.VFP.UI
 						VAR btnH := rb:PreferredSize:Height
 						IF btnH == 0 ; btnH := 21 ; ENDIF
 						rb:Location := System.Drawing.Point{6, 11 + (i-1)*(btnH+6)}
-						rb:Name := "Option" + i:ToString()
+						rb:Name := SELF:__FreeMemberName( "Option" )
 						rb:TabIndex := i - 1
 						rb:TabStop := TRUE
-						rb:Text := "Option" + i:ToString()
+						rb:Text := rb:Name
 						rb:UseVisualStyleBackColor := TRUE
 						// Wire CheckedChanged so Value tracks the selected button
 						rb:Tag := i
@@ -148,28 +159,13 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		END PROPERTY
 
-		/// <summary>
-		/// 1-based index of the currently selected <see cref="OptionButton"/>, or 0 when none is selected.<br/>
-		/// Setting selects the button at that index; out-of-range values are silently ignored.
-		/// Typed as <c>USUAL</c> so ControlSource binding (which passes <c>USUAL</c>) works without a cast.
-		/// Fires <see cref="vfpProgrammaticChange"/> on assignment.
-		/// </summary>
-		PRIVATE _value AS INT
-		PUBLIC PROPERTY Value AS USUAL
-			GET
-				RETURN SELF:_value
-			END GET
-			SET
-				LOCAL nVal AS INT
-				nVal := (INT) VALUE
-				IF nVal >= 1 .AND. nVal <= SELF:buttons:Count
-					SELF:_value := nVal
-					SELF:buttons[nVal - 1]:Checked := TRUE
-				ENDIF
-				// Programmatic change (set from code, not user interaction)
-				SELF:OnVFPProgrammaticChange(SELF, System.EventArgs.Empty)
-			END SET
-		END PROPERTY
+#include "GroupValue.xh"
+
+		PRIVATE METHOD _SelectButton( nButton AS INT ) AS VOID
+			SELF:_value := nButton
+			FOR VAR i := 1 TO SELF:buttons:Count
+				SELF:buttons[ i - 1 ]:Checked := ( i == nButton )
+			NEXT
 
 		// ── ProgrammaticChange ────────────────────────────────────────────────
 		PRIVATE _VFPProgrammaticChange AS VFPOverride
@@ -187,8 +183,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		PRIVATE METHOD OnButtonCheckedChanged( sender AS OBJECT, e AS System.EventArgs ) AS VOID
 			LOCAL rb AS OptionButton
 			rb := (OptionButton) sender
-			IF rb:Checked
+			IF rb:Checked .AND. ! SELF:_isProgrammatic
 				SELF:_value := (INT) rb:Tag
+				SELF:_OnBoundValueChanged()
 				SELF:OnVFPInteractiveChange( SELF, e )
 			ENDIF
 

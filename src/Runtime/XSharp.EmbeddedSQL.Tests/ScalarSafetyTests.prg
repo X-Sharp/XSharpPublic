@@ -99,13 +99,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD MemoAliasChange(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
-                PRIVATE wanted := 7
+                PRIVATE wanted := 7, lateWidth := 0
                 VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
                 VAR executions := SqlOptimizationCount("ScalarExecutions")
-                // SPACE has dynamic width. The first result opens m, so the next row must
+                // A caller variable keeps the width dynamic. Opening m must
                 // validate m.wanted again even though it repeats the first key.
                 VAR failure := Check.ThrowsAny<Error>({ =>
-                    SELECT SPACE(o.seq) AS filler FROM sc_outer o WHERE 7 = ;
+                    SELECT SPACE(ABS(o.seq + lateWidth)) AS filler FROM sc_outer o WHERE 7 = ;
                         (SELECT a.grp FROM sc_left a WHERE a.id = o.id AND a.grp = m.wanted GROUP BY a.grp) INTO CURSOR m
                 })
                 Check.Contains("Unknown table alias in subquery", failure:Message)
@@ -188,13 +188,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO sc_indexed VALUES (2, 0)
                 INDEX ON qty TAG qty
                 SET ORDER TO 0
+                PRIVATE rowOffset := 0
                 VAR counter := IIF(scalar, "InMemoryScalarExecutions", "InMemoryValueListExecutions")
                 VAR before := SqlOptimizationCount(counter)
                 IF scalar
-                    SELECT o.seq FROM sc_outer o WHERE o.seq = (SELECT CAST(SqlEnableNextRow(a.id) AS I) FROM sc_indexed a ;
+                    SELECT o.seq FROM sc_outer o WHERE o.seq = (SELECT CAST(SqlEnableNextRow(a.id + m.rowOffset) AS I) FROM sc_indexed a ;
                         WHERE a.qty = 1 AND a.id = o.seq) INTO CURSOR sc_result
                 ELSE
-                    SELECT o.seq FROM sc_outer o WHERE o.seq IN (SELECT SqlEnableNextRow(a.id) FROM sc_indexed a ;
+                    SELECT o.seq FROM sc_outer o WHERE o.seq IN (SELECT SqlEnableNextRow(a.id + m.rowOffset) FROM sc_indexed a ;
                         WHERE a.qty = 1 AND a.id = o.seq) INTO CURSOR sc_result
                 ENDIF
                 VerifyTable(2, "A projection can make the next key eligible", TRUE, {{1}, {2}})

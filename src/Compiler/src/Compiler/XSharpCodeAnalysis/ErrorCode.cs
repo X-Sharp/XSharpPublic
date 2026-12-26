@@ -2550,6 +2550,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         ERR_XPPPropertyDeclarationTypeMismatch = 9211,
         ERR_XPPFieldPropertySameName = 9212,
 
+        WRN_FoxExitInTry = 9221,
         WRN_FoxUnsupportedClause = 9230,
         ERR_FoxAsClauseMandatory = 9231,
         ERR_FoxCtorDtor = 9232,

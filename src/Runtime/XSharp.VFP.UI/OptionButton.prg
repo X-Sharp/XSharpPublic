@@ -48,6 +48,36 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			SELF:OnVFPKeyPress(SELF, e)
 			SUPER:OnKeyPress(e)
 
+		// Windows Forms clicks (and selects) a radio button when it gets the focus. VFP does not: showing a form,
+		// or SetFocus(), must not change the value and the field that is bound to it.
+		// The arrow keys still select the next button of the group.
+		PRIVATE _isEntering AS LOGIC
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")];
+		PRIVATE STATIC EXTERN METHOD GetKeyState( nVirtKey AS INT ) AS SHORT
+
+		PRIVATE STATIC METHOD _IsArrowKeyDown() AS LOGIC
+			// VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN
+			FOR VAR nKey := 0x25 TO 0x28
+				IF GetKeyState( nKey ) < 0
+					RETURN TRUE
+				ENDIF
+			NEXT
+			RETURN FALSE
+
+		PROTECTED OVERRIDE METHOD OnEnter( e AS System.EventArgs ) AS VOID
+			SELF:_isEntering := ! _IsArrowKeyDown()
+			TRY
+				SUPER:OnEnter( e )
+			FINALLY
+				SELF:_isEntering := FALSE
+			END TRY
+
+		PROTECTED OVERRIDE METHOD OnClick( e AS System.EventArgs ) AS VOID
+			IF ! SELF:_isEntering
+				SUPER:OnClick( e )
+			ENDIF
+
 		// ── InteractiveChange ────────────────────────────────────────────────
 
 		PROTECTED METHOD OnCheckedChanged(e AS System.EventArgs) AS VOID

@@ -112,14 +112,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ExecuteSelect(context, NULL)
         VAR resultAlias := SelectResultAlias(context)
         VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
+        VAR owned := SqlOwnedCursor{result}
         TRY
             IF !context:TargetCursorReadWrite
                 SqlCursor.MakeCursorReadOnly(result)
             ENDIF
             SqlWorkarea.SelectAreaFast(result:Area)
             SqlWorkarea.GoTopChecked(result)
-        CATCH
-            SqlTableFiles.CloseOwned(result)
+        CATCH failure AS Exception
+            owned:Close(failure)
             THROW
         END TRY
         RETURN

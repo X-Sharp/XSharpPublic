@@ -25,7 +25,7 @@ END ENUM
 // A short point seek can finish the filter before an ordered probe is needed.
 INTERNAL SEALED CLASS SqlOrderedProbe
     INTERNAL Range AS SqlRangeBounds
-    INTERNAL Terms AS List<SqlSelectIndexTerm>
+    INTERNAL Terms AS List<SqlSelectIndexSlot>
     INTERNAL RangeCount AS INT
     INTERNAL Candidates AS RecordBitmap
     INTERNAL PROPERTY IsTrial AS LOGIC GET SELF:Candidates == NULL
@@ -35,7 +35,8 @@ INTERNAL SEALED CLASS SqlOrderedProbe
             VAR value := SqlValue.FromField(rdd:GetValue(SELF:Range:RangeField:Ordinal))
             RETURN !value:IsNull .AND. SELF:Range:ContainsKey(value)
         ENDIF
-        FOREACH VAR term IN SELF:Terms
+        FOREACH VAR slot IN SELF:Terms
+            VAR term := slot:Probe
             IF !QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(term:Bounds:RangeField:Ordinal))
                 RETURN FALSE
             ENDIF
@@ -62,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
-        IF predicate == NULL .OR. !SupportsIndexOrder(field) .OR. !SqlSourceStability.IsStableDbfSource(rdd) .OR. ;
+        IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
@@ -79,11 +80,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
         VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
-        IF terms == NULL .OR. !terms:Exists({ term => term:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
+        IF terms == NULL .OR. !terms:Exists({ slot => slot:Probe:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
             RETURN NULL
         ENDIF
         // Prefer a complete small candidate set to trial walks on a different tag.
-        FOREACH VAR term IN terms
+        FOREACH VAR slot IN terms
+            VAR term := slot:Probe
             IF term:IsPoint
                 // Several short runs can finish together. Stop only on an expensive duplicate run.
                 LOCAL capped AS LOGIC
@@ -110,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
-        VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, FALSE)
+        VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, query:TableAliases, FALSE)
         VAR field := SqlFieldBinding.EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
         IF field == NULL .OR. !ResolveOrderedProjections(projections, aliases)
             RETURN NULL
@@ -192,7 +194,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
-           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan) .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
+           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount
@@ -277,16 +279,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             Probe := probe, Bounds := bounds, Bitmap := bitmap, ;
             VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }
 
-    PRIVATE STATIC METHOD SupportsIndexOrder(field AS RddFieldInfo) AS LOGIC
-        RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
-            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
-            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
-
     PRIVATE STATIC METHOD TryFindFieldOrder(rdd AS IRdd, field AS RddFieldInfo, bounds AS SqlRangeBounds, ;
         temporaryOrder OUT LONG, descending OUT LOGIC) AS LOGIC
         temporaryOrder := 0
         descending := FALSE
-        IF !SupportsIndexOrder(field)
+        IF !SqlKeySemantics.SupportsOrderedKey(field)
             RETURN FALSE
         ENDIF
         VAR order := IIF(bounds != NULL, bounds:OrderNumber, SqlIndexHelper.FindSimpleFieldOrder(rdd:Alias, field:Name, TRUE))
@@ -311,12 +308,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:OutputPlan:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
-            TRY
-                MaterializeSelectRows(state, NULL)
-                RETURN !rows:Abandoned
-            FINALLY
-                rows:Restore()
-            END TRY
+            MaterializeWithOrder(state, NULL, rows, FALSE)
+            RETURN !rows:Abandoned
         })
         IF !success
             state:AccessPlan:RowSource := scan

@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
         aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
             RETURN TRUE
@@ -33,7 +33,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ELSEIF expression IS SqlLikeExpressionContext VAR likeExpression
             RETURN IsSelectProjectionNullable(likeExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
-                   IsSelectProjectionNullable(likeExpression:PatternExpression, aliases, nullExtendedTables)
+                   IsSelectProjectionNullable(likeExpression:PatternExpression, aliases, nullExtendedTables) .OR. ;
+                   (likeExpression:EscapeExpression != NULL .AND. IsSelectProjectionNullable(likeExpression:EscapeExpression, aliases, nullExtendedTables))
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpression
             RETURN IsSelectProjectionNullable(betweenExpression:ValueExpression, aliases, nullExtendedTables) .OR. ;
                    IsSelectProjectionNullable(betweenExpression:LowerExpression, aliases, nullExtendedTables) .OR. ;
@@ -64,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN IsSelectProjectionNullable(binaryExpression:Left, aliases, nullExtendedTables) .OR. ;
                    IsSelectProjectionNullable(binaryExpression:Right, aliases, nullExtendedTables)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN IsFunctionCallNullable(functionCall, aliases, nullExtendedTables)
+            RETURN SqlFunctionInference.IsNullable(functionCall, aliases, nullExtendedTables)
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
                 IF IsSelectProjectionNullable(child, aliases, nullExtendedTables)
@@ -91,8 +92,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
         // The join state already includes all locally nullable and inherited sources.
-        IF !aliases:TryResolveField(expression, OUT VAR table, OUT VAR _, FALSE) .OR. ;
-           nullExtendedTables?:ContainsKey(table) == TRUE
+        IF !aliases:TryResolveField(expression, OUT VAR table, OUT VAR _, FALSE)
+            RETURN !String.IsNullOrEmpty(expression:Table) .OR. ;
+                   !expression:TryResolveVariableOrConstant(OUT VAR _, OUT VAR isConstant) .OR. !isConstant
+        ENDIF
+        IF nullExtendedTables?:ContainsKey(table) == TRUE
             RETURN TRUE
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(table)
@@ -107,7 +111,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF schemaCache == NULL
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            RETURN IIF(rdd != NULL, ReadSqlField(rdd, fieldPosition), NULL)
+            RETURN IIF(rdd != NULL, SqlCursorSchema.ReadField(rdd, fieldPosition), NULL)
         ENDIF
         // Wildcards populate the whole schema before individual fields are requested.
         IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
@@ -118,7 +122,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             fields := SqlFieldDefinition[]{rdd:FieldCount}
             schemaCache[tableName] := fields
         ENDIF
-        fields[fieldPosition] ??= ReadSqlField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
+        fields[fieldPosition] ??= SqlCursorSchema.ReadField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
         RETURN fields[fieldPosition]
 END CLASS
 

@@ -6,9 +6,12 @@
 
 
 USING System
-USING System.Linq
 USING System.Collections.Generic
+USING System.Globalization
+USING System.Linq
 USING System.Text
+USING XSharp.Data.Query
+USING XSharp.Data.Sql
 using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -41,8 +44,12 @@ PARTIAL CLASS SQLParser
         NEXT
         promotedWords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
         promotedWords:Add("ANY", XTokenType.ANY)
+        promotedWords:Add("ESCAPE", XTokenType.ESCAPE)
         promotedWords:Add("ALL", XTokenType.ALL)
         promotedWords:Add("SOME", XTokenType.SOME)
+        promotedWords:Add("TRUE", XTokenType.TRUE_CONST)
+        promotedWords:Add("FALSE", XTokenType.FALSE_CONST)
+        promotedWords:Add("FALS", XTokenType.FALSE_CONST)
         FOR VAR i := XTokenType.FIRST_PROMOTED_WORD+1 TO XTokenType.LAST_PROMOTED_WORD-1
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
             promotedWords:Add(name, i)
@@ -74,6 +81,21 @@ PARTIAL CLASS SQLParser
         castTypeTokens:Add("M", XTokenType.TYPE_MEMO)
         castTypeTokens:Add("MEMO", XTokenType.TYPE_MEMO)
         RETURN
+
+    // Keep these as identifiers until the source fields and variables are known.
+    INTERNAL STATIC METHOD LookupLogicalConstant(name AS STRING) AS XTokenType
+        IF name == NULL .OR. (name:Length != 4 .AND. name:Length != 5) .OR. ;
+           !promotedWords:TryGetValue(name, OUT VAR kind) .OR. ;
+           (kind != XTokenType.TRUE_CONST .AND. kind != XTokenType.FALSE_CONST)
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        // Only dialects with four-letter keyword abbreviations accept FALS.
+        IF kind == XTokenType.FALSE_CONST .AND. name:Length == 4 .AND. ;
+           RuntimeState.Dialect != XSharpDialect.FoxPro .AND. RuntimeState.Dialect != XSharpDialect.VO .AND. ;
+           RuntimeState.Dialect != XSharpDialect.Harbour
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        RETURN kind
 
     STATIC METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
         IF specialFunctions:TryGetValue(strValue, OUT VAR number)
@@ -368,8 +390,15 @@ PARTIAL CLASS SQLParser
         IF SELF:Matches(XTokenType.LIKE)
             SELF:Consume()
             VAR patternExpr := SELF:ParseArithmeticExpression()
+            LOCAL escapeExpr := NULL AS SqlExpressionContext
+            IF SELF:TryPromote(OUT VAR _, XTokenType.ESCAPE)
+                IF SELF:Eoe() .OR. SELF:La1 == XTokenType.EOS .OR. SELF:La1 == XTokenType.EOF .OR. SELF:La1 == XTokenType.RPAREN
+                    THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Expected an expression after ESCAPE")
+                ENDIF
+                escapeExpr := SELF:ParseArithmeticExpression()
+            ENDIF
             RETURN SqlLikeExpressionContext{} { ;
-                ValueExpression := e, PatternExpression := patternExpr, IsNegated := isNegated }
+                ValueExpression := e, PatternExpression := patternExpr, EscapeExpression := escapeExpr, IsNegated := isNegated }
         ENDIF
         IF SELF:TryPromote(OUT VAR _, XTokenType.BETWEEN)
             VAR lowerExpr := SELF:ParseArithmeticExpression()
@@ -528,13 +557,22 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected closing parenthesis for function " + ;
                 functionToken:Text, "SQLParser"}
         ENDIF
-        VAR arity := SqlFunctionMetadata.SqlScalarArity(functionToken:Type)
-        IF functionToken:Type == XTokenType.INLIST
-            IF functionCall:Exprs:Count < arity
+        IF SqlFunctionMetadata.TryGetSqlScalarArity(functionToken:Type, OUT VAR minimum, OUT VAR maximum) .AND. ;
+           (functionCall:Exprs:Count < minimum .OR. functionCall:Exprs:Count > maximum)
+            SWITCH functionToken:Type
+            CASE XTokenType.FN_MOD
+                IF functionCall:Exprs:Count < minimum
+                    THROW SqlErrors.Create(SqlErrorCode.TooFewArguments, "Too few arguments.")
+                ENDIF
+                THROW SqlErrors.Create(SqlErrorCode.TooManyArguments, "Too many arguments.")
+            CASE XTokenType.INLIST
                 THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
-            ENDIF
-        ELSEIF arity != 0 .AND. functionCall:Exprs:Count != arity
-            VAR expected := IIF(arity == 1, "one argument", IIF(arity == 2, "two arguments", "three arguments"))
+            CASE XTokenType.FN_ICASE
+                THROW ArgumentException{"ICASE requires at least two arguments", "SQLParser"}
+            CASE XTokenType.FN_VARTYPE
+                THROW ArgumentException{"VARTYPE requires one or two arguments", "SQLParser"}
+            END SWITCH
+            VAR expected := IIF(minimum == 1, "one argument", IIF(minimum == 2, "two arguments", "three arguments"))
             THROW ArgumentException{functionToken:Text + " requires exactly " + expected, "SQLParser"}
         ENDIF
         RETURN functionCall
@@ -596,8 +634,8 @@ PARTIAL CLASS SQLParser
             CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
-            IF SELF:_parsingAutoIncrement
-                // The macro compiler cannot exponentiate two integer operands.
+            IF SELF:_parsingAutoIncrement .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
+                // Other dialects still use the host macro compiler for integer powers.
                 VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
                 power:Exprs:Add(expression)
                 power:Exprs:Add(right)
@@ -615,7 +653,43 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN SELF:ParsePrimaryExpression()
 
+    PRIVATE METHOD ParseCurrencyLiteral() AS SqlLiteralExpressionContext
+        VAR marker := SELF:ConsumeAndGet()
+        VAR negative := SELF:Expect(XTokenType.MINUS)
+        IF SELF:La1 != XTokenType.NUMERIC_CONST .OR. (negative .AND. SELF:Lt1:HasTrivia)
+            THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Expected a Currency literal")
+        ENDIF
+        VAR number := SELF:ConsumeAndGet()
+        // Keep one guard digit so Decimal.Parse cannot round a long fraction twice.
+        VAR digits := number:Text
+        VAR point := digits:IndexOf(c'.')
+        IF point >= 0 .AND. digits:Length > point + 6 .AND. digits:Skip(point + 6):All({ ch => Char.IsDigit(ch) })
+            digits := digits:Substring(0, point + 6)
+        ENDIF
+        LOCAL amount AS System.Decimal
+        TRY
+            amount := Decimal.Parse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)
+        CATCH AS FormatException
+            THROW SqlErrors.Create(SqlErrorCode.InvalidPhrase, "Invalid Currency literal")
+        CATCH AS OverflowException
+            THROW SqlCurrency.OutOfRange()
+        END TRY
+        amount := SqlCurrency.RoundOperand(amount)
+        IF amount > SqlCurrency.Limit
+            THROW SqlCurrency.OutOfRange()
+        ENDIF
+        // Preserve the original spelling, but render the signed, rounded amount
+        // in the form accepted by the host macro compiler.
+        marker:Length := number:Start + number:Length - marker:Start
+        VAR literal := "$" + amount:ToString("F4", CultureInfo.InvariantCulture)
+        // Keep subtraction followed by a negative literal from becoming --.
+        marker:StrValue := IIF(negative .AND. amount != 0, "(-" + literal + ")", literal)
+        RETURN SqlLiteralExpressionContext{} { Token := marker }
+
     PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+        IF !SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR
+            RETURN SELF:ParseCurrencyLiteral()
+        ENDIF
         IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR .AND. ;
            SELF:La2 == XTokenType.NUMERIC_CONST .AND. !SELF:Lt2:HasTrivia
             RETURN SqlSimpleExpressionContext{} { Tokens := List<XToken>{} { SELF:ConsumeAndGet(), SELF:ConsumeAndGet() } }

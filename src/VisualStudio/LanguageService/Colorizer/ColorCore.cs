@@ -200,25 +200,12 @@ namespace XSharp.LanguageService.Colorizer
             if (firstLine < 0)
                 firstLine = 0;
             var cursor = new Cursor(s, firstLine, true);
-            bool havePrevious = false;
-            XsToken previous = default;
             while (cursor.Valid && cursor.Line <= lastLine)
             {
                 var token = cursor.Token;
-                if (!havePrevious && token.Kind == XSharpLexer.BRACKETED_STRING_CONST && cursor.Line > 0)
-                {
-                    // only a bracketed string looks at the token before it: find it before the range (lazily)
-                    havePrevious = FindPreviousSignificant(s, token.Start, out previous);
-                }
-                var kind = Classify(token, havePrevious, previous);
+                var kind = Classify(token);
                 if (kind != XsColorKind.None)
                     yield return (token.Start, token.Length, kind);
-                if (!token.IsHidden)
-                {
-                    // old code: lastToken = every token that is not on the hidden channel
-                    previous = token;
-                    havePrevious = true;
-                }
                 cursor.MoveNext();
             }
         }
@@ -503,8 +490,6 @@ namespace XSharp.LanguageService.Colorizer
             var regions = result.Regions;
             var identifiers = result.IdentifierPieces;
             var runs = RunState.Create();
-            bool havePrevious = false;
-            XsToken previous = default;
             int line = 0;
             int lastStartLine = -1;
             for (int i = 0; i < pieces.Length; i++)
@@ -532,7 +517,7 @@ namespace XSharp.LanguageService.Colorizer
                     for (int l = line; l <= rangeEnd; l++)
                         flags[l] |= onRange;
                 }
-                var kind = Classify(token, havePrevious, previous);
+                var kind = Classify(token);
                 if (kind != XsColorKind.None)
                     colors.Add((token.Start, token.Length, kind));
                 int count = RegionsFor(s, token, line, i - s.FirstPieceOfLine(line), isFoxPro, disableRegions, ref runs, out var first, out var second);
@@ -542,12 +527,6 @@ namespace XSharp.LanguageService.Colorizer
                     regions.Add(second);
                 if (withIdentifiers && IsIdentifierPiece(token))
                     identifiers.Add(i);
-                if (!token.IsHidden)
-                {
-                    // old code: lastToken = every token that is not on the hidden channel
-                    previous = token;
-                    havePrevious = true;
-                }
             }
         }
 
@@ -646,10 +625,10 @@ namespace XSharp.LanguageService.Colorizer
             return 2;
         }
 
-        private static bool IsColored(XsToken token) => Classify(token, false, default) != XsColorKind.None;
+        private static bool IsColored(XsToken token) => Classify(token) != XsColorKind.None;
 
         /// <summary>Old ClassifyToken without its side effects (line flags and regions are computed apart).</summary>
-        private static XsColorKind Classify(XsToken token, bool havePrevious, XsToken previous)
+        private static XsColorKind Classify(XsToken token)
         {
             switch (token.Role)
             {
@@ -680,13 +659,8 @@ namespace XSharp.LanguageService.Colorizer
                     case XSharpLexer.ESCAPED_STRING_CONST:
                     case XSharpLexer.INTERPOLATED_STRING_CONST:
                     case XSharpLexer.INCOMPLETE_STRING_CONST:
-                        return XsColorKind.String;
                     case XSharpLexer.BRACKETED_STRING_CONST:
-                        if (havePrevious && previous.Kind != XSharpLexer.LPAREN && previous.Kind != XSharpLexer.COMMA)
-                        {
-                            return XsColorKind.String;
-                        }
-                        return XsColorKind.None;
+                        return XsColorKind.String;
                     case XSharpLexer.TEXT_STRING_CONST:
                         return XsColorKind.TextBlock;
                     case XSharpLexer.FALSE_CONST:
@@ -864,26 +838,6 @@ namespace XSharp.LanguageService.Colorizer
                     break;
             }
             return lastFound;
-        }
-
-        /// <summary>The last piece before <paramref name="position"/> that is not hidden (old lastToken).</summary>
-        private static bool FindPreviousSignificant(IXsTokenSource s, int position, out XsToken previous)
-        {
-            for (int line = s.LineOf(position); line >= 0; line--)
-            {
-                var tokens = s.TokensOnLine(line, false);
-                for (int i = tokens.Count - 1; i >= 0; i--)
-                {
-                    var token = tokens[i];
-                    if (token.Start < position && !token.IsHidden)
-                    {
-                        previous = token;
-                        return true;
-                    }
-                }
-            }
-            previous = default;
-            return false;
         }
 
         /// <summary>

@@ -337,6 +337,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return null;
         }
+        private static bool HasLoopAround([NotNull] XP.TryStmtContext context)
+        {
+            // Is there a loop around the TRY in the same routine? Stop at a codeblock / lambda.
+            for (var parent = context.Parent; parent != null; parent = parent.Parent)
+            {
+                switch (parent)
+                {
+                    case XP.WhileStmtContext:
+                    case XP.ForStmtContext:
+                    case XP.ForeachStmtContext:
+                    case XP.RepeatStmtContext:
+                        return true;
+                    case XP.CodeblockContext:
+                    case XP.LocalfuncprocContext:
+                        return false;
+                }
+            }
+            return false;
+        }
         public override void ExitJumpStmt([NotNull] XP.JumpStmtContext context)
         {
             if (context.Key.Type == XP.EXIT)
@@ -354,6 +373,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         null,
                         GenerateSimpleName(ExitTryLabel(tryStmt)),
                         SyntaxFactory.SemicolonToken);
+                    if (HasLoopAround(tryStmt))
+                    {
+                        // Code that was written with the C# meaning of EXIT in mind expects that this leaves the loop
+                        gotoStmt = gotoStmt.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_FoxExitInTry));
+                    }
                     context.Put(gotoStmt);
                     return;
                 }
@@ -383,16 +407,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitCatchBlock([NotNull] XP.CatchBlockContext context)
         {
             base.ExitCatchBlock(context);
-            // VFP: CATCH TO x stores the exception in the variable x. When x already exists (a LOCAL, PRIVATE,
-            // PUBLIC or parameter of this procedure), catch (Exception x) would declare a second x and report
-            // ERR_LocalIllegallyOverrides. Then generate catch (Exception <temp>) { x := <temp>; ... } instead,
-            // so x keeps the exception after the CATCH block, like in VFP.
-            // Not done with a WHEN filter, which may refer to x before the assignment.
-            if (context.Id == null || context.Type != null || context.whenexpr != null)
+            // VFP: CATCH TO x stores a VFP Exception object in the variable x. This object has the .NET exception as
+            // InnerException. CATCH x AS <type> and CATCH x (without TO) are not VFP syntax and use the .NET exception.
+            // Generate
+            //    catch (Exception <temp>) { x := __VfpException(<temp>); ... }
+            // When x already exists (a LOCAL, PRIVATE, PUBLIC or parameter of this procedure), then x keeps the exception
+            // after the CATCH block, like in VFP. Otherwise x is declared as a local in the CATCH block.
+            // With a WHEN filter x must have its value before the filter expression is evaluated. Generate
+            //    catch (Exception <temp>) when (__VfpCatchWhen(x := __VfpException(<temp>), <expression>)) { ... }
+            // and when x does not exist, then x is declared with a pattern: __VfpException(<temp>) is <VFP Exception> x
+            if (context.Id == null || context.Type != null)
                 return;
+            var hasTo = context.TO() != null;
+            var hasWhen = context.whenexpr != null;
             // the name without the M. prefix; locals are registered as written in their declaration (with or without M.)
             var name = context.Id.Id.GetText();
-            if (findVar(name) == null && findVar("M." + name) == null)
+            var field = findVar(name) ?? findVar("M." + name);
+            var exists = field != null;
+            if (exists && field.IsUnknown)
+            {
+                // x.Member (/fox3) in the CATCH block registered x as an unknown alias or variable. When undeclared
+                // variables are allowed then the assignment creates a memory variable, otherwise declare a local.
+                exists = _options.HasOption(CompilerOption.MemVars, context, PragmaOptions) &&
+                    _options.HasOption(CompilerOption.UndeclaredMemVars, context, PragmaOptions);
+            }
+            if (!hasTo && (!exists || hasWhen))
                 return;
             var clause = context.Get<CatchClauseSyntax>();
             var tempName = XSharpSpecialNames.LocalPrefix + "Catch" + UniqueNameSuffix(context);
@@ -401,16 +440,49 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 GenerateQualifiedName(SystemQualifiedNames.Exception),
                 SyntaxFactory.Identifier(tempName),
                 SyntaxFactory.CloseParenToken);
-            var assign = GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), GenerateSimpleName(tempName)), context);
-            var stmts = new List<StatementSyntax>
+            ExpressionSyntax value = GenerateSimpleName(tempName);
+            if (hasTo)
             {
-                assign
-            };
+                value = GenerateMethodCall(XSharpQualifiedFunctionNames.VfpException, MakeArgumentList(MakeArgument(value)), true);
+            }
+            var filter = clause.Filter;
+            var stmts = new List<StatementSyntax>();
+            if (hasWhen)
+            {
+                ExpressionSyntax store;
+                if (exists)
+                {
+                    store = MakeSimpleAssignment(GenerateSimpleName(name), value);
+                }
+                else
+                {
+                    store = _syntaxFactory.IsPatternExpression(
+                        value,
+                        SyntaxFactory.MakeToken(SyntaxKind.IsKeyword),
+                        _syntaxFactory.DeclarationPattern(
+                            GenerateQualifiedName(XSharpQualifiedTypeNames.VfpException),
+                            _syntaxFactory.SingleVariableDesignation(context.Id.Get<SyntaxToken>())));
+                }
+                filter = _syntaxFactory.CatchFilterClause(
+                    filter.WhenKeyword,
+                    SyntaxFactory.OpenParenToken,
+                    GenerateMethodCall(XSharpQualifiedFunctionNames.VfpCatchWhen,
+                        MakeArgumentList(MakeArgument(store), MakeArgument(context.whenexpr.Get<ExpressionSyntax>())), true),
+                    SyntaxFactory.CloseParenToken);
+            }
+            else if (exists)
+            {
+                stmts.Add(GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), value), context));
+            }
+            else
+            {
+                stmts.Add(GenerateLocalDecl(name, _impliedType, value));
+            }
             foreach (var stmt in clause.Block.Statements)
             {
                 stmts.Add(stmt);
             }
-            context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, clause.Filter, MakeBlock(stmts)));
+            context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, filter, MakeBlock(stmts)));
         }
 
         protected override void VisitLocalvar([NotNull] XP.LocalvarContext context)
@@ -966,6 +1038,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.PutMethodCall(context, exprContext, argListContext);
             return;
         }
+        protected override void PutArrayAccess(XP.ArrayAccessContext context, XP.ExpressionContext exprContext, XP.BracketedArgumentListContext argListContext)
+        {
+            // FoxPro allows [] for method calls: oCollection.Remove[1]
+            // Here we handle the cases that cannot be an array element: a statement, and an argument by reference.
+            // The binder decides about the other cases.
+            if (exprContext.Get<ExpressionSyntax>() is MemberAccessExpressionSyntax member && argListContext != null)
+            {
+                var elements = argListContext.Get<BracketedArgumentListSyntax>();
+                var items = new ArgumentSyntax[elements.Arguments.Count];
+                for (int i = 0; i < items.Length; i++)
+                {
+                    items[i] = elements.Arguments[i];
+                    if (items[i].Expression is PrefixUnaryExpressionSyntax { OperatorToken.Kind: SyntaxKind.AmpersandToken } byRef &&
+                        byRef.XNode.ContextOf() is XP.PrefixExpressionContext prefix && prefix.Op.Type == XP.ADDROF)
+                    {
+                        // @name, see also ExitNamedArgument
+                        items[i] = _syntaxFactory.Argument(null, SyntaxFactory.MakeToken(SyntaxKind.RefKeyword, prefix.Op.Text), byRef.Operand);
+                    }
+                }
+                var argList = MakeArgumentList(items);
+                context.HasRefArguments = HasRefArguments(argList, context);
+                if (context.HasRefArguments || context.Parent is XP.ExpressionStmtContext || context.Parent is XP.FoxexpressionStmtContext)
+                {
+                    context.Put(_syntaxFactory.InvocationExpression(member, argList));
+                    return;
+                }
+            }
+            base.PutArrayAccess(context, exprContext, argListContext);
+        }
         public override void ExitFoxclsvars([NotNull] XP.FoxclsvarsContext context)
         {
             context.SetSequencePoint(FoxclassvarsParts(FoxMemberPart(context, context.Member)).End);
@@ -1035,27 +1136,40 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxclassvars([NotNull] XP.FoxclassvarsContext context)
         {
+            context.PutUnlinked(createClassVars(context, null));
+        }
+
+        private List<MemberDeclarationSyntax> createClassVars(XP.FoxclassvarsContext context, Dictionary<string, XP.FoxfieldContext> fieldInits)
+        {
             var parts = FoxclassvarsParts(context);
-            var varType = getDataType(parts.DataType);
-            varType.XCanBeVoStruct = true;
             var list = new List<MemberDeclarationSyntax>();
             foreach (var varCtx in parts.Vars)
             {
                 string varName = varCtx.GetText();
+                XP.DatatypeContext dataType = parts.DataType;
+                ExpressionSyntax init = null;
+                if (fieldInits != null && fieldInits.TryGetValue(varName, out var fieldInit))
+                {
+                    var fieldParts = FoxfieldParts(fieldInit);
+                    init = FoxfieldinitializerParts(fieldParts.Initializer).Expr.Get<ExpressionSyntax>();
+                    dataType ??= fieldParts.DataType;
+                }
+                var varType = getDataType(dataType);
+                varType.XCanBeVoStruct = true;
                 if (parts.Fld != null)
                 {
-                    var fielddecl = createField(varCtx, varName, varType, parts.Modifiers, parts.Attributes, null);
+                    var fielddecl = createField(varCtx, varName, varType, parts.Modifiers, parts.Attributes, init);
                     fielddecl.XNode = context.LinkTarget();
                     list.Add(fielddecl);
                 }
                 else
                 {
-                    var propdecl = createProperty(varCtx, varName, varType, parts.Modifiers, parts.Attributes, null);
+                    var propdecl = createProperty(varCtx, varName, varType, parts.Modifiers, parts.Attributes, init);
                     propdecl.XNode = context.LinkTarget();
                     list.Add(propdecl);
                 }
             }
-            context.PutUnlinked(list);
+            return list;
         }
 
         public override void EnterFoxmethod([NotNull] XP.FoxmethodContext context)
@@ -1237,6 +1351,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         members.Add(prop);
                 }
             }
+            // A property can be declared and initialized on separate lines:
+            //    PROTECTED Name
+            //    Name = "value"
+            // Collect the initializers. When there is more than one for the same name then the last one is used, like in VFP
+            var fieldInits = new Dictionary<string, XP.FoxfieldContext>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mCtx in parts.Members)
+            {
+                if (mCtx is XP.FoxclsfieldContext cfi)
+                {
+                    var member = FoxMemberPart(cfi, cfi.Member);
+                    fieldInits[FoxfieldinitializerParts(FoxfieldParts(member).Initializer).Name.GetText()] = member;
+                }
+            }
             // Collect list of FieldNames from clsvarscontext to prevent generating properties twice
             foreach (var mCtx in parts.Members)
             {
@@ -1246,6 +1373,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     foreach (var v in FoxclassvarsParts(mem).Vars)
                     {
                         fieldNames.Add(v.GetText().ToLowerInvariant());
+                    }
+                    if (fieldInits.Count > 0)
+                    {
+                        mem.PutUnlinked(createClassVars(mem, fieldInits));
                     }
                     if (mem.CsNode is List<MemberDeclarationSyntax> list)
                     {
@@ -1275,6 +1406,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     else
                     {
                         // field is declared and initialized. No need to generate a second property or field.
+                        // The initializer was added to the declaration above
                     }
                 }
                 else if (mCtx is XP.FoximplementsContext fic)
@@ -1326,6 +1458,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             ctor = createConstructor(context, members, fieldNames, ctor);
             members.Add(ctor);
+            var initProperties = createInitProperties(context, fieldInits);
+            if (initProperties != null)
+            {
+                members.Add(initProperties);
+            }
             MemberDeclarationSyntax m = _syntaxFactory.ClassDeclaration(
                 attributeLists: getAttributes(parts.Attributes),
                 modifiers: mods,
@@ -1356,6 +1493,115 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 GlobalEntities.HasPartialType = true;
             }
+        }
+
+        /// <summary>
+        /// In VFP "Name = value" in a subclass changes the value of the inherited property. We do not know the members of the base
+        /// class here, so we generate the property AND a method that assigns the value to the inherited property:
+        ///    PROTECTED OVERRIDE METHOD _InitProperties() AS VOID
+        ///       SUPER:_InitProperties()
+        ///       SELF:Name := value
+        /// SourceMemberContainerTypeSymbol leaves out the property when a base class has it, and Binder.BindStatement() leaves out
+        /// the assignment when no base class has it.
+        /// </summary>
+        private MemberDeclarationSyntax createInitProperties(XP.FoxclassContext context, Dictionary<string, XP.FoxfieldContext> fieldInits)
+        {
+            var parts = FoxclassParts(context);
+            if (parts.BaseType == null || context.TypeData.Partial)
+                return null;
+            // Only properties with a visibility that can be combined with the inherited property
+            static bool canInherit(XP.AttributesContext attributes, XP.ClassvarModifiersContext modifiers, LanguageService.SyntaxTree.IToken fld)
+            {
+                if (attributes != null || fld != null)
+                    return false;
+                if (modifiers != null)
+                {
+                    foreach (var token in XppModifierTokens(modifiers, modifiers._Tokens))
+                    {
+                        if (token.Type != XP.PROTECTED && token.Type != XP.PUBLIC && token.Type != XP.EXPORT)
+                            return false;
+                    }
+                }
+                return true;
+            }
+            var names = context.InheritableProperties;
+            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var member in parts.Members)
+            {
+                if (member is XP.FoxclsvarsContext vars)
+                {
+                    var varsParts = FoxclassvarsParts(FoxMemberPart(vars, vars.Member));
+                    var ok = canInherit(varsParts.Attributes, varsParts.Modifiers, varsParts.Fld);
+                    foreach (var v in varsParts.Vars)
+                    {
+                        (ok ? names : excluded).Add(v.GetText());
+                    }
+                }
+                else if (member is XP.FoxclsfieldContext field)
+                {
+                    var fieldParts = FoxfieldParts(FoxMemberPart(field, field.Member));
+                    var ok = canInherit(fieldParts.Attributes, fieldParts.Modifiers, fieldParts.Fld);
+                    (ok ? names : excluded).Add(FoxfieldinitializerParts(fieldParts.Initializer).Name.GetText());
+                }
+                else if (member is XP.FoxclsmethodContext method)
+                {
+                    var name = FoxmethodParts(FoxMemberPart(method, method.Member)).Name;
+                    if (string.Equals(name, XSharpSpecialNames.FoxInitProperties, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The class has its own version of the method
+                        names.Clear();
+                        return null;
+                    }
+                    if (name.EndsWith("_ACCESS", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_ASSIGN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        excluded.Add(name.Substring(0, name.Length - "_ACCESS".Length));
+                    }
+                }
+            }
+            names.ExceptWith(excluded);
+            var stmts = new List<StatementSyntax>();
+            foreach (var member in parts.Members)
+            {
+                if (member is XP.FoxclsfieldContext field)
+                {
+                    var fieldContext = FoxMemberPart(field, field.Member);
+                    var (initName, initExpr) = FoxfieldinitializerParts(FoxfieldParts(fieldContext).Initializer);
+                    var name = initName.GetText();
+                    // The last value is used when there is more than one
+                    if (names.Contains(name) && fieldInits[name] == fieldContext)
+                    {
+                        var assign = MakeSimpleAssignment(MakeSimpleMemberAccess(GenerateSelf(), GenerateSimpleName(name)),
+                            initExpr.Get<ExpressionSyntax>());
+                        var stmt = _syntaxFactory.ExpressionStatement(attributeLists: default, assign, SyntaxFactory.SemicolonToken);
+                        stmt.XNode = field.LinkTarget();
+                        stmts.Add(stmt);
+                    }
+                }
+            }
+            if (stmts.Count == 0)
+                return null;
+            var super = _syntaxFactory.InvocationExpression(
+                MakeSimpleMemberAccess(GenerateSuper(), GenerateSimpleName(XSharpSpecialNames.FoxInitProperties)), EmptyArgumentList());
+            var superStmt = _syntaxFactory.ExpressionStatement(attributeLists: default, super, SyntaxFactory.SemicolonToken);
+            superStmt.XGenerated = true;
+            stmts.Insert(0, superStmt);
+            var attributeLists = _pool.Allocate<AttributeListSyntax>();
+            GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
+            var result = _syntaxFactory.MethodDeclaration(
+                attributeLists: attributeLists,
+                modifiers: TokenList(SyntaxKind.ProtectedKeyword, SyntaxKind.OverrideKeyword),
+                returnType: _syntaxFactory.PredefinedType(SyntaxFactory.MakeToken(SyntaxKind.VoidKeyword)),
+                explicitInterfaceSpecifier: null,
+                identifier: SyntaxFactory.MakeIdentifier(XSharpSpecialNames.FoxInitProperties),
+                typeParameterList: null,
+                parameterList: EmptyParameterList(),
+                constraintClauses: default,
+                body: MakeBlock(stmts),
+                expressionBody: null,
+                semicolonToken: null);
+            _pool.Free(attributeLists);
+            result.XGenerated = true;
+            return result;
         }
 
         private MemberDeclarationSyntax createField(XSharpParserRuleContext context, string fldName, TypeSyntax type, XP.ClassvarModifiersContext modifiers, XP.AttributesContext attributes, ExpressionSyntax initializer)

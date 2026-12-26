@@ -40,7 +40,7 @@ PARTIAL CLASS DBFCDX
         IF fromFile
             RETURN memo:_area:ReadBlockFromFile(0, (STRING)value)
         ENDIF
-        VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
+        VAR bytes := memo:EncodeField(column, value, SELF:ReturnRawData)
         // Preserve the published row's memo until this write passes validation.
         VAR block := memo:_area:PutBlock(0, bytes)
         TRY

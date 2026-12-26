@@ -8,7 +8,6 @@ USING System
 USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
-USING XSharp.Data.Query
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 
@@ -141,27 +140,47 @@ CLASS SqlLiteralExpressionContext INHERIT SqlExpressionContext
         IF Token == NULL
             RETURN
         ENDIF
+        IF Token:Type == XTokenType.DOLLAR
+            sb:Append(Token:Leadingws):Append(Token:StrValue)
+            RETURN
+        ENDIF
         IF Token:Type == XTokenType.NULL
             sb:Append(Token:Leadingws)
             sb:Append(".NULL.")
             RETURN
         ENDIF
-        IF Token:Type == XTokenType.STRING_CONST .AND. Token:Text != NULL .AND. Token:Text:Length >= 2
-            VAR raw := Token:Text
-            IF (raw:StartsWith("'") .AND. raw:EndsWith("'") .AND. raw:IndexOf("''", 1, raw:Length - 2) >= 0) .OR. ;
-               (raw:StartsWith(e"\"") .AND. raw:EndsWith(e"\"") .AND. raw:IndexOf(e"\"\"", 1, raw:Length - 2) >= 0)
+        IF Token:Type == XTokenType.STRING_CONST
+            VAR decoded := SELF:DecodeString(TRUE)
+            IF decoded != NULL
                 sb:Append(Token:Leadingws)
-                VAR unescaped := raw:Substring(1, raw:Length - 2)
-                IF raw:StartsWith("'")
-                    unescaped := unescaped:Replace("''", "'")
-                ELSE
-                    unescaped := unescaped:Replace(e"\"\"", e"\"")
-                ENDIF
-                AppendLiteralValue(sb, unescaped)
+                AppendLiteralValue(sb, decoded)
                 RETURN
             ENDIF
         ENDIF
         RenderToken(sb, Token)
+
+    // Double quotes have already been promoted to STRING_CONST in expression position.
+    // Only the opening delimiter can be escaped by doubling it.
+    INTERNAL METHOD DecodeString(forRendering := FALSE AS LOGIC) AS STRING
+        VAR raw := SELF:Token:Text
+        IF raw == NULL .OR. raw:Length < 2
+            RETURN NULL
+        ENDIF
+        VAR national := (raw[0] == c'N' .OR. raw[0] == c'n') .AND. raw[1] == c'\''
+        VAR start := IIF(national, 2, 1)
+        VAR quote := raw[start - 1]
+        IF raw:Length <= start .OR. (quote != c'\'' .AND. quote != c'"') .OR. raw[raw:Length - 1] != quote
+            RETURN NULL
+        ENDIF
+        VAR length := raw:Length - start - 1
+        VAR escaped := IIF(quote == c'\'', "''", e"\"\"")
+        VAR doubled := raw:IndexOf(escaped, start, length, StringComparison.Ordinal) >= 0
+        // The macro compiler can consume ordinary literals directly.
+        IF forRendering .AND. !national .AND. !doubled
+            RETURN NULL
+        ENDIF
+        VAR inner := raw:Substring(start, length)
+        RETURN IIF(doubled, inner:Replace(escaped, IIF(quote == c'\'', "'", e"\"")), inner)
 END CLASS
 
 /// A comparison-chain operator is syntax, not an opaque macro expression.
@@ -203,76 +222,48 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ENDIF
 
     METHOD IsMemoryVariable(tableAliases AS IDictionary<STRING,STRING>) AS LOGIC
-        RETURN !String.IsNullOrEmpty(SELF:Table) .AND. ;
-               String.Equals(SELF:Table, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
-               (tableAliases == NULL .OR. !tableAliases:ContainsKey(SELF:Table))
+        RETURN SqlAliasScope.IsMemoryVariable(SELF:Table, tableAliases)
 
-    METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
-        tableName := NULL
-        IF String.IsNullOrEmpty(SELF:Table)
+    // Called after field lookup. An explicit memory variable never falls back to a literal.
+    INTERNAL METHOD TryResolveVariableOrConstant(value OUT USUAL, isConstant OUT LOGIC) AS LOGIC
+        isConstant := FALSE
+        IF XSharp.MemVar.TryGet(Name, OUT value)
+            RETURN TRUE
+        ENDIF
+        IF !String.IsNullOrEmpty(Table)
             RETURN FALSE
         ENDIF
-        IF tableAliases IS SqlAliasScope VAR aliasScope .AND. ;
-           aliasScope:TryResolveQualifiedTable(SELF:Table, OUT tableName, OUT VAR _)
-            RETURN TRUE
+        VAR kind := SQLParser.LookupLogicalConstant(Name)
+        isConstant := kind != XTokenType.UNRECOGNIZED
+        IF isConstant
+            value := kind == XTokenType.TRUE_CONST
         ENDIF
-        IF tableAliases != NULL
-            IF tableAliases:TryGetValue(SELF:Table, OUT tableName)
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR candidate IN tableAliases:Values
-                IF String.Equals(candidate, SELF:Table, StringComparison.OrdinalIgnoreCase)
-                    tableName := candidate
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        IF SqlWorkarea.TryGetRdd(SELF:Table) != NULL
-            tableName := SELF:Table
-            RETURN TRUE
-        ENDIF
-        RETURN FALSE
+        RETURN isConstant
+
+    METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
+        RETURN SqlAliasScope.TryResolveQualifier(SELF:Table, tableAliases, OUT tableName)
 
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF !String.IsNullOrEmpty(Table) .AND. !SELF:IsMemoryVariable(tableAliases) .AND. ;
-           !SELF:TryResolveQualifier(tableAliases, OUT VAR _)
-            SELF:RenderString(sb)
-            RETURN
+        IF !SqlAliasScope.TryResolveName(SELF, tableAliases, OUT VAR tableName) .AND. !String.IsNullOrEmpty(Table)
+            IF !SELF:IsMemoryVariable(tableAliases)
+                SELF:RenderString(sb)
+                RETURN
+            ENDIF
+            tableName := Table
         ENDIF
         IF Tokens != NULL .AND. Tokens:Count > 0
             sb:Append(Tokens[0]:Leadingws)
         ENDIF
-        IF !String.IsNullOrEmpty(Table)
-            // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
-            LOCAL tableName AS STRING
-            IF !SELF:TryResolveQualifier(tableAliases, OUT tableName)
-                tableName := Table
-            ENDIF
+        IF !String.IsNullOrEmpty(tableName)
             sb:Append(tableName):Append("->")
-        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
-            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, TRUE)
-                sb:Append(scopedTable):Append("->")
-            ENDIF
-        ELSE
-            // For unqualified fields, we need to resolve them based on available tables
-            VAR matchingTables := List<STRING>{}
-            IF tableAliases != NULL
-                FOREACH VAR table IN tableAliases:Values
-                    IF FieldInTable(table, Name)
-                        matchingTables:Add(table)
-                    ENDIF
-                NEXT
-            ENDIF
-
-            IF matchingTables:Count == 1
-                sb:Append(matchingTables[0]):Append("->")
-            ELSEIF matchingTables:Count > 1
-                // Field exists in multiple tables - raise an error
-                THROW Error{ei"Ambiguous field reference '{Name}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
-            ENDIF
+        ELSEIF SELF:TryResolveVariableOrConstant(OUT VAR value, OUT VAR isConstant) .AND. isConstant
+            // The macro compiler does not recognize all host abbreviations.
+            AppendLiteralValue(sb, value)
+            RETURN
         ENDIF
         // The macro compiler recognizes these operators and literals even after ->.
-        IF !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
+        IF SQLParser.LookupLogicalConstant(Name) != XTokenType.UNRECOGNIZED .OR. ;
+           !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
            (kind == XTokenType.AND .OR. kind == XTokenType.OR .OR. kind == XTokenType.NOT .OR. kind == XTokenType.NULL)
             sb:Append("@@")
         ENDIF
@@ -280,36 +271,10 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
-        // If we have a table qualifier, add that table to dependencies
-        IF !String.IsNullOrEmpty(Table)
-            IF SELF:TryResolveQualifier(tableAliases, OUT VAR tableName)
-                result:Add(tableName)
-            ENDIF
-        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
-            VAR ambiguousTables := List<STRING>{}
-            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, FALSE, ambiguousTables)
-                result:Add(scopedTable)
-            ELSEIF ambiguousTables:Count > 0
-                result:AddRange(ambiguousTables)
-            ENDIF
-        ELSEIF tableAliases != NULL
-            // For unqualified fields, find which tables contain this field
-            VAR matchingTables := List<STRING>{}
-            FOREACH VAR table IN tableAliases:Values
-                IF FieldInTable(table, Name)
-                    matchingTables:Add(table)
-                ENDIF
-            NEXT
-
-            // Add all matching tables to dependencies
-            result:AddRange(matchingTables)
+        IF SqlAliasScope.TryResolveName(SELF, tableAliases, OUT VAR tableName, result)
+            result:Add(tableName)
         ENDIF
         RETURN result
-
-    /// Helper method to check if a field exists in a table
-    PRIVATE STATIC METHOD FieldInTable(tableName AS STRING, fieldName AS STRING) AS LOGIC
-        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        RETURN rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
 END CLASS
 
 /// Aggregate call represented in the expression tree so SELECT, HAVING, and
@@ -760,6 +725,7 @@ END CLASS
 CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
     PROPERTY ValueExpression AS SqlExpressionContext AUTO
     PROPERTY PatternExpression AS SqlExpressionContext AUTO
+    PROPERTY EscapeExpression AS SqlExpressionContext AUTO
     PROPERTY IsNegated AS LOGIC AUTO
     CONSTRUCTOR()
         RETURN
@@ -770,6 +736,9 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF SELF:PatternExpression != NULL
             visitor(SELF:PatternExpression)
         ENDIF
+        IF SELF:EscapeExpression != NULL
+            visitor(SELF:EscapeExpression)
+        ENDIF
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         IF ValueExpression != NULL
@@ -779,6 +748,10 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF PatternExpression != NULL
             PatternExpression:RenderString(sb)
         ENDIF
+        IF EscapeExpression != NULL
+            sb:Append(" ESCAPE ")
+            EscapeExpression:RenderString(sb)
+        ENDIF
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF ValueExpression != NULL
             ValueExpression:RenderStringWithFieldResolution(sb, tableAliases)
@@ -787,22 +760,19 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
         IF PatternExpression != NULL
             PatternExpression:RenderStringWithFieldResolution(sb, tableAliases)
         ENDIF
+        IF EscapeExpression != NULL
+            sb:Append(" ESCAPE ")
+            EscapeExpression:RenderStringWithFieldResolution(sb, tableAliases)
+        ENDIF
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
-        IF ValueExpression != NULL
-            FOREACH VAR dep IN ValueExpression:GetTableDependencies(tableAliases)
+        SELF:ForEachChild({ child =>
+            FOREACH VAR dep IN child:GetTableDependencies(tableAliases)
                 IF !result:Contains(dep)
                     result:Add(dep)
                 ENDIF
             NEXT
-        ENDIF
-        IF PatternExpression != NULL
-            FOREACH VAR dep IN PatternExpression:GetTableDependencies(tableAliases)
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-        ENDIF
+        })
         RETURN result
 END CLASS
 

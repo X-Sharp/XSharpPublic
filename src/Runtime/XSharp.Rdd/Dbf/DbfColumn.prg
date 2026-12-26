@@ -253,8 +253,6 @@ BEGIN NAMESPACE XSharp.RDD
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DbfCharacterColumn/*" />
     CLASS DbfCharacterColumn INHERIT DbfColumn
-        PRIVATE STATIC INITONLY PaddingCharacters := <CHAR>{c' '} AS CHAR[]
-
          CONSTRUCTOR(oInfo AS RddFieldInfo,oRDD AS XSharp.RDD.DBF)
             SUPER(oInfo, oRDD)
             IF SELF:Decimals != 0
@@ -352,10 +350,14 @@ BEGIN NAMESPACE XSharp.RDD
                     lSet := SELF:RDD:NullColumn:GetBit(SELF:LengthBit)
                     IF lSet
                         len := buffer[SELF:Offset + SELF:Length-1]
+                        IF len >= SELF:Length
+                            SELF:RDD:_dbfError(Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, __ENTITY__, SELF:ColumnName)
+                            RETURN NULL
+                        ENDIF
                     ENDIF
                 ENDIF
+                // The length bit already distinguishes padding from stored spaces.
                 result := SUPER:_GetString(buffer, len)
-                result := result:TrimEnd(PaddingCharacters)
             ELSE
                 result := SUPER:_GetString(buffer, len)
                 IF String.IsNullOrEmpty(result)

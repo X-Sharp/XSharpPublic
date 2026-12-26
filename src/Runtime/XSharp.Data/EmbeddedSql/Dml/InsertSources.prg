@@ -66,22 +66,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         TRY
             VAR rectangular := readCell != NULL
-            VAR nested := !rectangular .AND. ALen(aValues) > 0 .AND. IsArray(aValues[1])
+            VAR length := IIF(rectangular, columnCount, (INT)ALen(aValues))
+            VAR nested := !rectangular .AND. length > 0 .AND. IsArray(aValues[1])
             VAR converted := OBJECT[]{fieldCount}
-            VAR rows := IIF(rectangular, rowCount, IIF(nested, (INT)ALen(aValues), 1))
+            VAR rows := IIF(rectangular, rowCount, IIF(nested .OR. length == 0, length, 1))
             FOR LOCAL row := 1 AS INT TO rows
                 LOCAL values := aValues AS ARRAY
                 IF nested
                     VAR element := aValues[(DWORD)row]
-                    IF !IsArray(element)
-                        IF invalidRow != NULL
-                            THROW invalidRow()
-                        ENDIF
-                        THROW Error{"Expected a nested array row"}
-                    ENDIF
-                    values := (ARRAY)element
+                    values := IIF(IsArray(element), (ARRAY)element, NULL_ARRAY)
+                    length := IIF(values == NULL_ARRAY, 0, (INT)ALen(values))
                 ENDIF
-                VAR count := Math.Min(fieldCount, IIF(rectangular, columnCount, (INT)ALen(values)))
+                IF length == 0
+                    IF invalidRow != NULL
+                        THROW invalidRow()
+                    ENDIF
+                    THROW Error{"Expected a non-empty array row"}
+                ENDIF
+                VAR count := Math.Min(fieldCount, length)
                 insertedCount++
                 FOR LOCAL col := 1 AS INT TO count
                     VAR value := IIF(rectangular, readCell(row, col), values[(DWORD)col])
@@ -93,7 +95,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
             IF insertedCount > 0
                 PositionRejectedInsert(targetRdd, ex)
-                VAR rejectedNull := ex IS Error VAR err .AND. err:SubCode == 1581u
+                VAR rejectedNull := ex IS Error VAR err .AND. ;
+                    (SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull
                 tally := IIF(rejectedNull, insertedCount - 1, insertedCount)
                 SetSqlTally(tally)
             ENDIF

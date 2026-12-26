@@ -34,7 +34,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
-        VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
         IF CanBindSubqueryFields(outerScope, query)
             context:DirectFieldScope := outerScope:AliasScope
             scan:DirectScope := innerScope
@@ -71,9 +71,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD StableCorrelationSources(outerRdd AS IRdd, innerRdd AS IRdd) AS LOGIC
         IF Object.ReferenceEquals(outerRdd, innerRdd) .OR. SetDeleted() .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
-           !SqlSourceStability.IsStableDbfSource(outerRdd) .OR. !SqlSourceStability.IsStableDbfSource(innerRdd) .OR. ;
-           SqlSourceStability.IsMemoryVariableAlias(outerRdd) .OR. SqlSourceStability.IsMemoryVariableAlias(innerRdd) .OR. ;
-           !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+           !SqlSourceStability.IsStableProbeSource(outerRdd) .OR. !SqlSourceStability.IsStableProbeSource(innerRdd)
             RETURN FALSE
         ENDIF
         VAR storage := SqlCursor.GetStorage(outerRdd)
@@ -81,7 +79,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
-        RETURN AnyBranchExpression(branch, whereClause, { expr, allowAliases => ;
+        RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
             HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
 
     PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
@@ -160,16 +158,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
                        innerRdd:FieldIndex(field:Name) > 0
             ENDIF
-            RETURN innerRdd:FieldIndex(field:Name) > 0 .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+            RETURN innerRdd:FieldIndex(field:Name) > 0 .OR. field:TryResolveVariableOrConstant(OUT VAR _, OUT VAR _)
         ELSEIF expression IS SqlSubqueryExpressionContext
             RETURN FALSE
         ENDIF
         LOCAL valid := TRUE AS LOGIC
         expression:ForEachChild({ child => valid := valid .AND. AreInnerScalarExpressionFieldsValid(child, innerAliases, innerTable, innerRdd) })
         RETURN valid
-
-    PRIVATE STATIC METHOD ContainsInSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
 END CLASS
 
 END NAMESPACE

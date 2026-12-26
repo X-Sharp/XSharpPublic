@@ -142,8 +142,8 @@ FUNCTION IsRlocked( nRecordNumber, uArea ) AS LOGIC CLIPPER
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/key/*" />
 [FoxProFunction("KEY", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION Key( uIndex, uArea) AS STRING CLIPPER
-    RETURN _DoInArea(uArea, { => (String) DbOrderInfo(DBOI_EXPRESSION,NIL ,uIndex) } , "",__FUNCTION__,2)
+FUNCTION Key( CDXFileName, nIndexNumber, uArea) AS STRING CLIPPER
+    RETURN FoxTagInfo.KeyText(FoxTagInfo.Info(DBOI_EXPRESSION, CDXFileName, nIndexNumber, uArea, __FUNCTION__))
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/mdx/*" />
 [FoxProFunction("MDX", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -177,21 +177,7 @@ FUNCTION Relation( nRelationNumber , uArea) AS STRING CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tag/*" />
 [FoxProFunction("TAG", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Tag( CDXFileName, nTagNumber, uArea) AS STRING CLIPPER
-    LOCAL nAreaArg := 3 AS DWORD
-    // The CDX name is optional: TAG(nTagNumber [, uArea]) is the usual call
-    IF IsNumeric(CDXFileName)
-        uArea := nTagNumber
-        nTagNumber := CDXFileName
-        CDXFileName := NIL
-        nAreaArg := 2
-    ENDIF
-    IF IsNil(CDXFileName)
-        VAR uTag := FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__)
-        RETURN _DoInArea(uArea, { => FoxTagInfo.Text(DbOrderInfo(DBOI_NAME, NIL, uTag)) } , "",__FUNCTION__,nAreaArg)
-    ENDIF
-    // With a CDX name the tag number is required, and counts the tags of that CDX only
-    VAR nTag := (INT) FoxTagInfo.TagNumber(nTagNumber, __FUNCTION__, TRUE)
-    RETURN _DoInArea(uArea, { => FoxTagInfo.NameInBag((STRING) CDXFileName, nTag) } , "",__FUNCTION__,nAreaArg)
+    RETURN FoxTagInfo.Info(DBOI_NAME, CDXFileName, nTagNumber, uArea, __FUNCTION__)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tagcount/*" />
 [FoxProFunction("TAGCOUNT", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -724,7 +710,7 @@ INTERNAL STATIC CLASS FoxTagInfo
         FOREACH tag AS INT IN aTags
             aResult[nRow, 1] := Text(DbOrderInfo(DBOI_NAME, NIL, tag)):ToUpper()
             aResult[nRow, 2] := TypeName(tag)
-            aResult[nRow, 3] := Text(DbOrderInfo(DBOI_EXPRESSION, NIL, tag)):ToUpper()
+            aResult[nRow, 3] := KeyText(Text(DbOrderInfo(DBOI_EXPRESSION, NIL, tag)))
             aResult[nRow, 4] := Text(DbOrderInfo(DBOI_CONDITION, NIL, tag))
             aResult[nRow, 5] := IIF((LOGIC) DbOrderInfo(DBOI_ISDESC, NIL, tag), "DESCENDING", "ASCENDING")
             aResult[nRow, 6] := Collation(tag)
@@ -762,20 +748,59 @@ INTERNAL STATIC CLASS FoxTagInfo
         ENDIF
         RETURN nTag
 
+    // Shared by TAG() and KEY(). The CDX name is optional: TAG(nTagNumber [, uArea]) is the usual call
+    INTERNAL STATIC METHOD Info(nInfo AS LONG, uBag AS USUAL, uNumber AS USUAL, uArea AS USUAL, cFunction AS STRING) AS STRING
+        LOCAL nAreaArg := 3 AS DWORD
+        IF IsNumeric(uBag)
+            uArea := uNumber
+            uNumber := uBag
+            uBag := NIL
+            nAreaArg := 2
+        ENDIF
+        IF IsNil(uBag)
+            VAR uTag := TagNumber(uNumber, cFunction)
+            RETURN _DoInArea(uArea, { => Text(DbOrderInfo(nInfo, NIL, uTag)) } , "",cFunction,nAreaArg)
+        ENDIF
+        // With a CDX name the tag number is required, and counts the tags of that CDX only
+        VAR nTag := (INT) TagNumber(uNumber, cFunction, TRUE)
+        RETURN _DoInArea(uArea, { => InfoInBag(nInfo, (STRING) uBag, nTag) } , "",cFunction,nAreaArg)
+
     // The RDD counts a tag number over all the open index files, even when it gets a bag name
-    INTERNAL STATIC METHOD NameInBag(cBag AS STRING, nTag AS INT) AS STRING
-        VAR fullPath := !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBag))
+    PRIVATE STATIC METHOD InfoInBag(nInfo AS LONG, cBag AS STRING, nTag AS INT) AS STRING
+        VAR fullPath := !String.IsNullOrEmpty(cBag) .AND. !String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(cBag))
         VAR cFilter := BagKey(cBag, fullPath)
         VAR nTags := (LONG) DbOrderInfo(DBOI_ORDERCOUNT)
         FOR VAR i := 1 TO nTags
-            IF BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) == cFilter
+            // An empty name counts the tags of all the open index files
+            IF cFilter:Length == 0 .OR. BagKey(Text(DbOrderInfo(DBOI_FULLPATH, NIL, i)), fullPath) == cFilter
                 nTag--
                 IF nTag == 0
-                    RETURN Text(DbOrderInfo(DBOI_NAME, NIL, i))
+                    RETURN Text(DbOrderInfo(nInfo, NIL, i))
                 ENDIF
             ENDIF
         NEXT
         RETURN ""
+
+    // VFP returns a key expression in upper case, except for the string literals in it
+    INTERNAL STATIC METHOD KeyText(cExpression AS STRING) AS STRING
+        VAR sb := System.Text.StringBuilder{cExpression:Length}
+        LOCAL cEnd := c'\0' AS CHAR
+        FOREACH ch AS CHAR IN cExpression
+            IF cEnd != c'\0'
+                IF ch == cEnd
+                    cEnd := c'\0'
+                ENDIF
+                sb:Append(ch)
+            ELSE
+                IF ch == c'"' .OR. ch == c''''
+                    cEnd := ch
+                ELSEIF ch == c'['
+                    cEnd := c']'
+                ENDIF
+                sb:Append(Char.ToUpper(ch))
+            ENDIF
+        NEXT
+        RETURN sb:ToString()
 
     INTERNAL STATIC METHOD Collation(tag AS INT) AS STRING
         VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, tag))

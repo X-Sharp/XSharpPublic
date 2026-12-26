@@ -30,13 +30,15 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
     INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL SubqueryOutput AS SqlSubqueryCursorExecution
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan
     INTERNAL OutputPlan AS SqlSelectOutputPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL PROPERTY AggregateMode AS LOGIC GET SELF:AggregationContext != NULL
-    INTERNAL HasRowHaving AS LOGIC
+    INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL PROPERTY HasRowHaving AS LOGIC GET !SELF:AggregateMode .AND. SELF:HavingCodeBlock != NULL
     INTERNAL HavingNeedsSubqueryRefresh AS LOGIC
     INTERNAL HavingCodeBlock AS SqlExpressionPlan
 END CLASS
@@ -70,7 +72,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             selectCtx:OrderByClause:Count == 0
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
-        outerScope := NULL AS SqlCorrelationScope, resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        outerScope := NULL AS SqlCorrelationScope, resolvedLongFieldNames := NULL AS List<STRING>, ;
+        unionOutput := NULL AS SqlSelectOutputPlan) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
@@ -82,6 +85,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
+            VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery, OutputPlan := unionOutput}
             IF subquery != NULL .AND. !CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
@@ -91,7 +95,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(selectCtx, subquery, sourceWorkAreaScope, outerScope, ;
+            ExecuteSelectCore(state, subquery, sourceWorkAreaScope, outerScope, ;
                 resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
@@ -102,11 +106,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
+    PRIVATE STATIC METHOD ExecuteSelectCore(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
         resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
+        VAR selectCtx := state:SelectContext
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
-            ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
+            ExecuteUnionSelect(selectCtx, state:SubqueryOutput, outerScope, resolvedLongFieldNames)
             RETURN
         ENDIF
 
@@ -121,16 +126,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"No tables specified in SELECT statement"}
         ENDIF
 
-        VAR state := SqlSelectExecutionState{}
-        state:SelectContext := selectCtx
         state:HasOuterJoin := hasOuterJoin
         state:HasStarSelection := ContainsWildcardSelection(selectCtx:SelectList)
         state:SourceWorkAreaScope := sourceWorkAreaScope
-        state:OutputPlan := SqlSelectOutputPlan{}
+        state:OutputPlan ??= SqlSelectOutputPlan{}
         VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
         state:SourceSet := sources
         LOCAL executionFailure := NULL AS Exception
         TRY
+            VAR scope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? sourceWorkAreaScope }
+            ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
+            // Plans built with only the inner aliases cannot resolve fixed work-area fields.
+            IF sourceWorkAreaScope:WorkAreaFields != NULL
+                hasVolatileExpressions := TRUE
+            ENDIF
             BindSelectTarget(state)
             IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
                (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope))

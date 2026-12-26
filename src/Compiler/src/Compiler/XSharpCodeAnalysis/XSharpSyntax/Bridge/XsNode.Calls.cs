@@ -46,6 +46,7 @@ namespace XSharp.Syntax.Bridge
             MethodCall,         // methodCall
             BoundMethodCall,    // boundMethodCall (below a conditional access)
             CtorCall,           // ctorCall (not a delegateCtorCall)
+            ArrayAccess,        // arrayAccess (a method call in FoxPro when the member is a method)
             Do,                 // doStmt
             Assignment,         // assignmentExpression
             Qout,               // qoutStmt (? and ??)
@@ -112,6 +113,9 @@ namespace XSharp.Syntax.Bridge
                     return IsBound(inv) ? Shape.BoundMethodCall : ContextBridge.IsMethodCall(inv, Origin.Table.Dialect) ? Shape.MethodCall : Shape.None;
                 case Green.ObjectCreationExpressionSyntax oc:
                     return ContextBridge.IsDelegateCtor(oc, out _) ? Shape.None : Shape.CtorCall;
+                case Green.ElementAccessExpressionSyntax ea:
+                    // not the ranks of a type written as an element access (TYPEOF(BYTE[]))
+                    return IsBound(ea) || ContextBridge.IsRankAccess(ea) ? Shape.None : Shape.ArrayAccess;
                 case Green.DoStatementSyntax:
                     return Shape.Do;
                 case Green.AssignmentExpressionSyntax:
@@ -160,6 +164,7 @@ namespace XSharp.Syntax.Bridge
                 case Shape.MethodCall:
                 case Shape.BoundMethodCall:
                 case Shape.CtorCall:
+                case Shape.ArrayAccess:
                 case Shape.Do:
                     CallParts();
                     break;
@@ -254,6 +259,9 @@ namespace XSharp.Syntax.Bridge
                     break;
                 case Green.ObjectCreationExpressionSyntax oc:
                     parts.RefMarker = HasRefMarker(oc.Arguments);
+                    break;
+                case Green.ElementAccessExpressionSyntax ea:
+                    parts.RefMarker = HasRefMarker(ea.Arguments);
                     break;
                 case Green.DoStatementSyntax d:
                     parts.RefMarker = Present(d.WithKeyword);
@@ -365,14 +373,15 @@ namespace XSharp.Syntax.Bridge
 
         private object TreeAssignmentRight() => _shape == Shape.Assignment ? _parts.Right : null;
 
-        private bool IsCallShape => _shape == Shape.MethodCall || _shape == Shape.BoundMethodCall || _shape == Shape.CtorCall || _shape == Shape.Do;
+        private bool IsCallShape => _shape == Shape.MethodCall || _shape == Shape.BoundMethodCall || _shape == Shape.CtorCall
+            || _shape == Shape.ArrayAccess || _shape == Shape.Do;
 
         private object TreeIsCall() => IsCallShape;
 
         /// <summary>Set by the transformation: false without a REF, OUT, IN or @ argument; with one the context answers.</summary>
         private object TreeCallHasRefArguments() => !IsCallShape ? false : _parts.RefMarker ? Unanswered : false;
 
-        private object TreeMethodCallHasRefArguments() => _shape != Shape.MethodCall ? false : _parts.RefMarker ? Unanswered : false;
+        private object TreeMethodCallHasRefArguments() => _shape != Shape.MethodCall && _shape != Shape.ArrayAccess ? false : _parts.RefMarker ? Unanswered : false;
 
         /// <summary>
         /// Set by the transformation on a call (DO WITH) that passes an argument by reference: written through to the context, which

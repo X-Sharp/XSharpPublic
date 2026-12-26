@@ -125,6 +125,8 @@ namespace XSharp.Syntax.Bridge
             (nameof(IXNodeFacts.DeclaredParameterCount), f => f.DeclaredParameterCount, n => n.TreeDeclaredParameterCount()),
             (nameof(IXNodeFacts.EnclosingMemberData), f => f.EnclosingMemberData, n => n.TreeEnclosingMemberData()),
             (nameof(IXNodeFacts.IsFoxDefineClass), f => f.IsFoxDefineClass, n => n.TreeIsFoxDefineClass()),
+            (nameof(IXNodeFacts.FoxInheritableProperties), f => f.FoxInheritableProperties, n => n.TreeFoxInheritableProperties()),
+            (nameof(IXNodeFacts.IsFoxClassField), f => f.IsFoxClassField, n => n.TreeIsFoxClassField()),
             (nameof(IXNodeFacts.IsMemberAccess), f => f.IsMemberAccess, n => n.TreeIsMemberAccess()),
             (nameof(IXNodeFacts.MemberAccessOperator), f => f.MemberAccessOperator, n => n.TreeMemberAccessOperator()),
             (nameof(IXNodeFacts.MemberAccessNameText), f => f.MemberAccessNameText, n => n.TreeMemberAccessNameText()),
@@ -309,6 +311,8 @@ namespace XSharp.Syntax.Bridge
             }
         }
         bool IXNodeFacts.IsFoxDefineClass => IsLinkTarget && Tree(nameof(IXNodeFacts.IsFoxDefineClass), TreeIsFoxDefineClass(), out bool tree) ? tree : Facts.IsFoxDefineClass;
+        HashSet<string> IXNodeFacts.FoxInheritableProperties => IsLinkTarget && Tree(nameof(IXNodeFacts.FoxInheritableProperties), TreeFoxInheritableProperties(), out HashSet<string> tree) ? tree : Facts.FoxInheritableProperties;
+        bool IXNodeFacts.IsFoxClassField => IsLinkTarget && Tree(nameof(IXNodeFacts.IsFoxClassField), TreeIsFoxClassField(), out bool tree) ? tree : Facts.IsFoxClassField;
         bool IXNodeFacts.IsMemberAccess => IsLinkTarget && Tree(nameof(IXNodeFacts.IsMemberAccess), TreeIsMemberAccess(), out bool tree) ? tree : Facts.IsMemberAccess;
         IToken IXNodeFacts.MemberAccessOperator => IsLinkTarget && Tree(nameof(IXNodeFacts.MemberAccessOperator), TreeMemberAccessOperator(), out IToken tree) ? tree : Facts.MemberAccessOperator;
         string IXNodeFacts.MemberAccessNameText => IsLinkTarget && Tree(nameof(IXNodeFacts.MemberAccessNameText), TreeMemberAccessNameText(), out string tree) ? tree : Facts.MemberAccessNameText;

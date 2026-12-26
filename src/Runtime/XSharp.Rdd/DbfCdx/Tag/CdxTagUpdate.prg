@@ -21,7 +21,7 @@ USING System.Linq
 //define LOGGING := FALSE
 BEGIN NAMESPACE XSharp.RDD.CDX
 
-    INTERNAL PARTIAL SEALED CLASS CdxTag
+    INTERNAL PARTIAL SEALED CLASS CdxTag IMPLEMENTS IRecordKeyChange
         // Methods for updating (adding, inserting, deleting) keys into indices
         PRIVATE METHOD _UpdateError(ex AS Exception, strFunction AS STRING, strMessage AS STRING) AS VOID
             SELF:RDD:_dbfError(ERDD.CREATE_ORDER, Gencode.EG_CORRUPTION, strFunction, strMessage+" for "+SELF:FileName+" "+SELF:OrderName )
@@ -803,6 +803,35 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN FALSE
 
+        PRIVATE _originalKey AS RddKeyData
+        PRIVATE _removedKey AS LOGIC
+        PRIVATE _insertedKey AS LOGIC
+
+        PUBLIC METHOD CompleteKeyChange(saved AS LOGIC) AS VOID
+            IF saved
+                SELF:_newvalue:CopyTo(SELF:_currentvalue)
+            ELSEIF SELF:_removedKey .OR. SELF:_insertedKey
+                IF SELF:Shared
+                    SELF:Xlock()
+                ENDIF
+                TRY
+                    VAR inverse := CdxTransactionKeyChange{}{RecordNumber := SELF:_newvalue:Recno, ;
+                        OldKey := SELF:_newvalue:Key, NewKey := SELF:_originalKey:Key}
+                    SELF:ApplyRecordedKeyChange(inverse, SELF:_insertedKey, SELF:_removedKey)
+                    IF !SELF:OrderBag:SavePages()
+                        SELF:_oRdd:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, SELF:FileName)
+                    ENDIF
+                FINALLY
+                    IF SELF:Shared
+                        SELF:UnLock()
+                    ENDIF
+                END TRY
+            ENDIF
+            IF !saved
+                SELF:_originalKey:CopyTo(SELF:_currentvalue)
+            ENDIF
+            RETURN
+
         INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
@@ -829,6 +858,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize,recordNo, recordNo) != 0
                     ENDIF
                 ENDIF
+                VAR track := (lNewRecord .OR. changed) .AND. !(SELF:_oRdd IS DBFVFP)
+                IF track
+                    SELF:_removedKey := FALSE
+                    SELF:_insertedKey := FALSE
+                    // Locating a duplicate or the end of the tree can replace the current key.
+                    SELF:_originalKey ??= RddKeyData{SELF:_keySize}
+                    SELF:_currentvalue:CopyTo(SELF:_originalKey)
+                    SELF:_oRdd:TrackKeyChange(SELF)
+                ENDIF
                 LOCAL oldTxnKey := NULL AS BYTE[]
                 LOCAL newTxnKey := NULL AS BYTE[]
                 IF transactional .AND. (lNewRecord .OR. changed)
@@ -851,6 +889,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                                 VAR pos  := SELF:Stack:Top:Pos
                                 Debug.Assert(page IS CdxLeafPage)
                                 SELF:DoAction(CdxAction.DeleteKey(page, pos))
+                                SELF:_removedKey := TRUE
                             ENDIF
                         ELSE
                             IF !SELF:Unique .AND. !SELF:_Conditional .AND. !SELF:Custom
@@ -870,6 +909,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                             VAR pos  := SELF:Stack:Top:Pos
                             Debug.Assert(page IS CdxLeafPage)
                             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                            SELF:_insertedKey := TRUE
                         ELSE
                             SELF:ClearStack()
                         ENDIF
@@ -880,6 +920,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                             VAR pos  := SELF:Stack:Top:Pos
                             Debug.Assert(page IS CdxLeafPage)
                             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                            SELF:_insertedKey := TRUE
                         ELSE
                            _DebOut32("DBFCDX Could not find the location to insert new key for record "+recordNo:ToString())
                             RETURN FALSE
@@ -894,7 +935,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF oldTxnKey != NULL .OR. newTxnKey != NULL
                     SELF:RecordKeyChange(recordNo, oldTxnKey, newTxnKey)
                 ENDIF
-                SELF:_newvalue:CopyTo(SELF:_currentvalue)
+                IF !track
+                    SELF:_newvalue:CopyTo(SELF:_currentvalue)
+                ENDIF
                 RETURN TRUE
             FINALLY
                 IF SELF:Shared

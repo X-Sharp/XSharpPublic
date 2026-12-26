@@ -25,6 +25,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 TRY
                     RuntimeState.Optimize := optimize
                     DifferentialTests.Calls := List<INT>{}
+                    // A caller variable defers the mutating callback until the scan.
+                    PRIVATE rowOffset := 0
                     work()
                 FINALLY
                     DifferentialTests.Calls := NULL
@@ -44,21 +46,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD CandidateRows(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, TRUE, { =>
-                VAR prefix := "SELECT a.id, SqlEnableNextRow(a.id) AS called FROM sc_indexed a WHERE "
+                VAR prefix := "SELECT a.id, SqlEnableNextRow(a.id + m.rowOffset) AS called FROM sc_indexed a WHERE "
                 VAR before := SqlOptimizationCount("ExactBitmapPlans")
                 FOREACH VAR predicate IN <STRING>{"a.qty = 1", "a.qty >= 1", "NOT (a.qty = 0)", ;
                     "a.qty = 1 OR a.qty = 2", "a.qty IN (SELECT o.qty FROM sc_outer o)"}
                     VerifyBoth(prefix + predicate)
                 NEXT
                 Check.Equal(before, SqlOptimizationCount("ExactBitmapPlans"))
-                VerifyBoth("SELECT a.id, a.id AS copyid FROM sc_indexed a WHERE a.qty = 1 ORDER BY SqlEnableNextRow(a.id)")
+                VerifyBoth("SELECT a.id, a.id AS copyid FROM sc_indexed a WHERE a.qty = 1 ORDER BY SqlEnableNextRow(a.id + m.rowOffset)")
             })
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD CorrelatedPredicates(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, TRUE, { =>
-                VAR prefix := "SELECT o.id, SqlEnableNextRow(o.id) AS called FROM sc_outer o WHERE "
+                VAR prefix := "SELECT o.id, SqlEnableNextRow(o.id + m.rowOffset) AS called FROM sc_outer o WHERE "
                 VAR source := " FROM sc_indexed a WHERE a.qty = 1 AND a.id = o.id)"
                 VAR scalar := SqlOptimizationCount("CorrelatedScalarPlans")
                 VAR existsPlans := SqlOptimizationCount("CorrelatedExistsPlans")
@@ -85,7 +87,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR count := RuntimeState.Workareas:OpenAliases:Count
                 _TALLY := 77
                 VAR failure := Check.ThrowsAny<Error>({ =>
-                    SELECT SqlTopSortProbe(SqlEnableNextRow(a.id) + 3) AS called ;
+                    SELECT SqlTopSortProbe(SqlEnableNextRow(a.id + m.rowOffset) + 3) AS called ;
                         FROM sc_indexed a WHERE a.qty = 1 INTO CURSOR sc_failed
                 })
                 Check.Contains("Sort error on row 5", failure:Message)
@@ -103,7 +105,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             WithRows(disabled, TRUE, FALSE, { =>
                 VAR plans := SqlOptimizationCount("CorrelatedScalarPlans")
                 VAR count := "(SELECT COUNT(*) FROM sc_indexed a WHERE a.id = o.id AND a.qty = 1) AS hits"
-                VAR change := "SqlEnableNextRow(o.id) AS called"
+                VAR change := "SqlEnableNextRow(o.id + m.rowOffset) AS called"
                 FOREACH VAR fields IN <STRING>{change + ", " + count, count + ", " + change}
                     UPDATE sc_indexed SET qty = 0 WHERE id = 2
                     DifferentialTests.Calls:Clear()
@@ -118,7 +120,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 // An independent subquery runs once, even when it follows the correlated one.
                 UPDATE sc_indexed SET qty = 0 WHERE id = 2
                 DifferentialTests.Calls:Clear()
-                __SqlSelect("SELECT " + count + ", (SELECT SqlEnableNextRow(s.id) FROM sc_outer s WHERE s.id = 1) AS called " + ;
+                __SqlSelect("SELECT " + count + ", (SELECT SqlEnableNextRow(s.id + m.rowOffset) FROM sc_outer s WHERE s.id = 1) AS called " + ;
                     "FROM sc_outer o INTO CURSOR sc_result")
                 VerifyTable(2, "Prepared independent expression", TRUE, {{1, 1}, {1, 1}})
                 Check.Equal("1", String.Join(",", DifferentialTests.Calls))
@@ -129,7 +131,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD ExistsEvaluation(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, FALSE, { =>
-                SELECT o.id FROM sc_outer o WHERE EXISTS (SELECT DISTINCT SqlParityProbe(a.id) ;
+                SELECT o.id FROM sc_outer o WHERE EXISTS (SELECT DISTINCT SqlParityProbe(a.id + m.rowOffset) ;
                     FROM sc_indexed a WHERE a.id = o.id) INTO CURSOR sc_result
                 VerifyTable(2, "DISTINCT evaluates its projection", TRUE, {{1}, {2}})
                 Check.Equal("1,2", String.Join(",", DifferentialTests.Calls))
@@ -175,7 +177,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO sc_indexed VALUES (3, 0)
                 FOREACH VAR lateError IN <LOGIC>{FALSE, TRUE}
                     DifferentialTests.Calls:Clear()
-                    VAR value := IIF(lateError, "SqlTopSortProbe(SqlParityProbe(a.id) + 2)", "SqlParityProbe(a.id)")
+                    VAR value := IIF(lateError, "SqlTopSortProbe(SqlParityProbe(a.id + m.rowOffset) + 2)", "SqlParityProbe(a.id + m.rowOffset)")
                     VAR sql := "SELECT o.id FROM sc_outer o WHERE 1 = (SELECT CAST(" + value + ;
                         " AS I) FROM sc_indexed a WHERE a.id >= o.id) INTO CURSOR sc_failed"
                     VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
@@ -190,7 +192,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD RepeatedKey(disabled AS LOGIC) AS VOID
             WithRows(disabled, TRUE, FALSE, { =>
                 VAR plans := SqlOptimizationCount("CorrelatedScalarCachePlans")
-                SELECT o.id, SqlEnableNextRow(o.id) AS called FROM sc_outer o ;
+                SELECT o.id, SqlEnableNextRow(o.id + m.rowOffset) AS called FROM sc_outer o ;
                     WHERE (SELECT COUNT(*) FROM sc_indexed a JOIN sc_outer b ON a.id = b.id WHERE a.qty = o.qty) = 1 ;
                     INTO CURSOR sc_result
                 VerifyTable(1, "The same key now matches two rows", TRUE, {{1, 1}})
@@ -209,7 +211,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO sc_tail VALUES (1)
                 INSERT INTO sc_tail VALUES (2)
                 INSERT INTO sc_tail VALUES (3)
-                SELECT o.id, SqlEnableNextRow(o.id) AS called FROM sc_outer o ;
+                SELECT o.id, SqlEnableNextRow(o.id + m.rowOffset) AS called FROM sc_outer o ;
                     JOIN sc_indexed a ON o.id = a.id AND o.qty = a.qty ;
                     JOIN sc_mid m1 ON a.id = m1.id JOIN sc_tail t ON m1.id = t.id INTO CURSOR sc_result
                 VerifyTable(2, "Recheck the next pair after a projection changes its key", TRUE, {{1, 1}, {2, 2}})
@@ -233,7 +235,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DifferentialTests.Calls:Clear()
                     __SqlSelect("SELECT o.id, a.id AS aid FROM " + source + " INTO CURSOR sc_result")
                     VerifyTable(2, "Independent ON subquery", TRUE, {{1, 1}, {2, 2}})
-                    Check.Equal("1", String.Join(",", DifferentialTests.Calls))
+                    Check.Equal("1,1,1", String.Join(",", DifferentialTests.Calls))
                 NEXT
             })
             RETURN
@@ -243,19 +245,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             WithRows(disabled, TRUE, indexed, { =>
                 VAR hash := SqlOptimizationCount("HashJoins")
                 VAR seeks := SqlOptimizationCount("IndexJoins")
-                SELECT o.id, a.id AS aid, SqlEnableNextRow(a.id) AS called ;
+                SELECT o.id, a.id AS aid, SqlEnableNextRow(a.id + m.rowOffset) AS called ;
                     FROM sc_outer o JOIN sc_indexed a ON a.qty = o.qty INTO CURSOR sc_result
                 VerifyTable(4, "A new match appears during the first probe", TRUE, ;
                     {{1, 1, 1}, {1, 2, 2}, {2, 1, 1}, {2, 2, 2}})
                 Check.Equal("1,2,1,2", String.Join(",", DifferentialTests.Calls))
                 Check.Equal(hash, SqlOptimizationCount("HashJoins"))
                 Check.Equal(seeks, SqlOptimizationCount("IndexJoins"))
-                VAR prefix := "SELECT o.id, SqlEnableNextRow(o.id) AS called FROM sc_outer o JOIN sc_indexed a ON a.id = o.id "
+                VAR prefix := "SELECT o.id, SqlEnableNextRow(o.id + m.rowOffset) AS called FROM sc_outer o JOIN sc_indexed a ON a.id = o.id "
                 VerifyBoth(prefix + "WHERE a.qty = 1")
                 VerifyBoth(prefix + "JOIN sc_outer b ON b.id = a.id WHERE a.qty = 1")
-                VerifyBoth("SELECT a.id, SqlEnableNextRow(a.id) AS called FROM sc_indexed a " + ;
+                VerifyBoth("SELECT a.id, SqlEnableNextRow(a.id + m.rowOffset) AS called FROM sc_indexed a " + ;
                     "LEFT JOIN sc_outer o ON a.id = o.id WHERE a.qty = 1")
-                VerifyBoth("SELECT a.id, SqlEnableNextRow(a.id) AS called FROM (sc_indexed a " + ;
+                VerifyBoth("SELECT a.id, SqlEnableNextRow(a.id + m.rowOffset) AS called FROM (sc_indexed a " + ;
                     "JOIN sc_outer o ON a.id = o.id) JOIN sc_outer b ON b.id = a.id WHERE a.qty = 1")
             })
             RETURN

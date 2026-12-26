@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -69,6 +69,11 @@ INTERNAL CLASS RddStack
         SELF:Pos := 0
 
 END CLASS
+
+// An order keeps its old and proposed keys until the DBF record is written.
+INTERNAL INTERFACE IRecordKeyChange
+    METHOD CompleteKeyChange(saved AS LOGIC) AS VOID
+END INTERFACE
 
 INTERNAL CLASS RddKeyData
     PROPERTY Recno   AS DWORD AUTO

@@ -9785,7 +9785,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        private void PutArrayAccess(XP.ArrayAccessContext context, XP.ExpressionContext exprContext, XP.BracketedArgumentListContext argListContext)
+        protected virtual void PutArrayAccess(XP.ArrayAccessContext context, XP.ExpressionContext exprContext, XP.BracketedArgumentListContext argListContext)
         {
             var expr = exprContext.Get<ExpressionSyntax>();
             BracketedArgumentListSyntax argList;

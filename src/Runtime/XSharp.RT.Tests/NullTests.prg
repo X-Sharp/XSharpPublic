@@ -12,17 +12,14 @@ USING XUnit
 
 using System.Diagnostics
 
-// Array tests are not working correctly yet with the current build
 BEGIN NAMESPACE XSharp.RT.Tests
 
-	CLASS NullTests
-		STATIC CONSTRUCTOR
-        XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
+    [Collection("Runtime dialect")];
+    CLASS NullTests INHERIT DialectTestBase
 
-		[Fact, Trait("Category", "Null")];
-		METHOD UsualNullTests() AS VOID
-    LOCAL u1, u2 as USUAL
-            var oldDialect := RuntimeState.Dialect
+        [Fact, Trait("Category", "Null")];
+        METHOD UsualNullTests() AS VOID
+            LOCAL u1, u2 AS USUAL
             RuntimeState.Dialect := XSharpDialect.FoxPro
             u1 := DBNull.Value
             u2 := 42
@@ -107,12 +104,6 @@ BEGIN NAMESPACE XSharp.RT.Tests
             Assert.False(IsNil(u1))
             Assert.True(ValType(u1) == "X")
             Assert.True(UsualType(u1) == (LONG) __UsualType.Null)
-
-
-            RuntimeState.Dialect := oldDialect
-
-	END CLASS
-
-
+    END CLASS
 
 END NAMESPACE

@@ -125,7 +125,6 @@ CLASS XSharp.RuntimeState
             // Some values that are not in the dictionary
             RuntimeState.FileException := NULL
             RuntimeState.FileError     := 0
-            RuntimeState.LastRddError  := NULL
 
             SELF:_SetThreadValue<Exception>(Set.Patharray,NULL)
             SELF:_SetThreadValue<BYTE[]>(Set.CollationTable, NULL )
@@ -223,7 +222,8 @@ CLASS XSharp.RuntimeState
 			ELSE
 				result := DEFAULT(T)
 			ENDIF
-            IF StateChanged != NULL
+            // Avoid invoking application code while reporting or clearing an RDD error.
+            IF StateChanged != NULL .AND. nSetting != Set.LastRddError
                 VAR args := StateChangedEventArgs{} {Setting := nSetting, OldValue := oResult, NewValue := oValue}
                 StateChanged( args )
             ENDIF
@@ -495,7 +495,9 @@ CLASS XSharp.RuntimeState
         SET SetValue<CollationMode>(Set.Intl, value)
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.LastRddError/*" />
-    STATIC PROPERTY LastRddError AS Exception AUTO
+    STATIC PROPERTY LastRddError AS Exception ;
+        GET GetValue<Exception>(Set.LastRddError);
+        SET SetValue<Exception>(Set.LastRddError, value)
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.LastScriptError/*" />
     STATIC PROPERTY LastScriptError AS Exception ;

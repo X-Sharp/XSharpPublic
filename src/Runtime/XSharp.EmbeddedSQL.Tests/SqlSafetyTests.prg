@@ -10,6 +10,33 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
 PUBLIC CLASS SqlSafetyTests
+    [Theory, InlineData(".fpt", FALSE), InlineData(".cdx", FALSE), InlineData(".fpt", TRUE), InlineData(".cdx", TRUE)];
+    PUBLIC METHOD CursorCompanionCollision(extension AS STRING, alterCursor AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR owner (id I)
+            INSERT INTO owner VALUES (17)
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            VAR path := System.IO.Path.ChangeExtension(DBF(), extension)
+            File.WriteAllText(path, "unrelated")
+            TRY
+                Check.ThrowsAny<Exception>({ =>
+                    IF alterCursor
+                        ALTER TABLE owner ADD COLUMN extra I
+                    ELSE
+                        CREATE CURSOR owner (other I)
+                    ENDIF
+                })
+                Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(17, (INT)FieldGet(1))
+                Check.Equal(1, (INT)FCount())
+                DbCloseArea()
+                Check.Equal("unrelated", File.ReadAllText(path))
+            FINALLY
+                File.Delete(path)
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(TRUE), InlineData(FALSE)];
     PUBLIC METHOD PathCollision(disabled AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -512,6 +539,92 @@ PUBLIC CLASS SqlSafetyTests
         }, disabled)
         RETURN
 
+    [Theory, InlineData("DBF", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), InlineData("DBFVFP", FALSE), ;
+        InlineData("DBF", TRUE), InlineData("DBFNTX", TRUE), InlineData("DBFCDX", TRUE), InlineData("DBFVFP", TRUE)];
+    PUBLIC METHOD FailedSourceSave(driver AS STRING, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            Check.True(DbCreate("pending.dbf", {{"id","N",8,0}}, driver, TRUE, "pending"))
+            INSERT INTO pending VALUES (1)
+            INSERT INTO pending VALUES (2)
+            IF driver != "DBF"
+                Check.True(DbCreateIndex("pending", "id"))
+            ENDIF
+            GO 2
+            VAR source := (DBF)RuntimeState.Workareas:CurrentWorkarea
+            Check.True(source:PutValue(1, 3))
+            _TALLY := 77
+            VAR fault := DbfWriteFault{source}
+            TRY
+                VAR failure := Check.Throws<RddError>({ =>
+                    SELECT id FROM pending WHERE id=3 INTO CURSOR saved_rows
+                })
+                Check.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
+                Check.Same(fault:Failure, failure:InnerException)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("saved_rows"))
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(2u, source:RecNo)
+                Check.True(source:IsHot)
+                Check.Equal(3, Convert.ToInt32(source:GetValue(1)))
+            FINALLY
+                fault:Dispose()
+            END TRY
+            IF driver == "DBFNTX" .OR. driver == "DBFCDX"
+                // The failed SELECT must not leave the proposed key in the live order.
+                source:Info(DBI_ROLLBACK, NULL)
+                Check.False(DbSeek(3))
+                Check.True(DbSeek(2))
+                Check.Equal(2u, source:RecNo)
+                Check.True(source:PutValue(1, 3))
+            ENDIF
+            SELECT id FROM pending WHERE id=3 INTO CURSOR saved_rows
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, (INT)FieldGet(1))
+        }, disabled)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD FailedTableStageSave() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE stage_dest FREE (id I)
+            INSERT INTO stage_dest VALUES (42)
+            VAR path := DBF()
+            DbCloseArea()
+            VAR original := Convert.ToBase64String(File.ReadAllBytes(path))
+            CREATE CURSOR stage_src (id I)
+            INSERT INTO stage_src VALUES (1)
+            VAR source := RuntimeState.Workareas:CurrentWorkarea
+            LOCAL fault := NULL AS DbfWriteFault
+            LOCAL onCreate := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate .AND. !(LOGIC)sender:Info(DBI_ISTEMPORARY, NULL)
+                    fault := DbfWriteFault{(DBF)sender}
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            VAR safety := SetSafety()
+            CoreDb.Notify += onCreate
+            TRY
+                SetSafety(FALSE)
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM stage_src INTO TABLE stage_dest
+                })
+                Check.True(fault != NULL, failure:Message)
+                Check.Same(fault:Failure, failure:InnerException)
+                Check.Equal(77, (INT)_TALLY)
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                Check.Equal(original, Convert.ToBase64String(File.ReadAllBytes(path)))
+                Check.Empty(Directory.GetFiles(SetDefault(), "*_SQLSEL*"))
+            FINALLY
+                SetSafety(safety)
+                CoreDb.Notify -= onCreate
+                IF fault != NULL
+                    fault:Dispose()
+                ENDIF
+            END TRY
+        }, FALSE)
+        RETURN
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     PUBLIC METHOD FailedCursorFlush(replaceSource AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -526,9 +639,7 @@ PUBLIC CLASS SqlSafetyTests
                     staged := (DBF)sender
                     Check.IsAssignableFrom<FileStream>(sender:Info(DBI_FILESTREAM, NULL))
                     Check.IsAssignableFrom<FileStream>(sender:Info(DBI_MEMOSTREAM, NULL))
-                    // GoTop on a plain result tries to save in both DBFCDX.GoTo and DBF.GoTo
-                    // before the read-only flush. Let the subsequent cleanup write succeed.
-                    fault := DbfWriteFault{staged, IIF(replaceSource, 1, 3)}
+                    fault := DbfWriteFault{staged}
                 ENDIF
             } AS XSharp.DbNotifyEventHandler
             CoreDb.Notify += onCreate
@@ -1290,9 +1401,16 @@ PUBLIC CLASS SqlSafetyTests
             PRIVATE absentDb := Path.Combine(SetDefault(), "missing", "cascade_catalog.dbc")
             CREATE CURSOR feed (id I)
             INSERT INTO feed VALUES (1)
-            Check.ThrowsAny<Exception>({ =>
+            VAR missing := Check.ThrowsAny<Error>({ =>
                 SELECT id FROM feed INTO TABLE unwanted DATABASE (absentDb)
             })
+            Check.Equal(1u, missing:SubCode)
+            Check.Contains("Database not found", missing:Message)
+            missing := Check.ThrowsAny<Error>({ =>
+                DROP TABLE unwanted
+            })
+            Check.Equal(1u, missing:SubCode)
+            Check.Contains("Could not drop table", missing:Message)
             Check.Same(original, DbcManager.ActiveDatabase)
             Check.Null(original:FindTable("unwanted"))
             Check.False(File.Exists(Path.Combine(SetDefault(), "unwanted.dbf")))
@@ -1320,6 +1438,9 @@ PUBLIC CLASS SqlSafetyTests
     [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
     PUBLIC METHOD CallerLocks(driver AS STRING) AS VOID
         RunInEmbeddedSqlScope({ =>
+            // Install the stock delegates. The test scope normally uses forwarding callbacks.
+            RuntimeState.AutoLock := __FoxAutoLock
+            RuntimeState.AutoUnLock := __FoxAutoUnLock
             Check.True(DbCreate("owned.dbf", {{"id","N",8,0}}, driver, TRUE, "owned"))
             INSERT INTO owned VALUES (1)
             DbCloseArea()
@@ -1333,6 +1454,55 @@ PUBLIC CLASS SqlSafetyTests
                 UPDATE owned SET id="bad"
             }):SubCode)
             Check.Equal(1, (INT)FieldGet(1))
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            UPDATE owned SET id=id+10
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(1, (INT)ALen(DbRLockList()))
+            Check.Equal(1, (INT)DbRLockList()[1])
+            GO 2
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.True(DbRLock(2))
+            Check.Equal(2, (INT)ALen(DbRLockList()))
+            DELETE FROM owned WHERE id=11
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, (INT)ALen(DbRLockList()))
+            Check.True(DbUnlock())
+            CREATE CURSOR unrelated (id I)
+            INSERT INTO unrelated VALUES (88)
+            Check.ThrowsAny<Exception>({ =>
+                UPDATE owned SET id=SqlFailAfterAreaSwitch(id) WHERE id=12
+            })
+            Check.Equal("UNRELATED", Alias())
+            Check.Equal(88, (INT)FieldGet(1))
+            SELECT owned
+            Check.Equal(0, (INT)ALen(DbRLockList()))
+            Check.True(FLock())
+            UPDATE owned SET id=3 WHERE id=12
+            DELETE FROM owned WHERE id=3
+            Check.True((LOGIC)RuntimeState.Workareas:CurrentWorkarea:Info(DBI_ISFLOCK, NULL))
+        }, FALSE)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD LegacyLockCallbacks() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            Check.True(DbCreate("legacy.dbf", {{"id","N",8,0}}, "DBF", TRUE, "legacy"))
+            INSERT INTO legacy VALUES (1)
+            LOCAL calls := "" AS STRING
+            RuntimeState.AutoLock := { => calls += "L" }
+            RuntimeState.AutoUnLock := { => calls += "U" }
+            UPDATE legacy SET id=2
+            Check.ThrowsAny<Error>({ =>
+                UPDATE legacy SET id="bad"
+            })
+            DELETE FROM legacy WHERE id=2
+            Check.Equal("LULULU", calls)
+            RuntimeState.AutoLock := NULL
+            RuntimeState.AutoUnLock := NULL
+            INSERT INTO legacy VALUES (3)
+            UPDATE legacy SET id=4 WHERE id=3
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal("LULULU", calls)
         }, FALSE)
         RETURN
 
@@ -1363,6 +1533,10 @@ END NAMESPACE
 FUNCTION SqlSwitchWriteArea(id AS INT) AS INT
     DbSelectArea("unrelated")
     RETURN id + 10
+
+FUNCTION SqlFailAfterAreaSwitch(id AS INT) AS INT
+    DbSelectArea("unrelated")
+    THROW InvalidOperationException{"SQL callback failure"}
 
 FUNCTION SqlMoveWriteRow(id AS INT) AS INT
     DbGoTo(2)

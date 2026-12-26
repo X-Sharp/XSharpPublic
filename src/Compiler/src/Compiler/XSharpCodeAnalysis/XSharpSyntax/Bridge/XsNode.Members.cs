@@ -179,5 +179,12 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>A FoxPro DEFINE CLASS wrapped by the node: the <c>entity</c> around it, which has no side object.</summary>
         private object TreeIsFoxDefineClass() => Role == XsRole.Member && Origin.Green is Green.FoxClassDeclarationSyntax;
+
+        /// <summary>Filled by the transformation: for a DEFINE CLASS (the declaration or the <c>entity</c> around it) the context answers.</summary>
+        private object TreeFoxInheritableProperties()
+            => Role is XsRole.Node or XsRole.Member && Origin.Green is Green.FoxClassDeclarationSyntax ? Unanswered : null;
+
+        /// <summary>The class member around a FoxPro property with a value (<c>foxclsfield</c>).</summary>
+        private object TreeIsFoxClassField() => Role == XsRole.Member && Origin.Green is Green.FoxFieldSyntax;
     }
 }

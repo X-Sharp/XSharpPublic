@@ -21,6 +21,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Query AS FoxSelectContext
     INTERNAL Result AS SqlSubqueryResult
     INTERNAL Kind AS SqlInMemorySubqueryKind
+    INTERNAL RawValues AS List<USUAL>
     INTERNAL Alias AS STRING
     PRIVATE _cursor AS SqlOwnedCursor
     PRIVATE _previousTarget AS STRING
@@ -61,10 +62,10 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         END SWITCH
         RETURN
 
-    INTERNAL METHOD Dispose() AS VOID
+    INTERNAL METHOD Dispose(statementFailure AS Exception) AS VOID
         SELF:Query:TargetCursor := SELF:_previousTarget
         TRY
-            SELF:_cursor:Close()
+            SELF:_cursor:Close(statementFailure)
         FINALLY
             SELF:_areaScope:Restore()
         END TRY
@@ -76,6 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         memoKey := NULL AS USUAL[], shortKind := NULL AS STRING) AS VOID
         LOCAL execution := NULL AS SqlSubqueryCursorExecution
+        LOCAL statementFailure := NULL AS Exception
         IF !TryExecuteSimpleSubqueryInMemory(query, kind, outerScope, correlated, result)
             execution := SqlSubqueryCursorExecution{query, outerScope, correlated}
         ENDIF
@@ -85,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !result:IsPrepared
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
-                    ReadScalarSubquery(cursor, result)
+                    ReadScalarSubquery(cursor, result, execution:RawValues)
                 CASE SqlInMemorySubqueryKind.Exists
                     IF cursor == NULL
                         THROW Error{"EXISTS subquery did not produce a result cursor"}
@@ -93,31 +95,38 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWorkarea.GoTopChecked(cursor)
                     result:HasRows := !cursor:EoF
                 CASE SqlInMemorySubqueryKind.ValueList
-                    ReadValueListSubquery(cursor, result, shortKind)
+                    IF execution:RawValues != NULL
+                        result:Values := execution:RawValues
+                    ELSE
+                        ReadValueListSubquery(cursor, result, shortKind)
+                    ENDIF
                 END SWITCH
                 result:IsPrepared := TRUE
             ENDIF
             IF memoKey != NULL
                 result:ScalarMemo:StoreValue(memoKey, result:Value)
             ENDIF
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
-            execution?:Dispose()
+            execution?:Dispose(statementFailure)
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult) AS VOID
+    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult, rawValues AS List<USUAL>) AS VOID
         IF cursor == NULL .OR. cursor:FieldCount != 1
-            THROW Error{"Scalar subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         SqlWorkarea.SelectAreaFast(cursor:Area)
-        result:ResultFieldDefinition := ReadSqlField(cursor, 1)
+        result:ResultFieldDefinition := SqlCursorSchema.ReadField(cursor, 1)
         SqlWorkarea.GoTopChecked(cursor)
         result:Value := NULL
         IF !cursor:EoF
-            result:Value := SqlValue.FromField(cursor:GetValue(1))
+            result:Value := IIF(rawValues != NULL, rawValues[0], SqlValue.FromField(cursor:GetValue(1)))
             SqlWorkarea.SkipChecked(cursor, 1)
             IF !cursor:EoF
-                THROW Error{"Scalar subquery returned more than one record"}
+                THROW SqlErrors.MultipleScalarRows()
             ENDIF
         ENDIF
         RETURN
@@ -127,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{shortKind + " subquery did not produce a result cursor"}
         ENDIF
         IF cursor:FieldCount != 1
-            THROW Error{shortKind + " subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
         VAR values := List<USUAL>{}
         SqlWorkarea.GoTopChecked(cursor)

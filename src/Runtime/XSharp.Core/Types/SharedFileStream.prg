@@ -178,13 +178,15 @@ BEGIN NAMESPACE XSharp.IO
             LOCAL ret  := FALSE AS LOGIC
             ret := LockFile(SELF:hFile, (INT)position, (INT)(position >> 32), (INT)(length), (INT)(length >> 32))
             IF !ret
-                NetErr(TRUE)
+                // Preserve the actual lock failure before updating the xBase error state.
+                VAR hr := Marshal.GetHRForLastWin32Error()
                 VAR nErr := (DWORD) Marshal.GetLastWin32Error()
-                if (nErr == 0)
-                    nErr := 33 // DOS Lock violation 
+                NetErr(TRUE)
+                IF nErr == 0
+                    nErr := 33 // DOS Lock violation
                 ENDIF
-                FError(nErr)  
-                THROW IOException{i"Lock: File lock failed, pos: {position}, length: {length} "} 
+                FError(nErr)
+                THROW IOException{i"Lock: File lock failed, pos: {position}, length: {length} ", hr}
             ENDIF
         RETURN 
         /// <include file="XSharp.Core.Docs.xml" path="doc/XsWin32FileStream.Unlock/*" />

@@ -37,6 +37,10 @@ INTERNAL STATIC CLASS SqlTableFiles
         IF !String.IsNullOrEmpty(aliasName)
             CloseOwned(SqlDatabaseAdapter.MatchingArea(aliasName, dbfPath))
         ENDIF
+        IF !File.Exists(dbfPath)
+            RETURN
+        ENDIF
+        DbTableFileSwap.CheckCompanions(dbfPath)
         FOREACH VAR extension IN SidecarExtensions
             VAR filePath := Path.ChangeExtension(dbfPath, extension)
             IF File.Exists(filePath)
@@ -47,23 +51,24 @@ INTERNAL STATIC CLASS SqlTableFiles
 
     INTERNAL STATIC METHOD CloseOwned(rdd AS IRdd) AS VOID
         IF rdd != NULL .AND. rdd:Area > 0 .AND. Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd)
+            RuntimeState.LastRddError := NULL
             IF !RuntimeState.Workareas:CloseArea(rdd:Area)
-                THROW Error{"Could not close SQL work area: " + rdd:Alias}
+                SqlWorkarea.ThrowRddError("Close SQL work area", rdd:Alias)
             ENDIF
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD CloseSources(opened AS List<IRdd>, statementFailure := NULL AS Exception) AS VOID
+    INTERNAL STATIC METHOD CloseSources(opened AS List<SqlOwnedCursor>, statementFailure := NULL AS Exception) AS VOID
         LOCAL failures := NULL AS List<Exception>
+        CloseSources(opened, REF failures)
+        SqlCleanup.ThrowFailures(failures, statementFailure)
+        RETURN
+
+    INTERNAL STATIC METHOD CloseSources(opened AS List<SqlOwnedCursor>, failures REF List<Exception>) AS VOID
         FOR LOCAL i := opened:Count - 1 AS INT DOWNTO 0
-            TRY
-                CloseOwned(opened[i])
-            CATCH failure AS Exception
-                SqlEngine.RecordCleanupFailure(REF failures, failure)
-            END TRY
+            opened[i]:TryClose(REF failures)
         NEXT
         opened:Clear()
-        SqlEngine.ThrowCleanupFailures(failures, statementFailure)
         RETURN
 
     INTERNAL STATIC METHOD ResolveFilePath(fileName AS STRING, defaultExtension AS STRING) AS STRING

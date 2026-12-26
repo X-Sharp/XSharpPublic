@@ -7,22 +7,21 @@
 USING System
 USING System.Collections.Generic
 USING XSharp.Data.Query
-USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSelectSourceSet
     INTERNAL TableNames AS IList<STRING>
-    PRIVATE _openedAreas AS List<IRdd>
+    PRIVATE _openedAreas AS List<SqlOwnedCursor>
 
     INTERNAL CONSTRUCTOR()
         SELF:TableNames := List<STRING>{}
-        SELF:_openedAreas := List<IRdd>{}
+        SELF:_openedAreas := List<SqlOwnedCursor>{}
         RETURN
 
     // Schema discovery leaves an existing alias unselected. Row execution
     // selects it, just as opening a new work area would.
-    INTERNAL STATIC METHOD TryAcquire(tableName AS STRING, opened AS IList<IRdd>, context AS STRING, ;
+    INTERNAL STATIC METHOD TryAcquire(tableName AS STRING, opened AS IList<SqlOwnedCursor>, context AS STRING, ;
         actual OUT STRING, selectExisting := FALSE AS LOGIC) AS LOGIC
         IF Used(tableName)
             IF selectExisting
@@ -35,7 +34,7 @@ INTERNAL CLASS SqlSelectSourceSet
             RETURN FALSE
         ENDIF
         IF owned
-            opened:Add(SqlWorkarea.GetRddRequired(actual, context))
+            opened:Add(SqlOwnedCursor{SqlWorkarea.GetRddRequired(actual, context)})
         ENDIF
         RETURN TRUE
 

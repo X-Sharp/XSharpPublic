@@ -133,6 +133,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
         PRIVATE _formSaveBof          AS LOGIC
         PRIVATE _formHasSave          AS LOGIC
 
+        #define VFP_NAMED_MEMBERS   // __NamedMembers()
         #include "Headers/VFPContainer.xh"
         #include "Headers/VFPPropertiesDynamic.xh"
         #include "VFPProperties.xh"
@@ -199,9 +200,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
         /// <summary>
         /// Number of columns in the grid.<br/>
-        /// Getting returns <c>Columns.Count</c>. Setting adds or removes <see cref="Column"/> objects
-        /// to reach the requested count; throws <see cref="System.ArgumentOutOfRangeException"/> for
-        /// negative values or <see cref="System.InvalidOperationException"/> when the grid is data-bound.
+        /// Getting returns <c>Columns.Count</c>, or -1 as long as the columns must still be generated. Setting adds or removes
+        /// <see cref="Column"/> objects to reach the requested count, also when the grid is data-bound. -1 removes all columns,
+        /// and generates one for every field when the record source is set; a smaller value throws <see cref="System.ArgumentOutOfRangeException"/>.
         /// </summary>
         PUBLIC NEW PROPERTY ColumnCount AS LONG
             GET
@@ -211,19 +212,38 @@ BEGIN NAMESPACE XSharp.VFP.UI
                 RETURN Columns:Count
             END GET
             SET
-                IF VALUE < 0
-                    // VFP ColumnCount = -1 means auto-generate from record source
+                IF VALUE < -1
+                    THROW ArgumentOutOfRangeException{ "ColumnCount" }
+                ENDIF
+                IF VALUE == -1
+                    // VFP ColumnCount = -1 means auto-generate when the record source is set. The existing columns are removed
                     SELF:_autoColumns := TRUE
+                    SELF:Columns:Clear()
                     RETURN
                 ENDIF
                 SELF:_autoColumns := FALSE
-                IF DataSource != NULL
-                    THROW InvalidOperationException{"Cannot Set ColumnCount On DataBound VFPGrid"}
-                ENDIF
                 SELF:_SetColumnCount( VALUE )
             END SET
         END PROPERTY
 
+
+        // Like in VFP a new column gets the first free name (Column1, Column2, ..), and the caption Header1
+        // until the column shows a field
+        PRIVATE METHOD _NewColumn() AS Column
+            VAR oCol := Column{}
+            oCol:Name := SELF:__FreeMemberName( "Column" )
+            oCol:_SetDefaultHeader()
+            RETURN oCol
+
+        // oGrid.Column1 or, when the column has another name, oGrid.colName
+        PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+            VAR aMembers := List<NameValuePair>{}
+            FOREACH oCol AS System.Windows.Forms.DataGridViewColumn IN SELF:Columns
+                IF ! String.IsNullOrEmpty( oCol:Name )
+                    aMembers:Add( NameValuePair{ oCol:Name, oCol } )
+                ENDIF
+            NEXT
+            RETURN aMembers
 
         PRIVATE METHOD _SetColumnCount( columnMax AS LONG ) AS VOID
             LOCAL count AS LONG
@@ -248,7 +268,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             ENDIF
             WHILE columnMax > Columns:Count
                 count2 := Columns:Count
-                Columns:Add( Column{} )
+                Columns:Add( SELF:_NewColumn() )
                 IF Columns:Count <= count2
                     EXIT
                 ENDIF
@@ -363,12 +383,26 @@ BEGIN NAMESPACE XSharp.VFP.UI
             FOR f := 1 UPTO SELF:ColumnCount
                 LOCAL oCol AS Column
                 oCol := (Column)SELF:Columns[ f-1 ]
-                IF !String.IsNullOrEmpty( oCol:DataPropertyName )
+                IF oCol:_IsNew .AND. String.IsNullOrEmpty( oCol:DataPropertyName )
+                    // Like in VFP a new column without ControlSource shows the field with the same number
+                    oCol:ControlSource := SELF:_FieldName( f )
+                ENDIF
+                IF !oCol:_IsNew .AND. !String.IsNullOrEmpty( oCol:DataPropertyName )
                     IF String.IsNullOrEmpty( oCol:HeaderText ) .OR. oCol:HeaderText == oCol:Name
                         oCol:HeaderText := oCol:DataPropertyName
                     ENDIF
                 ENDIF
             NEXT
+
+        // Name of a field of the record source, empty when there are not so many fields
+        PRIVATE METHOD _FieldName( nField AS INT ) AS STRING
+            VAR nOld := DbGetSelect()
+            TRY
+                DbSelectArea( SELF:_nameOfTable )
+                RETURN IIF( nField <= (INT) FCount(), FieldName( (DWORD) nField ), "" )
+            FINALLY
+                DbSelectArea( nOld )
+            END TRY
 
         PRIVATE METHOD _AutoGenerateColumns() AS VOID
             VAR nOld := DbGetSelect()
@@ -379,13 +413,13 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     VAR cName := FieldName( (DWORD) i )
                     VAR cType := (STRING) DbFieldInfo( DBS_TYPE, i )
                     VAR nLen  := (INT) DbFieldInfo( DBS_LEN, i )
-                    VAR oCol := Column{}
-                    oCol:DataPropertyName := cName
-                    oCol:HeaderText := cName
-                    oCol:Name := cName
+                    VAR oCol := SELF:_NewColumn()
+                    oCol:ControlSource := cName
                     oCol:Width := _ColumnWidth( cType, nLen )
                     SELF:Columns:Add( oCol )
                 NEXT
+                // Like in VFP ColumnCount is now the number of columns
+                SELF:_autoColumns := FALSE
             CATCH
                 NOP
             FINALLY

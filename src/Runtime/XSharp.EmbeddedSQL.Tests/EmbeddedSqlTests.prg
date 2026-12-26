@@ -496,6 +496,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     END CLASS
 
     PUBLIC CLASS OptimizerTests
+        PRIVATE STATIC METHOD RunWithOrdinalIndexes(work AS Action, disabled AS LOGIC) AS VOID
+            VAR saved := RuntimeState.CollationMode
+            TRY
+                RuntimeState.CollationMode := CollationMode.Ordinal
+                RunInEmbeddedSqlScope(work, disabled)
+            FINALLY
+                RuntimeState.CollationMode := saved
+            END TRY
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD TypedEqualityBitmaps(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestTypedEqualityBitmaps() }, disableOptimizations)
@@ -580,7 +590,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD LikePrefixOptimization(disableOptimizations AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ => TestLikePrefixOptimization() }, disableOptimizations)
+            RunWithOrdinalIndexes({ => TestLikePrefixOptimization() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
@@ -600,7 +610,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD JoinWhereBitmapIntegration(disableOptimizations AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ => TestJoinWhereBitmapIntegration() }, disableOptimizations)
+            RunWithOrdinalIndexes({ => TestJoinWhereBitmapIntegration() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
@@ -645,12 +655,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ExpressionAndFilteredIndexOptimization(disableOptimizations AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ => TestExpressionAndFilteredIndexOptimization() }, disableOptimizations)
+            RunWithOrdinalIndexes({ => TestExpressionAndFilteredIndexOptimization() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CompositeKeyPrefixOptimization(disableOptimizations AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ => TestCompositeKeyPrefixOptimization() }, disableOptimizations)
+            RunWithOrdinalIndexes({ => TestCompositeKeyPrefixOptimization() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

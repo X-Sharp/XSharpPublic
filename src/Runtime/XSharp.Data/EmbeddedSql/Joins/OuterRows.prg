@@ -22,6 +22,28 @@ INTERNAL CLASS SqlJoinPredicateBundle
     INTERNAL ChildScope AS SqlCorrelationScope
 END CLASS
 
+// The flat join may start streaming after a materialized prefix. Both paths use
+// the same source order, bound predicates and null-extension state.
+INTERNAL SEALED CLASS SqlFlatJoin
+    INTERNAL Query AS FoxSelectContext
+    INTERNAL Names AS STRING[]
+    INTERNAL Rdds AS IRdd[]
+    INTERNAL Predicates AS SqlJoinPredicateBundle
+    INTERNAL State AS SqlOuterJoinRuntimeState
+    INTERNAL WhereKeys AS SqlExpressionContext
+    INTERNAL Bitmaps AS Dictionary<STRING, RecordBitmap>
+    INTERNAL FirstRecords AS List<LONG>
+    INTERNAL Adaptive AS LOGIC
+    PRIVATE _recordedPrefilter AS LOGIC
+
+    INTERNAL METHOD RecordPrefilter(prefiltered AS LOGIC, hasLookup AS LOGIC) AS VOID
+        IF !SELF:_recordedPrefilter .AND. prefiltered .AND. hasLookup
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
+            SELF:_recordedPrefilter := TRUE
+        ENDIF
+        RETURN
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
@@ -95,8 +117,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         sourceRecords[1] ??= CollectSingleJoinSourceRecords(tableNames[1], firstBitmap, physicalRecordOrder)
 
-        VAR joinCodeBlocks := joinBundle:Plans
-        LOCAL recordedPrefilteredJoin := FALSE AS LOGIC
+        VAR sources := SqlFlatJoin{}{Query := selectCtx, Names := tableNames, Rdds := tableRdds, ;
+            Predicates := joinBundle, State := runtimeState, WhereKeys := whereKeys, Bitmaps := whereBitmaps, ;
+            FirstRecords := sourceRecords[1], Adaptive := adaptive}
         VAR nullableInputs := FALSE
 
         IF firstStream > 0
@@ -120,43 +143,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 hasPrefilteredSource := TRUE
             ENDIF
 
-            VAR predicatePlan := joinCodeBlocks[joinIndex]
             IF joinIndex > firstStream
-                VAR step := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
-                    joinContext:Kind, predicatePlan?:Plan, runtimeState}
-                VAR canSeek := indexed != NULL .AND. indexed[rightSourceIndex]
-                IF !canSeek
-                    step:RightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, FALSE)
-                ENDIF
-                VAR prefiltered := hasPrefilteredSource
-                step:PrepareRight := { current, hasLeft =>
-                    IF hasLeft
-                        VAR leftTables := selectCtx:TableList:GetRange(0, rightSourceIndex)
-                        IF canSeek
-                            PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, whereKeys, leftTables, ;
-                                sourceRecords[1], rightTableName, tableRdds[rightSourceIndex + 1], rightBitmap, runtimeState)
-                        ELSE
-                            current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, whereKeys, ;
-                                leftTables, rightTableName, current:RightRecords, runtimeState)
-                        ENDIF
-                        IF adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
-                            VAR outerTable := pair:OuterTable
-                            VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
-                            IF outerRdd != NULL .AND. !current:TryFilterHash(source, outerTable)
-                                VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
-                                    TryGetJoinSourceBitmap(whereBitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
-                                VAR matches := TryFilterJoinKeys(joinBundle:ChildScope:AliasScope, current:HashLookup, ;
-                                    outerRdd, tableRdds[rightSourceIndex + 1], estimate)
-                                current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sourceRecords[1]:Count > 1)
-                            ENDIF
-                        ENDIF
-                        IF !recordedPrefilteredJoin .AND. prefiltered .AND. (current:HashLookup != NULL .OR. current:IndexLookup != NULL)
-                            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
-                            recordedPrefilteredJoin := TRUE
-                        ENDIF
-                    ENDIF
-                }
-                input := step
+                input := DeferredJoinStep(input, sources, rightSourceIndex, rightBitmap, ;
+                    indexed != NULL .AND. indexed[rightSourceIndex], hasPrefilteredSource)
                 LOOP
             ENDIF
 
@@ -180,10 +169,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 runtimeState, joinBundle:ChildScope)
             RegisterJoinLookup(lookup, selectCtx)
             nullableInputs := nullableInputs .OR. preserveLeft .OR. preserveRight
-            IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. lookup:HasLookup
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
-                recordedPrefilteredJoin := TRUE
-            ENDIF
+            sources:RecordPrefilter(hasPrefilteredSource, lookup:HasLookup)
 
             IF !lookup:HasLookup .AND. rightRecords == NULL
                 rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
@@ -193,7 +179,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 input := IIF(joinIndex == 0, SqlSelectOuterRows{tableRdds[1], sourceRecords[1]}, ;
                     SqlSelectOuterRows{selectCtx:TableList, runtimeState, rows, rightSourceIndex})
                 VAR firstStep := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
-                    joinContext:Kind, predicatePlan?:Plan, runtimeState}
+                    joinContext:Kind, joinBundle:Plans[joinIndex]?:Plan, runtimeState}
                 firstStep:IndexLookup := lookup:IndexLookup
                 firstStep:HashLookup := lookup:HashLookup
                 firstStep:RightRecords := rightRecords
@@ -201,39 +187,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
 
-            VAR joinedRows := List<LONG[]>{}
             VAR output := IIF(rightSourceIndex == tableCount - 1, emit, NULL)
-            VAR matchedRightRecords := IIF(preserveRight, HashSet<LONG>{}, NULL)
-            FOREACH VAR leftRow IN rows
-                LOCAL foundMatch := FALSE AS LOGIC
-                PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
-                ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
-
-                VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? rightRecords
-                FOREACH VAR rightRecord IN matches
-                    runtimeState?:SetNullExtended(rightTableName, FALSE)
-                    SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
-
-                    IF isCrossJoin .OR. MatchesOuterJoin(predicatePlan, joinBundle, outOfScopeTargets, runtimeState)
-                        // The DML consumer copies only rows it retains. Still evaluate every ON condition.
-                        VAR joinedRow := IIF(dmlCandidates .AND. output != NULL, leftRow, CloneJoinRow(leftRow))
-                        joinedRow[joinIndex + 2] := rightRecord
-                        foundMatch := TRUE
-                        matchedRightRecords?:Add(rightRecord)
-                        AddJoinRow(joinedRows, joinedRow, output)
-                    ENDIF
-                NEXT
-
-                IF !foundMatch .AND. preserveLeft
-                    AddJoinRow(joinedRows, leftRow, output)
-                ENDIF
-            NEXT
-
-            IF preserveRight
-                AppendUnmatchedRightJoinRows(tableCount, joinIndex, rightRecords, ;
-                    matchedRightRecords, joinedRows, output)
-            ENDIF
-            rows := joinedRows
+            rows := MaterializeJoinStep(sources, rows, joinIndex, lookup, rightRecords, outOfScopeTargets, ;
+                output, dmlCandidates)
         NEXT
         IF input != NULL
             IF order != NULL
@@ -261,6 +217,87 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         runtimeState?:ResetNullState(selectCtx:TableList)
         RETURN rows
+
+    PRIVATE STATIC METHOD DeferredJoinStep(input AS ISqlSelectRowSource, sources AS SqlFlatJoin, ;
+        rightSourceIndex AS INT, rightBitmap AS RecordBitmap, canSeek AS LOGIC, prefiltered AS LOGIC) AS SqlSelectStreamingJoinRows
+        VAR selectCtx := sources:Query
+        VAR tableRdds := sources:Rdds
+        VAR runtimeState := sources:State
+        VAR joinContext := selectCtx:Joins[rightSourceIndex - 1]
+        VAR predicatePlan := sources:Predicates:Plans[rightSourceIndex - 1]
+        VAR rightTableName := sources:Names[rightSourceIndex + 1]
+        VAR step := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
+            joinContext:Kind, predicatePlan?:Plan, runtimeState}
+        IF !canSeek
+            step:RightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, FALSE)
+        ENDIF
+        step:PrepareRight := { current, hasLeft =>
+            IF hasLeft
+                VAR leftTables := selectCtx:TableList:GetRange(0, rightSourceIndex)
+                IF canSeek
+                    PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, sources:WhereKeys, leftTables, ;
+                        sources:FirstRecords, rightTableName, tableRdds[rightSourceIndex + 1], rightBitmap, runtimeState)
+                ELSE
+                    current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
+                        leftTables, rightTableName, current:RightRecords, runtimeState)
+                ENDIF
+                IF sources:Adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
+                    VAR outerTable := pair:OuterTable
+                    VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
+                    IF outerRdd != NULL .AND. !current:TryFilterHash(source, outerTable)
+                        VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
+                            TryGetJoinSourceBitmap(sources:Bitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
+                        VAR matches := TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:HashLookup, ;
+                            outerRdd, tableRdds[rightSourceIndex + 1], estimate)
+                        current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sources:FirstRecords:Count > 1)
+                    ENDIF
+                ENDIF
+                sources:RecordPrefilter(prefiltered, current:HashLookup != NULL .OR. current:IndexLookup != NULL)
+            ENDIF
+        }
+        RETURN step
+
+    PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS List<LONG[]>, joinIndex AS INT, ;
+        lookup AS SqlJoinLookup, rightRecords AS List<LONG>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
+        output AS Action<LONG[]>, dmlCandidates AS LOGIC) AS List<LONG[]>
+        VAR kind := sources:Query:Joins[joinIndex]:Kind
+        VAR preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
+        VAR preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
+        VAR predicatePlan := sources:Predicates:Plans[joinIndex]
+        VAR rightTableName := sources:Names[joinIndex + 2]
+        VAR rightRdd := sources:Rdds[joinIndex + 2]
+        VAR joinedRows := List<LONG[]>{}
+        VAR matchedRightRecords := IIF(preserveRight, HashSet<LONG>{}, NULL)
+        FOREACH VAR leftRow IN rows
+            LOCAL foundMatch := FALSE AS LOGIC
+            PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
+            ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
+
+            VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? rightRecords
+            FOREACH VAR rightRecord IN matches
+                sources:State?:SetNullExtended(rightTableName, FALSE)
+                SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
+
+                IF kind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicatePlan, sources:Predicates, outOfScopeTargets, sources:State)
+                    // The DML consumer copies only rows it retains. Still evaluate every ON condition.
+                    VAR joinedRow := IIF(dmlCandidates .AND. output != NULL, leftRow, CloneJoinRow(leftRow))
+                    joinedRow[joinIndex + 2] := rightRecord
+                    foundMatch := TRUE
+                    matchedRightRecords?:Add(rightRecord)
+                    AddJoinRow(joinedRows, joinedRow, output)
+                ENDIF
+            NEXT
+
+            IF !foundMatch .AND. preserveLeft
+                AddJoinRow(joinedRows, leftRow, output)
+            ENDIF
+        NEXT
+
+        IF preserveRight
+            AppendUnmatchedRightJoinRows(sources:Names:Length, joinIndex, rightRecords, ;
+                matchedRightRecords, joinedRows, output)
+        ENDIF
+        RETURN joinedRows
 
     PRIVATE STATIC METHOD GetOrCollectJoinSourceRecords(sourceRecords AS List<LONG>[], sourceIndex AS INT, ;
         tableName AS STRING, candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>

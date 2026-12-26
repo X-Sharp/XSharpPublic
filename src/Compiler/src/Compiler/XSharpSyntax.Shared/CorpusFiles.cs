@@ -393,14 +393,16 @@ namespace XSharp.Syntax.Shared
             var chosen = projects.FirstOrDefault(p => Path.GetFileName(p).IndexOf(".Next.", StringComparison.OrdinalIgnoreCase) < 0) ?? projects[0];
             var text = File.ReadAllText(chosen);
             var project = new RuntimeProject();
-            var dialect = s_dialectElement.Match(text);
+            // the first of each element: the project itself, then the files it imports
+            var settings = text + ImportedText(text, dir);
+            var dialect = s_dialectElement.Match(settings);
             if (dialect.Success)
             {
                 project.Dialect = dialect.Groups[1].Value;
             }
-            project.Flags.MemVar = BoolElement(text, "MemVar");
-            project.Flags.AllowDot = BoolElement(text, "Allowdot");
-            project.Flags.NoStdDefs = BoolElement(text, "Nostandarddefs");
+            project.Flags.MemVar = BoolElement(settings, "MemVar");
+            project.Flags.AllowDot = BoolElement(settings, "Allowdot");
+            project.Flags.NoStdDefs = BoolElement(settings, "Nostandarddefs");
             project.Flags.IncludePaths = IncludeFolders(text, dir);
             foreach (Match m in s_compileInclude.Matches(text))
             {
@@ -435,6 +437,27 @@ namespace XSharp.Syntax.Shared
                 }
             }
             return project;
+        }
+
+        private static readonly Regex s_import = new Regex(
+            "<Import\\s+Project\\s*=\\s*\"([^\"$*?]+)\"\\s*/>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The text of the files a project in <paramref name="dir"/> imports itself by a relative path (TestSupport\FoxCompatibility.props
+        /// holds the dialect of the FoxPro test projects); an import with a property, or inside an imported file, is left out.
+        /// </summary>
+        private static string ImportedText(string text, string dir)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (Match m in s_import.Matches(text))
+            {
+                var file = Path.Combine(dir, m.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar));
+                if (File.Exists(file))
+                {
+                    sb.Append('\n').Append(File.ReadAllText(file));
+                }
+            }
+            return sb.ToString();
         }
 
         /// <summary>

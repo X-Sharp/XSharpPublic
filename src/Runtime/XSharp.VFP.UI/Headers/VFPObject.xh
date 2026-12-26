@@ -7,22 +7,60 @@
 // Common properties that all VFP Objects support.
 // Some are only necessary in a design environment like VFP
 /// <summary>
-/// Name of the VFP base class this object is derived from. Stored for source compatibility.
+/// Name of the VFP base class this object is derived from, such as <c>Commandbutton</c>.
 /// </summary>
-[System.ComponentModel.DefaultValue("")];
-PROPERTY BaseClass AS STRING AUTO
+[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)];
+PROPERTY BaseClass AS STRING
+    GET
+        RETURN IIF(System.String.IsNullOrEmpty(_foxBaseClass), XSharp.VFP.FoxClassInfo.Get(SELF:GetType()):BaseClass, _foxBaseClass)
+    END GET
+    SET
+        _foxBaseClass := VALUE
+    END SET
+END PROPERTY
+PRIVATE _foxBaseClass AS STRING
 
 /// <summary>
-/// Name of the VFP class definition. Stored for source compatibility.
+/// Name of the class of this object. Like in VFP, the first letter is upper case and the rest is lower case.
 /// </summary>
-[System.ComponentModel.DefaultValue("")];
-PROPERTY Class AS STRING AUTO
+[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)];
+PROPERTY Class AS STRING
+    GET
+        RETURN IIF(System.String.IsNullOrEmpty(_foxClass), XSharp.VFP.FoxClassInfo.Get(SELF:GetType()):Name, _foxClass)
+    END GET
+    SET
+        _foxClass := VALUE
+    END SET
+END PROPERTY
+PRIVATE _foxClass AS STRING
 
 /// <summary>
-/// Path to the class library (<c>.vcx</c>) where the VFP class is defined. Stored for source compatibility.
+/// Name of the class that the class of this object inherits from, empty for a base class.
 /// </summary>
-[System.ComponentModel.DefaultValue("")];
-PROPERTY ClassLibrary AS STRING AUTO
+[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)];
+PROPERTY ParentClass AS STRING
+    GET
+        RETURN IIF(System.String.IsNullOrEmpty(_foxParentClass), XSharp.VFP.FoxClassInfo.Get(SELF:GetType()):ParentClass, _foxParentClass)
+    END GET
+    SET
+        _foxParentClass := VALUE
+    END SET
+END PROPERTY
+PRIVATE _foxParentClass AS STRING
+
+/// <summary>
+/// Path of the assembly where the class of this object is defined, empty for a base class.
+/// </summary>
+[System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)];
+PROPERTY ClassLibrary AS STRING
+    GET
+        RETURN IIF(System.String.IsNullOrEmpty(_foxClassLibrary), XSharp.VFP.FoxClassInfo.Get(SELF:GetType()):ClassLibrary, _foxClassLibrary)
+    END GET
+    SET
+        _foxClassLibrary := VALUE
+    END SET
+END PROPERTY
+PRIVATE _foxClassLibrary AS STRING
 
 /// <summary>
 /// Developer comment attached to the object in the VFP class designer. Stored for source compatibility.

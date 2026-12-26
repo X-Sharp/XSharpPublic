@@ -64,18 +64,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF column != NULL .AND. column:IsNull() .AND. !SELF:ReturnRawData
                     RETURN DBNull.Value
                 ENDIF
-                // At this level, the return value is the raw Data, in BYTE[]
-                if rawData != NULL
-                    IF SELF:ReturnRawData
-                        RETURN rawData
-                    ENDIF
-                    RETURN SELF:oFlexMemo:DecodeValue(rawData)
-                else
-                    IF SELF:ReturnRawData
-                        RETURN <BYTE>{}
-                    ENDIF
-                    return column:BlankValue()
-                ENDIF
+                RETURN SELF:oFlexMemo:DecodeField(column, rawData, SELF:ReturnRawData)
             ENDIF
             RETURN SUPER:GetValue(nFldPos)
 
@@ -109,12 +98,7 @@ BEGIN NAMESPACE XSharp.RDD
                                 ENDIF
                                 RETURN oColumn:PutValue(0, SELF:_RecordBuffer)
                             ENDIF
-                            LOCAL bData AS BYTE[]
-                            if oColumn:IsBinary
-                                bData := (Byte[]) oValue
-                            ELSE
-                                bData := SELF:oFlexMemo:EncodeValue(oValue)
-                            ENDIF
+                            VAR bData := SELF:oFlexMemo:EncodeField(oColumn, oValue, SELF:ReturnRawData)
                             IF SELF:oFlexMemo:PutValue(nFldPos, bData)
                                 // Update the Field Info with the new MemoBlock Position
                                 RETURN oColumn:PutValue(SELF:oFlexMemo:LastWrittenBlockNumber, SELF:_RecordBuffer)

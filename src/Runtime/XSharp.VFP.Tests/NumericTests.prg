@@ -17,6 +17,129 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 		STATIC CONSTRUCTOR
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
 
+        PRIVATE STATIC METHOD VerifyCurrencyRounding(sample AS DECIMAL, down AS DECIMAL, up AS DECIMAL) AS VOID
+            VAR amount := (CURRENCY)sample
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Floor(amount)))
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Ceiling(amount)))
+            Assert.Equal(down, (DECIMAL)(CURRENCY)Floor(amount))
+            Assert.Equal(up, (DECIMAL)(CURRENCY)Ceiling(amount))
+            Assert.Equal(down, (DECIMAL)(CURRENCY)Eval(MCompile("{|x| FLOOR(x)}"), amount))
+            Assert.Equal(up, (DECIMAL)(CURRENCY)Eval(MCompile("{|x| CEILING(x)}"), amount))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD IntegerTruncation() AS VOID
+            Assert.Equal(3000000000L, (INT64)Int(3000000000.50))
+            Assert.Equal(29, (INT)Int(0.29 * 100))
+            Assert.Equal(-3, (INT)Int(-0.3 / 0.1))
+            Assert.Equal(2, (INT)Int(2.999999999999999))
+            Assert.Equal(-2, (INT)Int(-2.9999999999999996))
+            Assert.Equal(28, (INT)Int(28.999999999999996))
+            Assert.Equal(1, (INT)Int(0.9999999999999999))
+            Assert.Equal(0, (INT)Int(0.9999999999999998))
+            Assert.Equal(29, (INT)Int(0.29000000000 * 100))
+            Assert.Equal(28, (INT)Int(0.290000000000 * 100))
+            Assert.Equal(57000000000L, (INT64)Int(0.57 * 100000000000L))
+            Assert.Equal(56999999999L, (INT64)Int(0.570 * 100000000000L))
+            Assert.Equal(4, (INT)MExec(MCompile("INT(_CAST, 4)")))
+            Assert.Equal(3000000000L, (INT64)MExec(MCompile("INT(3000000000.50)")))
+            Assert.Equal(29, (INT)MExec(MCompile("INT(0.29 * 100)")))
+            Assert.Equal(-3, (INT)MExec(MCompile("INT(-0.3 / 0.1)")))
+            Assert.Equal(2, (INT)MExec(MCompile("INT(2.999999999999999)")))
+            Assert.Equal(-2, (INT)Eval(MCompile("{|x| INT(x)}"), -2.99))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD SignedLimits() AS VOID
+            VAR low := System.Int32.MinValue
+            Assert.Equal(2147483648L, (INT64)Abs(low))
+            Assert.Equal(2147483648L, (INT64)Abs(-2147483648))
+            Assert.Equal(2147483648L, (INT64)Eval(MCompile("{|x| ABS(x)}"), low))
+            Assert.Equal(2147483647, (INT)Abs(low + 1))
+            Assert.Equal(0, (INT)Abs(0))
+            LOCAL value := low AS USUAL
+            Assert.Equal(-2147483649L, (INT64)(value - 1))
+            Assert.Equal(2147483648L, (INT64)(value * -1))
+            value := System.Int32.MaxValue
+            Assert.Equal(2147483648L, (INT64)(value + 1))
+            Assert.Equal(2147483649L, (INT64)Abs(-2147483649L))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD CurrencyRounding() AS VOID
+            VerifyCurrencyRounding(-2.25m, -2m, -3m)
+            VerifyCurrencyRounding(-0.0001m, 0m, -1m)
+            VerifyCurrencyRounding(-2m, -2m, -2m)
+            VerifyCurrencyRounding(0m, 0m, 0m)
+            VerifyCurrencyRounding(2.25m, 2m, 3m)
+            Assert.Equal(-3, (INT)Floor(-2.25))
+            Assert.Equal(-2, (INT)Ceiling(-2.25))
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyMod(nDividend AS USUAL, nDivisor AS USUAL, nExpected AS REAL8) AS VOID
+            Assert.Equal(nExpected, (REAL8) Mod(nDividend, nDivisor), 8)
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD ModHasSignOfDivisor() AS VOID
+            VerifyMod(3, 2, 1)
+            VerifyMod(-3, 2, 1)
+            VerifyMod(3, -2, -1)
+            VerifyMod(-3, -2, -1)
+            VerifyMod(-1, 3, 2)
+            VerifyMod(-4, 2, 0)
+            VerifyMod(4, -2, 0)
+            VerifyMod(-12345678901, 7, 4)
+            VerifyMod(Int32.MinValue, -1, 0)
+            VerifyMod(-5.5, 2, 0.5)
+            VerifyMod(5.5, -2, -0.5)
+            VerifyMod(-5, 1.5, 1)
+            VerifyMod(5, 10000000000, 5)
+            VerifyMod(-5, 10000000000, 9999999995)
+
+            LOCAL nTyped := -1 AS INT
+            LOCAL nCount := 3 AS INT
+            Assert.Equal(2, (INT) Mod(nTyped, nCount))
+            Assert.Equal(2, (INT) Mod(-1, 3))
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD ModWithDecimals() AS VOID
+            // A binary remainder would return almost 0.1 here
+            VerifyMod(0.3, 0.1, 0)
+            VerifyMod(1, 0.1, 0)
+            VerifyMod(-5.01, 2.00, 0.99)
+            VerifyMod(1.25, -0.2, -0.15)
+            VerifyMod(-10.123, 3, 1.877)
+            // More than 15 digits
+            VerifyMod((FLOAT) 9007199254740991, 2, 1)
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD ModResultType() AS VOID
+            Assert.Equal((DWORD)__UsualType.Long, UsualType(Mod(-3, 2)))
+            Assert.Equal((DWORD)__UsualType.Float, UsualType(Mod(5.5, 2)))
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Mod(-$5.5, 2)))
+            Assert.Equal((DWORD)__UsualType.Currency, UsualType(Mod(-5, $3)))
+            Assert.Equal((DWORD)__UsualType.Float, UsualType(Mod(5.5, $2)))
+            VerifyMod(-$5.5, 2, 0.5)
+            VerifyMod(-5, $3, 1)
+            VerifyMod(-$1.2345, 0.01, 0.0055)
+            RETURN
+
+        [Fact, Trait("Category", "Numeric")];
+        METHOD ModWithZeroNullAndWrongTypes() AS VOID
+            Assert.Throws<DivideByZeroException>({ => (REAL8) Mod(3, 0) })
+            Assert.Throws<DivideByZeroException>({ => (REAL8) Mod(3.5, 0) })
+            Assert.Throws<DivideByZeroException>({ => (REAL8) Mod($3, 0) })
+            Assert.Throws<DivideByZeroException>({ => (REAL8) Mod(.NULL., 0) })
+            Assert.True(IsNull(Mod(.NULL., 2)))
+            Assert.True(IsNull(Mod(3, .NULL.)))
+            Assert.Equal((DWORD) EG_ARG, Assert.Throws<XSharp.Error>({ => (REAL8) Mod("a", 2) }):Gencode)
+            Assert.Equal((DWORD) EG_ARG, Assert.Throws<XSharp.Error>({ => (REAL8) Mod(3, .T.) }):Gencode)
+            Assert.Equal((DWORD) EG_ARG, Assert.Throws<XSharp.Error>({ => (REAL8) Mod("a", .NULL.) }):Gencode)
+            RETURN
+
 		[Fact, Trait("Category", "Numeric")];
 		METHOD ConversionTests() AS VOID
             LOCAL c1 AS CURRENCY

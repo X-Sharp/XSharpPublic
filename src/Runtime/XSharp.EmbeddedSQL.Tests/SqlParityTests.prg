@@ -13,6 +13,59 @@ USING XunitAssert := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlParityTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExpressionNullFilters(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                FOR VAR start := 1 TO 4 STEP 3
+                    CREATE CURSOR nullrows (id I, amount N(6,2) NULL, txt C(3) NULL, hit I)
+                    INSERT INTO nullrows VALUES (1,1.25,"a",0)
+                    INSERT INTO nullrows VALUES (2,-1.50,"b",0)
+                    INSERT INTO nullrows VALUES (3,0,"",0)
+                    INSERT INTO nullrows VALUES (4,.NULL.,.NULL.,0)
+                    DbGoTo(start)
+                    SELECT id FROM nullrows WHERE amount+1 IS NULL AND ISNULL(amount>1) AND ISNULL(txt+'a') INTO CURSOR hits
+                    VerifyTable(1,"Expression NULL tests use the current row",TRUE,{{4}})
+                    DbSelectArea("nullrows")
+                    DbGoTo(start)
+                    UPDATE nullrows SET hit=1 WHERE amount+1 IS NULL
+                    XunitAssert.Equal(1,(INT)_TALLY)
+                    DbGoTo(start)
+                    DELETE FROM nullrows WHERE amount+1 IS NOT NULL
+                    XunitAssert.Equal(3,(INT)_TALLY)
+                    FOR VAR i := 1 TO 4
+                        DbGoTo(i)
+                        XunitAssert.Equal(i<4,Deleted())
+                        XunitAssert.Equal(IIF(i==4,1,0),(INT)FieldGet(4))
+                    NEXT
+                    DbCloseArea()
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExtendedSelectSyntax(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR extrows (id I, grp I, txt C(4), flag L)
+                INSERT INTO extrows VALUES (1,1,"abc",.T.)
+                INSERT INTO extrows VALUES (2,1,"bc",.F.)
+                INSERT INTO extrows VALUES (3,2,"a",.T.)
+                CREATE CURSOR extkeys (kid I)
+                INSERT INTO extkeys VALUES (2)
+                SELECT id IN (1,2) AS memberval, txt LIKE 'a%' AS matched, id BETWEEN 2 AND 3 AS inrange ;
+                    FROM extrows ORDER BY id INTO CURSOR hits
+                VerifyTable(3,"Projected predicates",TRUE,{{TRUE,TRUE,FALSE},{TRUE,FALSE,TRUE},{FALSE,TRUE,TRUE}})
+                SELECT grp,COUNT(*) AS cnt FROM extrows GROUP BY grp ORDER BY COUNT(*) INTO CURSOR hits
+                VerifyTable(2,"Grouped aggregate ordering",TRUE,{{2,1},{1,2}})
+                SELECT grp,COUNT(*) AS cnt FROM extrows GROUP BY grp ORDER BY grp+0 INTO CURSOR hits
+                VerifyTable(2,"Grouped expression ordering",TRUE,{{1,2},{2,1}})
+                FOREACH VAR predicate IN <STRING>{"grp IN (SELECT kid FROM extkeys)", ;
+                    "EXISTS (SELECT kid FROM extkeys WHERE kid=extrows.grp)", "MIN(flag)"}
+                    __SqlSelect(i"SELECT grp,COUNT(*) AS cnt FROM extrows GROUP BY grp HAVING {predicate} INTO CURSOR hits")
+                    VerifyTable(1,"Extended HAVING",TRUE,{{2,1}})
+                NEXT
+            }, disabled)
+            RETURN
+
         // VFP 9.0.7423 preserves the caller and only counts ARRAY and SELECT inserts.
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD InsertState(disabled AS LOGIC) AS VOID
@@ -366,14 +419,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
                 VAR collate := RuntimeState.GetValue<STRING>(Set.CollateFox)
                 VAR cp := RuntimeState.WinCodePage
+                VAR places := RuntimeState.Decimals
                 VAR failures := List<STRING>{}
                 TRY
                     RuntimeState.SetValue(Set.Exact, FALSE)
                     RuntimeState.WinCodePage := 1252
+                    RuntimeState.Decimals := 2u
                     PrepareSamples()
                     VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9.tsv"))
                     XunitAssert.StartsWith("v2 Visual FoxPro 09.", lines[1])
-                    XunitAssert.Equal(104, lines:Length)
+                    XunitAssert.Equal(188, lines:Length)
                     FOR VAR n := 2 TO lines:Length
                         VAR parts := lines[n]:Split((CHAR)9)
                         RuntimeState.SetValue(Set.SqlAnsi, parts[1] == "ON")
@@ -425,6 +480,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.SetValue(Set.SqlAnsi, ansi)
                     RuntimeState.SetValue(Set.CollateFox, collate)
                     RuntimeState.WinCodePage := cp
+                    RuntimeState.Decimals := places
                 END TRY
                 XunitAssert.True(failures:Count == 0, String.Join(Environment.NewLine, failures))
             }, disabled)

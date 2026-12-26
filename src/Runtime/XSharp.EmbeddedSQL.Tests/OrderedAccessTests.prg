@@ -38,6 +38,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN expected
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OrderedKeyEligibility(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOREACH VAR exact IN <LOGIC>{TRUE, FALSE, TRUE}
+                    RuntimeState.FloatDelta := IIF(exact, 0.0, 0.01)
+                    Verify("SELECT TOP 2 Id FROM broad_rows ORDER BY Qty", {{1}, {2}}, "IndexOrderedTopPlans", exact)
+                    Verify("SELECT MIN(Qty), MAX(Qty) FROM broad_rows", {{1, 1024}}, "IndexMinMaxPlans", exact)
+                    Verify("SELECT TOP 2 Id FROM broad_rows ORDER BY DayKey", {{1}, {2}}, "IndexOrderedTopPlans")
+                    Verify("SELECT MIN(Id), MAX(Id) FROM broad_rows", {{1, 1024}}, "IndexMinMaxPlans")
+                NEXT
+                // Eligible field types do not override the caller's active order.
+                OrdSetFocus("byrev")
+                Verify("SELECT TOP 2 Id FROM broad_rows ORDER BY Id", {{1}, {2}}, "IndexOrderedTopPlans", FALSE)
+                Verify("SELECT MIN(Id) FROM broad_rows", {{1}}, "IndexMinMaxPlans", FALSE)
+            }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD OrderedProjections(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 DbGoTo(0)

@@ -5,6 +5,7 @@
 //
 #if !VSPARSER
 #nullable disable
+using System.Collections.Generic;
 using Antlr4.Runtime;
 
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
@@ -162,6 +163,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         // was MethodCompiler.CheckFoxProClass
         bool IXNodeFacts.IsFoxDefineClass => GetChild(0) is XSharpParser.FoxclassContext;
 
+        HashSet<string> IXNodeFacts.FoxInheritableProperties =>
+            (this as XSharpParser.FoxclassContext ?? GetChild(0) as XSharpParser.FoxclassContext)?.InheritableProperties;
+
+        bool IXNodeFacts.IsFoxClassField => this is XSharpParser.FoxclsfieldContext;
+
         // ---------------------------------------------------------------- member access, calls, arguments
 
         // was DiagnosticsPass, LocalRewriter_Latebound
@@ -210,7 +216,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         bool IXNodeFacts.CallHasRefArguments => this is XSharpParser.ICallContext icall && icall.HasRefArguments;
 
         // was LocalRewriter_Latebound
-        bool IXNodeFacts.MethodCallHasRefArguments => this is XSharpParser.MethodCallContext mc && mc.HasRefArguments;
+        bool IXNodeFacts.MethodCallHasRefArguments => this is XSharpParser.MethodCallContext or XSharpParser.ArrayAccessContext && ((XSharpParser.ICallContext)this).HasRefArguments;
 
         // was LocalRewriter_ClipperCall.VisitCtorCallClipperConvention
         bool IXNodeFacts.PrimaryCtorCallHasRefArguments =>

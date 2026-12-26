@@ -2,6 +2,7 @@
 // Class Column  BaseClass   Column  Class  Column
 BEGIN NAMESPACE XSharp.VFP.UI
 	PARTIAL CLASS Column  IMPLEMENTS IVFPOwner,IVFPEditable
+#define VFP_NAMED_MEMBERS   // __NamedMembers() is in Column.prg
 #include "VFPContainer.xh"
 #include "VFPPropertiesDynamic.xh"
 		PROPERTY ActiveControl AS USUAL AUTO

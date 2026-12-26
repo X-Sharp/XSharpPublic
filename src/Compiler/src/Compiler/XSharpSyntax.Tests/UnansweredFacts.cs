@@ -65,11 +65,13 @@ namespace XSharp.Syntax.Tests
             new Rule(MarkEnclosingMember,
                 "in a FoxPro main program, outside a member declaration: the transformation makes the function",
                 InFoxMainProgram),
+            new Rule(nameof(IXNodeFacts.FoxInheritableProperties), "a FoxPro DEFINE CLASS: the transformation fills the set on the context",
+                n => n.Context is XP.FoxclassContext || n.Context.GetChild(0) is XP.FoxclassContext),
             new Rule(nameof(IXNodeFacts.MemberAccessNameText), NotAnAccessMember, n => n.Context is not XP.AccessMemberContext),
             new Rule(nameof(IXNodeFacts.CallHasRefArguments), RefArguments,
-                n => n.Context is XP.MethodCallContext or XP.CtorCallContext or XP.DoStmtContext && HasRefArguments(n.Context)),
+                n => n.Context is XP.MethodCallContext or XP.CtorCallContext or XP.ArrayAccessContext or XP.DoStmtContext && HasRefArguments(n.Context)),
             new Rule(nameof(IXNodeFacts.MethodCallHasRefArguments), RefArguments,
-                n => n.Context is XP.MethodCallContext && HasRefArguments(n.Context)),
+                n => n.Context is XP.MethodCallContext or XP.ArrayAccessContext && HasRefArguments(n.Context)),
             new Rule(nameof(IXNodeFacts.FoxAreaName), NotAnAccessMember, n => n.Context is not XP.AccessMemberContext),
             new Rule(nameof(IXNodeFacts.FoxFieldName), NotAnAccessMember, n => n.Context is not XP.AccessMemberContext),
             new Rule(nameof(IXNodeFacts.HasThisReference), NotAnAccessMember, n => n.Context is not XP.AccessMemberContext),
@@ -123,6 +125,8 @@ namespace XSharp.Syntax.Tests
                 case XP.CtorCallContext cc:
                     args = cc.ArgList?._Args;
                     break;
+                case XP.ArrayAccessContext aa:
+                    return aa.ArgList != null && aa.ArgList._Args.Any(a => a.Expr is XP.PrefixExpressionContext { Op.Type: XSharpLexer.ADDROF });
                 case XP.DoStmtContext ds:
                     return ds.ArgList != null;
                 default:

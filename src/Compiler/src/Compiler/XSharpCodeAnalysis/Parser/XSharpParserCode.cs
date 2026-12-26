@@ -658,6 +658,12 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             public ArgumentListContext Arguments => ArgList;
 
         }
+        // In FoxPro oCollection.Remove[1] is a method call
+        public partial class ArrayAccessContext : ICallContext
+        {
+            public bool HasRefArguments { get; set; }
+            public ArgumentListContext Arguments => null;
+        }
         partial class BracketedArgumentListContext
         {
             public bool IsMissing
@@ -1282,6 +1288,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public partial class FoxclassContext : IPartialPropertyContext, ITypeContext
         {
 #if !VSPARSER
+            /// <summary>Names of the properties that are not generated when a base class already has them</summary>
+            internal HashSet<string> InheritableProperties { get; } = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             readonly TypeData _data = new();
             public TypeData TypeData => _data;
             List<IMethodContext> partialProperties = null;

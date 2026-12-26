@@ -156,10 +156,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF orderInfo:AllTags
                 SELF:CurrentOrder := NULL
                 FOREACH oBag AS CdxOrderBag IN _bags
-                    IF lCloseStructural
-                        oBag:Close()
-                    ELSEIF ! oBag:Structural
-                        oBag:Close()
+                    IF lCloseStructural .OR. !oBag:Structural
+                        lOk := oBag:Close() .AND. lOk
                     ELSE
                         oStruct := oBag
                     ENDIF

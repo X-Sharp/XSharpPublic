@@ -34,12 +34,56 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN callExpr:FunctionToken != NULL .AND. callExpr:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
             (callExpr:Exprs == NULL .OR. callExpr:Exprs:Count == 0)
 
+    // VFP qualifies rows with independent AND terms before checking scalar cardinality,
+    // even when the scalar comes first. UNKNOWN must still reach the subquery.
+    PRIVATE STATIC METHOD ScalarQualification(expression AS SqlExpressionContext, plan REF SqlExpressionPlan, ;
+        facts AS SqlExpressionFacts, scope AS SqlCorrelationScope) AS SqlExpressionPlan
+        IF facts:ScalarSubquery == NULL .OR. scope:HasVolatileExpressions .OR. plan:Kind != SqlExpressionPlanKind.AndOp
+            RETURN NULL
+        ENDIF
+        LOCAL qualification := NULL AS SqlExpressionPlan
+        LOCAL residual := NULL AS SqlExpressionPlan
+        IF !CollectQualification(expression, plan, scope:AliasScope, REF qualification, REF residual) .OR. ;
+           qualification == NULL .OR. residual == NULL
+            RETURN NULL
+        ENDIF
+        plan := residual
+        RETURN qualification
+
+    PRIVATE STATIC METHOD AndPlans(left AS SqlExpressionPlan, right AS SqlExpressionPlan) AS SqlExpressionPlan
+        RETURN IIF(left == NULL, right, SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Left := left, Right := right})
+
+    PRIVATE STATIC METHOD CollectQualification(expression AS SqlExpressionContext, plan AS SqlExpressionPlan, ;
+        aliases AS SqlAliasScope, qualification REF SqlExpressionPlan, residual REF SqlExpressionPlan) AS LOGIC
+        IF plan:Kind == SqlExpressionPlanKind.AndOp .AND. SqlExpressionContext.Unwrap(expression) IS SqlLogicExpressionContext VAR pair
+            RETURN CollectQualification(pair:Left, plan:Left, aliases, REF qualification, REF residual) .AND. ;
+                CollectQualification(pair:Right, plan:Right, aliases, REF qualification, REF residual)
+        ELSEIF CanSkipPredicate(expression, aliases)
+            qualification := AndPlans(qualification, plan)
+        ELSEIF SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+            residual := AndPlans(residual, plan)
+        ELSE
+            // Do not move a later condition ahead of a potentially failing operand.
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
+        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
+        IF state == SqlTriState.False
+            RETURN FALSE
+        ENDIF
+        PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
+        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
+
     // A single-table index can prove an atomic predicate directly. When combining
     // predicates or moving them across a join, also prove what can be skipped.
     PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         results := NULL AS SqlSubqueryResultStore, singleTable := FALSE AS LOGIC) AS SqlExpressionContext
         VAR predicate := SqlExpressionContext.Unwrap(expression)
-        IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. !(predicate IS SqlSubqueryExpressionContext)
+        IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. ;
+           !(predicate IS SqlSubqueryExpressionContext) .AND. !(predicate IS SqlLikeExpressionContext)
             RETURN expression
         ENDIF
         IF CanSkipPredicate(predicate, aliases, SqlPredicateUse.Candidate, results)
@@ -78,10 +122,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             VAR leftType := SafeOperandType(comparison:Left, aliases, purpose, results)
             VAR rightType := SafeOperandType(comparison:Right, aliases, purpose, results)
-            // A join probe must not bypass a failing floating-point conversion to Decimal.
-            IF aliases:TableAliases:Count > 1 .AND. SqlKeySemantics.IsCurrencyFloatPair(leftType, rightType) .AND. ;
-               SqlExpressionContext.Unwrap(comparison:Left) IS SqlNameExpressionContext .AND. SqlExpressionContext.Unwrap(comparison:Right) IS SqlNameExpressionContext
-                RETURN FALSE
+            // Even a single-table comparison can fail converting a floating-point operand to Decimal.
+            IF SqlKeySemantics.IsCurrencyFloatPair(leftType, rightType)
+                VAR operand := IIF(leftType == "Y", comparison:Right, comparison:Left)
+                VAR literal := SqlExpressionAnalysis.IndexLiteral(operand, TRUE)
+                RETURN literal != NULL .AND. Decimal.TryParse(literal:Token:Text, System.Globalization.NumberStyles.Float, ;
+                    System.Globalization.CultureInfo.InvariantCulture, OUT VAR _)
             ENDIF
             RETURN (SqlKeySemantics.IsNumeric(leftType) .AND. SqlKeySemantics.IsNumeric(rightType)) .OR. ;
                 (leftType == rightType .AND. SqlKeySemantics.SupportsEquality(leftType)) .OR. ;
@@ -100,22 +146,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
             VAR field := SqlFieldBinding.EarlyExitField(list:ValueExpression, aliases)
-            IF !SupportsIndexOrder(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
+            IF !SqlKeySemantics.SupportsOrderedKey(field) .OR. (purpose == SqlPredicateUse.Prefix .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable))
                 RETURN FALSE
             ENDIF
             FOREACH VAR item IN list:Items
-                IF !QueryOptimizer.IsBoundLiteral(field, item) .AND. ;
-                   (purpose == SqlPredicateUse.Prefix .OR. !IsNullLiteralExpression(item))
+                IF !SqlKeySemantics.IsBoundLiteral(field, item) .AND. ;
+                   (purpose == SqlPredicateUse.Prefix .OR. !SqlExpressionAnalysis.IsNullLiteralExpression(item))
                     RETURN FALSE
                 ENDIF
             NEXT
             RETURN TRUE
         ELSEIF expression IS SqlBetweenExpressionContext VAR bounds
             VAR field := SqlFieldBinding.EarlyExitField(bounds:ValueExpression, aliases)
-            RETURN SupportsIndexOrder(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
-                QueryOptimizer.IsBoundLiteral(field, bounds:LowerExpression) .AND. QueryOptimizer.IsBoundLiteral(field, bounds:UpperExpression)
+            RETURN SqlKeySemantics.SupportsOrderedKey(field) .AND. (purpose != SqlPredicateUse.Prefix .OR. !field:Flags:HasFlag(DBFFieldFlags.Nullable)) .AND. ;
+                SqlKeySemantics.IsBoundLiteral(field, bounds:LowerExpression) .AND. SqlKeySemantics.IsBoundLiteral(field, bounds:UpperExpression)
         ELSEIF expression IS SqlLikeExpressionContext VAR pattern
-            RETURN SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
+            // The prefix scan stops at the first ordinal mismatch. A linguistic index can interleave AB, abc, ABC.
+            RETURN pattern:EscapeExpression == NULL .AND. RuntimeState.CollationMode == CollationMode.Ordinal .AND. ;
+                SafeOperandType(pattern:ValueExpression, aliases, purpose) == "C" .AND. ;
                 SafeOperandType(pattern:PatternExpression, aliases, purpose) == "C"
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext
             RETURN SafeOperandType(expression, aliases, purpose) == "L"
@@ -172,7 +220,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                name:IsMemoryVariable(aliases)
             RETURN InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlPrefixExpressionContext .AND. ;
-               QueryOptimizer.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
+               SqlExpressionAnalysis.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
             RETURN "N"
         ELSEIF purpose == SqlPredicateUse.Candidate .AND. expression IS SqlBinaryExpressionContext VAR addition .AND. ;
                addition:Op:Type == XTokenType.PLUS .AND. ;
@@ -228,7 +276,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD HasStableQueryExpressions(query AS FoxSelectContext, ;
         scope := SqlReuseScope.Correlated AS SqlReuseScope, existsOnly := FALSE AS LOGIC) AS LOGIC
         VAR skipProjection := existsOnly .AND. CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
-        IF AnyBranchExpression(query, query:WhereClause, { expr, allowAliases => ;
+        IF SqlBranchExpressions.Any(query, query:WhereClause, { expr, allowAliases => ;
             !IsStableForReuse(expr, scope != SqlReuseScope.Correlated, ;
                 scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) }, skipProjection)
             RETURN FALSE

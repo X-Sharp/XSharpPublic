@@ -241,16 +241,17 @@ FUNCTION SetAltFile() AS STRING
     RETURN RuntimeState.AltFile
 
 FUNCTION SetAltFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
-    var old := RuntimeState.AltFile
-    IF String.IsNullOrEmpty(cFileName)
+    // The file is shared, but ALTERNATE settings belong to the calling thread.
+    VAR old := RuntimeState.AltFile
+    TRY
+        ConsoleHelpers.AltFile:Redirect(cFileName, lAdditive)
+    CATCH
+        RuntimeState.AltFile := ""
         SetAlternate(FALSE)
-        AltFileClose()
-    ENDIF
+        THROW
+    END TRY
     RuntimeState.AltFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        AltFileOpen(lAdditive)
-        SetAlternate(TRUE)
-    ENDIF
+    SetAlternate(!String.IsNullOrEmpty(cFileName))
     RETURN old
 
 FUNCTION SetAlternate(lNewSetting AS LOGIC) AS LOGIC
@@ -271,28 +272,24 @@ FUNCTION SetConsole(lNewSetting AS LOGIC) AS LOGIC
 
 
 FUNCTION SetTextFile() AS STRING
-    RETURN ConsoleHelpers.TextFile
+    BEGIN LOCK ConsoleHelpers.TextFile
+        RETURN ConsoleHelpers.TextFile:FileName
+    END LOCK
 
 FUNCTION SetTextFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
-    var old := ConsoleHelpers.TextFile
-    IF String.IsNullOrEmpty(cFileName)
-        SetTextOutPut(FALSE)
-        TextFileClose()
-    ENDIF
-    ConsoleHelpers.TextFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        TextFileOpen(lAdditive)
-        SetTextOutPut(TRUE)
-    ENDIF
-    RETURN old
+    RETURN ConsoleHelpers.TextFile:Redirect(cFileName, lAdditive)
 
 FUNCTION SetTextOutPut(lNewSetting AS LOGIC) AS LOGIC
-    VAR lOld := ConsoleHelpers.TextOutPut
-    ConsoleHelpers.TextOutPut := lNewSetting
-    RETURN lOld
+    BEGIN LOCK ConsoleHelpers.TextFile
+        VAR lOld := ConsoleHelpers.TextFile:Enabled
+        ConsoleHelpers.TextFile:Enabled := lNewSetting
+        RETURN lOld
+    END LOCK
 
 
 FUNCTION SetTextOutPut() AS LOGIC
-    RETURN ConsoleHelpers.TextOutPut
+    BEGIN LOCK ConsoleHelpers.TextFile
+        RETURN ConsoleHelpers.TextFile:Enabled
+    END LOCK
 
 

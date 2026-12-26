@@ -94,6 +94,15 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         SELF:_ReadDbcInfo()
         IF openInfo:CreateTemporary
             SELF:DeleteOnClose := TRUE
+            // Blob cursors require physical storage. Persist with CreateNew for both files.
+            IF !SELF:Stream:IsPersistent .AND. SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
+                TRY
+                    SELF:PersistCursorFiles()
+                CATCH
+                    SELF:Close()
+                    THROW
+                END TRY
+            ENDIF
         ENDIF
         RETURN TRUE
 
@@ -107,9 +116,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:HasOtherOpenAreaForSamePath() .OR. File.Exists(SELF:_FileName) .OR. Directory.Exists(SELF:_FileName)
                 SELF:_dbfError(IOException{"Temporary file already exists: " + SELF:_FileName}, ERDD.CREATE_FILE, Gencode.EG_CREATE)
                 RETURN FALSE
-            ENDIF
-            IF SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
-                RETURN SUPER:_OpenStream(TRUE)
             ENDIF
             SELF:_oStream := XSharp.IO.DbStream{SELF:_FileName}
             SELF:_hFile := IntPtr.Zero
@@ -838,8 +844,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         VAR value := column:GetValue(SELF:_ruleBuffer)
         IF column:IsMemo .AND. value IS LONG VAR block
-            IF block > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
-                RETURN memo:DecodeValue(memo:_area:GetBlock(block))
+            IF SELF:_Memo IS FPTMemo VAR memo
+                RETURN memo:DecodeField(column, memo:_area:GetBlock(block), SELF:ReturnRawData)
             ENDIF
             RETURN column:BlankValue()
         ENDIF

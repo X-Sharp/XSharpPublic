@@ -180,7 +180,9 @@ BEGIN NAMESPACE XSharp.RDD
                     RETURN FALSE
                 ENDIF
                 BEGIN LOCK SELF
-                    SELF:GoCold()
+                    IF !SELF:GoCold()
+                        RETURN FALSE
+                    ENDIF
                     orderInfo:BagName := SELF:ResolveBagPath(orderInfo:BagName)
                     LOCAL lOk := FALSE AS LOGIC
                     IF SELF:_indexList:FindOrderBag(orderInfo:BagName) == NULL
@@ -205,7 +207,9 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:RejectStorageChange("DBFCDX.OrderListDelete")
                     RETURN FALSE
                 ENDIF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:_indexList:Delete(orderInfo, lCloseStructural) .and. RuntimeState.LastRddError == null
 
             OVERRIDE METHOD OrderListDelete(orderInfo AS DbOrderInfo) AS LOGIC
@@ -215,7 +219,9 @@ BEGIN NAMESPACE XSharp.RDD
 
             OVERRIDE METHOD OrderListFocus(orderInfo AS DbOrderInfo) AS LOGIC
                 BEGIN LOCK SELF
-                    SELF:GoCold()
+                    IF !SELF:GoCold()
+                        RETURN FALSE
+                    ENDIF
                     RETURN SELF:_indexList:Focus(orderInfo) .and. RuntimeState.LastRddError == null
                 END LOCK
 
@@ -610,11 +616,12 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Close() AS LOGIC
             BEGIN LOCK SELF
                 TRY
-                    IF !SELF:GoCold() .AND. SELF:HasOtherAreas
+                    VAR saved := SELF:SaveBeforeClose()
+                    IF !saved .AND. (SELF:ClosePending .OR. SELF:HasOtherAreas)
                         RETURN FALSE
                     ENDIF
-                    SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
-                    RETURN SUPER:Close()
+                    VAR closed := SELF:_indexList:Delete(DbOrderInfo{}{AllTags := TRUE}, TRUE)
+                    RETURN SELF:CloseTable(saved) .AND. closed
                 CATCH ex AS Exception WHEN SELF:HasOtherAreas
                     RuntimeState.LastRddError := ex
                     RETURN FALSE
@@ -778,24 +785,25 @@ BEGIN NAMESPACE XSharp.RDD
 
 
         OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo ) AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := FALSE
             BEGIN LOCK SELF
                 VAR index := SELF:CurrentOrder
-                IF index != NULL
-                    SELF:CheckIndexState(index)
-                    isOk := index:Seek(seekInfo)
+                IF index == NULL
+                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER)
+                    RETURN FALSE
                 ENDIF
-                IF  !isOk
-                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER )
+                SELF:CheckIndexState(index)
+                IF !index:Seek(seekInfo)
+                    RETURN FALSE
                 ENDIF
                 SELF:_CheckEofBof()
+                RETURN TRUE
             END LOCK
-            RETURN isOk
 
         OVERRIDE METHOD GoBottom() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
                     SELF:CheckIndexState(SELF:CurrentOrder)
@@ -814,6 +822,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTop() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
                     SELF:CheckIndexState(SELF:CurrentOrder)
@@ -837,7 +848,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTo(nRec AS DWORD) AS LOGIC
             LOCAL result AS LOGIC
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:CurrentOrder != NULL
                 SELF:CurrentOrder:ClearStack() // force to reseek later
             ENDIF
@@ -846,6 +859,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD SkipRaw( move AS LONG ) AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS LOGIC
                 IF move == 0 .AND. (SUPER:_fLocked .OR. SUPER:_Locks:Contains(SUPER:RecNo)) .AND. SUPER:_BufferValid
                     return self:GoCold()
@@ -878,12 +894,14 @@ BEGIN NAMESPACE XSharp.RDD
                     NEXT
                 ENDIF
                 VAR saved := FALSE
+                SELF:_recordWritten := FALSE
                 TRY
                     saved := SELF:_indexList:GoCold() .AND. SUPER:GoCold()
                     IF !saved
                         RETURN FALSE
                     ENDIF
                 FINALLY
+                    SELF:CompleteKeyChanges()
                     // A fresh attachment must not accept pages written before a failed DBF save.
                     IF !saved .AND. !SELF:Shared
                         FOREACH VAR bag IN SELF:_indexList:Bags
@@ -918,12 +936,8 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
 
         OVERRIDE METHOD Flush() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
-                isOk := SUPER:Flush()
-                RETURN SELF:_indexList:Flush() .AND. isOk
+                RETURN SUPER:Flush() .AND. SELF:_indexList:Flush()
             END LOCK
 
         #endregion

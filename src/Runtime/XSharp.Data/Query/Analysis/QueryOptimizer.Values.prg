@@ -310,26 +310,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 ENDIF
                 RETURN FALSE
             CASE XTokenType.STRING_CONST
-                VAR raw := tok:Text
-                IF raw != NULL .AND. raw:Length >= 2
-                    LOCAL quoteChar := raw[0] AS CHAR
-                    LOCAL startIdx := 1 AS INT
-                    IF (quoteChar == c'N' .OR. quoteChar == c'n') .AND. raw:Length >= 3 .AND. raw[1] == c'\''
-                        quoteChar := c'\''
-                        startIdx := 2
-                    ENDIF
-                    IF (quoteChar == c'\'' .OR. quoteChar == c'"') .AND. raw[raw:Length - 1] == quoteChar
-                        VAR inner := raw:Substring(startIdx, raw:Length - startIdx - 1)
-                        IF quoteChar == c'\'' .AND. inner:IndexOf("''", StringComparison.Ordinal) >= 0
-                            inner := inner:Replace("''", "'")
-                        ELSEIF quoteChar == c'"' .AND. inner:IndexOf(e"\"\"", StringComparison.Ordinal) >= 0
-                            inner := inner:Replace(e"\"\"", e"\"")
-                        ENDIF
-                        value := inner
-                        RETURN TRUE
-                    ENDIF
-                ENDIF
-                RETURN FALSE
+                value := literal:DecodeString()
+                RETURN value != NULL
             END SWITCH
         ELSEIF unwrapped IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op != NULL .AND. ;
                (prefix:Op:Type == XTokenType.MINUS .OR. prefix:Op:Type == XTokenType.PLUS)
@@ -379,7 +361,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             value := (OBJECT)evaluated
             RETURN TRUE
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN FALSE
@@ -411,6 +393,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF binaryExpr:Op == NULL .OR. !binaryExpr:Op:Type:IsArithmeticOperator()
                 RETURN FALSE
             ENDIF
+            useSql := useSql .OR. RuntimeState.Dialect == XSharpDialect.FoxPro
             RETURN IsInvariantExpression(binaryExpr:Left, tableAliases, REF useSql) .AND. ;
                    IsInvariantExpression(binaryExpr:Right, tableAliases, REF useSql)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpr

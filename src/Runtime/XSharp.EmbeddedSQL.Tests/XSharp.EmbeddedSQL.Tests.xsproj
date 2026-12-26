@@ -2,6 +2,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\Runtime.Sdk.props" />
   <Import Project="..\TestSupport\RuntimeTests.props" />
+  <Import Project="..\TestSupport\FoxCompatibility.props" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>XSharp.EmbeddedSQL.Tests</RootNamespace>
@@ -15,7 +16,6 @@
     <CS>false</CS>
     <INS>false</INS>
     <Nostandarddefs>false</Nostandarddefs>
-    <Dialect>FoxPro</Dialect>
     <Allowdot>True</Allowdot>
     <NamedArgs>False</NamedArgs>
     <MemVar>True</MemVar>

@@ -8,6 +8,7 @@ USING System
 USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Parsers
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp
 USING XSharp.RDD
@@ -106,6 +107,43 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
 
+        RETURN TryExtractFunctionTarget(unwrapped, tableAliases, OUT target) .OR. ;
+            TryMatchExpressionOrder(unwrapped, tableAliases, OUT target)
+
+    // The opt-in trusts a complete tag expression. Keep these probes separate from
+    // field keys, whose storage width and exact-coverage guarantees can differ.
+    INTERNAL STATIC METHOD TryMatchExpressionOrder(expression AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
+        target := NULL
+        IF !RuntimeState.SqlOptimizeExpressionIndexes .OR. !RuntimeState.Optimize .OR. ;
+           !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. expression == NULL .OR. ;
+           expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
+           SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+            RETURN FALSE
+        ENDIF
+        VAR deps := SqlAliasScope.GetEffectiveTableDependencies(expression, tableAliases)
+        LOCAL table AS STRING
+        IF deps:Count == 1
+            table := deps[0]
+        ELSEIF deps:Count != 0 .OR. !TryResolveSingleTableFromAliases(tableAliases, OUT table)
+            RETURN FALSE
+        ENDIF
+        VAR rdd := SqlWorkarea.TryGetRdd(table)
+        IF !SqlSourceStability.IsStableFieldSource(rdd) .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
+           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) == 0
+            RETURN FALSE
+        ENDIF
+        VAR key := SqlIndexHelper.ExpressionKey(expression:ToResolvedString(tableAliases), table)
+        VAR tag := SqlIndexHelper.FindMatchingOrder(table, key, FALSE, 0, FALSE, TRUE, SetDeleted(), TRUE)
+        IF tag == NULL
+            RETURN FALSE
+        ENDIF
+        target := SqlOptimizableTarget{}{TableName := table, CanonicalExpression := key, ExpressionOrder := tag}
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryExtractFunctionTarget(unwrapped AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
+        target := NULL
         IF unwrapped IS SqlFunctionCallExpressionContext VAR fnCall .AND. fnCall:FunctionToken != NULL
             VAR fnType := fnCall:FunctionToken:Type
             LOCAL argCount := IIF(fnCall:Exprs != NULL, fnCall:Exprs:Count, 0) AS INT
@@ -167,6 +205,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             meta:FieldPosition := 0
             meta:FieldType := "L"
             meta:FieldLength := 1
+            RETURN TRUE
+        ENDIF
+        IF target:ExpressionOrder != NULL
+            VAR tag := target:ExpressionOrder
+            meta := SqlIndexFieldMetadata{}{FieldName := target:CanonicalExpression, FieldLength := tag:KeySize, ;
+                FieldType := tag:ExpressionType}
             RETURN TRUE
         ENDIF
         IF !TryGetIndexFieldMetadata(target:BaseFieldName, OUT VAR baseMeta)

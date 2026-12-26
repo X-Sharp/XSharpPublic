@@ -2618,6 +2618,39 @@ FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS 
     END TRY
     RETURN
 
+FUNCTION ComplexExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+    CREATE CURSOR expr_bench (Id I, Code C(6))
+    TRY
+        FOR VAR i := 1 TO 20000
+            INSERT INTO expr_bench VALUES (i, IIF(i % 1000 == 42, "ab1234", "cd1234"))
+        NEXT
+        DbSelectArea("expr_bench")
+        IF !DbCreateOrder("amount",, "Id * 2") .OR. !DbCreateOrder("label",, "UPPER(LEFT(Code, 2)) + RIGHT(Code, 4)")
+            THROW Exception{"Failed to create benchmark expression indexes"}
+        ENDIF
+        OrdSetFocus(0)
+        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlOptimizeExpressionIndexes := enabled
+            Console.WriteLine(i"  SqlOptimizeExpressionIndexes = {enabled}")
+            LOCAL measure := { predicate, expected, indexed =>
+                Console.WriteLine("  " + predicate)
+                VAR query := "SELECT COUNT(*) FROM expr_bench WHERE " + predicate + " INTO CURSOR expr_result"
+                ReportBenchmark(query, "expr_result", warmups, iterations, { => VerifyResultCount(expected) }, ;
+                    FALSE, { disabled => CheckQueryDiagnostic(disabled, "ExpressionIndexSeeks", IIF(enabled .AND. indexed, 1, 0)) })
+            } AS Action<STRING, INT, LOGIC>
+            measure("UPPER(LEFT(Code, 2)) + RIGHT(Code, 4) = 'AB1234'", 20, TRUE)
+            measure("Id * 2 BETWEEN 20000 AND 20038", 20, TRUE)
+            measure("Id * 3 = 30000", 1, FALSE)
+        NEXT
+    FINALLY
+        RuntimeState.SqlOptimizeExpressionIndexes := saved
+        IF Used("expr_bench")
+            USE IN expr_bench
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION RushmoreCompositePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_comp_bench (Id I, Dept C(4), Code C(6))
     TRY

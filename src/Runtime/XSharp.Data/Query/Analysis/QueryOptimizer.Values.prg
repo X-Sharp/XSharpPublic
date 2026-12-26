@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryPrepareSeekValue(meta AS SqlIndexFieldMetadata, rawValue AS OBJECT, ;
-        op AS XTokenType, tagOrder AS LONG, allowDeletedLogic AS LOGIC, ;
+        op AS XTokenType, tagOrder AS LONG, allowLogic AS LOGIC, ;
         normalizedKey OUT OBJECT, effectiveInclusive REF LOGIC, typedSeek := FALSE AS LOGIC) AS SqlSeekValueStatus
         normalizedKey := NULL
         IF meta == NULL .OR. rawValue == NULL
@@ -28,7 +28,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
         SWITCH meta:FieldType
         CASE "L"
-            IF !allowDeletedLogic .OR. !(rawValue IS LOGIC) .OR. (op != XTokenType.EQ .AND. op != XTokenType.EEQ)
+            IF !allowLogic .OR. !(rawValue IS LOGIC) .OR. (op != XTokenType.EQ .AND. op != XTokenType.EEQ)
                 RETURN SqlSeekValueStatus.Unsupported
             ENDIF
             normalizedKey := rawValue

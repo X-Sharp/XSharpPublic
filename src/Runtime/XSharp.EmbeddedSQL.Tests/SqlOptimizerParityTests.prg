@@ -1,5 +1,7 @@
 ﻿USING System
 USING XSharp.TestSupport
+USING XSharp.Parsers
+USING XSharp.VFP
 USING Xunit
 USING Check := Xunit.Assert
 
@@ -23,6 +25,155 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.Optimize := saved
                 END TRY
             }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD VerifyExpression(predicate AS STRING, seek AS LOGIC, ids PARAMS INT[]) AS VOID
+            VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+            VAR exact := SqlOptimizationCount("ExactBitmapPlans")
+            DbSelectArea("op_expr")
+            DbGoTo(2)
+            VAR sql := "SELECT e.id FROM op_expr e WHERE " + predicate + " ORDER BY e.id INTO CURSOR op_out"
+            FoxEmbeddedSQL.ExecuteSelect(FoxEmbeddedSQL.ParseSqlSelect(sql))
+            Check.Equal(ids:Length, (INT)_TALLY)
+            DbGoTop()
+            FOREACH VAR id IN ids
+                Check.Equal(id, (INT)FieldGet(1))
+                DbSkip()
+            NEXT
+            Check.True(Eof())
+            USE IN op_out
+            DbSelectArea("op_expr")
+            Check.Equal(2, (INT)RecNo())
+            Check.Equal(0, (INT)OrdNumber())
+            Check.Equal(exact, SqlOptimizationCount("ExactBitmapPlans"))
+            Check.True(seek == (QueryOptimizerDiagnostic("ExpressionIndexSeeks") > before), predicate)
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE, TRUE), InlineData(FALSE, TRUE, FALSE), ;
+            InlineData(TRUE, TRUE, TRUE), InlineData(FALSE, FALSE, TRUE)];
+        PUBLIC METHOD ExpressionIndexes(disabled AS LOGIC, optimize AS LOGIC, enabled AS LOGIC) AS VOID
+            WithOptimizer(disabled, optimize, { =>
+                VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR mode := RuntimeState.CollationMode
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                TRY
+                    RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                    RuntimeState.CollationMode := CollationMode.Ordinal
+                    RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+                    VAR seek := enabled .AND. optimize .AND. !disabled
+                    CREATE CURSOR op_expr (Id I, Qty I, Price I, Code C(4), Stamp D, Opt I NULL)
+                    INSERT INTO op_expr VALUES (1, 2, 5, "aB01", {^2025-01-01}, 1)
+                    INSERT INTO op_expr VALUES (2, 3, 5, "ab02", {^2025-01-01}, NULL)
+                    INSERT INTO op_expr VALUES (3, 5, 2, "cd03", {^2025-01-02}, 3)
+                    INSERT INTO op_expr VALUES (4, 4, 5, "ef04", {^2025-01-03}, 4)
+                    Check.True(DbCreateOrder("amount",, "Qty * Price"))
+                    Check.True(DbCreateOrder("label",, "UPPER(LEFT(Code,2)) + DTOS(Stamp)"))
+                    Check.True(DbCreateOrder("suffix",, "Code + 'x'"))
+                    Check.True(DbCreateOrder("active",, "Qty > 3"))
+                    Check.True(DbCreateOrder("tomorrow",, "Stamp + 1"))
+                    Check.True(DbCreateOrder("optval",, "NVL(Opt, 0) + Id"))
+                    OrdSetFocus(0)
+                    VerifyExpression("((e.Qty * e.Price)) = 10", seek, 1, 3)
+                    VerifyExpression("15 <= qty*price", seek, 2, 4)
+                    VerifyExpression("Qty*Price BETWEEN 11 AND 19", seek, 2)
+                    VerifyExpression("Qty*Price IN (10, 10, 20)", seek, 1, 3, 4)
+                    VerifyExpression("Qty*Price >= 15 AND Qty*Price < 20", seek, 2)
+                    VerifyExpression("Qty*Price = 10 AND Id > 1", seek, 3)
+                    VerifyExpression("Qty*Price = 15 OR Qty*Price = 20", seek, 2, 4)
+                    VerifyExpression("Id = 4 OR Qty*Price = 15", FALSE, 2, 4)
+                    VerifyExpression("Qty*Price = 9", seek)
+                    VerifyExpression("Price * Qty = 10", FALSE, 1, 3)
+                    VerifyExpression("Qty * (Price + 1) = 12", FALSE, 1)
+                    VerifyExpression("upper(left(e.Code, 2))+dtos(e.Stamp) = 'AB20250101'", seek, 1, 2)
+                    VerifyExpression("UPPER(LEFT(Code,2)) + DTOS(Stamp) LIKE 'AB%'", seek, 1, 2)
+                    VerifyExpression("Code + 'x' = 'ab02x'", seek, 2)
+                    VerifyExpression("Code + 'X' = 'ab02X'", FALSE, 2)
+                    VerifyExpression("(Qty > 3) = .T.", seek, 3, 4)
+                    VerifyExpression("Stamp + 1 = {^2025-01-02}", seek, 1, 2)
+                    OrdDescend("amount",, TRUE)
+                    VerifyExpression("Qty*Price = 10", seek, 1, 3)
+                    VerifyExpression("Qty*Price > 10 AND Qty*Price <= 20", seek, 2, 4)
+                    VerifyExpression("Qty*Price BETWEEN 20 AND 10", seek)
+                    RuntimeState.FloatDelta := 0.01
+                    VerifyExpression("Qty*Price = 15", FALSE, 2)
+                    RuntimeState.FloatDelta := 0
+                    VerifyExpression("NVL(Opt, 0) + Id = 2", FALSE, 1, 2)
+                    RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+                    VerifyExpression("Code + 'x' = 'ab'", seek, 2)
+                    VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+                    __SqlUpdate("UPDATE op_expr SET Qty = 7 WHERE Qty * Price = 10")
+                    Check.Equal(2, (INT)_TALLY)
+                    Check.Equal(seek, QueryOptimizerDiagnostic("ExpressionIndexSeeks") > before)
+                    before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+                    __SqlDelete("DELETE FROM op_expr WHERE Qty * Price = 14")
+                    Check.Equal(1, (INT)_TALLY)
+                    Check.Equal(seek, QueryOptimizerDiagnostic("ExpressionIndexSeeks") > before)
+                    SET DELETED ON
+                    VerifyExpression("Qty * Price > 10", seek, 1, 2, 4)
+                FINALLY
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                    RuntimeState.CollationMode := mode
+                    RuntimeState.SqlOptimizeExpressionIndexes := saved
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ExpressionIndexGuards() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                TRY
+                    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                    PRIVATE exprOffset := 10
+                    CREATE CURSOR op_expr (Id I, Code C(4))
+                    INSERT INTO op_expr VALUES (1, "ab01")
+                    INSERT INTO op_expr VALUES (2, "cd02")
+                    Check.True(DbCreateOrder("mem",, "Id + exprOffset"))
+                    Check.True(DbCreateOrder("customfn",, "TokenIndexTestUdf(Code)"))
+                    Check.True(DbCreateOrder("stateful",, "Id + RECNO()"))
+                    OrdCondSet("Id = 1", {|| FieldGet(1) == 1})
+                    Check.True(DbCreateOrder("limited",, "Id * 2"))
+                    OrdCondSet("!DELETED()", {|| !Deleted()})
+                    Check.True(DbCreateOrder("visible",, "Id * 3"))
+                    OrdCondSet()
+                    OrdSetFocus(0)
+                    exprOffset := 100
+                    VerifyExpression("Id + exprOffset = 102", FALSE, 2)
+                    VerifyExpression("TokenIndexTestUdf(Code) = 'ab01'", TRUE, 1)
+                    VerifyExpression("Id + RECNO() = 4", FALSE, 2)
+                    VerifyExpression("Id * 2 = 4", FALSE, 2)
+                    VerifyExpression("Id * 3 = 6", FALSE, 2)
+                    SET DELETED ON
+                    VerifyExpression("Id * 3 = 6", TRUE, 2)
+                FINALLY
+                    RuntimeState.SqlOptimizeExpressionIndexes := saved
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OpaqueExpressionIndex() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                TRY
+                    CREATE CURSOR op_expr (Id I, Code C(4))
+                    INSERT INTO op_expr VALUES (1, "ab01")
+                    INSERT INTO op_expr VALUES (2, "cd02")
+                    Check.True(DbCreateOrder("opaque",, "@@UPPER(Code)"))
+                    OrdSetFocus(0)
+                    VAR query := FoxEmbeddedSQL.ParseSqlSelect("SELECT Id FROM op_expr WHERE @@UPPER(Code) = 'CD02' INTO CURSOR op_out")
+                    Check.IsType<SqlSimpleExpressionContext>(((SqlCompareExpressionContext)query:WhereClause):Left)
+                    FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
+                        RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                        VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+                        FoxEmbeddedSQL.ExecuteSelect(query)
+                        VerifyTable(1, "Opaque key", TRUE, {{2}})
+                        Check.Equal(enabled, QueryOptimizerDiagnostic("ExpressionIndexSeeks") > before)
+                    NEXT
+                FINALLY
+                    RuntimeState.SqlOptimizeExpressionIndexes := saved
+                END TRY
+            })
             RETURN
 
         [Theory, InlineData(FALSE, CollationMode.Ordinal), InlineData(FALSE, CollationMode.Windows), ;

@@ -281,6 +281,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD FindCandidateOrder(tableName AS STRING, target AS SqlOptimizableTarget, ;
         meta AS SqlIndexFieldMetadata) AS SqlIndexTagMatch
+        IF target:ExpressionOrder != NULL
+            RETURN target:ExpressionOrder
+        ENDIF
         VAR rdd := RuntimeState.DataSession:CurrentWorkarea
         IF target:IsSimpleField .AND. !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd)
             RETURN SqlIndexHelper.FindTypedOrder(rdd, meta:FieldPosition)
@@ -323,7 +326,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
         LOCAL effectiveInclusive := (opText == XTokenType.LTE .OR. opText == XTokenType.GTE) AS LOGIC
         VAR keyStatus := TryPrepareSeekValue(meta, invariantValue, opText, tagMatch:OrderNumber, ;
-            target:IsDeletedExpression, OUT VAR normalizedKey, REF effectiveInclusive, tagMatch:TypedSeek)
+            target:IsDeletedExpression .OR. target:ExpressionOrder != NULL, OUT VAR normalizedKey, REF effectiveInclusive, tagMatch:TypedSeek)
         IF keyStatus == SqlSeekValueStatus.Unsupported
             RETURN NULL
         ENDIF
@@ -601,7 +604,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 literalsOnly := literalsOnly .AND. IsExactLiteral(keyType, inExpr:Items[i - 1], rawVal)
                 LOCAL unusedInclusive := FALSE AS LOGIC
                 VAR status := TryPrepareSeekValue(meta, rawVal, XTokenType.EQ, tagMatch:OrderNumber, ;
-                    FALSE, OUT VAR normalizedKey, REF unusedInclusive, tagMatch:TypedSeek)
+                    target:ExpressionOrder != NULL, OUT VAR normalizedKey, REF unusedInclusive, tagMatch:TypedSeek)
                 IF status == SqlSeekValueStatus.Unsupported
                     RETURN NULL
                 ELSEIF status == SqlSeekValueStatus.Impossible
@@ -680,8 +683,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
-            LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(target:TableName, target:CanonicalExpression, ;
-                target:IsSimpleField, target:ExpectedPrefixWidth, FALSE, FALSE, SetDeleted()) AS SqlIndexTagMatch
+            VAR tagMatch := FindCandidateOrder(target:TableName, target, meta)
             IF tagMatch == NULL .OR. !SqlIndexHelper.IsMachineTagCollation(tagMatch:OrderNumber)
                 RETURN NULL
             ENDIF

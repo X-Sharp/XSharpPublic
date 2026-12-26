@@ -198,6 +198,25 @@ In X#, either `SET OPTIMIZE OFF` or the AppContext switch
 seeks. On a nonempty table the target then ends on the last physical
 record, even when no rows change.
 
+## Opting into complex expression indexes
+
+`RuntimeState.SqlOptimizeExpressionIndexes` defaults to `FALSE` on each new thread. Enable it on the thread executing SQL to let SELECT, UPDATE and DELETE use a matching whole index expression when ordinary index matching fails. Existing optimizations such as `UPPER(Name)` still work with the flag off. Both `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.
+
+```xsharp
+INDEX ON Qty * Price TAG Amount
+VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+TRY
+    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+    SELECT Id FROM Orders WHERE Qty * Price BETWEEN 100 AND 120 INTO CURSOR Matches
+FINALLY
+    RuntimeState.SqlOptimizeExpressionIndexes := saved
+END TRY
+```
+
+The setting survives data-session changes. Restore it when borrowing a worker thread. SQL matches the entire key, including literal case and operand order. It ignores spacing, identifier case, redundant outer parentheses and qualifiers resolved to the same source. `Price * Qty` does not match the example tag.
+
+**Enable this only for stable, side-effect-free keys that agree with SQL evaluation.** This includes application functions and expressions handled by the macro compiler. Character results should have a fixed width that fits the tag. A seek can skip function calls. SQL checks the original predicate on every candidate, but stale keys or different evaluation rules can omit rows, including rows targeted by UPDATE or DELETE.
+
 ## Optimizer reporting
 
 X# does not implement Visual FoxPro's `SYS(3054)` Rushmore optimization

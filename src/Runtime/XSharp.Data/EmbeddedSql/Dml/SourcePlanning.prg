@@ -118,6 +118,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases[targetInfo:TargetAlias] := actualTarget
 
         IF sourceContext == NULL
+            IF hasVolatileExpressions .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
+               HasStableDmlExpressions(NULL, NULL, update) .AND. CanProbeExpression(whereClause, SqlAliasScope{aliases})
+                hasVolatileExpressions := FALSE
+            ENDIF
             ValidateDmlColumns(aliases, update, whereClause, NULL)
             RETURN NULL
         ENDIF

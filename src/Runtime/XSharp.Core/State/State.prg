@@ -531,6 +531,13 @@ CLASS XSharp.RuntimeState
         GET GetValue<LOGIC>(Set.Neterr);
         SET SetValue<LOGIC>(Set.Neterr, value)
 
+    // Keep this opt-in out of the settings copied from the initial thread.
+    PRIVATE _sqlOptimizeExpressionIndexes AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeExpressionIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlOptimizeExpressionIndexes AS LOGIC ;
+        GET GetInstance():_sqlOptimizeExpressionIndexes ;
+        SET GetInstance():_sqlOptimizeExpressionIndexes := value
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.Optimize/*" />
     STATIC PROPERTY Optimize AS LOGIC ;
         GET GetValue<LOGIC>(Set.Optimize);

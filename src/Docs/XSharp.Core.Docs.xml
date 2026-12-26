@@ -4268,6 +4268,10 @@
       <remarks>Clients can refresh cached information by registering to this event</remarks>
       <seealso cref="CollationMode"/>
     </RuntimeState.OnCollationChanged>
+    <RuntimeState.SqlOptimizeExpressionIndexes>
+        <summary>Allow embedded SQL to use matching complex index expressions on the current thread. Defaults to false.</summary>
+        <remarks>Enable only when index expressions are stable, have no side effects and agree with SQL evaluation.</remarks>
+    </RuntimeState.SqlOptimizeExpressionIndexes>
     <RuntimeState.Optimize>
       <summary>RDD Optimize Flag  </summary>
       <include file="CoreComments.xml" path="Comments/PerThread/*"/>

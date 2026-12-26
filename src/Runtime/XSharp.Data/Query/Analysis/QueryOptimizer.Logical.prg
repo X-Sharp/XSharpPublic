@@ -71,7 +71,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         // Group same-target range comparisons (<, <=, >, >=) so pairs like
         // (Score >= 1500 AND Score <= 1550) or (UPPER(Name) >= 'A' AND UPPER(Name) <= 'C')
         // execute a single O(log N + K) bounded range scan instead of two full-tail O(N) scans.
-        VAR rangeGroups := Dictionary<STRING, List<INT>>{StringComparer.OrdinalIgnoreCase}
+        // Expression keys preserve literal case. Field and function names are already canonical.
+        VAR rangeGroups := Dictionary<STRING, List<INT>>{StringComparer.Ordinal}
         VAR terms := SqlComparisonTerm[]{conjuncts:Count}
         FOR VAR i := 1 TO conjuncts:Count
             IF !(conjuncts[i - 1] IS SqlCompareExpressionContext VAR compareExpr) .OR. ;

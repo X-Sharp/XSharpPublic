@@ -23,6 +23,7 @@ INTERNAL CLASS SqlOptimizableTarget
     INTERNAL IsDeletedExpression AS LOGIC
     INTERNAL FieldName AS STRING
     INTERNAL BaseFieldName AS STRING
+    INTERNAL ExpressionOrder AS SqlIndexTagMatch
     INTERNAL ExpectedPrefixWidth AS INT
 END CLASS
 

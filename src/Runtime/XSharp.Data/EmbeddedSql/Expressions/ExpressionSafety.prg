@@ -89,7 +89,46 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF CanSkipPredicate(predicate, aliases, SqlPredicateUse.Candidate, results)
             RETURN expression
         ENDIF
+        IF singleTable .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. CanProbeExpression(predicate, aliases)
+            RETURN expression
+        ENDIF
         RETURN CandidatePrefix(predicate, aliases)
+
+    // Only relax the statement WHERE gate for an operand with a matching whole key.
+    // Opaque terms remain volatile for reuse, early exit and join planning.
+    PRIVATE STATIC METHOD CanProbeExpression(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
+        expression := SqlExpressionContext.Unwrap(expression)
+        IF expression IS SqlLogicExpressionContext VAR pair
+            RETURN (CanSkipPredicate(pair:Left, aliases) .OR. CanProbeExpression(pair:Left, aliases)) .AND. ;
+                (CanSkipPredicate(pair:Right, aliases) .OR. CanProbeExpression(pair:Right, aliases))
+        ENDIF
+        LOCAL operand AS SqlExpressionContext
+        IF expression IS SqlCompareExpressionContext VAR comparison
+            IF !QueryOptimizer.TryExtractSimpleComparison(comparison, aliases, OUT VAR info) .OR. info:Target?:ExpressionOrder == NULL
+                RETURN FALSE
+            ENDIF
+            VAR keyType := info:Target:ExpressionOrder:ExpressionType
+            VAR boundType := SafeOperandType(info:InvariantExpression, aliases, SqlPredicateUse.Candidate)
+            RETURN keyType == boundType .OR. (keyType == "N" .AND. SqlKeySemantics.IsNumeric(boundType))
+        ELSEIF expression IS SqlLikeExpressionContext VAR pattern .AND. !pattern:IsNegated .AND. ;
+               pattern:EscapeExpression == NULL .AND. RuntimeState.CollationMode == CollationMode.Ordinal .AND. ;
+               SafeOperandType(pattern:PatternExpression, aliases, SqlPredicateUse.Candidate) == "C"
+            operand := pattern:ValueExpression
+        ELSEIF expression IS SqlBetweenExpressionContext VAR bounds .AND. !bounds:IsNegated .AND. ;
+               SqlExpressionAnalysis.IsIndexLiteral(bounds:LowerExpression) .AND. SqlExpressionAnalysis.IsIndexLiteral(bounds:UpperExpression)
+            operand := bounds:ValueExpression
+        ELSEIF expression IS SqlInListExpressionContext VAR list .AND. !list:IsNegated
+            FOREACH VAR item IN list:Items
+                IF !SqlExpressionAnalysis.IsIndexLiteral(item)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            operand := list:ValueExpression
+        ELSE
+            RETURN FALSE
+        ENDIF
+        RETURN QueryOptimizer.TryMatchExpressionOrder(SqlExpressionContext.Unwrap(operand), aliases, OUT VAR target) .AND. ;
+            (!(expression IS SqlLikeExpressionContext) .OR. target:ExpressionOrder:ExpressionType == "C")
 
     // UNKNOWN AND expr still evaluates expr. Only a definite FALSE in a leading
     // conjunction can suppress an error later in the predicate.
@@ -278,7 +317,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR skipProjection := existsOnly .AND. CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
         IF SqlBranchExpressions.Any(query, query:WhereClause, { expr, allowAliases => ;
             !IsStableForReuse(expr, scope != SqlReuseScope.Correlated, ;
-                scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) }, skipProjection)
+                scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) .AND. ;
+            !(scope == SqlReuseScope.Statement .AND. expr == query:WhereClause .AND. query:TableList:Count == 1 .AND. ;
+              RuntimeState.SqlOptimizeExpressionIndexes .AND. CanProbeExpression(expr, SqlAliasScope{query:TableAliases})) }, skipProjection)
             RETURN FALSE
         ENDIF
         FOREACH VAR buffering IN query:SourceBufferingExpressions

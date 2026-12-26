@@ -31,6 +31,7 @@ PUBLIC CLASS SqlIndexTagMatch
     PUBLIC PrefixWidth AS INT
     PUBLIC IsNotDeletedFiltered AS LOGIC
     PUBLIC KeyCodeBlock AS ICodeblock
+    INTERNAL ExpressionType AS STRING
     INTERNAL TypedSeek AS LOGIC
 END CLASS
 
@@ -206,7 +207,10 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
                tokens[2]:Type == XTokenType.LPAREN .AND. ;
                tokens[3]:Type == XTokenType.RPAREN
 
-    PRIVATE STATIC METHOD CanonicalizeTokens(tokens AS List<XToken>, tableAlias AS STRING, tableName AS STRING) AS STRING
+    INTERNAL STATIC METHOD ExpressionKey(source AS STRING, tableName AS STRING) AS STRING
+        RETURN CanonicalizeTokens(TokenizeMeaningful(source), tableName, TRUE)
+
+    PRIVATE STATIC METHOD CanonicalizeTokens(tokens AS List<XToken>, tableName AS STRING, wholeKey := FALSE AS LOGIC) AS STRING
         tokens := UnwrapOuterParens(tokens)
         VAR sb := StringBuilder{}
         LOCAL i := 0 AS INT
@@ -214,13 +218,23 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             IF i + 2 < tokens:Count .AND. ;
                (tokens[i + 1]:Type == XTokenType.DOT .OR. tokens[i + 1]:Type == XTokenType.ALIAS)
                 LOCAL qualifier := tokens[i]:Text AS STRING
-                IF (!String.IsNullOrEmpty(tableAlias) .AND. String.Equals(qualifier, tableAlias, StringComparison.OrdinalIgnoreCase)) .OR. ;
-                   (!String.IsNullOrEmpty(tableName) .AND. String.Equals(qualifier, tableName, StringComparison.OrdinalIgnoreCase))
+                IF !String.IsNullOrEmpty(tableName) .AND. String.Equals(qualifier, tableName, StringComparison.OrdinalIgnoreCase)
                     i += 2
                     LOOP
                 ENDIF
             ENDIF
-            sb:Append(tokens[i]:Text:ToUpperInvariant())
+            VAR token := tokens[i]
+            IF wholeKey
+                // Keep token boundaries and literal case significant, including in merged ranges.
+                VAR text := token:Text
+                IF (token:Type == XTokenType.ID .AND. (Char.IsLetter(text[0]) .OR. text[0] == c'_')) .OR. ;
+                   token:Type:IsFunctionToken() .OR. token:Type:IsSqlKeyword()
+                    text := text:ToUpperInvariant()
+                ENDIF
+                sb:Append((INT)token:Type):Append(c':'):Append(text:Length):Append(c':'):Append(text)
+            ELSE
+                sb:Append(token:Text:ToUpperInvariant())
+            ENDIF
             i++
         ENDDO
         RETURN sb:ToString()
@@ -275,21 +289,25 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         NEXT
         RETURN -1
 
-    PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>) AS LOGIC
+    PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>, wholeKey := FALSE AS LOGIC) AS LOGIC
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
         IF oRdd == NULL
             RETURN FALSE
         ENDIF
         FOR LOCAL i := 0 AS INT TO tokens:Count - 1
             VAR tok := tokens[i]
-            // Validate function calls (promoted functions or unrecognized UDFs) via pure-function allowlist.
+            IF wholeKey .AND. tok:Type == XTokenType.ID .AND. tok:Text[0] == c'"'
+                LOOP
+            ENDIF
+            // A whole-key opt-in can trust an application function. Prefixes still require
+            // known pure functions throughout the key, including its unmatched suffix.
             IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN .AND. ;
                (tok:Type:IsFunctionToken() .OR. tok:Type == XTokenType.ID .OR. tok:Type:IsSqlKeyword())
                 IF tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR
                     LOOP
                 ENDIF
                 LOCAL argCount := CountCallArguments(tokens, i + 1) AS INT
-                IF !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
+                IF !(wholeKey .AND. tok:Type == XTokenType.ID) .AND. !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
                     RETURN FALSE
                 ENDIF
                 LOOP
@@ -344,7 +362,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
 
     PRIVATE STATIC METHOD TryMatchOrderCandidate(orderNumber AS LONG, tableName AS STRING, ;
         canonicalExpr AS STRING, isSimpleField AS LOGIC, expectedPrefixWidth AS INT, ;
-        isDeletedExpr AS LOGIC, allowNotDeletedFilter AS LOGIC, ;
+        isDeletedExpr AS LOGIC, allowNotDeletedFilter AS LOGIC, wholeKey AS LOGIC, ;
         candidate OUT SqlIndexTagMatch, priority OUT INT) AS LOGIC
         candidate := NULL
         priority := 0
@@ -361,8 +379,8 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         LOCAL keyType := IIF(!IsNil(keyTypeObj) .AND. !keyTypeObj:IsNull, (INT)keyTypeObj, 0) AS INT
         LOCAL keySize := IIF(!IsNil(keySizeObj) .AND. !keySizeObj:IsNull, (INT)keySizeObj, 0) AS INT
 
-        LOCAL tagCanonical := CanonicalizeTokens(tagTokens, NULL, tableName) AS STRING
-        IF String.Equals(tagCanonical, canonicalExpr, StringComparison.OrdinalIgnoreCase)
+        LOCAL tagCanonical := CanonicalizeTokens(tagTokens, tableName, wholeKey) AS STRING
+        IF String.Equals(tagCanonical, canonicalExpr, IIF(wholeKey, StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase))
             IF isSimpleField
                 candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.SimpleField, ;
                     keyType, keySize, expectedPrefixWidth, isNotDeletedFiltered)
@@ -378,16 +396,27 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
                 priority := IIF(isNotDeletedFiltered, 3, 4)
                 RETURN TRUE
             ENDIF
-            // Fixed-width MACHINE-collated character expression tag (e.g. UPPER(Name), DTOS(DateCol), LEFT(Code, 4))
-            IF keyType != (INT)__UsualType.String .OR. keySize <= 0 .OR. ;
-               !IsMachineTagCollation(orderNumber) .OR. !AllReferencedFieldsNonNullableNonBinary(tagTokens)
+            // CDX stores numeric expressions in eight bytes, including integer results.
+            LOCAL fieldType AS STRING
+            DO CASE
+            CASE keyType == (INT)__UsualType.String .AND. keySize > 0 .AND. IsMachineTagCollation(orderNumber)
+                fieldType := "C"
+            CASE wholeKey .AND. (keyType == (INT)__UsualType.Long .OR. keyType == (INT)__UsualType.Float) .AND. keySize == 8
+                fieldType := "N"
+            CASE wholeKey .AND. keyType == (INT)__UsualType.Date .AND. keySize == 8
+                fieldType := "D"
+            CASE wholeKey .AND. keyType == (INT)__UsualType.Logic .AND. keySize == 1
+                fieldType := "L"
+            OTHERWISE
                 RETURN FALSE
-            ENDIF
-            IF expectedPrefixWidth > 0 .AND. keySize != expectedPrefixWidth
+            ENDCASE
+            IF (expectedPrefixWidth > 0 .AND. keySize != expectedPrefixWidth) .OR. ;
+               !AllReferencedFieldsNonNullableNonBinary(tagTokens, wholeKey)
                 RETURN FALSE
             ENDIF
             candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.Expression, ;
                 keyType, keySize, keySize, isNotDeletedFiltered)
+            candidate:ExpressionType := fieldType
             priority := IIF(isNotDeletedFiltered, 3, 4)
             RETURN TRUE
         ENDIF
@@ -398,7 +427,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
            IsMachineTagCollation(orderNumber) .AND. ;
            TryExtractLeadingConcatSegment(tagTokens, OUT VAR leadingTokens) .AND. ;
            AllReferencedFieldsNonNullableNonBinary(tagTokens)
-            LOCAL leadingCanonical := CanonicalizeTokens(leadingTokens, NULL, tableName) AS STRING
+            LOCAL leadingCanonical := CanonicalizeTokens(leadingTokens, tableName) AS STRING
             IF String.Equals(leadingCanonical, canonicalExpr, StringComparison.OrdinalIgnoreCase)
                 candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.CompositePrefix, ;
                     keyType, keySize, expectedPrefixWidth, isNotDeletedFiltered)
@@ -418,6 +447,12 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
     PUBLIC STATIC METHOD FindMatchingOrder(tableName AS STRING, canonicalExpr AS STRING, ;
         isSimpleField AS LOGIC, expectedPrefixWidth AS INT, isDeletedExpr AS LOGIC, ;
         requireUnfilteredWorkarea := FALSE AS LOGIC, allowNotDeletedFilter := FALSE AS LOGIC) AS SqlIndexTagMatch
+        RETURN FindMatchingOrder(tableName, canonicalExpr, isSimpleField, expectedPrefixWidth, isDeletedExpr, ;
+            requireUnfilteredWorkarea, allowNotDeletedFilter, FALSE)
+
+    INTERNAL STATIC METHOD FindMatchingOrder(tableName AS STRING, canonicalExpr AS STRING, ;
+        isSimpleField AS LOGIC, expectedPrefixWidth AS INT, isDeletedExpr AS LOGIC, ;
+        requireUnfilteredWorkarea AS LOGIC, allowNotDeletedFilter AS LOGIC, wholeKey AS LOGIC) AS SqlIndexTagMatch
         IF String.IsNullOrWhiteSpace(canonicalExpr)
             RETURN NULL
         ENDIF
@@ -436,7 +471,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             LOCAL activeOrder := GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
             IF activeOrder > 0 .AND. ;
                TryMatchOrderCandidate(activeOrder, tableName, canonicalExpr, isSimpleField, ;
-                   expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT VAR activeCandidate, OUT VAR activePriority)
+                   expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, wholeKey, OUT VAR activeCandidate, OUT VAR activePriority)
                 bestMatch := activeCandidate
                 bestPriority := activePriority
                 IF bestPriority == 4
@@ -449,7 +484,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
                     LOOP
                 ENDIF
                 IF TryMatchOrderCandidate(orderNumber, tableName, canonicalExpr, isSimpleField, ;
-                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT VAR candidate, OUT VAR priority)
+                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, wholeKey, OUT VAR candidate, OUT VAR priority)
                     IF priority > bestPriority
                         bestMatch := candidate
                         bestPriority := priority

@@ -264,6 +264,35 @@ BEGIN NAMESPACE XSharp.Core.Tests
         // ─────────────────────────────────────────────
 
         [Fact];
+        PUBLIC METHOD SqlOptimizeExpressionIndexes_IsThreadLocal() AS VOID
+            VAR original := RuntimeState.SqlOptimizeExpressionIndexes
+            VAR session := RuntimeState.DataSession
+            VAR inherited := TRUE
+            VAR afterSwitch := FALSE
+            TRY
+                RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                VAR worker := Thread{ThreadStart{ { =>
+                    inherited := RuntimeState.SqlOptimizeExpressionIndexes
+                    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                    VAR previous := RuntimeState.SetDataSession(session)
+                    TRY
+                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes
+                        RuntimeState.SqlOptimizeExpressionIndexes := FALSE
+                    FINALLY
+                        RuntimeState.SetDataSession(previous)
+                    END TRY
+                }}}
+                worker:Start()
+                Assert.True(worker:Join(10000))
+                Assert.False(inherited)
+                Assert.True(afterSwitch)
+                Assert.True(RuntimeState.SqlOptimizeExpressionIndexes)
+            FINALLY
+                RuntimeState.SqlOptimizeExpressionIndexes := original
+            END TRY
+        END METHOD
+
+        [Fact];
         PUBLIC METHOD LastRddError_IsThreadLocalAcrossDataSessions() AS VOID
             VAR original := RuntimeState.LastRddError
             VAR session := RuntimeState.DataSession

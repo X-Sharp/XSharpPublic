@@ -5,6 +5,7 @@
 //
 
 USING System
+USING XSharp.Data.Sql
 USING XSharp.Internal
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -18,20 +19,19 @@ INTERNAL STATIC CLASS SqlSourceStability
         RETURN String.Equals(rdd:Alias, "M", StringComparison.OrdinalIgnoreCase)
 
     // Custom drivers can observe individual field reads and record positioning.
-    INTERNAL STATIC METHOD IsBuiltinDbf(rdd AS IRdd) AS LOGIC
-        RETURN rdd != NULL .AND. (rdd:Driver == "DBFVFP" .OR. rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBF") .AND. ;
-            RegisteredRDD.Find(rdd:Driver)?:RddType == rdd:GetType()
+    INTERNAL STATIC METHOD HasStableFields(rdd AS IRdd) AS LOGIC
+        RETURN rdd != NULL .AND. SqlRddDrivers.Capabilities(rdd):HasFlag(SqlRddCapabilities.StableFields)
 
     INTERNAL STATIC METHOD IsStableProbeSource(rdd AS IRdd) AS LOGIC
         RETURN IsStableFieldSource(rdd) .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
 
     INTERNAL STATIC METHOD IsStableFieldSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
-        RETURN IsStableDbfSource(rdd, requireExclusive) .AND. !IsMemoryVariableAlias(rdd)
+        RETURN IsStableRowSource(rdd, requireExclusive) .AND. !IsMemoryVariableAlias(rdd)
 
-    INTERNAL STATIC METHOD IsStableDbfSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
+    INTERNAL STATIC METHOD IsStableRowSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
         RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
             !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
-            rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .AND. ;
+            (rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .OR. HasStableFields(rdd)) .AND. ;
             !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))
 END CLASS
 

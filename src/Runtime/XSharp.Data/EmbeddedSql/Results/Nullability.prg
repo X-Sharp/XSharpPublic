@@ -116,7 +116,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Wildcards populate the whole schema before individual fields are requested.
         IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
             VAR rdd := SqlWorkarea.GetRddRequired(tableName, "schema inspection")
-            IF !SqlSourceStability.IsBuiltinDbf(rdd) .OR. !SqlSourceStability.IsStableDbfSource(rdd, FALSE)
+            IF !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableRowSource(rdd, FALSE)
                 RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
             ENDIF
             fields := SqlFieldDefinition[]{rdd:FieldCount}

@@ -204,6 +204,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD CanBindSubquerySource(rdd AS IRdd) AS LOGIC
-        RETURN SqlSourceStability.IsBuiltinDbf(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd)
+        RETURN SqlSourceStability.HasStableFields(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd)
 END CLASS
 END NAMESPACE

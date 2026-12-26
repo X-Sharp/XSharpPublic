@@ -102,7 +102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlSelectAggregationContext, ;
         group AS SqlAggregateGroup, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
         VAR rdd := context:SourceRdds[1]
-        IF !context:CanReadDirect .OR. !SqlSourceStability.IsStableDbfSource(rdd)
+        IF !context:CanReadDirect .OR. !SqlSourceStability.IsStableRowSource(rdd)
             RETURN FALSE
         ENDIF
         VAR matches := -1

@@ -76,7 +76,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Folding a literal can enable shared field reads or skip an entire scan.
         IF sources != NULL
             FOREACH VAR source IN sources
-                IF !SqlSourceStability.IsBuiltinDbf(source)
+                IF !SqlSourceStability.HasStableFields(source)
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -170,7 +170,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR plan := context:AggregateEvaluators[slot]
             IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
                plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:NullExtendedTables != NULL .OR. ;
-               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !SqlSourceStability.IsBuiltinDbf(source) .OR. !source:Exclusive .OR. ;
+               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !SqlSourceStability.HasStableFields(source) .OR. !source:Exclusive .OR. ;
                DbTransactionManager.CurrentLevel > 0 .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(source)
                 RETURN
             ENDIF

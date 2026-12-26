@@ -430,7 +430,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
     INTERNAL CONST MinCdxProbeRows := 1024 AS INT
 
     INTERNAL STATIC METHOD SupportsCdxProbes(rdd AS IRdd, records AS LONG) AS LOGIC
-        RETURN records >= MinCdxProbeRows .AND. (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP")
+        RETURN records >= MinCdxProbeRows .AND. SqlIndexHelper.SupportsBinaryKeyOptimization(rdd)
 
     INTERNAL STATIC METHOD FilterRemainingTerms(rdd AS IRdd, terms AS List<SqlSelectIndexSlot>, bitmap AS RecordBitmap) AS RecordBitmap
         IF !SqlWorkarea.RunIndexProbe(rdd, { =>

@@ -135,7 +135,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN IIF(best:Cost * 2 <= original:Cost, best, NULL)
 
     PRIVATE STATIC METHOD CanReorderIndex(rdd AS IRdd, order AS LONG, field AS RddFieldInfo) AS LOGIC
-        RETURN (rdd:Driver == "DBFCDX" .OR. rdd:Driver == "DBFVFP") .AND. !SqlCdxProbe.IsDescendingOrder(rdd, order) .AND. ;
+        RETURN SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .AND. !SqlCdxProbe.IsDescendingOrder(rdd, order) .AND. ;
             QueryOptimizer.HasExactFieldKey(rdd, order, field)
 
     PRIVATE STATIC METHOD JoinCountsOnly(query AS FoxSelectContext, scope AS SqlAliasScope, requireNonNullable := FALSE AS LOGIC) AS LOGIC

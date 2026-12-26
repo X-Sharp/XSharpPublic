@@ -278,7 +278,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 EXIT
             ENDIF
             IF inner == NULL
-                IF !SqlSourceStability.IsBuiltinDbf(source) .OR. !SqlSourceStability.IsBuiltinDbf(outer) .OR. !StableCorrelationSources(outer, source) .OR. ;
+                IF !SqlSourceStability.HasStableFields(source) .OR. !SqlSourceStability.HasStableFields(outer) .OR. !StableCorrelationSources(outer, source) .OR. ;
                    SqlIndexHelper.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. IsAggregateSelect(query)
                     RETURN FALSE
                 ENDIF

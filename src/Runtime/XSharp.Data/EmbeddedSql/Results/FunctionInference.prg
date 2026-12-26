@@ -392,7 +392,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         LOCAL source := NULL AS IRdd
         IF table != NULL
             source := SqlWorkarea.TryGetRdd(table)
-            IF !SqlSourceStability.IsBuiltinDbf(source) .OR. !SqlSourceStability.IsStableFieldSource(source, FALSE) .OR. ;
+            IF !SqlSourceStability.HasStableFields(source) .OR. !SqlSourceStability.IsStableFieldSource(source, FALSE) .OR. ;
                !SqlSubqueryPosition.TryEnter(table, OUT position, OUT VAR _)
                 RETURN FALSE
             ENDIF

@@ -20,6 +20,9 @@ PUBLIC CLASS SelectTests
             Assert.True(caps:HasFlag(SqlRddCapabilities.IndependentReaders))
             CheckResults(1)
             Assert.True(caps:HasFlag(SqlRddCapabilities.Write))
+            Assert.True(caps:HasFlag(SqlRddCapabilities.StableFields))
+            SELECT COUNT(1) AS total FROM items INTO CURSOR counts
+            Assert.Equal(3, (INT)FieldGet(1))
         })
         RETURN
 
@@ -101,6 +104,19 @@ PUBLIC CLASS SelectTests
             DbGoBottom()
             Assert.Equal(7, (INT)FieldGet(1))
             Assert.False(Deleted())
+        })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD StableCustomSource() AS VOID
+        SqlRddDrivers.Register(TYPEOF(StableRows), SqlRddCapabilities.StableFields)
+        SELF:RunWithDriver("DBF", { path =>
+            Assert.True(CoreDb.UseArea(TRUE, TYPEOF(StableRows), path, "items", FALSE, FALSE))
+            CheckResults(1)
+            SELECT COUNT(1) AS total FROM items INTO CURSOR counts
+            Assert.Equal(3, (INT)FieldGet(1))
+            SELECT COUNT(1) AS total FROM items WHERE id>1 INTO CURSOR filtered
+            Assert.Equal(2, (INT)FieldGet(1))
         })
         RETURN
 

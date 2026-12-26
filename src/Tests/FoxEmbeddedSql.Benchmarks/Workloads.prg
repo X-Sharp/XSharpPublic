@@ -5,6 +5,22 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+FUNCTION NtxAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    VAR path := System.IO.Path.Combine(SetDefault(), "ntx_data.dbf")
+    IF !DbCreate(path, {{"id", "N", 8, 0}}, "DBFNTX", TRUE, "ntx_data")
+        THROW Exception{"Cannot create DBFNTX source"}
+    ENDIF
+    FOR VAR row := 1 TO 20000
+        DbAppend()
+        FieldPut(1, row % 10000)
+    NEXT
+    DbCommit()
+    Console.WriteLine("  DBFNTX aggregate")
+    ReportBenchmark("SELECT COUNT(1) AS total FROM ntx_data INTO CURSOR hits", "hits", warmups, iterations, ;
+        { => VerifyResultCount(20000) }, FALSE)
+    RETURN
+
 FUNCTION SourceAndSchemaSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR setup_left (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))
     CREATE CURSOR setup_right (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))

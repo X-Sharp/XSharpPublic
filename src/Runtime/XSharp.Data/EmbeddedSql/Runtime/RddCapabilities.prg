@@ -93,14 +93,13 @@ PUBLIC STATIC CLASS SqlRddDrivers
             CASE "DBF"
             CASE "DBFCDX"
             CASE "DBFVFP"
-                RETURN SqlRddCapabilities.AutoOpen | SqlRddCapabilities.IndependentReaders | ;
-                    SqlRddCapabilities.Write | SqlRddCapabilities.StableFields
             CASE "DBFNTX"
             CASE "DBFDBT"
             CASE "DBFFPT"
             CASE "DBFMEMO"
             CASE "DBFMEMOCDX"
-                RETURN SqlRddCapabilities.AutoOpen | SqlRddCapabilities.IndependentReaders | SqlRddCapabilities.Write
+                RETURN SqlRddCapabilities.AutoOpen | SqlRddCapabilities.IndependentReaders | ;
+                    SqlRddCapabilities.Write | SqlRddCapabilities.StableFields
             END SWITCH
         ENDIF
         RETURN SqlRddCapabilities.None

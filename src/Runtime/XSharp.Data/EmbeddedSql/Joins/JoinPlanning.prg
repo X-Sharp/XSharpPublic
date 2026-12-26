@@ -190,7 +190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF scope == NULL .OR. scope:Parent != NULL .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
            query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
            !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
-           !SqlSourceStability.IsBuiltinDbf(outerRdd) .OR. !SqlSourceStability.IsBuiltinDbf(innerRdd) .OR. ;
+           !SqlSourceStability.HasStableFields(outerRdd) .OR. !SqlSourceStability.HasStableFields(innerRdd) .OR. ;
            (INT64)outerRdd:RecCount * (INT64)innerRdd:RecCount > Int32.MaxValue
             RETURN FALSE
         ENDIF

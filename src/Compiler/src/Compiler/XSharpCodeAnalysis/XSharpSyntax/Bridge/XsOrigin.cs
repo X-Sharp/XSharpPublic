@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.PooledObjects;
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
@@ -563,23 +564,23 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Build(bool skip)
         {
-            var offsets = new List<int>();
-            var ordinals = new List<int>();
-            var widths = new List<int>();
+            var offsets = ArrayBuilder<int>.GetInstance();
+            var ordinals = ArrayBuilder<int>.GetInstance();
+            var widths = ArrayBuilder<int>.GetInstance();
             int offset = 0;
             int ordinal = Ordinal;
             Collect(offsets, ordinals, widths, ref offset, ref ordinal, skip);
-            _offsets = offsets.ToArray();
-            _ordinals = ordinals.ToArray();
-            _widths = widths.ToArray();
+            _offsets = offsets.ToArrayAndFree();
+            _ordinals = ordinals.ToArrayAndFree();
+            _widths = widths.ToArrayAndFree();
             _end = ordinal;
             _table.SetStreamCount(Green, Ordinal, _end - Ordinal);
         }
 
-        private void Collect(List<int> offsets, List<int> ordinals, List<int> widths, ref int offset, ref int ordinal, bool skip)
+        private void Collect(ArrayBuilder<int> offsets, ArrayBuilder<int> ordinals, ArrayBuilder<int> widths, ref int offset, ref int ordinal, bool skip)
         {
             // no recursion: a chain of operators is as deep as it has operators (a + b + c + ...)
-            var open = new Stack<GreenNode>();
+            var open = ArrayBuilder<GreenNode>.GetInstance();
             open.Push(Green);
             bool root = true;
             while (open.Count > 0)
@@ -617,6 +618,7 @@ namespace XSharp.Syntax.Bridge
                 }
                 root = false;
             }
+            open.Free();
         }
     }
 

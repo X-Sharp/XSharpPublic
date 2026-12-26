@@ -750,6 +750,51 @@ namespace XSharp.Syntax.Tests
             => Assert.Empty(CompileErrors("FUNCTION F(c AS LOGIC, x AS STRING) AS STRING\r\n" + start + string.Concat(Enumerable.Repeat(next, 5000)) + "\r\nRETURN x\r\n", 1024 * 1024));
 
         /// <summary>
+        /// The work for a chain or for nested code grows with its length, not with the square of it: the tokens of an inner node are
+        /// not counted again for every node around it. Measured by the allocated memory, which does not depend on the load of the machine.
+        /// </summary>
+        [Theory]
+        [InlineData("x := x", " + x", "", 1000)]
+        [InlineData("x := c", " .AND. c", "", 1000)]
+        [InlineData("", "x := ", "x", 200)]
+        [InlineData("x := ", "(", "x", 200, ")")]
+        [InlineData("", "IF c\r\n", "x := x\r\n", 150, "ENDIF\r\n")]
+        public void LongChain_WorkGrowsWithItsLength(string start, string next, string middle, int count, string close = "")
+        {
+            var options = LexParity.OptionsFor("VO", new[] { "parser:xs", "lexer:native", "r:XSharp.Core.dll", "r:XSharp.RT.dll" }, noStdDef: true);
+            long Allocated(int n)
+            {
+                var source = "FUNCTION F(c AS LOGIC, x AS STRING) AS STRING\r\n" + start + string.Concat(Enumerable.Repeat(next, n)) + middle
+                    + string.Concat(Enumerable.Repeat(close, n)) + "\r\nRETURN x\r\n";
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                var tree = SyntaxFactory.ParseSyntaxTree(source, options, "chain.prg");
+                long after = GC.GetAllocatedBytesForCurrentThread();
+                Assert.Empty(tree.GetDiagnostics());
+                return after - before;
+            }
+            long one = 0, two = 0;
+            Exception? failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    Allocated(count);       // what is allocated only once
+                    long empty = Allocated(1);
+                    one = Allocated(count) - empty;
+                    two = Allocated(2 * count) - empty;
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                }
+            }, 16 * 1024 * 1024);       // a Debug build needs more stack for the nested code
+            thread.Start();
+            thread.Join();
+            Assert.True(failure == null, failure?.ToString());
+            Assert.True(two < 2.6 * one, $"{count}: {one / 1024} KB, {2 * count}: {two / 1024} KB, factor {(double)two / one:n2}");
+        }
+
+        /// <summary>
         /// Nesting within the limit on a thread with less stack than the limit is made for: an error as well, no fallback to ANTLR
         /// and no end of the process.
         /// </summary>

@@ -36,13 +36,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD InstallNewTable(swap AS SqlTableFileSwap, database AS DbcDatabase, ;
         path AS STRING, aliasName AS STRING, alternatePath := NULL AS STRING) AS VOID
         swap:Prepare(database, alternatePath)
-        CheckNewTable(path, aliasName)
+        CheckNewTable(path, aliasName, Path.GetExtension(swap:OldMemo))
         swap:InstallStagedFiles()
         RETURN
 
     // Shared SQL has no SAFETY switch. Never replace a persistent destination,
     // including an unrelated memo or structural index with the same base name.
-    PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING) AS VOID
+    PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING, memoExtension AS STRING) AS VOID
         IF !SqlCommandPolicy.RequiresFreeTables
             VAR existing := DbTableFileSwap.FindOpenTable(path)
             IF SqlCursor.GetStorage(existing) != NULL
@@ -61,6 +61,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // The shared swap checks FPT and CDX. Never adopt existing classic companions.
         CheckAbsentCompanion(Path.ChangeExtension(path, ".dbt"))
         CheckAbsentCompanion(Path.ChangeExtension(path, ".ntx"))
+        // A DBV can be a standalone DBFBLOB file. Only DBV output claims this path.
+        IF memoExtension == ".dbv"
+            CheckAbsentCompanion(Path.ChangeExtension(path, memoExtension))
+        ENDIF
         RETURN
 
     PRIVATE STATIC METHOD CheckAbsentCompanion(path AS STRING) AS VOID

@@ -294,7 +294,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"NAME requires a database table"}
             ENDIF
             table:Free := TRUE
-            CheckNewTable(path, aliasName)
+            CheckNewTable(path, aliasName, driver:SwapMemoExtension)
         ENDIF
         VAR database := SqlCommandPolicy.ActiveDatabase
         IF database != NULL .AND. !table:Free

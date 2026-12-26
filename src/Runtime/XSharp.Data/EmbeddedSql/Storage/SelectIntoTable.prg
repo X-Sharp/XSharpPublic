@@ -57,7 +57,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     openAlias := longTableName
                 ENDIF
             ENDIF
-            CheckNewTable(tablePath, openAlias)
+            CheckNewTable(tablePath, openAlias, driver:SwapMemoExtension)
             openAlias := SqlDatabaseAdapter.DestinationAlias(openAlias, tablePath)
             DbSchemaChange.CheckPending(tablePath)
             SqlTableCatalog.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)

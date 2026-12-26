@@ -1,8 +1,10 @@
 ﻿USING System
+USING System.Collections.Concurrent
 USING System.IO
 USING System.Reflection
 USING Xunit
 USING XSharp
+USING XSharp.Data.Sql
 USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
@@ -112,7 +114,7 @@ FUNCTION CheckCursorDriver(driver AS STRING) AS VOID
     Assert.False(File.Exists(cursorPath))
     SELECT QueryResult
     Assert.Equal(42, (INT)FieldGet(1))
-    IF driver == "DBFMEMO"
+    IF driver == "DBFBLOB"
         Assert.ThrowsAny<Exception>({ =>
             CREATE TABLE invalid (id N(8))
         })
@@ -223,10 +225,117 @@ FUNCTION CheckClassicRestrictions(driver AS STRING) AS VOID
         Assert.False(Used(target))
     NEXT
     Assert.Equal(5, Directory.GetFiles(SetDefault()):Length)
+    VAR blob := System.IO.Path.Combine(SetDefault(), "standalone.dbv")
+    Assert.True(DbCreate(blob, {{"id", "N", 8, 0}}, "DBFBLOB", TRUE, "blobfile"))
+    DbCloseArea()
+    DbSelectArea("inputs")
+    VAR contents := Convert.ToBase64String(File.ReadAllBytes(blob))
+    IF driver:StartsWith("DBFMEMO")
+        RuntimeState.Tally := 23
+        Assert.ThrowsAny<Exception>({ =>
+            CREATE TABLE standalone (id N(8))
+        })
+        Assert.ThrowsAny<Exception>({ =>
+            SELECT id FROM inputs INTO TABLE standalone
+        })
+        Assert.False(Used("standalone"))
+        Assert.Equal(23, RuntimeState.Tally)
+        Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+        Assert.Equal(6, Directory.GetFiles(SetDefault()):Length)
+    ELSE
+        CREATE TABLE standalone (id N(8))
+        ReopenOutput(driver, "standalone")
+    ENDIF
+    Assert.Equal(contents, Convert.ToBase64String(File.ReadAllBytes(blob)))
+    RETURN
+
+FUNCTION CheckDbvOutput(driver AS STRING) AS VOID
+    VAR nativePath := System.IO.Path.Combine(SetDefault(), "reference.dbf")
+    VAR memo := System.IO.Path.ChangeExtension(nativePath, ".dbv")
+    VAR sample := "café" + Chr(26) + "after"
+    VAR original := RuntimeState.GetValue<STRING>(Set.MemoExt)
+    TRY
+        RuntimeState.SetValue(Set.MemoExt, ".custom")
+        Assert.True(DbCreate(nativePath, {{"id", "N", 8, 0}, {"note", "M", 10, 0}, {"extra", "M", 10, 0}}, driver, TRUE, "reference"))
+        DbAppend()
+        FieldPut(1, 1)
+        FieldPut(2, sample)
+        FieldPut(3, Replicate("z", 8192))
+        Assert.Equal(".custom", RuntimeState.GetValue<STRING>(Set.MemoExt))
+        Assert.Equal(memo:ToUpperInvariant(), ((FileStream)RuntimeState.Workareas:CurrentWorkarea:Info(DBI_MEMOSTREAM, NULL)):Name:ToUpperInvariant())
+    FINALLY
+        RuntimeState.SetValue(Set.MemoExt, original)
+    END TRY
+    ReopenOutput(driver, "reference")
+    Assert.Equal(10, RuntimeState.Workareas:CurrentWorkarea:GetField(2):Length)
+    Assert.Equal(sample, (STRING)FieldGet(2))
+    Assert.Equal(Replicate("z", 8192), (STRING)FieldGet(3))
+    LOCAL layout := DbStruct() AS ARRAY
+    CREATE TABLE replicated FREE FROM ARRAY layout
+    Assert.Equal((INT)ALen(layout), (INT)FCount())
+    INSERT INTO replicated SELECT * FROM reference
+    ReopenOutput(driver, "replicated")
+    Assert.Equal(sample, (STRING)FieldGet(2))
+    UPDATE replicated SET note="first", extra="" WHERE id=1
+    UPDATE replicated SET note=note+" update" WHERE id=1
+    ReopenOutput(driver, "replicated")
+    Assert.Equal("first update", (STRING)FieldGet(2))
+    Assert.Equal("", (STRING)FieldGet(3))
+    SELECT * FROM reference INTO DBF copied
+    ReopenOutput(driver, "copied")
+    Assert.Equal(sample, (STRING)FieldGet(2))
+    Assert.Equal(Replicate("z", 8192), (STRING)FieldGet(3))
+    SELECT * FROM reference WHERE id<0 INTO TABLE emptycopy
+    ReopenOutput(driver, "emptycopy")
+    Assert.Equal(0, (INT)RecCount())
+    Assert.Equal(10, RuntimeState.Workareas:CurrentWorkarea:GetField(3):Length)
+    TRY
+        RddSetDefault("DBFFPT")
+        SELECT * FROM reference INTO TABLE fptcopy
+        ReopenOutput("DBFFPT", "fptcopy")
+        Assert.Equal(sample, (STRING)FieldGet(2))
+    FINALLY
+        RddSetDefault(driver)
+    END TRY
+    SELECT * FROM fptcopy INTO TABLE dbvcopy
+    ReopenOutput(driver, "dbvcopy")
+    Assert.Equal(sample, (STRING)FieldGet(2))
+    DbCloseAll()
+    CheckDbvHeaders(nativePath)
+
+    // Existing applications can already supply their own storage for either driver.
+    VAR registration := RegisteredRDD.Find(driver):RddType
+    VAR field := TYPEOF(SqlRddDrivers):GetField("factories", BindingFlags.Static | BindingFlags.NonPublic)
+    VAR factories := (ConcurrentDictionary<Type, SqlTableFactory>)field:GetValue(NULL)
+    SqlRddDrivers.RegisterStorage(registration, { name, aliasName, fields =>
+        THROW InvalidOperationException{"Custom DBV storage"}
+    })
+    TRY
+        VAR failure := Assert.ThrowsAny<Exception>({ =>
+            CREATE TABLE customout (id N(8))
+        })
+        Assert.Contains("Custom DBV storage", failure:ToString())
+        failure := Assert.ThrowsAny<Exception>({ =>
+            SELECT id FROM reference INTO TABLE customout
+        })
+        Assert.Contains("Custom DBV storage", failure:ToString())
+    FINALLY
+        factories:TryRemove(registration, OUT VAR _)
+    END TRY
+    RETURN
+
+FUNCTION CheckDbvHeaders(nativePath AS STRING) AS VOID
+    VAR header := File.ReadAllBytes(nativePath)
+    FOREACH VAR name IN <STRING>{"replicated", "copied", "emptycopy", "dbvcopy"}
+        VAR output := File.ReadAllBytes(System.IO.Path.Combine(SetDefault(), name + ".dbf"))
+        Assert.Equal(header[1], output[1])
+        Assert.Equal(Convert.ToBase64String(header, 32, 96), Convert.ToBase64String(output, 32, 96))
+        Assert.True(File.Exists(System.IO.Path.Combine(SetDefault(), name + ".dbv")))
+    NEXT
     RETURN
 
 FUNCTION CheckClassicMemos(driver AS STRING) AS VOID
-    VAR ext := IIF(driver == "DBFNTX" .OR. driver == "DBFDBT", ".dbt", ".fpt")
+    VAR ext := IIF(driver == "DBFNTX" .OR. driver == "DBFDBT", ".dbt", IIF(driver:StartsWith("DBFMEMO"), ".dbv", ".fpt"))
     VAR memoSetting := RuntimeState.GetValue<STRING>(Set.MemoExt)
     TRY
         RuntimeState.SetValue(Set.MemoExt, ".custom")
@@ -310,7 +419,7 @@ FUNCTION CheckClassicRecovery(driver AS STRING) AS VOID
             VAR failure := Assert.ThrowsAny<Exception>({ =>
                 IF point != "copy"
                     CREATE TABLE broken (id N(8), note M)
-                ELSEIF driver == "DBFCDX"
+                ELSEIF driver == "DBFCDX" .OR. driver:StartsWith("DBFMEMO")
                     SELECT * FROM recovery INTO TABLE broken
                 ELSE
                     SELECT id FROM recovery INTO TABLE broken
@@ -325,6 +434,28 @@ FUNCTION CheckClassicRecovery(driver AS STRING) AS VOID
         Assert.Equal(42, RuntimeState.Tally)
         Assert.Empty(Directory.GetFiles(SetDefault()))
     NEXT
+    IF driver:StartsWith("DBFMEMO")
+        VAR late := System.IO.Path.Combine(SetDefault(), "broken.dbv")
+        LOCAL collision := { op, filename =>
+            IF op == "create.stage"
+                File.WriteAllText(late, "keep")
+            ENDIF
+        } AS Action<STRING, STRING>
+        TRY
+            fault:SetValue(NULL, collision)
+            VAR error := Assert.ThrowsAny<Exception>({ =>
+                CREATE TABLE broken (id N(8), note M)
+            })
+            Assert.Contains("companion already exists", error:Message)
+        FINALLY
+            fault:SetValue(NULL, NULL)
+        END TRY
+        Assert.Equal("keep", File.ReadAllText(late))
+        Assert.Single(Directory.GetFiles(SetDefault()))
+        Assert.False(Used("broken"))
+        Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+        Assert.Equal(42, RuntimeState.Tally)
+    ENDIF
     RETURN
 
 END NAMESPACE

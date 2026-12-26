@@ -93,6 +93,8 @@ SqlRddDrivers.Register(TYPEOF(MyRows), SqlRddCapabilities.AutoOpen | ;
 
 For shared CREATE TABLE and SELECT INTO TABLE, call `SqlRddDrivers.RegisterStorage(TYPEOF(MyRows), factory)`. The factory receives the requested name, alias and field definitions. Reject unsupported schemas before allocating resources. Return an `ISqlTableStage` with an empty private work area under that alias. SQL populates, flushes and positions it. `Publish()` must atomically create the destination and refuse replacement. `Dispose()` cleans up an unpublished stage or leaves the published area open. The provider owns recovery, including cleanup if the factory throws. This API covers free tables without database rules, keys, explicit code pages or durable schema journaling.
 
+For DBFMEMO and DBFMEMOCDX, SQL uses the native DBV format when no storage factory is registered. The classic table writer stages and installs the DBF and DBV together. It checks for an existing DBV before staging and again before installation because the same path can hold an independent DBFBLOB file. This output adapter leaves FoxPro locking and cursor storage unchanged.
+
 DBFNTX and opted-in drivers can use simple ascending, complete, unscoped, nonunique orders on dates and whole numeric fields up to nine digits. SQL retains the predicate after candidate selection. Equality, IN, ranges and index joins use typed keys. SQL falls back for unsupported key shapes or values. Binary keys, CDX ranges and NULL probes require the separate `IDbIndexCapabilities` contract.
 
 ## Source map

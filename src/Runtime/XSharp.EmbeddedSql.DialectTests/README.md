@@ -90,19 +90,19 @@ Open SDF, DELIM, CSV and TSV readers with a field layout before querying them. C
 
 CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE or DBF create a free table using the default RDD at the start of the statement. The new table stays selected. SQL leaves the default unchanged. Existing tables keep their original driver. FoxPro continues to use DBFVFP for SQL output.
 
-| Output | DBF | DBFDBT, DBFNTX | DBFFPT, DBFCDX | DBFVFP |
-|---|---|---|---|---|
-| Character, Numeric, Date, Logical | Yes | Yes | Yes | Yes |
-| CREATE TABLE with text Memo | No | DBT | FPT | FPT |
-| SELECT INTO TABLE with text Memo | No | DBT | FPT | FPT |
-| Nullable or extended VFP fields | No | No | No | Yes |
-| UNIQUE, AUTOINC or explicit CODEPAGE | No | No | No | Yes |
-| Durable schema journal | No | No | No | Yes |
+| Output | DBF | DBFDBT, DBFNTX | DBFFPT, DBFCDX | DBFMEMO, DBFMEMOCDX | DBFVFP |
+|---|---|---|---|---|---|
+| Character, Numeric, Date, Logical | Yes | Yes | Yes | Yes | Yes |
+| CREATE TABLE with text Memo | No | DBT | FPT | DBV | FPT |
+| SELECT INTO TABLE with text Memo | No | DBT | FPT | DBV | FPT |
+| Nullable or extended VFP fields | No | No | No | No | Yes |
+| UNIQUE, AUTOINC or explicit CODEPAGE | No | No | No | No | Yes |
+| Durable schema journal | No | No | No | No | Yes |
 
-`CAVODBF` is an alias for DBF. DBFMEMO and DBFMEMOCDX require DBV companion handling and have no built-in output adapter. Other drivers require a registered storage factory. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
+`CAVODBF` is an alias for DBF. A registered storage factory for DBFMEMO or DBFMEMOCDX takes precedence over built-in DBV output. Other drivers require a registered storage factory. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
 
-- These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing tables, conflicting aliases and orphaned DBT, FPT, NTX or CDX files.
-- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Classic DBT and FPT memo pointers occupy ten bytes. SQL rejects DBT memo values containing CHR(26) because this byte ends the memo.
+- These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing tables, conflicting aliases and orphaned DBT, FPT, NTX or CDX files. DBFMEMO and DBFMEMOCDX also reject a matching DBV file, even for a table without memos. This protects standalone DBFBLOB files.
+- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Classic DBT, FPT and DBV memo pointers occupy ten bytes. SQL rejects DBT memo values containing CHR(26) because this byte ends the memo.
 - SQL checks the result schema even for empty results. COUNT(*) produces a nonnullable Numeric field. SUM, AVG and outer joins can produce nullable fields. Use an explicit conversion such as `CAST(SUM(qty) AS N(16,2) NOT NULL) AS total` when the result must be numeric and a NULL should raise an error.
 
 DBC name resolution, database-backed schemas, views, relationships and transaction commands remain FoxPro features.

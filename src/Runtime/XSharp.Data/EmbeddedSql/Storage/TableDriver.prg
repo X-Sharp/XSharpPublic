@@ -22,6 +22,8 @@ INTERNAL SEALED CLASS SqlTableDriver
 
     PRIVATE STATIC INITONLY dbt := SqlTableDriver{"DBFDBT", ".dbt"} AS SqlTableDriver
     PRIVATE STATIC INITONLY fpt := SqlTableDriver{"DBFFPT", ".fpt"} AS SqlTableDriver
+    PRIVATE STATIC INITONLY dbv := SqlTableDriver{"DBFMEMO", ".dbv"} AS SqlTableDriver
+    PRIVATE STATIC INITONLY dbvCdx := SqlTableDriver{"DBFMEMOCDX", ".dbv"} AS SqlTableDriver
     INTERNAL INITONLY Factory AS SqlTableFactory
     INTERNAL INITONLY Name AS STRING
     PRIVATE INITONLY memoExtension AS STRING
@@ -42,6 +44,13 @@ INTERNAL SEALED CLASS SqlTableDriver
             IF registration?:RddType != NULL .AND. SqlRddDrivers.factories:TryGetValue(registration:RddType, OUT VAR factory)
                 RETURN SqlTableDriver{name, NULL, factory}
             ENDIF
+            // Prefer existing storage factories. TryResolve also selects legacy FoxPro locks.
+            SWITCH name:ToUpperInvariant()
+            CASE "DBFMEMO"
+                RETURN dbv
+            CASE "DBFMEMOCDX"
+                RETURN dbvCdx
+            END SWITCH
             THROW Error{"Unsupported SQL target driver: " + name}
         ENDIF
         RETURN driver
@@ -114,12 +123,13 @@ INTERNAL SEALED CLASS SqlTableDriver
     INTERNAL METHOD CheckStagedMemo(staged AS IRdd, path AS STRING) AS VOID
         // DBT storage also accepts a process-wide DBI_MEMOEXT override. Its value
         // is exposed only after the driver has opened a memo stream.
-        IF SELF:memoExtension == ".dbt" .AND. staged:Info(DBI_MEMOSTREAM, NULL) IS FileStream VAR memo
+        IF (SELF:memoExtension == ".dbt" .OR. SELF:memoExtension == ".dbv") .AND. ;
+            staged:Info(DBI_MEMOSTREAM, NULL) IS FileStream VAR memo
             VAR actual := memo:Name
             VAR stage := Path.GetFullPath(path)
             IF !String.Equals(actual, Path.ChangeExtension(stage, SELF:memoExtension), StringComparison.OrdinalIgnoreCase)
                 SqlTableFiles.CloseOwned(staged)
-                IF actual:StartsWith(Path.ChangeExtension(stage, ""), StringComparison.OrdinalIgnoreCase)
+                IF SELF:memoExtension == ".dbt" .AND. actual:StartsWith(Path.ChangeExtension(stage, ""), StringComparison.OrdinalIgnoreCase)
                     DbTableFileSwap.Retry({ => File.Delete(actual) })
                 ENDIF
                 THROW Error{"Unsupported SQL memo extension: " + Path.GetExtension(actual)}

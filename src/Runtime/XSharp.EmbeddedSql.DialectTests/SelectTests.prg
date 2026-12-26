@@ -283,32 +283,38 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("CAVODBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
-    [InlineData("DBFDBT"), InlineData("DBFFPT")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD PersistentOutputs(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckPersistentOutputs(IIF(driver == "CAVODBF", "DBF", driver)) })
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
-    [InlineData("DBFDBT"), InlineData("DBFFPT")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD ClassicRestrictions(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicRestrictions(driver) })
         RETURN
 
     [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
-    [InlineData("DBFDBT"), InlineData("DBFFPT")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD ClassicMemos(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicMemos(driver) })
         RETURN
 
     [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
-    [InlineData("DBFDBT"), InlineData("DBFFPT")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD ClassicRecovery(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicRecovery(driver) })
         RETURN
 
-    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFMEMO")];
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFBLOB")];
+    [InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD CursorDriver(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckCursorDriver(driver) })
+        RETURN
+
+    [Theory, InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
+    PUBLIC METHOD DbvOutput(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckDbvOutput(driver) })
         RETURN
 
     [Fact];

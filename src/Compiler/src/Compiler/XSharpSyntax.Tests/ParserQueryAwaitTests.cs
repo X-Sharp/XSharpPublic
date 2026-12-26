@@ -248,8 +248,10 @@ namespace XSharp.Syntax.Tests
                 Assert.Contains("Cast[INT, Name]", TreeDump.Shape(Query(query)));
             }
             Assert.Equal("Invocation[Name, Args(1)]", Shape("Foo(FROM c IN l SELECT (INT) group)"));
-            // ASCENDING / DESCENDING end an ordering with nothing behind them: no operand (ok/ok)
-            Assert.Equal("Query[From(c IN Name), OrderBy(Paren[Name] DESCENDING), Select(Name)]", TreeDump.Shape(Query("FROM c IN l ORDERBY (INT) descending SELECT c")));
+            // ASCENDING / DESCENDING end an ordering with nothing behind them: the operand only of a cast to a type keyword, which is no value itself
+            Assert.Equal("Query[From(c IN Name), OrderBy(Paren[Name] DESCENDING), Select(Name)]", TreeDump.Shape(Query("FROM c IN l ORDERBY (d) descending SELECT c")));
+            Assert.Equal("Query[From(c IN Name), OrderBy(Cast[INT, Name]), Select(Name)]", TreeDump.Shape(Query("FROM c IN l ORDERBY (INT) descending SELECT c")));
+            Assert.Equal("Query[From(c IN Name), OrderBy(Cast[INT, Name] DESCENDING), Select(Name)]", TreeDump.Shape(Query("FROM c IN l ORDERBY (INT) descending DESCENDING SELECT c")));
         }
 
         /// <summary>A query starts only at FROM followed by an identifier and IN (or AS type IN); otherwise FROM is a name (probes q12, q13, q24).</summary>

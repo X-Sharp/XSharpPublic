@@ -515,7 +515,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// XSharp.g4 <c>initializerMember: Init=complexInitExpr | Expr=expression</c>; <c>complexInitExpr: LCURLY Members+=initializerMember
-        /// (COMMA Members+=initializerMember)* RCURLY</c> (a nested brace list is a complexInitExpr, which comes first).
+        /// (COMMA Members+=initializerMember)* RCURLY</c> (a nested brace list is a complexInitExpr, which comes first; with an omitted
+        /// element, {1, , 2}, it is a literal array).
         /// </summary>
         private XP.InitializerMemberContext InitializerMember(ParserRuleContext parent, ExpressionSyntax e)
         {
@@ -529,7 +530,7 @@ namespace XSharp.Syntax.Bridge
             {
                 (open, close, nested, complex) = (ci.OpenBraceToken, ci.CloseBraceToken, ci.Elements, true);
             }
-            else if (e is LiteralArrayExpressionSyntax la && !Present(la.LessThanToken) && la.Elements.Count > 0)
+            else if (e is LiteralArrayExpressionSyntax la && !Present(la.LessThanToken) && la.Elements.Count > 0 && !HasOmittedElement(la))
             {
                 throw Gap("initializerMember", "literal array as complexInitExpr");
             }
@@ -555,6 +556,18 @@ namespace XSharp.Syntax.Bridge
                 ctx.Expr = ChildExpr(ctx, e);
             }
             return Exit(ctx);
+        }
+
+        private static bool HasOmittedElement(LiteralArrayExpressionSyntax array)
+        {
+            for (int i = 0; i < array.Elements.Count; i++)
+            {
+                if (array.Elements[i]!.Expression is null or OmittedExpressionSyntax)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // ---------------------------------------------------------------- statements: SWITCH, local functions, YIELD

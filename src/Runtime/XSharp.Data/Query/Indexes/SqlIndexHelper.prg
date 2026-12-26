@@ -594,6 +594,12 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         IF oRdd IS IDbIndexCapabilities VAR caps
             RETURN caps:HasCompleteOrderCoverage((INT)orderNumber, FALSE, OUT VAR _)
         ENDIF
+        // NTX key counting can navigate after an unchecked GoCold. Surface a
+        // pending write failure before asking the driver to count the order.
+        RuntimeState.LastRddError := NULL
+        IF !oRdd:GoCold()
+            SqlWorkarea.ThrowRddError("Save index source", oRdd:Alias)
+        ENDIF
         LOCAL savedDeleted := SetDeleted() AS LOGIC
         TRY
             SetDeleted(FALSE)

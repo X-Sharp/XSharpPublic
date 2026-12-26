@@ -70,6 +70,31 @@ flowchart TD
 - [`SQLParser.FromCommand`](../Parser/Sql/SQLParser.prg) handles macro expansion and tokenization for SQL text. Some forms, including `INSERT VALUES`, can pass values already evaluated by the host. Preserve that evaluation boundary.
 - XSharp.Data references [Core](../../XSharp.Core/) and [RT](../../XSharp.RT/). It uses contracts such as `IRdd` and `DbStatementReads` to work with the data session. [Concrete RDDs](../../XSharp.Rdd/) implement physical operations. Keep the shared path usable without XSharp.VFP.
 
+### RDD capabilities
+
+An open work area can supply SELECT without a SQL registration. It must provide ordinary IRdd schema, value and navigation operations, including stable record numbers and position restoration. SQL snapshots duplicate references when independent readers are unavailable. [MemoryRows.prg](../../XSharp.EmbeddedSql.DialectTests/MemoryRows.prg) shows a fileless source, writable driver and storage stage.
+
+Register optional guarantees once, before executing SQL. [SqlRddDrivers](Runtime/RddCapabilities.prg) uses the concrete type. Register each subclass separately. Identical registrations are safe to repeat and conflicting ones fail. A SQL registration does not register a name with the work-area manager.
+
+```xsharp
+RegisteredRDD.Add(RegisteredRDD{"MYROWS", TYPEOF(MyRows)})
+SqlRddDrivers.Register(TYPEOF(MyRows), SqlRddCapabilities.AutoOpen | ;
+    SqlRddCapabilities.StableFields | SqlRddCapabilities.Insert)
+```
+
+| Capability | Contract |
+|---|---|
+| AutoOpen | The default RDD can open named sources read-only. Closed write targets also require permission for the operation. |
+| IndependentReaders | A shared source can flush and reopen its full path read-only with independent navigation. |
+| Sequential | The source can restart at the first row, reports an exact count and supports forward skips. SQL copies all rows before execution and returns the reader to the saved row. |
+| Insert, Update, Delete | Shared commands can perform each declared operation on a writable area. Write grants all three. Implement the corresponding append, field, delete, flush and shared locking operations. |
+| StableFields | Repeated reads are interchangeable and physical counts and record numbers are reliable. SQL may omit or reuse reads. Filters, relations, sharing and transactions still constrain eligibility. |
+| TypedSeek | The driver provides accurate order metadata, coverage counts, ordinary typed seeks including soft and last seeks, and ordered skips in both directions. SQL verifies eligible orders before use. |
+
+For shared CREATE TABLE and SELECT INTO TABLE, call `SqlRddDrivers.RegisterStorage(TYPEOF(MyRows), factory)`. The factory receives the requested name, alias and field definitions. Reject unsupported schemas before allocating resources. Return an `ISqlTableStage` with an empty private work area under that alias. SQL populates, flushes and positions it. `Publish()` must atomically create the destination and refuse replacement. `Dispose()` cleans up an unpublished stage or leaves the published area open. The provider owns recovery, including cleanup if the factory throws. This API covers free tables without database rules, keys, explicit code pages or durable schema journaling.
+
+DBFNTX and opted-in drivers can use simple ascending, complete, unscoped, nonunique orders on dates and whole numeric fields up to nine digits. SQL retains the predicate after candidate selection. Equality, IN, ranges and index joins use typed keys. SQL falls back for unsupported key shapes or values. Binary keys, CDX ranges and NULL probes require the separate `IDbIndexCapabilities` contract.
+
 ## Source map
 
 Start in [XSharp.Data](../). The internal static `SqlEngine` in `XSharp.Data.Sql` and the public `QueryOptimizer` in `XSharp.Data.Query` are both partial classes. Use the directory map to find the part that owns a decision. Folder names describe responsibilities independently of namespace. For example, [`SqlAliasScope`](Expressions/AliasScope.prg) resolves names in nested queries. Its file lives under `Expressions` and its namespace is `XSharp.Parsers`.

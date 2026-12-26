@@ -1379,17 +1379,24 @@ PUBLIC CLASS SqlSafetyTests
             CREATE CURSOR policy_open (id I)
             INSERT INTO policy_open VALUES (1)
             VAR source := RuntimeState.Workareas:CurrentWorkarea
-            __SqlSelectCommon("SELECT SqlCheckNestedPolicy(id) AS observed FROM policy_open INTO CURSOR policy_result")
-            Check.Equal(1, (INT)FieldGet(1))
-            Check.False(Used("policy_closed"))
-            Check.False(Used("policy_nested"))
-            Check.Equal(2, RuntimeState.Workareas:OpenAliases:Count)
-            DbCloseArea()
-            DbSelectArea("policy_open")
-            Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
-            SELECT id FROM policy_closed INTO CURSOR policy_result
-            Check.Equal(17, (INT)FieldGet(1))
-            Check.False(Used("policy_closed"))
+            VAR optionName := "XSharp.EmbeddedSql.RequireOpenAliases"
+            AppContext.TryGetSwitch(optionName, OUT VAR old)
+            TRY
+                AppContext.SetSwitch(optionName, TRUE)
+                __SqlSelectCommon("SELECT SqlCheckNestedPolicy(id) AS observed FROM policy_open INTO CURSOR policy_result")
+                Check.Equal(1, (INT)FieldGet(1))
+                Check.False(Used("policy_closed"))
+                Check.False(Used("policy_nested"))
+                Check.Equal(2, RuntimeState.Workareas:OpenAliases:Count)
+                DbCloseArea()
+                DbSelectArea("policy_open")
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                SELECT id FROM policy_closed INTO CURSOR policy_result
+                Check.Equal(17, (INT)FieldGet(1))
+                Check.False(Used("policy_closed"))
+            FINALLY
+                AppContext.SetSwitch(optionName, old)
+            END TRY
         }, disabled)
         RETURN
 

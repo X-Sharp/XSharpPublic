@@ -106,6 +106,8 @@ VFP can return an overflow marker in a cursor cell. X# raises `OverflowException
 
 ## SQL targets and failed result replacement
 
+SQL uses open aliases first. Closed free tables use the default RDD at statement entry. Choose the driver that matches the table's memo and index formats, or open the table explicitly. Database members and FoxPro SQL output continue to use DBFVFP. See [RDD capabilities](../XSharp.Data/EmbeddedSql/README.md#rdd-capabilities) for driver registration and index eligibility, and [shared commands](../XSharp.EmbeddedSql.DialectTests/README.md) for the other dialects.
+
 Explicit file paths identify physical files. If another DBF already uses the requested alias, SQL opens the requested DBF under an unused alias. Use ALIAS() to obtain the selected result name. VFP 9 can open two databases with the same filename in different directories. X# rejects the second explicit path if the database manager cannot open it independently. Close the conflicting database first.
 
 For SELECT INTO CURSOR, a source or column validation failure before replacement leaves an existing cursor intact. Grouped SELECT checks projections, HAVING and ORDER BY before replacing the target. UNION checks its final ORDER BY after replacement starts, so an invalid result ordinal closes the target. Once replacement starts, a failure closes the target, including when it was also a source. This matches VFP 9. Use a separate result alias if the old cursor must survive a failed query. SELECT INTO ARRAY reads the result completely before resizing an existing array. Empty results leave the array unchanged.

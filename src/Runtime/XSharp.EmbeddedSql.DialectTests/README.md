@@ -2,7 +2,7 @@
 
 The standard X# headers provide SELECT, INSERT, UPDATE, DELETE, CREATE CURSOR, CREATE TABLE, ALTER TABLE and DROP TABLE. Reference XSharp.Core, XSharp.RT, XSharp.Data, XSharp.Rdd and XSharp.MacroCompiler. Use matching compiler, header and runtime builds. XSharp.VFP is optional.
 
-Open aliases take precedence. SQL opens a closed free source read-only through the default RDD selected at statement entry and closes its reader afterwards. Set the AppContext switch `XSharp.EmbeddedSql.RequireOpenAliases` to restore the previous alias-only behavior. Existing write targets must be open unless `XSharp.EmbeddedSql.OpenWriteTargets` is enabled. An automatically opened write target stays open. The alias-only switch takes precedence. INSERT, UPDATE and DELETE support DBF, DBFNTX, DBFCDX and DBFVFP. Targets must be writable.
+Open aliases take precedence. SQL opens a closed free source read-only through the default RDD selected at statement entry and closes its reader afterwards. Set the AppContext switch `XSharp.EmbeddedSql.RequireOpenAliases` to restore the previous alias-only behavior. Existing write targets must be open unless `XSharp.EmbeddedSql.OpenWriteTargets` is enabled. An automatically opened write target stays open. The alias-only switch takes precedence. INSERT, UPDATE and DELETE accept writable DBF, DBFDBT, DBFFPT, DBFNTX, DBFCDX, DBFVFP, DBFMEMO and DBFMEMOCDX targets. Custom drivers can opt in per operation.
 
 ```xsharp
 FUNCTION ProcessInvoices(minimum AS INT) AS VOID
@@ -71,9 +71,11 @@ The parser also recognizes the following scalar calls. Their availability and be
 | Work areas | DELETED, RECNO, RECCOUNT, BOF, EOF, FOUND, ALIAS, SELECT, USED |
 | Runtime and evaluation | TYPE, SYS, RAND, EVAL, EVALUATE, EXECSCRIPT |
 
-## Reading additional drivers
+## Reading other drivers
 
-The shared SELECT tests exercise open DBFDBT, DBFFPT, DBFMEMO and DBFMEMOCDX tables alongside DBF, DBFNTX, DBFCDX and DBFVFP. They also run against a standalone in-memory Workarea without a backing file. The tests cover joins, grouping, subqueries, empty results and failures with optimization enabled and disabled.
+A custom driver can supply SELECT from an open work area without a physical file. SQL can snapshot the rows for a self-join. See [RDD capabilities](../XSharp.Data/EmbeddedSql/README.md#rdd-capabilities) for registration, writes, custom output and index access.
+
+Open SDF, DELIM, CSV and TSV readers with a field layout before querying them. CSV and TSV consume the header. SQL snapshots these sequential readers from the first record and restores the original position. A nonempty reader must be positioned on a row. See [TextSource](SelectTests.prg) for the `CoreDb.Create` open-only call.
 
 ## Cursors and free tables
 
@@ -88,7 +90,7 @@ The shared SELECT tests exercise open DBFDBT, DBFFPT, DBFMEMO and DBFMEMOCDX tab
 
 CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE or DBF create a free table using the default RDD at the start of the statement. The new table stays selected. SQL leaves the default unchanged. Existing tables keep their original driver. FoxPro continues to use DBFVFP for SQL output.
 
-| Output | DBF | DBFNTX | DBFCDX | DBFVFP |
+| Output | DBF | DBFDBT, DBFNTX | DBFFPT, DBFCDX | DBFVFP |
 |---|---|---|---|---|
 | Character, Numeric, Date, Logical | Yes | Yes | Yes | Yes |
 | CREATE TABLE with text Memo | No | DBT | FPT | FPT |
@@ -97,13 +99,13 @@ CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE
 | UNIQUE, AUTOINC or explicit CODEPAGE | No | No | No | Yes |
 | Durable schema journal | No | No | No | Yes |
 
-`CAVODBF` is an alias for DBF. Other default drivers are rejected for persistent output. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
+`CAVODBF` is an alias for DBF. DBFMEMO and DBFMEMOCDX require DBV companion handling and have no built-in output adapter. Other drivers require a registered storage factory. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
 
 - These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing tables, conflicting aliases and orphaned DBT, FPT, NTX or CDX files.
-- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Text memo pointers occupy ten bytes on DBFNTX and DBFCDX. SQL rejects DBT memo values containing CHR(26) because this byte ends the memo.
+- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Classic DBT and FPT memo pointers occupy ten bytes. SQL rejects DBT memo values containing CHR(26) because this byte ends the memo.
 - SQL checks the result schema even for empty results. COUNT(*) produces a nonnullable Numeric field. SUM, AVG and outer joins can produce nullable fields. Use an explicit conversion such as `CAST(SUM(qty) AS N(16,2) NOT NULL) AS total` when the result must be numeric and a NULL should raise an error.
 
-Automatic table opening, DBC name resolution, database-backed schemas, views, relationships and transaction commands remain FoxPro features.
+DBC name resolution, database-backed schemas, views, relationships and transaction commands remain FoxPro features.
 
 ## Compiler settings
 

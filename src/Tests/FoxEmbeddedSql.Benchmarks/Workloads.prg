@@ -27,6 +27,19 @@ FUNCTION NtxAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     Console.WriteLine("  DBFNTX equality")
     ReportBenchmark("SELECT COUNT(*) AS total FROM ntx_data WHERE id=4001 INTO CURSOR hits", "hits", warmups, iterations, ;
         { => VerifyResultCount(2) }, FALSE)
+    Console.WriteLine("  DBFNTX membership")
+    ReportBenchmark("SELECT COUNT(*) AS total FROM ntx_data WHERE id IN (202,4001,9811) INTO CURSOR hits", ;
+        "hits", warmups, iterations, { => VerifyResultCount(6) }, FALSE)
+    Console.WriteLine("  DBFNTX bounded range")
+    ReportBenchmark("SELECT COUNT(*) AS total FROM ntx_data WHERE id BETWEEN 4001 AND 4050 INTO CURSOR hits", ;
+        "hits", warmups, iterations, { => VerifyResultCount(100) }, FALSE)
+    CREATE CURSOR wanted (id N(8))
+    FOR VAR n := 1 TO 10
+        INSERT INTO wanted VALUES (n)
+    NEXT
+    Console.WriteLine("  DBFNTX join")
+    ReportBenchmark("SELECT COUNT(*) AS total FROM wanted w JOIN ntx_data d ON d.id=w.id INTO CURSOR hits", ;
+        "hits", warmups, iterations, { => VerifyResultCount(20) }, FALSE)
     RETURN
 
 FUNCTION SourceAndSchemaSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID

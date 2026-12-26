@@ -20,7 +20,7 @@ BEGIN NAMESPACE XSharp.Data.Query
 PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD TryPrepareSeekValue(meta AS SqlIndexFieldMetadata, rawValue AS OBJECT, ;
         op AS XTokenType, tagOrder AS LONG, allowDeletedLogic AS LOGIC, ;
-        normalizedKey OUT OBJECT, effectiveInclusive REF LOGIC) AS SqlSeekValueStatus
+        normalizedKey OUT OBJECT, effectiveInclusive REF LOGIC, typedSeek := FALSE AS LOGIC) AS SqlSeekValueStatus
         normalizedKey := NULL
         IF meta == NULL .OR. rawValue == NULL
             RETURN SqlSeekValueStatus.Unsupported
@@ -50,6 +50,13 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN SqlSeekValueStatus.Unsupported
             ENDIF
             // CDX distinguishes the two IEEE zero encodings (+0.0 / -0.0).
+            IF typedSeek
+                // NTX formats the bound into a fixed-width decimal string.
+                // Rounding or overflow can position a range on the wrong side.
+                IF !(rawValue IS LONG VAR n) .OR. Math.Abs((INT64)n) >= Math.Pow(10.0, meta:FieldLength - IIF(n < 0, 1, 0))
+                    RETURN SqlSeekValueStatus.Unsupported
+                ENDIF
+            ENDIF
             IF Convert.ToDouble(rawValue) == 0
                 RETURN SqlSeekValueStatus.Unsupported
             ENDIF
@@ -265,8 +272,17 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD TryPrepareEqualitySeekForField(oRdd AS IRdd, fieldPos AS INT, rawValue AS OBJECT, ;
         orderNumber AS LONG, exactEquality AS LOGIC, normalizedKey OUT OBJECT) AS SqlSeekValueStatus
         normalizedKey := NULL
-        IF oRdd == NULL .OR. fieldPos <= 0 .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(oRdd)
+        IF oRdd == NULL .OR. fieldPos <= 0
             RETURN SqlSeekValueStatus.Unsupported
+        ENDIF
+        VAR typedSeek := !SqlIndexHelper.SupportsBinaryKeyOptimization(oRdd)
+        IF typedSeek
+            IF orderNumber <= 0 .OR. !SqlRddDrivers.Capabilities(oRdd):HasFlag(SqlRddCapabilities.TypedSeek)
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            IF rawValue IS IFloat VAR number .AND. Math.Abs(number:Value) < Int32.MaxValue .AND. number:Value == Math.Truncate(number:Value)
+                rawValue := (INT)number:Value
+            ENDIF
         ENDIF
         VAR fieldInfo := oRdd:GetField(fieldPos)
         IF fieldInfo == NULL
@@ -280,7 +296,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         meta:BinaryField := fieldInfo:Flags:HasFlag(DBFFieldFlags.Binary)
         LOCAL unusedInclusive := FALSE AS LOGIC
         RETURN TryPrepareSeekValue(meta, rawValue, IIF(exactEquality, XTokenType.EEQ, XTokenType.EQ), ;
-            orderNumber, FALSE, OUT normalizedKey, REF unusedInclusive)
+            orderNumber, FALSE, OUT normalizedKey, REF unusedInclusive, typedSeek)
 
     PRIVATE STATIC METHOD TryEvaluateLiteralFast(expression AS SqlExpressionContext, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
         value := NULL

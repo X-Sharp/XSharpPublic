@@ -1,4 +1,5 @@
 ﻿USING System
+USING XSharp.Data.Sql
 USING XSharp.TestSupport
 USING XSharp.VFP
 USING Xunit
@@ -7,6 +8,21 @@ USING Check := Xunit.Assert
 #include "FoxProSql.xh"
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS TypedNtx INHERIT XSharp.RDD.DBFNTX
+        INTERNAL Seeks AS INT
+        INTERNAL FailSeek AS LOGIC
+
+        PUBLIC OVERRIDE METHOD Seek(info AS XSharp.RDD.Support.DbSeekInfo) AS LOGIC
+            SELF:Seeks++
+            IF SELF:FailSeek
+                THROW System.IO.IOException{"Typed seek failure"}
+            ENDIF
+            RETURN SUPER:Seek(info)
+    END CLASS
+
+    PUBLIC CLASS UnregisteredNtx INHERIT TypedNtx
+    END CLASS
+
     PUBLIC CLASS IndexRangeTests
         PRIVATE STATIC METHOD WithNtx(disabled AS LOGIC, work AS Action) AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -77,6 +93,75 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.True(DbCreateIndex("unique.ntx", "id", {|| FieldGet(1)}, TRUE))
                 OrdSetFocus(0)
                 VerifyNtx("id=5", <INT>{1,3}, FALSE)
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NtxRanges(disabled AS LOGIC) AS VOID
+            WithNtx(disabled, { =>
+                VerifyNtx("id IN (1,5,5,8)", <INT>{1,3,5})
+                VerifyNtx("id IN (0,5)", <INT>{1,3,6}, FALSE)
+                VerifyNtx("id BETWEEN 1 AND 5", <INT>{1,3,5})
+                VerifyNtx("id>1 AND id<9", <INT>{1,3})
+                VerifyNtx("id>=5", <INT>{1,3,4})
+                VerifyNtx("id>5", <INT>{4})
+                VerifyNtx("id<5", <INT>{2,5,6})
+                VerifyNtx("id<=5", <INT>{1,2,3,5,6})
+                VerifyNtx("id>4", <INT>{1,3,4})
+                VerifyNtx("id<2", <INT>{2,5,6})
+                VerifyNtx("id<-3", INT[]{0})
+                VerifyNtx("id>10", INT[]{0})
+                VerifyNtx("id>5.1", <INT>{4}, FALSE)
+                VerifyNtx("id<100000000", <INT>{1,2,3,4,5,6}, FALSE)
+                VerifyNtx("id>=-2", <INT>{1,2,3,4,5,6})
+                DbClearIndex()
+                Check.True(DbCreateIndex("dates.ntx", "stamp", {|| FieldGet(3)}, FALSE))
+                VerifyNtx("stamp BETWEEN {^2025-06-02} AND {^2025-06-06}", <INT>{1,3,5})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NtxJoin(disabled AS LOGIC) AS VOID
+            WithNtx(disabled, { =>
+                CREATE CURSOR wanted (id N(8))
+                INSERT INTO wanted VALUES (5)
+                INSERT INTO wanted VALUES (7)
+                INSERT INTO wanted VALUES (5)
+                INSERT INTO wanted VALUES (0)
+                VAR joins := SqlOptimizationCount("IndexJoins")
+                SELECT p.seq FROM wanted w JOIN points p ON w.id=p.id ORDER BY p.seq INTO CURSOR hits
+                VerifyTable(5, "NTX duplicate join", TRUE, {{1},{1},{3},{3},{6}})
+                Check.Equal(!disabled, SqlOptimizationCount("IndexJoins") > joins)
+                DbSelectArea("points")
+                Check.Equal(4, (INT)RecNo())
+                Check.Equal(0, (INT)OrdNumber())
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NtxCustomDriver(disabled AS LOGIC) AS VOID
+            SqlRddDrivers.Register(TYPEOF(TypedNtx), SqlRddCapabilities.StableFields | SqlRddCapabilities.TypedSeek)
+            WithNtx(disabled, { =>
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                FOREACH VAR driver IN <Type>{TYPEOF(UnregisteredNtx), TYPEOF(TypedNtx)}
+                    DbCloseArea()
+                    Check.True(CoreDb.UseArea(TRUE, driver, path, "points", FALSE, FALSE))
+                    Check.True(DbSetIndex("points.ntx"))
+                    OrdSetFocus(0)
+                    DbGoTo(2)
+                    VAR area := (TypedNtx)RuntimeState.Workareas:CurrentWorkarea
+                    VAR enabled := driver == TYPEOF(TypedNtx)
+                    VerifyNtx("id=5", <INT>{1,3}, enabled)
+                    Check.Equal(enabled .AND. !disabled, area:Seeks > 0)
+                    IF enabled .AND. !disabled
+                        area:FailSeek := TRUE
+                        VAR failure := Check.ThrowsAny<Exception>({ => __SqlSelect("SELECT seq FROM points WHERE id=5 INTO CURSOR broken") })
+                        Check.Contains("Typed seek failure", failure:ToString())
+                        Check.False(Used("broken"))
+                        Check.Equal(2u, area:RecNo)
+                        Check.Equal(0, (INT)OrdNumber())
+                    ENDIF
+                NEXT
             })
             RETURN
 

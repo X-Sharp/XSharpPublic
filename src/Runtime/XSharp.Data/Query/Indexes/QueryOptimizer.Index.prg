@@ -279,6 +279,16 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             scope:Restore(readFailure)
         END TRY
 
+    PRIVATE STATIC METHOD FindCandidateOrder(tableName AS STRING, target AS SqlOptimizableTarget, ;
+        meta AS SqlIndexFieldMetadata) AS SqlIndexTagMatch
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        IF target:IsSimpleField .AND. !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd)
+            RETURN SqlIndexHelper.FindTypedOrder(rdd, meta:FieldPosition)
+        ENDIF
+        RETURN SqlIndexHelper.FindMatchingOrder(tableName, target:CanonicalExpression, ;
+            target:IsSimpleField, target:ExpectedPrefixWidth, target:IsDeletedExpression, ;
+            FALSE, !target:IsDeletedExpression .AND. SetDeleted())
+
     PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
         savedOrder AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
         isExact := FALSE
@@ -306,24 +316,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
         // Rushmore multi-tag discovery: find best eligible simple-field, expression,
         // composite-prefix, or FOR !DELETED() (under SET DELETED ON) index tag.
-        LOCAL tableName := comparison:TableName AS STRING
-        LOCAL allowNotDeleted := !target:IsDeletedExpression .AND. SetDeleted() AS LOGIC
-        LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(tableName, target:CanonicalExpression, ;
-            target:IsSimpleField, target:ExpectedPrefixWidth, target:IsDeletedExpression, ;
-            FALSE, allowNotDeleted) AS SqlIndexTagMatch
-        IF tagMatch == NULL .AND. target:IsSimpleField .AND. (opText == XTokenType.EQ .OR. opText == XTokenType.EEQ)
-            IF meta:FieldType == "N" .AND. !(invariantValue IS LONG)
-                RETURN NULL
-            ENDIF
-            tagMatch := SqlIndexHelper.FindTypedOrder(RuntimeState.DataSession:CurrentWorkarea, meta:FieldPosition)
-        ENDIF
+        VAR tagMatch := FindCandidateOrder(comparison:TableName, target, meta)
         IF tagMatch == NULL
             RETURN NULL
         ENDIF
 
         LOCAL effectiveInclusive := (opText == XTokenType.LTE .OR. opText == XTokenType.GTE) AS LOGIC
         VAR keyStatus := TryPrepareSeekValue(meta, invariantValue, opText, tagMatch:OrderNumber, ;
-            target:IsDeletedExpression, OUT VAR normalizedKey, REF effectiveInclusive)
+            target:IsDeletedExpression, OUT VAR normalizedKey, REF effectiveInclusive, tagMatch:TypedSeek)
         IF keyStatus == SqlSeekValueStatus.Unsupported
             RETURN NULL
         ENDIF
@@ -474,8 +474,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !TryBuildTargetMetadata(target, OUT VAR meta)
                 RETURN NULL
             ENDIF
-            LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(bounds:TableName, target:CanonicalExpression, ;
-                target:IsSimpleField, target:ExpectedPrefixWidth, FALSE, FALSE, SetDeleted()) AS SqlIndexTagMatch
+            VAR tagMatch := FindCandidateOrder(bounds:TableName, target, meta)
             IF tagMatch == NULL
                 RETURN NULL
             ENDIF
@@ -485,7 +484,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF bounds:HasLower
                 LOCAL lowerOp := IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT) AS XTokenType
                 VAR lowerStatus := TryPrepareSeekValue(meta, bounds:LowerValue, lowerOp, tagMatch:OrderNumber, ;
-                    FALSE, OUT lowerKey, REF lowerInc)
+                    FALSE, OUT lowerKey, REF lowerInc, tagMatch:TypedSeek)
                 IF lowerStatus != SqlSeekValueStatus.Valid
                     RETURN NULL
                 ENDIF
@@ -496,7 +495,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF bounds:HasUpper
                 LOCAL upperOp := IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT) AS XTokenType
                 VAR upperStatus := TryPrepareSeekValue(meta, bounds:UpperValue, upperOp, tagMatch:OrderNumber, ;
-                    FALSE, OUT upperKey, REF upperInc)
+                    FALSE, OUT upperKey, REF upperInc, tagMatch:TypedSeek)
                 IF upperStatus != SqlSeekValueStatus.Valid
                     RETURN NULL
                 ENDIF
@@ -586,8 +585,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !TryBuildTargetMetadata(target, OUT VAR meta)
                 RETURN NULL
             ENDIF
-            LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(target:TableName, target:CanonicalExpression, ;
-                target:IsSimpleField, target:ExpectedPrefixWidth, FALSE, FALSE, SetDeleted()) AS SqlIndexTagMatch
+            VAR tagMatch := FindCandidateOrder(target:TableName, target, meta)
             IF tagMatch == NULL
                 RETURN NULL
             ENDIF
@@ -603,7 +601,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 literalsOnly := literalsOnly .AND. IsExactLiteral(keyType, inExpr:Items[i - 1], rawVal)
                 LOCAL unusedInclusive := FALSE AS LOGIC
                 VAR status := TryPrepareSeekValue(meta, rawVal, XTokenType.EQ, tagMatch:OrderNumber, ;
-                    FALSE, OUT VAR normalizedKey, REF unusedInclusive)
+                    FALSE, OUT VAR normalizedKey, REF unusedInclusive, tagMatch:TypedSeek)
                 IF status == SqlSeekValueStatus.Unsupported
                     RETURN NULL
                 ELSEIF status == SqlSeekValueStatus.Impossible

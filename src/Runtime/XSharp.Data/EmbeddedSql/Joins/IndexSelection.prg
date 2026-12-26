@@ -119,16 +119,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             focus:Restore(readFailure)
         END TRY
 
-    PRIVATE STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair) AS LONG
+    PRIVATE STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair, inner := NULL AS IRdd) AS LONG
         IF !pair:Compatible .OR. !IsIndexJoinSeekFieldPair(SqlKeySemantics.FieldType(pair:OuterTable, pair:OuterField:Name), ;
                 SqlKeySemantics.FieldType(pair:InnerTable, pair:InnerField:Name))
             RETURN 0
+        ENDIF
+        IF inner != NULL .AND. !SqlIndexHelper.SupportsBinaryKeyOptimization(inner)
+            IF !SqlRddDrivers.Capabilities(inner):HasFlag(SqlRddCapabilities.TypedSeek)
+                RETURN 0
+            ENDIF
+            USING VAR area := SqlWorkAreaScope.CaptureAndSelect(inner:Area)
+            TRY
+                VAR tag := SqlIndexHelper.FindTypedOrder(inner, inner:FieldIndex(pair:InnerField:Name))
+                RETURN IIF(tag == NULL, 0, tag:OrderNumber)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
+                RETURN 0
+            END TRY
         ENDIF
         RETURN SqlIndexHelper.FindSimpleFieldOrder(pair:InnerTable, pair:InnerField:Name, TRUE)
 
     PRIVATE STATIC METHOD JoinProbeField(pair AS SqlEqualityKeyFieldPair, scope AS SqlAliasScope, innerRdd AS IRdd, ;
         fieldPos AS INT, order AS LONG, probes AS List<SqlJoinIndexProbe>) AS RddFieldInfo
-        IF fieldPos == 0 .OR. (probes != NULL .AND. probes:Exists({ p => p:Order == order }))
+        IF fieldPos == 0 .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(innerRdd) .OR. ;
+            (probes != NULL .AND. probes:Exists({ p => p:Order == order }))
             RETURN NULL
         ENDIF
         VAR field := innerRdd:GetField(fieldPos)
@@ -254,7 +267,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL probes := NULL AS List<SqlJoinIndexProbe>
         LOCAL innerRecordNumbers := NULL AS HashSet<LONG>
         FOREACH VAR pair IN keyPairs
-            VAR tagOrder := FindJoinOrder(pair)
+            VAR tagOrder := FindJoinOrder(pair, innerRdd)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(input:InnerTable, tagOrder, innerRecCount)
                 LOOP
             ENDIF

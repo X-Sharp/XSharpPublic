@@ -142,9 +142,14 @@ namespace XSharp.Syntax.Bridge
         internal static void ComputeSpans(IEnumerable<XsNode> xsnodes, CSharpParseOptions options, IList<PragmaOption> pragmaOptions)
         {
             var all = new List<XsNode>(xsnodes);
+            // from the last one to the first: a node comes after the nodes around it, so the tokens of an inner node are counted
+            // before those of its outer nodes, which take the count over (XsOrigin.Build) instead of counting them again
+            for (int i = all.Count - 1; i >= 0; i--)
+            {
+                all[i].Span();
+            }
             foreach (var xsnode in all)
             {
-                xsnode.Span();
                 xsnode._shape = xsnode.Classify();
                 xsnode._castKind = xsnode.ClassifyCast();
             }

@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STATIC CLASS SqlWriteTarget
     INTERNAL STATIC METHOD Open(name AS STRING, commandName AS STRING) AS IRdd
         IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual)
-            IF SqlCommandPolicy.RequiresOpenAliases
+            IF SqlCommandPolicy.IsCommon
                 THROW Error{"Missing " + commandName + " target"}
             ENDIF
             RETURN NULL

@@ -2,7 +2,7 @@
 
 The standard X# headers provide SELECT, INSERT, UPDATE, DELETE, CREATE CURSOR, CREATE TABLE, ALTER TABLE and DROP TABLE. Reference XSharp.Core, XSharp.RT, XSharp.Data, XSharp.Rdd and XSharp.MacroCompiler. Use matching compiler, header and runtime builds. XSharp.VFP is optional.
 
-Open source tables and existing write targets first. Reference them by work-area alias. INSERT, UPDATE and DELETE support DBF, DBFNTX, DBFCDX and DBFVFP. Targets must be writable.
+Open aliases take precedence. SQL opens a closed free source read-only through the default RDD selected at statement entry and closes its reader afterwards. Set the AppContext switch `XSharp.EmbeddedSql.RequireOpenAliases` to restore the previous alias-only behavior. Existing write targets must be open unless `XSharp.EmbeddedSql.OpenWriteTargets` is enabled. An automatically opened write target stays open. The alias-only switch takes precedence. INSERT, UPDATE and DELETE support DBF, DBFNTX, DBFCDX and DBFVFP. Targets must be writable.
 
 ```xsharp
 FUNCTION ProcessInvoices(minimum AS INT) AS VOID

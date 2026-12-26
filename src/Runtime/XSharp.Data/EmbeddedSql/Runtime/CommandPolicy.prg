@@ -17,6 +17,9 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
     PRIVATE STATIC _common AS LOGIC
     [ThreadStatic];
     PRIVATE STATIC _stockLocks AS LOGIC
+    [ThreadStatic];
+    PRIVATE STATIC _sourceDriver AS STRING
+    PRIVATE _previousDriver AS STRING
     PRIVATE _previous AS LOGIC
     PRIVATE _previousLocks AS LOGIC
 
@@ -26,8 +29,13 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
     INTERNAL STATIC METHOD EnterFoxDml(lockRow AS RuntimeState.AutoLockMethod, unlockRow AS RuntimeState.AutoLockMethod) AS SqlCommandPolicy
         RETURN Enter(_common, Object.Equals(RuntimeState.AutoLock, lockRow) .AND. Object.Equals(RuntimeState.AutoUnLock, unlockRow))
 
+    INTERNAL STATIC METHOD EnterStatement() AS SqlCommandPolicy
+        RETURN Enter(_common, _stockLocks)
+
     PRIVATE STATIC METHOD Enter(common AS LOGIC, stockLocks AS LOGIC) AS SqlCommandPolicy
         VAR policy := SqlCommandPolicy{}
+        policy:_previousDriver := _sourceDriver
+        _sourceDriver := RuntimeState.DefaultRDD
         policy:_previous := _common
         policy:_previousLocks := _stockLocks
         _common := common
@@ -35,11 +43,22 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
         RETURN policy
 
     PUBLIC METHOD Dispose() AS VOID
+        _sourceDriver := SELF:_previousDriver
         _common := SELF:_previous
         _stockLocks := SELF:_previousLocks
         RETURN
 
-    INTERNAL STATIC PROPERTY RequiresOpenAliases AS LOGIC GET _common
+    INTERNAL STATIC PROPERTY SourceDriver AS STRING GET _sourceDriver ?? RuntimeState.DefaultRDD
+    INTERNAL STATIC METHOD CanOpen(readOnly AS LOGIC, changingSchema := FALSE AS LOGIC) AS LOGIC
+        IF !_common
+            RETURN TRUE
+        ENDIF
+        IF changingSchema .OR. (AppContext.TryGetSwitch("XSharp.EmbeddedSql.RequireOpenAliases", OUT VAR strict) .AND. strict)
+            RETURN FALSE
+        ENDIF
+        RETURN readOnly .OR. (AppContext.TryGetSwitch("XSharp.EmbeddedSql.OpenWriteTargets", OUT VAR writes) .AND. writes)
+
+    INTERNAL STATIC PROPERTY IsCommon AS LOGIC GET _common
     INTERNAL STATIC PROPERTY RequiresFreeTables AS LOGIC GET _common
     INTERNAL STATIC PROPERTY StockLocks AS LOGIC GET _stockLocks
     INTERNAL STATIC PROPERTY GuardWrites AS LOGIC GET _common

@@ -184,7 +184,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ELSEIF String.Equals(field:Table, scope:Sources?:DmlTarget, StringComparison.OrdinalIgnoreCase)
                         THROW MissingColumn(field:Name)
                     ENDIF
-                    IF !SqlCommandPolicy.RequiresOpenAliases
+                    IF !SqlCommandPolicy.IsCommon
                         scope:Sources?:BindWorkAreaField(field)
                     ENDIF
                 ENDIF

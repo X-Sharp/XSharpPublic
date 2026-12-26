@@ -101,7 +101,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
     // Optimizer probes must never open a database to resolve a logical table.
     INTERNAL STATIC METHOD ActiveTablePath(tableName AS STRING) AS STRING
-        VAR database := DbcManager.ActiveDatabase
+        VAR database := SqlCommandPolicy.ActiveDatabase
         IF database != NULL
             VAR table := database:FindTable(tableName)
             IF table != NULL
@@ -109,6 +109,28 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             ENDIF
         ENDIF
         RETURN tableName
+
+    // A catalog entry owns its format. A free table uses the driver selected
+    // before callbacks or nested commands could change the application default.
+    INTERNAL STATIC METHOD SourceDriver(tableSpec AS STRING, readOnly AS LOGIC) AS STRING
+        IF tableSpec:Contains("!")
+            IF SqlCommandPolicy.RequiresFreeTables
+                THROW Error{"Expected a free table: " + tableSpec}
+            ENDIF
+            RETURN VfpDriver
+        ENDIF
+        IF !IsFilePathSpec(tableSpec) .AND. SqlCommandPolicy.ActiveDatabase?:FindTable(tableSpec) != NULL
+            RETURN VfpDriver
+        ENDIF
+        VAR driver := SqlCommandPolicy.SourceDriver:ToUpperInvariant()
+        VAR registration := RegisteredRDD.Find(driver)
+        registration?:Load()
+        VAR caps := SqlRddDrivers.Resolve(driver, registration?:RddType)
+        IF !caps:HasFlag(SqlRddCapabilities.AutoOpen) .OR. ;
+            (!readOnly .AND. (caps & SqlRddCapabilities.Write) == SqlRddCapabilities.None)
+            THROW Error{"Unsupported SQL source driver: " + driver}
+        ENDIF
+        RETURN driver
 
     INTERNAL STATIC METHOD ResolveSourceSpec(tableSpec AS STRING, openPath OUT STRING, targetAlias OUT STRING) AS VOID
         LOCAL trimmed := AllTrim(tableSpec) AS STRING
@@ -160,10 +182,11 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             RETURN DbSelectArea(resolvedAlias)
         ENDIF
 
-        IF SqlCommandPolicy.RequiresOpenAliases
+        IF !SqlCommandPolicy.CanOpen(forReadOnly, changingSchema)
             THROW Error{"SQL work area is not open: " + resolvedAlias}
         ENDIF
 
+        VAR driver := IIF(changingSchema, VfpDriver, SourceDriver(resolvedAlias, forReadOnly))
         ResolveSourceSpec(resolvedAlias, OUT VAR openPath, OUT VAR targetAlias)
 
         IF String.IsNullOrEmpty(targetAlias)
@@ -194,7 +217,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             DbSchemaChange.CheckPending(fullPath)
             DbTableFileSwap.CheckCompanions(fullPath)
         ENDIF
-        opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, forReadOnly)
+        opened := DbUseArea(TRUE, driver, openPath, targetAlias, TRUE, forReadOnly)
         RETURN opened .AND. Used(targetAlias)
 END CLASS
 END NAMESPACE

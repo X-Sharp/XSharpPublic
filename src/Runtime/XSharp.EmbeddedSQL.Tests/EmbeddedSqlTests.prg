@@ -103,6 +103,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RunInEmbeddedSqlScope({ => TestCreate() }, FALSE)
             RETURN
 
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD ClosedFreeTable(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                RddSetDefault(driver)
+                Xunit.Assert.True(DbCreate("freeitems.dbf", {{"id","N",8,0}}, driver, TRUE, "freeitems"))
+                DbAppend()
+                FieldPut(1, 7)
+                DbCloseArea()
+                SELECT id FROM freeitems INTO CURSOR freeout
+                Xunit.Assert.False(Used("freeitems"))
+                Xunit.Assert.Equal("DBFVFP", XSharp.RuntimeState.Workareas:CurrentWorkarea:Driver)
+                VerifyTable(1, "Closed legacy table", TRUE, {{7}})
+                UPDATE freeitems SET id=8 WHERE id=7
+                Xunit.Assert.True(Used("freeitems"))
+                DbSelectArea("freeitems")
+                Xunit.Assert.Equal(driver, XSharp.RuntimeState.Workareas:CurrentWorkarea:Driver)
+                DbGoTop()
+                Xunit.Assert.Equal(8, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD FoxTableOutputsIgnoreDefaultDriver() AS VOID
             RunInEmbeddedSqlScope({ =>

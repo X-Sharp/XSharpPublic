@@ -31,7 +31,10 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         TRY
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
             IF rdd == NULL
-                IF SqlCommandPolicy.RequiresOpenAliases
+                // Only DBFVFP publishes the owned reader before FileOpen callbacks.
+                // Other drivers are optimized after normal source acquisition.
+                IF !SqlCommandPolicy.CanOpen(TRUE) .OR. tableName:Contains("!") .OR. ;
+                    SqlCommandPolicy.SourceDriver != SqlDatabaseAdapter.VfpDriver
                     RETURN FALSE
                 ENDIF
                 VAR openPath := SqlDatabaseAdapter.ActiveTablePath(tableName)

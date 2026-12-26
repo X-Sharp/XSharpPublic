@@ -217,11 +217,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 RETURN
             ENDIF
 
-            IF SqlCommandPolicy.RequiresOpenAliases
+            IF !SqlCommandPolicy.CanOpen(TRUE)
                 THROW Error{"SELECT source is not open: " + tableName}
             ENDIF
+            VAR sourceDriver := SqlDatabaseAdapter.SourceDriver(tableName, TRUE)
             SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
-            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
+            IF !DbUseArea(TRUE, sourceDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
                SqlWorkarea.TryGetRdd(cloneAlias) == NULL
                 THROW Error{"Could not open table: " + tableName}
             ENDIF

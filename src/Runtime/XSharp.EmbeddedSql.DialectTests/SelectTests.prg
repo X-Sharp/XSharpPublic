@@ -39,6 +39,46 @@ PUBLIC CLASS SelectTests
         })
         RETURN
 
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT")];
+    PUBLIC METHOD ClosedSources(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path =>
+            VAR source := System.IO.Path.Combine(SetDefault(), "closed.dbf")
+            Assert.True(DbCreate(source, {{"id", "N", 8, 0}}, driver, TRUE, "original"))
+            DbAppend()
+            FieldPut(1, 7)
+            DbCloseArea()
+            CREATE CURSOR caller (id I)
+            VAR callerArea := RuntimeState.Workareas:CurrentWorkarea
+            SELECT a.id FROM closed a JOIN closed b ON a.id=b.id INTO CURSOR pairs
+            Assert.Equal(7, (INT)FieldGet(1))
+            Assert.False(Used("closed"))
+            DbCloseArea()
+            DbSelectArea("caller")
+            Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT missingcol FROM closed INTO CURSOR failed") })
+            Assert.Same(callerArea, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.False(Used("closed"))
+            Assert.False(Used("failed"))
+            Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM closed") })
+            Assert.False(Used("closed"))
+            IF driver != "DBFDBT" .AND. driver != "DBFFPT"
+                VAR optionName := "XSharp.EmbeddedSql.OpenWriteTargets"
+                AppContext.TryGetSwitch(optionName, OUT VAR old)
+                TRY
+                    AppContext.SetSwitch(optionName, TRUE)
+                    UPDATE closed SET id=8 WHERE id=7
+                    Assert.True(Used("closed"))
+                    DbSelectArea("closed")
+                    Assert.Equal(driver, RuntimeState.Workareas:CurrentWorkarea:Driver)
+                    DbGoTop()
+                    Assert.Equal(8, (INT)FieldGet(1))
+                FINALLY
+                    AppContext.SetSwitch(optionName, old)
+                END TRY
+            ENDIF
+        })
+        RETURN
+
     [Fact];
     PUBLIC METHOD SelectFailureRestoresState() AS VOID
         SELF:RunWithDriver("DBFVFP", { path =>
@@ -67,10 +107,17 @@ PUBLIC CLASS SelectTests
             DbSelectArea("items")
             DbCloseArea()
             DbSelectArea("caller")
-            VAR closed := Assert.ThrowsAny<Exception>({ =>
-                SELECT id FROM items INTO CURSOR unwanted
-            })
-            Assert.Contains("not open", closed:Message)
+            VAR strict := "XSharp.EmbeddedSql.RequireOpenAliases"
+            AppContext.TryGetSwitch(strict, OUT VAR prior)
+            TRY
+                AppContext.SetSwitch(strict, TRUE)
+                VAR closed := Assert.ThrowsAny<Exception>({ =>
+                    SELECT id FROM items INTO CURSOR unwanted
+                })
+                Assert.Contains("not open", closed:Message)
+            FINALLY
+                AppContext.SetSwitch(strict, prior)
+            END TRY
             Assert.False(Used("items"))
             Assert.False(Used("unwanted"))
             Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)

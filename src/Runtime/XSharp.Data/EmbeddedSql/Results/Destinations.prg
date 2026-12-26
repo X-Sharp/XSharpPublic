@@ -23,6 +23,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD SelectDestination(command AS STRING, area AS SqlWorkAreaScope, ;
         copyArray AS Action<STRING, STRING>) AS VOID
+        USING VAR statement := SqlCommandPolicy.EnterStatement()
         VAR defaultDriver := SqlCommandPolicy.OutputDriver
         VAR context := ParseSqlSelect(command)
         IF !String.IsNullOrEmpty(context:TargetArray)

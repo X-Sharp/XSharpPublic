@@ -66,6 +66,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             // Resolve names before evaluating the source, then run SELECT in the caller's area.
+            USING VAR statement := SqlCommandPolicy.EnterStatement()
             USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
             VAR targetRdd := SqlWriteTarget.Open(sTable, "INSERT")
             IF targetRdd == NULL

@@ -20,12 +20,16 @@ INTERNAL SEALED CLASS SqlTableDriver
     PRIVATE STATIC INITONLY ntx := SqlTableDriver{"DBFNTX", ".dbt"} AS SqlTableDriver
     PRIVATE STATIC INITONLY cdx := SqlTableDriver{"DBFCDX", ".fpt"} AS SqlTableDriver
 
+    PRIVATE STATIC INITONLY dbt := SqlTableDriver{"DBFDBT", ".dbt"} AS SqlTableDriver
+    PRIVATE STATIC INITONLY fpt := SqlTableDriver{"DBFFPT", ".fpt"} AS SqlTableDriver
+    INTERNAL INITONLY Factory AS SqlTableFactory
     INTERNAL INITONLY Name AS STRING
     PRIVATE INITONLY memoExtension AS STRING
     // DbTableFileSwap reserves a memo slot even for a DBF without memo storage.
     INTERNAL PROPERTY SwapMemoExtension AS STRING GET SELF:memoExtension ?? ".fpt"
 
-    PRIVATE CONSTRUCTOR(name AS STRING, memoExtension AS STRING)
+    PRIVATE CONSTRUCTOR(name AS STRING, memoExtension AS STRING, factory := NULL AS SqlTableFactory)
+        SELF:Factory := factory
         SELF:Name := name
         SELF:memoExtension := memoExtension
         RETURN
@@ -33,6 +37,11 @@ INTERNAL SEALED CLASS SqlTableDriver
     INTERNAL STATIC METHOD Resolve(name AS STRING) AS SqlTableDriver
         VAR driver := TryResolve(name)
         IF driver == NULL
+            VAR registration := RegisteredRDD.Find(name)
+            registration?:Load()
+            IF registration?:RddType != NULL .AND. SqlRddDrivers.factories:TryGetValue(registration:RddType, OUT VAR factory)
+                RETURN SqlTableDriver{name, NULL, factory}
+            ENDIF
             THROW Error{"Unsupported SQL target driver: " + name}
         ENDIF
         RETURN driver
@@ -42,6 +51,10 @@ INTERNAL SEALED CLASS SqlTableDriver
         CASE "CAVODBF"
         CASE "DBF"
             RETURN dbf
+        CASE "DBFDBT"
+            RETURN dbt
+        CASE "DBFFPT"
+            RETURN fpt
         CASE "DBFNTX"
             RETURN ntx
         CASE "DBFCDX"
@@ -99,9 +112,9 @@ INTERNAL SEALED CLASS SqlTableDriver
         RETURN columns
 
     INTERNAL METHOD CheckStagedMemo(staged AS IRdd, path AS STRING) AS VOID
-        // DBFNTX also accepts a process-wide DBI_MEMOEXT override. Its value
+        // DBT storage also accepts a process-wide DBI_MEMOEXT override. Its value
         // is exposed only after the driver has opened a memo stream.
-        IF SELF == ntx .AND. staged:Info(DBI_MEMOSTREAM, NULL) IS FileStream VAR memo
+        IF SELF:memoExtension == ".dbt" .AND. staged:Info(DBI_MEMOSTREAM, NULL) IS FileStream VAR memo
             VAR actual := memo:Name
             VAR stage := Path.GetFullPath(path)
             IF !String.Equals(actual, Path.ChangeExtension(stage, SELF:memoExtension), StringComparison.OrdinalIgnoreCase)

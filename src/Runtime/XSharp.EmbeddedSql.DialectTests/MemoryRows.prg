@@ -70,6 +70,39 @@ PUBLIC CLASS WritableRows INHERIT MemoryRows
         RETURN SELF:removed:Add(SELF:RecNo)
 END CLASS
 
+PUBLIC CLASS StageRows INHERIT WritableRows
+    PUBLIC OVERRIDE PROPERTY Driver AS STRING GET "STAGEROWS"
+    PUBLIC OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
+        SELF:SetOpenInfo(info, "", FALSE)
+        RETURN SELF:CreateFields(<RddFieldInfo>{RddFieldInfo{"ID","N",8,0}}) .AND. SELF:GoTop()
+END CLASS
+
+PUBLIC CLASS MemoryStage IMPLEMENTS ISqlTableStage
+    PRIVATE published AS LOGIC
+    PUBLIC PROPERTY Target AS IRdd AUTO
+
+    CONSTRUCTOR(aliasName AS STRING, fields AS RddFieldInfo[])
+        IF fields:Length != 1 .OR. !XSharp.CoreDb.UseArea(TRUE, TYPEOF(StageRows), aliasName, aliasName, FALSE, FALSE)
+            THROW InvalidOperationException{"Cannot stage table"}
+        ENDIF
+        SELF:Target := XSharp.RuntimeState.Workareas:CurrentWorkarea
+        RETURN
+
+    PUBLIC METHOD Publish() AS VOID
+        IF SELF:Target:Alias:ToUpperInvariant() == "BROKEN"
+            THROW InvalidOperationException{"Publish failed"}
+        ENDIF
+        SELF:published := TRUE
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        IF !SELF:published
+            DbSelectArea(SELF:Target:Alias)
+            DbCloseArea()
+        ENDIF
+        RETURN
+END CLASS
+
 PUBLIC CLASS InsertRows INHERIT WritableRows
 END CLASS
 

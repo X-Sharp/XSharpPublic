@@ -50,6 +50,31 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD CustomStorage() AS VOID
+        XSharp.RDD.RegisteredRDD.Add(XSharp.RDD.RegisteredRDD{"STAGEROWS", TYPEOF(StageRows)})
+        SqlRddDrivers.RegisterStorage(TYPEOF(StageRows), { name, aliasName, fields => MemoryStage{aliasName, fields} })
+        SELF:RunWithDriver("STAGEROWS", { path =>
+            CREATE TABLE fresh (id N(8))
+            Assert.Equal(0, (INT)RecCount())
+            Assert.True(Used("fresh"))
+            Assert.True(CoreDb.UseArea(TRUE, TYPEOF(MemoryRows), path, "items", FALSE, FALSE))
+            SELECT id FROM items WHERE id>1 INTO TABLE copies
+            Assert.Equal(2, RuntimeState.Tally)
+            Assert.Equal(2, (INT)FieldGet(1))
+            DbGoBottom()
+            Assert.Equal(3, (INT)FieldGet(1))
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            Assert.ThrowsAny<Exception>({ => __SqlCreateTableCommon("CREATE TABLE copies (id N(8))") })
+            Assert.ThrowsAny<Exception>({ => __SqlCreateTableCommon("CREATE TABLE invalid (id N(8), other N(8))") })
+            Assert.False(Used("invalid"))
+            Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM items INTO TABLE broken") })
+            Assert.False(Used("broken"))
+            Assert.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Assert.Empty(System.IO.Directory.GetFiles(SetDefault()))
+        })
+        RETURN
+
+    [Fact];
     PUBLIC METHOD CustomWrites() AS VOID
         XSharp.RDD.RegisteredRDD.Add(XSharp.RDD.RegisteredRDD{"MEMORYROWS", TYPEOF(WritableRows)})
         SqlRddDrivers.Register(TYPEOF(WritableRows), SqlRddCapabilities.AutoOpen | SqlRddCapabilities.Write)
@@ -242,26 +267,30 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("CAVODBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT")];
     PUBLIC METHOD PersistentOutputs(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckPersistentOutputs(IIF(driver == "CAVODBF", "DBF", driver)) })
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT")];
     PUBLIC METHOD ClassicRestrictions(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicRestrictions(driver) })
         RETURN
 
     [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT")];
     PUBLIC METHOD ClassicMemos(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicMemos(driver) })
         RETURN
 
     [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT")];
     PUBLIC METHOD ClassicRecovery(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckClassicRecovery(driver) })
         RETURN
 
-    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFFPT")];
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFMEMO")];
     PUBLIC METHOD CursorDriver(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckCursorDriver(driver) })
         RETURN

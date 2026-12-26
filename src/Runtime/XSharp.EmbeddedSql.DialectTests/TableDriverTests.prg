@@ -112,7 +112,7 @@ FUNCTION CheckCursorDriver(driver AS STRING) AS VOID
     Assert.False(File.Exists(cursorPath))
     SELECT QueryResult
     Assert.Equal(42, (INT)FieldGet(1))
-    IF driver == "DBFFPT"
+    IF driver == "DBFMEMO"
         Assert.ThrowsAny<Exception>({ =>
             CREATE TABLE invalid (id N(8))
         })
@@ -226,7 +226,7 @@ FUNCTION CheckClassicRestrictions(driver AS STRING) AS VOID
     RETURN
 
 FUNCTION CheckClassicMemos(driver AS STRING) AS VOID
-    VAR ext := IIF(driver == "DBFNTX", ".dbt", ".fpt")
+    VAR ext := IIF(driver == "DBFNTX" .OR. driver == "DBFDBT", ".dbt", ".fpt")
     VAR memoSetting := RuntimeState.GetValue<STRING>(Set.MemoExt)
     TRY
         RuntimeState.SetValue(Set.MemoExt, ".custom")
@@ -243,7 +243,7 @@ FUNCTION CheckClassicMemos(driver AS STRING) AS VOID
     Assert.True(File.Exists(System.IO.Path.Combine(SetDefault(), "memos" + ext)))
     ReopenOutput(driver, "memos")
     Assert.Equal(10, RuntimeState.Workareas:CurrentWorkarea:GetField(2):Length)
-    IF driver == "DBFNTX"
+    IF driver == "DBFNTX" .OR. driver == "DBFDBT"
         VAR dbt := RuntimeState.Workareas:CurrentWorkarea
         VAR previous := dbt:Info(DBI_MEMOEXT, ".custom")
         TRY
@@ -272,7 +272,7 @@ FUNCTION CheckClassicMemos(driver AS STRING) AS VOID
     Assert.Equal("", (STRING)FieldGet(2))
     DbSkip()
     Assert.Equal(Replicate("m", 4096), (STRING)FieldGet(2))
-    IF driver == "DBFNTX"
+    IF driver == "DBFNTX" .OR. driver == "DBFDBT"
         Assert.ThrowsAny<Exception>({ =>
             UPDATE copies SET note = "before" + CHR(26) + "after" WHERE id = 1
         })

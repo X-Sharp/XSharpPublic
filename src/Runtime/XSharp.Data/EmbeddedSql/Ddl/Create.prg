@@ -192,6 +192,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR fieldProperties := oTable:Columns:Select({col => DbcManager.BuildWriteRuleProperties(col:DefaultValue, col:RuleExpression, col:RuleText)}):ToArray()
             VAR recordProperties := DbcManager.BuildWriteRuleProperties(NULL, oTable:RuleExpression?:ToString(), oTable:RuleText)
             IF !oTable:IsCursor
+                IF driver:Factory != NULL
+                    IF !String.IsNullOrEmpty(oTable:LongName) .OR. oTable:HasCodePage .OR. keys:Count != 0 .OR. ;
+                        recordProperties != NULL .OR. fieldProperties:Any({properties => properties != NULL})
+                        THROW Error{"Custom storage requires a free table without keys, rules or CODEPAGE"}
+                    ENDIF
+                    PublishCustomTable(driver, oTable:Name, fields:ToArray(), NULL)
+                    RETURN TRUE
+                ENDIF
                 CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties, keys, driver)
                 RETURN TRUE
             ENDIF

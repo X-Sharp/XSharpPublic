@@ -7,6 +7,7 @@
 USING System
 USING System.Collections.Concurrent
 USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -25,15 +26,41 @@ PUBLIC ENUM SqlRddCapabilities
     MEMBER Sequential := 128
 END ENUM
 
+/// Open an empty private work area using the requested alias and schema.
+/// Publish must atomically create a new destination without replacing one.
+/// Dispose rolls back unpublished stages and leaves a published area open.
+PUBLIC INTERFACE ISqlTableStage INHERIT IDisposable
+    PROPERTY Target AS IRdd GET
+    METHOD Publish() AS VOID
+END INTERFACE
+
+PUBLIC DELEGATE SqlTableFactory(name AS STRING, aliasName AS STRING, fields AS RddFieldInfo[]) AS ISqlTableStage
+
 /// Register custom driver guarantees at application startup. Registrations are
 /// immutable and apply only to the exact type, never to its subclasses.
 PUBLIC STATIC CLASS SqlRddDrivers
     PRIVATE STATIC INITONLY drivers := ConcurrentDictionary<Type, SqlRddCapabilities>{} AS ConcurrentDictionary<Type, SqlRddCapabilities>
 
-    PUBLIC STATIC METHOD Register(driver AS Type, capabilities AS SqlRddCapabilities) AS VOID
+    INTERNAL STATIC INITONLY factories := ConcurrentDictionary<Type, SqlTableFactory>{} AS ConcurrentDictionary<Type, SqlTableFactory>
+
+    PRIVATE STATIC METHOD CheckDriver(driver AS Type) AS VOID
         IF driver == NULL .OR. !TYPEOF(IRdd):IsAssignableFrom(driver) .OR. driver:IsAbstract .OR. driver:ContainsGenericParameters
             THROW ArgumentException{"Expected a concrete IRdd type", NAMEOF(driver)}
         ENDIF
+        RETURN
+
+    PUBLIC STATIC METHOD RegisterStorage(driver AS Type, factory AS SqlTableFactory) AS VOID
+        CheckDriver(driver)
+        IF factory == NULL
+            THROW ArgumentNullException{NAMEOF(factory)}
+        ENDIF
+        IF !factories:GetOrAdd(driver, factory):Equals(factory)
+            THROW InvalidOperationException{"SQL storage already registered for " + driver:FullName}
+        ENDIF
+        RETURN
+
+    PUBLIC STATIC METHOD Register(driver AS Type, capabilities AS SqlRddCapabilities) AS VOID
+        CheckDriver(driver)
         IF (INT)capabilities < 0 .OR. (INT)capabilities > 255
             THROW ArgumentOutOfRangeException{NAMEOF(capabilities)}
         ENDIF

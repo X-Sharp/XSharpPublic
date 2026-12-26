@@ -1,5 +1,7 @@
 ﻿USING System
 USING System.Collections.Generic
+USING XSharp.Data.Sql
+USING Xunit
 USING XSharp.RDD
 USING XSharp.RDD.Support
 
@@ -46,5 +48,25 @@ PUBLIC CLASS MemoryRows INHERIT Workarea
 
     PUBLIC OVERRIDE METHOD Flush() AS LOGIC
         RETURN TRUE
+END CLASS
+
+PUBLIC CLASS RegisteredRows INHERIT MemoryRows
+END CLASS
+
+PUBLIC CLASS ChildRows INHERIT RegisteredRows
+END CLASS
+
+PUBLIC CLASS CapabilityTests
+    [Fact];
+    PUBLIC METHOD ExactRegistration() AS VOID
+        SqlRddDrivers.Register(TYPEOF(RegisteredRows), SqlRddCapabilities.AutoOpen)
+        SqlRddDrivers.Register(TYPEOF(RegisteredRows), SqlRddCapabilities.AutoOpen)
+        Assert.Equal(SqlRddCapabilities.AutoOpen, SqlRddDrivers.Capabilities(RegisteredRows{}))
+        Assert.Equal(SqlRddCapabilities.None, SqlRddDrivers.Capabilities(ChildRows{}))
+        Assert.Equal(SqlRddCapabilities.None, SqlRddDrivers.Capabilities(MemoryRows{}))
+        Assert.Throws<InvalidOperationException>({ => SqlRddDrivers.Register(TYPEOF(RegisteredRows), SqlRddCapabilities.Write) })
+        Assert.Throws<ArgumentException>({ => SqlRddDrivers.Register(TYPEOF(STRING), SqlRddCapabilities.None) })
+        Assert.Throws<ArgumentOutOfRangeException>({ => SqlRddDrivers.Register(TYPEOF(ChildRows), (SqlRddCapabilities)(-1)) })
+        RETURN
 END CLASS
 END NAMESPACE

@@ -1,6 +1,7 @@
 ﻿USING System
 USING Xunit
 USING XSharp
+USING XSharp.Data.Sql
 
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 PUBLIC CLASS SelectTests
@@ -13,6 +14,9 @@ PUBLIC CLASS SelectTests
                 DbAppend()
                 FieldPut(1, n)
             NEXT
+            VAR caps := SqlRddDrivers.Capabilities(RuntimeState.Workareas:CurrentWorkarea)
+            Assert.True(caps:HasFlag(SqlRddCapabilities.AutoOpen))
+            Assert.True(caps:HasFlag(SqlRddCapabilities.IndependentReaders))
             CheckResults(1)
             IF driver == "DBFDBT" .OR. driver == "DBFFPT" .OR. driver:StartsWith("DBFMEMO")
                 Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM items WHERE id=2") })

@@ -100,7 +100,12 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator INHERIT SqlDialectEvaluator
         SWITCH kind
         CASE XTokenType.FN_LEFT
         CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_REPLICATE
             IF count == 2
+                RETURN SqlFunctionNullMode.Runtime
+            ENDIF
+        CASE XTokenType.FN_STR
+            IF count >= 1 .AND. count <= 3
                 RETURN SqlFunctionNullMode.Runtime
             ENDIF
         CASE XTokenType.FN_SPACE

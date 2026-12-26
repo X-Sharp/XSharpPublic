@@ -56,6 +56,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
     INTERNAL NullType AS STRING
+    INTERNAL NullSourceWidth AS INT
     INTERNAL NullMode AS SqlFunctionNullMode
     INTERNAL CastField AS SqlFieldDefinition
     INTERNAL CastInput AS SqlFieldDefinition
@@ -598,16 +599,16 @@ INTERNAL CLASS SqlExpressionPlan
         VAR hasNull := FALSE
         FOR VAR i := 1 TO arguments:Length
             arguments[i] := SELF:Items[i - 1]:Value()
-            IF SELF:NullMode == SqlFunctionNullMode.Runtime
-                IF IsNil(arguments[i])
-                    arguments[i] := SqlValue.NullValue
-                ENDIF
-            ELSEIF SELF:NullMode == SqlFunctionNullMode.Propagate .AND. IsUnknown(arguments[i])
+            IF SELF:NullMode != SqlFunctionNullMode.PassThrough .AND. IsUnknown(arguments[i])
+                arguments[i] := SqlValue.NullValue
                 hasNull := TRUE
             ENDIF
         NEXT
         IF hasNull
-            RETURN SqlValue.NullValue
+            IF SELF:NullMode == SqlFunctionNullMode.Propagate
+                RETURN SqlValue.NullValue
+            ENDIF
+            SqlVfpDialectEvaluator.ValidateNullDimensions(SELF, arguments)
         ENDIF
         TRY
             IF SELF:ValueEvaluator != NULL

@@ -464,6 +464,12 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                     node:ValueEvaluator := context:Dialect:BindOperation(XTokenType.MOD)
                 ELSEIF !SqlFunctionMetadata.IsSqlScalar(functionCall)
                     node:NullMode := context:Dialect:FunctionNullMode(node:FunctionToken:Type, node:Items:Count)
+                    IF node:NullMode == SqlFunctionNullMode.Runtime .AND. node:FunctionToken:Type == XTokenType.FN_REPLICATE .AND. ;
+                        node:Items[0]:Kind != SqlExpressionPlanKind.NullLiteral
+                        VAR source := SqlEngine.InferScalarProjectionFieldDefinition(functionCall:Exprs[0], context:TableAliases, ;
+                            context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
+                        node:NullSourceWidth := source?:Width ?? 1
+                    ENDIF
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
             ENDIF

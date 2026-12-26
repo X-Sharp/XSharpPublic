@@ -97,7 +97,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR arg := fn:Exprs[i]
                     IF fox .AND. needsType .AND. SqlExpressionAnalysis.IsNullLiteralExpression(arg) .AND. ;
                        (kind == XTokenType.FN_MOD .OR. kind == XTokenType.FN_LEFT .OR. kind == XTokenType.FN_RIGHT .OR. ;
-                        kind == XTokenType.FN_SPACE .OR. kind == XTokenType.FN_REPLICATE .OR. (kind == XTokenType.FN_STR .AND. i == 1))
+                        kind == XTokenType.FN_SPACE .OR. kind == XTokenType.FN_REPLICATE .OR. (kind == XTokenType.FN_STR .AND. i < 2))
                         THROW UnknownColumnType()
                     ENDIF
                     IF !SqlExpressionAnalysis.IsNullLiteralExpression(arg)

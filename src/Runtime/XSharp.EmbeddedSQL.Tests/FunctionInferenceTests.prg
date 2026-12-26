@@ -809,6 +809,55 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullStringDimensions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fmt_rows (id I, txt C(6) NULL, n I NULL, w I NULL, d I NULL)
+                INSERT INTO fmt_rows VALUES (1,.NULL.,.NULL.,-1,.NULL.)
+                INSERT INTO fmt_rows VALUES (2,"abcdef",1,.NULL.,19)
+                DbGoBottom()
+                SELECT PADL(txt,9,"."), PADR(txt,3,"."), PADC(txt,8,"."), PADL("abc",4,.NULL.), ;
+                    PADL(.NULL.,4), STR(n,3), STR(id,3,.NULL.) FROM fmt_rows ORDER BY id INTO CURSOR fmt_out
+                VAR fields := DbStruct()
+                FOR VAR col := 1 TO 7
+                    VAR width := IIF(col<=3,6,IIF(col==5,1,3))
+                    VerifySchemaColumn(fields,col,"C",width,0,TRUE)
+                NEXT
+                VerifyTable(2,"First physical NULL sets padding width",TRUE,{{NULL,NULL,NULL,NULL,NULL,NULL,NULL}, ;
+                    {"...abc","abc",".abcde",NULL,NULL,"  1",NULL}})
+                SELECT PADL(txt,9,".") FROM fmt_rows WHERE id=2 INTO CURSOR fmt_out
+                VerifyTable(1,"Excluded NULL sample",TRUE,{{"...abc"}})
+                SELECT PADL(txt,-1), PADC(txt,3,""), PADR("x",-1,.NULL.) FROM fmt_rows WHERE id=1 INTO CURSOR fmt_out
+                VerifyTable(1,"NULL before invalid padding",TRUE,{{NULL,NULL,NULL}})
+                SELECT id FROM fmt_rows WHERE ISNULL(STR(.NULL.,-1)) AND ISNULL(REPLICATE(.NULL.,-1)) ;
+                    AND ISNULL(STR(1,.NULL.,19)) INTO CURSOR fmt_out
+                VerifyTable(2,"Literal NULL precedes invalid dimensions",TRUE,{{1},{2}})
+                FOREACH VAR expr IN <STRING>{"STR(.NULL.)","STR(.NULL.,3)","STR(1,.NULL.)","REPLICATE(.NULL.,1)", ;
+                    "LEFT(.NULL.,1)","RIGHT(txt,.NULL.)","SPACE(.NULL.)"}
+                    Check.Equal(1890u,Check.ThrowsAny<Error>({ =>
+                        __SqlSelect(i"SELECT {expr} FROM fmt_rows WHERE .F. INTO CURSOR fmt_out")
+                    }):SubCode)
+                    Check.False(Used("fmt_out"))
+                NEXT
+                FOREACH VAR expr IN <STRING>{"STR(n,-1)","STR(n,3,19)","STR(id,w,d)","STR(1,-1,.NULL.)", ;
+                    "REPLICATE(txt,-1)","REPLICATE(txt,2796198)","PADL('x',2,'')","PADR(.T.,3)","PADC('x',2,1)"}
+                    VAR code := IIF(expr:StartsWith("STR"),1908u,IIF(expr:StartsWith("REP"),1903u,11u))
+                    FOREACH VAR sql IN <STRING>{i"SELECT {expr} FROM fmt_rows WHERE .F.", ;
+                        i"SELECT id FROM fmt_rows WHERE ISNULL({expr})"}
+                        _TALLY := 77
+                        Check.Equal((DWORD)code,Check.ThrowsAny<Error>({ => __SqlSelect(sql+" INTO CURSOR fmt_out") }):SubCode)
+                        Check.Equal(77,(INT)_TALLY)
+                        Check.False(Used("fmt_out"))
+                    NEXT
+                NEXT
+                Check.Equal(1908u,Check.ThrowsAny<Error>({ =>
+                    UPDATE fmt_rows SET txt=STR(id,3,IIF(id=1,0,d))
+                }):SubCode)
+                SELECT id, txt FROM fmt_rows ORDER BY id INTO CURSOR fmt_out
+                VerifyTable(2,"UPDATE stops at the invalid format",TRUE,{{1,"  1"},{2,"abcdef"}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD HostStringArguments(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR arg_src (id I, txt C(6), qty I)

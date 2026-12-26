@@ -772,6 +772,33 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullableFunctionFallback(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR fallback_src (id I, n I NULL)
+                INSERT INTO fallback_src VALUES (1,1)
+                INSERT INTO fallback_src VALUES (2,.NULL.)
+                VAR previous := RuntimeState.MacroCompiler
+                VAR fallback := UnpreparedFunctions{previous}
+                TRY
+                    FOREACH VAR forceFallback IN <LOGIC>{FALSE,TRUE}
+                        IF forceFallback
+                            RuntimeState.MacroCompiler := fallback
+                        ENDIF
+                        SELECT PADL(STR(n,1),3,"0"), PADR("a",n+2,"."), PADC("a",n+2,".") ;
+                            FROM fallback_src ORDER BY id INTO CURSOR fallback_out
+                        VerifyTable(2,"Nullable function fallback",TRUE,{{"001","a..",".a."},{NULL,NULL,NULL}})
+                        Check.Equal(1908u,Check.ThrowsAny<Error>({ =>
+                            SELECT id FROM fallback_src WHERE ISNULL(STR(1,-1,n)) INTO CURSOR fallback_out
+                        }):SubCode)
+                    NEXT
+                    Check.True(fallback:Rejected >= 4)
+                FINALLY
+                    RuntimeState.MacroCompiler := previous
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD RuntimeStringNulls(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR str_key (id I)
@@ -1028,6 +1055,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(1, "Scalar subqueries preserve the result width", TRUE, {{12345678902L,58}})
             }, disabled)
             RETURN
+    END CLASS
+
+    // Reject prepared calls only. The row-time compiler still accepts their literal arguments.
+    INTERNAL CLASS UnpreparedFunctions IMPLEMENTS IMacroCompiler
+        PRIVATE inner AS IMacroCompiler
+        INTERNAL Rejected AS INT
+
+        CONSTRUCTOR(compiler AS IMacroCompiler)
+            SELF:inner := compiler
+
+        METHOD Compile(source AS STRING, quotes AS LOGIC, module AS System.Reflection.Module, ;
+            isBlock OUT LOGIC, addsMemVars OUT LOGIC) AS ICodeblock
+            IF source:StartsWith("{|__sqlArg") .AND. source:Contains("Nullable(")
+                SELF:Rejected++
+                THROW InvalidOperationException{}
+            ENDIF
+            RETURN SELF:inner:Compile(source, quotes, module, OUT isBlock, OUT addsMemVars)
     END CLASS
 END NAMESPACE
 

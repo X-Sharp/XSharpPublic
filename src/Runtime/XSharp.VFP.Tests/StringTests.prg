@@ -135,15 +135,20 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RunWithFoxParenArrayAccess({ =>
                 LOCAL missing := .NULL. AS USUAL
                 VAR nullType := (DWORD)__UsualType.Null
-                Assert.Equal(nullType, UsualType(Str(.NULL.)))
-                Assert.Equal(nullType, UsualType(Str(missing,3)))
-                Assert.Equal(nullType, UsualType(Str(1,missing)))
-                Assert.Equal(nullType, UsualType(Str(1,3,missing)))
-                Assert.Equal(nullType, UsualType(Str(.NULL.,-1)))
-                Assert.Equal(nullType, UsualType(Str(1,.NULL.,19)))
-                Assert.Equal(nullType, UsualType(PadL(Str(missing),12,".")))
-                Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => Str(1,-1,.NULL.) }):SubCode)
-                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => Str(1,"bad",.NULL.) }):SubCode)
+                Assert.Equal(nullType, UsualType(StrNullable(.NULL.)))
+                Assert.Equal(nullType, UsualType(StrNullable(missing,3)))
+                Assert.Equal(nullType, UsualType(StrNullable(1,missing)))
+                Assert.Equal(nullType, UsualType(StrNullable(1,3,missing)))
+                Assert.Equal(nullType, UsualType(StrNullable(.NULL.,-1)))
+                Assert.Equal(nullType, UsualType(StrNullable(1,.NULL.,19)))
+                Assert.Equal(nullType, UsualType(PadLNullable(StrNullable(missing),12,".")))
+                Assert.Equal(1908u,Assert.ThrowsAny<Error>({ => StrNullable(1,-1,.NULL.) }):SubCode)
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrNullable(1,"bad",.NULL.) }):SubCode)
+
+                Assert.Equal("         1", (STRING)StrNullable(1))
+                Assert.Equal("  1", (STRING)StrNullable(1,3))
+                Assert.Equal("1.2", (STRING)StrNullable(1.23,3,2))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => StrNullable(1,,.NULL.) }):SubCode)
 
                 FOREACH VAR args IN <STRING>{".NULL.", ".NULL.,3", "1,.NULL.", "1,3,.NULL.", ;
                     ".NULL.,.NULL.,.NULL.", ".NULL.,-1,19", "'bad',.NULL.", "1,.NULL.,19", ;
@@ -169,16 +174,21 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RunWithFoxParenArrayAccess({ =>
                 LOCAL missing := .NULL. AS USUAL
                 VAR nullType := (DWORD)__UsualType.Null
-                Assert.Equal(nullType, UsualType(PadL(missing,3)))
-                Assert.Equal(nullType, UsualType(PadR("x",missing)))
-                Assert.Equal(nullType, UsualType(PadC(.NULL.,3u)))
-                Assert.Equal(nullType, UsualType(PadL("x",3,missing)))
-                Assert.Equal(nullType, UsualType(PadR(missing,3,".")))
-                Assert.Equal(nullType, UsualType(PadC("x",missing,".")))
-                Assert.Equal(nullType, UsualType(PadL("x",-1,.NULL.)))
-                Assert.Equal("00012", (STRING)PadL(12,5,"0"))
-                Assert.Equal("x.", (STRING)PadR("x",2.9,".x"))
-                Assert.Equal(".x.", (STRING)PadC("x",3u,"."))
+                Assert.Equal(nullType, UsualType(PadLNullable(missing,3)))
+                Assert.Equal(nullType, UsualType(PadRNullable("x",missing)))
+                Assert.Equal(nullType, UsualType(PadCNullable(.NULL.,3u)))
+                Assert.Equal(nullType, UsualType(PadLNullable("x",3,missing)))
+                Assert.Equal(nullType, UsualType(PadRNullable(missing,3,".")))
+                Assert.Equal(nullType, UsualType(PadCNullable("x",missing,".")))
+                Assert.Equal(nullType, UsualType(PadLNullable("x",-1,.NULL.)))
+                Assert.Equal("00012", (STRING)PadLNullable(12,5,"0"))
+                Assert.Equal("x.", (STRING)PadRNullable("x",2.9,".x"))
+                Assert.Equal(".x.", (STRING)PadCNullable("x",3u,"."))
+
+                Assert.Equal("  x", (STRING)PadLNullable("x",3))
+                Assert.Equal("x  ", (STRING)PadRNullable("x",3))
+                Assert.Equal(" x ", (STRING)PadCNullable("x",3))
+                Assert.Equal(11u,Assert.ThrowsAny<Error>({ => PadCNullable("x",3,"") }):SubCode)
 
                 FOREACH VAR fn IN <STRING>{"PADL","PADR","PADC"}
                     FOREACH VAR args IN <STRING>{".NULL.,3", "'x',.NULL.", "'x',3,.NULL.", ".NULL.,3,'.'", ;

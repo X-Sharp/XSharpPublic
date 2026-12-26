@@ -265,7 +265,15 @@ FUNCTION PadL(uValue AS USUAL, nLength AS USUAL) AS USUAL
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padl/*" />
 FUNCTION PadL(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
-    IF !VfpStringArguments.TryPadding(__FUNCTION__, uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
+    RETURN PadLNullable(uValue, nLength, cFillChar)
+
+/// <summary>Applies PADL with a space fill and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadLNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL
+    RETURN PadLNullable(uValue, nLength, " ")
+
+/// <summary>Applies PADL and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadLNullable(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
+    IF !VfpStringArguments.TryPadding("PadL", uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
         RETURN DBNull.Value
     ENDIF
     RETURN XSharp.RT.Functions.PadL(uValue, length, fill)
@@ -285,7 +293,15 @@ FUNCTION PadR(uValue AS USUAL, nLength AS USUAL) AS USUAL
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padr/*" />
 FUNCTION PadR(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
-    IF !VfpStringArguments.TryPadding(__FUNCTION__, uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
+    RETURN PadRNullable(uValue, nLength, cFillChar)
+
+/// <summary>Applies PADR with a space fill and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadRNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL
+    RETURN PadRNullable(uValue, nLength, " ")
+
+/// <summary>Applies PADR and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadRNullable(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
+    IF !VfpStringArguments.TryPadding("PadR", uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
         RETURN DBNull.Value
     ENDIF
     RETURN XSharp.RT.Functions.PadR(uValue, length, fill)
@@ -305,7 +321,15 @@ FUNCTION PadC(uValue AS USUAL, nLength AS USUAL) AS USUAL
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/padc/*" />
 FUNCTION PadC(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
-    IF !VfpStringArguments.TryPadding(__FUNCTION__, uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
+    RETURN PadCNullable(uValue, nLength, cFillChar)
+
+/// <summary>Applies PADC with a space fill and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadCNullable(uValue AS USUAL, nLength AS USUAL) AS USUAL
+    RETURN PadCNullable(uValue, nLength, " ")
+
+/// <summary>Applies PADC and propagates FoxPro NULL arguments.</summary>
+FUNCTION PadCNullable(uValue AS USUAL, nLength AS USUAL, cFillChar AS USUAL) AS USUAL
+    IF !VfpStringArguments.TryPadding("PadC", uValue, nLength, cFillChar, OUT VAR length, OUT VAR fill)
         RETURN DBNull.Value
     ENDIF
     RETURN XSharp.RT.Functions.PadC(uValue, length, fill)

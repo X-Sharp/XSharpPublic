@@ -639,12 +639,31 @@ INTERNAL CLASS SqlExpressionPlan
             THROW
         END TRY
 
+    // SQL NULL semantics must not depend on the caller's macro compiler options.
+    INTERNAL PROPERTY FunctionName AS STRING
+        GET
+            IF SELF:NullMode == SqlFunctionNullMode.Runtime
+                SWITCH SELF:FunctionToken:Type
+                CASE XTokenType.FN_STR
+                    RETURN "XSharp.VFP.Functions.StrNullable"
+                CASE XTokenType.FN_PADL
+                    RETURN "XSharp.VFP.Functions.PadLNullable"
+                CASE XTokenType.FN_PADR
+                    RETURN "XSharp.VFP.Functions.PadRNullable"
+                CASE XTokenType.FN_PADC
+                    RETURN "XSharp.VFP.Functions.PadCNullable"
+                END SWITCH
+            ENDIF
+            RETURN SELF:FunctionToken:Text
+        END GET
+    END PROPERTY
+
     PRIVATE METHOD EvaluateUnboundFunction(arguments AS USUAL[]) AS USUAL
         IF SELF:Items:Count == 1 .AND. SqlAggregateState.IsSupported(SELF:FunctionToken:Type)
             THROW SqlErrors.Create(SqlErrorCode.FileNotFound, "Function '" + SELF:FunctionToken:Text + "' is not found.")
         ENDIF
         VAR source := StringBuilder{}
-        source:Append(SELF:FunctionToken:Text)
+        source:Append(SELF:FunctionName)
         source:Append("(")
         FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
             IF argumentIndex > 0

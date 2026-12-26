@@ -273,13 +273,13 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         END SWITCH
         RETURN field:TypeCode
 
-    PRIVATE STATIC METHOD CompileFunctionEvaluator(functionToken AS XToken, argumentCount AS INT) AS CODEBLOCK
-        IF functionToken == NULL
+    PRIVATE STATIC METHOD CompileFunctionEvaluator(node AS SqlExpressionPlan) AS CODEBLOCK
+        IF node:FunctionToken == NULL
             RETURN NULL
         ENDIF
         VAR parameters := StringBuilder{}
         VAR invocation := StringBuilder{}
-        FOR LOCAL argumentIndex := 1 AS INT TO argumentCount
+        FOR LOCAL argumentIndex := 1 AS INT TO node:Items:Count
             IF argumentIndex > 1
                 parameters:Append(", ")
                 invocation:Append(", ")
@@ -288,7 +288,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             parameters:Append(argumentName)
             invocation:Append(argumentName)
         NEXT
-        VAR source := "{|" + parameters:ToString() + "| " + functionToken:Text + ;
+        VAR source := "{|" + parameters:ToString() + "| " + node:FunctionName + ;
             "(" + invocation:ToString() + ")}"
         TRY
             RETURN MCompile(source)
@@ -439,7 +439,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:FunctionToken := rowCall:FunctionToken
             node:Items := List<SqlExpressionPlan>{1}
             node:Items:Add(CompileOperand(rowCall:Argument, context))
-            node:ValueEvaluator := CompileFunctionEvaluator(node:FunctionToken, 1)
+            node:ValueEvaluator := CompileFunctionEvaluator(node)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             node:Negated := inList:IsNegated
             CompileMembership(node, inList:ValueExpression, inList:Items, context)
@@ -470,7 +470,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                             context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
                         node:NullSourceWidth := source?:Width ?? 1
                     ENDIF
-                    node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
+                    node:ValueEvaluator := CompileFunctionEvaluator(node)
                     node:ReuseList := context:ReuseValues .AND. node:NullMode == SqlFunctionNullMode.Runtime
                 ENDIF
             ENDIF

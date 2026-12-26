@@ -9,13 +9,14 @@ BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 
 // A work area without a DBF, index or physical path.
 PUBLIC CLASS MemoryRows INHERIT Workarea
-    PRIVATE rows := List<INT>{} AS List<INT>
+    PROTECTED rows := List<INT>{} AS List<INT>
     PRIVATE current AS DWORD
     PUBLIC OVERRIDE PROPERTY Driver AS STRING GET "MEMORYROWS"
     PUBLIC OVERRIDE PROPERTY RecCount AS DWORD GET (DWORD)SELF:rows:Count
     PUBLIC OVERRIDE PROPERTY RecNo AS DWORD GET SELF:current
 
     PUBLIC OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
+        SELF:SetOpenInfo(info, "", FALSE)
         SELF:rows:AddRange(<INT>{1,2,3})
         RETURN SELF:CreateFields(<RddFieldInfo>{RddFieldInfo{"ID","N",8,0}}) .AND. SELF:GoTop()
 
@@ -24,6 +25,9 @@ PUBLIC CLASS MemoryRows INHERIT Workarea
 
     PUBLIC OVERRIDE METHOD GoBottom() AS LOGIC
         RETURN SELF:GoTo(SELF:RecCount)
+
+    PUBLIC OVERRIDE METHOD GoToId(record AS OBJECT) AS LOGIC
+        RETURN SELF:GoTo(Convert.ToUInt32(record))
 
     PUBLIC OVERRIDE METHOD GoTo(number AS DWORD) AS LOGIC
         SELF:EoF := number == 0 .OR. number > SELF:RecCount
@@ -48,6 +52,25 @@ PUBLIC CLASS MemoryRows INHERIT Workarea
 
     PUBLIC OVERRIDE METHOD Flush() AS LOGIC
         RETURN TRUE
+END CLASS
+
+PUBLIC CLASS WritableRows INHERIT MemoryRows
+    PRIVATE removed := HashSet<DWORD>{} AS HashSet<DWORD>
+    PUBLIC OVERRIDE PROPERTY Deleted AS LOGIC GET SELF:removed:Contains(SELF:RecNo)
+
+    PUBLIC OVERRIDE METHOD Append(releaseLocks AS LOGIC) AS LOGIC
+        SELF:rows:Add(0)
+        RETURN SELF:GoBottom()
+
+    PUBLIC OVERRIDE METHOD PutValue(position AS INT, value AS OBJECT) AS LOGIC
+        SELF:rows[(INT)SELF:RecNo - 1] := Convert.ToInt32(value)
+        RETURN TRUE
+
+    PUBLIC OVERRIDE METHOD Delete() AS LOGIC
+        RETURN SELF:removed:Add(SELF:RecNo)
+END CLASS
+
+PUBLIC CLASS InsertRows INHERIT WritableRows
 END CLASS
 
 PUBLIC CLASS RegisteredRows INHERIT MemoryRows

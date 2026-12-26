@@ -19,11 +19,7 @@ PUBLIC CLASS SelectTests
             Assert.True(caps:HasFlag(SqlRddCapabilities.AutoOpen))
             Assert.True(caps:HasFlag(SqlRddCapabilities.IndependentReaders))
             CheckResults(1)
-            IF driver == "DBFDBT" .OR. driver == "DBFFPT" .OR. driver:StartsWith("DBFMEMO")
-                Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM items WHERE id=2") })
-                DbSelectArea("items")
-                Assert.Equal(3, (INT)RecCount())
-            ENDIF
+            Assert.True(caps:HasFlag(SqlRddCapabilities.Write))
         })
         RETURN
 
@@ -50,6 +46,36 @@ PUBLIC CLASS SelectTests
                 Assert.Equal("two", (STRING)reader:GetValue(1))
                 DbCloseArea()
             NEXT
+        })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CustomWrites() AS VOID
+        XSharp.RDD.RegisteredRDD.Add(XSharp.RDD.RegisteredRDD{"MEMORYROWS", TYPEOF(WritableRows)})
+        SqlRddDrivers.Register(TYPEOF(WritableRows), SqlRddCapabilities.AutoOpen | SqlRddCapabilities.Write)
+        SqlRddDrivers.Register(TYPEOF(InsertRows), SqlRddCapabilities.Insert)
+        SELF:RunWithDriver("MEMORYROWS", { path =>
+            SELECT id FROM remote WHERE id > 1 INTO CURSOR hits
+            Assert.Equal(2, RuntimeState.Tally)
+            Assert.False(Used("remote"))
+            Assert.True(CoreDb.UseArea(TRUE, TYPEOF(WritableRows), path, "items", FALSE, FALSE))
+            INSERT INTO items (id) VALUES (4)
+            UPDATE items SET id=5 WHERE id=4
+            DELETE FROM items WHERE id=2
+            DbSelectArea("items")
+            Assert.Equal(4, (INT)RecCount())
+            DbGoBottom()
+            Assert.Equal(5, (INT)FieldGet(1))
+            DbGoTo(2)
+            Assert.True(Deleted())
+            DbCloseArea()
+            Assert.True(CoreDb.UseArea(TRUE, TYPEOF(InsertRows), path, "items", FALSE, FALSE))
+            INSERT INTO items (id) VALUES (7)
+            Assert.ThrowsAny<Exception>({ => __SqlUpdateCommon("UPDATE items SET id=6") })
+            Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM items") })
+            DbGoBottom()
+            Assert.Equal(7, (INT)FieldGet(1))
+            Assert.False(Deleted())
         })
         RETURN
 
@@ -91,21 +117,19 @@ PUBLIC CLASS SelectTests
             Assert.False(Used("failed"))
             Assert.ThrowsAny<Exception>({ => __SqlDeleteCommon("DELETE FROM closed") })
             Assert.False(Used("closed"))
-            IF driver != "DBFDBT" .AND. driver != "DBFFPT"
-                VAR optionName := "XSharp.EmbeddedSql.OpenWriteTargets"
-                AppContext.TryGetSwitch(optionName, OUT VAR old)
-                TRY
-                    AppContext.SetSwitch(optionName, TRUE)
-                    UPDATE closed SET id=8 WHERE id=7
-                    Assert.True(Used("closed"))
-                    DbSelectArea("closed")
-                    Assert.Equal(driver, RuntimeState.Workareas:CurrentWorkarea:Driver)
-                    DbGoTop()
-                    Assert.Equal(8, (INT)FieldGet(1))
-                FINALLY
-                    AppContext.SetSwitch(optionName, old)
-                END TRY
-            ENDIF
+            VAR optionName := "XSharp.EmbeddedSql.OpenWriteTargets"
+            AppContext.TryGetSwitch(optionName, OUT VAR old)
+            TRY
+                AppContext.SetSwitch(optionName, TRUE)
+                UPDATE closed SET id=8 WHERE id=7
+                Assert.True(Used("closed"))
+                DbSelectArea("closed")
+                Assert.Equal(driver, RuntimeState.Workareas:CurrentWorkarea:Driver)
+                DbGoTop()
+                Assert.Equal(8, (INT)FieldGet(1))
+            FINALLY
+                AppContext.SetSwitch(optionName, old)
+            END TRY
         })
         RETURN
 
@@ -175,6 +199,7 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD WriteResults(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckWrites(path, driver, 2) })
         RETURN
@@ -185,11 +210,13 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD WriteFailures(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckWriteFailures(path, driver) })
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD LockConflict(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckLockedWrite(path, driver) })
         RETURN

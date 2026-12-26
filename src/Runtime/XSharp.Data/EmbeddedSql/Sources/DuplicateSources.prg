@@ -222,7 +222,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             IF !SqlCommandPolicy.CanOpen(TRUE)
                 THROW Error{"SELECT source is not open: " + tableName}
             ENDIF
-            VAR sourceDriver := SqlDatabaseAdapter.SourceDriver(tableName, TRUE)
+            VAR sourceDriver := SqlDatabaseAdapter.SourceDriver(tableName, SqlRddCapabilities.None)
             SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
             IF !DbUseArea(TRUE, sourceDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
                SqlWorkarea.TryGetRdd(cloneAlias) == NULL

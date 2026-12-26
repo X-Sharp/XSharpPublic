@@ -112,7 +112,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
     // A catalog entry owns its format. A free table uses the driver selected
     // before callbacks or nested commands could change the application default.
-    INTERNAL STATIC METHOD SourceDriver(tableSpec AS STRING, readOnly AS LOGIC) AS STRING
+    INTERNAL STATIC METHOD SourceDriver(tableSpec AS STRING, operation AS SqlRddCapabilities) AS STRING
         IF tableSpec:Contains("!")
             IF SqlCommandPolicy.RequiresFreeTables
                 THROW Error{"Expected a free table: " + tableSpec}
@@ -126,8 +126,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         VAR registration := RegisteredRDD.Find(driver)
         registration?:Load()
         VAR caps := SqlRddDrivers.Resolve(driver, registration?:RddType)
-        IF !caps:HasFlag(SqlRddCapabilities.AutoOpen) .OR. ;
-            (!readOnly .AND. (caps & SqlRddCapabilities.Write) == SqlRddCapabilities.None)
+        IF !caps:HasFlag(SqlRddCapabilities.AutoOpen | operation)
             THROW Error{"Unsupported SQL source driver: " + driver}
         ENDIF
         RETURN driver
@@ -171,7 +170,8 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING) AS LOGIC
         RETURN OpenTable(tableSpec, forReadOnly, OUT resolvedAlias, OUT VAR _)
 
-    INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC, changingSchema := FALSE AS LOGIC) AS LOGIC
+    INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC, ;
+        changingSchema := FALSE AS LOGIC, operation := SqlRddCapabilities.None AS SqlRddCapabilities) AS LOGIC
         opened := FALSE
         SqlCommandPolicy.EnsureRuleEvaluatorRegistered()
         resolvedAlias := AllTrim(tableSpec)
@@ -186,7 +186,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             THROW Error{"SQL work area is not open: " + resolvedAlias}
         ENDIF
 
-        VAR driver := IIF(changingSchema, VfpDriver, SourceDriver(resolvedAlias, forReadOnly))
+        VAR driver := IIF(changingSchema, VfpDriver, SourceDriver(resolvedAlias, operation))
         ResolveSourceSpec(resolvedAlias, OUT VAR openPath, OUT VAR targetAlias)
 
         IF String.IsNullOrEmpty(targetAlias)

@@ -348,7 +348,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Check before appending or assigning. The DBT driver also checks the encoded bytes.
     PRIVATE STATIC METHOD CheckMemoValue(rdd AS IRdd, field AS RddFieldInfo, value AS OBJECT) AS VOID
-        IF field:FieldType == DbFieldType.Memo .AND. rdd:Driver == "DBFNTX" .AND. ;
+        IF field:FieldType == DbFieldType.Memo .AND. (rdd:Driver == "DBFNTX" .OR. rdd:Driver == "DBFDBT") .AND. ;
                 value IS STRING VAR text .AND. text:IndexOf((CHAR)26) >= 0
             THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Cannot store CHR(26) in a DBT memo")
         ENDIF

@@ -18,7 +18,9 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlWriteTarget
     INTERNAL STATIC METHOD Open(name AS STRING, commandName AS STRING) AS IRdd
-        IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual)
+        VAR operation := IIF(commandName == "INSERT", SqlRddCapabilities.Insert, ;
+            IIF(commandName == "UPDATE", SqlRddCapabilities.Update, SqlRddCapabilities.Delete))
+        IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual, OUT VAR _, FALSE, operation)
             IF SqlCommandPolicy.IsCommon
                 THROW Error{"Missing " + commandName + " target"}
             ENDIF
@@ -26,7 +28,9 @@ INTERNAL STATIC CLASS SqlWriteTarget
         ENDIF
         VAR target := SqlWorkarea.GetRddRequired(actual, commandName)
         IF SqlCommandPolicy.GuardWrites
-            SqlTableDriver.Resolve(target:Driver)
+            IF !SqlRddDrivers.Capabilities(target):HasFlag(operation)
+                THROW Error{"Unsupported SQL " + commandName + " target: " + name}
+            ENDIF
             IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
                 THROW Error{"Read-only SQL target: " + name}
             ENDIF

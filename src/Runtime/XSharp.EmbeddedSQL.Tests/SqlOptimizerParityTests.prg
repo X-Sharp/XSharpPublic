@@ -177,6 +177,53 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporaryIndexAccess(enabled AS LOGIC) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                VAR mode := RuntimeState.CollationMode
+                VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+                    RuntimeState.CollationMode := CollationMode.Ordinal
+                    RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+                    VAR source := "FROM ti_right WHERE "
+                    VAR ranges := "Id BETWEEN 1 AND 2"
+                    VAR patterns := "Code LIKE '0001%'"
+                    FOR VAR i := 2 TO 16
+                        ranges += i" OR Id BETWEEN {i} AND {i + 1}"
+                        patterns += i" OR Code LIKE '{i:D4}%'"
+                    NEXT
+                    VerifyTemporary(source + "Id IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16)", 32, enabled)
+                    VerifyTemporary(source + "Opt IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,NULL)", 30, enabled)
+                    VerifyTemporary(source + "(" + ranges + ") AND Seq <= 64", 17, enabled)
+                    VerifyTemporary(source + ranges + " OR Seq = 64", 35, FALSE)
+                    VerifyTemporary(source + "Id = 1", 2, FALSE)
+                    VerifyTemporary(source + patterns, 32, enabled)
+                    __SqlSelect("SELECT MIN(Id), MAX(Id), COUNT(*) " + source + ranges + " INTO CURSOR ti_out")
+                    VerifyTable(1, ranges, TRUE, {{1,17,34}})
+                    VerifyRows("SELECT DISTINCT Id " + source + ranges, 17)
+                    VerifyRows("SELECT Id, COUNT(*) " + source + ranges + " GROUP BY Id", 17)
+                    VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    __SqlSelect("SELECT TOP 3 Id, Seq FROM ti_right ORDER BY Id DESC, Code INTO CURSOR ti_out")
+                    VerifyTable(4, "Compound ties", TRUE, {{64,64}, {64,128}, {63,63}, {63,127}})
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    __SqlSelect("SELECT TOP 3 Id, Seq FROM ti_right ORDER BY Id, Seq DESC INTO CURSOR ti_out")
+                    VerifyTable(3, "Mixed directions", TRUE, {{1,65}, {1,1}, {2,66}})
+                    __SqlSelect("SELECT TOP 3 Id FROM ti_right ORDER BY UPPER(Code) INTO CURSOR ti_out")
+                    VerifyTable(4, "Expression ties", TRUE, {{1}, {1}, {2}, {2}})
+                    __SqlSelect("SELECT TOP 2 Id FROM ti_right ORDER BY Opt INTO CURSOR ti_out")
+                    VerifyTable(2, "NULL ties", TRUE, {{1}, {1}})
+                    VerifyRows("SELECT TOP 10 PERCENT Id FROM ti_right ORDER BY Id", 14)
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                    RuntimeState.CollationMode := mode
+                    RuntimeState.SetValue(Set.SqlAnsi, ansi)
+                END TRY
+            })
+            RETURN
+
         PRIVATE STATIC METHOD VerifyExpression(predicate AS STRING, seek AS LOGIC, ids PARAMS INT[]) AS VOID
             VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
             VAR exact := SqlOptimizationCount("ExactBitmapPlans")

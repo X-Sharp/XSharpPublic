@@ -157,7 +157,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN SqlSeekValueStatus.Unsupported
         END SWITCH
 
-    PRIVATE STATIC METHOD TryExtractLikePrefix(pattern AS STRING, prefix OUT STRING) AS LOGIC
+    INTERNAL STATIC METHOD TryExtractLikePrefix(pattern AS STRING, prefix OUT STRING) AS LOGIC
         prefix := ""
         IF String.IsNullOrEmpty(pattern)
             RETURN FALSE

@@ -142,6 +142,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
+        IF canPrune .AND. SqlTemporaryIndexStore.Enabled .AND. fullCandidate .AND. correlation != NULL .AND. ;
+           correlation:Parent == NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
+           !predicateBitmapIsExact .AND. indexedOrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
+           wherePlan:IndexRange == NULL .AND. !HasUnorderedTop(selectCtx)
+            predicateBitmap := TemporaryFilter(state, effectiveAliases)
+            IF predicateBitmap != NULL
+                candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
+            ENDIF
+        ENDIF
+
         LOCAL rowSource AS ISqlSelectRowSource
         IF hasOuterJoinRows
             rowSource := outerJoinState:OuterJoinRows

@@ -2621,10 +2621,10 @@ FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS 
 FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
     CREATE CURSOR ti_outer (Id I, Hi I)
-    CREATE CURSOR ti_inner (Id I)
+    CREATE CURSOR ti_inner (Id I, Part I, Note1 C(64), Note2 C(64), Note3 C(64), Note4 C(64))
     TRY
         FOR VAR i := 1 TO 512
-            INSERT INTO ti_inner VALUES (i)
+            INSERT INTO ti_inner VALUES (i, i % 8, 'first', 'second', 'third', 'fourth')
             IF i <= 128
                 INSERT INTO ti_outer VALUES (i, i + 2)
             ENDIF
@@ -2642,6 +2642,18 @@ FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id", 57408)
             measure("FROM ti_outer a WHERE EXISTS (SELECT * FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi)", 128)
             measure("FROM ti_outer a WHERE (SELECT COUNT(*) FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi) = 2", 128)
+            VAR ranges := List<STRING>{}
+            FOR VAR n := 1 TO 24
+                ranges:Add(i"Id BETWEEN {n * 10} AND {n * 10 + 1}")
+            NEXT
+            measure("FROM ti_inner WHERE " + String.Join(" OR ", ranges), 48)
+            Console.WriteLine("  Compound TOP")
+            ReportBenchmark("SELECT TOP 8 Id, Part, Note1, Note2, Note3, Note4 FROM ti_inner ORDER BY Part, Id DESC INTO CURSOR ti_result", ;
+                "ti_result", warmups, iterations, { =>
+                    IF RecCount() != 8 .OR. (INT)FieldGet(1) != 512
+                        THROW Exception{"Unexpected temporary TOP result"}
+                    ENDIF
+                }, FALSE)
         NEXT
     FINALLY
         RuntimeState.SqlOptimizeTemporaryIndexes := saved

@@ -92,8 +92,11 @@ INTERNAL SEALED CLASS SqlTemporaryIndex IMPLEMENTS IComparer<INT>
         System.Array.Sort<INT>(SELF:Order, SELF)
         RETURN TRUE
 
-    PRIVATE STATIC METHOD CompareValue(a AS USUAL, b AS USUAL) AS INT
-        IF SqlExpressionPlan.IsUnknown(a) .OR. SqlExpressionPlan.IsUnknown(b)
+    PRIVATE STATIC METHOD CompareValue(a AS USUAL, b AS USUAL, ordering := FALSE AS LOGIC) AS INT
+        IF UsualType(a) == __UsualType.Long .AND. UsualType(b) == __UsualType.Long
+            RETURN ((LONG)a):CompareTo((LONG)b)
+        ENDIF
+        IF ordering .OR. SqlExpressionPlan.IsUnknown(a) .OR. SqlExpressionPlan.IsUnknown(b)
             RETURN SqlSelectResultRowComparer.CompareKeyValues(a, b)
         ENDIF
         IF UsualType(a) == __UsualType.Logic .AND. UsualType(b) == __UsualType.Logic
@@ -105,21 +108,24 @@ INTERNAL SEALED CLASS SqlTemporaryIndex IMPLEMENTS IComparer<INT>
         RETURN IIF(SqlExpressionPlan.CompareValues(a, b, XTokenType.GT) == SqlTriState.True, 1, 0)
 
     PUBLIC METHOD Compare(a AS INT, b AS INT) AS INT
+        VAR difference := SELF:CompareKeys(a, b)
+        RETURN IIF(difference != 0, difference, a:CompareTo(b))
+
+    PRIVATE METHOD CompareKeys(a AS INT, b AS INT) AS INT
         FOR VAR i := 1 TO SELF:_values:Length
             VAR column := SELF:_values[i]
-            IF SELF:_descending != NULL
-                VAR cmp := SqlSelectResultRowComparer.CompareKeyValues(column[a], column[b])
-                IF cmp != 0
-                    RETURN IIF(SELF:_descending[i], -cmp, cmp)
-                ENDIF
-            ELSE
-                VAR cmp := CompareValue(column[a], column[b])
-                IF cmp != 0
-                    RETURN cmp
-                ENDIF
+            VAR cmp := CompareValue(column[a], column[b], SELF:_descending != NULL)
+            IF cmp != 0
+                RETURN IIF(SELF:_descending != NULL .AND. SELF:_descending[i], -cmp, cmp)
             ENDIF
         NEXT
-        RETURN a:CompareTo(b)
+        RETURN 0
+
+    INTERNAL METHOD TopWithTies(limit AS INT) AS INT
+        DO WHILE limit < SELF:Order:Length .AND. SELF:CompareKeys(SELF:Order[limit], SELF:Order[limit + 1]) == 0
+            limit++
+        ENDDO
+        RETURN limit
 
     // Half-open interval. Successive columns may narrow a complete equality prefix.
     INTERNAL METHOD Boundary(column AS INT, val AS USUAL, after AS LOGIC, lo AS INT, hi AS INT) AS INT

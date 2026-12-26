@@ -42,6 +42,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 indexedOrder := NULL
             ENDIF
+            IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
+                TryTemporaryOrder(state, aliasScope)
+            ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                 outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
             ENDIF

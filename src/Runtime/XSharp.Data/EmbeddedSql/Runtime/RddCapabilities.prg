@@ -22,6 +22,7 @@ PUBLIC ENUM SqlRddCapabilities
     MEMBER Write := 28
     MEMBER StableFields := 32
     MEMBER TypedSeek := 64
+    MEMBER Sequential := 128
 END ENUM
 
 /// Register custom driver guarantees at application startup. Registrations are
@@ -33,7 +34,7 @@ PUBLIC STATIC CLASS SqlRddDrivers
         IF driver == NULL .OR. !TYPEOF(IRdd):IsAssignableFrom(driver) .OR. driver:IsAbstract .OR. driver:ContainsGenericParameters
             THROW ArgumentException{"Expected a concrete IRdd type", NAMEOF(driver)}
         ENDIF
-        IF (INT)capabilities < 0 .OR. (INT)capabilities > 127
+        IF (INT)capabilities < 0 .OR. (INT)capabilities > 255
             THROW ArgumentOutOfRangeException{NAMEOF(capabilities)}
         ENDIF
         IF drivers:GetOrAdd(driver, capabilities) != capabilities
@@ -56,6 +57,11 @@ PUBLIC STATIC CLASS SqlRddDrivers
         ENDIF
         IF RegisteredRDD.Find(name)?:RddType == driver
             SWITCH name
+            CASE "SDF"
+            CASE "DELIM"
+            CASE "CSV"
+            CASE "TSV"
+                RETURN SqlRddCapabilities.Sequential
             CASE "CAVODBF"
             CASE "DBF"
             CASE "DBFCDX"

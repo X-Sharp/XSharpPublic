@@ -6,7 +6,6 @@
 
 USING System
 USING System.Collections.Generic
-USING System.IO
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
@@ -103,7 +102,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
         // A separate USE AGAIN alias can still read the rows being updated.
         VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlCursor.GetStorage(existingRdd))
-        LOCAL collides := snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
+        VAR sequential := existingRdd != NULL .AND. SqlRddDrivers.Capabilities(existingRdd):HasFlag(SqlRddCapabilities.Sequential)
+        LOCAL collides := sequential .OR. snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
         IF !collides
@@ -118,7 +118,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
-        OpenAgainWorkArea(tableName, existingRdd, cloneAlias, snapshot, allowReaders)
+        OpenAgainWorkArea(tableName, existingRdd, cloneAlias, snapshot, allowReaders, sequential)
 
         VAR entry := SqlSourceWorkAreaEntry{}
         VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
@@ -175,27 +175,27 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         RETURN
 
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
-        snapshot AS LOGIC, allowReaders AS LOGIC) AS VOID
+        snapshot AS LOGIC, allowReaders AS LOGIC, sequential AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             IF baseRdd != NULL
-                IF allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlCursor.GetStorage(cursor) != NULL .AND. ;
+                IF !sequential .AND. allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlCursor.GetStorage(cursor) != NULL .AND. ;
                    SqlCursor.TryOpenCursorReader(cursor, cloneAlias)
                     RETURN
                 ENDIF
-                IF !baseRdd:Flush()
-                    SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
-                ENDIF
-                LOCAL canShare := baseRdd IS Workarea VAR wa .AND. wa:Shared AS LOGIC
-                LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
-                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), SqlDatabaseAdapter.VfpDriver, baseRdd:Driver) AS STRING
+                VAR reopen := !sequential .AND. !snapshot .AND. baseRdd:Shared .AND. ;
+                    SqlRddDrivers.Capabilities(baseRdd):HasFlag(SqlRddCapabilities.IndependentReaders)
                 LOCAL cloneRdd := NULL AS IRdd
-                IF canShare .AND. !String.IsNullOrEmpty(fullPath) .AND. File.Exists(fullPath)
+                VAR fullPath := IIF(reopen, baseRdd:Info(DBI_FULLPATH, NULL) ASTYPE STRING, NULL)
+                IF !String.IsNullOrEmpty(fullPath)
+                    IF !baseRdd:Flush()
+                        SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
+                    ENDIF
                     TRY
-                        IF DbUseArea(TRUE, driver, fullPath, cloneAlias, TRUE, TRUE)
+                        IF DbUseArea(TRUE, baseRdd:Driver, fullPath, cloneAlias, TRUE, TRUE)
                             cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
                         ENDIF
-                    CATCH AS Exception
+                    CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                         cloneRdd := NULL
                     END TRY
                 ENDIF
@@ -207,7 +207,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY
                     SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
-                    IF copyRows
+                    IF sequential
+                        CopySequentialRows(baseRdd, cloneRdd)
+                    ELSEIF copyRows
                         CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF
                 CATCH failure AS Exception
@@ -228,6 +230,39 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             ENDIF
         FINALLY
             areaScope:Restore()
+        END TRY
+        RETURN
+
+    // These sources expose an exact row count and can restart, but cannot GoTo.
+    // Avoid skipping beyond the last row. Some text RDDs cannot clear EOF.
+    PRIVATE STATIC METHOD CopySequentialRows(source AS IRdd, target AS IRdd) AS VOID
+        VAR saved := source:RecNo
+        VAR count := source:RecCount
+        IF count == 0
+            RETURN
+        ENDIF
+        IF source:EoF .OR. saved < 1 .OR. saved > count
+            THROW Error{"Cannot restore sequential SQL source: " + source:Alias}
+        ENDIF
+        TRY
+            SqlWorkarea.GoTopChecked(source)
+            FOR VAR row := 1u TO count
+                IF row > 1
+                    SqlWorkarea.SkipChecked(source, 1)
+                ENDIF
+                IF source:EoF .OR. source:RecNo != row
+                    SqlWorkarea.ThrowRddError("Read sequential SQL source", source:Alias)
+                ENDIF
+                CopyRow(source, target)
+            NEXT
+            SqlWorkarea.GoTopChecked(target)
+        FINALLY
+            SqlWorkarea.GoTopChecked(source)
+            FOR VAR row := 2u TO saved
+                // A lazy reader consumes the current record on its first field read.
+                source:GetValue(1)
+                SqlWorkarea.SkipChecked(source, 1)
+            NEXT
         END TRY
         RETURN
 

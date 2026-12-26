@@ -2,6 +2,7 @@
 USING Xunit
 USING XSharp
 USING XSharp.Data.Sql
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 PUBLIC CLASS SelectTests
@@ -26,11 +27,40 @@ PUBLIC CLASS SelectTests
         })
         RETURN
 
+    [Theory, InlineData("DELIM"), InlineData("CSV"), InlineData("TSV"), InlineData("SDF")];
+    PUBLIC METHOD TextSource(driver AS STRING) AS VOID
+        SELF:RunWithDriver("DBF", { path =>
+            VAR source := System.IO.Path.ChangeExtension(path, ".txt")
+            VAR header := IIF(driver == "CSV" .OR. driver == "TSV", e"txt\r\n", "")
+            System.IO.File.WriteAllText(source, header + e"one\r\ntwo\r\nend\r\n")
+            Assert.True(CoreDb.Create(source, <RddFieldInfo>{RddFieldInfo{"txt", "C", 3, 0}}, ;
+                driver, TRUE, "lines", "", TRUE, TRUE))
+            VAR reader := RuntimeState.Workareas:CurrentWorkarea
+            Assert.Equal(3u, reader:RecCount)
+            Assert.Equal("one", (STRING)FieldGet(1))
+            DbSkip()
+            Assert.Equal("two", (STRING)FieldGet(1))
+            FOR VAR pass := 1 TO 2
+                SELECT txt FROM lines INTO CURSOR words
+                Assert.Equal(3, RuntimeState.Tally)
+                Assert.Equal("one", (STRING)FieldGet(1))
+                DbGoBottom()
+                Assert.Equal("end", (STRING)FieldGet(1))
+                Assert.Equal(2u, reader:RecNo)
+                Assert.Equal("two", (STRING)reader:GetValue(1))
+                DbCloseArea()
+            NEXT
+        })
+        RETURN
+
     [Fact];
     PUBLIC METHOD IndependentSource() AS VOID
         SELF:RunWithDriver("DBF", { path =>
             Assert.True(CoreDb.UseArea(TRUE, TYPEOF(MemoryRows), path, "items", FALSE, FALSE))
             CheckResults(1)
+            SELECT a.id FROM items a JOIN items b ON a.id=b.id ORDER BY a.id INTO CURSOR twins
+            Assert.Equal(3, RuntimeState.Tally)
+            Assert.Equal(1, (INT)FieldGet(1))
             Assert.ThrowsAny<Exception>({ => __SqlUpdateCommon("UPDATE items SET id=5 WHERE id=2") })
             SELECT id FROM items ORDER BY id INTO CURSOR unchanged
             Assert.Equal(3, RuntimeState.Tally)

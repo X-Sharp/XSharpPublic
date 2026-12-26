@@ -45,16 +45,18 @@ END CLASS
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
     INTERNAL WriteAlias AS STRING
-    INTERNAL WriteRdd AS IRdd
+    INTERNAL WriteCursor AS SqlOwnedCursor
+    INTERNAL PROPERTY WriteRdd AS IRdd GET SELF:WriteCursor:Rdd
     INTERNAL SelfReplacing AS LOGIC
-    INTERNAL OriginalTarget AS IRdd
+    INTERNAL OriginalCursor AS SqlOwnedCursor
+    INTERNAL PROPERTY OriginalTarget AS IRdd GET SELF:OriginalCursor:Rdd
     INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS SqlFieldDefinition[]
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL HasDynamicProjections AS LOGIC
     INTERNAL UnresolvedDynamicCount AS INT
     INTERNAL PendingDynamicRows AS List<USUAL[]>
-    INTERNAL CursorCreated AS LOGIC
+    INTERNAL PROPERTY CursorCreated AS LOGIC GET SELF:WriteRdd != NULL
     INTERNAL DistinctComparer AS SqlEqualityKeyComparer
     INTERNAL PROPERTY IsDistinct AS LOGIC GET SELF:DistinctComparer != NULL
     INTERNAL MaxRecords AS LONG
@@ -68,10 +70,56 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
+    INTERNAL UnionBranch AS LOGIC
+    INTERNAL RawValues AS List<USUAL>
+    PRIVATE _scalar AS LOGIC
+    PRIVATE _mixed AS LOGIC
+    PRIVATE _numeric AS LOGIC
+
+    INTERNAL METHOD CaptureSubquery(subquery AS SqlSubqueryCursorExecution) AS VOID
+        IF SELF:FieldList:Length != 1 .OR. ;
+           (!SELF:UnionBranch .AND. (subquery == NULL .OR. subquery:Kind == SqlInMemorySubqueryKind.Exists))
+            RETURN
+        ENDIF
+        VAR column := SELF:FieldList[1]
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           (column?:FieldType == DbFieldType.Number .OR. column?:FieldType == DbFieldType.Float)
+            // UNION has already checked each branch's casts before the merge.
+            IF SELF:Projections == NULL
+                SELF:_numeric := TRUE
+            ELSE
+                VAR operand := SqlEngine.SubqueryStorageOperand(SELF:Projections[0]:Expression)
+                SELF:_numeric := !(operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext)
+            ENDIF
+        ENDIF
+        SELF:_mixed := subquery?:Result:MembershipType != NULL
+        IF SELF:_mixed .OR. SELF:_numeric .OR. column?:FieldType == DbFieldType.VarChar
+            SELF:RawValues := List<USUAL>{}
+            IF subquery != NULL
+                SELF:_scalar := subquery:Kind == SqlInMemorySubqueryKind.Scalar
+                subquery:RawValues := SELF:RawValues
+            ENDIF
+        ENDIF
+        RETURN
 
     INTERNAL METHOD PercentLimit(total AS LONG) AS LONG
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
         RETURN Math.Min(total, Math.Max(0, count))
+
+    INTERNAL METHOD PrepareDistinct(aggregateMode AS LOGIC, distinctRows OUT HashSet<USUAL[]>, ;
+        distinctValues OUT SqlDistinctValues) AS VOID
+        // Full sorts retain every projection anyway. Pending dynamic rows also own their arrays.
+        distinctRows := NULL
+        distinctValues := NULL
+        IF SELF:IsDistinct
+            IF !aggregateMode .AND. SELF:Projections:Count == 1 .AND. !SELF:HasDynamicProjections .AND. ;
+               (!SELF:BufferRows .OR. SELF:TopRows != NULL)
+                distinctValues := SqlDistinctValues{SELF:DistinctComparer:ElementComparer}
+            ELSE
+                distinctRows := HashSet<USUAL[]>{SELF:DistinctComparer}
+            ENDIF
+        ENDIF
+        RETURN
 
     INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS SqlSelectResultRow
         IF SELF:TopRows != NULL
@@ -100,7 +148,17 @@ INTERNAL CLASS SqlSelectOutputPlan
         RETURN rowsToWrite
 
     INTERNAL METHOD AppendRow(rdd AS IRdd, values AS USUAL[]) AS VOID
-        SqlEngine.AppendSelectResult(rdd, SELF:FieldList, values)
+        // Computed numbers have already taken their projected scale. The
+        // temporary cursor supplies cardinality and UNION record positions only.
+        IF SELF:_numeric .AND. values[1]:IsNumeric
+            SqlWorkarea.AppendChecked(rdd, TRUE)
+        ELSEIF !SELF:_mixed
+            SqlCursor.AppendResult(rdd, SELF:FieldList, values)
+        ENDIF
+        // Capture the final values after DISTINCT, sorting and TOP.
+        IF SELF:RawValues != NULL .AND. (SELF:WrittenRowCount == 0 .OR. !SELF:_scalar)
+            SELF:RawValues:Add(IIF(IsNil(values[1]), SqlValue.NullValue, values[1]))
+        ENDIF
         SELF:WrittenRowCount++
         RETURN
 
@@ -123,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
         VAR plan := state:OutputPlan
         plan:ResultTable := SelectResultAlias(state:SelectContext)
-        plan:OriginalTarget := SqlWorkarea.TryGetRdd(plan:ResultTable)
+        plan:OriginalCursor := SqlOwnedCursor{SqlWorkarea.TryGetRdd(plan:ResultTable)}
         plan:SelfReplacing := IsSourceTableName(state:TableNames, plan:ResultTable)
         plan:WriteAlias := IIF(plan:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), plan:ResultTable)
         RETURN
@@ -132,27 +190,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outputPlan != NULL .AND. outputPlan:CursorCreated
             // VFP closes the target once replacement has started.
             LOCAL errors := NULL AS List<Exception>
-            TRY
-                SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
-            CATCH cleanup AS Exception
-                RecordCleanupFailure(REF errors, cleanup)
-            END TRY
+            outputPlan:WriteCursor:TryClose(REF errors)
             IF outputPlan:SelfReplacing
-                TRY
-                    SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
-                CATCH cleanup AS Exception
-                    RecordCleanupFailure(REF errors, cleanup)
-                END TRY
+                outputPlan:OriginalCursor:TryClose(REF errors)
             ENDIF
-            ThrowCleanupFailures(errors, failure)
+            SqlCleanup.ThrowFailures(errors, failure)
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, plan AS SqlSelectOutputPlan, ;
-        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
-        expressionContext AS SqlExpressionEvaluationContext, orderNeedsRefresh AS LOGIC[]) AS VOID
-        plan:FieldList := fieldList
-        plan:Projections := projections
+    PRIVATE STATIC METHOD PrepareSelectOutputPlan(state AS SqlSelectExecutionState, ;
+        expressionContext AS SqlExpressionEvaluationContext) AS VOID
+        VAR selectCtx := state:SelectContext
+        VAR plan := state:OutputPlan
+        VAR projections := plan:Projections
+        IF !state:AggregateMode
+            CompileProjectionEvaluators(projections, expressionContext)
+        ENDIF
         LOCAL dynamicCount := 0 AS INT
         FOREACH VAR projection IN projections
             IF projection:NeedsDynamicType
@@ -171,23 +224,40 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
 
+        // Compile grouped expressions after aggregate input sharing has finalized the slots.
+        // TOP belongs to the source scope and must be checked before ORDER BY.
+        IF state:AggregateMode
+            state:GroupScope := SqlGroupEvaluationScope{selectCtx, state:AggregationContext}
+            expressionContext := SqlExpressionEvaluationContext{state:ChildCorrelationScope:AliasScope, ;
+                state:SubqueryResults, state:GroupScope, expressionContext:NullExtendedTables, TRUE}
+        ENDIF
+        IF selectCtx:HavingClause != NULL
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidHavingClause
+            state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
+        ENDIF
+        IF state:AggregateMode
+            CompileProjectionEvaluators(projections, expressionContext)
+        ENDIF
         plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
-        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
-        plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
+        plan:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
-        IF plan:HasOrderBy .AND. !aggregateMode
+        IF plan:HasOrderBy
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
-                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
+                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections, selectCtx:TableAliases)
                 plan:OrderProjectionIndices[orderIndex + 1] := projIdx
                 IF projIdx > 0
                     plan:OrderCodeBlocks:Add(NULL)
                 ELSE
+                    ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
                     plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
                         orderItem:Expression, expressionContext))
                 ENDIF
             NEXT
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
         ENDIF
         RETURN
 END CLASS

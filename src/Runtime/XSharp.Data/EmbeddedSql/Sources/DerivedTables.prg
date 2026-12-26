@@ -81,14 +81,10 @@ INTERNAL CLASS SqlDerivedTableScope
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
             entry:Binding:Restore(SELF:_owner)
-            TRY
-                entry:Cursor:Close()
-            CATCH failure AS Exception
-                SqlEngine.RecordCleanupFailure(REF failures, failure)
-            END TRY
+            entry:Cursor:TryClose(REF failures)
         NEXT
         SELF:_entries:Clear()
-        SqlEngine.ThrowCleanupFailures(failures)
+        SqlCleanup.ThrowFailures(failures)
         RETURN
 END CLASS
 

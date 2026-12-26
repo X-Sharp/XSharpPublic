@@ -23,6 +23,21 @@ INTERNAL ENUM SqlTermCoverage AS BYTE
     MEMBER Exact := 2
 END ENUM
 
+// Keep the original conjunction order, including repeated terms sharing a range probe.
+INTERNAL STRUCTURE SqlPredicateCoverage
+    INTERNAL Terms AS SqlTermCoverage[]
+    INTERNAL Conjuncts AS IList<SqlExpressionContext>
+    INTERNAL IndexTerms AS List<SqlSelectIndexSlot>
+
+    INTERNAL PROPERTY Count AS INT GET SELF:IndexTerms?:Count ?? SELF:Terms?:Length ?? 0
+
+    INTERNAL METHOD IsExact(slot AS INT) AS LOGIC
+        IF SELF:IndexTerms != NULL
+            RETURN SELF:IndexTerms[slot]:Probe:Covered
+        ENDIF
+        RETURN SELF:Terms[slot + 1] == SqlTermCoverage.Exact
+END STRUCTURE
+
 // One slot per original AND leaf. The value is only for the merge attempt.
 INTERNAL STRUCTURE SqlComparisonTerm
     INTERNAL Info AS SimpleComparisonInfo
@@ -333,15 +348,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN MergeRangeBound(bounds, op, value)
 
-    INTERNAL STATIC METHOD IsBoundLiteral(field AS RddFieldInfo, expression AS SqlExpressionContext) AS LOGIC
-        VAR dateField := field:FieldType == DbFieldType.Date
-        VAR literal := IndexLiteral(expression, !dateField)
-        RETURN literal != NULL .AND. literal:Token:Type == IIF(dateField, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
-
     PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
         operand AS SqlExpressionPlan, value OUT OBJECT) AS LOGIC
         value := NULL
-        IF !IsBoundLiteral(field, expression)
+        IF !SqlKeySemantics.IsBoundLiteral(field, expression)
             RETURN FALSE
         ENDIF
         IF field:FieldType == DbFieldType.Integer

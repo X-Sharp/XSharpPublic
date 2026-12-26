@@ -22,10 +22,11 @@ begin namespace XSharp.VFP
         PROPERTY DataSession as XSharp.RDD.DataSession AUTO
 
         PROTECTED OVERRIDE METHOD _InitProperties AS VOID
+            SUPER:_InitProperties()
             SELF:Top := 0
             SELF:Left := 0
-            SELF:Height := 0
-            SELF:Width := 0
+            SELF:Height := 17
+            SELF:Width := 100
             SELF:_Controls    := VFP.Collection{}
             SELF:DataSession := RuntimeState.DataSession
 
@@ -67,6 +68,9 @@ begin namespace XSharp.VFP
         method AddObject(cName as string , cClassName as string, cOleClass := "" as string, aInitParams PARAMS USUAL[]) as logic
             local oObject as Object
             oObject := CreateInstance(cClassName, aInitParams)
+            if oObject is XSharp.VFP.Abstract var oAbstract
+                oAbstract:Name := cName:ToUpper()   // upper case, like in VFP
+            endif
             if ! SELF:Properties:HasProperty(cName)
                 self:_AddProperty(cName, oObject, PropertyVisibility.Public, "")
             endif

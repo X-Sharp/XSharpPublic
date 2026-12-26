@@ -44,6 +44,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         PRIVATE STATIC METHOD AssertFailedFlush(table AS DBF, commitAll := FALSE AS LOGIC) AS VOID
             USING VAR fault := DbfWriteFault{table}
             Assert.False(IIF(commitAll, CoreDb.CommitAll(), table:Flush()))
+            AssertWriteFailure(table, fault)
+            RETURN
+
+        PRIVATE STATIC METHOD AssertWriteFailure(table AS DBF, fault AS DbfWriteFault) AS VOID
             VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
             Assert.Equal((DWORD)Gencode.EG_WRITE, failure:GenCode)
             Assert.Equal((DWORD)Subcodes.ERDD_WRITE, failure:SubCode)
@@ -52,6 +56,232 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             Assert.Same(fault:Failure, failure:InnerException)
             Assert.True(table:IsHot)
             RuntimeState.LastRddError := NULL
+            RETURN
+
+        PRIVATE STATIC METHOD AssertFailedMove(table AS DBF, move AS Func<LOGIC>) AS VOID
+            VAR record := table:RecNo
+            VAR found := table:Found
+            USING VAR fault := DbfWriteFault{table}
+            Assert.False(move())
+            AssertWriteFailure(table, fault)
+            Assert.Equal(record, table:RecNo)
+            Assert.Equal(found, table:Found)
+            Assert.False(table:BoF)
+            Assert.False(table:EoF)
+            Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
+            RETURN
+
+        PRIVATE STATIC METHOD CheckFailedMoves(table AS DBF, indexed AS LOGIC) AS VOID
+            AssertFailedMove(table, { => table:GoTo(2) })
+            AssertFailedMove(table, { => table:GoTop() })
+            AssertFailedMove(table, { => table:GoBottom() })
+            AssertFailedMove(table, { => table:Skip(1) })
+            AssertFailedMove(table, { => table:Skip(-1) })
+            AssertFailedMove(table, { => table:Skip(0) })
+            AssertFailedMove(table, { => table:Append(TRUE) })
+            IF indexed
+                AssertFailedMove(table, { => table:Seek(DbSeekInfo{}{Value := "Rome"}) })
+            ENDIF
+            Assert.True(table:GoTop())
+            Assert.False(table:IsHot)
+            Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFNTX")];
+        PUBLIC METHOD FailedIndexedNavigation(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"indexed navigation"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), IIF(driver == "DBFCDX", TYPEOF(DBFCDX), TYPEOF(DBFVFP)))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := Path.Combine(dir, "places"), ;
+                        Order := "bycity", Expression := "CITY"}))
+                    Assert.True(table:GoTop())
+                    Assert.True(table:PutValue(1, "Paris"))
+                    CheckFailedMoves(table, TRUE)
+                    AssertCdxSeek(table, "Paris", 1)
+                    AssertCdxSeek(table, "Rome", 0)
+                    Assert.Equal(1u, table:RecCount)
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("DBFNTX", FALSE), InlineData("DBFNTX", TRUE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE)];
+        PUBLIC METHOD IndexedSaveRecovery(driver AS STRING, shared AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"indexed recovery"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR bag := Path.Combine(dir, "city" + IIF(driver == "DBFNTX", ".ntx", ".cdx"))
+                    VAR second := IIF(driver == "DBFNTX", Path.Combine(dir, "live.ntx"), bag)
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), TYPEOF(DBFCDX))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    FOREACH VAR city IN <STRING>{"AA", "BB", "CC", "DD"}
+                        Assert.True(table:Append(TRUE))
+                        Assert.True(table:PutValue(1, city))
+                    NEXT
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := bag, Order := "bycity", Expression := "CITY"}))
+                    Assert.True(table:OrderCondition(DbOrderCondInfo{}{ForExpression := "!DELETED()"}))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := second, Order := "live", Expression := "CITY", Unique := TRUE}))
+                    Assert.True(CoreDb.CloseArea())
+                    FOREACH VAR operation IN <STRING>{"commit", "skip", "close", "all", "replace", "duplicate", "delete", "append", "retry"}
+                        Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", shared, FALSE))
+                        table := (DBF)session:CurrentWorkarea
+                        Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                        IF second != bag
+                            Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := second}))
+                        ENDIF
+                        FOR VAR pos := 2 DOWNTO 1
+                            Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := pos}))
+                            Assert.True(table:Seek(DbSeekInfo{}{Value := "BB"}))
+                            Assert.True(table:Found .AND. table:RecNo == 2, operation + " order " + pos:ToString())
+                            AssertCdxSeek(table, "ZZ", 0)
+                            AssertCdxSeek(table, "AA", 1)
+                        NEXT
+                        Assert.True(table:GoTo(2))
+                        IF shared
+                            VAR recordLock := DbLockInfo{}
+                            recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
+                            Assert.True(table:Lock(REF recordLock))
+                        ENDIF
+                        IF operation == "append"
+                            Assert.True(table:Append(TRUE))
+                        ENDIF
+                        IF operation == "delete"
+                            Assert.True(table:Delete())
+                        ELSE
+                            Assert.True(table:PutValue(1, IIF(operation == "duplicate", "AA", "ZZ")))
+                        ENDIF
+                        BEGIN USING VAR fault := DbfWriteFault{table, IIF(operation == "retry", 1, 10)}
+                            DO CASE
+                            CASE operation == "retry"
+                                Assert.True(CoreDb.CloseArea())
+                                LOOP
+                            CASE operation == "commit"
+                                Assert.False(CoreDb.CommitAll())
+                            CASE operation == "duplicate" .OR. operation == "delete" .OR. operation == "append"
+                                Assert.False(table:Flush())
+                            CASE operation == "skip"
+                                Assert.False(table:Skip(1))
+                            CASE operation == "close"
+                                Assert.False(CoreDb.CloseArea())
+                            CASE operation == "replace"
+                                VAR replacement := Path.Combine(dir, "replacement.dbf")
+                                Assert.False(CoreDb.Create(replacement, fields, driverType, FALSE, "other", "", TRUE, FALSE, 1252))
+                                Assert.False(File.Exists(replacement))
+                            OTHERWISE
+                                Assert.False(session:CloseAll())
+                            ENDCASE
+                            Assert.Same(table, session:CurrentWorkarea)
+                            AssertWriteFailure(table, fault)
+                        END USING
+                        IF operation == "append"
+                            Assert.True(table:Refresh())
+                        ELSE
+                            table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                        ENDIF
+                        Assert.True(CoreDb.CloseArea())
+                    NEXT
+                    Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", FALSE, TRUE))
+                    table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:OrderListAdd(DbOrderInfo{}{BagName := bag}))
+                    AssertCdxSeek(table, "BB", 0)
+                    AssertCdxSeek(table, "ZZ", 2)
+                    Assert.Equal("ZZ", ((STRING)table:GetValue(1)):Trim())
+                    Assert.True(table:GoTop())
+                    // Shared append publishes a blank record under the header lock before editing.
+                    VAR expected := IIF(shared, <STRING>{"", "AA", "CC", "DD", "ZZ"}, <STRING>{"AA", "CC", "DD", "ZZ"})
+                    Assert.Equal((DWORD)expected:Length, table:RecCount)
+                    FOREACH VAR city IN expected
+                        Assert.Equal(city, ((STRING)table:GetValue(1)):Trim())
+                        Assert.True(table:Skip(1))
+                    NEXT
+                    Assert.True(table:Eof)
+                    Array.Reverse(expected)
+                    FOREACH VAR city IN expected
+                        Assert.True(table:Skip(-1))
+                        Assert.Equal(city, ((STRING)table:GetValue(1)):Trim())
+                    NEXT
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("DBFNTX", FALSE), InlineData("DBFNTX", TRUE), ;
+            InlineData("DBFCDX", FALSE), InlineData("DBFCDX", TRUE)];
+        PUBLIC METHOD RejectedSeekKeepsEdit(driver AS STRING, openOrder AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"rejected seek"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    VAR name := Path.Combine(dir, "places.dbf")
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}, RddFieldInfo{"Note", "C", 12, 0}}
+                    VAR driverType := IIF(driver == "DBFNTX", TYPEOF(DBFNTX), TYPEOF(DBFCDX))
+                    Assert.True(CoreDb.Create(name, fields, driverType, TRUE, "places", "", TRUE, FALSE, 1252))
+                    VAR table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:Flush())
+                    IF openOrder
+                        Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := Path.Combine(dir, "places"), ;
+                            Order := "bycity", Expression := "CITY"}))
+                        Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 0}))
+                    ENDIF
+                    Assert.True(table:GoTop())
+                    FOR VAR column := 1 TO 2
+                        Assert.True(table:PutValue(column, "Paris"))
+                        VAR found := table:Found
+                        Assert.False(CoreDb.Seek("Paris", FALSE, FALSE))
+                        Assert.Equal((DWORD)Gencode.EG_NOORDER, Assert.IsType<RddError>(RuntimeState.LastRddError):GenCode)
+                        RuntimeState.LastRddError := NULL
+                        Assert.True(table:IsHot)
+                        Assert.Equal(1u, table:RecNo)
+                        Assert.Equal(found, table:Found)
+                        Assert.False(table:BoF .OR. table:EoF)
+                        Assert.Equal("Paris", ((STRING)table:GetValue(column)):Trim())
+                        table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                        Assert.Equal("Rome", ((STRING)table:GetValue(1)):Trim())
+                        Assert.Equal("", ((STRING)table:GetValue(2)):Trim())
+                    NEXT
+                    IF openOrder
+                        Assert.True(table:OrderListFocus(DbOrderInfo{}{Order := 1}))
+                        Assert.True(table:PutValue(1, "Paris"))
+                        AssertCdxSeek(table, "Rome", 0)
+                        Assert.False(table:IsHot)
+                        AssertCdxSeek(table, "Paris", 1)
+                    ENDIF
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.True(CoreDb.UseArea(TRUE, driverType, name, "places", FALSE, TRUE))
+                    table := (DBF)session:CurrentWorkarea
+                    Assert.True(table:GoTop())
+                    Assert.Equal(IIF(openOrder, "Paris", "Rome"), ((STRING)table:GetValue(1)):Trim())
+                    Assert.Equal("", ((STRING)table:GetValue(2)):Trim())
+                FINALLY
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -83,12 +313,100 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(table:Flush())
                     Assert.True(table:PutValue(1, "Paris"))
                     AssertFailedFlush(table)
+                    CheckFailedMoves(table, FALSE)
                     Assert.True(table:Flush())
                     Assert.False(table:IsHot)
                     Assert.True(table:Refresh())
                     Assert.Equal("Paris", ((STRING)table:GetValue(1)):Trim())
                 FINALLY
                     table:Close()
+                END TRY
+            })
+            RETURN
+
+        PRIVATE CLASS FlushTable INHERIT DBF
+            INTERNAL Fault AS STRING
+            INTERNAL Locked AS LOGIC
+
+            INTERNAL METHOD DirtyHeader() AS VOID
+                SELF:Header:Day := 0
+                SELF:_wasChanged := TRUE
+                RETURN
+
+            PROTECTED OVERRIDE METHOD _putEndOfFileMarker() AS LOGIC
+                RETURN SELF:Fault != "end" .AND. SUPER:_putEndOfFileMarker()
+
+            PUBLIC OVERRIDE METHOD HeaderLock(mode AS DbLockMode) AS LOGIC
+                IF mode == DbLockMode.Lock .AND. SELF:Fault == "lock"
+                    RETURN FALSE
+                ENDIF
+                // The read-only memory stream used to fail header writes has no OS locks.
+                VAR ok := SELF:Fault == "header" .OR. SUPER:HeaderLock(mode)
+                IF ok
+                    SELF:Locked := mode == DbLockMode.Lock
+                ENDIF
+                RETURN ok
+
+            INTERNAL METHOD FailHeaderWrite() AS VOID
+                VAR stream := SELF:_oStream
+                VAR backing := TYPEOF(XSharp.IO.DbStream):GetField("_stream", ;
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                VAR saved := backing:GetValue(stream)
+                USING VAR readOnlyStream := MemoryStream{BYTE[]{(INT)stream:Length}, FALSE}
+                TRY
+                    SELF:Fault := "header"
+                    backing:SetValue(stream, readOnlyStream)
+                    Assert.False(SELF:Flush())
+                FINALLY
+                    backing:SetValue(stream, saved)
+                END TRY
+                RETURN
+        END CLASS
+
+        [Theory, InlineData("end"), InlineData("lock"), InlineData("header"), InlineData("close")];
+        PUBLIC METHOD FailedTableFlush(fault AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR name := Path.Combine(dir, "places.dbf")
+                VAR table := FlushTable{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    Assert.True(table:Create(DbOpenInfo{name, "places", 1, FALSE, FALSE}))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:Flush())
+                    IF fault == "header" .OR. fault == "lock"
+                        Assert.True(table:Close())
+                        table := FlushTable{}
+                        Assert.True(table:Open(DbOpenInfo{name, "places", 1, TRUE, FALSE}))
+                        table:DirtyHeader()
+                    ENDIF
+                    IF fault == "close"
+                        table:Fault := "end"
+                        Assert.False(table:Close())
+                        Assert.True(table:Closed)
+                    ELSEIF fault == "header"
+                        table:FailHeaderWrite()
+                    ELSE
+                        table:Fault := fault
+                        Assert.False(table:Flush())
+                    ENDIF
+                    VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+                    Assert.Equal((DWORD)IIF(fault == "lock", Gencode.EG_LOCK_ERROR, Gencode.EG_WRITE), failure:GenCode)
+                    Assert.False(table:Locked)
+                    RuntimeState.LastRddError := NULL
+                    IF !table:Closed
+                        table:Fault := ""
+                        Assert.True(table:Flush())
+                        Assert.True(table:Close())
+                    ENDIF
+                    VAR data := File.ReadAllBytes(name)
+                    Assert.Equal(1, BitConverter.ToInt32(data, 4))
+                    Assert.Equal((BYTE)26, data[data:Length])
+                FINALLY
+                    IF !table:Closed
+                        table:Close()
+                    ENDIF
                 END TRY
             })
             RETURN
@@ -689,7 +1007,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         [Theory, InlineData("G:B"), InlineData("P"), InlineData("M:B")];
         PUBLIC METHOD CursorReaderBinaryMemo(fieldType AS STRING) AS VOID
             WithTemporaryCursor({table, name =>
-                // Binary fields accept a raw FPT block, including its type and length.
+                // G and P have always accepted raw blocks. M requires explicit raw access.
+                table:ReturnRawData := fieldType == "M:B"
                 VAR block := <BYTE>{0, 0, 0, 0, 0, 0, 0, 4, 0, 128, 255, 0}
                 Assert.True(table:Append(TRUE))
                 Assert.True(table:PutValue(1, block))
@@ -699,6 +1018,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 reader:ReturnRawData := TRUE
                 Assert.Equal<BYTE>(block, (BYTE[])reader:GetValue(1))
                 Assert.True(table:PutValue(1, <BYTE>{0, 0, 0, 0, 0, 0, 0, 1, 42}))
+                table:ReturnRawData := FALSE
                 Assert.Equal<BYTE>(<BYTE>{42}, (BYTE[])table:GetValue(1))
                 Assert.Equal(1, reader:GetValueLength(1))
                 table:Info(DbInfo.DBI_ROLLBACK, NULL)
@@ -1024,6 +1344,49 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             }, driver, TRUE)
             RETURN
 
+        [Theory, InlineData("W", 4), InlineData("M", 4), InlineData("M", 10)];
+        PUBLIC METHOD BinaryMemoRoundTrip(kind AS STRING, width AS INT) AS VOID
+            WithRddDirectory({dir =>
+                VAR info := DbOpenInfo{Path.Combine(dir, "bytes.dbf"), "bytes", 1, FALSE, FALSE}
+                VAR field := RddFieldInfo{"Payload", kind, width, 0}
+                field:Flags := DBFFieldFlags.Binary
+                VAR payload := <BYTE>{0, 0xFF, 0x1A, 0x80, 0x20, 0}
+                USING VAR table := DBFVFP{}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{field})
+                Assert.True(table:Create(info))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    Assert.Empty((BYTE[])table:GetValue(1))
+                    Assert.True(table:PutValue(1, payload))
+                    Assert.Equal<BYTE>(payload, (BYTE[])table:GetValue(1))
+                    Assert.True(table:Flush())
+                    Assert.Equal(payload:Length, table:GetValueLength(1))
+                    table:ReturnRawData := TRUE
+                    VAR raw := (BYTE[])table:GetValue(1)
+                    Assert.Equal<BYTE>(<BYTE>{0, 0, 0, 1, 0, 0, 0, 6, 0, 0xFF, 0x1A, 0x80, 0x20, 0}, raw)
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, raw))
+                    table:ReturnRawData := FALSE
+                    Assert.Equal<BYTE>(payload, (BYTE[])table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
+                USING VAR reader := DBFVFP{}
+                Assert.True(reader:Open(info))
+                TRY
+                    Assert.True(reader:GoTop())
+                    Assert.Equal<BYTE>(payload, (BYTE[])reader:GetValue(1))
+                    Assert.True(reader:Skip(1))
+                    Assert.Equal<BYTE>(payload, (BYTE[])reader:GetValue(1))
+                    Assert.True(reader:PutValue(1, <BYTE>{}))
+                    Assert.Empty((BYTE[])reader:GetValue(1))
+                FINALLY
+                    reader:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData("blob"), InlineData("mixed"), InlineData("custom")];
         PUBLIC METHOD UnsupportedCursorReaders(kind AS STRING) AS VOID
             WithRddDirectory({dir =>
@@ -1039,7 +1402,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "source", "", TRUE, FALSE, 1252, TRUE))
                     VAR table := (DBFVFP)session:CurrentWorkarea
                     Assert.Equal(kind != "custom", File.Exists(name))
-                    Assert.Equal(kind == "mixed", File.Exists(Path.ChangeExtension(name, ".fpt")))
+                    Assert.Equal(kind != "custom", File.Exists(Path.ChangeExtension(name, ".fpt")))
                     IF kind == "custom"
                         Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
                         table:OrderInfo(DBOI_CUSTOM, DbOrderInfo{}{Result := TRUE})
@@ -1054,6 +1417,29 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     RuntimeState.SetDataSession(previous)
                     SetMacroCompiler(compiler)
                 END TRY
+            })
+            RETURN
+
+        [Theory, InlineData(""), InlineData("  "), InlineData("abc  "), InlineData("      "), InlineData("abcde ")];
+        PUBLIC METHOD VarcharLength(value AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR info := DbOpenInfo{Path.Combine(dir, "text.dbf"), "texts", 1, FALSE, FALSE}
+                USING VAR table := DBFVFP{}
+                table:SetFieldExtent(3)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Txt", "V", 6, 0}, RddFieldInfo{"Fixed", "C", 6, 0}, ;
+                    RddFieldInfo{"_NullFlags", "0", 1, 0}})
+                Assert.True(table:Create(info))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, value))
+                Assert.True(table:PutValue(2, value))
+                Assert.Equal(value, (STRING)table:GetValue(1))
+                Assert.True(table:Close())
+                USING VAR reader := DBFVFP{}
+                Assert.True(reader:Open(info))
+                Assert.True(reader:GoTop())
+                Assert.Equal(value, (STRING)reader:GetValue(1))
+                Assert.Equal(value:PadRight(6), (STRING)reader:GetValue(2))
+                Assert.True(reader:Close())
             })
             RETURN
 
@@ -1299,6 +1685,38 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             IF record != 0
                 Assert.Equal(record, area:RecNo)
             ENDIF
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ConcurrentKeyWidths() AS VOID
+            VAR helpers := TYPEOF(DBFVFP):Assembly:GetType("XSharp.RDD.CDX.CdxHelpers", TRUE)
+            VAR methodInfo := helpers:GetMethod("GetBits", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            VAR width := (Func<WORD, BYTE>)methodInfo:CreateDelegate(TYPEOF(Func<WORD, BYTE>))
+            // Each width changes at the next power of two, including zero and the full WORD range.
+            LOCAL verify := { =>
+                VAR first := 0
+                FOR VAR bits := 0 TO 16
+                    VAR limit := 1 << bits
+                    FOR VAR length := first TO limit - 1
+                        Assert.Equal(bits, (INT)width((WORD)length))
+                    NEXT
+                    first := limit
+                NEXT
+            } AS Action
+            System.Threading.Tasks.Parallel.Invoke(verify, verify)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ConcurrentCdxTables() AS VOID
+            LOCAL verify := { =>
+                WithCdxTable({table, name, indexName =>
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "CITY"}))
+                    Assert.True(RuntimeState.Workareas:CloseArea(table))
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                    AssertCdxSeek(RuntimeState.Workareas:CurrentWorkarea, "Rome", 1)
+                }, "DBFVFP")
+            } AS Action
+            System.Threading.Tasks.Parallel.Invoke(verify, verify)
             RETURN
 
         PRIVATE STATIC METHOD CreatePositionOrder(table AS DBFCDX) AS VOID
@@ -2573,7 +2991,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData("G", FALSE), InlineData("P", TRUE)];
+        [Theory, InlineData("G", FALSE), InlineData("P", TRUE), InlineData("mixed", FALSE), InlineData("mixed", TRUE)];
         PUBLIC METHOD MemoryMemoCreateCollision(fieldType AS STRING, directoryExists AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 VAR info := DbOpenInfo{Path.Combine(dir, "binary.dbf"), "binary", 1, FALSE, FALSE}
@@ -2585,8 +3003,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     File.WriteAllText(memoName, "unrelated")
                 ENDIF
                 USING VAR table := DBFVFP{}
-                table:SetFieldExtent(1)
-                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                VAR fields := IIF(fieldType == "mixed", ;
+                    <RddFieldInfo>{RddFieldInfo{"Notes", "M", 4, 0}, RddFieldInfo{"Content", "W", 4, 0}}, ;
+                    <RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                table:SetFieldExtent(fields:Length)
+                table:CreateFields(fields)
                 Assert.Throws<RddError>({ => table:Create(info) })
                 RuntimeState.LastRddError := NULL
                 Assert.False(table:Exclusive)
@@ -2820,6 +3241,193 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     VAR start := BitConverter.ToUInt16(bytes, 8)
                     Assert.Equal(IIF(codePage == 850, 130, 233), (INT)bytes[start + 5])
                 ENDIF
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DbtTerminator() AS VOID
+            WithRddDirectory({dir =>
+                USING VAR table := DBFNTX{}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 10, 0}})
+                Assert.True(table:Create(DbOpenInfo{Path.Combine(dir, "text.dbf"), "texts", 1, FALSE, FALSE}))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    VAR bytes := <BYTE>{65,26,66}
+                    Assert.True(table:PutValue(1, bytes))
+                    Assert.Equal("A", (STRING)table:GetValue(1))
+                    BEGIN USING VAR scope := DbStatementReads.BeginCheckedReads()
+                        Assert.Throws<RddError>({ => table:PutValue(1, bytes) })
+                        RuntimeState.LastRddError := NULL
+                        Assert.Equal("A", (STRING)table:GetValue(1))
+                        Assert.True(table:PutValue(1, "safe"))
+                    END USING
+                    Assert.Equal("safe", (STRING)table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
+        PRIVATE STATIC METHOD WhileMemoLocked(path AS STRING, operation AS Action) AS VOID
+            USING VAR blocker := FileStream{path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+            blocker:Lock(0, 1)
+            VAR release := System.Threading.Thread{System.Threading.ThreadStart{ { =>
+                System.Threading.Thread.Sleep(300)
+                blocker:Unlock(0, 1)
+            }}}
+            release:Start()
+            TRY
+                operation()
+            FINALLY
+                Assert.True(release:Join(5000))
+            END TRY
+            RETURN
+
+        [Theory, InlineData("DBFCDX"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFBLOB")];
+        PUBLIC METHOD ClassicMemoContention(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR blob := driver == "DBFBLOB"
+                VAR name := Path.Combine(dir, IIF(blob, "test.dbv", "test.dbf"))
+                VAR memoPath := Path.ChangeExtension(name, IIF(blob .OR. driver == "DBFMEMO", ".dbv", ".fpt"))
+                USING VAR creator := IIF(blob, (Workarea)DBFBLOB{}, (Workarea)NewTable(driver))
+                creator:SetFieldExtent(1)
+                creator:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 10, 0}})
+                Assert.True(creator:Create(DbOpenInfo{name, "test", 1, FALSE, FALSE}))
+                Assert.True(creator:Close())
+                USING VAR table := IIF(blob, (Workarea)DBFBLOB{}, (Workarea)NewTable(driver))
+                VAR tries := RuntimeState.LockTries
+                TRY
+                    RuntimeState.LockTries := 1
+                    WhileMemoLocked(memoPath, { => Assert.True(table:Open(DbOpenInfo{name, "test", 1, TRUE, FALSE})) })
+                    IF !blob
+                        Assert.True(table:Append(TRUE))
+                        WhileMemoLocked(memoPath, { => Assert.True(table:PutValue(1, "original")) })
+                        Assert.True(table:Flush())
+                        Assert.Equal("original", (STRING)table:GetValue(1))
+                    ENDIF
+                    VAR data := BlobData{}{Data := "first", Length := Int32.MaxValue}
+                    WhileMemoLocked(memoPath, { =>
+                        data:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
+                        Assert.True(data:Pointer > 0)
+                    })
+                    data:Data := String{'a', 2050}
+                    data:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
+                    Assert.True(data:Pointer > 0)
+                    Assert.Equal(data:Data, table:Info(DbInfo.BLOB_DIRECT_GET, data))
+                FINALLY
+                    RuntimeState.LockTries := tries
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD MemoWriteRetry(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "retry.dbf")
+                USING VAR table := NewTable(driver)
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", IIF(driver == "DBFVFP", 4, 10), 0}})
+                Assert.True(table:Create(DbOpenInfo{fileName, "retry", 1, FALSE, FALSE}))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "original"))
+                Assert.True(table:Close())
+                USING VAR sharedTable := NewTable(driver)
+                Assert.True(sharedTable:Open(DbOpenInfo{fileName, "retry", 1, TRUE, FALSE}))
+                Assert.True(sharedTable:GoTop())
+                VAR recordLock := DbLockInfo{}
+                recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
+                Assert.True(sharedTable:Lock(REF recordLock))
+                VAR memo := (FileStream)sharedTable:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                USING VAR blocker := FileStream{memo:Name, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                VAR tries := RuntimeState.LockTries
+                VAR payload := String{'a', 2050}
+                TRY
+                    RuntimeState.LockTries := 2
+                    // Deny the append while leaving the header readable and lockable.
+                    VAR start := memo:Length
+                    blocker:Lock(start, 8192)
+                    TRY
+                        Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
+                    FINALLY
+                        blocker:Unlock(start, 8192)
+                    END TRY
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal("original", (STRING)sharedTable:GetValue(1))
+                    IF driver != "DBFNTX"
+                        // Checked operations and DBFVFP retain bounded retries.
+                        USING VAR scope := IIF(driver == "DBFVFP", NULL, DbStatementReads.BeginCheckedReads())
+                        WhileMemoLocked(memo:Name, { =>
+                            VAR failure := Assert.Throws<RddError>({ => sharedTable:PutValue(1, payload) })
+                            Assert.Equal((DWORD)Gencode.EG_LOCK_TIMEOUT, failure:GenCode)
+                        })
+                        RuntimeState.LastRddError := NULL
+                    ENDIF
+                    Assert.True(sharedTable:PutValue(1, payload))
+                    Assert.True(sharedTable:Flush())
+                    Assert.Equal(payload, (STRING)sharedTable:GetValue(1))
+                FINALLY
+                    RuntimeState.LockTries := tries
+                    sharedTable:Close()
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("DBFDBT", FALSE), InlineData("DBFNTX", FALSE), InlineData("DBFCDX", FALSE), ;
+            InlineData("DBFFPT", TRUE), InlineData("DBFFPT", FALSE), InlineData("DBFMEMO", FALSE), ;
+            InlineData("DBFVFP", FALSE), InlineData("DBFVFP", TRUE)];
+        PUBLIC METHOD IncompleteMemo(driver AS STRING, truncateHeader AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                USING VAR table := NewTable(driver)
+                VAR info := DbOpenInfo{Path.Combine(dir, "notes.dbf"), "notes", 1, FALSE, FALSE}
+                table:SetFieldExtent(1)
+                table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", IIF(driver == "DBFVFP", 4, 10), 0}})
+                Assert.True(table:Create(info))
+                TRY
+                    Assert.True(table:Append(TRUE))
+                    Assert.Equal(0, table:GetValueLength(1))
+                    VAR contents := "!" + String{'x', 520}
+                    Assert.True(table:PutValue(1, contents))
+                    Assert.True(table:Flush())
+                    Assert.Equal(contents, (STRING)table:GetValue(1))
+                    Assert.Equal(contents:Length, table:GetValueLength(1))
+                    VAR memo := (FileStream)table:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                    VAR data := BYTE[]{(INT)memo:Length}
+                    Assert.True(memo:SafeReadAt(0, data, data:Length))
+                    VAR first := Array.IndexOf<BYTE>(data, 33, 512)
+                    Assert.True(first >= 512)
+                    VAR dbt := driver == "DBFDBT" .OR. driver == "DBFNTX"
+                    // Keep all DBT text but lose the terminator. For FPT truncate the token or its payload.
+                    memo:SetLength(IIF(truncateHeader, first - 1, first + contents:Length - IIF(dbt, 0, 1)))
+                    TRY
+                        IF driver != "DBFVFP"
+                            // Unchecked VO reads retain the DBT text or report the FPT token length.
+                            Assert.Equal(IIF(truncateHeader, 0, contents:Length), table:GetValueLength(1))
+                            IF truncateHeader
+                                Assert.Throws<RddError>({ => table:GetValue(1) })
+                                RuntimeState.LastRddError := NULL
+                            ELSE
+                                Assert.Equal(IIF(dbt, contents, ""), (STRING)table:GetValue(1))
+                                Assert.Null(RuntimeState.LastRddError)
+                            ENDIF
+                        ENDIF
+                        BEGIN USING VAR scope := IIF(driver == "DBFVFP", NULL, DbStatementReads.BeginCheckedReads())
+                            Assert.Throws<RddError>({ => table:GetValueLength(1) })
+                            Assert.Throws<RddError>({ => table:GetValue(1) })
+                        END USING
+                        IF driver != "DBFVFP" .AND. !truncateHeader
+                            RuntimeState.LastRddError := NULL
+                            Assert.Equal(IIF(dbt, contents, ""), (STRING)table:GetValue(1))
+                        ENDIF
+                    FINALLY
+                        RuntimeState.LastRddError := NULL
+                        Assert.True(memo:SafeWriteAt(0, data, data:Length))
+                    END TRY
+                    Assert.Equal(contents, (STRING)table:GetValue(1))
+                FINALLY
+                    table:Close()
+                END TRY
             })
             RETURN
 

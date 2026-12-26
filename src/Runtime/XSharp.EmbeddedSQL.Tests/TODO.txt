@@ -1,18 +1,21 @@
-[P1][SQL] Support NVL() and EVL() in shared SQL expressions without XSharp.VFP.
-[P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
-[P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
-[P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
-[P2][SQL] Consider shared SQL evaluation of CHRTRAN(), BINTOC() and one-argument TRANSFORM().
+[P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
+[P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC() across dialects. Verify nullable arguments.
+[P2][COMPILER] Decide whether strongly typed FoxPro INT arithmetic should widen at signed limits like USUAL and macros. Compiled INT32 locals currently wrap on +1, -1 and multiplication by -1.
+[P2][VFP] Correct runtime CHRTRAN replacement order, BINTOC B/F bytes and flag validation, and one-argument TRANSFORM NULL rendering. Verify through SQL.
+[P2][VFP] Support the sixth STRTRAN() argument for case handling. Verify direct calls, macros and projected widths.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[P2][RDD] Investigate DBFVFP Numeric and Float decoding against SQL literals, including cent boundaries, indexed qualification and writes. See README.
+[P3][SELECT] Check scientific-notation literal scales in arithmetic projections. VFP varies the scale with the exponent, while X# infers B(8).
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
-[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
+[P2][TESTS] Extend the VFP 9 fixtures to cover gaps in syntax, values, ordering, NULLs, errors, _TALLY and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
 [P3][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
 [P3][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
 [P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
 [P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P2][RUNTIME] Evaluate avoiding MemVarLevel allocation and Debug stack capture in XSharp.RT MemVar.ReleasePrivates() for unused scopes, preserving nested PRIVATE variables and data-session restoration.
 [P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
 [P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.
 [P2][OPTIMIZER] Reuse identical correlated aggregate result dictionaries across projections.
@@ -63,10 +66,7 @@
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
-[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code, then enable DBFNTX memo output for SELECT INTO TABLE.
-[P1][RDD] Prevent temporary DBFVFP cursors containing Memo and Blob fields from overwriting existing FPT files on physical creation.
-[P1][RDD] Restore binary compatibility for precompiled DBF, DBFNTX and DBFCDX subclasses using the protected FileStream field DBF._oStream.
-[P1][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
+[P2][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
 [P2][RDD] Support durable schema changes for classic DBF drivers, including DBT companions and schema streams.
 [P2][SQL][RDD] Preserve and rebuild structural and external indexes during classic table schema changes.
 [P2][DBC] Support simultaneous databases with the same filename in different directories.

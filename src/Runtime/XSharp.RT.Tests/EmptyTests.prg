@@ -14,7 +14,8 @@ USING XUnit
 
 BEGIN NAMESPACE XSharp.RT.Tests
 
-	CLASS EmptyTests
+    [Collection("Runtime dialect")];
+    CLASS EmptyDialectTests INHERIT DialectTestBase
 
  		[Trait("Category", "Usual")];
 		[Fact];
@@ -61,16 +62,18 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			u := #SomeSymbol
 			Assert.Equal(FALSE, Empty(u))
 			u := NULL_SYMBOL
-         Assert.Equal(TRUE, Empty(u))
-         // In the FoxPro dialect .NULL. = DbNull.Value is not seen as empty
-         LOCAL eDialect := RuntimeState.Dialect AS XSharpDialect
-         RuntimeState.Dialect := XSharpDialect.VO
-         u := DBNull.Value
-			Assert.Equal(TRUE, Empty(u))
-         RuntimeState.Dialect := XSharpDialect.FoxPro
-         u := DBNull.Value
-			Assert.Equal(FALSE, Empty(u))
-         RuntimeState.Dialect := eDialect
+            Assert.Equal(TRUE, Empty(u))
+
+            // In the FoxPro dialect .NULL. = DbNull.Value is not seen as empty
+            RuntimeState.Dialect := XSharpDialect.VO
+            u := DBNull.Value
+            Assert.Equal(TRUE, Empty(u))
+            RuntimeState.Dialect := XSharpDialect.FoxPro
+            u := DBNull.Value
+            Assert.Equal(FALSE, Empty(u))
+    END CLASS
+
+	CLASS EmptyTests
 
  		[Trait("Category", "Object")];
 		[Fact];

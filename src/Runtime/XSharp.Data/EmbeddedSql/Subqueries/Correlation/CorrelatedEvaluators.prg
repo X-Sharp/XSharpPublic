@@ -197,7 +197,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
     PRIVATE _staticMultiRow AS LOGIC
     PRIVATE _branches AS SqlCorrelatedScalarEvaluator[]
     PRIVATE _deduplicateValues AS LOGIC
-    PRIVATE _padCharWidth AS INT
+    PRIVATE _mergedField AS SqlFieldDefinition
     INTERNAL PROPERTY IsCardinalitySafe AS LOGIC AUTO
 
     INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, values AS Dictionary<USUAL[], USUAL>, ;
@@ -219,10 +219,10 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
         SELF:IsCardinalitySafe := !staticMultiRow
         RETURN
 
-    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedScalarEvaluator[], deduplicateValues AS LOGIC, padCharWidth AS INT)
+    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedScalarEvaluator[], deduplicateValues AS LOGIC, mergedField AS SqlFieldDefinition)
         SELF:_branches := branches
         SELF:_deduplicateValues := deduplicateValues
-        SELF:_padCharWidth := padCharWidth
+        SELF:_mergedField := mergedField
         SELF:IsCardinalitySafe := FALSE
         RETURN
 
@@ -262,7 +262,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
         ENDIF
         IF SELF:_isStatic
             IF SELF:_staticMultiRow
-                THROW Error{"Scalar subquery returned more than one record"}
+                THROW SqlErrors.MultipleScalarRows()
             ENDIF
             RETURN
         ENDIF
@@ -271,7 +271,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
         ENDIF
         VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
         IF !hasNull .AND. SELF:_multiRowKeys:Contains(key)
-            THROW Error{"Scalar subquery returned more than one record"}
+            THROW SqlErrors.MultipleScalarRows()
         ENDIF
         RETURN
 
@@ -282,35 +282,27 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
                 SELF:_branches[i]:TryEvaluateBranch(OUT VAR branchHasRow, OUT VAR branchValue, OUT VAR branchMultiRow)
                 IF branchMultiRow
-                    THROW Error{"Scalar subquery returned more than one record"}
+                    THROW SqlErrors.MultipleScalarRows()
                 ENDIF
                 IF branchHasRow
+                    branchValue := SqlSelectProjection.UnionValue(branchValue, SELF:_mergedField)
                     IF !hasMatch
                         hasMatch := TRUE
                         matchedValue := branchValue
                     ELSEIF !SELF:_deduplicateValues .OR. !SqlEqualityValueComparer.Instance:Equals(matchedValue, branchValue)
-                        THROW Error{"Scalar subquery returned more than one record"}
+                        THROW SqlErrors.MultipleScalarRows()
                     ENDIF
                 ENDIF
             NEXT
             IF !hasMatch
                 RETURN SqlValue.NullValue
             ENDIF
-            IF SELF:_padCharWidth > 0 .AND. !IsNil(matchedValue) .AND. !matchedValue:IsNull
-                VAR valType := UsualType(matchedValue)
-                IF valType == __UsualType.String .OR. valType == __UsualType.Memo
-                    VAR text := matchedValue:ToString()
-                    IF text:Length < SELF:_padCharWidth
-                        matchedValue := text:PadRight(SELF:_padCharWidth)
-                    ENDIF
-                ENDIF
-            ENDIF
             RETURN matchedValue
         ENDIF
 
         IF SELF:_isStatic
             IF SELF:_staticMultiRow
-                THROW Error{"Scalar subquery returned more than one record"}
+                THROW SqlErrors.MultipleScalarRows()
             ENDIF
             RETURN IIF(SELF:_staticHasRow, SELF:_staticValue, SqlValue.NullValue)
         ENDIF
@@ -320,7 +312,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             RETURN SELF:_defaultValue
         ENDIF
         IF SELF:_multiRowKeys != NULL .AND. SELF:_multiRowKeys:Contains(key)
-            THROW Error{"Scalar subquery returned more than one record"}
+            THROW SqlErrors.MultipleScalarRows()
         ENDIF
         IF SELF:_values:TryGetValue(key, OUT VAR val)
             RETURN val

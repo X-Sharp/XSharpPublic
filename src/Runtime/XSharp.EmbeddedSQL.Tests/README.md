@@ -6,32 +6,109 @@ For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work
 
 ## Verifying SQL compatibility
 
+The FoxPro test projects, transaction worker and benchmark use `/dialect:FoxPro /vo10+ /vo11- /vo12+ /vo13+ /vo14+` via `TestSupport/FoxCompatibility.props`. These options cover mixed conditional branches, truncating conversions, fractional division, string comparison and FLOAT literals in compiled code. The VFP tests also enable `/fox2+` to exercise parenthesized array access. The SQL tests use `/fox2-`. Compare direct calls, macros and SQL separately. Macros have their own compiler options and SQL also applies result column conversions.
+
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.
 
-The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+The normal test run replays all 187 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252, SET DECIMALS TO 2 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
 
 The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
+## Recompiling FoxPro string calls
+
+Rebuild applications and libraries that call the previous `XSharp.VFP` signatures of `PADL()`, `PADR()`, `PADC()` or `STR()`. Replacing the runtime alone can cause a `MissingMethodException`.
+
+`STR()` retains the CLIPPER calling convention and now returns `USUAL` to preserve `.NULL.`. The padding functions return `STRING` for two arguments typed as `STRING` and `INT` or `DWORD`. Their other overloads return `USUAL`. Check for NULL before casting a result to `STRING` for typed member access, as in `((STRING)result):Trim()`.
+
+## Expression NULL tests
+
+X# evaluates `IS NULL`, `IS NOT NULL` and `ISNULL()` on each row. This also applies to expressions such as `amount + 1 IS NULL`, `ISNULL(amount > 1)` and `ISNULL(txt + 'a')`.
+
+VFP 9 can reuse an expression's initial NULL status. SELECT can depend on physical record one even after repositioning. UPDATE and DELETE can depend on the starting record. With the values 1.25, -1.50, 0 and NULL, X# updates only the fourth row for `WHERE amount + 1 IS NULL`. VFP can update no rows when starting on the first record. For `DELETE ... WHERE amount + 1 IS NOT NULL`, X# deletes the first three rows and VFP can delete none when starting on the last record. This also affects `_TALLY`. Test the field directly with `amount IS NULL` when that expresses the intended condition.
+
+## Additional SELECT syntax
+
+X# accepts the following forms that VFP 9 rejects.
+
+- The select list can contain predicates such as `id IN (1,2)`, `txt LIKE 'a%'` and `amount BETWEEN 1 AND 2` (VFP error 36).
+- Grouped queries can use `ORDER BY COUNT(*)` or `ORDER BY grp + 0` (errors 1300 and 1808). Use an output alias or ordinal for portability.
+- HAVING accepts IN and EXISTS subqueries (error 1810) and a logical aggregate such as `HAVING MIN(flag)` (error 1803).
+
+## Character widths and Varchar spaces
+
+In the FoxPro dialect, a width such as `LEFT(txt, n)` can come from the first physical record even when WHERE excludes it. Later rows can be truncated before DISTINCT or ORDER BY. Use an explicit width for predictable output.
+
+FoxPro SQL sizes computed text before applying the output column limits. An empty operand contributes zero characters. The final Character or Varchar column has a width of 1 through 254. A 255-character result is truncated to the column width. A longer result raises error 1903 when read. Older X# versions could promote long concatenations to Memo automatically. Use `CAST(expression AS M)` to retain the complete value. Direct Memo fields retain their type.
+
+When UNION widens Character to Varchar, SQL keeps existing blanks. Ordering and duplicate removal treat trailing spaces as padding. DBFVFP uses the stored Varchar length on read, preserving explicit trailing spaces in tables, cursors and materialized query results.
+
+## DBFVFP binary data
+
+Blob (W) and binary Memo (M NOCPTRANS) fields store payloads in the FPT. Normal field access uses bytes. Code that passes complete FPT blocks to binary Memo fields must set `ReturnRawData` for those writes. In that mode, reads also include the eight-byte header.
+
+Older X# builds could create W fields without an FPT or write input bytes directly into the pointer. Back up the DBF and its companions. For affected tables, export the other fields with the original build, recreate the table and reload the binary data from its original source. A pointer alone cannot recover a missing payload.
+
+## Logical constants
+
+Embedded SQL accepts the X# logical constants `TRUE` and `FALSE` in all supported dialects. FoxPro, VO and Harbour also accept `FALS`. These names are case-insensitive. A matching field or variable takes precedence. Use `.T.` and `.F.` for unambiguous constants and for compatibility with Visual FoxPro 9.
+
 ## Shared scalar functions
 
-Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT` and `TTOD` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.
+Embedded SQL evaluates `ISNULL`, `INLIST`, `BETWEEN`, `ROUND`, `DTOT`, `TTOD`, `NVL`, `EVL`, `IIF`, `ICASE`, `ISBLANK` and `VARTYPE` in every supported dialect. These calls take precedence over host functions of the same name. The arguments of INSERT VALUES still compile in the caller's dialect.
 
+- `NVL` and `EVL` evaluate both arguments. `NVL` substitutes for NULL. `EVL` substitutes for an empty value and preserves NULL. `IIF` and `ICASE` evaluate only the chosen result. `VARTYPE(expr, .T.)` reports a known declared type for a NULL value.
+- VFP 9 can size character results from the branch selected on the first physical record, even when a filter excludes it. This can truncate later values. Use an explicit `CAST` for a fixed width. X# retains the wider inferred definition when sampling would require reading multiple sources or repositioning an unsafe source.
+- In the FoxPro dialect, a projected `IIF`, `ICASE`, `NVL` or `EVL` can raise error 9 when a later value conflicts with the selected column type. Correlated scalar subqueries sample blank inner fields. A separate UNION arm with no outer references uses its own first record. If there is no common type and safe sampling is unavailable, the first non-NULL result sets the type. Explicit casts, function arguments, aggregate inputs and membership comparisons consume the selected value directly.
+- X# keeps sufficient numeric width and scale for both branches. VFP 9 can choose `N(1,0)` for `NVL(price, 0)` when the first price is NULL and display asterisks for later prices. X# also keeps an inferred type for `IIF` and `ICASE` when the selected branch is an untyped NULL. VFP 9 can report error 1890.
+- SQL `IN` and `NOT IN` stop evaluating list expressions at the first match. A NULL item leaves later matches reachable. `INLIST` evaluates every argument.
 - X# keeps the host `=` comparison for `INLIST` and accepts more than 25 list items. VFP 9 SQL uses SET ANSI for string membership regardless of SET EXACT and rejects a 26th list item with error 1230. Use the SQL `IN` operator for SQL string comparisons in X#.
 - X# infers nullable DateTime, Date and Numeric columns for `DTOT(.NULL.)`, `TTOD(.NULL.)` and `ROUND(.NULL., 0)`, respectively, even for empty results. VFP 9 can reject projections of untyped NULL with error 1890. A NULL in a typed field propagates through these functions.
 
+X# also accepts SQL predicates such as `label LIKE '50%'` and `id IN (1, 2)` in UPDATE assignments. VFP 9 rejects these infix forms in SET. String comparisons in assignments follow SET ANSI.
+
+In FoxPro, preparing SELECT columns can call user functions before the scan, even for empty results. Column type and nullability can require separate evaluations. Explicit CAST nullability prevents recursive nullability inspection. This also applies to subquery results. Avoid relying on exact callback counts. X# skips redundant inspections and can defer inference for expressions that depend on caller variables, multiple sources or unsupported work areas.
+
+VFP 9 can call a user function twice on the starting record while preparing an `UPDATE` or `DELETE`, even in a branch the scan skips. X# checks built-in predicates on the starting record when safe. It skips this extra check for predicates containing user functions, object properties or subqueries to avoid repeating side effects. An error in such a predicate can surface during the scan after earlier rows have changed.
+
+## Known runtime differences
+
+The following functions use XSharp.VFP. The differences also occur outside embedded SQL.
+
+- `CHRTRAN('aba','ab','ba')` returns `aaa` in X# and `bab` in VFP 9. The runtime applies successive replacements, so a replacement can itself be translated or deleted.
+- `BINTOC(1,'B')` and `BINTOC(1,'F')` have the expected lengths but different byte representations. X# accepts some invalid flags, including `'Z'`, for which VFP reports error 11.
+- One-argument `TRANSFORM(.NULL.)` returns the four characters `NULL` in X# and the six characters `.NULL.` in VFP. This affects lengths, comparisons and projected text.
+
+## Numeric and Float comparisons
+
+DBFVFP can read a stored Numeric or Float value one floating-point step above or below the corresponding SQL literal. This also affects ordinary two-decimal fields. With zero FloatDelta, an `N(12,2)` value of `1.14` can fail `n = 1.14` and satisfy `n > 1.14`. An `F(12,2)` value of `1.36` can satisfy `f < 1.36`. VFP 9 excludes both boundary values from those strict inequalities.
+
+This can change which rows UPDATE or DELETE modifies. It also affects ranges and IN lists. The discrepancy was reproduced with and without indexes and SQL optimizations. Changing the projected scale does not correct a predicate evaluated on the original field value.
+
 ## Numeric projections and overflow
 
-Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
+Currency literals such as `$12.50`, `-$1.25` and `$-1.25` project as `Y(8,4)`. X# rounds halfway values away from zero at four decimal places and reports error 1988 if the rounded magnitude exceeds `922337203685477.5807`. Between character expressions, `$` still tests for a substring.
 
-VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
+Use explicit aliases after Currency literals. VFP 9 reads `SELECT $1e2` as `SELECT $1 AS e2` and `$0x12` as `$0 AS x12`. X# rejects the joined forms with error 36. Both engines accept the explicit aliases.
+
+Integer casts and direct integer AVG projections truncate toward zero. For an Integer column `id` containing 1 and 2, `AVG(id)` projects 1 and `AVG(id) + 0.0` yields 1.5. Negation and function calls produce numeric operands, so `AVG(-id)` yields -1.5 and `AVG(ABS(id))` yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. In FoxPro, AVG on Numeric, Float and Double uses the greater of the source scale and SET DECIMALS. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
+
+Numeric and Float casts keep the full value in arithmetic and comparisons. A projected value takes the declared scale, including inside a scalar subquery. Membership compares row-dependent numeric expressions at full precision. Constant casts and aggregate results use their projected scale. A Double's decimal setting affects its presentation. Bare Character and Varchar casts use width one.
+
+In FoxPro, a constant quotient can have a different projected scale when a larger expression consumes it. With SET DECIMALS TO 2 and an Integer field `id` equal to 1, `SELECT 1/3` projects 0 while `SELECT id+1/3` projects 1.33. The same distinction applies to powers and numeric function arguments.
+
+A numeric calculation can exceed its inferred width. A FoxPro scalar or membership subquery can still use the projected number, including when optimizations are disabled. For example, `0 < (SELECT 2^40 FROM samples WHERE id=1)` is true. VFP 9 can expose overflow markers, so equality comparisons involving these values can differ. Explicit narrowing casts and physical cursor and table writes still enforce storage limits.
+
+FoxPro `ABS(-2147483648)` returns 2147483648. X# widens the result for an Integer argument with the same value as well. In VFP 9, `ABS(id-1)` with Integer `id = -2147483647` can stay negative and overflow the projected field.
+
+VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly. In the FoxPro dialect a power outside the finite Double range raises numeric overflow (39). A negative base with a fractional exponent or zero raised to a negative exponent raises the VFP power domain error (78).
 
 ## SQL targets and failed result replacement
 
 Explicit file paths identify physical files. If another DBF already uses the requested alias, SQL opens the requested DBF under an unused alias. Use ALIAS() to obtain the selected result name. VFP 9 can open two databases with the same filename in different directories. X# rejects the second explicit path if the database manager cannot open it independently. Close the conflicting database first.
 
-For SELECT INTO CURSOR, a source or column validation failure before replacement leaves an existing cursor intact. Once replacement starts, a failure closes the target, including when it was also a source. This matches VFP 9. Use a separate result alias if the old cursor must survive a failed query. SELECT INTO ARRAY reads the result completely before resizing an existing array. Empty results leave the array unchanged.
+For SELECT INTO CURSOR, a source or column validation failure before replacement leaves an existing cursor intact. Grouped SELECT checks projections, HAVING and ORDER BY before replacing the target. UNION checks its final ORDER BY after replacement starts, so an invalid result ordinal closes the target. Once replacement starts, a failure closes the target, including when it was also a source. This matches VFP 9. Use a separate result alias if the old cursor must survive a failed query. SELECT INTO ARRAY reads the result completely before resizing an existing array. Empty results leave the array unchanged.
 
 ## Creating and changing schemas
 
@@ -120,6 +197,8 @@ reports. Calling `SYS(3054)` raises `NotImplementedException`.
 On DBFVFP, either assignment error consumes the reserved AUTOINC values, adds no row and leaves the target at EOF. Unknown columns and incorrect value counts fail before reservation and leave the target position unchanged.
 
 ## INSERT SELECT and FROM ARRAY conversions
+
+X# accepts an empty one-dimensional array as a batch of zero rows and sets `_TALLY` to zero. An empty row inside a nested array is an error. Earlier rows remain inserted and the invalid row consumes no AUTOINC value.
 
 Both forms preserve explicit NULLs in nullable fields and apply defaults
 to omitted fields. A NULL in a nonnullable field raises error 1581, even
@@ -403,6 +482,10 @@ COUNT FOR txt = "AB" TO lnCount
 
 VFP and X# return IDs 1 and 2 with optimization enabled or disabled. In VFP, the xBase count is 1. Embedded SELECT uses index-based candidate pruning and evaluates remaining predicates with SQL comparison rules.
 
+## DISTINCT aggregates
+
+X# supports several DISTINCT aggregates in one SELECT, including `MIN(DISTINCT ...)` and `MAX(DISTINCT ...)`. VFP 9 reports error 1819 for these forms. For portable queries, omit DISTINCT from MIN and MAX and compute other DISTINCT aggregates in separate queries.
+
 ## Ties at the ordered TOP cutoff
 
 X# includes every row tied on the `ORDER BY` keys at the cutoff for both `TOP n` and `TOP n PERCENT`. In Visual FoxPro 9.0.7423, `SET ENGINEBEHAVIOR` controls that behavior. Modes 70-80 include ties, and modes 81-90 stop at the requested row count. VFP 9 defaults to mode 90.
@@ -477,6 +560,8 @@ Close the additional work areas and finish pending memo edits before using `PACK
 
 If a save fails after writing CDX pages, readers report an index read error to avoid using keys that disagree with the DBF. Resolve the write failure, close the readers and run `REINDEX` on the original table before reopening them.
 
+SQL resolves explicit aliases before underlying table names. If both levels of a correlated self-join alias the same table, X# binds the original table name to the nearest SQL source. In VFP 9.0.7423 that name can read the open work area's current record, so moving its pointer can change the result. Use the explicit aliases to get consistent results in both runtimes.
+
 SQL self-joins and correlated subqueries use independent readers where possible. SQL readers inherit the source's active order and direction. SQL uses a snapshot for scoped orders and active conditional or unique tags. It can also copy rows when a table cannot share storage. `UPDATE ... FROM` takes a snapshot of each source that shares the target's storage, including explicit `USE AGAIN` aliases.
 
 Self-referencing UPDATE intentionally differs from Visual FoxPro 9.0.7423 with optimizations both on and off. `UPDATE child SET amount = parent.amount FROM emp child INNER JOIN emp parent ON child.prev = parent.id` reads each parent's original amount in X#. For IDs 1 through 4 with parent IDs 0 through 3 and amounts 10, 20, 30 and 40, X# produces 10, 10, 20, 30. VFP produces 10, 10, 10, 10 as earlier updates propagate along the chain.
@@ -493,9 +578,25 @@ Applications that relied on the previous writable `QUERYRESULT` cursor can reque
 SELECT * FROM Customers INTO CURSOR QUERYRESULT READWRITE
 ```
 
+X# takes `UNION` column names from the first `SELECT`, following the [VFP UNION documentation](https://vfphelp.com/help/html/822ef7c0-0c8e-43b8-ba98-5a4246a94c59.htm). VFP 9 can expose names from the last branch for `UNION` and ordered `UNION ALL`. Use matching aliases or sort by column position for portability.
+
+An empty `LIKE ... ESCAPE ''` disables escaping for that expression. VFP 9 can reuse a previous escape character in this case. Use a nonempty escape string for portable results.
+
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
-X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+X# accepts Memo fields in `COUNT`, `MIN` and `MAX`. VFP 9 can report error 1001 for `COUNT(note)` or a wrapped aggregate such as `LEN(MIN(note))`, and error 1822 for a direct `MIN(note)` or `MAX(note)`. Convert Memo values to Character before comparing them when targeting both engines.
+
+X# accepts correlated subqueries directly in grouped `HAVING` and `ORDER BY` expressions. VFP 9 rejects these forms with error 1810. A projected scalar subquery referenced by its alias in `HAVING` works in both engines.
+
+X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position. X# also permits grouping by alias or position for computed text such as `EVL(txt,'n/a')`, `IIF(flag,'abc','ab')` and `STRTRAN(txt,'a','long')`. VFP 9 can reject these with error 2186 when building the sort key.
+
+These examples use integer keys. Each portable form returns the same rows in X# and VFP 9.
+
+| X# extension | Portable form | VFP 9 error for the extension |
+|---|---|---|
+| `WHERE (SELECT k FROM xp_keys) = grp` | `WHERE grp = (SELECT k FROM xp_keys)` | 1810 |
+| `WHERE grp IN (SELECT k FROM xp_keys UNION SELECT k FROM xp_other)` | `WHERE grp IN (SELECT k FROM xp_keys) OR grp IN (SELECT k FROM xp_other)` | 1813 |
+| `ORDER BY SUM(amt)` | Project `SUM(amt) AS total` and use `ORDER BY total` | 1808 |
 
 ## Filtered SELECT cursors and result materialization
 

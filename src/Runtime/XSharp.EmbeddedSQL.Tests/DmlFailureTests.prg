@@ -809,6 +809,77 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD EmptyArrayBatch() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I DEFAULT 42, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                INSERT INTO destrows (id) VALUES (10)
+                INSERT INTO destrows (id) VALUES (20)
+                DbGoTop()
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                dest:Found := TRUE
+                CREATE CURSOR callerrows (marker I)
+                LOCAL emptyRows := __Array{0u, TRUE} AS ARRAY
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                INSERT INTO destrows FROM ARRAY emptyRows
+                XunitAssert.Equal(0, (INT)_TALLY)
+                XunitAssert.Equal(0, (INT)RuntimeState.Tally)
+                RuntimeState.Tally := 9
+                XunitAssert.ThrowsAny<Error>({ => __SqlInsertFromArrayCommon("destrows", NULL_ARRAY) })
+                XunitAssert.ThrowsAny<Error>({ => __SqlInsertFromArrayCommon("missingrows", emptyRows) })
+                XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                XunitAssert.True(__SqlInsertFromArrayCommon("destrows", emptyRows))
+                XunitAssert.Equal(0, (INT)RuntimeState.Tally)
+                XunitAssert.Equal("CALLERROWS", Alias())
+                XunitAssert.Equal(2, (INT)dest:RecCount)
+                XunitAssert.Equal(1, (INT)dest:RecNo)
+                XunitAssert.True(dest:Found)
+
+                DIMENSION batch[1,2]
+                batch[1,1] := 30
+                batch[1,2] := 40
+                INSERT INTO destrows FROM ARRAY batch
+                XunitAssert.Equal(1, (INT)_TALLY)
+                SELECT destrows
+                XunitAssert.Equal(30, (INT)FieldGet(1))
+                XunitAssert.Equal(40, (INT)FieldGet(2))
+                XunitAssert.Equal(14, (INT)FieldGet(3))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD EmptyNestedRow(first AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I DEFAULT 42, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                CREATE CURSOR callerrows (marker I)
+                LOCAL batch := {{1,9},{2},{3},{4}} AS ARRAY
+                batch[IIF(first, 1, 3)] := __Array{0u, TRUE}
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows FROM ARRAY batch
+                })
+                XunitAssert.Equal(IIF(first, 5, 2), (INT)_TALLY)
+                XunitAssert.Equal(IIF(first, 9, 2), (INT)RuntimeState.Tally)
+                XunitAssert.Equal("CALLERROWS", Alias())
+                SELECT destrows
+                XunitAssert.Equal(IIF(first, 0, 2), (INT)RecCount())
+                IF !first
+                    DbGoTop()
+                    XunitAssert.Equal(1, (INT)FieldGet(1))
+                    XunitAssert.Equal(9, (INT)FieldGet(2))
+                    DbSkip()
+                    XunitAssert.Equal(2, (INT)FieldGet(1))
+                    XunitAssert.Equal(42, (INT)FieldGet(2))
+                ENDIF
+                LOCAL oneRow := {5} AS ARRAY
+                INSERT INTO destrows FROM ARRAY oneRow
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(IIF(first, 10, 14), (INT)FieldGet(3))
+            }, FALSE)
+            RETURN
+
         // VFP 9.0.7423 counts successful rows for error 1581 in both forms.
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchInsertNull(disabled AS LOGIC) AS VOID
@@ -1063,6 +1134,79 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 UPDATE batches SET note = "retry"
                 XunitAssert.Equal(2, (INT)_TALLY)
             }, FALSE)
+            RETURN
+
+        PRIVATE STATIC INITONLY InitialPredicates := <STRING>{"id=1 OR id=.T.", "id=1 OR CAST(qty AS I NOT NULL)=0", ;
+            "id=1 OR CAST(id AS D)={^2020-01-01}", "id=1 OR id LIKE 'x'"} AS STRING[]
+        PRIVATE STATIC INITONLY InitialCodes := <DWORD>{107u,2159u,1532u,11u} AS DWORD[]
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InitialPredicateErrors(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR df_rows (id I, qty I NULL, hit I)
+                XunitAssert.Equal(107u, XunitAssert.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM df_rows WHERE id=.T.") }):SubCode)
+                INSERT INTO df_rows VALUES (1,2,0)
+                INSERT INTO df_rows VALUES (2,.NULL.,0)
+                INSERT INTO df_rows VALUES (3,4,0)
+                FOR VAR pass := 1 TO 2
+                    DbSelectArea("df_rows")
+                    IF pass == 2
+                        INDEX ON id TAG byid
+                    ENDIF
+                    FOR VAR n := 1 TO InitialPredicates:Length
+                        DbGoTo(2)
+                        _TALLY := 77
+                        VAR failure := XunitAssert.ThrowsAny<Error>({ => __SqlUpdate("UPDATE df_rows SET hit=9 WHERE " + InitialPredicates[n]) })
+                        XunitAssert.Equal(InitialCodes[n], failure:SubCode)
+                        XunitAssert.Equal(77, (INT)_TALLY)
+                        DbGoTo(2)
+                        failure := XunitAssert.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM df_rows WHERE " + InitialPredicates[n]) })
+                        XunitAssert.Equal(InitialCodes[n], failure:SubCode)
+                        XunitAssert.Equal(77, (INT)_TALLY)
+                    NEXT
+                    SELECT id,hit,DELETED() AS gone FROM df_rows ORDER BY id INTO CURSOR df_out
+                    VerifyTable(3, "Initial failure precedes all writes", TRUE, {{1,0,FALSE},{2,0,FALSE},{3,0,FALSE}})
+                NEXT
+                CREATE CURSOR df_keys (kid I)
+                INSERT INTO df_keys VALUES (1)
+                INSERT INTO df_keys VALUES (2)
+                DbSelectArea("df_rows")
+                DbGoTo(2)
+                XunitAssert.Equal(107u, XunitAssert.ThrowsAny<Error>({ =>
+                    UPDATE df_rows SET hit=8 FROM df_rows,df_keys WHERE id=kid AND (id=1 OR id=.T.)
+                }):SubCode)
+                DbGoTo(1)
+                XunitAssert.Equal(0, (INT)FieldGet(3))
+                XunitAssert.Equal(107u, XunitAssert.ThrowsAny<Error>({ => __SqlUpdate("UPDATE df_rows SET hit=1 WHERE " + InitialPredicates[1]) }):SubCode)
+                DbGoTo(1)
+                XunitAssert.Equal(1, (INT)FieldGet(3))
+                DbGoBottom()
+                DbSkip()
+                XunitAssert.Equal(107u, XunitAssert.ThrowsAny<Error>({ => __SqlUpdate("UPDATE df_rows SET hit=9 WHERE " + InitialPredicates[1]) }):SubCode)
+                DbGoTo(1)
+                XunitAssert.Equal(1, (INT)FieldGet(3))
+                DifferentialTests.Calls := System.Collections.Generic.List<INT>{}
+                TRY
+                    UPDATE df_rows SET hit=0 WHERE SqlParityProbe(id)<0
+                    XunitAssert.Equal("1,2,3", String.Join(",", DifferentialTests.Calls))
+                    DifferentialTests.Calls:Clear()
+                    DbGoTo(1)
+                    DELETE FROM df_rows WHERE id<>1 AND SqlParityProbe(id)<0
+                    XunitAssert.Equal("2,3", String.Join(",", DifferentialTests.Calls))
+                    XunitAssert.Equal(0, (INT)_TALLY)
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+                DbGoTo(3)
+                XunitAssert.Equal(107u, XunitAssert.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM df_rows WHERE id=1 OR id=3 OR id=.T.") }):SubCode)
+                DbGoTo(1)
+                XunitAssert.True(Deleted())
+                DbGoTo(2)
+                XunitAssert.False(Deleted())
+                XunitAssert.Equal(2159u, XunitAssert.ThrowsAny<Error>({ => __SqlUpdate("UPDATE df_rows SET hit=CAST(qty AS I NOT NULL)") }):SubCode)
+                DbGoTo(1)
+                XunitAssert.Equal(2, (INT)FieldGet(3))
+            }, disabled)
             RETURN
     END CLASS
 END NAMESPACE

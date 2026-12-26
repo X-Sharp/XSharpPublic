@@ -104,7 +104,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         IF expression IS SqlLikeExpressionContext VAR likeExpr
-            IF likeExpr:IsNegated .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
+            IF likeExpr:IsNegated .OR. likeExpr:EscapeExpression != NULL .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
                 RETURN FALSE
             ENDIF
             RETURN TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT VAR likeTarget) .AND. ;
@@ -157,9 +157,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     // The caller must still account for work-area visibility.
     INTERNAL STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
-        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlTermCoverage[], ;
+        targetTable AS STRING, isExact OUT LOGIC, partialTerms OUT SqlPredicateCoverage, ;
         comparison := NULL AS SimpleComparisonInfo) AS RecordBitmap
-        partialTerms := NULL
+        partialTerms := SqlPredicateCoverage{}
         isExact := FALSE
         IF expression == NULL
             RETURN NULL
@@ -173,7 +173,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 IF logicExpr:Op:Type == XTokenType.AND
                     VAR conjuncts := List<SqlExpressionContext>{}
                     FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
-                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT partialTerms)
+                    partialTerms:Conjuncts := conjuncts
+                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable, OUT isExact, OUT partialTerms:Terms)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
                     IF SqlAliasScope.GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
                        !MatchesTargetTable(logicExpr, tableAliases, targetTable)
@@ -246,7 +247,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
             RETURN NULL
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN NULL

@@ -27,25 +27,9 @@ using XSharp.Internal
 
 #region SET ALTERNATE
 
-INTERNAL FUNCTION AltFileOpen(lAdditive as LOGIC) AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.AltFileHandle)
-    ConsoleHelpers.AltFileHandle := ConsoleHelpers.FileOpen(RuntimeState.AltFile, lAdditive)
-    RETURN
-
-INTERNAL FUNCTION AltFileClose() AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.AltFileHandle)
-    RETURN
-
-INTERNAL FUNCTION AltWrite(cText as STRING) AS VOID
+INTERNAL FUNCTION AltWrite(cText AS STRING) AS VOID
     IF RuntimeState.Alternate
-        ConsoleHelpers.Write(ConsoleHelpers.AltFileHandle, cText)
-    ENDIF
-    RETURN
-
-
-INTERNAL FUNCTION AltWriteLine() AS VOID
-    IF RuntimeState.Alternate
-        ConsoleHelpers.WriteLine(ConsoleHelpers.AltFileHandle)
+        ConsoleHelpers.AltFile:Write(cText)
     ENDIF
     RETURN
 
@@ -55,30 +39,15 @@ INTERNAL FUNCTION AltWriteLine() AS VOID
 
 /// <include file="XSharp.RT.Docs.xml" path="doc/_TextRestore/*" />
 FUNCTION _TextRestore() AS VOID
-    SetTextOutPut(FALSE)
     SetTextFile( "" , FALSE)
     RETURN
 /// <include file="XSharp.RT.Docs.xml" path="doc/_TextSave/*" />
 FUNCTION _TextSave(cFile AS STRING) AS VOID
     SetTextFile( cFile , FALSE)
-    SetTextOutPut(TRUE)
     RETURN
 
-INTERNAL FUNCTION TextFileOpen(lAdditive as LOGIC) AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.TextFileHandle)
-    ConsoleHelpers.TextFileHandle := ConsoleHelpers.FileOpen(ConsoleHelpers.TextFile, lAdditive)
-    RETURN
-
-INTERNAL FUNCTION TextFileClose() AS VOID
-    ConsoleHelpers.FileClose(REF ConsoleHelpers.TextFileHandle)
-    RETURN
-
-INTERNAL FUNCTION TextWrite(cText as STRING) AS VOID
-    ConsoleHelpers.Write(ConsoleHelpers.TextFileHandle, cText)
-    RETURN
-
-INTERNAL FUNCTION TextWriteLine() AS VOID
-    ConsoleHelpers.WriteLine(ConsoleHelpers.TextFileHandle)
+INTERNAL FUNCTION TextWrite(cText AS STRING) AS VOID
+    ConsoleHelpers.TextFile:Write(cText)
     RETURN
 
 #endregion
@@ -117,8 +86,8 @@ INTERNAL FUNCTION ConsoleWrite(cText as STRING) AS VOID
 
 INTERNAL FUNCTION QWriteLine() AS VOID
     ConsoleWriteLine()
-    AltWriteLine()
-    TextWriteLine()
+    AltWrite(NULL)
+    TextWrite(NULL)
     DevWriteLine()
     RETURN
 
@@ -364,11 +333,43 @@ FUNCTION SetColor(cNewColor as STRING) AS STRING
     RETURN cOldCol
 
 #pragma options ("az", on)
+// Each destination keeps the same lock across file switches.
+INTERNAL SEALED CLASS RedirectedFile
+    PRIVATE _handle AS IntPtr
+    INTERNAL FileName := "" AS STRING
+    INTERNAL Enabled AS LOGIC
+
+    INTERNAL METHOD Redirect(name AS STRING, additive AS LOGIC) AS STRING
+        BEGIN LOCK SELF
+            VAR previous := SELF:FileName
+            ConsoleHelpers.FileClose(REF SELF:_handle)
+            SELF:FileName := ""
+            SELF:Enabled := FALSE
+            IF !String.IsNullOrEmpty(name)
+                SELF:_handle := ConsoleHelpers.FileOpen(name, additive)
+                SELF:FileName := name
+                SELF:Enabled := TRUE
+            ENDIF
+            RETURN previous
+        END LOCK
+
+    INTERNAL METHOD Write(text AS STRING) AS VOID
+        BEGIN LOCK SELF
+            IF !SELF:Enabled
+                RETURN
+            ENDIF
+            IF text == NULL
+                ConsoleHelpers.WriteLine(SELF:_handle)
+            ELSE
+                ConsoleHelpers.Write(SELF:_handle, text)
+            ENDIF
+        END LOCK
+        RETURN
+END CLASS
+
 INTERNAL STATIC CLASS ConsoleHelpers
-    INTERNAL STATIC AltFileHandle := IntPtr.Zero as IntPtr
-    INTERNAL STATIC TextFileHandle := IntPtr.Zero as IntPtr
-    INTERNAL STATIC TextOutPut       AS LOGIC
-    INTERNAL STATIC TextFile         AS STRING
+    INTERNAL STATIC INITONLY AltFile := RedirectedFile{} AS RedirectedFile
+    INTERNAL STATIC INITONLY TextFile := RedirectedFile{} AS RedirectedFile
     [ThreadStatic];
     INTERNAL STATIC DevFileHandle := IntPtr.Zero AS IntPtr
 
@@ -443,7 +444,11 @@ INTERNAL STATIC CLASS ConsoleHelpers
             ENDIF
             IF File(cFile) .and. lAdditive
                 hFile := FOpen2(cFile,FO_WRITE)
-                FSeek(ConsoleHelpers.AltFileHandle, FS_END, 0)
+                IF hFile != F_ERROR .AND. FSeek64(hFile, 0, FS_END) < 0
+                    VAR failure := RuntimeState.FileException
+                    FClose(hFile)
+                    Error{failure}:Throw()
+                ENDIF
             ELSE
                 hFile := FCreate(cFile)
             endif

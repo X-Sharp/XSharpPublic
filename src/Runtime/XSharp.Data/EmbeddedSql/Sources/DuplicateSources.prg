@@ -15,7 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSourceWorkAreaEntry
     INTERNAL Binding AS SqlSourceBinding
-    INTERNAL Clone AS IRdd
+    INTERNAL Clone AS SqlOwnedCursor
 END CLASS
 
 /// <summary>
@@ -28,6 +28,10 @@ END CLASS
 INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
     PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
+    PRIVATE _originalAliases AS Dictionary<STRING,STRING>
+    INTERNAL DmlTarget AS STRING
+    INTERNAL WorkAreaFields AS Dictionary<SqlNameExpressionContext,STRING>
+    PRIVATE _fixedAreas AS Dictionary<STRING,SqlOwnedCursor>
     PRIVATE _dmlSources AS SqlSelectSourceSet
 
     INTERNAL METHOD OpenDmlSource(tableName AS STRING) AS VOID
@@ -120,14 +124,54 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
             currentTarget, tableName)
         entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, target}
-        entry:Clone := SqlWorkarea.TryGetRdd(cloneAlias)
+        entry:Clone := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
         SELF:_entries:Add(entry)
 
+        SELF:BindAliases()
         entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
-        IF entry:Clone != NULL .AND. entry:Clone:Area > 0
-            claimedAreas:Add(entry:Clone:Area)
+        claimedAreas:Add(entry:Clone:Rdd:Area)
+        RETURN
+
+    PRIVATE METHOD BindAliases() AS VOID
+        IF SELF:_originalAliases == NULL
+            SELF:_originalAliases := SELF:_owner:TableAliases
+            SELF:_owner:TableAliases := SqlBoundSourceAliases{SELF:_originalAliases, SELF}
         ENDIF
+        RETURN
+
+    // A work-area reference reads the starting record even as the SQL reader moves.
+    INTERNAL METHOD BindWorkAreaField(field AS SqlNameExpressionContext) AS VOID
+        SELF:_fixedAreas ??= Dictionary<STRING,SqlOwnedCursor>{StringComparer.OrdinalIgnoreCase}
+        IF !SELF:_fixedAreas:TryGetValue(field:Table, OUT VAR fixedArea)
+            VAR original := SqlWorkarea.GetRddRequired(field:Table, "SQL work area")
+            VAR saved := SqlWorkAreaScope.Capture()
+            TRY
+                VAR copy := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(original), TRUE, SqlTemporaryNames.NewAlias("WA"))
+                fixedArea := SqlOwnedCursor{copy}
+                SELF:_fixedAreas:Add(field:Table, fixedArea)
+                SqlCursorSchema.CopyFieldNames(original, copy)
+                IF !original:EoF
+                    CopyRow(original, copy)
+                    SqlWorkarea.GoTopChecked(copy)
+                ENDIF
+            FINALLY
+                saved:Restore()
+            END TRY
+        ENDIF
+        IF SELF:DmlTarget == NULL
+            SELF:BindAliases()
+        ENDIF
+        SELF:WorkAreaFields ??= Dictionary<SqlNameExpressionContext,STRING>{}
+        SELF:WorkAreaFields[field] := fixedArea:Rdd:Alias
+        RETURN
+
+    PRIVATE STATIC METHOD CopyRow(source AS IRdd, target AS IRdd) AS VOID
+        SqlWorkarea.AppendChecked(target, TRUE)
+        FOR LOCAL col := 1 AS INT TO source:FieldCount
+            VAR val := source:GetValue(col)
+            SqlWorkarea.PutValueChecked(target, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
+        NEXT
         RETURN
 
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
@@ -158,15 +202,16 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 VAR copyRows := cloneRdd == NULL
                 IF copyRows
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlEngine.ReadSqlSchema(baseRdd), TRUE, cloneAlias)
+                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(baseRdd), TRUE, cloneAlias)
                 ENDIF
+                VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY
-                    SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
+                    SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
                     IF copyRows
                         CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF
-                CATCH
-                    SqlTableFiles.CloseOwned(cloneRdd)
+                CATCH failure AS Exception
+                    clone:Close(failure)
                     THROW
                 END TRY
                 RETURN
@@ -188,7 +233,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE STATIC METHOD CopySnapshotRows(baseRdd AS IRdd, cloneRdd AS IRdd, physical AS LOGIC) AS VOID
         VAR saved := SqlRecordPosition{baseRdd}
         TRY
-            LOCAL fieldCount := baseRdd:FieldCount AS INT
             IF physical
                 // UPDATE FROM needs the original physical record numbers and deletion flags.
                 SqlWorkarea.GoToChecked(baseRdd, 1)
@@ -196,11 +240,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 SqlWorkarea.GoTopChecked(baseRdd)
             ENDIF
             DO WHILE !baseRdd:EoF
-                SqlWorkarea.AppendChecked(cloneRdd, TRUE)
-                FOR LOCAL col := 1 AS INT TO fieldCount
-                    VAR val := baseRdd:GetValue(col)
-                    SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
-                NEXT
+                CopyRow(baseRdd, cloneRdd)
                 IF physical
                     IF baseRdd:Deleted .AND. !cloneRdd:Delete()
                         SqlWorkarea.ThrowRddError("Copy deleted row", cloneRdd:Alias)
@@ -221,20 +261,26 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
             entry:Binding:Restore(SELF:_owner)
-            TRY
-                SqlTableFiles.CloseOwned(entry:Clone)
-            CATCH failure AS Exception
-                SqlEngine.RecordCleanupFailure(REF failures, failure)
-            END TRY
+            entry:Clone:TryClose(REF failures)
         NEXT
         SELF:_entries:Clear()
+        IF SELF:_fixedAreas != NULL
+            FOREACH VAR fixedArea IN SELF:_fixedAreas:Values
+                fixedArea:TryClose(REF failures)
+            NEXT
+            SELF:_fixedAreas := NULL
+        ENDIF
+        IF SELF:_originalAliases != NULL
+            SELF:_owner:TableAliases := SELF:_originalAliases
+            SELF:_originalAliases := NULL
+        ENDIF
         TRY
             SELF:_dmlSources?:CloseNewlyOpenedSources()
         CATCH failure AS Exception
-            SqlEngine.RecordCleanupFailure(REF failures, failure)
+            SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
+        VAR restoreOnly := failures == NULL
         IF SELF:_positions != NULL
-            VAR restoreOnly := failures == NULL
             FOREACH VAR saved IN SELF:_positions
                 VAR rdd := saved:Rdd
                 TRY
@@ -242,15 +288,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                         saved:RestoreIfChanged()
                     ENDIF
                 CATCH failure AS Exception
-                    SqlEngine.RecordCleanupFailure(REF failures, failure)
+                    SqlCleanup.RecordFailure(REF failures, failure)
                 END TRY
             NEXT
             SELF:_positions:Clear()
-            IF restoreOnly .AND. failures?:Count == 1
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]):Throw()
-            ENDIF
         ENDIF
-        SqlEngine.ThrowCleanupFailures(failures)
+        SqlCleanup.ThrowFailures(failures, NULL, restoreOnly)
         RETURN
 END CLASS
 

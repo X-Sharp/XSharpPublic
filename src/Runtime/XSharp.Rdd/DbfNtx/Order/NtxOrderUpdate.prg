@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -17,117 +17,117 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD.NTX
 
-    INTERNAL PARTIAL SEALED CLASS NtxOrder
-        // Methods for updating (adding, inserting, deleting) keys into indices
+    INTERNAL PARTIAL SEALED CLASS NtxOrder IMPLEMENTS IRecordKeyChange
+        PRIVATE _originalKey AS RddKeyData
+        PRIVATE _removedKey AS LOGIC
+        PRIVATE _insertedKey AS LOGIC
 
-        PRIVATE METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
-            LOCAL condFor := TRUE AS LOGIC
-            LOCAL num AS DWORD
-            LOCAL noMoreLock AS LOGIC
-            LOCAL errorLevel AS LONG
-            LOCAL lockCount AS LONG
-            num := 0
-            noMoreLock := TRUE
-            errorLevel := 0
-            lockCount := 0
-            DO WHILE TRUE
-                IF SELF:Shared
-                    IF SELF:_HPLocking
-                        lockCount := SELF:_readLocks
-                        DO WHILE SELF:_readLocks != 0
-                            noMoreLock := SELF:_ReadUnLock()
-                            IF !noMoreLock
-                                errorLevel := 2
-                                EXIT
-                            ENDIF
-                        ENDDO
-                    ENDIF
-                    IF noMoreLock .AND. !SELF:_WriteLock()
-                        errorLevel := 2
-                        EXIT
-                    ENDIF
+        PRIVATE METHOD InsertRecordKey(keyBytes AS BYTE[], recordNo AS DWORD) AS LOGIC
+            SELF:_midItem:KeyBytes := keyBytes
+            SELF:_midItem:PageNo := 0
+            SELF:_midItem:Recno := recordNo
+            SELF:_TopStack := 0
+            VAR found := SELF:_locate(keyBytes, SELF:_keySize, IIF(SELF:_Unique, SearchMode.Left, SearchMode.Right), SELF:_firstPageOffset)
+            VAR insert := !SELF:_Unique .OR. found == 0
+            IF insert
+                SELF:_addKey()
+            ENDIF
+            SELF:_TopStack := 0
+            RETURN insert
+
+        PUBLIC METHOD CompleteKeyChange(saved AS LOGIC) AS VOID
+            IF saved
+                SELF:_newvalue:CopyTo(SELF:_currentvalue)
+            ELSE
+                IF SELF:_insertedKey .OR. SELF:_removedKey
+                    SELF:_keyUpdate(SELF:_newvalue:Recno, FALSE, TRUE)
                 ENDIF
-                LOCAL evalOk AS LOGIC
-                IF SELF:_Conditional
-                    evalOk := TRUE
-                    TRY
-                        condFor := (LOGIC)SELF:_oRdd:EvalBlock(SELF:_ForCodeBlock)
-                    CATCH
-                        evalOk := FALSE
-                        SELF:_oRdd:_dbfError( Subcodes.ERDD_KEY_EVAL,Gencode.EG_DATATYPE, SELF:FileName)
-                    END TRY
-                    IF !evalOk
-                        errorLevel := 1
-                        EXIT
-                    ENDIF
-                ENDIF
-                IF lNewRecord .AND. ! condFor
-                    // No need to update or delete anything
-                    RETURN TRUE
-                ENDIF
-                _newvalue:Recno := SELF:_oRdd:RecNo
-                IF SELF:getKeyValue(SELF:_SourceIndex, SELF:_newvalue:Key)
-                    LOCAL changed := FALSE AS LOGIC
-                    IF !lNewRecord
-                        changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize) != 0
-                        IF changed
-                            SELF:_TopStack := 0
+                SELF:_originalKey:CopyTo(SELF:_currentvalue)
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD _keyUpdate(recordNo AS DWORD, lNewRecord AS LOGIC, undo := FALSE AS LOGIC) AS LOGIC
+            LOCAL lockCount := 0 AS LONG
+            IF SELF:Shared
+                IF SELF:_HPLocking
+                    lockCount := SELF:_readLocks
+                    DO WHILE SELF:_readLocks != 0
+                        IF !SELF:_ReadUnLock()
+                            RETURN FALSE
                         ENDIF
-                        num := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
-                        IF (SELF:_TopStack != 0 .AND. !SELF:_Conditional) .OR. num != 0
-                            IF changed .OR. !condFor
+                    ENDDO
+                ENDIF
+                IF !SELF:_WriteLock()
+                    SELF:_oRdd:_dbfError(Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, SELF:FileName)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            TRY
+                IF undo
+                    SELF:_TopStack := 0
+                    IF SELF:_insertedKey .AND. SELF:_goRecord(SELF:_newvalue:Key, SELF:_keySize, recordNo) == recordNo
+                        SELF:_deleteKey()
+                    ENDIF
+                    IF SELF:_removedKey
+                        SELF:InsertRecordKey(SELF:_originalKey:Key, recordNo)
+                    ENDIF
+                    SELF:_TopStack := 0
+                ELSE
+                    VAR condFor := !SELF:_Conditional .OR. SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
+                    IF lNewRecord .AND. !condFor
+                        RETURN TRUE
+                    ENDIF
+                    SELF:_newvalue:Recno := recordNo
+                    SELF:_newvalue:ForCond := condFor
+                    IF !SELF:getKeyValue(SELF:_SourceIndex, SELF:_newvalue:Key)
+                        SELF:_oRdd:_dbfError(Subcodes.ERDD_KEY_EVAL, Gencode.EG_DATATYPE, SELF:FileName)
+                        RETURN FALSE
+                    ENDIF
+                    VAR changed := lNewRecord .OR. condFor != SELF:_currentvalue:ForCond .OR. ;
+                        SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize) != 0
+                    IF changed
+                        SELF:_removedKey := FALSE
+                        SELF:_insertedKey := FALSE
+                        // Locating a duplicate or the end of the tree can replace the current key.
+                        SELF:_originalKey ??= RddKeyData{SELF:_keySize}
+                        SELF:_currentvalue:CopyTo(SELF:_originalKey)
+                        SELF:_oRdd:TrackKeyChange(SELF)
+                        SELF:_TopStack := 0
+                        IF !lNewRecord .AND. SELF:_currentvalue:ForCond
+                            IF SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo) == recordNo
                                 SELF:_deleteKey()
-                            ENDIF
-                        ELSE
-                            IF !SELF:_Unique .AND. !SELF:_Conditional .AND. !SELF:_Partial
-                                SELF:_oRdd:_dbfError( Subcodes.ERDD_KEY_NOT_FOUND, Gencode.EG_DATATYPE,SELF:FileName)
+                                SELF:_removedKey := TRUE
+                            ELSEIF !SELF:_Unique .AND. !SELF:_Conditional .AND. !SELF:_Partial
+                                SELF:_oRdd:_dbfError(Subcodes.ERDD_KEY_NOT_FOUND, Gencode.EG_DATATYPE, SELF:FileName)
+                                RETURN FALSE
                             ENDIF
                         ENDIF
-                    ENDIF
-                    IF (lNewRecord .OR. changed) .AND. condFor
-                        SELF:_midItem:KeyBytes := SELF:_newvalue:Key
-                        SELF:_midItem:PageNo := 0
-                        SELF:_midItem:Recno := recordNo
-                        SELF:_TopStack := 0
-                        IF SELF:_Unique
-                            IF SELF:_locate(SELF:_midItem:KeyBytes, SELF:_keySize, SearchMode.Left, SELF:_firstPageOffset) == 0
-                                SELF:_addKey()
-                            ELSE
-                                SELF:_TopStack := 0
-                            ENDIF
-                        ELSE
-                            SELF:_locate(SELF:_midItem:KeyBytes, SELF:_keySize, SearchMode.Right, SELF:_firstPageOffset)
-                            SELF:_addKey()
+                        IF condFor
+                            SELF:_insertedKey := SELF:InsertRecordKey(SELF:_newvalue:Key, recordNo)
                         ENDIF
-                        SELF:_TopStack := 0
-                        SELF:_Hot := TRUE
                     ENDIF
-                    SELF:_newvalue:CopyTo(SELF:_currentvalue)
-                    SELF:_currentvalue:Recno := recordNo
-                    errorLevel := 0
                 ENDIF
-                EXIT
-            ENDDO
-            IF errorLevel <= 1
                 IF SELF:Shared
-                    SELF:_PageList:Flush(FALSE)
+                    IF !SELF:_PageList:Flush(FALSE)
+                        RETURN FALSE
+                    ENDIF
                     SELF:_indexVersion++
-                    SELF:_PutHeader()
+                    IF !SELF:_PutHeader()
+                        RETURN FALSE
+                    ENDIF
                     SELF:_Hot := FALSE
+                ENDIF
+                RETURN TRUE
+            FINALLY
+                IF SELF:Shared
                     SELF:_WriteUnLock()
                     IF SELF:_HPLocking
-                        DO WHILE lockCount != 0 .AND. !SELF:_ReadLock()
+                        DO WHILE lockCount > 0 .AND. SELF:_ReadLock()
                             lockCount--
                         ENDDO
                     ENDIF
                 ENDIF
-                RETURN TRUE
-            ENDIF
-            IF errorLevel == 2
-                SELF:_oRdd:_dbfError( Subcodes.ERDD_KEY_EVAL, Gencode.EG_DATATYPE)
-                RETURN FALSE
-            ENDIF
-            RETURN TRUE
+            END TRY
 
         PRIVATE METHOD _addKey() AS LOGIC
             LOCAL uiHalfPage    AS WORD
@@ -185,6 +185,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             LOCAL offset AS WORD
             LOCAL i AS LONG
 
+            SELF:_Hot := TRUE
             lPage := SELF:CurrentStack:Page
             uiPos := SELF:CurrentStack:Pos
             page := SELF:_PageList:Read(lPage)

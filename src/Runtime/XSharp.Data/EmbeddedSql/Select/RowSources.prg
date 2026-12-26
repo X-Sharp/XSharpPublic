@@ -54,6 +54,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _key AS USUAL
     PRIVATE _hasKey AS LOGIC
     PRIVATE _temporaryOrder AS LONG
+    PRIVATE _focus AS SqlOrderScope
     INTERNAL Bounds AS SqlRangeBounds
     INTERNAL Bitmap AS RecordBitmap
     INTERNAL Probe AS SqlOrderedProbe
@@ -140,7 +141,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
 
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
-            SqlWorkarea.SetOrderChecked(SELF:_rdd, SELF:_temporaryOrder)
+            SELF:_focus:Activate(SELF:_rdd, SELF:_temporaryOrder, FALSE)
         ENDIF
         DO WHILE TRUE
             // Always finish the cutoff group. Give up early if the first half of a trial misses entirely.
@@ -194,7 +195,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
         ENDDO
 
-    INTERNAL METHOD Restore() AS VOID
+    INTERNAL METHOD Restore(readFailure AS Exception) AS VOID
         IF SELF:Probe != NULL
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveTopRows, SELF:_visited)
         ENDIF
@@ -203,9 +204,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         ELSE
             SqlOptimizationDiagnostics.LastIndexOrderPeak := SELF:_output:OrderedRows:Count
         ENDIF
-        IF SELF:_temporaryOrder != 0
-            SqlWorkarea.SetOrderChecked(SELF:_rdd, 0)
-        ENDIF
+        SELF:_focus:Restore(readFailure)
         RETURN
 END CLASS
 

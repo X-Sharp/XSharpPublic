@@ -997,7 +997,7 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>An element access whose arguments are all omitted (<c>[]</c>, <c>[,]</c>): array ranks.</summary>
-        private static bool IsRankAccess(ElementAccessExpressionSyntax ea)
+        internal static bool IsRankAccess(ElementAccessExpressionSyntax ea)
         {
             var args = ea.Arguments;
             for (int i = 0; i < args.Count; i++)

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="helpproject.xsl" ?>
+<topic template="Default" status="Under Construction" lasteditedby="Fabrice" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="helpproject.xsd">
+<title>Warning XS9221</title>
+<keywords>
+<keyword>XS9221</keyword>
+</keywords>
+<body>
+  <header>
+    <para styleclass="Heading1">Warning XS9221</para>
+  </header>
+  <para styleclass="Normal">In the FoxPro dialect this EXIT leaves the TRY statement and not the loop around it.</para>
+  <para styleclass="Normal"></para>
+  <para styleclass="Normal">In Visual FoxPro an EXIT inside a TRY or CATCH block leaves the TRY statement. The FINALLY block is executed and the program continues after ENDTRY. The loop around the TRY statement is not ended. The FoxPro dialect of X# does the same. In the other dialects, EXIT leaves the loop.</para>
+  <para styleclass="Normal"></para>
+  <para styleclass="Code Example">FOR i = 1 TO 3</para>
+  <para styleclass="Code Example"><tab/>TRY</para>
+  <para styleclass="Code Example"><tab/><tab/>IF i = 2</para>
+  <para styleclass="Code Example"><tab/><tab/><tab/>EXIT<tab/>// warning XS9221: leaves the TRY. The loop continues with i = 3</para>
+  <para styleclass="Code Example"><tab/><tab/>ENDIF</para>
+  <para styleclass="Code Example"><tab/><tab/>? i</para>
+  <para styleclass="Code Example"><tab/>CATCH TO oErr</para>
+  <para styleclass="Code Example"><tab/><tab/>? oErr.Message</para>
+  <para styleclass="Code Example"><tab/>ENDTRY</para>
+  <para styleclass="Code Example">NEXT</para>
+  <para styleclass="Normal"></para>
+  <para styleclass="Normal">When you want to leave the loop, set a variable and use EXIT after ENDTRY:</para>
+  <para styleclass="Normal"></para>
+  <para styleclass="Code Example">lStop = .F.</para>
+  <para styleclass="Code Example">FOR i = 1 TO 3</para>
+  <para styleclass="Code Example"><tab/>TRY</para>
+  <para styleclass="Code Example"><tab/><tab/>IF i = 2</para>
+  <para styleclass="Code Example"><tab/><tab/><tab/>lStop = .T.</para>
+  <para styleclass="Code Example"><tab/><tab/>ENDIF</para>
+  <para styleclass="Code Example"><tab/><tab/>? i</para>
+  <para styleclass="Code Example"><tab/>CATCH TO oErr</para>
+  <para styleclass="Code Example"><tab/><tab/>? oErr.Message</para>
+  <para styleclass="Code Example"><tab/>ENDTRY</para>
+  <para styleclass="Code Example"><tab/>IF lStop</para>
+  <para styleclass="Code Example"><tab/><tab/>EXIT<tab/><tab/>// leaves the loop</para>
+  <para styleclass="Code Example"><tab/>ENDIF</para>
+  <para styleclass="Code Example">NEXT</para>
+  <para styleclass="Normal"></para>
+  <para styleclass="Normal">When the code is correct, you can switch the warning off with #pragma warnings(9221, off) or with the compiler option -nowarn:9221.</para>
+  <para styleclass="Normal"></para>
+</body>
+</topic>

@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         outerEvalContext:DirectFieldScope := IIF(CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
         stableReferences := stableReferences .AND. outerEvalContext:DirectFieldScope != NULL .AND. ;
-            branch:DerivedTables:Count == 0 .AND. !AnyBranchExpression(branch, branch:WhereClause, ;
+            branch:DerivedTables:Count == 0 .AND. !SqlBranchExpressions.Any(branch, branch:WhereClause, ;
                 { expr, allowAliases => HasDynamicMemoReference(expr, branch, outerScope) })
         FOREACH VAR keyPair IN correlationKeys
             IF !CanMemoizeCorrelationKey(keyPair, branch:DerivedTables)
@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR seenOuterKeys := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         VAR outerValuePlans := List<SqlExpressionPlan>{}
-        VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
+        VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
 
         VAR stableReferences := TRUE
         IF !TryCollectMemoBranchKeys(subquery, outerScope, seenOuterKeys, outerValuePlans, outerEvalContext, ;
@@ -175,7 +175,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
 
-        IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
+        // Collect every projected row so the UNION can decide cardinality after duplicate removal.
+        IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ScalarBranch, NULL, FALSE, tempResult, TRUE)
             RETURN FALSE
         ENDIF
         VAR values := tempResult:Values
@@ -230,12 +231,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        LOCAL padCharWidth := 0 AS INT
-        IF mergedField != NULL .AND. ;
-           String.Equals(mergedField:TypeCode, "C", StringComparison.OrdinalIgnoreCase)
-            padCharWidth := mergedField:Width
-        ENDIF
-
         VAR evaluators := List<SqlCorrelatedScalarEvaluator>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
             VAR branch := UnionBranchAt(subquery, branchIndex)
@@ -254,7 +249,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
 
-        RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, padCharWidth}
+        RETURN SqlCorrelatedScalarEvaluator{evaluators:ToArray(), deduplicateValues, mergedField}
 
     // Only adjacent, independently valid scalar aggregates over the same physical
     // sources can share a scan. Keep indexed probes and their candidate cache intact.
@@ -310,7 +305,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 ValidateSubqueryReferences(branch, scope)
                 item:Definition := InferCorrelatedScalarResultFieldDefinition(branch, scope)
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+                IF !CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
+                    EXIT
+                ENDIF
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 EXIT
             END TRY
             IF items:Count == 0
@@ -346,9 +344,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
+                VAR binding := SqlProjectionBinding{item:Aggregate, item:Definition}
                 VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
                 FOREACH VAR group IN context:Groups
-                    values:Add(group:KeyValues, group:Value(slot, kind))
+                    values:Add(group:KeyValues, binding:Project(group:Value(slot, kind)))
                 NEXT
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
                 item:Evaluator := SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, NULL, missing, TRUE, TRUE}
@@ -451,16 +450,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         IF valueExpr != NULL .AND. !SqlExpressionExecutor.TryCompileValue(valueExpr, ;
-            SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope}, OUT valuePlan)
+            SqlExpressionEvaluationContext{subquery:TableAliases}{DirectFieldScope := scan:DirectScope}, OUT valuePlan)
             RETURN NULL
         ENDIF
 
+        IF !isAggregate
+            valuePlan:ValidateProjection()
+        ENDIF
         VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}
         LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
         LOCAL defaultValue := SqlValue.NullValue AS USUAL
 
         IF isAggregate .AND. SqlAggregateState.IsCount(aggFunction)
             defaultValue := 0
+        ENDIF
+        VAR binding := SqlProjectionBinding{}
+        IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
+            VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL, TRUE}
+            binding := BindProjection(projExpr, NULL, inference, TRUE)
+            IF !CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
+                RETURN NULL
+            ENDIF
         ENDIF
         IF directCount
             // A successful CDX count fills this same map and bypasses the row callback.
@@ -473,11 +483,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
                     aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
             FOREACH VAR entry IN states
-                values[entry:Key] := entry:Value:Result(TRUE, aggFunction)
+                values[entry:Key] := binding:Project(entry:Value:Result(TRUE, aggFunction))
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;
-                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, deduplicateValues, values, REF multiRowKeys) })
+                { rowValues => AccumulateCorrelatedScalarValue(rowValues, valuePlan, binding, deduplicateValues, values, REF multiRowKeys) })
         ENDIF
 
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
@@ -513,10 +523,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;
-        valuePlan AS SqlExpressionPlan, deduplicateValues AS LOGIC, values AS Dictionary<USUAL[], USUAL>, ;
+        valuePlan AS SqlExpressionPlan, binding AS SqlProjectionBinding, deduplicateValues AS LOGIC, ;
+        values AS Dictionary<USUAL[], USUAL>, ;
         multiRowKeys REF HashSet<USUAL[]>) AS VOID
         // The ordinary scan evaluates all projections before reporting cardinality.
-        VAR nextVal := NormalizeInMemorySubqueryValue(valuePlan:Value())
+        VAR nextVal := NormalizeInMemorySubqueryValue(binding:Project(valuePlan:Value()))
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
             RETURN
         ENDIF

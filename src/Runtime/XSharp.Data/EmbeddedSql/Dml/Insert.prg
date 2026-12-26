@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING System
 USING XSharp.Parsers
 USING XSharp.Internal
 USING XSharp.RDD
@@ -30,7 +31,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR count := columns:Length
             IF valuesList:Count != count
                 VAR tooFew := valuesList:Count < count
-                THROW InsertError(IIF(tooFew, 94u, 1230u), ;
+                THROW SqlErrors.Create(IIF(tooFew, SqlErrorCode.TooFewInsertValues, SqlErrorCode.TooManyArguments), ;
                     IIF(tooFew, "Not enough", "Too many") + " values specified for INSERT INTO " + sTable)
             ENDIF
             // VFP validates only the last assignment to a repeated column.
@@ -49,6 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL resultAlias := "" AS STRING
         VAR sourceCursor := SqlOwnedCursor{}
+        LOCAL statementFailure := NULL AS Exception
         // Preserve both previous counters until a result count or insert count applies.
         tally := -1
         VAR previousTally := RuntimeState.Tally
@@ -85,7 +87,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
             IF resultColumnCount != columns:Length
                 tally := rowCount
-                THROW InsertError(2119u, "The number of SELECT values doesn't match the number of INSERT columns")
+                THROW SqlErrors.Create(SqlErrorCode.InsertSelectColumnCountMismatch, ;
+                    "The number of SELECT values doesn't match the number of INSERT columns")
             ENDIF
 
             // A source expression can close or replace the bound target.
@@ -118,6 +121,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         VAR fieldInfo := columns[columnIndex]:Value
                         VAR value := BatchInsertValue(fieldInfo, SqlValue.FromField(resultRdd:GetValue(columnIndex)), sourceFields[columnIndex])
                         values[columnIndex] := CheckInsertNull(fieldInfo, value)
+                        CheckMemoValue(targetRdd, fieldInfo, value)
                     NEXT
 
                     AppendInsertRow(targetRdd, suppliedPredicate, { =>
@@ -133,13 +137,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
             ENDIF
             RETURN TRUE
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
             IF tally >= 0
                 SetSqlTally(tally)
             ELSE
                 RuntimeState.Tally := previousTally
             ENDIF
-            sourceCursor:Close()
+            sourceCursor:Close(statementFailure)
         END TRY
 
     // SELECT restores source positions, but navigation can clear FOUND(). The target
@@ -200,17 +207,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 position := targetRdd:FieldIndex(name)
                 IF position == 0
-                    THROW InsertError(12u, "INSERT target column not found: " + name)
+                    THROW SqlErrors.Create(SqlErrorCode.VariableNotFound, "INSERT target column not found: " + name)
                 ENDIF
             ENDIF
             columns[i] := KeyValuePair<INT,RddFieldInfo>{position, targetRdd:GetField(position)}
         NEXT
         RETURN columns
-
-    PRIVATE STATIC METHOD InsertError(code AS DWORD, message AS STRING) AS Error
-        VAR failure := Error{message}
-        failure:SubCode := code
-        RETURN failure
 
     INTERNAL STATIC METHOD AppendSingleRow(rdd AS IRdd, values AS Dictionary<INT,USUAL>) AS VOID
         SqlWriteTarget.Check(rdd)
@@ -227,10 +229,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             FOR LOCAL pos := 1 AS INT TO converted:Length
                 IF values:TryGetValue(pos, OUT VAR raw)
-                    converted[pos] := SingleAssignmentValue(rdd:GetField(pos), raw)
+                    VAR field := rdd:GetField(pos)
+                    converted[pos] := SingleAssignmentValue(field, raw)
+                    CheckMemoValue(rdd, field, converted[pos])
                 ENDIF
             NEXT
-        CATCH ex AS Error WHEN ex:SubCode == 9u .OR. ex:SubCode == 1581u
+        CATCH ex AS Error WHEN IsInsertValueError((SqlErrorCode)ex:SubCode)
             PositionRejectedInsert(rdd, ex)
             THROW
         END TRY
@@ -273,7 +277,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF value:Value IS BYTE[] VAR rawBytes
                 bytes := rawBytes
             ELSEIF UsualType(value) != __UsualType.String .AND. UsualType(value) != __UsualType.Memo
-                THROW InsertError(9u, "Data type mismatch for " + fieldInfo:Name)
+                THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Data type mismatch for " + fieldInfo:Name)
             ENDIF
             IF fieldInfo:FieldType == DbFieldType.Blob .OR. (fieldInfo:FieldType == DbFieldType.Memo .AND. fieldInfo:IsBinary)
                 RETURN IIF(bytes != NULL, bytes, RuntimeState.WinEncoding:GetBytes(value:ToString()))
@@ -281,7 +285,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN IIF(bytes != NULL, RuntimeState.WinEncoding:GetString(bytes), value:ToString())
         END SWITCH
         IF !compatible
-            THROW InsertError(9u, "Data type mismatch for " + fieldInfo:Name)
+            THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Data type mismatch for " + fieldInfo:Name)
         ENDIF
         RETURN (OBJECT)ConvertForField(fieldInfo, value)
 
@@ -294,14 +298,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
+    PRIVATE STATIC METHOD IsInsertValueError(code AS SqlErrorCode) AS LOGIC
+        RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.FieldDoesNotAcceptNull
+
     PRIVATE STATIC METHOD FinishInsert(rdd AS IRdd, ok AS LOGIC, singleRow AS LOGIC) AS VOID
         IF !ok
             VAR failure := RuntimeState.LastRddError
-            IF singleRow .AND. failure IS Error VAR err .AND. ;
-                    (err:SubCode == 9u .OR. err:SubCode == 1581u .OR. err:SubCode == 1884u .OR. ;
-                    err:SubCode == 1582u .OR. err:SubCode == 1583u)
-                PositionRejectedInsert(rdd, failure)
-                RuntimeState.LastRddError := failure
+            IF singleRow .AND. failure IS Error VAR err
+                VAR code := (SqlErrorCode)err:SubCode
+                IF IsInsertValueError(code) .OR. code == SqlErrorCode.IndexUniquenessViolation .OR. ;
+                   code == SqlErrorCode.FieldRuleViolation .OR. code == SqlErrorCode.RecordRuleViolation
+                    PositionRejectedInsert(rdd, failure)
+                    RuntimeState.LastRddError := failure
+                ENDIF
             ENDIF
             SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
         ENDIF
@@ -336,9 +345,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
+    // Check before appending or assigning. The DBT driver also checks the encoded bytes.
+    PRIVATE STATIC METHOD CheckMemoValue(rdd AS IRdd, field AS RddFieldInfo, value AS OBJECT) AS VOID
+        IF field:FieldType == DbFieldType.Memo .AND. rdd:Driver == "DBFNTX" .AND. ;
+                value IS STRING VAR text .AND. text:IndexOf((CHAR)26) >= 0
+            THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Cannot store CHR(26) in a DBT memo")
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD CheckInsertNull(fieldInfo AS RddFieldInfo, value AS OBJECT) AS OBJECT
         IF value == NULL .AND. !fieldInfo:IsNullable
-            THROW InsertError(1581u, "Field does not accept NULL values: " + fieldInfo:Name)
+            THROW SqlErrors.Create(SqlErrorCode.FieldDoesNotAcceptNull, ;
+                "Field does not accept NULL values: " + fieldInfo:Name)
         ENDIF
         RETURN value
 
@@ -349,6 +367,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR sourceType := IIF(source == NULL, DbFieldType.Unknown, source:FieldType)
         VAR target := fieldInfo:FieldType
+        IF target == DbFieldType.Blob .OR. (target == DbFieldType.Memo .AND. fieldInfo:IsBinary)
+            RETURN SingleAssignmentValue(fieldInfo, value)
+        ENDIF
         SWITCH target
         CASE DbFieldType.Character
         CASE DbFieldType.VarChar
@@ -370,7 +391,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE DbFieldType.Date
         CASE DbFieldType.DateTime
             IF !value:IsDate .AND. !value:IsDateTime
-                VAR stamp := ParseInsertDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
+                VAR stamp := ParseSqlDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
                 IF target == DbFieldType.Date
                     RETURN DATE{stamp}
                 ENDIF
@@ -397,7 +418,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
         FOR LOCAL pos := 1 AS INT TO count
-            CheckInsertNull(rdd:GetField(pos), values[pos])
+            VAR field := rdd:GetField(pos)
+            CheckInsertNull(field, values[pos])
+            CheckMemoValue(rdd, field, values[pos])
         NEXT
         AppendInsertRow(rdd, supplied, { =>
             FOR LOCAL pos := 1 AS INT TO count

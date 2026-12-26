@@ -170,7 +170,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     {
                         continue;
                     }
-                    var varType = localvar.Type;
+                    var varType = localvar.Type!;
                     var localname = _factory.Literal(name);
                     count++;
                     // __LocalPut("name", (USUAL) localvar)
@@ -179,10 +179,19 @@ namespace Microsoft.CodeAnalysis.CSharp
                     var mcall = _factory.StaticCall(rtType, ReservedNames.LocalPut, localname, value);
                     exprs.Add(mcall);
 
+                    if (!writeAccess)
+                        continue;
+
                     // create assignment expression for inside the block that is executed when locals are updated
                     // LocalVar := (CorrectType) __LocalGet("name")
                     mcall = _factory.StaticCall(rtType, ReservedNames.LocalGet, localname);
-                    value = MakeConversionNode(mcall, localvar.Type!, false);
+                    value = mcall;
+                    if (varType.IsArray() || varType.IsTypeParameter())
+                    {
+                        // There is no conversion from USUAL to these types: LocalVar := (CorrectType) (OBJECT) __LocalGet("name")
+                        value = MakeConversionNode(value, _compilation.GetSpecialType(SpecialType.System_Object), false);
+                    }
+                    value = MakeConversionNode(value, varType, false);
                     value.WasCompilerGenerated = true;
                     var ass2 = _factory.AssignmentExpression(localvar, value);
                     block.Add(ass2);

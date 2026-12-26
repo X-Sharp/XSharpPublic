@@ -361,33 +361,38 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
         OVERRIDE METHOD Flush() AS LOGIC
             IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL
-                SELF:GoCold()
-                SELF:_PageList:Flush(FALSE)
-                SELF:_Header:IndexingVersion        := 1
-                SELF:_Header:NextUnusedPageOffset   := SELF:_nextUnusedPageOffset
-                SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
-                SELF:_Header:Write( )
+                IF !SELF:GoCold() .OR. !SELF:_PageList:Flush(FALSE) .OR. !SELF:WriteCurrentHeader()
+                    RETURN FALSE
+                ENDIF
             ENDIF
             _oStream:Flush()
             RETURN TRUE
 
+        PRIVATE METHOD WriteCurrentHeader() AS LOGIC
+            SELF:_Header:IndexingVersion      := 1
+            SELF:_Header:NextUnusedPageOffset := SELF:_nextUnusedPageOffset
+            SELF:_Header:FirstPageOffset      := SELF:_firstPageOffset
+            RETURN SELF:_Header:Write()
+
         PUBLIC METHOD Commit() AS LOGIC
-            SELF:GoCold()
-            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL
-                SELF:_Header:IndexingVersion        := 1
-                SELF:_Header:NextUnusedPageOffset   := SELF:_nextUnusedPageOffset
-                SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
-                SELF:_Header:Write( )
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
+            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL .AND. !SELF:WriteCurrentHeader()
+                RETURN FALSE
             ENDIF
             _oStream:Flush(XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             RETURN TRUE
 
         PUBLIC METHOD Close() AS LOGIC
-            IF SELF:_oStream != NULL
-                SELF:Flush()
-                SELF:CloseFile()
+            IF SELF:_oStream == NULL
+                RETURN TRUE
             ENDIF
-            RETURN TRUE
+            TRY
+                RETURN SELF:Flush()
+            FINALLY
+                SELF:CloseFile()
+            END TRY
 
         PRIVATE METHOD CloseFile() AS VOID
             TRY

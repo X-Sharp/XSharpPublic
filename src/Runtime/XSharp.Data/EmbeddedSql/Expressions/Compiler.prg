@@ -10,6 +10,7 @@ USING System.Text
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -17,8 +18,8 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD CompileValue(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        RETURN CompileOperand(expression, context)
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts) AS SqlExpressionPlan
+        RETURN CompileOperand(expression, context, facts)
 
     // Optional plans can fall back to ordinary execution on expression compilation errors.
     INTERNAL STATIC METHOD TryCompileValue(expression AS SqlExpressionContext, ;
@@ -26,18 +27,48 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         TRY
             plan := CompileValue(expression, context)
             RETURN plan != NULL
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             plan := NULL
             RETURN FALSE
         END TRY
 
     INTERNAL STATIC METHOD CompilePredicate(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        RETURN CompilePredicateNode(expression, context)
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts) AS SqlExpressionPlan
+        IF !context:UseSqlComparison
+            RETURN CompilePredicateNode(expression, context)
+        ENDIF
+        // Check declared operands even when the source has no records. Dynamic
+        // values and conditional branches are checked only when evaluated.
+        ValidateLogicalOperand(expression, context, SqlErrorCode.InvalidWhereClause)
+        RETURN CompileOperand(expression, context, facts, TRUE)
+
+    INTERNAL STATIC METHOD ValidateLogicalOperand(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext, code AS SqlErrorCode) AS VOID
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlLogicExpressionContext VAR logicExpr
+            ValidateLogicalOperand(logicExpr:Left, context, SqlErrorCode.InvalidFunctionArgument)
+            ValidateLogicalOperand(logicExpr:Right, context, SqlErrorCode.InvalidFunctionArgument)
+        ELSEIF operand IS SqlPrefixExpressionContext VAR prefix .AND. ;
+               SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
+            ValidateLogicalOperand(prefix:Expr, context, SqlErrorCode.DataTypeMismatch)
+        ELSEIF operand IS SqlFunctionCallExpressionContext VAR fn .AND. code == SqlErrorCode.InvalidWhereClause .AND. ;
+               (fn:FunctionToken:Type == XTokenType.FN_IIF .OR. fn:FunctionToken:Type == XTokenType.FN_ICASE)
+            ValidateLogicalOperand(fn:Exprs[0], context, SqlErrorCode.InvalidFunctionArgument)
+        ELSEIF operand IS SqlLiteralExpressionContext VAR literal
+            IF literal:Token:Type != XTokenType.TRUE_CONST .AND. literal:Token:Type != XTokenType.FALSE_CONST .AND. ;
+               (literal:Token:Type != XTokenType.NULL .OR. code == SqlErrorCode.InvalidWhereClause)
+                THROW SqlExpressionPlan.LogicalError(code)
+            ENDIF
+        ELSEIF operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext
+            VAR typeCode := InferNullType(operand, context)
+            IF typeCode != "X" .AND. typeCode != "L"
+                THROW SqlExpressionPlan.LogicalError(code)
+            ENDIF
+        ENDIF
+        RETURN
 
     PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan, ;
-        resolvingAliases := NULL AS HashSet<STRING>) AS LOGIC
+        context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan) AS LOGIC
         plan := NULL
         VAR groupScope := context:GroupScope
         IF groupScope == NULL .OR. expression == NULL
@@ -69,52 +100,23 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
 
         IF expression IS SqlNameExpressionContext VAR nameExpr
-            IF String.IsNullOrEmpty(nameExpr:Table) .AND. selectCtx:FieldSelectionList != NULL
-                FOR LOCAL selectIndex := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
-                    VAR selAlias := selectCtx:FieldSelectionList[selectIndex]:Alias
-                    IF !String.IsNullOrEmpty(selAlias) .AND. ;
-                       nameExpr:Name:Equals(selAlias, StringComparison.OrdinalIgnoreCase)
-                        IF resolvingAliases == NULL .OR. !resolvingAliases:Contains(selAlias)
-                            VAR nextSeen := IIF(resolvingAliases != NULL, ;
-                                HashSet<STRING>{resolvingAliases, StringComparer.OrdinalIgnoreCase}, ;
-                                HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-                            nextSeen:Add(selAlias)
-                            VAR aliasedExpr := selectCtx:FieldSelectionList[selectIndex]:Expression
-                            IF TryCompileGroupedOperand(aliasedExpr, context, OUT plan, nextSeen)
-                                RETURN TRUE
-                            ENDIF
-                            plan := CompileOperand(aliasedExpr, context)
-                            RETURN TRUE
-                        ENDIF
-                    ENDIF
-                NEXT
+            IF SqlExpressionAnalysis.TrySelectAlias(nameExpr, selectCtx, OUT VAR aliasedExpr)
+                // A composite alias can re-enter this method through any nested operand.
+                groupScope:ResolvingAliases ??= HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+                IF !groupScope:ResolvingAliases:Add(nameExpr:Name)
+                    THROW Error{"Circular GROUP BY alias reference: " + nameExpr:Name}
+                ENDIF
+                TRY
+                    plan := CompileOperand(aliasedExpr, context)
+                    RETURN TRUE
+                FINALLY
+                    groupScope:ResolvingAliases:Remove(nameExpr:Name)
+                END TRY
             ENDIF
 
-            VAR groupExpressions := aggCtx:GroupExpressions
-            LOCAL hasResolvedName := SqlFieldBinding.TryResolveNameTable(nameExpr, context:TableAliases, OUT VAR resolvedNameTable) AS LOGIC
-            FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
-                IF groupExpressions[i] IS SqlNameExpressionContext VAR groupName
-                    IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase)
-                        LOCAL sameTable AS LOGIC
-                        IF hasResolvedName .AND. SqlFieldBinding.TryResolveNameTable(groupName, context:TableAliases, OUT VAR resolvedGroupTable)
-                            sameTable := String.Equals(resolvedNameTable, resolvedGroupTable, StringComparison.OrdinalIgnoreCase)
-                        ELSE
-                            sameTable := String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
-                                nameExpr:Table:Equals(groupName:Table, StringComparison.OrdinalIgnoreCase)
-                        ENDIF
-                        IF sameTable
-                            plan := SqlExpressionPlan{}
-                            plan:Kind := SqlExpressionPlanKind.GroupKey
-                            plan:GroupScope := groupScope
-                            plan:SlotIndex := i + 1
-                            RETURN TRUE
-                        ENDIF
-                    ENDIF
-                ENDIF
-            NEXT
-
             IF SqlFieldBinding.IsSourceTableColumn(nameExpr, selectCtx, context)
-                THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
+                THROW SqlErrors.Create(context:GroupColumnError, ;
+                    "Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate")
             ENDIF
         ENDIF
 
@@ -145,10 +147,46 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
         RETURN found
 
+    // A whole-expression macro can choose different overloads for literal
+    // and field operands. Keep dialect-sensitive operations in SQL.
+    PRIVATE STATIC METHOD NeedsSqlArithmetic(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS LOGIC
+        IF expression IS SqlLiteralExpressionContext VAR literal
+            RETURN context:Dialect:RequiresToken(literal:Token:Type)
+        ELSEIF expression IS SqlNameExpressionContext
+            RETURN context:Dialect:RequiresOperand(InferNullType(expression, context))
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary .AND. context:Dialect:RequiresToken(binary:Op:Type)
+            RETURN TRUE
+        ELSEIF expression IS SqlFunctionCallExpressionContext .AND. context:Dialect:RequiresOperand("X")
+            RETURN TRUE
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. NeedsSqlArithmetic(child, context) })
+        RETURN found
+
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
-        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        IF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
-            RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
+        context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;
+        logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
+        IF SqlExpressionContext.Unwrap(expression) IS SqlLiteralExpressionContext VAR literal
+            SWITCH literal:Token:Type
+            CASE XTokenType.NULL
+                RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
+            CASE XTokenType.DATE_CONST
+            CASE XTokenType.DATETIME_CONST
+                // The host macro compiler can interpret an empty date as an array
+                // and a date without a time as a DateTime.
+                VAR text := literal:Token:Text
+                IF text:Trim(c'{', c'/', c':', c' ', c'}'):Length == 0
+                    IF literal:Token:Type == XTokenType.DATETIME_CONST
+                        RETURN SqlExpressionPlan.ForLiteral(DateTime.MinValue)
+                    ENDIF
+                    RETURN SqlExpressionPlan.ForLiteral(DATE{})
+                ENDIF
+                IF literal:Token:Type == XTokenType.DATE_CONST .AND. ;
+                   DateTime.TryParseExact(text, "'{^'yyyy-M-d'}'", System.Globalization.CultureInfo.InvariantCulture, ;
+                       System.Globalization.DateTimeStyles.None, OUT VAR day)
+                    RETURN SqlExpressionPlan.ForLiteral(DATE{day})
+                ENDIF
+            END SWITCH
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
             VAR scalarOperand := SqlExpressionPlan{}
@@ -166,7 +204,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
         ENDIF
         IF context:DirectFieldScope != NULL
-            VAR fieldPlan := SqlFieldBinding.BindSelectField(expression, context:DirectFieldScope)
+            VAR fieldPlan := SqlFieldBinding.BindSelectField(expression, context:DirectFieldScope, logicalOnly)
             IF fieldPlan != NULL
                 RETURN fieldPlan
             ENDIF
@@ -184,19 +222,56 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF
-        VAR facts := SqlExpressionAnalysis.Analyze(expression)
-        IF facts:ContainsNullSensitiveOperation .OR. facts:ContainsSubquery
+        facts ??= SqlExpressionAnalysis.Analyze(expression)
+        // A physical M->field needs to be evaluated before the macro binder resolves overloads.
+        IF facts:ContainsSqlOperation .OR. facts:ContainsSubquery .OR. ;
+           (facts:ContainsArithmetic .AND. NeedsSqlArithmetic(expression, context)) .OR. ;
+           (facts:ContainsFunction .AND. SqlAliasScope.HasTableName(context:TableAliases, "M"))
             RETURN CompilePredicateNode(expression, context)
         ENDIF
-        LOCAL source := context:ResolveExpressionSource(expression) AS STRING
+        LOCAL source := expression:ToResolvedString(context:TableAliases) AS STRING
+        // SQL line breaks are whitespace. The macro compiler treats them as statement boundaries.
+        IF (source:Contains(e"\n") .OR. source:Contains(e"\r")) .AND. ;
+            !(expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. expression IS SqlSimpleExpressionContext)
+            RETURN CompilePredicateNode(expression, context)
+        ENDIF
         VAR operand := SqlExpressionPlan{}
         operand:Kind := SqlExpressionPlanKind.Value
-        operand:IsLiteral := context:ReuseValues .AND. QueryOptimizer.IsIndexLiteral(expression)
-        operand:ValueBlock := MCompile(source)
+        operand:IsLiteral := context:ReuseValues .AND. SqlExpressionAnalysis.IsIndexLiteral(expression)
+        operand:ValueBlock := MCompile(source:Trim())
         IF operand:ValueBlock == NULL
             THROW Error{"Could not compile SQL expression operand: " + source}
         ENDIF
         RETURN operand
+
+    // VARTYPE(expr, .T.) needs the declared type only when the value is NULL.
+    // Infer it without evaluating the argument or treating a bare NULL as logical.
+    PRIVATE STATIC METHOD InferNullType(expression AS SqlExpressionContext, context AS SqlExpressionEvaluationContext) AS STRING
+        VAR query := context:GroupScope?:SelectContext
+        IF query != NULL .AND. SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext VAR name .AND. ;
+           SqlExpressionAnalysis.TrySelectAlias(name, query, OUT VAR aliased)
+            expression := aliased
+        ENDIF
+        IF SqlExpressionAnalysis.IsNullLiteralExpression(expression)
+            RETURN "X"
+        ENDIF
+        VAR field := SqlEngine.InferScalarProjectionFieldDefinition(expression, context:TableAliases, ;
+            query?:DerivedTables, context:SubqueryResults)
+        IF field == NULL .OR. field:FieldType == DbFieldType.Unknown
+            RETURN "X"
+        ENDIF
+        SWITCH field:FieldType
+        CASE DbFieldType.Integer
+        CASE DbFieldType.Float
+        CASE DbFieldType.Double
+            RETURN "N"
+        CASE DbFieldType.VarChar
+        CASE DbFieldType.Memo
+            RETURN "C"
+        CASE DbFieldType.Blob
+            RETURN "Q"
+        END SWITCH
+        RETURN field:TypeCode
 
     PRIVATE STATIC METHOD CompileFunctionEvaluator(functionToken AS XToken, argumentCount AS INT) AS CODEBLOCK
         IF functionToken == NULL
@@ -250,6 +325,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN NULL
         END TRY
 
+    PRIVATE STATIC METHOD CompileTextOperand(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
+        VAR plan := CompileOperand(expression, context)
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext
+            plan:NullType := InferNullType(operand, context)
+        ENDIF
+        RETURN plan
+
     PRIVATE STATIC METHOD CompileMembership(node AS SqlExpressionPlan, candidate AS SqlExpressionContext, ;
         items AS IList<SqlExpressionContext>, context AS SqlExpressionEvaluationContext) AS VOID
         LOCAL first := IIF(node:UseExactMembership, 1, 0) AS INT
@@ -279,7 +363,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
         ENDIF
         IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
-               (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
+               SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
             node:Kind := SqlExpressionPlanKind.NotOp
             node:Left := CompilePredicateNode(prefix:Expr, context)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression
@@ -295,12 +379,14 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             IF comparison:Op:Type == XTokenType.DOLLAR
                 node:Kind := SqlExpressionPlanKind.ContainsOp
+                node:Left := CompileTextOperand(comparison:Left, context)
+                node:Right := CompileTextOperand(comparison:Right, context)
             ELSE
                 node:Kind := SqlExpressionPlanKind.Compare
-                node:Op := IIF(comparison:Op:Type == XTokenType.POUND, XTokenType.NEQ, comparison:Op:Type)
+                node:Op := SqlExpressionAnalysis.CanonicalOperator(comparison:Op:Type)
+                node:Left := CompileOperand(comparison:Left, context)
+                node:Right := CompileOperand(comparison:Right, context)
             ENDIF
-            node:Left := CompileOperand(comparison:Left, context)
-            node:Right := CompileOperand(comparison:Right, context)
         ELSEIF expression IS SqlIsNullExpressionContext VAR isNullExpr
             node:Kind := SqlExpressionPlanKind.IsNull
             node:Negated := isNullExpr:IsNegated
@@ -308,8 +394,12 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlLikeExpressionContext VAR likeExpr
             node:Kind := SqlExpressionPlanKind.LikeOp
             node:Negated := likeExpr:IsNegated
-            node:Left := CompileOperand(likeExpr:ValueExpression, context)
-            node:Right := CompileOperand(likeExpr:PatternExpression, context)
+            node:Left := CompileTextOperand(likeExpr:ValueExpression, context)
+            node:Right := CompileTextOperand(likeExpr:PatternExpression, context)
+            IF likeExpr:EscapeExpression != NULL
+                node:Items := List<SqlExpressionPlan>{1}
+                node:Items:Add(CompileTextOperand(likeExpr:EscapeExpression, context))
+            ENDIF
         ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpr
             node:Kind := SqlExpressionPlanKind.BetweenOp
             node:Negated := betweenExpr:IsNegated
@@ -319,7 +409,13 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Items:Add(CompileOperand(betweenExpr:UpperExpression, context))
         ELSEIF expression IS SqlCastExpressionContext VAR castExpr
             node:Kind := SqlExpressionPlanKind.CastOp
-            node:CastSpec := castExpr
+            node:CastField := SqlEngine.InferCastFieldDefinition(castExpr)
+            IF !SqlExpressionAnalysis.IsNullLiteralExpression(castExpr:Expr)
+                node:CastInput := SqlEngine.InferScalarProjectionFieldDefinition(castExpr:Expr, context:TableAliases, ;
+                    context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
+            ENDIF
+            node:ConstantArithmetic := SqlExpressionContext.Unwrap(castExpr:Expr) IS SqlBinaryExpressionContext .AND. ;
+                SqlExpressionAnalysis.IsConstantArithmetic(castExpr:Expr)
             node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists
@@ -332,11 +428,18 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlSubqueryExpressionContext VAR quantifiedExpression .AND. quantifiedExpression:IsQuantified()
             node:Kind := SqlExpressionPlanKind.Quantified
             node:Subquery := quantifiedExpression
-            node:Op := IIF(quantifiedExpression:Op:Type == XTokenType.POUND, XTokenType.NEQ, quantifiedExpression:Op:Type)
+            node:Op := SqlExpressionAnalysis.CanonicalOperator(quantifiedExpression:Op:Type)
             node:Left := CompileOperand(quantifiedExpression:ValueExpression, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             node:Kind := SqlExpressionPlanKind.Bool
             node:Subquery := scalarExpression
+        ELSEIF expression IS SqlAggregateExpressionContext VAR rowCall
+            // Grouped calls were bound above. Allow a host function of the same name.
+            node:Kind := SqlExpressionPlanKind.FunctionCall
+            node:FunctionToken := rowCall:FunctionToken
+            node:Items := List<SqlExpressionPlan>{1}
+            node:Items:Add(CompileOperand(rowCall:Argument, context))
+            node:ValueEvaluator := CompileFunctionEvaluator(node:FunctionToken, 1)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             node:Negated := inList:IsNegated
             CompileMembership(node, inList:ValueExpression, inList:Items, context)
@@ -354,8 +457,21 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                IF !SqlFunctionMetadata.IsSqlScalar(functionCall)
+                IF node:FunctionToken:Type == XTokenType.FN_VARTYPE .AND. node:Items:Count == 2
+                    node:NullType := InferNullType(functionCall:Exprs[0], context)
+                ELSEIF node:FunctionToken:Type == XTokenType.FN_MOD .AND. SqlFunctionMetadata.IsSqlScalar(functionCall)
+                    node:NullMode := SqlFunctionNullMode.Propagate
+                    node:ValueEvaluator := context:Dialect:BindOperation(XTokenType.MOD)
+                ELSEIF !SqlFunctionMetadata.IsSqlScalar(functionCall)
+                    node:NullMode := context:Dialect:FunctionNullMode(node:FunctionToken:Type, node:Items:Count)
+                    IF node:NullMode == SqlFunctionNullMode.Runtime .AND. node:FunctionToken:Type == XTokenType.FN_REPLICATE .AND. ;
+                        node:Items[0]:Kind != SqlExpressionPlanKind.NullLiteral
+                        VAR source := SqlEngine.InferScalarProjectionFieldDefinition(functionCall:Exprs[0], context:TableAliases, ;
+                            context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
+                        node:NullSourceWidth := source?:Width ?? 1
+                    ENDIF
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
+                    node:ReuseList := context:ReuseValues .AND. node:NullMode == SqlFunctionNullMode.Runtime
                 ENDIF
             ENDIF
         ELSEIF expression IS SqlBinaryExpressionContext VAR arithmeticExpression
@@ -363,7 +479,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:OperatorToken := arithmeticExpression:Op
             node:Left := CompileOperand(arithmeticExpression:Left, context)
             node:Right := CompileOperand(arithmeticExpression:Right, context)
-            node:ValueEvaluator := CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
+            node:ValueEvaluator := context:Dialect:BindOperation(arithmeticExpression:Op:Type) ?? ;
+                CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
         ELSEIF expression IS SqlPrefixExpressionContext VAR valuePrefix
             node:Kind := SqlExpressionPlanKind.Prefix
             node:OperatorToken := valuePrefix:Op
@@ -378,6 +495,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSE
             THROW Error{"Unsupported predicate in WHERE containing a scalar subquery"}
         ENDIF
+        node:Source := expression
         RETURN node
 END CLASS
 

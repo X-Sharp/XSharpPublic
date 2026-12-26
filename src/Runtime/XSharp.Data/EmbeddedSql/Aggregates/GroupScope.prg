@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING System.Collections.Generic
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -13,6 +14,7 @@ INTERNAL CLASS SqlGroupEvaluationScope
     INTERNAL SelectContext AS FoxSelectContext
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL CurrentGroup AS SqlAggregateGroup
+    INTERNAL ResolvingAliases AS HashSet<STRING>
 
     INTERNAL CONSTRUCTOR(selectContext AS FoxSelectContext, aggregationContext AS SqlSelectAggregationContext)
         SELF:SelectContext := selectContext

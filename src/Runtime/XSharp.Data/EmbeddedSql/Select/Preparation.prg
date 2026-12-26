@@ -29,8 +29,8 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL VolatileTop AS Nullable<LOGIC>
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
+    INTERNAL Qualification AS SqlExpressionPlan
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN projectionRefresh
 
     PRIVATE STATIC METHOD PrepareSelectInput(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
-        expressionEvaluationContext AS SqlExpressionEvaluationContext, projections AS List<SqlSelectProjection>, ;
+        expressionEvaluationContext AS SqlExpressionEvaluationContext, ;
         topLevel AS LOGIC, cursorOutput AS LOGIC) AS VOID
         VAR selectCtx := state:SelectContext
         VAR tableNames := state:TableNames
@@ -82,16 +82,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
             PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
-        VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, state:HasStarSelection)
-        LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
-        IF aggregateMode
-            PrepareGroupCorrelations(aggregationContext, selectCtx, childCorrelationScope)
-        ENDIF
         state:WherePlan := wherePlan
         state:JoinPlan := joinPlan
-        state:AggregationContext := aggregationContext
-        IF wherePlan:HasWhereClause .AND. !childCorrelationScope:HasVolatileExpressions
-            PrepareOrderedRange(state, aliasScope, projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
+        state:AggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, state:HasStarSelection)
+        IF state:AggregateMode
+            PrepareGroupCorrelations(state)
+        ENDIF
+        IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
+            PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         state:AccessPlan := PrepareSelectAccessPlan(state, aliasScope, multiTableWhereCandidates)
         RETURN
@@ -117,7 +115,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR projectionRefresh := PrepareProjectionSubqueries(selectCtx, childCorrelationScope, subqueryResults)
         LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
-            subqueryResults, aliasScope, projectionRefresh, nullExtendedTables) AS List<SqlSelectProjection>
+            subqueryResults, aliasScope, projectionRefresh, nullExtendedTables, state:SubqueryOutput, outerScope) AS List<SqlSelectProjection>
         IF resolvedLongFieldNames != NULL
             resolvedLongFieldNames:Clear()
             FOREACH VAR projection IN projections
@@ -137,30 +135,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 childCorrelationScope, SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
         NEXT
 
-        VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, NULL, subqueryResults, NULL, nullExtendedTables, TRUE}
+        VAR expressionEvaluationContext := SqlExpressionEvaluationContext{aliasScope, subqueryResults, NULL, nullExtendedTables, TRUE}
 
         state:ChildCorrelationScope := childCorrelationScope
         state:SubqueryResults := subqueryResults
         state:HavingNeedsSubqueryRefresh := havingNeedsRefresh
-        PrepareSelectInput(state, aliasScope, expressionEvaluationContext, projections, outerScope == NULL, subquery == NULL)
-        VAR aggregateMode := state:AggregateMode
-        CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
-
         VAR outputPlan := state:OutputPlan
-        PrepareSelectOutputPlan(selectCtx, outputPlan, fieldList, projections, ;
-            aggregateMode, expressionEvaluationContext, orderNeedsRefresh)
+        outputPlan:FieldList := fieldList
+        outputPlan:Projections := projections
+        outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
+        PrepareSelectInput(state, aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
+        PrepareSelectOutputPlan(state, expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
            !CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL
         ENDIF
+        IF subquery == NULL
+            outputPlan:CaptureSubquery(state:SubqueryOutput)
+        ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
             CreateSelectOutputCursor(outputPlan)
-        ENDIF
-
-        state:HasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode
-        IF state:HasRowHaving
-            state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate( ;
-                selectCtx:HavingClause, expressionEvaluationContext)
         ENDIF
         RETURN
 
@@ -183,17 +177,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
-        IF whereFacts:ContainsNullSensitiveOperation .OR. ;
-           whereFacts:ContainsSubquery .OR. ;
-           whereFacts:ContainsNegatedMembership .OR. ;
-           expressionContext:NullExtendedTables != NULL
-            plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
-                selectCtx:WhereClause, expressionContext)
-        ELSEIF expressionContext:DirectFieldScope != NULL
-            plan:ThreeValueWhere := SqlFieldBinding.BindSelectField(selectCtx:WhereClause, expressionContext:DirectFieldScope, TRUE)
-        ENDIF
-        IF plan:ThreeValueWhere == NULL
-            plan:WhereCodeBlock := MCompile(selectCtx:WhereClause:ToResolvedString(expressionContext:TableAliases))
+        plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
+        IF plan:NeedsPerRowSubqueryRefresh
+            plan:Qualification := ScalarQualification(selectCtx:WhereClause, REF plan:ThreeValueWhere, whereFacts, childCorrelationScope)
         ENDIF
         RETURN
 END CLASS

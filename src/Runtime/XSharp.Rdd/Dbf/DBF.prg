@@ -161,7 +161,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoTop() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( 1 )
+                IF !SELF:GoTo( 1 )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := TRUE
                 SELF:_Bottom := FALSE
                 SELF:_BufferValid := FALSE
@@ -177,7 +179,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoBottom() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( SELF:RecCount )
+                IF !SELF:GoTo( SELF:RecCount )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := FALSE
                 SELF:_Bottom := TRUE
                 SELF:_BufferValid := FALSE
@@ -194,7 +198,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:IsOpen
             BEGIN LOCK SELF
                 // Validate any pending change
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top    := FALSE
                 SELF:_Bottom := FALSE
                 // On Shared env, it can be correct to guess that some changes have been made
@@ -272,7 +278,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Skip(nToSkip AS INT) AS LOGIC
         LOCAL result := FALSE AS LOGIC
-        SELF:ForceRel()
+        IF !SELF:ForceRel() .OR. (SELF:IsHot .AND. !SELF:GoCold())
+            RETURN FALSE
+        ENDIF
         IF SELF:IsOpen
             IF nToSkip != 0 .OR. !( SELF:_fLocked .OR. SELF:_Locks:Contains( SELF:RecNo ) ) .OR. !SELF:_BufferValid
                 SELF:_Top := FALSE
@@ -288,7 +296,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 // We reached the top ?
                 IF result
                     IF ( nToSkip < 0 ) .AND. SELF:_BoF
-                        SELF:GoTop()
+                        IF !SELF:GoTop()
+                            RETURN FALSE
+                        ENDIF
                         SELF:BoF := TRUE
                     ENDIF
                     // when we land at EOF then do not reset the EOF flag
@@ -313,7 +323,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Refresh current Recno
             LOCAL currentBof := SELF:BoF AS LOGIC
             LOCAL currentEof := SELF:EoF AS LOGIC
-            SELF:GoTo( SELF:_RecNo )
+            isOK := SELF:GoTo( SELF:_RecNo )
             SELF:_SetBOF(currentBof)
             SELF:_SetEOF(currentEof)
         ELSE
@@ -322,7 +332,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 isOK := SELF:GoTo( SELF:_RecNo + nToSkip )
             ELSE
                 isOK := SELF:GoTo( 1 )
-                SELF:_SetBOF(TRUE)
+                IF isOK
+                    SELF:_SetBOF(TRUE)
+                ENDIF
             ENDIF
         ENDIF
         SELF:_CheckEofBof()
@@ -596,7 +608,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDIF
             TRY
                 //? CurrentThreadId, "Start Header UnLock",ProcName(1)
-                _oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                IF !_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                    SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_UNLOCK, Gencode.EG_LOCK_ERROR, "DBF.HeaderLock", FALSE)
+                    RETURN FALSE
+                ENDIF
                 SELF:_HeaderLocked := FALSE
                 //? CurrentThreadId, "Header UnLock", unlocked
             CATCH ex AS Exception
@@ -619,7 +634,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:Shared
             BEGIN LOCK SELF
                 //? CurrentThreadId, "UnLock", oRecId
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 TRY
                     recordNbr := Convert.ToUInt32( oRecId )
                 CATCH ex AS Exception
@@ -751,7 +768,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
         IF SELF:Shared .AND. !SELF:_fLocked
             //
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:_Locks:Count > 0
                 // create a copy of the collection by calling ToArray to avoid a runtime error
                 // because the collection will be changed by the call to _unlockRecord()
@@ -993,8 +1012,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDDO
             //
             SELF:_Hot := FALSE
-            SELF:_UpdateRecCount(nTotal) // writes the reccount to the header as well
-            SELF:Flush()
+            isOK := SELF:_UpdateRecCount(nTotal) .AND. SELF:Flush()
             SELF:_CheckEofBof()
             SELF:ClearRecordList()
             //
@@ -1022,8 +1040,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF isOK
             SELF:GoTo(0)
             // Zap means, set the RecCount to zero, so any other write with overwrite datas
-            SELF:_UpdateRecCount(0) // writes the reccount to the header as well
-            SELF:Flush()
+            IF !SELF:_UpdateRecCount(0) .OR. !SELF:Flush()
+                RETURN FALSE
+            ENDIF
             SELF:ClearRecordList()
             // Memo File ?
             IF SELF:_HasMemo
@@ -1102,18 +1121,71 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN
 
     /// <inheritdoc />
+    PRIVATE _keyChanges AS List<IRecordKeyChange>
+    PRIVATE PROTECTED _recordWritten AS LOGIC
+
+    INTERNAL METHOD TrackKeyChange(change AS IRecordKeyChange) AS VOID
+        SELF:_keyChanges ??= List<IRecordKeyChange>{}
+        SELF:_keyChanges:Add(change)
+        RETURN
+
+    PRIVATE PROTECTED METHOD CompleteKeyChanges() AS VOID
+        IF SELF:_keyChanges != NULL .AND. SELF:_keyChanges:Count > 0
+            IF SELF:_recordWritten
+                SELF:_NewRecord := FALSE
+            ENDIF
+            VAR failure := RuntimeState.LastRddError
+            TRY
+                FOR VAR i := SELF:_keyChanges:Count - 1 DOWNTO 0
+                    SELF:_keyChanges[i]:CompleteKeyChange(SELF:_recordWritten)
+                NEXT
+            FINALLY
+                SELF:_keyChanges:Clear()
+                IF failure != NULL
+                    RuntimeState.LastRddError := failure
+                ENDIF
+            END TRY
+        ENDIF
+        RETURN
+
+    // Classic indexed drivers used to retry a failed write while closing the orders.
+    // Retry while all orders are still available and retain the area on persistent failure.
+    PRIVATE PROTECTED METHOD SaveBeforeClose() AS LOGIC
+        SELF:ClosePending := FALSE
+        IF SELF IS DBFVFP .OR. DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            RETURN SELF:GoCold()
+        ENDIF
+        SELF:ClosePending := TRUE
+        IF !SELF:GoCold()
+            VAR failure := RuntimeState.LastRddError
+            IF !(failure IS RddError VAR err) .OR. err:SubCode != (DWORD)Subcodes.ERDD_WRITE
+                RETURN FALSE
+            ENDIF
+            RuntimeState.LastRddError := NULL
+            IF !SELF:GoCold()
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        SELF:ClosePending := FALSE
+        RETURN TRUE
+
     OVERRIDE METHOD Close() 			AS LOGIC
+        RETURN SELF:CloseTable(TRUE)
+
+    // Indexed drivers have already tried to save before closing the orders.
+    PRIVATE PROTECTED METHOD CloseTable(save AS LOGIC) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
             TRY
-                isOK := SELF:GoCold()
+                isOK := save .AND. SELF:GoCold()
                 IF isOK
-                    SELF:UnLock(0)
-                    IF !SELF:_ReadOnly
-                        SELF:Flush()
+                    isOK := SELF:UnLock(0)
+                    IF isOK .AND. !SELF:_ReadOnly
+                        isOK := SELF:Flush()
                     ENDIF
                     IF SELF:_HeaderLocked
-                        SELF:HeaderLock(DbLockMode.UnLock)
+                        isOK := SELF:HeaderLock(DbLockMode.UnLock) .AND. isOK
                     ENDIF
                 ENDIF
             CATCH ex AS Exception WHEN SELF:HasOtherAreas
@@ -1498,8 +1570,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
                 ret := FALSE
             END TRY
-            // Ok, go Cold
-            SELF:_Header:isHot := FALSE
+            // DbfHeader.Write clears the dirty flag only on success.
+            IF !ret
+                SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeHeader", FALSE)
+            ENDIF
         ENDIF
         //
         RETURN ret
@@ -1698,17 +1772,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #ifdef INPUTBUFFER
                 isOK := _inBuffer:Write(offSet, SELF:_RecordBuffer, SELF:_RecordLength, OUT VAR failure)
                 IF !isOK
-                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", FALSE)
+                    // A SELECT can force a pending edit to disk during positioning.
+                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", ;
+                        DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
                 ENDIF
 #else
                 isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
                 IF isOK
-                    // Write Record
+                    // A subsequent header failure must not undo the keys of a written row.
+                    SELF:_recordWritten := TRUE
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)
                         IF SELF:Shared
-                            SELF:_writeHeader()
+                            isOK := SELF:_writeHeader()
                         ENDIF
                     CATCH ex AS Exception
                         SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
@@ -1859,33 +1936,45 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         isOK := SELF:GoCold()
 
-        IF isOK .and. SELF:_wasChanged
-            IF SELF:Shared .AND. SELF:Header:isHot
-                locked := SELF:HeaderLock( DbLockMode.Lock )
-                // Another workstation may have added another record, so make sure we update the reccount
-                SELF:_RecCount := SELF:_calculateRecCount()
-                //? SELF:CurrentThreadId, "After CalcReccount"
-            ENDIF
-            IF ! SELF:_Shared
-                SELF:_putEndOfFileMarker()
-            ENDIF
-            //? SELF:CurrentThreadId, "After EOF"
-            IF SELF:Header:isHot
-                SELF:_writeHeader()
-            ENDIF
-            //? SELF:CurrentThreadId, "After writeHeader"
-            IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
-                _oStream:Flush(TRUE)
-            ELSE
-                _oStream:Flush(FALSE)
-            ENDIF
-            //? SELF:CurrentThreadId, "After FFlush"
+        IF !isOK
+            RETURN FALSE
         ENDIF
-        IF SELF:Shared .AND. locked
-            SELF:HeaderLock( DbLockMode.UnLock )
-        ENDIF
-        //
-        IF isOK .AND. SELF:HasMemo
+        TRY
+            IF SELF:_wasChanged .OR. SELF:Header:isHot
+                IF SELF:Shared .AND. SELF:Header:isHot
+                    IF !SELF:_HeaderLocked
+                        locked := SELF:HeaderLock(DbLockMode.Lock)
+                        IF !locked
+                            SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "DBF.Flush", FALSE)
+                            RETURN FALSE
+                        ENDIF
+                    ENDIF
+                    SELF:_RecCount := SELF:_calculateRecCount()
+                ENDIF
+                IF !SELF:Shared .AND. !SELF:_putEndOfFileMarker()
+                    SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+                    RETURN FALSE
+                ENDIF
+                isOK := SELF:_writeHeader()
+                IF isOK
+                    SELF:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                ENDIF
+            ENDIF
+        CATCH ex AS IOException
+            SELF:_dbfError(ex, ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+            isOK := FALSE
+        FINALLY
+            IF locked
+                VAR failure := RuntimeState.LastRddError
+                IF !SELF:HeaderLock(DbLockMode.UnLock)
+                    IF !isOK
+                        RuntimeState.LastRddError := failure
+                    ENDIF
+                    isOK := FALSE
+                ENDIF
+            ENDIF
+        END TRY
+        IF isOK .AND. SELF:HasMemo .AND. !(SELF:_Memo IS AbstractMemo VAR memo .AND. !memo:IsOpen)
             isOK := _Memo:Flush()
         ENDIF
         RETURN isOK
@@ -1982,10 +2071,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF oColumn != NULL
                 IF oColumn:IsMemo
                     IF SELF:HasMemo
-                        IF _Memo:PutValue(nFldPos, oValue)
-                            // Update the Field Info with the new MemoBlock Position
+                        ret := _Memo:PutValue(nFldPos, oValue) .AND. ;
                             oColumn:PutValue(SELF:Memo:LastWrittenBlockNumber, SELF:_RecordBuffer)
-                        ENDIF
                     ELSE
                         ret := SUPER:PutValue(nFldPos, oValue)
                     ENDIF
@@ -2126,7 +2213,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD ChildSync(info AS DbRelInfo) AS LOGIC
-        SELF:GoCold()
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
         SELF:_RelInfoPending := info
         SELF:SyncChildren()
         RETURN TRUE

@@ -1115,22 +1115,39 @@ FUNCTION TestCreateFromArrayAndCodePage() AS VOID
     DbCloseArea()
     CREATE CURSOR cp_auto (id I AUTOINC NEXTVALUE 17 STEP 3, label C(10) NOCPTRANS)
     XunitAssert.Equal(2, (INT)AFields(metadata))
+    metadata[1, 18] := "3"
+    TRY
+        CREATE CURSOR cp_clone FROM ARRAY metadata
+        XunitAssert.True(FALSE, "Expected nonnumeric AUTOINC step rejection")
+    CATCH ex AS Error
+        XunitAssert.Equal(9u, ex:SubCode)
+        XunitAssert.Contains("Invalid AUTOINC definition", ex:Message)
+    END TRY
+    metadata[1, 18] := 256
+    TRY
+        CREATE CURSOR cp_clone FROM ARRAY metadata
+        XunitAssert.True(FALSE, "Expected out-of-range AUTOINC step rejection")
+    CATCH ex AS Error
+        XunitAssert.Equal(47u, ex:SubCode)
+        XunitAssert.Contains("Invalid AUTOINC step", ex:Message)
+    END TRY
+    XunitAssert.False(Used("cp_clone"))
+    XunitAssert.Equal(2, (INT)AFields(metadata))
     CREATE CURSOR cp_clone FROM ARRAY metadata
     INSERT INTO cp_clone (label) VALUES ("one")
     INSERT INTO cp_clone (label) VALUES ("two")
     GO BOTTOM
     XunitAssert.Equal(20, (INT)FieldGet(1))
     layout[1, 3] := -1
-    LOCAL failed := FALSE AS LOGIC
     TRY
         CREATE CURSOR cp_source FROM ARRAY layout
-    CATCH
-        failed := TRUE
+        XunitAssert.True(FALSE, "Expected invalid field width rejection")
+    CATCH ex AS Error
+        XunitAssert.Equal(47u, ex:SubCode)
     END TRY
-    XunitAssert.True(failed)
     DbSelectArea("cp_source")
     XunitAssert.Equal(1, (INT)RecCount())
-    failed := FALSE
+    LOCAL failed := FALSE AS LOGIC
     TRY
         CREATE TABLE cp_invalid FREE CODEPAGE = 65001 (id I)
     CATCH
@@ -1196,13 +1213,13 @@ FUNCTION TestInvalidFieldDescriptors() AS VOID
     FOREACH VAR invalid IN <STRING>{"C:", "C::B", "C:?", "C:UZ!", "CC", "C:BZ+", "I:0+", "C:BU", "N:U", "C:U"}
         spec[1, 2] := invalid
         spec[1, 3] := IIF(invalid == "C:U", 9, 10)
-        LOCAL failed := FALSE AS LOGIC
         TRY
             CREATE CURSOR ext_keep FROM ARRAY spec
-        CATCH AS Error
-            failed := TRUE
+            XunitAssert.True(FALSE, invalid)
+        CATCH ex AS Error
+            // Valid descriptors with incompatible AUTOINC attributes fail in the parser.
+            XunitAssert.Equal((DWORD)IIF(invalid:EndsWith("+"), 0u, 47u), ex:SubCode)
         END TRY
-        XunitAssert.True(failed, invalid)
         XunitAssert.Equal("EXT_KEEP", Alias():ToUpperInvariant())
         XunitAssert.Equal(42, (INT)FieldGet(1))
     NEXT

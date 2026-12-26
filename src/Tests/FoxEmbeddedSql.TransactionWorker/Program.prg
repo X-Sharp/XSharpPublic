@@ -176,11 +176,13 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
         RETURN 0
     ENDIF
     IF role == "stage" .OR. role == "observe" .OR. role:StartsWith("writer")
-        RuntimeState.LockTries := 1
+        ErrorBlock({|err| FailWorker(err)})
         IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, "shared_rows.dbf"), "shared_rows", TRUE, FALSE)
             THROW Exception{"Cannot open shared table"}
         ENDIF
         IF role == "observe"
+            // Only the observer expects immediate lock failure. Writers share the FPT header.
+            RuntimeState.LockTries := 1
             DbGoTo(1)
             IF (INT)FieldGet(1) != 1 .OR. DbRLock(1)
                 THROW Exception{"Uncommitted row visible or lock lost"}
@@ -259,7 +261,7 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RETURN result
 
 STATIC FUNCTION RunMixed(role AS STRING, directory AS STRING, signal AS STRING, ready AS EventWaitHandle, start AS EventWaitHandle) AS INT
-    ErrorBlock({|err| FailMixed(err)})
+    ErrorBlock({|err| FailWorker(err)})
     VAR parts := List<STRING>{role:Split(c'-')}
     VAR reader := parts[1] == "read"
     VAR slot := Int32.Parse(parts[2])
@@ -322,11 +324,11 @@ STATIC FUNCTION RunMixed(role AS STRING, directory AS STRING, signal AS STRING, 
     END TRY
     RETURN 0
 
-STATIC FUNCTION FailMixed(failure AS OBJECT) AS USUAL
+STATIC FUNCTION FailWorker(failure AS OBJECT) AS USUAL
     IF failure IS Exception VAR error
         THROW error
     ENDIF
-    THROW Exception{"Unexpected mixed workload failure"}
+    THROW Exception{"Unexpected worker failure"}
 
 STATIC FUNCTION UpdatePair(aliasName AS STRING, slot AS INT, step AS INT) AS VOID
     DbSelectArea(aliasName)
@@ -443,7 +445,7 @@ STATIC FUNCTION CaptureJournal(role AS STRING) AS INT
     RETURN 2
 
 STATIC FUNCTION CheckConstraints() AS INT
-    ErrorBlock({|err| FailMixed(err)})
+    ErrorBlock({|err| FailWorker(err)})
     VAR catalog := Path.Combine(SetDefault(), "checks.dbc")
     IF !Dbc.Create(catalog) .OR. !Dbc.Open(catalog, FALSE, FALSE, FALSE)
         THROW IOException{"Cannot open constraint fixture"}

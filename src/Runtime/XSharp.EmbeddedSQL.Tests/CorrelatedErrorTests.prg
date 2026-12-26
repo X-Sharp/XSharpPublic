@@ -1,4 +1,5 @@
 ﻿USING System
+USING XSharp.RDD
 USING XSharp.TestSupport
 USING Xunit
 USING Check := Xunit.Assert
@@ -32,6 +33,86 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.Optimize := saved
                 END TRY
             }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD UnusedFunctionArguments(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                CREATE CURSOR ce_flags (id I, flag L NULL)
+                INSERT INTO ce_flags VALUES (1,.T.)
+                INSERT INTO ce_flags VALUES (2,.NULL.)
+                VAR source := " FROM ce_flags a WHERE a.id=o.id"
+                VAR residual := source + " AND VARTYPE(a.id,a.flag)='N')"
+                FOREACH VAR predicate IN <STRING>{"'N'=(SELECT VARTYPE(a.id,a.flag)" + source + ")", ;
+                        "EXISTS (SELECT a.id" + residual, "o.id IN (SELECT a.id" + residual, ;
+                        "1=(SELECT COUNT(*)" + residual}
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE " + predicate + " INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, predicate, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal(11u, failure:SubCode)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.False(Used("ce_result"))
+                    UPDATE ce_rows SET id=1
+                NEXT
+                UPDATE ce_flags SET flag=.F. WHERE id=2
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                SELECT (SELECT VARTYPE(a.id,a.flag) FROM ce_flags a WHERE a.id=o.id) AS kind ;
+                    FROM ce_rows o INTO CURSOR ce_result
+                VerifyTable(1, "Reuse after recovery", TRUE, {{"N"}})
+                Check.Equal(IIF(optimize .AND. !disabled, 1, 0), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD DeferredLogicalOperands(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                // The scan evaluates the residual alone. Per-row execution evaluates it under AND.
+                FOREACH VAR negate IN <LOGIC>{FALSE, TRUE}
+                    VAR operand := IIF(negate, "NOT IIF(a.id=1,.F.,1)", "IIF(a.id=1,.T.,1)")
+                    VAR sql := "SELECT o.id FROM ce_rows o WHERE EXISTS (SELECT a.id" + Matching + ;
+                        " AND " + operand + ") INTO CURSOR ce_result"
+                    __SqlSelect(sql)
+                    VerifyTable(1, operand, TRUE, {{1}})
+                    UPDATE ce_rows SET id=2
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql) })
+                    Check.Equal((DWORD)IIF(negate, 9u, 11u), failure:SubCode)
+                    UPDATE ce_rows SET id=1
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnknownSubCode(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                CREATE TABLE ce_probe FREE (id I)
+                INSERT INTO ce_probe VALUES (1)
+                VAR path := DBF()
+                DbCloseArea()
+                Check.True(CoreDb.UseArea(TRUE, TYPEOF(ReadFaultRdd), path, "ce_probe", FALSE, FALSE))
+                VAR driver := (ReadFaultRdd)RuntimeState.DataSession:CurrentWorkarea
+                VAR injected := Error{"Unexpected scan error"} { SubCode := 60001u }
+                // A fallback would silently consume this one-shot failure.
+                driver:OnSkip := { =>
+                    THROW injected
+                }
+                LOCAL execute := { =>
+                    SELECT (SELECT COUNT(*) FROM ce_probe a WHERE a.id=o.id) AS hits ;
+                        FROM ce_rows o INTO CURSOR ce_result
+                } AS Action
+                _TALLY := 77
+                VAR failure := Check.ThrowsAny<Error>(execute)
+                Check.Same(injected, failure)
+                Check.Equal(60001u, failure:SubCode)
+                Check.Equal(77, (INT)_TALLY)
+                Check.False(Used("ce_result"))
+                VAR before := SqlOptimizationCount("CorrelatedScalarPlans")
+                execute()
+                VerifyTable(1, "Retry after scan error", TRUE, {{1}})
+                Check.Equal(IIF(disabled, 0, 1), SqlOptimizationCount("CorrelatedScalarPlans") - before)
+            })
             RETURN
 
         PRIVATE STATIC METHOD ExpectOverflow(predicate AS STRING) AS VOID
@@ -125,7 +206,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTable(1, projection, TRUE, {{1}})
                 NEXT
                 INSERT INTO ce_rows VALUES (2, 0)
-                Check.ThrowsAny<FormatException>({ => __SqlSelect(prefix + numeric + suffix) })
+                __SqlSelect(prefix + numeric + Matching + ") INTO CURSOR ce_result")
+                VerifyTable(1, "Nonnumeric text casts to zero", TRUE, {{1}})
+                VAR missing := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })
+                Check.Equal(2159u, missing:SubCode)
                 // The second projection fails before cardinality is checked.
                 UPDATE ce_data SET id = 1 WHERE id = 2
                 VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(prefix + required + suffix) })
@@ -170,8 +254,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR area := RuntimeState.Workareas:CurrentWorkarea
                 VAR count := RuntimeState.Workareas:OpenAliases:Count
                 _TALLY := 77
-                VAR failure := Check.ThrowsAny<OverflowException>(execute)
-                Check.Contains("Currency value is out of range.", failure:Message)
+                VAR failure := Check.ThrowsAny<Error>(execute)
+                Check.Equal(1988u, failure:SubCode)
                 Check.Equal(scans, SqlOptimizationCount("SharedCorrelationScans"))
                 Check.Equal(77, (INT)_TALLY)
                 Check.Same(area, RuntimeState.Workareas:CurrentWorkarea)
@@ -270,6 +354,101 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.False(Deleted())
                 NEXT
             })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SubqueryDiagnostics(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_parent (id I, hit I)
+                INSERT INTO ce_parent VALUES (1,0)
+                INSERT INTO ce_parent VALUES (2,0)
+                CREATE CURSOR ce_child (pid I, val I)
+                FOREACH VAR op IN <STRING>{"=", "IN", "= ANY", "< ALL"}
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id " + op + ;
+                        " (SELECT pid,val FROM ce_child) INTO CURSOR ce_out") })
+                    Check.Equal(1825u, failure:SubCode)
+                NEXT
+                INSERT INTO ce_child VALUES (1,1)
+                INSERT INTO ce_child VALUES (1,2)
+                SELECT id FROM ce_parent WHERE EXISTS (SELECT pid,val FROM ce_child WHERE pid=id) INTO CURSOR ce_out
+                VerifyTable(1, "EXISTS accepts multiple columns", TRUE, {{1}})
+                Check.Equal(1825u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id IN (SELECT * FROM ce_child)") }):SubCode)
+                Check.Equal(1825u, Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id=(SELECT c.* FROM ce_child c WHERE pid=id)") }):SubCode)
+                CREATE CURSOR ce_key (pid I)
+                INSERT INTO ce_key VALUES (2)
+                SELECT id FROM ce_parent WHERE id=(SELECT * FROM ce_key) AND id IN (SELECT * FROM ce_key) INTO CURSOR ce_out
+                VerifyTable(1, "Single-column wildcard", TRUE, {{2}})
+                FOR VAR pass := 1 TO 2
+                    IF pass == 2
+                        DbSelectArea("ce_child")
+                        INDEX ON pid TAG bypid
+                        SET ORDER TO 0
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"", " WHERE pid=id", " WHERE pid=id GROUP BY val"}
+                        VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_parent WHERE id=" + ;
+                            "(SELECT val FROM ce_child" + clause + ") INTO CURSOR ce_out") })
+                        Check.Equal(1860u, failure:SubCode)
+                    NEXT
+                    SELECT id, (SELECT val FROM ce_child WHERE pid=id) AS item FROM ce_parent WHERE id=2 INTO CURSOR ce_out
+                    VerifyTable(1, "Skip duplicate key, project empty scalar", TRUE, {{2,NULL}})
+                    Check.Equal(1860u, Check.ThrowsAny<Error>({ =>
+                        UPDATE ce_parent SET hit=(SELECT val FROM ce_child WHERE pid=id)
+                    }):SubCode)
+                    Check.Equal(1860u, Check.ThrowsAny<Error>({ =>
+                        DELETE FROM ce_parent WHERE id=(SELECT val FROM ce_child WHERE pid=id)
+                    }):SubCode)
+                NEXT
+                SELECT id, hit, DELETED() AS gone FROM ce_parent ORDER BY id INTO CURSOR ce_out
+                VerifyTable(2, "Scalar failures leave the target intact", TRUE, {{1,0,FALSE},{2,0,FALSE}})
+                SELECT id, (SELECT MAX(val) FROM ce_child WHERE pid=id) AS item FROM ce_parent ORDER BY id INTO CURSOR ce_out
+                VerifyTable(2, "Retry with one scalar per key", TRUE, {{1,2},{2,NULL}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD EmptyCastProjections(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_orders (id I, qty I NULL)
+                INSERT INTO ce_orders VALUES (1,10)
+                INSERT INTO ce_orders VALUES (2,20)
+                CREATE CURSOR ce_keys (kid I)
+                FOR VAR pass := 1 TO 3
+                    IF pass == 2
+                        INSERT INTO ce_keys VALUES (1)
+                    ELSEIF pass == 3
+                        DbSelectArea("ce_keys")
+                        INDEX ON kid TAG bykid
+                        SET ORDER TO 0
+                    ENDIF
+                    FOREACH VAR clause IN <STRING>{"", " AND kid=ce_orders.id"}
+                        VAR inner := "(SELECT CAST(kid AS D) FROM ce_keys WHERE kid=999" + clause + ")"
+                        FOREACH VAR op IN <STRING>{"=", "IN", "NOT IN", "= ANY", "<> ALL"}
+                            VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect("SELECT id FROM ce_orders WHERE id " + op + " " + inner + ;
+                                " INTO CURSOR ce_out") })
+                            Check.Equal(1532u, failure:SubCode)
+                            Check.False(Used("ce_out"))
+                        NEXT
+                        DbSelectArea("ce_orders")
+                        DbGoTo(2)
+                        _TALLY := 17
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ce_orders SET qty=99 WHERE id NOT IN " + inner) }):SubCode)
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlUpdate("UPDATE ce_orders SET qty=" + inner) }):SubCode)
+                        Check.Equal(1532u, Check.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM ce_orders WHERE id NOT IN " + inner) }):SubCode)
+                        Check.Equal(17, (INT)_TALLY)
+                        Check.Equal("CE_ORDERS", Alias():ToUpperInvariant())
+                    NEXT
+                    SELECT id,qty,DELETED() AS gone FROM ce_orders ORDER BY id INTO CURSOR ce_out
+                    VerifyTable(2, "Invalid empty projections cannot change rows", TRUE, {{1,10,FALSE},{2,20,FALSE}})
+                NEXT
+                VAR before := SqlOptimizationCount("InMemoryValueListExecutions")
+                SELECT id FROM ce_orders WHERE id NOT IN (SELECT CAST(kid AS I NOT NULL) FROM ce_keys WHERE kid=999) INTO CURSOR ce_out
+                VerifyTable(2, "Valid empty cast list", TRUE, {{1},{2}})
+                IF !disabled
+                    VerifySqlOptimization("InMemoryValueListExecutions", before)
+                ENDIF
+                SELECT IIF(id>0,qty,CAST(id AS D)) AS chosen FROM ce_orders INTO CURSOR ce_out
+                VerifyTable(2, "Unreached casts remain conditional", TRUE, {{10},{20}})
+            }, disabled)
             RETURN
     END CLASS
 END NAMESPACE

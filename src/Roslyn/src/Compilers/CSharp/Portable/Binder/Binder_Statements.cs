@@ -70,6 +70,13 @@ namespace Microsoft.CodeAnalysis.CSharp
                     result = BindLocalFunctionStatement((LocalFunctionStatementSyntax)node, diagnostics);
                     break;
                 case SyntaxKind.ExpressionStatement:
+#if XSHARP
+                    if (XsSkipFoxInitProperty((ExpressionStatementSyntax)node))
+                    {
+                        result = new BoundNoOpStatement(node, NoOpStatementFlavor.Default);
+                        break;
+                    }
+#endif
                     result = BindExpressionStatement((ExpressionStatementSyntax)node, diagnostics);
                     break;
                 case SyntaxKind.IfStatement:

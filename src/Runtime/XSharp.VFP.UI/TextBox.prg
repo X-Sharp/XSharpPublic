@@ -495,28 +495,6 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		#include "ControlSource.xh"
 
-		PRIVATE _controlSource AS STRING
-		/// <summary>
-		/// VFP ControlSource — <c>"alias.fieldname"</c> or <c>"fieldname"</c> string that binds this
-		/// control to a data field. Setting this property calls <c>SetBinding()</c> which registers
-		/// the control with the form's binding infrastructure (<c>DoBindings</c> / <c>PopulateBindings</c>).
-		/// </summary>
-		[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)];
-		[EditorBrowsable(EditorBrowsableState.Never)];
-		[Bindable(FALSE)];
-		[Browsable(FALSE)];
-		PROPERTY ControlSource AS STRING
-			GET
-				RETURN SELF:_controlSource
-			END GET
-			SET
-				SELF:_controlSource := VALUE
-				IF !String.IsNullOrEmpty(VALUE)
-					SELF:SetBinding(SELF, VALUE)
-				ENDIF
-			END SET
-		END PROPERTY
-
 	END CLASS
 
 END NAMESPACE

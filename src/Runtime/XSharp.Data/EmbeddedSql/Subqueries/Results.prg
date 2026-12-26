@@ -16,6 +16,7 @@ INTERNAL ENUM SqlInMemorySubqueryKind
     MEMBER Exists := 0
     MEMBER Scalar := 1
     MEMBER ValueList := 2
+    MEMBER ScalarBranch := 3
 END ENUM
 
 /// Cached compiled plan for evaluating a simple single-table subquery in memory
@@ -27,7 +28,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
-    INTERNAL InferredFieldDefinition AS SqlFieldDefinition
+    INTERNAL Binding AS SqlProjectionBinding
     INTERNAL IsDistinct AS LOGIC
     INTERNAL CanStopEarly AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap
@@ -38,6 +39,9 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
     INTERNAL Value AS USUAL
     INTERNAL ResultFieldDefinition AS SqlFieldDefinition
+    INTERNAL SampledBinding AS System.Nullable<SqlProjectionBinding>
+    INTERNAL SampledNullable AS LOGIC
+    INTERNAL MembershipType AS STRING
     INTERNAL Values AS IList<USUAL>
     INTERNAL StaticValues AS LOGIC
     INTERNAL IsPrepared AS LOGIC
@@ -47,6 +51,8 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
     INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
     INTERNAL InMemoryPlanUnavailable AS LOGIC
+    INTERNAL GroupState AS SqlSelectExecutionState
+    INTERNAL LastGroup AS SqlAggregateGroup
 
     INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
 END CLASS
@@ -77,6 +83,9 @@ INTERNAL CLASS SqlSubqueryResultStore
 
     INTERNAL METHOD GetRequired(expression AS SqlSubqueryExpressionContext, kind AS STRING) AS SqlSubqueryResult
         IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:IsPrepared
+            IF result:GroupState != NULL
+                SqlEngine.RefreshGroupSubquery(expression, result)
+            ENDIF
             RETURN result
         ENDIF
         THROW InvalidOperationException{kind + " subquery has not been prepared for execution"}

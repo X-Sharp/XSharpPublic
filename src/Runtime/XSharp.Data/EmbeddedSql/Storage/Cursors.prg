@@ -15,24 +15,41 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Ownership follows the RDD instance. A callback can reuse the same alias or area.
+// A callback can switch data sessions or reuse the same alias or area.
+// Remember the exact work area at acquisition, including automatically opened tables.
 INTERNAL STRUCTURE SqlOwnedCursor
     PRIVATE _session AS DataSession
-    PRIVATE _rdd AS IRdd
+    INTERNAL INITONLY Rdd AS IRdd
 
     INTERNAL CONSTRUCTOR(rdd AS IRdd)
         SELF:_session := RuntimeState.DataSession
-        SELF:_rdd := rdd
+        SELF:Rdd := rdd
+
+    INTERNAL PROPERTY InCurrentSession AS LOGIC GET Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession)
 
     INTERNAL METHOD GetRddRequired() AS IRdd
-        IF !Object.ReferenceEquals(SELF:_session, RuntimeState.DataSession) .OR. SELF:_rdd == NULL .OR. ;
-           SELF:_rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:_rdd, RuntimeState.Workareas:GetRDD(SELF:_rdd:Area))
+        IF !SELF:InCurrentSession .OR. SELF:Rdd == NULL .OR. ;
+           SELF:Rdd:Area == 0 .OR. !Object.ReferenceEquals(SELF:Rdd, RuntimeState.Workareas:GetRDD(SELF:Rdd:Area))
             THROW Error{"SQL temporary cursor changed during execution"}
         ENDIF
-        RETURN SELF:_rdd
+        RETURN SELF:Rdd
+
+    INTERNAL METHOD TryClose(failures REF List<Exception>) AS VOID
+        TRY
+            SELF:Close()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
+        RETURN
+
+    INTERNAL METHOD Close(statementFailure AS Exception) AS VOID
+        LOCAL failures := NULL AS List<Exception>
+        SELF:TryClose(REF failures)
+        SqlCleanup.ThrowFailures(failures, statementFailure, TRUE)
+        RETURN
 
     INTERNAL METHOD Close() AS VOID
-        IF SELF:_rdd == NULL
+        IF SELF:Rdd == NULL
             RETURN
         ENDIF
         VAR previous := RuntimeState.DataSession
@@ -40,7 +57,7 @@ INTERNAL STRUCTURE SqlOwnedCursor
             IF !Object.ReferenceEquals(previous, SELF:_session)
                 RuntimeState.SetDataSession(SELF:_session)
             ENDIF
-            SqlTableFiles.CloseOwned(SELF:_rdd)
+            SqlTableFiles.CloseOwned(SELF:Rdd)
         FINALLY
             IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
                 RuntimeState.SetDataSession(previous)
@@ -62,12 +79,39 @@ INTERNAL STATIC CLASS SqlCursor
         ENDIF
         RETURN created
 
+    INTERNAL STATIC METHOD AppendResult(resultRdd AS IRdd, fieldList AS SqlFieldDefinition[], sourceValues AS USUAL[]) AS VOID
+        SqlWorkarea.AppendChecked(resultRdd, TRUE)
+        FOR LOCAL i := 1 AS INT TO sourceValues:Length
+            // Explicitly set the null bit; append defaults vary by field type and RDD.
+            VAR fieldType := fieldList[i]:FieldType
+            VAR val := sourceValues[i]
+            IF IsNil(val) .OR. val:IsNull
+                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
+            ELSEIF fieldType == DbFieldType.Blob .OR. (fieldType == DbFieldType.Memo .AND. fieldList[i]:Flags:HasFlag(DBFFieldFlags.Binary))
+                SqlWorkarea.PutValueChecked(resultRdd, i, SqlEngine.BatchInsertValue(resultRdd:GetField(i), val))
+            ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
+                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
+            ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
+                SqlWorkarea.PutValueChecked(resultRdd, i, SqlCurrency.FromNumber(val))
+            ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
+                VAR d := (DATE)val
+                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
+            ELSEIF fieldType == DbFieldType.Number .AND. UsualType(val) == __UsualType.String .AND. ;
+                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
+                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
+                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
+            ELSE
+                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
+            ENDIF
+        NEXT
+        RETURN
+
     INTERNAL STATIC METHOD GetStorage(rdd AS IRdd) AS OBJECT
         RETURN IIF(rdd IS Workarea, rdd:Info(DBI_CURSORSTORAGE, NULL), NULL)
 
     INTERNAL STATIC METHOD TryOpenCursorReader(source AS Workarea, aliasName AS STRING) AS LOGIC
         // A snapshot preserves the reduced row set of a scoped or partial order.
-        VAR order := SqlIndexHelper.GetOrderIntDirect(source, DBOI_NUMBER)
+        VAR order := SqlWorkarea.CurrentOrder(source)
         IF order > 0 .AND. !(source IS IDbIndexCapabilities VAR caps .AND. caps:HasCompleteOrderCoverage(order, FALSE, OUT VAR _))
             RETURN FALSE
         ENDIF
@@ -77,14 +121,13 @@ INTERNAL STATIC CLASS SqlCursor
         ENDIF
         IF order > 0
             VAR reader := SqlWorkarea.GetRddRequired(aliasName, "SQL source clone")
+            VAR owned := SqlOwnedCursor{reader}
             TRY
-                IF !reader:OrderListFocus(DbOrderInfo{}{Order := order})
-                    SqlWorkarea.ThrowRddError("Set SQL source order", aliasName)
-                ENDIF
+                SqlWorkarea.SetOrderChecked(reader, order)
                 reader:OrderInfo(DBOI_ISDESC, DbOrderInfo{}{Result := descending})
                 SqlWorkarea.GoTopChecked(reader)
-            CATCH
-                SqlTableFiles.CloseOwned(reader)
+            CATCH failure AS Exception
+                owned:Close(failure)
                 THROW
             END TRY
         ENDIF

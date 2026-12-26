@@ -5,6 +5,7 @@
 // See License.txt in the project root for license information.
 
 USING System
+USING XSharp.VFP
 USING System.Collections.Generic
 USING System.ComponentModel
 USING System.Data
@@ -25,7 +26,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// <see cref="BackStyle"/> (0=Transparent, 1=Opaque) controls background rendering.
 	/// </summary>
 	PUBLIC PARTIAL CLASS CommandGroup ;
-	INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner
+	INHERIT System.Windows.Forms.UserControl IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner, IVFPBoundValue
 
 		#include "ControlProperties.xh"
 
@@ -92,6 +93,16 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		PRIVATE buttons AS List<CommandButton>
 
+		// oGroup.Command1 or, when the button has another name, oGroup.cmdName
+		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>
+			VAR aMembers := List<NameValuePair>{}
+			FOREACH oButton AS CommandButton IN SELF:buttons
+				IF ! String.IsNullOrEmpty( oButton:Name )
+					aMembers:Add( NameValuePair{ oButton:Name, oButton } )
+				ENDIF
+			NEXT
+			RETURN aMembers
+
 		/// <summary>
 		/// Optional factory delegate used to create <see cref="CommandButton"/> instances.<br/>
 		/// Set by generated code when the VFP form uses a custom <c>MemberClass</c> for the buttons.
@@ -125,11 +136,11 @@ BEGIN NAMESPACE XSharp.VFP.UI
 						btn := IIF(SELF:ButtonFactory != NULL, SELF:ButtonFactory:Invoke(), CommandButton{})
 						btn:AutoSize := TRUE
 						btn:Location := System.Drawing.Point{6, 11 + (i-1)*(21+6)}
-						btn:Name := "Command" + i:ToString()
+						btn:Name := SELF:__FreeMemberName( "Command" )
 						btn:Size := System.Drawing.Size{79, 21}
 						btn:TabIndex := i - 1
 						btn:TabStop := TRUE
-						btn:Text := "Command" + i:ToString()
+						btn:Text := btn:Name
 						btn:UseVisualStyleBackColor := TRUE
 						btn:Tag := i
 						// Click is hidden by CommandButton's callable-PEM method (see ControlEventHandlers.xh) —
@@ -144,23 +155,11 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		END PROPERTY
 
-		/// <summary>
-		/// 1-based index of the last clicked <see cref="CommandButton"/>, or 0 before any button has been clicked.<br/>
-		/// Setting programmatically stores the value and fires <see cref="vfpProgrammaticChange"/>;
-		/// it does not visually activate a button (command buttons have no persistent checked state).
-		/// </summary>
-		PRIVATE _value AS INT
-		PUBLIC PROPERTY Value AS INT
-			GET
-				RETURN SELF:_value
-			END GET
-			SET
-				SELF:_value := VALUE
-				// Programmatic change: CommandButton has no CheckedState — just store value
-				NOP
-				SELF:OnVFPProgrammaticChange(SELF, System.EventArgs.Empty)
-			END SET
-		END PROPERTY
+#include "GroupValue.xh"
+
+		PRIVATE METHOD _SelectButton( nButton AS INT ) AS VOID
+			// A CommandButton has no checked state. Like in VFP the first button is the default when there is no such button
+			SELF:_value := IIF( nButton == 0 .AND. SELF:buttons:Count > 0, 1, nButton )
 
 		// ── ProgrammaticChange ────────────────────────────────────────────────
 		PRIVATE _VFPProgrammaticChange AS VFPOverride
@@ -186,6 +185,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			LOCAL btn AS System.Windows.Forms.Control
 			btn := (System.Windows.Forms.Control) sender
 			SELF:_value := (INT) btn:Tag
+			SELF:_OnBoundValueChanged()
 			SELF:OnVFPInteractiveChange( SELF, e )
 
 		/// <summary>

@@ -48,32 +48,29 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
-           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
-           query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
-           query:OrderByClause:Count != 0 .OR. (!ignoreUnionBranches .AND. query:UnionBranches:Count != 0) .OR. ;
-           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+           query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !HasSimpleSubqueryOutput(query, ignoreUnionBranches)
             RETURN FALSE
         ENDIF
         VAR rawInnerTable := (STRING)query:TableList[0]
         IF !Used(rawInnerTable)
             RETURN FALSE
         ENDIF
-        IF query:WhereClause != NULL .AND. ContainsInSubqueryExpression(query:WhereClause)
+        IF SqlExpressionAnalysis.Analyze(query:WhereClause):ContainsSubquery
             RETURN FALSE
         ENDIF
         IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:SelectList:Any({ item => ContainsInSubqueryExpression(item) })
+            RETURN !HasNestedProjection(query)
         ENDIF
         IF query:SelectList:Count != 1
             RETURN FALSE
         ENDIF
         VAR projExpr := query:SelectList[0]
         RETURN projExpr != NULL .AND. !(projExpr IS SqlWildcardExpressionContext) .AND. ;
-               !ContainsInSubqueryExpression(projExpr)
+               !SqlExpressionAnalysis.Analyze(projExpr):ContainsSubquery
 
     PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
-        inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS SqlFieldDefinition, ;
+        inheritedNulls AS Dictionary<STRING,LOGIC>, ;
         plan OUT SqlInMemorySubqueryPlan, owner AS SqlCorrelationScope, volatileOwner := FALSE AS LOGIC) AS LOGIC
         plan := NULL
         IF kind == SqlInMemorySubqueryKind.Exists
@@ -81,49 +78,58 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             ENDIF
             ValidateExistsProjection(query, aliasScope)
+            IF aliasScope:Parent == NULL
+                FOREACH VAR item IN query:SelectList
+                    ValidateProjectionType(item, aliasScope, query)
+                NEXT
+            ENDIF
         ENDIF
 
         // A projection can change which records qualify on the next scan.
         VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
             kind == SqlInMemorySubqueryKind.Exists)
-        VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls, TRUE}
+        VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, inheritedNulls, TRUE}
         IF stable .AND. CanBindSubqueryFields(owner, query)
             evalContext:DirectFieldScope := aliasScope
         ENDIF
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
-        LOCAL inferredFieldDef := existingFieldDef AS SqlFieldDefinition
+        VAR binding := SqlProjectionBinding{}
 
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]
+            // Only execute callbacks after committing to a result path.
+            VAR membership := kind == SqlInMemorySubqueryKind.ValueList
+            VAR inference := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL, !membership .AND. aliasScope:Parent != NULL}
+            IF SqlDialectEvaluator.Current:ProjectionSamples(projExpr, inference) != NULL
+                RETURN FALSE
+            ENDIF
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(projExpr, aggregates)
-            IF kind == SqlInMemorySubqueryKind.ValueList
-                IF aggregates:Count > 0
-                    RETURN FALSE
-                ENDIF
-            ELSE
-                IF aggregates:Count > 0 .AND. ;
-                   HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
-                    RETURN FALSE
-                ENDIF
-                IF inferredFieldDef == NULL
-                    inferredFieldDef := InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables)
-                ENDIF
-                IF inferredFieldDef == NULL
+            IF aggregates:Count > 0 .AND. (membership .OR. ;
+               HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd))
+                RETURN FALSE
+            ENDIF
+            // A scalar UNION collects projected values before deciding cardinality.
+            // A result field cached by the outer query cannot replace the binding.
+            binding := BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
+            IF !membership
+                IF binding:Column == NULL
                     RETURN FALSE
                 ENDIF
                 IF aggregates:Count > 0
                     aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
-                    projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls, TRUE}
+                    projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
-            IF !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
+            IF !CanBypassSubqueryStorage(projExpr, binding:Column, aliasScope) .OR. ;
+               !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
+            valuePlan:ValidateProjection()
         ENDIF
 
         LOCAL wherePlan := NULL AS SqlExpressionPlan
@@ -132,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 wherePlan := SqlExpressionExecutor.CompilePredicate(query:WhereClause, evalContext)
             CATCH failure AS Exception
-                IF kind == SqlInMemorySubqueryKind.Exists .OR. SqlIndexHelper.IsFatalOrStorageException(failure)
+                IF kind == SqlInMemorySubqueryKind.Exists .OR. SqlErrors.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
                 RETURN FALSE
@@ -167,7 +173,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValuePlan := valuePlan, ;
             AggregationContext := aggContext, ;
             GroupScope := groupScope, ;
-            InferredFieldDefinition := inferredFieldDef, ;
+            Binding := binding, ;
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
@@ -184,10 +190,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR rawInnerTable := (STRING)query:TableList[0]
-        LOCAL collides := correlated .AND. outerScope != NULL .AND. ;
-            outerScope:CollectAllTableNames():Contains(rawInnerTable) AS LOGIC
-
-        IF !collides
+        VAR reserved := IIF(correlated .AND. outerScope != NULL, outerScope:CollectAllTableNames(), NULL)
+        IF reserved == NULL .OR. !IsSourceTableName(reserved, rawInnerTable)
             VAR cachedPlan := result:InMemoryPlan
             IF cachedPlan == NULL
                 IF !SqlWorkAreaScope.TryEnter(rawInnerTable, OUT VAR buildAreaScope, OUT VAR buildRdd)
@@ -197,7 +201,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR aliasScope := SqlAliasScope{query:TableAliases, IIF(correlated, outerScope?:AliasScope, NULL)}
                     LOCAL liveNulls := IIF(correlated, outerScope?:NullExtendedTables, NULL) AS Dictionary<STRING,LOGIC>
                     IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, rawInnerTable, buildRdd, ;
-                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan, outerScope, ;
+                        liveNulls, OUT cachedPlan, outerScope, ;
                         correlated .AND. outerScope?:HasVolatileExpressions == TRUE)
                         result:InMemoryPlanUnavailable := TRUE
                         RETURN FALSE
@@ -212,7 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{query}
         TRY
-            sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames(), !outerScope:IsDml)
+            sourceWorkAreaScope:OpenDuplicateSources(reserved, !outerScope:IsDml)
             VAR inheritedNulls := outerScope:BuildInheritedNullExtendedTables(query:TableList)
             VAR innerTable := (STRING)query:TableList[0]
             VAR aliasScope := SqlAliasScope{query:TableAliases, outerScope:AliasScope}
@@ -221,7 +225,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             TRY
                 IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, innerTable, innerRdd, ;
-                    inheritedNulls, result:ResultFieldDefinition, OUT VAR ephemeralPlan, outerScope)
+                    inheritedNulls, OUT VAR ephemeralPlan, outerScope)
                     RETURN FALSE
                 ENDIF
                 RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
@@ -261,7 +265,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL scalarValue := SqlValue.NullValue AS USUAL
         LOCAL values := NULL AS List<USUAL>
         LOCAL distinctValues := NULL AS HashSet<USUAL>
-        IF kind == SqlInMemorySubqueryKind.ValueList
+        IF kind == SqlInMemorySubqueryKind.ValueList .OR. kind == SqlInMemorySubqueryKind.ScalarBranch
             values := List<USUAL>{}
             IF plan:IsDistinct
                 distinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
@@ -331,19 +335,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
-                result:Value := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+                result:Value := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
-                    THROW Error{"Scalar subquery returned more than one record"}
+                    THROW SqlErrors.MultipleScalarRows()
                 ENDIF
                 result:Value := scalarValue
             ENDIF
             IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := plan:InferredFieldDefinition
+                result:ResultFieldDefinition := plan:Binding:Column
             ENDIF
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryScalarExecutions)
         CASE SqlInMemorySubqueryKind.ValueList
+        CASE SqlInMemorySubqueryKind.ScalarBranch
+            result:MembershipType := plan:Binding:MembershipType
             result:Values := values
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
         END SWITCH
@@ -362,7 +368,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggGroup:AddRow(plan:AggregationContext)
                 RETURN FALSE
             ENDIF
-            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             IF matches == 0
                 matches := 1
                 scalarValue := val
@@ -372,7 +378,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN FALSE
         CASE SqlInMemorySubqueryKind.ValueList
-            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+        CASE SqlInMemorySubqueryKind.ScalarBranch
+            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
             IF distinctValues == NULL .OR. distinctValues:Add(val)
                 values:Add(val)
             ENDIF

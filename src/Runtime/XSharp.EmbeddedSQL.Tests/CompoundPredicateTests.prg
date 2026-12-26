@@ -1,4 +1,8 @@
-﻿USING XSharp.TestSupport
+﻿USING System
+USING System.Collections.Generic
+USING System.Reflection
+USING XSharp.Parsers
+USING XSharp.TestSupport
 USING XSharp.VFP
 USING Xunit
 USING Check := Xunit.Assert
@@ -236,6 +240,85 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         "FROM broad_rows b WHERE b.Id = 7", {{894}}, 2, "BitmapCountPlans")
                 NEXT
             }, 1024)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CoverageOrder(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                FOR VAR attempt := 1 TO 2
+                    // A merged range still has one proof slot per bound, including duplicates.
+                    VerifyCount("Id >= 5 AND Rev > 1017 AND Id < 9 AND Id >= 5", 3, 0, "PartialBitmapPlans")
+                    BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows WHERE " + ;
+                        "Id > 10 AND ((Extra = 0 AND Rev > 32) AND Id > 10)", {{491}})
+                    BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows WHERE " + ;
+                        "Id >= 1015 AND (Id <= 1020 AND Extra + 0 = 0)", {{3}})
+                    BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows WHERE " + ;
+                        "Id IN (7, 1024) AND (MaybeId IS NULL OR Extra = 0)", {{2}})
+                NEXT
+            }, 1024)
+            RETURN
+
+        // Inject an impossible plan directly. A compiler rewrite must never remove an unrelated term.
+        [Theory, InlineData("swapped"), InlineData("compiled"), InlineData("short"), InlineData("long")];
+        [InlineData("single"), InlineData("valid"), InlineData("missing")];
+        [InlineData("cdx"), InlineData("cdx-swapped"), InlineData("cdx-merged-swapped")];
+        PUBLIC METHOD ValidateCoverage(change AS STRING) AS VOID
+            VAR sqlAssembly := TYPEOF(SqlExpressionContext):Assembly
+            VAR planType := sqlAssembly:GetType("XSharp.Data.Sql.SqlExpressionPlan", TRUE)
+            VAR coverageType := sqlAssembly:GetType("XSharp.Data.Query.SqlPredicateCoverage", TRUE)
+            VAR termType := sqlAssembly:GetType("XSharp.Data.Query.SqlTermCoverage", TRUE)
+            VAR flags := BindingFlags.Instance | BindingFlags.NonPublic
+            VAR source := planType:GetField("Source", flags)
+            VAR kind := planType:GetField("Kind", flags)
+            VAR leftField := planType:GetField("Left", flags)
+            VAR rightField := planType:GetField("Right", flags)
+            VAR expression := (SqlLogicExpressionContext)ParseSqlExpressionForTest("A >= 1 AND A <= 2")
+            VAR root := Activator.CreateInstance(planType, TRUE)
+            VAR first := Activator.CreateInstance(planType, TRUE)
+            VAR last := Activator.CreateInstance(planType, TRUE)
+            source:SetValue(root, expression)
+            kind:SetValue(root, Enum.Parse(kind:FieldType, "AndOp"))
+            source:SetValue(first, expression:Left)
+            source:SetValue(last, expression:Right)
+            leftField:SetValue(root, first)
+            rightField:SetValue(root, last)
+            VAR proof := Activator.CreateInstance(coverageType)
+            IF change:StartsWith("cdx", StringComparison.Ordinal)
+                VAR probes := coverageType:GetField("IndexTerms", flags)
+                VAR slots := (System.Collections.IList)Activator.CreateInstance(probes:FieldType)
+                VAR probeType := sqlAssembly:GetType("XSharp.Data.Query.SqlSelectIndexTerm", TRUE)
+                VAR slotType := sqlAssembly:GetType("XSharp.Data.Query.SqlSelectIndexSlot", TRUE)
+                VAR constructors := slotType:GetConstructors(flags)
+                VAR covered := Activator.CreateInstance(probeType, TRUE)
+                probeType:GetField("Covered", flags):SetValue(covered, TRUE)
+                VAR remaining := IIF(change == "cdx-merged-swapped", covered, Activator.CreateInstance(probeType, TRUE))
+                VAR swapped := change != "cdx"
+                slots:Add(constructors[1]:Invoke(<OBJECT>{IIF(swapped, expression:Right, expression:Left), covered}))
+                slots:Add(constructors[1]:Invoke(<OBJECT>{IIF(swapped, expression:Left, expression:Right), remaining}))
+                probes:SetValue(proof, slots)
+            ELSE
+                VAR length := IIF(change == "short" .OR. change == "single", 1, IIF(change == "long", 3, 2))
+                VAR terms := System.Array.CreateInstance(termType, length)
+                terms:SetValue(Enum.Parse(termType, "Exact"), 0)
+                coverageType:GetField("Terms", flags):SetValue(proof, terms)
+                IF change != "single" .AND. change != "missing"
+                    VAR leaves := List<SqlExpressionContext>{} {expression:Left, expression:Right}
+                    IF change == "swapped"
+                        leaves:Reverse()
+                    ELSEIF change == "compiled"
+                        source:SetValue(last, expression:Left)
+                    ENDIF
+                    coverageType:GetField("Conjuncts", flags):SetValue(proof, leaves)
+                ENDIF
+            ENDIF
+            VAR reduce := sqlAssembly:GetType("XSharp.Data.Sql.SqlResidualPredicate", TRUE):GetMethod( ;
+                "TryReduce", BindingFlags.Static | BindingFlags.NonPublic)
+            VAR args := <OBJECT>{root, expression, proof, IIF(change == "single", expression:Left, NULL), NULL}
+            VAR accepted := (LOGIC)reduce:Invoke(NULL, args)
+            Check.Equal(change == "valid" .OR. change == "single" .OR. change == "cdx", accepted)
+            Check.Same(IIF(accepted, last, root), args[5])
+            Check.Same(first, leftField:GetValue(root))
+            Check.Same(last, rightField:GetValue(root))
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];

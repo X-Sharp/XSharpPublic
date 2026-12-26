@@ -23,7 +23,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR parser := SQLParser.FromCommand(sCommand)
         VAR table := parser:ParseAlterTable()
         IF table == NULL
-            THROW CreateKeyError(10u, parser:Error + " in command: " + sCommand)
+            THROW SqlErrors.Create(SqlErrorCode.SyntaxError, parser:Error + " in command: " + sCommand)
         ENDIF
         ResolveAutoIncrement(table:ColumnInfo)
         RETURN table
@@ -64,14 +64,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
             VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
             VAR oldFields := SqlFieldDefinition.CaptureFieldSnapshot(oRdd)
-            VAR newStruct := BuildAlteredTableStructure(table, SqlEngine.ReadSqlSchema(oRdd), index)
+            VAR newStruct := BuildAlteredTableStructure(table, SqlCursorSchema.Read(oRdd), index)
             VAR change := SqlSchemaChange{table, newStruct}
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
                 change:Key := PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
             ENDIF
             IF String.IsNullOrEmpty(linkedDbc) .AND. change:Key != NULL .AND. ;
                (change:Key:Primary .OR. change:Key:ParentTable != NULL)
-                THROW CreateKeyError(1580u, "Feature requires a database table")
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "Feature requires a database table")
             ENDIF
             VAR registration := IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbTableFileSwap.FindRegistrationByPath(DbcManager.ActiveDatabase, (STRING)oRdd:Info(DBI_FULLPATH, NULL)))
             IF !String.IsNullOrEmpty(linkedDbc) .AND. registration == NULL
@@ -99,7 +99,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR wasTemporary := oRdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
             IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. ;
                (change:WriteProperties != NULL .OR. table:ChangeDefault .OR. table:ChangeCheck)
-                THROW CreateKeyError(1580u, "CHECK and DEFAULT require a database table or cursor")
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, ;
+                    "CHECK and DEFAULT require a database table or cursor")
             ENDIF
 
             SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR _, OUT VAR recordRules)
@@ -125,11 +126,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), ;
                 opening, restorePrevious, areaScope)
             // The CDX sort writer wraps candidate violations in ERDD_SORT_END.
-            IF failure IS RddError .AND. failure:GetBaseException() IS Error VAR cause .AND. cause:SubCode == 1884u
+            IF failure IS RddError .AND. failure:GetBaseException() IS Error VAR cause .AND. ;
+               (SqlErrorCode)cause:SubCode == SqlErrorCode.IndexUniquenessViolation
                 THROW cause
             ENDIF
             IF failure:GetBaseException() IS IOException VAR io .AND. _AND(io:HResult, 65535) == 32
-                THROW CreateKeyError(1705u, "File access is denied: " + oldFile)
+                THROW SqlErrors.Create(SqlErrorCode.FileAccessDenied, "File access is denied: " + oldFile)
             ENDIF
             THROW
         END TRY
@@ -137,7 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ValidateRename(fields AS RddFieldInfo[], index AS INT, rdd AS IRdd) AS VOID
         VAR field := fields[index]
         IF IndexReferencesField(field:Name, field:Alias)
-            THROW CreateKeyError(1531u, "An index depends on " + field:Name)
+            THROW SqlErrors.Create(SqlErrorCode.FieldReferencedByIndex, "An index depends on " + field:Name)
         ENDIF
         FOREACH VAR other IN fields
             IF ExpressionReferencesField(other:RuleExpression, field:Name, field:Alias) .OR. ;
@@ -237,7 +239,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD OpenSchemaArea(path AS STRING, aliasName AS STRING, fields AS List<SqlFieldDefinition>) AS LOGIC
         // Structural expressions can use long field names before the backlink exists.
         RETURN CoreDb.UseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, FALSE, FALSE, ;
-            { rdd => SqlEngine.ApplyCursorFieldNames(rdd, fields) }, NULL)
+            { rdd => SqlCursorSchema.ApplyFieldNames(rdd, fields) }, NULL)
 
     PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlTableFileSwap, ;
         change AS SqlSchemaChange, tempAlias AS STRING, codePage AS INT, index AS INT) AS VOID
@@ -356,7 +358,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF oRdd IS IDbWriteRules VAR restoredRules
                 restoredRules:RecordRuleProperties := recordRules
             ENDIF
-            SqlEngine.ApplyCursorFieldNames(oRdd, change:Fields)
+            SqlCursorSchema.ApplyFieldNames(oRdd, change:Fields)
             oRdd:Info(DBI_ISTEMPORARY, TRUE)
         ENDIF
         RETURN

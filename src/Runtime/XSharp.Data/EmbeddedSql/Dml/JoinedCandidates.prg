@@ -53,6 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             SqlEngine.PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
             IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
+                sources:MatchedRow := row
                 RETURN TRUE
             ENDIF
         NEXT

@@ -49,7 +49,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR sourceRdd := SqlWorkarea.GetRddRequired(sourceAlias, "ALTER TABLE source")
             VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "ALTER TABLE stage")
 
-            SqlEngine.ApplyCursorFieldNames(targetRdd, targetFields)
+            SqlCursorSchema.ApplyFieldNames(targetRdd, targetFields)
             VAR predicate := SqlEngine.CompileDeclaredCheck(column:RuleExpression)
             VAR message := CompileRuleValue(targetRdd, column:RuleText)
             VAR initial := CompileRuleValue(targetRdd, column:DefaultValue)
@@ -144,9 +144,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         IF message != NULL .AND. targetRdd:EvalBlock(message) IS STRING VAR custom
                             reason := custom
                         ENDIF
-                        VAR failure := Error{reason}
-                        failure:SubCode := IIF(table:Mode == FoxAlterMode.AlterTable, 1583u, 1582u)
-                        THROW failure
+                        VAR code := IIF(table:Mode == FoxAlterMode.AlterTable, ;
+                            SqlErrorCode.RecordRuleViolation, SqlErrorCode.FieldRuleViolation)
+                        THROW SqlErrors.Create(code, reason)
                     ENDIF
                 ENDIF
                 IF wasDeleted

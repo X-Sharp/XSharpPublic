@@ -45,8 +45,8 @@ END CLASS
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
         RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
-            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableDbfSource(rdd) .AND. ;
-            SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd) .AND. rdd:RecCount == scope:OuterCount
+            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableProbeSource(rdd) .AND. ;
+            rdd:RecCount == scope:OuterCount
 
     PRIVATE STATIC METHOD CollectCorrelationRange(rdd AS IRdd, bounds AS SqlRangeBounds, rows AS List<LONG>) AS LOGIC
         // Avoid last-key seeks over unbounded duplicate runs. For (low, high] let WHERE discard low.
@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWorkarea.SkipChecked(rdd, step)
                 ENDDO
                 RETURN TRUE
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
         }, bounds:OrderNumber)
@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF terms == NULL .OR. terms:Count == 0
                 RETURN NULL
             ENDIF
-            term := terms[0]
+            term := terms[0]:Probe
         ENDIF
         IF (term:Keys != NULL .AND. term:Keys:Count > SqlCdxProbe.SmallCandidateLimit) .OR. ;
            !QueryOptimizer.BindSelectRange(term:Bounds)
@@ -162,7 +162,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             spans := runs:SpanCount
             RETURN SqlJoinHashLookup.ValidateRecords(rdd, rows)
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
         END TRY
 
@@ -172,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
-        IF !SupportsIndexOrder(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
+        IF !SqlKeySemantics.SupportsOrderedKey(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
             RETURN NULL
         ENDIF
         VAR field := innerRdd:GetField(scan:Positions[scan:Positions:Length])
@@ -268,7 +268,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL respectDeleted := SetDeleted() AS LOGIC
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
-                    SqlExpressionEvaluationContext{innerAliases, NULL, NULL}{DirectFieldScope := scan:DirectScope})
+                    SqlExpressionEvaluationContext{innerAliases}{DirectFieldScope := scan:DirectScope})
                 VAR candidate := CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
                 VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
                     innerAliases, innerRdd, recordCount, innerTable)

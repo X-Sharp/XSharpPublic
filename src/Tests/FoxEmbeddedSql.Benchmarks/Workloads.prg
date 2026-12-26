@@ -73,6 +73,86 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
+FUNCTION MacroStringCountsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR macro_rows (label C(6), qty N(6,2))
+    FOR VAR n := 1 TO 10000
+        INSERT INTO macro_rows VALUES ("abcdef", IIF(n % 2 == 1, 2.9, 1.9))
+    NEXT
+
+    BenchmarkFoxArrayModes({ =>
+        ReportBenchmark("SELECT LEFT(label,qty)+RIGHT(label,qty) AS part FROM macro_rows INTO CURSOR macro_out", ;
+            "macro_out", warmups, iterations, { => VerifyMacroStringCounts() }, FALSE)
+    })
+    RETURN
+
+STATIC FUNCTION BenchmarkFoxArrayModes(measure AS Action) AS VOID
+    VAR options := ((XSharp.Runtime.MacroCompiler)RuntimeState.MacroCompiler):Options
+    VAR previous := options:FoxParenArrayAccess
+    TRY
+        FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+            options:FoxParenArrayAccess := fox2
+            Console.WriteLine("  " + IIF(fox2, "/fox2+", "/fox2-"))
+            measure()
+        NEXT
+    FINALLY
+        options:FoxParenArrayAccess := previous
+    END TRY
+    RETURN
+
+STATIC FUNCTION VerifyMacroStringCounts() AS VOID
+    IF RecCount() != 10000 .OR. (STRING)FieldGet(1) != "abef"
+        THROW Exception{"Unexpected macro projection"}
+    ENDIF
+    DbGoBottom()
+    IF ((STRING)FieldGet(1)):TrimEnd() != "af"
+        THROW Exception{"Unexpected fractional string count"}
+    ENDIF
+    RETURN
+
+FUNCTION NestedStringsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR str_rows (id I, label C(6), qty N(6,2) NULL)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, "abcdef")
+        FieldPut(3, IIF(n % 4 == 0, (USUAL).NULL., (USUAL)2.9))
+    NEXT
+
+    BenchmarkFoxArrayModes({ =>
+        Console.WriteLine("  Single function")
+        ReportBenchmark("SELECT LEFT(label,qty) FROM str_rows INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { => VerifyStringPart("ab") }, FALSE)
+        Console.WriteLine("  Nested projection")
+        ReportBenchmark("SELECT RIGHT(LEFT(label,qty),1), PADL(STR(id,6),10,'0'), " + ;
+            "LEFT(PADR(label,20),10), RIGHT(REPLICATE(label,3),5) FROM str_rows INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { =>
+                IF (STRING)FieldGet(2) != "0000     1" .OR. (STRING)FieldGet(3) != "abcdef    " .OR. ;
+                    (STRING)FieldGet(4) != "bcdef"
+                    THROW Exception{"Unexpected nested string projection"}
+                ENDIF
+                VerifyStringPart("b")
+            }, FALSE)
+        Console.WriteLine("  Nested predicate")
+        ReportBenchmark("SELECT id FROM str_rows WHERE RIGHT(LEFT(label,qty),1)=='b' INTO CURSOR str_out", ;
+            "str_out", warmups, iterations, { =>
+                IF RecCount() != 7500 .OR. (INT)FieldGet(1) != 1
+                    THROW Exception{"Unexpected nested string filter"}
+                ENDIF
+            }, FALSE)
+    })
+    RETURN
+
+STATIC FUNCTION VerifyStringPart(expected AS STRING) AS VOID
+    IF RecCount() != 10000 .OR. (STRING)FieldGet(1) != expected
+        THROW Exception{"Unexpected string projection"}
+    ENDIF
+    DbGoBottom()
+    IF !IsNull(FieldGet(1))
+        THROW Exception{"Expected a NULL string"}
+    ENDIF
+    RETURN
+
 FUNCTION DirectFieldsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     SET OPTIMIZE ON
     SET DELETED OFF
@@ -280,7 +360,7 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
 
     // rev decreases with each group. Ascending order evicts a row on every offer after the first ten.
-    FOREACH VAR ordering IN <STRING>{"2", "2 DESC", "MIN(grp)"}
+    FOREACH VAR ordering IN <STRING>{"2", "total", "2 DESC", "MIN(grp)"}
         VAR query := "SELECT TOP 10 id, SUM(rev) AS total FROM exact_rows GROUP BY id ORDER BY " + ordering
         Console.WriteLine("  " + query)
         ReportBenchmark(query + " INTO CURSOR exact_out", "exact_out", warmups, iterations, { =>
@@ -289,7 +369,7 @@ FUNCTION GroupedResultsBenchmark(warmups AS INT, iterations AS INT) AS VOID
             VerifyTopRows(count)
             FOR VAR n := 1 TO count
                 DbGoTo(n)
-                VAR expected := IIF(ties, 1 + (n - 1) * 100, IIF(ordering == "2", 20001 - n, n))
+                VAR expected := IIF(ties, 1 + (n - 1) * 100, IIF(ordering == "2 DESC", n, 20001 - n))
                 IF (INT)FieldGet(1) != expected .OR. (INT)FieldGet(2) != 20001 - expected
                     THROW Exception{i"Unexpected grouped TOP row {n}"}
                 ENDIF
@@ -1041,6 +1121,8 @@ FUNCTION ExactSelectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportExactAggregate(warmups, iterations, "MAX(id)", <INT>{20000})
     ReportExactAggregate(warmups, iterations, "MIN(id), MAX(id)", <INT>{1, 20000})
     ReportExactAggregate(warmups, iterations, "MIN(score), MAX(score)", <INT>{-9999, 9999})
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{200}, " WHERE NVL(score,0) = 0 AND VARTYPE(score) = 'X'")
+    ReportExactAggregate(warmups, iterations, "COUNT(*)", <INT>{10000}, " WHERE EVL(bucket,2) = 2 AND !ISBLANK(score)")
     RETURN
 
 STATIC FUNCTION ReportExactAggregate(warmups AS INT, iterations AS INT, projection AS STRING, ;
@@ -1814,7 +1896,9 @@ FUNCTION RushmoreInListBenchmark(warmups AS INT, iterations AS INT) AS VOID
 
 FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_like_bench (Id I, Code C(10))
+    VAR saved := RuntimeState.CollationMode
     TRY
+        RuntimeState.CollationMode := CollationMode.Ordinal
         FOR LOCAL rowIndex := 1 AS INT TO 20000
             LOCAL bucket := (rowIndex % 500):ToString("D3") AS STRING
             INSERT INTO rm_like_bench VALUES (rowIndex, "P" + bucket + "_" + (rowIndex % 100):ToString("D2"))
@@ -1831,6 +1915,7 @@ FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ReportBenchmark(query, "RmLikeBenchResult", warmups, iterations, ;
             { => VerifyResultCount(40) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "LikePrefixSeeks", 1) })
     FINALLY
+        RuntimeState.CollationMode := saved
         IF Used("rm_like_bench")
             USE IN rm_like_bench
         ENDIF

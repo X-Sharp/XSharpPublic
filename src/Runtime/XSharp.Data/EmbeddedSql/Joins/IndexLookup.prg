@@ -163,29 +163,26 @@ INTERNAL CLASS SqlJoinIndexLookup
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinCacheHits)
                     RETURN cached
                 ENDIF
-            CATCH ex AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(ex)
+            CATCH ex AS Exception WHEN !SqlErrors.IsFatalOrStorageException(ex)
                 normalizedKey := NULL
             END TRY
         ENDIF
         RETURN NULL
 
     INTERNAL METHOD ReadMatches(outerKey AS USUAL, normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
-        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
-        LOCAL savedOrder := 0 AS LONG
-        LOCAL switchedOrder := FALSE AS LOGIC
+        USING VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
+        VAR focus := SqlOrderScope{}
+        LOCAL readFailure := NULL AS Exception
         TRY
-            savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF savedOrder != SELF:_tagOrder
-                DbSetOrder(SELF:_tagOrder)
-                switchedOrder := TRUE
-            ENDIF
+            // A lookup chosen during planning must use its validated tag.
+            focus:Activate(SELF:_innerRdd, SELF:_tagOrder, TRUE)
             VAR matches := IIF(normalizedKey != NULL, SELF:SeekMatches(normalizedKey, key), NULL)
             RETURN matches ?? SELF:ScanMatches(outerKey)
+        CATCH failure AS Exception
+            readFailure := failure
+            THROW
         FINALLY
-            IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
-                DbSetOrder(savedOrder)
-            ENDIF
-            areaScope:Restore()
+            focus:Restore(readFailure)
         END TRY
 
     PRIVATE METHOD SeekMatches(normalizedKey AS OBJECT, key AS INT64) AS List<LONG>
@@ -204,7 +201,7 @@ INTERNAL CLASS SqlJoinIndexLookup
             ENDIF
             RETURN result
         CATCH ex AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+            IF SqlErrors.IsFatalOrStorageException(ex)
                 THROW
             ENDIF
             RETURN NULL
@@ -279,10 +276,9 @@ INTERNAL CLASS SqlJoinIndexLookup
         VAR count := SqlJoinCount{}
         VAR field := bounds:RangeField
         VAR order := bounds:OrderNumber
-        IF !SqlWorkarea.RunIndexProbe(rdd, { =>
+        IF order <= 0 .OR. !SqlWorkarea.RunIndexProbe(rdd, { =>
             TRY
-                IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != order .OR. ;
-                   !SqlIndexHelper.HasCompleteKeyCoverage(order, records)
+                IF SetDeleted() .OR. !SqlIndexHelper.HasCompleteKeyCoverage(order, records)
                     RETURN FALSE
                 ENDIF
                 VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(key, SqlCdxProbe.SmallCandidateLimit, ;
@@ -298,7 +294,7 @@ INTERNAL CLASS SqlJoinIndexLookup
                     count:Matches := span
                 ENDIF
                 RETURN TRUE
-            CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
                 RETURN FALSE
             END TRY
         }, order)

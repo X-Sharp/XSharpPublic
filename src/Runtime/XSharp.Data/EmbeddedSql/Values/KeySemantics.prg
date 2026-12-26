@@ -6,17 +6,30 @@
 
 USING System
 USING XSharp.Data.Query
+USING XSharp.Parsers
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlKeySemantics
+    // Field representation only. Each caller still checks null handling, visibility and tag coverage.
+    INTERNAL STATIC METHOD SupportsOrderedKey(field AS RddFieldInfo) AS LOGIC
+        RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;
+            (field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            (field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0))
+
+    INTERNAL STATIC METHOD IsBoundLiteral(field AS RddFieldInfo, expression AS SqlExpressionContext) AS LOGIC
+        VAR dateField := field:FieldType == DbFieldType.Date
+        VAR literal := SqlExpressionAnalysis.IndexLiteral(expression, !dateField)
+        RETURN literal != NULL .AND. literal:Token:Type == IIF(dateField, XTokenType.DATE_CONST, XTokenType.NUMERIC_CONST)
+
     INTERNAL STATIC METHOD TryGetFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
         fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
         fieldType := NULL
         fieldLength := 0
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-        IF rdd == NULL
+        IF rdd == NULL .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN FALSE
         ENDIF
         VAR fieldPosition := rdd:FieldIndex(fieldName)

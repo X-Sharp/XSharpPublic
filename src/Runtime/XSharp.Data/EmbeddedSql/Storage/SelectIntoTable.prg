@@ -37,6 +37,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL swap := NULL AS SqlTableFileSwap
         LOCAL stageAlias := "" AS STRING
         LOCAL targetOpening := FALSE AS LOGIC
+        LOCAL statementFailure := NULL AS Exception
         LOCAL alternatePath := "" AS STRING
         VAR closedAreas := List<System.Action>{}
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
@@ -75,7 +76,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := SqlEngine.ReadSqlSchema(cursorRdd)
+            VAR fieldList := SqlCursorSchema.Read(cursorRdd)
             LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
             LOCAL colCount := fieldList:Length AS INT
 
@@ -95,7 +96,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR token := SqlTemporaryNames.NewToken()
-            VAR columns := driver:PrepareFields(fieldList, TRUE)
+            VAR columns := driver:PrepareFields(fieldList)
             swap := SqlTableFileSwap{tablePath, driver:SwapMemoExtension, token, "_SQLSEL"}
             stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
             IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias)
@@ -103,24 +104,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
+            driver:CheckStagedMemo(targetRdd, swap:NewFile)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
             SqlWorkarea.GoTopChecked(cursorRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS INT TO colCount
                     rowValues[columnIndex] := SqlValue.FromField(cursorRdd:GetValue(columnIndex))
                 NEXT
-                SqlEngine.AppendSelectResult(targetRdd, fieldList, rowValues)
+                SqlCursor.AppendResult(targetRdd, fieldList, rowValues)
                 IF rowIndex < rowCount
                     SqlWorkarea.SkipChecked(cursorRdd, 1)
                 ENDIF
             NEXT
 
+            RuntimeState.LastRddError := NULL
             IF !targetRdd:Flush()
-                THROW Error{"Could not flush SELECT INTO TABLE stage: " + tablePath}
+                SqlWorkarea.ThrowRddError("Flush SELECT INTO TABLE stage", stageAlias)
             ENDIF
-            IF !RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                THROW Error{"Could not close the staged SELECT destination"}
-            ENDIF
+            SqlTableFiles.CloseOwned(targetRdd)
             IF !SqlCommandPolicy.RequiresFreeTables
                 FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
                     VAR rdd := RuntimeState.Workareas:GetRDD(area)
@@ -149,22 +150,35 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
             SetSqlTally(rowCount)
         CATCH failure AS Exception
+            statementFailure := failure
             TRY
+                // Recovery owns stage cleanup, including retries and pending transaction checks.
                 RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
                     targetOpening, NULL, areaScope, closedAreas)
-            FINALLY
-                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT .AND. !DbTransactionManager.DecisionPending
-                    XSharp.RDD.DbcManager.Close(targetDbc:Name)
-                ENDIF
+            CATCH recovery AS Exception
+                statementFailure := recovery
+                THROW
             END TRY
             THROW
         FINALLY
-            IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
-                SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
+            LOCAL failures := NULL AS List<Exception>
+            IF statementFailure != NULL .AND. openedTargetDbc .AND. targetDbc != NULL_OBJECT .AND. !DbTransactionManager.DecisionPending
+                TRY
+                    IF !DbcManager.Close(targetDbc:Name)
+                        SqlWorkarea.ThrowRddError("Close SELECT INTO TABLE database", targetDbc:Name)
+                    ENDIF
+                CATCH cleanup AS Exception
+                    SqlCleanup.RecordFailure(REF failures, cleanup)
+                END TRY
             ENDIF
             IF switchedDbc .OR. openedTargetDbc
-                XSharp.RDD.DbcManager.Activate(previousDbc)
+                TRY
+                    DbcManager.Activate(previousDbc)
+                CATCH cleanup AS Exception
+                    SqlCleanup.RecordFailure(REF failures, cleanup)
+                END TRY
             ENDIF
+            SqlCleanup.ThrowFailures(failures, statementFailure, TRUE)
         END TRY
         RETURN
 

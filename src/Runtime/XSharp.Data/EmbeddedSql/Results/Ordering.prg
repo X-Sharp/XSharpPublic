@@ -167,24 +167,30 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     PRIVATE STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
-        projections AS IList<SqlSelectProjection>, validate := TRUE AS LOGIC) AS INT
+        projections AS IList<SqlSelectProjection>, aliases AS IDictionary<STRING,STRING>, validate := TRUE AS LOGIC) AS INT
         IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
             RETURN 0
         ENDIF
-        IF orderExpression IS SqlLiteralExpressionContext VAR literal .AND. ;
-           literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST
-            IF Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ordinal)
-                IF ordinal < 1 .OR. ordinal > projections:Count
-                    IF !validate
-                        RETURN 0
-                    ENDIF
-                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
-                ENDIF
+        IF SqlExpressionAnalysis.TryOrdinal(orderExpression, OUT VAR ordinal)
+            IF ordinal >= 1 .AND. ordinal <= projections:Count
                 RETURN ordinal
             ENDIF
+            IF validate
+                THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, "ORDER BY ordinal is outside the SELECT list")
+            ENDIF
+            RETURN 0
         ENDIF
-        IF orderExpression IS SqlNameExpressionContext VAR nameExpression .AND. ;
+        IF SqlExpressionContext.Unwrap(orderExpression) IS SqlNameExpressionContext VAR nameExpression .AND. ;
            String.IsNullOrEmpty(nameExpression:Table)
+            IF SqlAliasScope.HasField(aliases, nameExpression:Name)
+                // Reuse a projected source field even if another column has taken its name.
+                FOR VAR index := 0 TO projections:Count - 1
+                    IF SqlGroupExpression.Matches(nameExpression, projections[index]:Expression, aliases)
+                        RETURN index + 1
+                    ENDIF
+                NEXT
+                RETURN 0
+            ENDIF
             FOR LOCAL i := 0 AS INT TO projections:Count - 1
                 IF !String.IsNullOrEmpty(projections[i]:Alias) .AND. ;
                    nameExpression:Name:Equals(projections[i]:Alias, StringComparison.OrdinalIgnoreCase)

@@ -3,6 +3,7 @@
 BEGIN NAMESPACE XSharp.VFP.UI
 	PARTIAL CLASS PageFrame   IMPLEMENTS IVFPControl, IVFPOwner
 #include "VFPControl.xh"
+#define VFP_NAMED_MEMBERS   // __NamedMembers() is in PageFrame.prg
 #include "VFPContainer.xh"
 #include "VFPPropertiesDynamic.xh"
 #include "VFPGroup.xh"

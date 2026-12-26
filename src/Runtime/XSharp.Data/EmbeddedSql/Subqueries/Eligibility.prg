@@ -23,17 +23,67 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
             (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
 
+    // A branch of a UNION may execute independently once its caller owns the merge.
+    PRIVATE STATIC METHOD HasSimpleSubqueryOutput(query AS FoxSelectContext, ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
+        RETURN query:DerivedTables:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+            query:OrderByClause:Count == 0 .AND. (ignoreUnionBranches .OR. query:UnionBranches:Count == 0) .AND. ;
+            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+
+    PRIVATE STATIC METHOD HasNestedProjection(query AS FoxSelectContext) AS LOGIC
+        RETURN query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+
     PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
-        IF query:DerivedTables:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
-           query:OrderByClause:Count != 0 .OR. query:UnionBranches:Count != 0 .OR. ;
-           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+        IF !HasSimpleSubqueryOutput(query)
             RETURN FALSE
         ENDIF
         IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:IsDistinct .AND. !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+            RETURN !query:IsDistinct .AND. !HasNestedProjection(query)
         ENDIF
         RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
             SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
+
+    // Extrema retain the storage constraints of their argument.
+    INTERNAL STATIC METHOD SubqueryStorageOperand(expression AS SqlExpressionContext) AS SqlExpressionContext
+        VAR operand := SqlExpressionContext.Unwrap(expression)
+        IF operand IS SqlAggregateExpressionContext VAR aggregate .AND. ;
+           (aggregate:FunctionToken:Type == XTokenType.MIN .OR. aggregate:FunctionToken:Type == XTokenType.MAX)
+            operand := SqlExpressionContext.Unwrap(aggregate:Argument)
+        ENDIF
+        RETURN operand
+
+    PRIVATE STATIC METHOD CanBypassSubqueryStorage(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+        aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        IF column == NULL
+            RETURN TRUE
+        ENDIF
+        IF column:FieldType == DbFieldType.DateTime
+            // DBFVFP promotes dates, stores whole seconds and maps blank nullable timestamps to NULL.
+            RETURN SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext .AND. !column:Flags:HasFlag(DBFFieldFlags.Nullable)
+        ENDIF
+        IF column:FieldType != DbFieldType.Number .AND. column:FieldType != DbFieldType.Float
+            RETURN TRUE
+        ENDIF
+        IF !(SubqueryStorageOperand(expression) IS SqlCastExpressionContext VAR castExpr)
+            RETURN TRUE
+        ENDIF
+        // A narrowing cast can overflow after rounding. Keep the cursor's actual
+        // write error, and decide before evaluating any row or callback.
+        // An inferred calculation width is not an upper bound (e.g. 2^40).
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+           !(SqlExpressionContext.Unwrap(castExpr:Expr) IS SqlNameExpressionContext) .AND. ;
+           !SqlExpressionAnalysis.IsIndexLiteral(castExpr:Expr)
+            RETURN FALSE
+        ENDIF
+        VAR source := InferScalarProjectionFieldDefinition(castExpr:Expr, aliases)
+        VAR available := column:Width - IIF(column:Decimals > 0, column:Decimals + 1, 0)
+        IF source?:FieldType == DbFieldType.Integer
+            RETURN available >= 11
+        ENDIF
+        IF source == NULL .OR. (source:FieldType != DbFieldType.Number .AND. source:FieldType != DbFieldType.Float)
+            RETURN FALSE
+        ENDIF
+        VAR required := source:Width - IIF(source:Decimals > 0, source:Decimals + 1, 0)
+        RETURN required + IIF(source:Decimals > column:Decimals, 1, 0) <= available
 
     PRIVATE STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         plan AS SqlSelectOutputPlan) AS LOGIC
@@ -99,42 +149,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SafeOperandType(item, aliases) == NULL })
 
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
-        aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID
-        VAR source := (STRING)query:TableList[0]
-        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
-            (IDictionary<STRING,STRING>)query:TableAliases) AS IDictionary<STRING,STRING>
+        aliasScope := NULL AS SqlAliasScope) AS VOID
+        VAR scope := aliasScope ?? SqlAliasScope{query:TableAliases}
         FOREACH VAR item IN query:SelectList
-            ValidateExistsProjectionExpression(item, query:TableAliases, effectiveAliases, source)
-        NEXT
-        RETURN
-
-    PRIVATE STATIC METHOD ValidateExistsProjectionExpression(expression AS SqlExpressionContext, ;
-        ownAliases AS Dictionary<STRING,STRING>, aliases AS IDictionary<STRING,STRING>, source AS STRING) AS VOID
-        IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(aliases)
-            IF String.IsNullOrEmpty(field:Table)
-                IF aliases IS SqlAliasScope VAR scopedAliases
-                    IF !scopedAliases:TryResolveUnqualifiedTable(field:Name, OUT VAR _, OUT VAR _, TRUE) .AND. ;
-                       !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
-                        THROW Error{"EXISTS projection column not found: " + field:Name}
-                    ENDIF
-                ELSE
-                    VAR sourceRdd := SqlWorkarea.TryGetRdd(source)
-                    IF (sourceRdd == NULL .OR. sourceRdd:FieldIndex(field:Name) == 0) .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
-                        THROW Error{"EXISTS projection column not found: " + field:Name}
-                    ENDIF
-                ENDIF
-            ELSE
-                VAR tableName := SqlFieldBinding.ResolveSourceTable(field:Table, aliases)
-                VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
-                IF tableRdd == NULL .OR. tableRdd:FieldIndex(field:Name) == 0
-                    THROW Error{"EXISTS projection column not found: " + field:Name}
-                ENDIF
+            IF item IS SqlWildcardExpressionContext VAR wildcard .AND. ;
+               !String.IsNullOrEmpty(wildcard:Table) .AND. !query:TableAliases:ContainsKey(wildcard:Table)
+                THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
             ENDIF
-        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcard .AND. ;
-               !String.IsNullOrEmpty(wildcard:Table) .AND. !ownAliases:ContainsKey(wildcard:Table)
-            THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
-        ENDIF
-        expression:ForEachChild({ child => ValidateExistsProjectionExpression(child, ownAliases, aliases, source) })
+            ValidateColumns(item, scope, NULL, TRUE)
+        NEXT
         RETURN
 
     PRIVATE STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;

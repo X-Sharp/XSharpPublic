@@ -20,7 +20,7 @@ INTERNAL ABSTRACT CLASS FptHeader
     PROTECT INITONLY _OffSet as LONG
     PROTECT INITONLY _Length AS LONG
     PRIVATE CONST LOCK_TIMEOUT := 10_000 AS LONG    // Milliseconds
-    PRIVATE CONST LOCK_WAIT    := 4 AS LONG // Ticks (18.2 per second)
+    PRIVATE CONST LOCK_WAIT    := 4 AS LONG // Milliseconds
     INTERNAL PROPERTY Stream   AS XSharp.IO.DbStream GET SELF:_Stream SET SELF:_Stream := value
     INTERNAL PROPERTY ReadOnly as LOGIC GET _oRDD:ReadOnly
     INTERNAL PROPERTY Shared   as LOGIC GET _oRDD:Shared
@@ -38,58 +38,22 @@ INTERNAL ABSTRACT CLASS FptHeader
         Array.Clear(SELF:Buffer, 0, SELF:Buffer:Length)
 
     INTERNAL METHOD Read() AS LOGIC
-        local lOk := FALSE AS LOGIC
-        IF SELF:Stream != NULL
-            DO WHILE ! lOk
-                lOk := SELF:Stream:SafeReadAt(SELF:OffSet, Buffer, SELF:Length)
-                IF ! lOk
-                    if SELF:Stream:Length < SELF:OffSet+SELF:Length
-                        EXIT
-                    ENDIF
-                    System.Threading.Thread.Sleep(5)
-                ENDIF
-            ENDDO
-        ENDIF
-        RETURN lOk
-    INTERNAL METHOD Write() AS LOGIC
-        local lOk := FALSE AS LOGIC
-        IF SELF:Stream != NULL
-            DO WHILE ! lOk
-                lOk := SELF:Stream:SafeWriteAt(SELF:OffSet, Buffer, Buffer:Length)
-                IF ! lOk
-                    if SELF:Stream:Length < SELF:OffSet + SELF:Length
-                        EXIT
-                    ENDIF
-                    System.Threading.Thread.Sleep(5)
-                ENDIF
-            ENDDO
-        ENDIF
-        RETURN lOk
-        STATIC PRIVATE rand := Random{100} AS System.Random
+        RETURN SELF:Stream != NULL .AND. SELF:Stream:SafeReadAt(SELF:OffSet, Buffer, SELF:Length)
 
-     PROTECTED METHOD _LockRetry(nOffSet AS INT64, nLen AS INT64) AS VOID
-        LOCAL result := FALSE AS LOGIC
-        var startTime := System.Environment.TickCount
-        var endTime := startTime + LOCK_TIMEOUT
+    INTERNAL METHOD Write() AS LOGIC
+        RETURN SELF:Stream != NULL .AND. SELF:Stream:SafeWriteAt(SELF:OffSet, Buffer, SELF:Length)
+
+    PROTECTED METHOD _LockRetry(nOffSet AS INT64, nLen AS INT64) AS LOGIC
+        VAR elapsed := System.Diagnostics.Stopwatch.StartNew()
         REPEAT
-            result := SELF:Stream:SafeLock(nOffSet, nLen)
-            IF result
-                EXIT
+            IF SELF:Stream:SafeLock(nOffSet, nLen)
+                RETURN TRUE
             ENDIF
-            var now := System.Environment.TickCount
-            if now < startTime
-                startTime := now
-            endif
-            now += LOCK_WAIT
-            DO WHILE System.Environment.TickCount < now
-                NOP
-            ENDDO
-            IF now > endTime
-                // Throw Exception
-                SELF:_oRDD:_dbfError(  Subcodes.ERDD_WRITE_LOCK_TIMEOUT, Gencode.EG_LOCK_TIMEOUT,__FUNCTION__,"Lock failed")
-            ENDIF
-        UNTIL result
-        RETURN
+            System.Threading.Thread.Sleep(LOCK_WAIT)
+        UNTIL elapsed:ElapsedMilliseconds >= LOCK_TIMEOUT
+        SELF:_oRDD:_dbfError(Subcodes.ERDD_WRITE_LOCK_TIMEOUT, Gencode.EG_LOCK_TIMEOUT, __FUNCTION__, "Lock failed")
+        RETURN FALSE
+
     PROTECTED METHOD _Unlock(nOffSet AS INT64, nLen AS INT64) AS LOGIC
         VAR res := SELF:Stream:SafeUnlock(nOffSet, nLen)
         RETURN res
@@ -222,17 +186,15 @@ INTERNAL CLASS FlexHeader INHERIT FptHeader
     END PROPERTY
     METHOD RootLock() AS LOGIC
         IF SELF:Shared
-             SELF:_LockRetry(FLEXHEADER_OFFSET+OFFSET_ROOT,sizeof(LONG))
-             SELF:_RootLocked := TRUE
-             RETURN TRUE
+            SELF:_RootLocked := SELF:_LockRetry(FLEXHEADER_OFFSET + OFFSET_ROOT, SIZEOF(LONG))
+            RETURN SELF:_RootLocked
         ENDIF
         RETURN TRUE
 
     METHOD RootUnLock() AS LOGIC
         IF SELF:Shared .and. SELF:_RootLocked
-             SELF:_Unlock(FLEXHEADER_OFFSET+OFFSET_ROOT,sizeof(LONG))
-             SELF:_RootLocked := FALSE
-             RETURN TRUE
+            SELF:_RootLocked := !SELF:_Unlock(FLEXHEADER_OFFSET + OFFSET_ROOT, SIZEOF(LONG))
+            RETURN !SELF:_RootLocked
         ENDIF
         RETURN TRUE
 

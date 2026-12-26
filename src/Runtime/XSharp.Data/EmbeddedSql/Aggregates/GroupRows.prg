@@ -26,7 +26,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR keyValues := context:LookupKey
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
-            keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
+            VAR plan := context:GroupCodeBlocks[keyIndex - 1]
+            VAR value := plan:Value()
+            IF plan:CastField != NULL
+                value := SqlSelectProjection.ConvertValue(value, SqlSelectProjection.NumericConversion(plan:Source, plan:CastField))
+            ENDIF
+            keyValues[keyIndex] := value
         NEXT
         AccumulateGroupRow(context:GetGroup(keyValues), context, tableNames, outerJoinState)
         RETURN
@@ -52,53 +57,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:TopRows
-        VAR subqueryResults := state:SubqueryResults
         // Accumulation is complete. Only the ordered group list is needed for projection.
         context:GroupsByKey := NULL
         context:LookupKey := NULL
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
-        VAR nullExtendedTables := state:OuterJoinState?:NullExtendedTables ?? state:ChildCorrelationScope:NullExtendedTables
-        VAR effectiveAliases := state:ChildCorrelationScope:AliasScope
-
-        // Precompile HAVING, SELECT, and ORDER BY plans once per query using
-        // group-key and aggregate-slot readers (zero per-group MCompile calls).
-        VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables, TRUE}
-
-        LOCAL havingPlan := NULL AS SqlExpressionPlan
-        IF selectCtx:HavingClause != NULL
-            havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
-        ENDIF
-
-        VAR integerAverages := LOGIC[]{selectCount}
-        LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
-        FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-            VAR selExpr := selectCtx:SelectList[selectIndex]
-            IF SqlExpressionContext.Unwrap(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
-                    agg:FunctionToken:Type == XTokenType.AVG .AND. SqlExpressionContext.Unwrap(agg:Argument) IS SqlNameExpressionContext
-                VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
-                integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
-            ENDIF
-            selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
-        NEXT
-
-        LOCAL orderOrdinals := INT[]{orderCount} AS INT[]
-        LOCAL orderPlans := SqlExpressionPlan[]{orderCount} AS SqlExpressionPlan[]
-        FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            VAR orderExpr := selectCtx:OrderByClause[orderIndex]:Expression
-            IF orderExpr IS SqlLiteralExpressionContext VAR literal .AND. ;
-               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST .AND. ;
-               Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ord)
-                IF ord < 1 .OR. ord > selectCount
-                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
-                ENDIF
-                orderOrdinals[orderIndex + 1] := ord
-            ELSE
-                orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
-            ENDIF
-        NEXT
-
+        VAR groupScope := state:GroupScope
+        VAR havingPlan := state:HavingCodeBlock
+        VAR projections := state:OutputPlan:Projections
+        // VFP checks the grouped column before HAVING removes the row.
+        // Keep callbacks and subqueries on the accepted-row path.
+        VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
+            p:Binding:CheckValues .AND. IsStableForReuse(p:Expression, FALSE) }))
+        VAR orderOrdinals := state:OutputPlan:OrderProjectionIndices
+        VAR orderPlans := state:OutputPlan:OrderCodeBlocks
         VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
@@ -113,25 +85,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             context:Groups[index] := NULL
             groupScope:CurrentGroup := group
 
-            IF havingPlan != NULL
-                IF context:CorrelatedHaving
-                    RefreshGroupSubquery(state, group, selectCtx:HavingClause)
-                ENDIF
-                IF havingPlan:Evaluate() != SqlTriState.True
-                    LOOP
-                ENDIF
+            IF havingPlan != NULL .AND. !MatchesPredicate(havingPlan)
+                FOREACH VAR projection IN rejectedChecks
+                    projection:Value()
+                NEXT
+                LOOP
             ENDIF
 
             VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-                IF context:CorrelatedSelect[selectIndex + 1]
-                    RefreshGroupSubquery(state, group, selectCtx:SelectList[selectIndex])
-                ENDIF
-                VAR projected := selectPlans[selectIndex + 1]:Value()
-                IF integerAverages[selectIndex + 1] .AND. projected:IsNumeric
-                    projected := Math.Truncate((REAL8)projected)
-                ENDIF
-                resultValues[selectIndex + 1] := projected
+                resultValues[selectIndex + 1] := projections[selectIndex]:Value()
             NEXT
 
             LOCAL sortValues := NULL AS USUAL[]
@@ -143,10 +106,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF orderOrdinals[orderIndex + 1] > 0
                         sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
                     ELSE
-                        IF context:CorrelatedOrder[orderIndex + 1]
-                            RefreshGroupSubquery(state, group, selectCtx:OrderByClause[orderIndex]:Expression)
-                        ENDIF
-                        sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
+                        sortValues[orderIndex + 1] := orderPlans[orderIndex]:Value()
                     ENDIF
                 NEXT
             ELSEIF implicitOrder

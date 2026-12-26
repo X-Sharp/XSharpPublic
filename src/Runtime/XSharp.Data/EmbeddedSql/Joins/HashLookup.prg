@@ -97,7 +97,7 @@ INTERNAL CLASS SqlJoinHashLookup
                     SqlWorkarea.SkipChecked(rdd, 1)
                 ENDDO
             ENDIF
-        CATCH failure AS Exception WHEN !SqlIndexHelper.IsFatalOrStorageException(failure)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
         END TRY
         RETURN TRUE
@@ -178,7 +178,7 @@ INTERNAL CLASS SqlJoinHashLookup
                 ENDIF
             NEXT
         CATCH failure AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+            IF SqlErrors.IsFatalOrStorageException(failure)
                 THROW
             ENDIF
             RETURN FALSE
@@ -278,7 +278,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN lookup
         CATCH failure AS Exception
-            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+            IF SqlErrors.IsFatalOrStorageException(failure)
                 THROW
             ENDIF
             RETURN NULL

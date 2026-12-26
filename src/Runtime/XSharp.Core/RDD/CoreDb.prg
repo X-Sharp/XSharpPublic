@@ -460,7 +460,9 @@ CLASS XSharp.CoreDb
         ELSE
             // VO Closes the current Workarea
             uiNewArea := oSession:CurrentWorkareaNO
-            oSession:CloseArea(uiNewArea)
+            IF !oSession:CloseArea(uiNewArea) .AND. oSession:GetRDD(uiNewArea) != NULL
+                RETURN FALSE
+            ENDIF
         ENDIF
         oSession:CurrentWorkareaNO := uiNewArea
         IF ret .AND. String.IsNullOrEmpty( cAlias )

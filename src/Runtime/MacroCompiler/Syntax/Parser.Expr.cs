@@ -170,6 +170,9 @@ namespace XSharp.MacroCompiler
                     throw Error(Lt(), ErrorCode.UnterminatedString);
                 case TokenType.INVALID_NUMBER:
                     throw Error(Lt(), ErrorCode.InvalidNumber);
+                case TokenType.INT when _options.Dialect == XSharpDialect.FoxPro &&
+                    La(2) == TokenType.LPAREN && La(3) != TokenType.CAST:
+                    return new IdExpr(ConsumeAndGet());
                 case TokenType.ARRAY:
                 case TokenType.BINARY:
                 case TokenType.CURRENCY:

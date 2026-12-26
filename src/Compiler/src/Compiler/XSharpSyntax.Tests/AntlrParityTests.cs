@@ -785,5 +785,31 @@ namespace XSharp.Syntax.Tests
             }
             return count;
         }
+
+        // ---------------------------------------------------------------- FoxPro: classes with initial values, CATCH TO, EXIT in TRY, [] calls
+
+        /// <summary>FoxPro forms that the transformation handles itself: both parsers give the same tree and the same diagnostics.</summary>
+        [Theory]
+        [InlineData("DEFINE CLASS C AS Custom\r\nPROTECTED P\r\nP = 1\r\nQ = 2\r\nPUBLIC Q\r\nPROTECTED A, B\r\nA = 3\r\na = 4\r\nPROTECTED T AS INT\r\nT = 5\r\nENDDEFINE")]
+        [InlineData("DEFINE CLASS C AS Custom\r\nPROTECTED FIELD F\r\nF = 1\r\nHIDDEN H\r\nH = 2\r\nN = 3\r\nENDDEFINE")]
+        [InlineData("DEFINE CLASS C AS Custom\r\nN = 3\r\nPROCEDURE N_ASSIGN(v)\r\nENDPROC\r\nM = {|x| x + 1}\r\nENDDEFINE")]
+        [InlineData("DEFINE CLASS C AS Custom\r\nN = 3\r\nPROTECTED PROCEDURE _InitProperties() AS VOID\r\nENDPROC\r\nENDDEFINE")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL oErr\r\nTRY\r\nNOP\r\nCATCH TO oErr\r\n? oErr.Message\r\nENDTRY\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nTRY\r\nNOP\r\nCATCH TO oNew WHEN oNew.ErrorNo == 1\r\nTHROW\r\nCATCH TO oNew\r\nNOP\r\nFINALLY\r\nNOP\r\nENDTRY\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nPRIVATE pErr\r\nTRY\r\nNOP\r\nCATCH TO pErr WHEN pErr.ErrorNo == 1\r\nNOP\r\nENDTRY\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL i AS INT\r\nFOR i := 1 TO 3\r\nTRY\r\nEXIT\r\nCATCH\r\nEXIT\r\nEND TRY\r\nNEXT\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nTRY\r\nEXIT\r\nCATCH\r\nNOP\r\nEND TRY\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nLOCAL o, n, u\r\nn = o.Item[1]\r\nu = o.M2[1, m.n] + o.Sub.Item[\"a\"]\r\no.ByRef[@n]\r\n=o.M1[5]\r\no.Remove[2]\r\nRETURN")]
+        [InlineData("FUNCTION F() AS VOID\r\nVAR t := Custom{}\r\nt.Name = \"x\"\r\n? t.Name\r\nRETURN")]
+        public void FoxTransformations_SameAsAntlr(string source)
+        {
+            foreach (var fox in new[] { "-", "+" })
+            {
+                var options = new[] { "memvar+", "allowdot+", "allowoldstyleassignments+", "vo15+", "lb+", "fox1" + fox, "fox2" + fox, "fox3" + fox };
+                var antlr = Transformed(source + "\r\n", "FoxPro", "antlr", options);
+                Assert.DoesNotContain("error XS", antlr);
+                Assert.Equal(antlr, Transformed(source + "\r\n", "FoxPro", "xs", options));
+            }
+        }
     }
 }

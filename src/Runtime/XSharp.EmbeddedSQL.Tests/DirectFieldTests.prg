@@ -53,6 +53,53 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NestedStringCalls(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                FOREACH VAR fox2 IN <LOGIC>{FALSE, TRUE}
+                    RunWithFoxParenArrayAccess({ =>
+                        SELECT RIGHT(LEFT(Label,Qty),1), PADL(STR(Id,1),3,"0"), LEFT(PADR(Label,7),3), ;
+                            RIGHT(REPLICATE(Label,2),5), PADC(SPACE(Id),4,".") FROM bind_rows INTO CURSOR bind_out
+                        VerifyTable(2, "Nested strings", TRUE, {{NULL,"002","alp","lpha",".  ."}, ;
+                            {"t","001","bet","eta",". .."}})
+                        VAR sql := "SELECT Id FROM bind_rows WHERE RIGHT(LEFT(Label,Qty),1)=='t'"
+                        Verify(sql, {{1}}, 3)
+                        SET OPTIMIZE OFF
+                        Verify(sql, {{1}}, 3)
+                        SET OPTIMIZE ON
+                    }, fox2)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NestedStringBoundaries(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                SELECT RIGHT(LEFT(Label,Id),Id), LEFT(STR(Qty,5,2),5), RIGHT(LEFT(Label,Id+1),1), ;
+                    LEFT(IIF(Id=1,RIGHT(Label,1),"z"),1) FROM bind_rows INTO CURSOR bind_out
+                VerifyTable(2, "Separate SQL operands", TRUE, {{"al",NULL,"p","z"},{"b"," 3.25","e",""}})
+                Check.Equal(1908u, Check.ThrowsAny<Error>({ =>
+                    SELECT Id FROM bind_rows WHERE ISNULL(LEFT(STR(Qty,-1),1)) INTO CURSOR bind_out
+                }):SubCode)
+                VAR calls := System.Collections.Generic.List<INT>{}
+                DifferentialTests.Calls := calls
+                TRY
+                    SELECT Id FROM bind_rows WHERE RIGHT(LEFT(Label,SqlParityProbe(Id)), ;
+                        SqlParityProbe(Id+1))=="al" INTO CURSOR bind_out
+                    VerifyTable(1, "Nested callback order", TRUE, {{2}})
+                    Check.Equal("2,3,1,2", String.Join(",", calls))
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+
+                PRIVATE Label := "orange"
+                CREATE CURSOR m (Label C(6))
+                INSERT INTO m VALUES ("alpha")
+                SELECT RIGHT(LEFT(m.Label,2),1) FROM m INTO CURSOR bind_out
+                VerifyTable(1, "Physical M uses the memory variable", TRUE, {{"r"}})
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD RepeatedBinding(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 VAR sql := "SELECT Id FROM bind_rows WHERE Qty IS NULL"
@@ -73,8 +120,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD ProjectionAndOrdering(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>
                 Verify("SELECT p.* FROM bind_rows p ORDER BY 1", {{1,"beta",3.25}, {2,"alpha",NULL}}, 3)
-                Verify("SELECT (p.Id) AS Label, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY Label", ;
+                Verify("SELECT (p.Id) AS RowId, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY RowId", ;
                     {{1,11}, {2,12}}, 1)
+                // VFP sorts by the source Label, even when the projection reuses its name.
+                Verify("SELECT (p.Id) AS Label, p.Id + 10 AS PlusTen FROM bind_rows p ORDER BY Label", ;
+                    {{2,12}, {1,11}}, 2)
                 Verify("SELECT Label FROM bind_rows ORDER BY Id", {{"beta"}, {"alpha"}}, 2)
                 Verify("SELECT 17 AS Hit FROM bind_rows WHERE Qty BETWEEN 3 AND 4", {{17}}, 1)
                 Verify("SELECT Id FROM bind_rows WHERE Qty IS NULL", {{2}}, 2)

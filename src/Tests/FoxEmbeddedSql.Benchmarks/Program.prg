@@ -50,6 +50,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StatementSetup", { warmup, runs => StatementSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MacroStringCounts", { warmup, runs => MacroStringCountsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"NestedStrings", { warmup, runs => NestedStringsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MacroOverloads", { warmup, runs => MacroOverloadsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectFields", { warmup, runs => DirectFieldsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectJoinFields", { warmup, runs => DirectJoinFieldsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingUnionAll", { warmup, runs => StreamingUnionAllBenchmark(warmup, runs) }})
@@ -334,11 +337,31 @@ STATIC FUNCTION MeasureStatement(execute AS Action, resultAlias AS STRING, warmu
 FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
     LOCAL iterations := samples:Count AS INT
     samples:Sort()
-    LOCAL middle := (iterations - iterations % 2) / 2 AS INT
+    LOCAL middle := (INT)(iterations / 2) AS INT
     IF iterations % 2 == 0
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
     RETURN samples[middle]
+
+STATIC FUNCTION MacroOverloadsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL measure := { expression, expected =>
+        Console.WriteLine("  " + expression)
+        LOCAL block AS XSharp._Codeblock
+        VAR elapsed := MeasureStatement({ =>
+            FOR VAR i := 1 TO 200
+                block := MCompile(expression)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF MExec(block) != expected
+                THROW Exception{"Unexpected result for " + expression}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  200 compilations median {elapsed:F3} ms")
+    } AS Action<STRING, USUAL>
+    measure("MOD(-5,3)", 1)
+    measure("TRANSFORM(1,'99')", Transform(1,"99"))
+    measure("XSharp.Core.Functions.MOD(-5,3)", -2)
+    RETURN
 
 STATIC FUNCTION BitmapAccessPrimitivesBenchmark(warmups AS INT, iterations AS INT) AS VOID
     FOREACH VAR pct IN <INT>{1, 90, 100}
@@ -975,7 +998,7 @@ FUNCTION HashKeyBenchmark(warmups AS INT, iterations AS INT, keyCount AS INT, co
     CREATE CURSOR bench_hj_r (Id I, Bucket I)
     // Each right row has one matching probe. Vary only the number and width of stored keys.
     FOR LOCAL i := 0 AS INT TO 4095
-        LOCAL bucket := (i - i % keyCount) / keyCount AS INT
+        LOCAL bucket := (INT)(i / keyCount) AS INT
         INSERT INTO bench_hj_l VALUES (IIF(composite, i % keyCount, i), bucket)
         IF i < 2048
             INSERT INTO bench_hj_r VALUES (i % keyCount, bucket % 4)

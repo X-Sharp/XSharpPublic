@@ -27,8 +27,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlWorkarea.SelectAreaFast(area)
         RETURN
 
-    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS IRdd) AS VOID
-        IF !Object.ReferenceEquals(expected, SqlWorkarea.TryGetRdd(aliasName))
+    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS SqlOwnedCursor) AS VOID
+        IF !expected:InCurrentSession .OR. !Object.ReferenceEquals(expected:Rdd, SqlWorkarea.TryGetRdd(aliasName))
             THROW Error{"SELECT destination changed during execution: " + aliasName}
         ENDIF
         RETURN
@@ -42,18 +42,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
         // stage into a temporary alias and swap only after reading completes.
         VAR existingRdd := outputPlan:OriginalTarget
-        CheckResultTarget(outputPlan:ResultTable, existingRdd)
+        CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
         IF existingRdd != NULL
             outputPlan:ExistingResultArea := existingRdd:Area
             IF !outputPlan:SelfReplacing
-                SqlTableFiles.CloseOwned(existingRdd)
+                outputPlan:OriginalCursor:Close()
                 SelectVacatedArea(outputPlan:ExistingResultArea)
             ENDIF
         ENDIF
 
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        outputPlan:WriteRdd := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
-        outputPlan:CursorCreated := TRUE
+        VAR cursor := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
+        outputPlan:WriteCursor := SqlOwnedCursor{cursor}
         RETURN
 
     PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
@@ -67,12 +67,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !projection:NeedsDynamicType
                 LOOP
             ENDIF
-            VAR inferred := InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
+            VAR inferred := projection:Binding:Column ?? InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
             IF inferred == NULL
                 LOOP
             ENDIF
-            projection:FieldDefinition := inferred
-            projection:NeedsDynamicType := FALSE
+            projection:Binding:Column := inferred
+            projection:Binding:TypeState := SqlProjectionType.Known
             outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
             outputPlan:UnresolvedDynamicCount--
         NEXT
@@ -137,54 +137,35 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FinishSelectRows(state, outputPlan)
         IF outputPlan:SelfReplacing
             // The source set can own and close the original during disposal.
-            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalTarget)
+            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
         ENDIF
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()
 
         VAR resultRdd := outputPlan:WriteRdd
-        CheckResultTarget(outputPlan:WriteAlias, resultRdd)
+        CheckResultTarget(outputPlan:WriteAlias, outputPlan:WriteCursor)
         IF outputPlan:SelfReplacing
             SqlCursor.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
                 outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
         ENDIF
 
         // Set the result table as the current work area, positioned at record 1.
-        ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
+        SqlCursorSchema.ApplyFieldNames(resultRdd, outputPlan:FieldList)
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         SqlWorkarea.GoTopChecked(resultRdd)
         SetSqlTally(outputPlan:WrittenRowCount)
         RETURN
 
-    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, fieldList AS SqlFieldDefinition[], sourceValues AS USUAL[]) AS VOID
-        SqlWorkarea.AppendChecked(resultRdd, TRUE)
-        FOR LOCAL i := 1 AS INT TO sourceValues:Length
-            // Explicitly set the null bit; append defaults vary by field type and RDD.
-            VAR fieldType := fieldList[i]:FieldType
-            VAR val := sourceValues[i]
-            IF IsNil(val) .OR. val:IsNull
-                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
-            ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
-                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
-            ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
-                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
-                    System.Globalization.CultureInfo.InvariantCulture))
-            ELSEIF fieldType == DbFieldType.DateTime .AND. UsualType(val) == __UsualType.Date
-                VAR d := (DATE)val
-                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
-            ELSEIF fieldType == DbFieldType.Number .AND. UsualType(val) == __UsualType.String .AND. ;
-                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
-                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
-                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
-            ELSE
-                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
-            ENDIF
+    PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]
+        VAR fields := SqlFieldDefinition[]{ALen(schema)}
+        FOR LOCAL position := 1 AS INT TO fields:Length
+            fields[position] := SqlFieldDefinition.FromLegacy(schema[position])
         NEXT
-        RETURN
+        RETURN fields
 
     STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
         VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
-        AppendSelectResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
+        SqlCursor.AppendResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
         RETURN
 
 END CLASS

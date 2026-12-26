@@ -33,16 +33,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
             LOCAL valueNeedsRefresh := PrepareSubqueryExpression(subqueryExpression:ValueExpression, ;
                 outerScope, mode, subqueryResults) AS LOGIC
-            LOCAL subqueryNeedsRefresh := FALSE AS LOGIC
-            IF subqueryExpression:IsScalar()
-                subqueryNeedsRefresh := PrepareScalarSubquery(subqueryExpression, outerScope, mode, subqueryResults)
-            ELSEIF subqueryExpression:IsExists()
-                subqueryNeedsRefresh := PrepareExistsSubquery(subqueryExpression, outerScope, mode, subqueryResults)
-            ELSEIF subqueryExpression:IsIn()
-                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerScope, mode, subqueryResults, "IN")
-            ELSEIF subqueryExpression:IsQuantified()
-                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerScope, mode, subqueryResults, "Quantified")
-            ENDIF
+            VAR subqueryNeedsRefresh := PrepareSubquery(subqueryExpression, outerScope, mode, subqueryResults)
             RETURN valueNeedsRefresh .OR. subqueryNeedsRefresh
         ENDIF
 
@@ -50,6 +41,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         expression:ForEachChild({ child => ;
             needsRefresh := PrepareSubqueryExpression(child, outerScope, mode, subqueryResults) .OR. needsRefresh })
         RETURN needsRefresh
+
+    PRIVATE STATIC METHOD PrepareSubquery(expression AS SqlSubqueryExpressionContext, ;
+        outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        IF expression:IsScalar()
+            RETURN PrepareScalarSubquery(expression, outerScope, mode, subqueryResults)
+        ELSEIF expression:IsExists()
+            RETURN PrepareExistsSubquery(expression, outerScope, mode, subqueryResults)
+        ELSEIF expression:IsIn() .OR. expression:IsQuantified()
+            RETURN PrepareValueListSubquery(expression, outerScope, mode, subqueryResults, IIF(expression:IsIn(), "IN", "Quantified"))
+        ENDIF
+        RETURN FALSE
 
     PRIVATE STATIC METHOD ShouldSkipSubqueryPreparation(query AS FoxSelectContext, isPrepared AS LOGIC, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
@@ -114,9 +117,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
-        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException .OR. ;
-            (failure IS Error VAR err .AND. !SqlIndexHelper.IsFatalOrStorageException(err) .AND. ;
-             (err:SubCode == 2159u .OR. err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV))
+        IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)
+            VAR code := (SqlErrorCode)err:SubCode
+            RETURN code == SqlErrorCode.UnsupportedConversion .OR. code == SqlErrorCode.OperatorOperandMismatch .OR. ;
+                   code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.InvalidFunctionArgument .OR. ;
+                   code == SqlErrorCode.InvalidWhereClause .OR. code == SqlErrorCode.CastDoesNotAcceptNull .OR. ;
+                   code == SqlErrorCode.DivisionByZero .OR. code == SqlErrorCode.PowerDomain .OR. ;
+                   code == SqlErrorCode.CurrencyOutOfRange .OR. code == SqlErrorCode.NumericOverflow .OR. ;
+                   err:Gencode == Gencode.EG_NUMOVERFLOW .OR. err:Gencode == Gencode.EG_ZERODIV
+        ENDIF
+        RETURN failure IS ArithmeticException .OR. failure IS FormatException .OR. failure IS InvalidCastException
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
@@ -142,7 +152,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF scalarQuery:SelectList:Count != 1
-            THROW Error{"Scalar subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         IF shouldDefer
             result:Value := NULL
@@ -173,7 +183,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         NEXT
         IF existsAggregates:Count > 0
-            THROW Error{"Aggregate expressions in EXISTS subqueries are not supported"}
+            THROW SqlErrors.Create(SqlErrorCode.InvalidSubquery, "Aggregate expressions in EXISTS subqueries are not supported")
         ENDIF
         RETURN
 
@@ -181,7 +191,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR existsQuery := expression:Subquery
-        ValidateNoAggregatesInExistsQuery(existsQuery)
 
         VAR result := subqueryResults:GetOrCreate(expression)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
@@ -214,7 +223,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF subquery:SelectList:Count != 1
-            THROW Error{shortKind + " subquery must return exactly one column"}
+            THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
         IF shouldDefer
             result:Values := List<USUAL>{}

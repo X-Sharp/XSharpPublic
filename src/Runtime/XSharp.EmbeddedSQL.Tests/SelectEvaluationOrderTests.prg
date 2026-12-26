@@ -34,6 +34,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD CompleteRows(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                INSERT INTO se_rows VALUES (3, 0, .NULL.)
+                SELECT DISTINCT COUNT(*) AS hits FROM se_rows GROUP BY id INTO CURSOR se_result
+                VerifyTable(1, "Streaming groups", TRUE, {{1}})
+                SELECT DISTINCT COUNT(*) AS hits FROM se_rows GROUP BY qty ORDER BY hits DESC INTO CURSOR se_result
+                VerifyTable(2, "Buffered groups", TRUE, {{2}, {1}})
+                SELECT DISTINCT TOP 1 qty, id FROM se_rows ORDER BY qty, id INTO CURSOR se_result
+                VerifyTable(1, "Top distinct", TRUE, {{0, 2}})
+                SELECT TOP 1 id FROM se_rows ORDER BY qty INTO CURSOR se_result
+                VerifyTable(2, "Top ties", TRUE, {{2}, {3}})
+                SELECT id FROM se_outer WHERE NOT EXISTS (SELECT id FROM se_rows WHERE qty=9) INTO CURSOR se_result
+                VerifyTable(1, "Empty EXISTS", TRUE, {{1}})
+                Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT id FROM se_outer WHERE id=(SELECT id FROM se_rows WHERE qty=0) INTO CURSOR se_result")
+                })
+                SELECT id FROM se_outer WHERE id IN (SELECT id FROM se_rows WHERE qty=1) INTO CURSOR se_result
+                VerifyTable(1, "Membership after scalar failure", TRUE, {{1}})
+            })
+            RETURN
+
         PRIVATE STATIC METHOD Verify(sql AS STRING, fails := FALSE AS LOGIC) AS VOID
             VAR area := RuntimeState.Workareas:CurrentWorkarea
             VAR count := RuntimeState.Workareas:OpenAliases:Count

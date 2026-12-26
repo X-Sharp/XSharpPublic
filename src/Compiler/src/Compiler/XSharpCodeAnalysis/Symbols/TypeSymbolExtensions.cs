@@ -468,6 +468,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             return false;
         }
 
+        public static bool HasMethods(this TypeSymbol type, string name)
+        {
+            for (var sym = type; sym is { }; sym = sym.BaseTypeNoUseSiteDiagnostics)
+            {
+                foreach (var member in sym.GetMembers(name))
+                {
+                    if (member is MethodSymbol)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public static bool NeedAccessToLocals(this MethodSymbol method, out bool writeAccess)
         {
             var attrs = method.GetAttributes();

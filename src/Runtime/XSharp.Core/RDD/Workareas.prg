@@ -159,23 +159,15 @@ ABSTRACT CLASS XSharp.RDD.Workareas
         // which returns FALSE when the area involved is not open
         BEGIN LOCK RDDs
             RuntimeState.LastRddError := NULL
-            FOREACH VAR element IN Aliases
-                VAR nArea := element:Value
-                IF RDDs:TryGetValue(nArea, OUT VAR oRdd) .AND. oRdd != NULL
-                    TRY
-                        IF ! oRdd:Close()
-                            lResult := FALSE
-                        ENDIF
-                    CATCH e AS Exception
-                        lResult := FALSE
-                        RuntimeState.LastRddError  := e
-                    END TRY
+            FOREACH VAR element IN Aliases:ToArray()
+                IF !SELF:CloseRegisteredArea(element:Value)
+                    lResult := FALSE
                 ENDIF
             NEXT
-            RDDs:Clear()
-            Aliases:Clear()
-            cargo:Clear()
-            iCurrentWorkarea := 1
+            IF RDDs:IsEmpty
+                cargo:Clear()
+                iCurrentWorkarea := 1
+            ENDIF
         END LOCK
         RETURN lResult
 
@@ -207,31 +199,31 @@ ABSTRACT CLASS XSharp.RDD.Workareas
         IF !SELF:CanClose(nArea)
             RETURN FALSE
         ENDIF
-        LOCAL lResult := FALSE AS LOGIC
-        IF IsValidArea(nArea)
-            BEGIN LOCK RDDs
-                //RuntimeState.LastRddError  := NULL
-                IF RDDs:TryGetValue(nArea, out var oRdd)
-                    IF oRdd != NULL_OBJECT
-                        TRY
-                            lResult := oRdd:Close()
-                            Aliases:TryRemove(oRdd:Alias, out null)
-                            // Remove from Global Thread-Wide list
-                            Workareas._Remove(oRdd)
-                        CATCH e AS Exception
-                            lResult			:= FALSE
-                            RuntimeState.LastRddError 	:= e
-                        END TRY
-                    ENDIF
-                    RDDs:TryRemove(nArea, out null)
-                ELSE
-                    lResult        := FALSE
-                ENDIF
+        BEGIN LOCK RDDs
+            RETURN IsValidArea(nArea) .AND. SELF:CloseRegisteredArea(nArea)
+        END LOCK
 
-                SELF:SetCargo(nArea, NULL)
-            END LOCK
+    PRIVATE METHOD CloseRegisteredArea(nArea AS DWORD) AS LOGIC
+        IF !RDDs:TryGetValue(nArea, OUT VAR driver) .OR. driver == NULL
+            RETURN FALSE
         ENDIF
-        RETURN lResult
+        LOCAL closed := FALSE AS LOGIC
+        TRY
+            closed := driver:Close()
+        CATCH e AS Exception
+            RuntimeState.LastRddError := e
+        END TRY
+        IF !closed
+            VAR owner := IIF(driver IS WrapperRDD, driver:Info(DBI_RDD_OBJECT, NULL), driver)
+            IF owner IS Workarea VAR area .AND. area:ClosePending
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        Aliases:TryRemove(driver:Alias, OUT NULL)
+        Workareas._Remove(driver)
+        RDDs:TryRemove(nArea, OUT NULL)
+        SELF:SetCargo(nArea, NULL)
+        RETURN closed
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseArea_2/*" />
     PUBLIC METHOD CloseArea(oRDD AS IRdd) AS LOGIC

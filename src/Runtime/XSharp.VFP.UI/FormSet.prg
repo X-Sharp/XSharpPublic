@@ -24,6 +24,10 @@ BEGIN NAMESPACE XSharp.VFP.UI
 /// <see cref="SetAll"/> broadcasts a property assignment to all forms and their child controls.
 /// </summary>
 PARTIAL CLASS FormSet IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner
+    /// <summary>
+    /// The name of the object. <c>CREATEOBJECT()</c> fills it with the name of the class.
+    /// </summary>
+    PROPERTY Name AS STRING AUTO := ""
 
     /// <summary>
     /// Raw insertion-order list of form objects. Used by generated code. Access individual forms via <see cref="Forms"/> (which returns them in the reverse order VFP expects).

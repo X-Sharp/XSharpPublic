@@ -41,7 +41,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         SELF:Result := output
         SELF:Kind := kind
         SqlEngine.ExecuteSelect(SELF:Query, SELF, SELF:_outerScope)
-        IF output:IsPrepared
+        IF output:Execution:IsPrepared
             RETURN NULL
         ENDIF
         VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
@@ -51,7 +51,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         RETURN result
 
     INTERNAL METHOD Complete() AS VOID
-        SELF:Result:IsPrepared := TRUE
+        SELF:Result:Execution:IsPrepared := TRUE
         SWITCH SELF:Kind
         CASE SqlInMemorySubqueryKind.Exists
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
@@ -84,7 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             VAR cursor := execution?:Execute(result, kind)
             // Both the in-memory scan and a joined SELECT can prepare the result directly.
-            IF !result:IsPrepared
+            IF !result:Execution:IsPrepared
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
                     ReadScalarSubquery(cursor, result, execution:RawValues)
@@ -102,10 +102,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         ReadValueListSubquery(cursor, result, shortKind)
                     ENDIF
                 END SWITCH
-                result:IsPrepared := TRUE
+                result:Execution:IsPrepared := TRUE
             ENDIF
             IF memoKey != NULL
-                result:ScalarMemo:StoreValue(memoKey, result:Value)
+                result:Strategy:ScalarMemo:StoreValue(memoKey, result:Value)
             ENDIF
         CATCH failure AS Exception
             statementFailure := failure

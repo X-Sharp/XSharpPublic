@@ -42,7 +42,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             needsRefresh := PrepareSubqueryExpression(child, outerScope, mode, subqueryResults) .OR. needsRefresh })
         RETURN needsRefresh
 
-    PRIVATE STATIC METHOD PrepareSubquery(expression AS SqlSubqueryExpressionContext, ;
+    INTERNAL STATIC METHOD PrepareSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF expression:IsScalar()
@@ -71,14 +71,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD DeferCorrelatedSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS LOGIC
         PrepareCorrelatedEvaluator(expression, outerScope, result)
-        result:IsPrepared := TRUE
-        RETURN !result:HasDecorrelatedEvaluator .OR. ;
-            (result:ScalarEvaluator != NULL .AND. !result:ScalarEvaluator:IsCardinalitySafe)
+        result:Execution:IsPrepared := TRUE
+        RETURN !result:Strategy:HasDecorrelatedEvaluator .OR. ;
+            (result:Strategy:ScalarEvaluator != NULL .AND. !result:Strategy:ScalarEvaluator:IsCardinalitySafe)
 
     PRIVATE STATIC METHOD PrepareCorrelatedEvaluator(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS VOID
         VAR query := expression:Subquery
-        IF result:HasDecorrelatedEvaluator .OR. result:ScalarMemo != NULL .OR. !CanOptimizeSubqueries(outerScope) .OR. ;
+        IF result:Strategy:HasDecorrelatedEvaluator .OR. result:Strategy:ScalarMemo != NULL .OR. !CanOptimizeSubqueries(outerScope) .OR. ;
            !HasStableQueryExpressions(query, SqlReuseScope.Correlated, expression:IsExists())
             RETURN
         ENDIF
@@ -86,23 +86,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // expressions no outer row reaches. Publish only a complete evaluator.
         TRY
             IF expression:IsScalar()
-                result:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(query, outerScope)
-                IF result:ScalarEvaluator != NULL
+                result:Strategy:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(query, outerScope)
+                IF result:Strategy:ScalarEvaluator != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarPlans)
                 ELSE
-                    result:ScalarMemo := TryCreateCorrelatedScalarMemo(query, outerScope)
-                    IF result:ScalarMemo != NULL
+                    result:Strategy:ScalarMemo := TryCreateCorrelatedScalarMemo(query, outerScope)
+                    IF result:Strategy:ScalarMemo != NULL
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
                     ENDIF
                 ENDIF
             ELSEIF expression:IsExists()
-                result:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(query, outerScope)
-                IF result:ExistsEvaluator != NULL
+                result:Strategy:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(query, outerScope)
+                IF result:Strategy:ExistsEvaluator != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
                 ENDIF
             ELSEIF expression:IsIn() .OR. expression:IsQuantified()
-                result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerScope)
-                IF result:InEvaluator != NULL
+                result:Strategy:BindMembership(TryCreateCorrelatedInEvaluator(expression, outerScope), expression:IsQuantified())
+                IF result:Strategy:InEvaluator != NULL
                     IF expression:IsQuantified()
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedQuantifiedPlans)
                     ELSE
@@ -133,21 +133,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR scalarQuery := expression:Subquery
         VAR result := subqueryResults:GetOrCreate(expression)
-        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ScalarEvaluator != NULL
-            IF !result:ScalarEvaluator:IsCardinalitySafe
-                result:ScalarEvaluator:CheckCardinality()
-            ENDIF
+        IF result:Strategy:HandlesRefresh(mode)
             RETURN FALSE
         ENDIF
-        VAR scalarMemo := result:ScalarMemo
+        VAR scalarMemo := result:Strategy:ScalarMemo
         LOCAL memoKeyBuffer := NULL AS USUAL[]
         VAR probeFirst := scalarMemo != NULL .AND. mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. ;
-            result:IsPrepared .AND. outerScope != NULL .AND. scalarMemo:ValidatedScope == outerScope
+            result:Execution:IsPrepared .AND. outerScope != NULL .AND. scalarMemo:ValidatedScope == outerScope
         IF probeFirst .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR cachedValue)
             result:Value := cachedValue
             RETURN TRUE
         ENDIF
-        IF ShouldSkipSubqueryPreparation(scalarQuery, result:IsPrepared, outerScope, mode, ;
+        IF ShouldSkipSubqueryPreparation(scalarQuery, result:Execution:IsPrepared, outerScope, mode, ;
             OUT VAR scalarCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
@@ -165,11 +162,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // A miss already captured the key to store after successful execution.
         IF scalarMemo != NULL .AND. !probeFirst .AND. scalarMemo:TryGetValue(OUT memoKeyBuffer, OUT VAR memoValue)
             result:Value := memoValue
-            result:IsPrepared := TRUE
+            result:Execution:IsPrepared := TRUE
             RETURN TRUE
         ENDIF
 
-        result:IsPrepared := FALSE
+        result:Execution:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
         ExecuteSubquery(scalarQuery, SqlInMemorySubqueryKind.Scalar, outerScope, scalarCorrelated, result, memoKeyBuffer)
         RETURN scalarCorrelated
@@ -193,10 +190,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR existsQuery := expression:Subquery
 
         VAR result := subqueryResults:GetOrCreate(expression)
-        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
+        IF result:Strategy:HandlesRefresh(mode)
             RETURN FALSE
         ENDIF
-        IF ShouldSkipSubqueryPreparation(existsQuery, result:IsPrepared, outerScope, mode, ;
+        IF ShouldSkipSubqueryPreparation(existsQuery, result:Execution:IsPrepared, outerScope, mode, ;
             OUT VAR existsCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
@@ -205,7 +202,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN DeferCorrelatedSubquery(expression, outerScope, result)
         ENDIF
 
-        result:IsPrepared := FALSE
+        result:Execution:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
         ExecuteSubquery(existsQuery, SqlInMemorySubqueryKind.Exists, outerScope, existsCorrelated, result)
         RETURN existsCorrelated
@@ -215,10 +212,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         subqueryResults AS SqlSubqueryResultStore, shortKind AS STRING) AS LOGIC
         VAR subquery := expression:Subquery
         VAR result := subqueryResults:GetOrCreate(expression)
-        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:InEvaluator != NULL
+        IF result:Strategy:HandlesRefresh(mode)
             RETURN FALSE
         ENDIF
-        IF ShouldSkipSubqueryPreparation(subquery, result:IsPrepared, outerScope, mode, ;
+        IF ShouldSkipSubqueryPreparation(subquery, result:Execution:IsPrepared, outerScope, mode, ;
             OUT VAR isCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
@@ -230,7 +227,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN DeferCorrelatedSubquery(expression, outerScope, result)
         ENDIF
 
-        result:IsPrepared := FALSE
+        result:Execution:IsPrepared := FALSE
         result:StaticValues := !isCorrelated .AND. subqueryResults:StableSelect
         ExecuteSubquery(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result, NULL, shortKind)
         RETURN isCorrelated

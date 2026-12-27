@@ -147,8 +147,8 @@ INTERNAL CLASS SqlExpressionPlan
     PRIVATE METHOD GetScalarValue() AS USUAL
         IF SELF:SubqueryResults != NULL
             VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "Scalar")
-            IF result:ScalarEvaluator != NULL
-                RETURN result:ScalarEvaluator:Evaluate()
+            IF result:Strategy:ScalarEvaluator != NULL
+                RETURN result:Strategy:ScalarEvaluator:Evaluate()
             ENDIF
             RETURN result:Value
         ENDIF
@@ -157,8 +157,8 @@ INTERNAL CLASS SqlExpressionPlan
     PRIVATE METHOD GetExistsHasRows() AS LOGIC
         IF SELF:SubqueryResults != NULL
             VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "EXISTS")
-            IF result:ExistsEvaluator != NULL
-                RETURN result:ExistsEvaluator:HasRows()
+            IF result:Strategy:ExistsEvaluator != NULL
+                RETURN result:Strategy:ExistsEvaluator:HasRows()
             ENDIF
             RETURN result:HasRows
         ENDIF
@@ -767,8 +767,8 @@ INTERNAL CLASS SqlExpressionPlan
                 IF inResult == NULL
                     RETURN SELF:MembershipState(candidate, SELF:Subquery:Values, FALSE)
                 ENDIF
-                IF inResult:InEvaluator != NULL
-                    RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
+                IF inResult:Strategy:InEvaluator != NULL
+                    RETURN inResult:Strategy:InEvaluator:Evaluate(candidate, SELF:Negated)
                 ENDIF
                 RETURN SELF:MembershipState(candidate, inResult:Values, inResult:StaticValues, IsMixedMembership(candidate, inResult))
             ENDIF
@@ -862,13 +862,11 @@ INTERNAL CLASS SqlExpressionPlan
             LOCAL remaining := 0 AS INT
             VAR order := XTokenType.EQ
             LOCAL operands := IIF(result != NULL, result:Values, SELF:Subquery:Values) AS IEnumerable<USUAL>
-            IF result?:InEvaluator != NULL
+            IF result?:Strategy:InEvaluator != NULL
                 IF membershipOp .OR. (isAll .AND. SELF:Op == XTokenType.POUND)
-                    RETURN result:InEvaluator:Evaluate(leftValue, isAll)
+                    RETURN result:Strategy:InEvaluator:Evaluate(leftValue, isAll)
                 ENDIF
-                // Only a single correlated branch can supply quantified extrema.
-                VAR correlated := (SqlCorrelatedInEvaluator)result:InEvaluator
-                IF !correlated:TryGetBucket(OUT VAR bucket)
+                IF !result:Strategy:Quantified:TryGetBucket(OUT VAR bucket)
                     RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
                 ENDIF
                 operands := bucket:MultipleValues

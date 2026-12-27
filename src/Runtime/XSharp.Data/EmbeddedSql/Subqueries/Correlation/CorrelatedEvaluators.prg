@@ -84,7 +84,11 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
         RETURN
 END CLASS
 
-INTERNAL CLASS SqlCorrelatedInEvaluator IMPLEMENTS ISqlMembership
+INTERNAL INTERFACE ISqlQuantifiedLookup
+    METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
+END INTERFACE
+
+INTERNAL CLASS SqlCorrelatedInEvaluator IMPLEMENTS ISqlMembership, ISqlQuantifiedLookup
     PRIVATE _probe AS SqlCorrelatedKeyProbe
     PRIVATE _buckets AS SqlHashMap<SqlMembershipBucket>
     PRIVATE _branches AS ISqlMembership[]
@@ -98,7 +102,7 @@ INTERNAL CLASS SqlCorrelatedInEvaluator IMPLEMENTS ISqlMembership
         SELF:_branches := branches
         RETURN
 
-    INTERNAL METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
+    PUBLIC METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
         VAR probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNullKey)
         IF hasNullKey
             bucket := NULL

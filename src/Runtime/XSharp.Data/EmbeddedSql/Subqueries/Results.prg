@@ -35,7 +35,62 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL Lookup AS ISqlCandidateLookup
 END CLASS
 
-/// Runtime result values for one subquery expression node during a single query execution.
+INTERNAL STRUCTURE SqlSubqueryStrategy
+    INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
+    INTERNAL InEvaluator AS ISqlMembership
+    INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
+    INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
+    INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
+    INTERNAL InMemoryPlanUnavailable AS LOGIC
+    INTERNAL Quantified AS ISqlQuantifiedLookup
+
+    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
+
+    // A decorrelated scalar may still need a cardinality check for the current outer key.
+    INTERNAL METHOD HandlesRefresh(mode AS SqlSubqueryPreparationMode) AS LOGIC
+        IF mode != SqlSubqueryPreparationMode.RefreshCorrelated .OR. !SELF:HasDecorrelatedEvaluator
+            RETURN FALSE
+        ENDIF
+        IF SELF:ScalarEvaluator != NULL .AND. !SELF:ScalarEvaluator:IsCardinalitySafe
+            SELF:ScalarEvaluator:CheckCardinality()
+        ENDIF
+        RETURN TRUE
+
+    INTERNAL METHOD BindMembership(lookup AS ISqlMembership, quantified AS LOGIC) AS VOID
+        IF quantified
+            SELF:Quantified := lookup ASTYPE ISqlQuantifiedLookup
+            IF SELF:Quantified == NULL
+                RETURN
+            ENDIF
+        ENDIF
+        SELF:InEvaluator := lookup
+        RETURN
+END STRUCTURE
+
+INTERNAL STRUCTURE SqlSubqueryExecution
+    INTERNAL IsPrepared AS LOGIC
+    INTERNAL GroupState AS SqlSelectExecutionState
+    PRIVATE LastGroup AS SqlAggregateGroup
+
+    // Aliases compile to their original expression. Refresh that node on its first
+    // read in a group, or on every input row when evaluating an aggregate argument.
+    INTERNAL METHOD RefreshGroup(expression AS SqlSubqueryExpressionContext) AS VOID
+        VAR state := SELF:GroupState
+        VAR group := state:GroupScope:CurrentGroup
+        IF group != NULL
+            IF group == SELF:LastGroup
+                RETURN
+            ENDIF
+            IF group:SourceRecordNumbers != NULL
+                SqlRowPosition.Restore(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
+            ENDIF
+        ENDIF
+        SqlEngine.PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+        SELF:LastGroup := group
+        RETURN
+END STRUCTURE
+
+/// Runtime result values for one expression in this statement.
 INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
     INTERNAL Value AS USUAL
@@ -56,17 +111,8 @@ INTERNAL CLASS SqlSubqueryResult
         END SET
     END PROPERTY
     INTERNAL StaticValues AS LOGIC
-    INTERNAL IsPrepared AS LOGIC
-    INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
-    INTERNAL InEvaluator AS ISqlMembership
-    INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
-    INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
-    INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
-    INTERNAL InMemoryPlanUnavailable AS LOGIC
-    INTERNAL GroupState AS SqlSelectExecutionState
-    INTERNAL LastGroup AS SqlAggregateGroup
-
-    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
+    INTERNAL Strategy AS SqlSubqueryStrategy
+    INTERNAL Execution AS SqlSubqueryExecution
 END CLASS
 
 /// Per-execution storage mapping parsed subquery AST nodes to their prepared runtime results,
@@ -94,9 +140,9 @@ INTERNAL CLASS SqlSubqueryResultStore
         RETURN SELF:_results:TryGetValue(expression, OUT result)
 
     INTERNAL METHOD GetRequired(expression AS SqlSubqueryExpressionContext, kind AS STRING) AS SqlSubqueryResult
-        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:IsPrepared
-            IF result:GroupState != NULL
-                SqlEngine.RefreshGroupSubquery(expression, result)
+        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:Execution:IsPrepared
+            IF result:Execution:GroupState != NULL
+                result:Execution:RefreshGroup(expression)
             ENDIF
             RETURN result
         ENDIF

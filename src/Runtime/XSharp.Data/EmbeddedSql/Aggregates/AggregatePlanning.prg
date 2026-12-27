@@ -50,23 +50,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN groupItem
 
-    // Aliases compile to their original expression. Refresh that node on its first
-    // read in a group, or on every input row when evaluating an aggregate argument.
-    INTERNAL STATIC METHOD RefreshGroupSubquery(expression AS SqlSubqueryExpressionContext, result AS SqlSubqueryResult) AS VOID
-        VAR state := result:GroupState
-        VAR group := state:GroupScope:CurrentGroup
-        IF group != NULL
-            IF group == result:LastGroup
-                RETURN
-            ENDIF
-            IF group:SourceRecordNumbers != NULL
-                SqlRowPosition.Restore(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
-            ENDIF
-        ENDIF
-        PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
-        result:LastGroup := group
-        RETURN
-
     // Keep the original argument for result names and metadata.
     PRIVATE STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
         IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
@@ -233,7 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 state:AggregationContext:NeedsSourcePositions := TRUE
             ENDIF
-            state:SubqueryResults:GetOrCreate(node):GroupState := state
+            state:SubqueryResults:GetOrCreate(node):Execution:GroupState := state
         ENDIF
         RETURN
 END CLASS

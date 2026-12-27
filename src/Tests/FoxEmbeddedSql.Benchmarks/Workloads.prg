@@ -2961,7 +2961,7 @@ FUNCTION InMemoryCorrelatedScalarBenchmark(warmups AS INT, iterations AS INT) AS
     ENDIF
     OrdSetFocus(0)
     LOCAL query := "SELECT COUNT(*) AS MatchCount FROM imcs_outer o WHERE (" + ;
-        "SELECT MAX(i.Amt) - o.Discount FROM imcs_inner i WHERE i.Status = 'OPEN' AND i.Amt > o.MinAmt) >= 100 INTO CURSOR ImcsBenchResult" AS STRING
+        "SELECT MAX(i.Amt) FROM imcs_inner i WHERE i.Status = 'OPEN' AND i.Amt > o.MinAmt) - o.Discount >= 100 INTO CURSOR ImcsBenchResult" AS STRING
     ReportBenchmark(query, "ImcsBenchResult", warmups, iterations, ;
         { => VerifyResultCount(150) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryScalarExecutions") })
     DbCloseArea("imcs_inner")

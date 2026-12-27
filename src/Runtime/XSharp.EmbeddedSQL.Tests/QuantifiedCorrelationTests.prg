@@ -63,6 +63,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     {FALSE,FALSE,TRUE}, {FALSE,FALSE,TRUE}, {NULL,NULL,NULL}, same}, 3, extrema)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MixedRefreshCapabilities(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                __SqlSelect(SelectKeys + "p.Item IN" + Choices + " OR p.Item > ALL" + Choices + ;
+                    " ORDER BY p.Seq INTO CURSOR qc_mix")
+                VerifyTable(4, "Membership and quantified empty sets", TRUE, {{1},{4},{5},{7}})
+            })
+            RETURN
+
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD TruthTables(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>

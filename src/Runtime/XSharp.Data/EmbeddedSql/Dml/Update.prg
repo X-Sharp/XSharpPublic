@@ -149,13 +149,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
                 IF analysis:ScalarSubquery != NULL
                     VAR result := plan:SubqueryResults:GetRequired(analysis:ScalarSubquery, "Scalar")
-                    IF assignment:NeedsSubqueryRefresh .OR. result:ScalarEvaluator != NULL
+                    IF assignment:NeedsSubqueryRefresh .OR. result:Strategy:ScalarEvaluator != NULL
                         // Resolve even a decorrelated probe against the original key. The
                         // remaining SET expression still reads fields in assignment order.
                         plan:SetScalar := analysis:ScalarSubquery
                         plan:SetResult := result
-                        plan:SetEvaluator := result:ScalarEvaluator
-                        result:ScalarEvaluator := NULL
+                        plan:SetEvaluator := result:Strategy:ScalarEvaluator
+                        result:Strategy:ScalarEvaluator := NULL
                         assignment:NeedsSubqueryRefresh := FALSE
                     ENDIF
                 ENDIF
@@ -255,7 +255,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlWriteTarget.Position(targetRdd, pending:Record)
                     IF plan:SetResult != NULL
                         plan:SetResult:Value := pending:Scalar
-                        plan:SetResult:IsPrepared := pending:Failure == NULL
+                        plan:SetResult:Execution:IsPrepared := pending:Failure == NULL
                     ENDIF
                     ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
                 NEXT

@@ -204,14 +204,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
-        IF result:InMemoryPlanUnavailable .OR. !IsSimpleInMemorySubquery(query, kind, ignoreUnionBranches)
+        IF result:Strategy:InMemoryPlanUnavailable .OR. !IsSimpleInMemorySubquery(query, kind, ignoreUnionBranches)
             RETURN FALSE
         ENDIF
 
         VAR rawInnerTable := (STRING)query:TableList[0]
         VAR reserved := IIF(correlated .AND. outerScope != NULL, outerScope:CollectAllTableNames(), NULL)
         IF reserved == NULL .OR. !IsSourceTableName(reserved, rawInnerTable)
-            VAR cachedPlan := result:InMemoryPlan
+            VAR cachedPlan := result:Strategy:InMemoryPlan
             IF cachedPlan == NULL
                 IF !SqlWorkAreaScope.TryEnter(rawInnerTable, OUT VAR buildAreaScope, OUT VAR buildRdd)
                     RETURN FALSE
@@ -222,14 +222,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, rawInnerTable, buildRdd, ;
                         liveNulls, OUT cachedPlan, outerScope, ;
                         correlated .AND. outerScope?:HasVolatileExpressions == TRUE)
-                        result:InMemoryPlanUnavailable := TRUE
+                        result:Strategy:InMemoryPlanUnavailable := TRUE
                         RETURN FALSE
                     ENDIF
                     IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
                        cachedPlan:AggregationContext?:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
                         cachedPlan:Lookup := TemporaryCorrelation(query, outerScope, aliasScope)
                     ENDIF
-                    result:InMemoryPlan := cachedPlan
+                    result:Strategy:InMemoryPlan := cachedPlan
                 FINALLY
                     buildAreaScope:Restore()
                 END TRY
@@ -266,7 +266,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         TRY
             IF plan:BoundSource != NULL .AND. !Object.ReferenceEquals(plan:BoundSource, innerRdd)
-                result:InMemoryPlan := NULL
+                result:Strategy:InMemoryPlan := NULL
                 RETURN FALSE
             ENDIF
             RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
@@ -384,7 +384,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             result:Values := values
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
         END SWITCH
-        result:IsPrepared := TRUE
+        result:Execution:IsPrepared := TRUE
         RETURN TRUE
 
     PRIVATE STATIC METHOD AccumulateInMemorySubqueryRow(plan AS SqlInMemorySubqueryPlan, ;

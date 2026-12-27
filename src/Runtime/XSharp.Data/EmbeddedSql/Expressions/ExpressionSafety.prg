@@ -181,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF expression IS SqlSubqueryExpressionContext VAR subquery
             // A failed speculative plan may still need to execute for each row.
             RETURN purpose == SqlPredicateUse.Candidate .AND. results != NULL .AND. results:TryGet(subquery, OUT VAR result) .AND. ;
-                result:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
+                result:Execution:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
                 CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
             VAR field := SqlFieldBinding.EarlyExitField(list:ValueExpression, aliases)
@@ -211,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // A later indexed conjunct must not hide an incompatible IN comparison.
     PRIVATE STATIC METHOD CanSkipMembership(fieldType AS STRING, result AS SqlSubqueryResult) AS LOGIC
-        IF fieldType == NULL .OR. result:InEvaluator != NULL
+        IF fieldType == NULL .OR. result:Strategy:InEvaluator != NULL
             RETURN fieldType != NULL
         ENDIF
         IF result:Values == NULL
@@ -283,8 +283,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN NULL
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar() .AND. ;
-               results != NULL .AND. results:TryGet(scalar, OUT VAR result) .AND. result:IsPrepared
-            IF result:ScalarEvaluator != NULL .AND. !result:ScalarEvaluator:IsCardinalitySafe
+               results != NULL .AND. results:TryGet(scalar, OUT VAR result) .AND. result:Execution:IsPrepared
+            IF result:Strategy:ScalarEvaluator != NULL .AND. !result:Strategy:ScalarEvaluator:IsCardinalitySafe
                 RETURN NULL
             ENDIF
             RETURN result:ResultFieldDefinition?:TypeCode

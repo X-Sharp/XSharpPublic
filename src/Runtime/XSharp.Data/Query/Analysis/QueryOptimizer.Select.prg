@@ -49,7 +49,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF predicate == NULL .OR. predicate:Kind != SqlExpressionPlanKind.InOp .OR. ;
                subquery:IsNegated != negated .OR. predicate:SubqueryResults == NULL .OR. ;
                !predicate:SubqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:StaticValues .OR. ;
-               !result:IsPrepared .OR. result:Values == NULL .OR. ;
+               !result:Execution:IsPrepared .OR. result:Values == NULL .OR. ;
                !TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
                !MatchesRangeField(bounds, tableName, fieldName) .OR. !BindSelectRange(bounds)
                 RETURN NULL

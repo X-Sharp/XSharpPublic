@@ -62,7 +62,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FINALLY
             state:SourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
-        IF subquery == NULL .OR. !subquery:Result:IsPrepared
+        IF subquery == NULL .OR. !subquery:Result:Execution:IsPrepared
             DbSelectArea(resultAlias)
         ENDIF
         RETURN

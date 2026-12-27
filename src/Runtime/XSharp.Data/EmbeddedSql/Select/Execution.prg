@@ -22,7 +22,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
-        VAR outcome := SqlOrderedAccess.PrepareSelectOrder(state, aliasScope, subquery)
+        VAR outcome := SqlOrderedExecution.PrepareSelectOrder(state, aliasScope, subquery)
         IF outcome == SqlOrderedOutcome.TopBuffered
             RETURN
         ENDIF

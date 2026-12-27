@@ -23,11 +23,32 @@ INTERNAL INTERFACE ISqlOrderedAccess
     METHOD Restore(readFailure AS Exception) AS VOID
 END INTERFACE
 
+// Every visited key consumes trial budget, even when the bitmap or WHERE rejects it.
+INTERNAL STRUCTURE SqlOrderedProgress
+    INTERNAL MaxRecords AS LONG
+    INTERNAL Visited AS INT
+    INTERNAL Buffered AS INT
+    INTERNAL Cutoff AS USUAL
+
+    INTERNAL PROPERTY AtCutoff AS LOGIC GET SELF:MaxRecords > 0 .AND. SELF:Buffered >= SELF:MaxRecords
+
+    INTERNAL METHOD ShouldAbandon(visitLimit AS INT, probing AS LOGIC) AS LOGIC
+        // Once TOP is full, always finish the cutoff group.
+        IF SELF:Buffered >= SELF:MaxRecords
+            RETURN FALSE
+        ENDIF
+        IF visitLimit > 0
+            RETURN SELF:Visited >= visitLimit .OR. ;
+                (SELF:Buffered == 0 .AND. SELF:Visited >= Math.Max(16, visitLimit >> 1))
+        ENDIF
+        // Without a bitmap require one match per pair after the first 64 visits.
+        RETURN probing .AND. ((SELF:Visited >= 16 .AND. SELF:Buffered == 0) .OR. ;
+            (SELF:Visited >= 64 .AND. SELF:Buffered < (SELF:Visited >> 1)))
+END STRUCTURE
+
 INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrderedAccess
     PRIVATE _rdd AS IRdd
-    PRIVATE INITONLY _maxRecords AS LONG
-    PRIVATE _buffered AS INT
-    PRIVATE _cutoff AS USUAL
+    PRIVATE _progress AS SqlOrderedProgress
     PRIVATE _keyPosition AS INT
     PRIVATE _positions AS INT[]
     PRIVATE _key AS USUAL
@@ -41,7 +62,6 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
     INTERNAL Abandoned AS LOGIC
     PRIVATE _descending AS LOGIC
     PRIVATE _step AS INT
-    PRIVATE _visited AS INT
     PRIVATE _reverseTies AS LOGIC
 
     PUBLIC PROPERTY ReverseTies AS LOGIC GET SELF:_reverseTies
@@ -50,7 +70,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
     INTERNAL CONSTRUCTOR(rdd AS IRdd, maxRecords AS LONG, keyPosition AS INT, positions AS INT[], ;
         temporaryOrder AS LONG, descending AS LOGIC, requestedDescending AS LOGIC)
         SELF:_rdd := rdd
-        SELF:_maxRecords := maxRecords
+        SELF:_progress:MaxRecords := maxRecords
         SELF:_keyPosition := keyPosition
         SELF:_positions := positions
         SELF:_temporaryOrder := temporaryOrder
@@ -71,37 +91,26 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         RETURN IIF(pos == SELF:_keyPosition, SELF:Key(), SqlValue.FromField(SELF:_rdd:GetValue(pos)))
 
     // The final sort must break ties in the original scan order, even when walking backwards.
-    PUBLIC PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
+    PUBLIC PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_progress:Visited * SELF:_step)
 
     // Only accepted rows can set the cutoff. Streaming reports the peak slot count.
     PUBLIC METHOD Buffered(count AS INT, key AS USUAL) AS VOID
-        SELF:_buffered := count
-        IF count == SELF:_maxRecords
-            SELF:_cutoff := key
+        SELF:_progress:Buffered := count
+        IF count == SELF:_progress:MaxRecords
+            SELF:_progress:Cutoff := key
         ENDIF
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
-        IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
+        IF SELF:_progress:Visited == 0 .AND. SELF:_temporaryOrder != 0
             SELF:_focus:Activate(SELF:_rdd, SELF:_temporaryOrder, FALSE)
         ENDIF
         DO WHILE TRUE
-            // Always finish the cutoff group. Give up early if the first half of a trial misses entirely.
-            IF SELF:VisitLimit > 0
-                IF SELF:_buffered < SELF:_maxRecords .AND. (SELF:_visited >= SELF:VisitLimit .OR. ;
-                   (SELF:_buffered == 0 .AND. SELF:_visited >= Math.Max(16, SELF:VisitLimit >> 1)))
-                    SELF:Abandoned := TRUE
-                    RETURN FALSE
-                ENDIF
-            ELSEIF SELF:Probe != NULL
-                // Without a bitmap require one match per pair after the first 64 visits.
-                IF SELF:_buffered < SELF:_maxRecords .AND. ((SELF:_visited >= 16 .AND. SELF:_buffered == 0) .OR. ;
-                   (SELF:_visited >= 64 .AND. SELF:_buffered < (SELF:_visited >> 1)))
-                    SELF:Abandoned := TRUE
-                    RETURN FALSE
-                ENDIF
+            IF SELF:_progress:ShouldAbandon(SELF:VisitLimit, SELF:Probe != NULL)
+                SELF:Abandoned := TRUE
+                RETURN FALSE
             ENDIF
-            IF SELF:_visited == 0
+            IF SELF:_progress:Visited == 0
                 SqlIndexHelper.PositionIndex(SELF:_rdd, SELF:_step > 0, SELF:_descending, SELF:Bounds)
             ELSE
                 SqlWorkarea.SkipChecked(SELF:_rdd, SELF:_step)
@@ -109,11 +118,11 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
             IF SELF:_rdd:EoF .OR. SELF:_rdd:BoF
                 RETURN FALSE
             ENDIF
-            SELF:_visited++
+            SELF:_progress:Visited++
             SELF:_hasKey := FALSE
             // A nonmatching key can still end the cutoff tie group.
-            IF SELF:_maxRecords > 0 .AND. SELF:_buffered >= SELF:_maxRecords .AND. ;
-               !SqlKeySemantics.SameIndexGroup(SELF:_cutoff, SELF:Key())
+            IF SELF:_progress:AtCutoff .AND. ;
+               !SqlKeySemantics.SameIndexGroup(SELF:_progress:Cutoff, SELF:Key())
                 RETURN FALSE
             ENDIF
             IF SELF:Probe != NULL
@@ -135,7 +144,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         ENDDO
 
     PUBLIC METHOD Restore(readFailure AS Exception) AS VOID
-        SqlOptimizationDiagnostics.RecordOrderedRows(SELF:_visited, SELF:Probe != NULL, SELF:_maxRecords > 0, SELF:_buffered)
+        SqlOptimizationDiagnostics.RecordOrderedRows(SELF:_progress:Visited, SELF:Probe != NULL, SELF:_progress:MaxRecords > 0, SELF:_progress:Buffered)
         SELF:_focus:Restore(readFailure)
         RETURN
 END CLASS

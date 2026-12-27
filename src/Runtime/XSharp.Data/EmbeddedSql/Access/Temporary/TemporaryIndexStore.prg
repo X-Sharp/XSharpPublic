@@ -14,63 +14,6 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Slots identify the original input sequence, including duplicate materialized rows.
-INTERNAL SEALED CLASS SqlTemporaryIndex
-    INTERNAL INITONLY Sorted AS SqlSortedIndex
-    INTERNAL INITONLY Source AS OBJECT
-    INTERNAL INITONLY Records AS IList<LONG>
-    INTERNAL INITONLY Keys AS STRING[]
-    PRIVATE INITONLY _descending AS LOGIC[]
-    INTERNAL PROPERTY Count AS INT GET SELF:Sorted:Count
-    INTERNAL PROPERTY MatchLimit AS INT GET SELF:Sorted:MatchLimit
-
-    INTERNAL CONSTRUCTOR(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], sorted AS SqlSortedIndex, descending AS LOGIC[])
-        SELF:Source := source
-        SELF:Records := records
-        SELF:Keys := keys
-        SELF:_descending := descending
-        SELF:Sorted := sorted
-        RETURN
-
-    INTERNAL METHOD SlotAt(ordinal AS INT) AS INT
-        RETURN SELF:Sorted:SlotAt(ordinal)
-
-    INTERNAL METHOD TopWithTies(limit AS INT) AS INT
-        RETURN SELF:Sorted:TopWithTies(limit)
-
-    // Both point probes and BETWEEN use a half-open interval of sorted slots.
-    INTERNAL METHOD Narrow(column AS INT, op AS XTokenType, lower AS USUAL, upper AS USUAL, lo REF INT, hi REF INT) AS VOID
-        IF op != XTokenType.LT .AND. op != XTokenType.LTE
-            lo := SELF:Sorted:Boundary(column, lower, op == XTokenType.GT, lo, hi)
-        ENDIF
-        IF op != XTokenType.GT .AND. op != XTokenType.GTE
-            hi := SELF:Sorted:Boundary(column, upper, op != XTokenType.LT, lo, hi)
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD Covers(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], count AS INT, descending AS LOGIC[]) AS LOGIC
-        IF !Object.ReferenceEquals(source, SELF:Source) .OR. !Object.ReferenceEquals(records, SELF:Records) .OR. ;
-           count != SELF:Count .OR. keys:Length > SELF:Keys:Length .OR. (descending == NULL) != (SELF:_descending == NULL)
-            RETURN FALSE
-        ENDIF
-        FOR VAR i := 1 TO keys:Length
-            IF !String.Equals(keys[i], SELF:Keys[i], StringComparison.Ordinal) .OR. ;
-               (descending != NULL .AND. (descending:Length != SELF:_descending:Length .OR. descending[i] != SELF:_descending[i]))
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
-    INTERNAL METHOD Collect(lo AS INT, hi AS INT, rows AS List<LONG>, ordered := FALSE AS LOGIC) AS VOID
-        SELF:Sorted:Collect(lo, hi, rows, ordered)
-        IF SELF:Records != NULL
-            FOR VAR i := 0 TO rows:Count - 1
-                rows[i] := SELF:Records[rows[i] - 1]
-            NEXT
-        ENDIF
-        RETURN
-END CLASS
-
 // Owned by an execution scope, never by reusable syntax or a work area.
 INTERNAL SEALED CLASS SqlTemporaryIndexStore
     PRIVATE _storage := SqlTemporaryStorage.Current AS SqlTemporaryStorage
@@ -133,8 +76,24 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             RETURN extra
         }
 
-    INTERNAL METHOD Acquire(source AS OBJECT, records AS IList<LONG>, count AS INT, keys AS STRING[], ;
-        plans AS IList<SqlExpressionPlan>, position AS Action<INT>, probes AS LONG, descending := NULL AS LOGIC[]) AS SqlTemporaryIndex
+    // A sorted slot numbers the input sequence, which may be a filtered list of records.
+    INTERNAL METHOD AcquireRecords(rdd AS IRdd, records AS IList<LONG>, keys AS STRING[], ;
+        plans AS IList<SqlExpressionPlan>, probes AS LONG, descending := NULL AS LOGIC[]) AS SqlTemporaryIndex
+        LOCAL index := NULL AS SqlTemporaryIndex
+        SqlWorkarea.RunIndexProbe(rdd, { =>
+            VAR count := records?:Count ?? (LONG)rdd:RecCount
+            index := SELF:Acquire(rdd, records, count, keys, plans, ;
+                { slot => SqlWorkarea.GoToChecked(rdd, (DWORD)IIF(records == NULL, slot, records[slot - 1])) }, probes, descending)
+            RETURN index != NULL
+        })
+        RETURN index
+
+    INTERNAL METHOD AcquireTuples(rows AS SqlTupleRows, keys AS STRING[], plans AS IList<SqlExpressionPlan>, ;
+        position AS Action<INT>, probes AS LONG) AS SqlTemporaryIndex
+        RETURN SELF:Acquire(rows, NULL, rows:Count, keys, plans, position, probes, NULL)
+
+    PRIVATE METHOD Acquire(source AS OBJECT, records AS IList<LONG>, count AS INT, keys AS STRING[], ;
+        plans AS IList<SqlExpressionPlan>, position AS Action<INT>, probes AS LONG, descending AS LOGIC[]) AS SqlTemporaryIndex
         FOREACH VAR existing IN SELF:_indexes
             IF existing:Covers(source, records, keys, count, descending)
                 SqlOptimizationDiagnostics.RecordReuse(existing:Sorted:IsDisk)
@@ -171,4 +130,5 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexBuilds)
         RETURN index
 END CLASS
+
 END NAMESPACE

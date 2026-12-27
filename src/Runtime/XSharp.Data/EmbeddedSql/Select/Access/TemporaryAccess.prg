@@ -117,18 +117,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !SqlExpressionExecutor.TryCompileValue(ranges:Expression, context, OUT VAR plan)
             RETURN NULL
         ENDIF
-        VAR index := BuildTemporaryAccess(scope, rdd, <STRING>{ranges:Key}, <SqlExpressionPlan>{plan}, 2 * ranges:Bounds:Count, NULL)
+        VAR index := scope:TemporaryIndexes:AcquireRecords(rdd, NULL, <STRING>{ranges:Key}, ;
+            <SqlExpressionPlan>{plan}, 2 * ranges:Bounds:Count)
         RETURN IIF(index != NULL, ranges:Probe(index), NULL)
-
-    PRIVATE STATIC METHOD BuildTemporaryAccess(scope AS SqlCorrelationScope, rdd AS IRdd, keys AS STRING[], ;
-        plans AS IList<SqlExpressionPlan>, probes AS INT, descending AS LOGIC[]) AS SqlTemporaryIndex
-        LOCAL index := NULL AS SqlTemporaryIndex
-        SqlWorkarea.RunIndexProbe(rdd, { =>
-            index := scope:TemporaryIndexes:Acquire(rdd, NULL, (LONG)rdd:RecCount, keys, plans, ;
-                { slot => SqlWorkarea.GoToChecked(rdd, (DWORD)slot) }, probes, descending)
-            RETURN index != NULL
-        })
-        RETURN index
 
     // Restrict projection to the TOP prefix and its ties. The output plan retains
     // responsibility for final ordering, schema and destination handling.
@@ -164,7 +155,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             descending[i] := item:Descending
             plans:Add(IIF(ordinal > 0, output:Projections[ordinal - 1]:Evaluator, output:OrderCodeBlocks[i - 1]))
         NEXT
-        VAR index := BuildTemporaryAccess(state:ChildCorrelationScope, rdd, keys, plans, output:Projections:Count - count, descending)
+        VAR index := state:ChildCorrelationScope:TemporaryIndexes:AcquireRecords(rdd, NULL, keys, plans, ;
+            output:Projections:Count - count, descending)
         IF index == NULL
             RETURN NULL
         ENDIF

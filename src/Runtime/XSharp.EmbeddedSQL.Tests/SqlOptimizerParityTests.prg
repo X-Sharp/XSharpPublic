@@ -73,6 +73,36 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TemporaryIndexFilteredRecords(enabled AS LOGIC) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+                    INDEX ON Seq TAG byseq
+                    OrdSetFocus(0)
+                    DbGoTo(77)
+                    // The surviving input slots map to even physical records.
+                    VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    __SqlSelect("SELECT a.Id, b.Seq FROM ti_left a JOIN ti_right b " + ;
+                        "ON b.Id >= a.Id AND b.Id < a.Hi WHERE b.Seq > 64 ORDER BY a.Id INTO CURSOR ti_out")
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    Check.Equal(64, (INT)_TALLY)
+                    FOR VAR i := 1 TO 64
+                        DbGoTo(i)
+                        Check.Equal(i, (INT)FieldGet(1))
+                        Check.Equal(i + 64, (INT)FieldGet(2))
+                    NEXT
+                    DbSelectArea("ti_right")
+                    Check.Equal(77, (INT)RecNo())
+                    Check.Equal(0, (INT)OrdNumber())
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD OrdinaryHashJoinBuckets() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
@@ -482,6 +512,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 RuntimeState.SqlTemporaryIndexDiskLimit := 2048 * 18
                 VerifyTemporary(join, 2048)
                 Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskBuilds"))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryIndexTupleFallback() AS VOID
+            WithDiskIndexes({ =>
+                // Spill the grouped right input. Its first tuple is at offset zero.
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 98304
+                UPDATE ti_left SET Hi = 65 WHERE Id = 1
+                UPDATE ti_left SET Hi = 2 WHERE Id = 2
+                VAR before := SqlOptimizationCount("TemporaryBroadProbes")
+                VerifyTemporary("FROM ti_left a JOIN (ti_large b JOIN ti_right c ON b.Id = c.Id AND c.Seq <= 64) " + ;
+                    "ON b.Id >= a.Id AND b.Id < a.Hi", 4032)
+                Check.True(SqlOptimizationCount("TemporaryBroadProbes") > before)
             })
             RETURN
 
@@ -947,6 +991,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTemporary(source + "(SELECT COUNT(*) FROM ti_right b WHERE b.Id > a.Hi AND b.Id < a.Id) = 0", 64, enabled)
                     VAR before := SqlOptimizationCount("TemporaryIndexReuses")
                     VerifyTemporary(source + exists + " AND a.Id IN (SELECT b.Id" + span + ")", 64, enabled)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexReuses") > before)
+                    // Reuse the same sorted input with different endpoints and independent probe results.
+                    before := SqlOptimizationCount("TemporaryIndexReuses")
+                    VerifyTemporary(source + exists + " AND (SELECT COUNT(*) FROM ti_right b " + ;
+                        "WHERE b.Id > a.Id AND b.Id <= a.Hi) = 2", 63, enabled)
                     Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexReuses") > before)
                     VerifyTemporary(source + "a.Id IN (SELECT b.Id" + span + " UNION ALL SELECT b.Id" + span + ")", 64, enabled)
                     Check.ThrowsAny<Error>({ => __SqlSelect("SELECT a.Id " + source + "(SELECT b.Id" + span + ") = 1 INTO CURSOR ti_out") })

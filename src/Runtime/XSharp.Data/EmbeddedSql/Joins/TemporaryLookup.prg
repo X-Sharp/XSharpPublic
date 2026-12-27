@@ -72,10 +72,9 @@ INTERNAL SEALED CLASS SqlTemporaryLookup IMPLEMENTS ISqlCandidateLookup, ISqlCan
         matches := SELF:_matches
         RETURN TRUE
 
-    INTERNAL METHOD Prepare(store AS SqlTemporaryIndexStore, source AS OBJECT, records AS IList<LONG>, ;
-        count AS INT, position AS Action<INT>, probes AS LONG) AS LOGIC
+    INTERNAL METHOD PrepareKeys(plans OUT List<SqlExpressionPlan>) AS STRING[]
         VAR keys := List<STRING>{}
-        VAR plans := List<SqlExpressionPlan>{}
+        plans := List<SqlExpressionPlan>{}
         // Equality components first, followed by both endpoints of one range.
         LOCAL rangeKey := NULL AS STRING
         FOREACH VAR bound IN SELF:Bounds
@@ -94,8 +93,7 @@ INTERNAL SEALED CLASS SqlTemporaryLookup IMPLEMENTS ISqlCandidateLookup, ISqlCan
             bound:Column := column + 1
         NEXT
         SELF:Bounds:RemoveAll({ b => b:Column == 0 })
-        SELF:Index := store:Acquire(source, records, count, keys:ToArray(), plans, position, probes)
-        RETURN SELF:Index != NULL
+        RETURN keys:ToArray()
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
@@ -200,14 +198,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR store := scope:TemporaryIndexes
+        VAR keys := lookup:PrepareKeys(OUT VAR plans)
         IF rows != NULL
             lookup:Materialized := TRUE
-            RETURN IIF(lookup:Prepare(store, rows, NULL, rows:Count, position, probes), lookup, NULL)
+            lookup:Index := store:AcquireTuples(rows, keys, plans, position, probes)
+        ELSE
+            lookup:Index := store:AcquireRecords(SqlWorkarea.TryGetRdd(innerTables[0]), records, keys, plans, probes)
         ENDIF
-        VAR rdd := SqlWorkarea.TryGetRdd(innerTables[0])
-        VAR count := records?:Count ?? (LONG)rdd:RecCount
-        VAR built := SqlWorkarea.RunIndexProbe(rdd, { => lookup:Prepare(store, rdd, records, count, ;
-            { slot => SqlWorkarea.GoToChecked(rdd, (DWORD)IIF(records != NULL, records[slot - 1], slot)) }, probes) })
-        RETURN IIF(built, lookup, NULL)
+        RETURN IIF(lookup:Index != NULL, lookup, NULL)
 END CLASS
 END NAMESPACE

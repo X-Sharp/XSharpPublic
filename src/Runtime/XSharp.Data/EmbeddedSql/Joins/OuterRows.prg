@@ -80,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR canStream := allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         LOCAL input := NULL AS ISqlSelectRowSource
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
-            !childScope:HasVolatileExpressions .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
+            !childScope:HasVolatileExpressions .AND. CanFilterStableJoinSources(selectCtx) .AND. ;
             (canStream .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. ;
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
         VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, ;
@@ -113,7 +113,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR firstBitmap := SqlCandidateBitmaps.ForTable(whereBitmaps, tableNames[1])
         LOCAL hasPrefilteredSource := firstBitmap != NULL AS LOGIC
         IF dmlCandidates
-            ProbeDmlJoin(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
+            ProbePhysicalJoinSources(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
         ENDIF
         sourceRecords[1] ??= SqlCandidateRecords.Collect(tableNames[1], firstBitmap, physicalRecordOrder)
 

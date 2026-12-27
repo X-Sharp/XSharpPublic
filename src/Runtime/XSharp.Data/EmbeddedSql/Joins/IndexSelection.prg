@@ -303,7 +303,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}
             lookup:HasOtherKeys := keyPairs:Count > 1
             IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. input:DirectScope == NULL .OR. ;
-               !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
+               !CanFilterStableJoinSources(query) .OR. ;
                !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:OnClause, input:DirectScope) .OR. ;
                !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:WhereClause, input:DirectScope))
                 RETURN lookup

@@ -115,17 +115,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN indexLookup
 
-    // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
-    // subqueries are refreshed before short-circuit evaluation of the predicate.
-    PRIVATE STATIC METHOD JoinCandidate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
-        nullableInputs AS LOGIC) AS SqlExpressionContext
-        VAR candidate := SqlExpressionSafety.CandidatePredicate(expression, scope:AliasScope)
-        IF candidate != NULL .AND. candidate != expression .AND. ;
-           (nullableInputs .OR. HasCorrelatedInSubquery(expression, scope))
-            RETURN NULL
-        ENDIF
-        RETURN candidate
-
     INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
@@ -181,7 +170,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerRdd AS IRdd, innerRdd AS IRdd, keys AS List<SqlEqualityKeyFieldPair>) AS LOGIC
         IF scope == NULL .OR. scope:Parent != NULL .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
            query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
-           !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
+           !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterStableJoinSources(query) .OR. ;
            !SqlSourceStability.HasStableFields(outerRdd) .OR. !SqlSourceStability.HasStableFields(innerRdd) .OR. ;
            (INT64)outerRdd:RecCount * (INT64)innerRdd:RecCount > Int32.MaxValue
             RETURN FALSE

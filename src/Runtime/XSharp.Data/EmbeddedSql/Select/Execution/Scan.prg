@@ -39,8 +39,8 @@ INTERNAL STRUCTURE SqlRowQualification
             VAR query := state:SelectContext
             IF scope:HasVolatileExpressions .AND. state:TableNames:Count > 2 .AND. ;
                SELF:_on:Count == state:TableNames:Count - 1 .AND. scope:Parent == NULL .AND. ;
-               EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. SqlEngine.CanFilterJoinSources(query) .AND. ;
-               SqlEngine.StableJoinSources(query) .AND. SqlEngine.HasSafeJoinPredicates(query, scope:AliasScope, TRUE)
+               EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. SqlEngine.CanFilterStableJoinSources(query) .AND. ;
+               SqlEngine.HasSafeJoinPredicates(query, scope:AliasScope, TRUE)
                 SELF:_prefix := state:AccessPlan:RowSource ASTYPE SqlSelectScanRows
             ENDIF
         ENDIF

@@ -17,29 +17,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    INTERNAL STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
-        IF !RuntimeState.Optimize .OR. SetDeleted() .OR. query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR joinContext IN query:Joins
-            IF joinContext:Kind != FoxSelectJoinKind.Inner .AND. !joinContext:IsCommaSource
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
-    INTERNAL STATIC METHOD StableJoinSources(query AS FoxSelectContext) AS LOGIC
-        IF DbTransactionManager.CurrentLevel > 0
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR tableName IN query:TableList
-            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !SqlSourceStability.IsStableProbeSource(rdd)
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
     PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
@@ -205,11 +182,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rowSource := SqlSelectIndependentOrRows{leftRdd, rightRdd, leftBitmap, rightCandidates, leftRows, rightRows}
         System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndependentCrossTableOrPlans)
         RETURN TRUE
-
-    PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
-        plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        RETURN !selectCtx:HasNestedJoinGroups .AND. !HasOuterJoin(selectCtx) .AND. ;
-            SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan)
 END CLASS
 
 END NAMESPACE

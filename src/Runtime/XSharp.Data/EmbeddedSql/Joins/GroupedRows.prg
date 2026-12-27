@@ -100,53 +100,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN step
 
-    PRIVATE STATIC METHOD HasRightOrFullJoin(selectCtx AS FoxSelectContext) AS LOGIC
-        FOREACH VAR joinContext IN selectCtx:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD CollectJoinWhereBitmaps(selectCtx AS FoxSelectContext, ;
-        physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, whereKeys OUT SqlExpressionContext, ;
-        adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
-        whereKeys := NULL
-        IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. childScope:HasVolatileExpressions .OR. ;
-           (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
-           (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
-           selectCtx:HasNestedJoinGroups .OR. HasRightOrFullJoin(selectCtx) .OR. ;
-           !HasSafeJoinPredicates(selectCtx, childScope:AliasScope, FALSE, SqlPredicateUse.Candidate)
-            RETURN NULL
-        ENDIF
-        VAR hasOuter := HasOuterJoin(selectCtx)
-        VAR candidate := IIF(physicalRecordOrder, selectCtx:WhereClause, ;
-            JoinCandidate(selectCtx:WhereClause, childScope, hasOuter))
-        IF !hasOuter
-            whereKeys := candidate
-        ENDIF
-        IF candidate == NULL .AND. !adaptive
-            RETURN NULL
-        ENDIF
-        VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(selectCtx:TableList, TRUE)
-        IF tableRecordCounts == NULL
-            RETURN NULL
-        ENDIF
-        VAR hideDeleted := physicalRecordOrder .AND. adaptive .AND. SetDeleted()
-        LOCAL bitmaps AS Dictionary<STRING, RecordBitmap>
-        TRY
-            IF hideDeleted
-                SetDeleted(FALSE)
-            ENDIF
-            bitmaps := SqlCandidateBitmaps.Prepare(candidate, childScope:AliasScope, tableRecordCounts, ;
-                !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx), NULL, IIF(adaptive, selectCtx, NULL))
-        FINALLY
-            IF hideDeleted
-                SetDeleted(TRUE)
-            ENDIF
-        END TRY
-        RETURN IIF(bitmaps:Count > 0, bitmaps, NULL)
-
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
         VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}

@@ -55,29 +55,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    // Probe the larger input before the first physical join expands either side into tuples.
-    PRIVATE STATIC METHOD ProbeDmlJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlAliasScope, ;
-        bitmaps AS Dictionary<STRING, RecordBitmap>, records AS List<LONG>[]) AS VOID
-        VAR left := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[0])
-        VAR right := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[1])
-        VAR leftCount := left?:CountMatches() ?? (LONG)rdds[1]:RecCount
-        VAR rightCount := right?:CountMatches() ?? (LONG)rdds[2]:RecCount
-        VAR large := IIF(leftCount > rightCount, 1, 2)
-        VAR small := IIF(large == 1, 2, 1)
-        VAR count := Math.Max(leftCount, rightCount)
-        IF !CanProbeJoinKeys(rdds[large], count, Math.Min(leftCount, rightCount))
-            RETURN
-        ENDIF
-        VAR table := query:TableList[small - 1]
-        records[small] := SqlCandidateRecords.Collect(table, IIF(small == 1, left, right), TRUE)
-        VAR input := SqlJoinLookupInput{query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
-            <STRING>{query:TableList[large - 1]}, table}
-        USING VAR lookup := TryCreateJoinHashLookup(input, records[small])
-        IF lookup?:SingleKey != NULL
-            records[large] := TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
-        ENDIF
-        RETURN
-
     // A join can skip unmatched targets, but successful DML stops at the last
     // physical WHERE candidate, even when that record is deleted or unmatched.
     PRIVATE STATIC METHOD LimitDmlTargets(records AS LONG, candidates AS RecordBitmap, matches AS IEnumerable<LONG>) AS RecordBitmap

@@ -17,15 +17,15 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlUnionSchema
     // UNION reconciles branches from left to right. Unlike conditional
     // expressions, a leading Double retains its full precision.
-    PRIVATE STATIC METHOD TryUnionField(first AS SqlFieldDefinition, nextField AS SqlFieldDefinition, ;
+    INTERNAL STATIC METHOD TryUnionField(first AS SqlFieldDefinition, nextField AS SqlFieldDefinition, ;
         merged OUT SqlFieldDefinition) AS LOGIC
         VAR a := first:TypeCode
         VAR b := nextField:TypeCode
         IF !SqlKeySemantics.IsNumeric(a) .OR. !SqlKeySemantics.IsNumeric(b)
-            IF !TryWidenFieldDefinitions(first, nextField, OUT merged)
+            IF !SqlEngine.TryWidenFieldDefinitions(first, nextField, OUT merged)
                 RETURN FALSE
             ENDIF
             IF nextField:Flags:HasFlag(DBFFieldFlags.Binary) .AND. !merged:Flags:HasFlag(DBFFieldFlags.Binary)
@@ -57,7 +57,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         merged := SqlFieldDefinition{first:Name, code, width, scale, first:Alias, (LONG)flags}
         RETURN TRUE
 
-    PRIVATE STATIC METHOD CanDeduplicateUnionField(field AS SqlFieldDefinition) AS LOGIC
+    INTERNAL STATIC METHOD CanDeduplicateUnionField(field AS SqlFieldDefinition) AS LOGIC
         RETURN field:FieldType != DbFieldType.Memo .AND. field:FieldType != DbFieldType.Blob .AND. ;
             field:FieldType != DbFieldType.General
 
@@ -71,7 +71,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !Used(branchTable)
             RETURN FALSE
         ENDIF
-        VAR inference := BranchInference(branch, outerScope)
+        VAR inference := SqlEngine.BranchInference(branch, outerScope)
         FOREACH VAR item IN branch:SelectList
             IF item IS SqlWildcardExpressionContext VAR wildcard
                 IF !String.IsNullOrEmpty(wildcard:Table) .AND. !branch:TableAliases:ContainsKey(wildcard:Table)
@@ -98,7 +98,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN defs:Count > 0
 
-    PRIVATE STATIC METHOD AreUnionBranchSchemasCompatible(query AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD AreUnionBranchSchemasCompatible(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, requireSingleColumn AS LOGIC, mergedSingleField OUT SqlFieldDefinition) AS LOGIC
         mergedSingleField := NULL
         IF !TryCollectBranchColumnFieldDefs(query, outerScope, OUT VAR mergedDefs)
@@ -135,6 +135,54 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         RETURN TRUE
+
+    INTERNAL STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
+        raw AS SqlScalarRows, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
+        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
+            VAR fieldValue := IIF(raw == NULL, SqlValue.FromField(branchRdd:GetValue(fieldIndex)), raw[(INT)branchRdd:RecNo - 1])
+            IF IsNil(fieldValue) .OR. fieldValue:IsNull
+                values[fieldIndex] := NULL
+                LOOP
+            ENDIF
+            IF intermediate != NULL
+                FOR VAR stepIndex := Math.Max(0, branchIndex - 1) TO intermediate:Count - 1
+                    fieldValue := SqlSelectProjection.UnionValue(fieldValue, intermediate[stepIndex][fieldIndex])
+                NEXT
+            ENDIF
+            values[fieldIndex] := SqlSelectProjection.UnionValue(fieldValue, schema[fieldIndex])
+        NEXT
+        SqlWorkarea.SkipChecked(branchRdd, 1)
+        RETURN
+
+    INTERNAL STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[], ;
+        rows AS SqlValueRows) AS LOGIC
+        LOCAL changed := FALSE AS LOGIC
+        IF mergedSchema:Length != nextSchema:Length
+            THROW SqlErrors.Create(SqlErrorCode.IncompatibleUnion, "UNION branches must return the same number of columns")
+        ENDIF
+        FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
+            LOCAL firstField := mergedSchema[fieldIndex] AS SqlFieldDefinition
+            LOCAL nextField := nextSchema[fieldIndex] AS SqlFieldDefinition
+            IF !TryUnionField(firstField, nextField, OUT VAR mergedField)
+                LOCAL firstType := firstField:TypeCode AS STRING
+                LOCAL nextType := nextField:TypeCode AS STRING
+                THROW SqlErrors.Create(SqlErrorCode.IncompatibleUnion, ;
+                    "UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType)
+            ENDIF
+            IF rows != NULL .AND. (firstField:FieldType != mergedField:FieldType .OR. firstField:Width != mergedField:Width .OR. ;
+               firstField:Decimals != mergedField:Decimals)
+                // Discard the old hash keys whenever an earlier row is converted.
+                changed := TRUE
+                FOR VAR index := 0 TO rows:Count - 1
+                    VAR row := rows[index]
+                    row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], mergedField)
+                    rows:Save(index, row)
+                NEXT
+            ENDIF
+            mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;
+                mergedField:Width, mergedField:Decimals, firstField:Alias, (LONG)mergedField:Flags}
+        NEXT
+        RETURN changed
 END CLASS
 
 END NAMESPACE

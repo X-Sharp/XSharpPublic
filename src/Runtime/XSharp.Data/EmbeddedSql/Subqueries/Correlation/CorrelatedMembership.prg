@@ -32,14 +32,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TryCreateSingleBranchCorrelatedExistsEvaluator(query, outerScope, outerScope:CanProbeCorrelation)
         ENDIF
 
-        IF !AreUnionBranchSchemasCompatible(query, outerScope, FALSE, OUT VAR _)
+        IF !SqlUnionSchema.AreUnionBranchSchemasCompatible(query, outerScope, FALSE, OUT VAR _)
             RETURN NULL
         ENDIF
 
         VAR evaluators := List<SqlCorrelatedExistsEvaluator>{query:UnionBranches:Count + 1}
         LOCAL alwaysTrue := FALSE AS LOGIC
         FOR VAR branchIndex := 0 TO query:UnionBranches:Count
-            VAR branch := UnionBranchAt(query, branchIndex)
+            VAR branch := SqlUnionPlan.UnionBranchAt(query, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedExistsEvaluator(branch, outerScope)
                 IF branchEval == NULL
@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outerScope:CanProbeCorrelation)
         ENDIF
 
-        IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR mergedField)
+        IF !SqlUnionSchema.AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR mergedField)
             RETURN NULL
         ENDIF
 
@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR evaluators := List<ISqlMembership>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
-            VAR branch := UnionBranchAt(subquery, branchIndex)
+            VAR branch := SqlUnionPlan.UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedInEvaluator(inExpression, branch, outerScope, FALSE, mergedField)
                 IF branchEval == NULL

@@ -228,13 +228,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         LOCAL deduplicateValues := !firstUnionAll AS LOGIC
 
-        IF !AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR mergedField)
+        IF !SqlUnionSchema.AreUnionBranchSchemasCompatible(subquery, outerScope, TRUE, OUT VAR mergedField)
             RETURN NULL
         ENDIF
 
         VAR evaluators := List<SqlCorrelatedScalarEvaluator>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
-            VAR branch := UnionBranchAt(subquery, branchIndex)
+            VAR branch := SqlUnionPlan.UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
                 VAR branchEval := TryCreateSingleBranchCorrelatedScalarEvaluator( ;
                     branch, outerScope, deduplicateValues .OR. branch:IsDistinct)

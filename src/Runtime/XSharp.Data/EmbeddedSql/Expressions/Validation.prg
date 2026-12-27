@@ -183,7 +183,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN depth
 
-    PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
+    INTERNAL STATIC METHOD MissingColumn(column AS STRING) AS Error
         RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")
 
     PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID

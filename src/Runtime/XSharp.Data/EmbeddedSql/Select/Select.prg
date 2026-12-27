@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
         VAR selectCtx := state:SelectContext
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
-            ExecuteUnionSelect(selectCtx, state:SubqueryOutput, outerScope, resolvedLongFieldNames)
+            SqlUnionExecution.Execute(selectCtx, state:SubqueryOutput, outerScope, resolvedLongFieldNames)
             RETURN
         ENDIF
 
@@ -195,7 +195,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
+    INTERNAL STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
         includeOrderBy := FALSE AS LOGIC, includeDerivedTables := TRUE AS LOGIC) AS FoxSelectContext
         LOCAL branch := FoxSelectContext{} AS FoxSelectContext
         branch:TopCount := source:TopCount

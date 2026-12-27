@@ -160,7 +160,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ValidateNoAggregatesInExistsQuery(existsQuery AS FoxSelectContext) AS VOID
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
         FOR VAR i := 0 TO existsQuery:UnionBranches:Count
-            VAR branch := UnionBranchAt(existsQuery, i)
+            VAR branch := SqlUnionPlan.UnionBranchAt(existsQuery, i)
             FOREACH VAR selectedExpression IN branch:SelectList
                 CollectAggregates(selectedExpression, existsAggregates)
             NEXT

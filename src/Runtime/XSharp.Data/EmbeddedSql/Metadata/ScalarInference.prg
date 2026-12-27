@@ -81,7 +81,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // An independent UNION arm shares the outer scope for work-area isolation
     // but still samples its own first physical record.
-    PRIVATE STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
+    INTERNAL STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
         VAR aliases := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
         RETURN SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL, ;
             outerScope != NULL .AND. HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 inference := BranchInference(branch, outerScope)
                 VAR nextDef := inference:ProjectionField(branch:SelectList[0], OUT VAR _, OUT VAR _)
-                IF nextDef == NULL .OR. !TryUnionField(merged, nextDef, OUT merged)
+                IF nextDef == NULL .OR. !SqlUnionSchema.TryUnionField(merged, nextDef, OUT merged)
                     RETURN NULL
                 ENDIF
             NEXT

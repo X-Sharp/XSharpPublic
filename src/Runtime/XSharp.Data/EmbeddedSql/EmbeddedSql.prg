@@ -104,7 +104,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN name
 
-    PRIVATE STATIC METHOD SelectResultAlias(context AS FoxSelectContext) AS STRING
+    INTERNAL STATIC METHOD SelectResultAlias(context AS FoxSelectContext) AS STRING
         VAR target := AllTrim(context:TargetCursor)
         RETURN IIF(String.IsNullOrEmpty(target), "QUERY", target)
 

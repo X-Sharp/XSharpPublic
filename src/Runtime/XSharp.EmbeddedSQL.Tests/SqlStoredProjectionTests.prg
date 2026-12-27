@@ -10,6 +10,26 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Choice := "IIF(id=1,'a',IIF(id=2,'ac','ab'))" AS STRING
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MixedUnionBoundaries(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ub_src (id I, txt C(3))
+                INSERT INTO ub_src VALUES (2, "ab")
+                INSERT INTO ub_src VALUES (1, "a")
+                VAR first := "SELECT id FROM ub_src UNION ALL SELECT id FROM ub_src "
+                VAR nextBranch := "UNION SELECT id FROM ub_src WHERE id=2 "
+                VAR last := "UNION ALL SELECT id FROM ub_src WHERE id=1 ORDER BY id INTO CURSOR ub_result"
+                __SqlSelect(first + nextBranch + last)
+                VerifyTable(3, "Only the last ALL retains duplicates", FALSE, {{1},{1},{2}})
+                VAR invalid := first + nextBranch + "UNION ALL SELECT txt FROM ub_src INTO CURSOR ub_result"
+                Check.Equal(1851u, Check.ThrowsAny<Error>({ => __SqlSelect(invalid) }):SubCode)
+                DbSelectArea("ub_result")
+                VerifyTable(3, "Late conversion failure preserves the destination", FALSE, {{1},{1},{2}})
+                __SqlSelect(first + nextBranch + "UNION SELECT id FROM ub_src ORDER BY id DESC INTO CURSOR ub_result")
+                VerifyTable(2, "Repeated DISTINCT replaces the destination", TRUE, {{2},{1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD RetainedProjectionRows(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR kept_src (id I, grp I)

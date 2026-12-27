@@ -84,9 +84,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
         VAR aliases := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
         RETURN SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL, ;
-            outerScope != NULL .AND. HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
+            outerScope != NULL .AND. SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
 
-    PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition
         IF query:SelectList:Count != 1
             RETURN NULL

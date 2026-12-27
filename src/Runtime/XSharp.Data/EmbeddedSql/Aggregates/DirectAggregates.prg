@@ -92,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         context:Direct:Endpoints := endpoints
         RETURN
 
-    PRIVATE STATIC METHOD CanCountField(field AS RddFieldInfo) AS LOGIC
+    INTERNAL STATIC METHOD CanCountField(field AS RddFieldInfo) AS LOGIC
         RETURN !field:Flags:HasFlag(DBFFieldFlags.Nullable) .AND. !field:Flags:HasFlag(DBFFieldFlags.System) .AND. ;
             field:FieldType != DbFieldType.NullFlags .AND. field:FieldType != DbFieldType.VOObject
 

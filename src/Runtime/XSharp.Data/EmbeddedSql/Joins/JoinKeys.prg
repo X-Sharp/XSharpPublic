@@ -35,7 +35,7 @@ INTERNAL CLASS SqlEqualityKeyFieldPair
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
+    INTERNAL STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
         VAR rdd := SqlWorkarea.TryGetRdd(table)
         RETURN SqlSourceStability.HasStableFields(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd, FALSE)
 
@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN keys:Count > 0
 
     // Match only the operands. Joins and correlated subqueries have different scope rules.
-    PRIVATE STATIC METHOD TryGetEqualityFields(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD TryGetEqualityFields(expression AS SqlExpressionContext, ;
         leftField OUT SqlNameExpressionContext, rightField OUT SqlNameExpressionContext, extended OUT LOGIC) AS LOGIC
         leftField := NULL
         rightField := NULL
@@ -137,7 +137,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN keys
 
     // Bound both the number of seeks and the records visited before bitmap filtering.
-    PRIVATE STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
+    INTERNAL STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
         RETURN records >= SqlBitmapAccess.MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
 
     PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC

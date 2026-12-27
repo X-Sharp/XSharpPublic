@@ -17,14 +17,19 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    // Bind all evaluator kinds to the same inner field order. IN reads its value first.
-    PRIVATE STATIC METHOD TryBindCorrelation(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
-        allowProbe AS LOGIC, scan OUT SqlCorrelationScan, valuePosition := 0 AS INT) AS LOGIC
-        scan := SqlCorrelationScan{}
+INTERNAL STATIC CLASS SqlCorrelationBinding
+    INTERNAL STATIC METHOD SupportsBranch(query AS FoxSelectContext) AS LOGIC
+        RETURN query:TableList:Count == 1 .AND. query:DerivedTables:Count == 0 .AND. query:Joins:Count == 0 .AND. ;
+            query:HavingClause == NULL .AND. query:OrderByClause:Count == 0 .AND. ;
+            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+
+    // Bind all evaluator kinds to the same inner field order.
+    INTERNAL STATIC METHOD TryBind(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
+        allowProbe AS LOGIC, scan OUT SqlCorrelationPlan, valuePosition := 0 AS INT) AS LOGIC
+        scan := SqlCorrelationPlan{}{Query := query}
         VAR pairs := List<SqlEqualityKeyFieldPair>{}
         scan:Remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, pairs)
-        IF pairs:Count == 0 .OR. HasExternalSubqueryDependency(scan:Remainder, query:TableAliases, outerScope, NULL, FALSE, query)
+        IF pairs:Count == 0 .OR. SqlEngine.HasExternalSubqueryDependency(scan:Remainder, query:TableAliases, outerScope, NULL, FALSE, query)
             RETURN FALSE
         ENDIF
 
@@ -35,15 +40,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
         VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
-        IF CanBindSubqueryFields(outerScope, query)
+        IF SqlEngine.CanBindSubqueryFields(outerScope, query)
             context:DirectFieldScope := outerScope:AliasScope
             scan:DirectScope := innerScope
         ENDIF
-        scan:KeyPlans := List<SqlExpressionPlan>{pairs:Count}
+        scan:Keys:KeyPlans := List<SqlExpressionPlan>{pairs:Count}
         VAR offset := IIF(valuePosition > 0, 1, 0)
-        scan:Positions := INT[]{pairs:Count + offset}
+        scan:Keys:Positions := INT[]{pairs:Count + offset}
         IF offset > 0
-            scan:Positions[1] := valuePosition
+            scan:Keys:Positions[1] := valuePosition
         ENDIF
         FOREACH VAR pair IN pairs
             IF !String.Equals(pair:InnerTable, innerTable, StringComparison.OrdinalIgnoreCase) .OR. !pair:Compatible
@@ -56,20 +61,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF pos <= 0
                 RETURN FALSE
             ENDIF
-            scan:KeyPlans:Add(plan)
-            scan:Positions[scan:KeyPlans:Count + offset] := pos
+            scan:Keys:KeyPlans:Add(plan)
+            scan:Keys:Positions[scan:Keys:KeyPlans:Count + offset] := pos
         NEXT
         // A global aggregate can project or test a group even with no physical input row.
         IF allowProbe .AND. pairs:Count == 1 .AND. query:GroupByItems:Count == 0 .AND. ;
            SqlExpressionSafety.IsSafeEarlyExitPredicate(scan:Remainder, innerScope) .AND. ;
-           (outerScope:OutputQuery == NULL .OR. !IsAggregateSelect(outerScope:OutputQuery))
+           (outerScope:OutputQuery == NULL .OR. !SqlEngine.IsAggregateSelect(outerScope:OutputQuery))
             scan:OuterField := pairs[0]:OuterField
             scan:Scope := outerScope
             scan:UseOuterFilter := TRUE
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD StableCorrelationSources(outerRdd AS IRdd, innerRdd AS IRdd) AS LOGIC
+    INTERNAL STATIC METHOD StableCorrelationSources(outerRdd AS IRdd, innerRdd AS IRdd) AS LOGIC
         IF Object.ReferenceEquals(outerRdd, innerRdd) .OR. SetDeleted() .OR. DbTransactionManager.CurrentLevel > 0 .OR. ;
            !SqlSourceStability.IsStableProbeSource(outerRdd) .OR. !SqlSourceStability.IsStableProbeSource(innerRdd)
             RETURN FALSE
@@ -77,12 +82,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR storage := SqlCursor.GetStorage(outerRdd)
         RETURN storage == NULL .OR. !Object.ReferenceEquals(storage, SqlCursor.GetStorage(innerRdd))
 
-    PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
         RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
-            HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
+            SqlEngine.HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
 
-    PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
+    INTERNAL STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF aliases == NULL
             RETURN FALSE
         ENDIF
@@ -93,7 +98,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualities(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD ExtractCorrelatedKeyEqualities(expression AS SqlExpressionContext, ;
         innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope, ;
         keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
         IF expression == NULL .OR. outerScope == NULL
@@ -127,12 +132,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN SqlLogicExpressionContext{} { Left := leftResidual, Op := logicExpression:Op, Right := rightResidual }
         ENDIF
         // Unqualified names can be shadowed by an inner source that has not opened yet.
-        IF TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
+        IF SqlEngine.TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
            (innerAllOpen .OR. (!String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table))) .AND. ;
            combinedScope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. ;
            combinedScope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. ;
            (leftDepth == 0) != (rightDepth == 0)
-            IF extended .AND. (!StableJoinKeySource(leftTable) .OR. !StableJoinKeySource(rightTable))
+            IF extended .AND. (!SqlEngine.StableJoinKeySource(leftTable) .OR. !SqlEngine.StableJoinKeySource(rightTable))
                 RETURN expression
             ENDIF
             IF leftDepth == 0
@@ -144,7 +149,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN expression
 
-    PRIVATE STATIC METHOD AreInnerScalarExpressionFieldsValid(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD AreInnerScalarExpressionFieldsValid(expression AS SqlExpressionContext, ;
         innerAliases AS Dictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd) AS LOGIC
         IF expression == NULL
             RETURN TRUE

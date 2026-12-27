@@ -70,39 +70,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD DeferCorrelatedSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS LOGIC
-        PrepareCorrelatedEvaluator(expression, outerScope, result)
+        SqlCorrelationPlanner.Prepare(expression, outerScope, result)
         result:Execution:IsPrepared := TRUE
         RETURN !result:Strategy:HasDecorrelatedEvaluator .OR. ;
             (result:Strategy:ScalarEvaluator != NULL .AND. !result:Strategy:ScalarEvaluator:IsCardinalitySafe)
 
-    PRIVATE STATIC METHOD PrepareCorrelatedEvaluator(expression AS SqlSubqueryExpressionContext, ;
-        outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS VOID
-        VAR query := expression:Subquery
-        IF result:Strategy:HasDecorrelatedEvaluator .OR. result:Strategy:ScalarMemo != NULL .OR. !SqlOptimizationEligibility.CanOptimize(outerScope) .OR. ;
-           !SqlExpressionSafety.HasStableQueryExpressions(query, SqlReuseScope.Correlated, expression:IsExists())
-            RETURN
-        ENDIF
-        // Building all keys (including independent UNION branches) can evaluate
-        // expressions no outer row reaches. Publish only a complete evaluator.
-        TRY
-            IF expression:IsScalar()
-                result:Strategy:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(query, outerScope)
-                IF result:Strategy:ScalarEvaluator == NULL
-                    result:Strategy:ScalarMemo := TryCreateCorrelatedScalarMemo(query, outerScope)
-                ENDIF
-            ELSEIF expression:IsExists()
-                result:Strategy:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(query, outerScope)
-            ELSEIF expression:IsIn() .OR. expression:IsQuantified()
-                result:Strategy:BindMembership(TryCreateCorrelatedInEvaluator(expression, outerScope), expression:IsQuantified())
-            ENDIF
-            SqlOptimizationDiagnostics.RecordCorrelationPlan(result:Strategy)
-        CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)
-            // Ordinary per-row execution reports the error if and when it is reached.
-            RETURN
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
+    INTERNAL STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
         IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)
             VAR code := (SqlErrorCode)err:SubCode
             RETURN code == SqlErrorCode.UnsupportedConversion .OR. code == SqlErrorCode.OperatorOperandMismatch .OR. ;

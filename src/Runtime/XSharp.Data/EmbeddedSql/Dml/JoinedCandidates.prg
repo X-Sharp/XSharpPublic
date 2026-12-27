@@ -153,7 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // Build only over independent, read-only inputs. The target key is evaluated
             // anew for each target row and the original predicate selects the first match.
             FOREACH VAR source IN sources:Rdds
-                IF !StableCorrelationSources(rdd, source)
+                IF !SqlCorrelationBinding.StableCorrelationSources(rdd, source)
                     RETURN candidates
                 ENDIF
             NEXT

@@ -17,18 +17,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL STRUCTURE SqlCorrelationScan
-    INTERNAL Remainder AS SqlExpressionContext
-    INTERNAL DirectScope AS SqlAliasScope
-    INTERNAL KeyPlans AS List<SqlExpressionPlan>
-    INTERNAL Positions AS INT[]
-    INTERNAL OuterField AS SqlNameExpressionContext
-    INTERNAL Scope AS SqlCorrelationScope
-    INTERNAL UseOuterFilter AS LOGIC
-    INTERNAL ExistsOnly AS LOGIC
-    INTERNAL Counts AS SqlHashMap<USUAL>
-END STRUCTURE
-
 // Only complete physical matches are reusable. Each consumer still applies its own residual.
 INTERNAL SEALED CLASS SqlCorrelationRecords
     INTERNAL Parent AS IRdd
@@ -42,8 +30,8 @@ INTERNAL SEALED CLASS SqlCorrelationRecords
     INTERNAL Records AS List<LONG>
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
+INTERNAL STATIC CLASS SqlCorrelationScan
+    INTERNAL STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
         RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
             DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableProbeSource(rdd) .AND. ;
             rdd:RecCount == scope:OuterCount
@@ -170,15 +158,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     // Publish only a complete trial. A failed trial must leave every accumulator empty.
-    PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationScan, innerRdd AS IRdd, records AS LONG, bitmap AS RecordBitmap) AS List<LONG>
+    PRIVATE STATIC METHOD CorrelationRecords(scan AS SqlCorrelationPlan, innerRdd AS IRdd, records AS LONG, bitmap AS RecordBitmap) AS List<LONG>
         IF !SqlBitmapAccess.SupportsCdxProbes(innerRdd, records)
             RETURN NULL
         ENDIF
         VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
-        IF !SqlKeySemantics.SupportsOrderedKey(outerField) .OR. !StableCorrelationSources(outerRdd, innerRdd)
+        IF !SqlKeySemantics.SupportsOrderedKey(outerField) .OR. !SqlCorrelationBinding.StableCorrelationSources(outerRdd, innerRdd)
             RETURN NULL
         ENDIF
-        VAR field := innerRdd:GetField(scan:Positions[scan:Positions:Length])
+        VAR field := innerRdd:GetField(scan:Keys:Positions[scan:Keys:Positions:Length])
         IF field:FieldType != outerField:FieldType .OR. field:Flags:HasFlag(DBFFieldFlags.Nullable)
             RETURN NULL
         ENDIF
@@ -187,7 +175,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR outerCount := (LONG)outerRdd:RecCount
-        VAR filtered := !SparseJoinKeys(population, outerCount)
+        VAR filtered := !SqlEngine.SparseJoinKeys(population, outerCount)
         IF filtered .AND. (!scan:UseOuterFilter .OR. (scan:Scope:OuterPredicate == NULL .AND. scan:Scope:OuterRecords == NULL))
             RETURN NULL
         ENDIF
@@ -198,7 +186,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL selected := NULL AS List<LONG>
         IF filtered
             selected := CorrelationOuterRecords(scan:Scope, outerRdd, outerCount)
-            IF selected == NULL .OR. !SparseJoinKeys(population, selected:Count)
+            IF selected == NULL .OR. !SqlEngine.SparseJoinKeys(population, selected:Count)
                 RETURN NULL
             ENDIF
         ENDIF
@@ -218,7 +206,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationOuterSelections)
             candidates := { => selected }
         ENDIF
-        USING VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
+        USING VAR lookup := SqlJoinHashLookup{scan:Keys:KeyPlans}
         IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
            !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
             RETURN NULL
@@ -227,15 +215,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Cap speculative work for a few hot keys even on a very large table.
         VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SqlCdxProbe.SmallCandidateLimit)
         VAR firstOnly := scan:ExistsOnly .AND. scan:Remainder == NULL
+        VAR counts := scan:Counts
         VAR spans := 0
         IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(innerRdd, { =>
-            IF scan:Counts != NULL
-                RETURN CollectCorrelationCounts(innerRdd, bounds, lookup, records, limit, rows, scan:Counts, OUT spans)
+            IF counts != NULL
+                RETURN CollectCorrelationCounts(innerRdd, bounds, lookup, records, limit, rows, counts, OUT spans)
             ENDIF
             RETURN SqlKeyProbe.Collect(lookup, innerRdd, field, order, limit, rows, ;
                 REF SqlOptimizationDiagnostics.CorrelationIndexProbes, firstOnly)
         }, order) .OR. innerRdd:RecCount != records)
-            scan:Counts?:Clear()
+            counts?:Clear()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexFallbacks)
             RETURN NULL
         ENDIF
@@ -251,8 +240,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlOptimizationDiagnostics.RecordCorrelationIndex(rows:Count)
         RETURN rows
 
-    PRIVATE STATIC METHOD ScanInnerTableForCorrelation(query AS FoxSelectContext, scan AS SqlCorrelationScan, ;
-        onRow AS Action<USUAL[]>) AS VOID
+    INTERNAL STATIC METHOD Run(scan AS SqlCorrelationPlan, onRow AS Action<USUAL[]>) AS VOID
+        VAR query := scan:Query
         VAR innerTable := (STRING)query:TableList[0]
         VAR innerAliases := query:TableAliases
         VAR remainder := scan:Remainder
@@ -294,9 +283,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN
                 ENDIF
             ENDIF
-            VAR positions := scan:Positions
+            VAR positions := scan:Keys:Positions
             VAR values := USUAL[]{positions:Length}
-            VAR firstKey := positions:Length - scan:KeyPlans:Count + 1
+            VAR firstKey := positions:Length - scan:Keys:KeyPlans:Count + 1
             VAR direct := rows != NULL .OR. useDirectBitmap
             VAR index := 0
             VAR rec := 0

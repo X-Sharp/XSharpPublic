@@ -130,7 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF correlation?:OuterRecords != NULL .AND. aggregation?:Grouping:NeedsSourcePositions != TRUE .AND. ;
            wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL .AND. ;
            (selection:Decorrelated .OR. !selection:FullCandidate) .AND. ;
-           CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
+           SqlCorrelationScan.CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
             selection:Rows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
             selection:Rows[tableNames[0]] := correlation:OuterRecords
             selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates

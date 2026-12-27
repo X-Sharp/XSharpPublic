@@ -121,14 +121,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // available when materialized, so leave those branches to SELECT.
         IF query:DerivedTables:Count == 0
             VAR scope := SqlAliasScope{query:TableAliases, parent}
-            IF AreAllAliasesOpen(query:TableAliases)
+            IF SqlCorrelationBinding.AreAllAliasesOpen(query:TableAliases)
                 ValidateSelectColumns(query, scope, exists)
             ELSE
                 VAR area := SqlWorkAreaScope.Capture()
                 VAR opened := List<SqlOwnedCursor>{}
                 LOCAL statementFailure := NULL AS Exception
                 TRY
-                    IF OpenInferenceTables(query, opened) .AND. AreAllAliasesOpen(query:TableAliases)
+                    IF OpenInferenceTables(query, opened) .AND. SqlCorrelationBinding.AreAllAliasesOpen(query:TableAliases)
                         ValidateSelectColumns(query, scope, exists)
                     ENDIF
                 CATCH failure AS Exception
@@ -214,7 +214,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ValidateSubqueryReferences(subquery AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD ValidateSubqueryReferences(subquery AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS VOID
         IF subquery == NULL
             RETURN

@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                i >= nextShared .AND. i + 1 < selectCtx:SelectList:Count .AND. ;
                SqlExpressionContext.Unwrap(selectCtx:SelectList[i]) IS SqlSubqueryExpressionContext .AND. ;
                SqlExpressionContext.Unwrap(selectCtx:SelectList[i + 1]) IS SqlSubqueryExpressionContext .AND. ;
-               TryPrepareSharedAggregates(selectCtx, i, childCorrelationScope, subqueryResults, OUT nextShared)
+               SqlSharedCorrelationAggregates.TryPrepareSharedAggregates(selectCtx, i, childCorrelationScope, subqueryResults, OUT nextShared)
                 i := nextShared - 1
                 LOOP
             ENDIF

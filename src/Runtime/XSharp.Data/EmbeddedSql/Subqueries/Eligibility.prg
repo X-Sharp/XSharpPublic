@@ -28,7 +28,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN operand
 
-    PRIVATE STATIC METHOD CanBypassSubqueryStorage(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
+    INTERNAL STATIC METHOD CanBypassSubqueryStorage(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF column == NULL
             RETURN TRUE
@@ -120,12 +120,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
 
     // DISTINCT, GROUP BY and UNION evaluate projections. Even a pure cast can fail.
-    PRIVATE STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
         VAR aliases := SqlAliasScope{query:TableAliases}
         RETURN !query:SelectList:Any({ item => !(item IS SqlWildcardExpressionContext) .AND. ;
             SqlExpressionSafety.SafeOperandType(item, aliases) == NULL })
 
-    PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS SqlAliasScope) AS VOID
         VAR scope := aliasScope ?? SqlAliasScope{query:TableAliases}
         FOREACH VAR item IN query:SelectList
@@ -137,7 +137,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;
+    INTERNAL STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;
         groupColumns OUT HashSet<STRING>) AS LOGIC
         groupColumns := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
@@ -163,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN TRUE
 
     // Bind only within the current SELECT. Inherited NULLs require live alias resolution.
-    PRIVATE STATIC METHOD CanBindSubqueryFields(owner AS SqlCorrelationScope, query AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD CanBindSubqueryFields(owner AS SqlCorrelationScope, query AS FoxSelectContext) AS LOGIC
         IF owner == NULL .OR. owner:Parent != NULL .OR. owner:IsDml .OR. owner:NullExtendedTables != NULL .OR. ;
            !SqlOptimizationEligibility.CanOptimize(owner) .OR. DbTransactionManager.CurrentLevel != 0
             RETURN FALSE

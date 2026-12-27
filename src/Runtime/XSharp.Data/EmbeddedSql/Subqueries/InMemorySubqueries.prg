@@ -42,7 +42,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             found := found .OR. HasUngroupedInnerColumnOutsideAggregate(child, innerAliases, innerTable, innerRdd, FALSE) })
         RETURN found
 
-    PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+    INTERNAL STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
            query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !SqlQueryFacts.HasSimpleSubqueryOutput(query, ignoreUnionBranches)
@@ -195,13 +195,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR parent := SqlWorkarea.TryGetRdd(outer[0])
-        IF !StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
+        IF !SqlCorrelationBinding.StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
             RETURN NULL
         ENDIF
         RETURN TemporaryJoin(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
             NULL, NULL, NULL, NULL, aliases)
 
-    PRIVATE STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+    INTERNAL STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF result:Strategy:InMemoryPlanUnavailable .OR. !IsSimpleInMemorySubquery(query, kind, ignoreUnionBranches)

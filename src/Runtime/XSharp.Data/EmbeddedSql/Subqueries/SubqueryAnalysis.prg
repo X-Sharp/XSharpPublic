@@ -35,7 +35,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
         RETURN outerScope != NULL .AND. outerScope:AliasScope:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _)
 
-    PRIVATE STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
         RETURN query:GroupByItems:Count > 0 .OR. CollectSelectAggregates(query):Count > 0
 
     PRIVATE STATIC METHOD HasUngroupedOuterReferenceInQuery(subquery AS FoxSelectContext, ;
@@ -95,12 +95,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD HasExternalSubqueryReference(selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD HasExternalSubqueryReference(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope, localShadow := NULL AS SqlAliasScope) AS LOGIC
         IF selectCtx == NULL
             RETURN FALSE
         ENDIF
-        IF HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause, localShadow)
+        IF SqlCorrelationBinding.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause, localShadow)
             RETURN TRUE
         ENDIF
         FOREACH VAR branch IN selectCtx:UnionBranches
@@ -134,7 +134,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlAliasScope.IsMemoryVariable(qualifier, innerAliases) .AND. ;
                !IsOuterScopeQualifier(qualifier, outerScope) .AND. !Used(qualifier)
 
-    PRIVATE STATIC METHOD HasExternalSubqueryDependency(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD HasExternalSubqueryDependency(expression AS SqlExpressionContext, ;
             aliases AS IDictionary<STRING,STRING>, ;
             outerScope := NULL AS SqlCorrelationScope, ;
             localShadow := NULL AS SqlAliasScope, ;

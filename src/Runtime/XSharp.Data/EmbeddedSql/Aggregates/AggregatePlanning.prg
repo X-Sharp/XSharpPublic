@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD CollectAggregates(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD CollectAggregates(expression AS SqlExpressionContext, ;
         aggregates AS List<SqlAggregateExpressionContext>, insideAggregate := FALSE AS LOGIC) AS VOID
         IF expression == NULL
             RETURN
@@ -51,7 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN groupItem
 
     // Keep the original argument for result names and metadata.
-    PRIVATE STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
+    INTERNAL STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
         IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
            !SqlExpressionAnalysis.TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN FALSE
@@ -141,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN context
 
     // Check the final slots, including HAVING and ORDER BY. A total can have taken over a count.
-    PRIVATE STATIC METHOD PrepareGroupedCounts(context AS SqlAggregateExecution, source AS IRdd) AS VOID
+    INTERNAL STATIC METHOD PrepareGroupedCounts(context AS SqlAggregateExecution, source AS IRdd) AS VOID
         IF context:Plan:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN
         ENDIF

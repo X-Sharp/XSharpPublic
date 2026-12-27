@@ -64,6 +64,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OrderedCorrelationKeys(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                VAR keys := " FROM qc_values c WHERE (c.Item=p.Item AND p.KeyId=c.KeyId)"
+                VAR rows := keys + " AND c.Item>0"
+                VAR sql := "SELECT p.Seq, (SELECT COUNT(*)" + keys + ") AS n, " + ;
+                    "(SELECT COUNT(*) FROM qc_values c WHERE p.KeyId=c.Item AND c.KeyId=p.Item) AS swapped" + ;
+                    Source + " ORDER BY p.Seq INTO CURSOR qc_counts"
+                __SqlSelect(sql)
+                VerifyTable(7, sql, TRUE, {{1,2,2},{2,0,0},{3,0,1},{4,0,0},{5,0,0},{6,0,0},{7,1,0}})
+                FOREACH VAR predicate IN <STRING>{"EXISTS (SELECT c.Item" + rows + ")", ;
+                    "p.Item IN (SELECT c.Item" + rows + ")", "0 < (SELECT COUNT(*)" + rows + ")"}
+                    sql := SelectKeys + predicate + " ORDER BY p.Seq INTO CURSOR qc_result"
+                    __SqlSelect(sql)
+                    VerifyTable(2, sql, TRUE, {{1},{7}})
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD MixedRefreshCapabilities(disabled AS LOGIC) AS VOID
             WithRows(disabled, TRUE, { =>
                 __SqlSelect(SelectKeys + "p.Item IN" + Choices + " OR p.Item > ALL" + Choices + ;

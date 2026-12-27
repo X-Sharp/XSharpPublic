@@ -320,7 +320,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outputPlan:TopRows == NULL
                 IF distinctRows != NULL
                     // Compact in projection order so the first row retains its sort keys.
-                    aggregateRows:Deduplicate(distinctRows, { row => row:Values })
+                    distinctRows:Deduplicate(aggregateRows, { row => row:Values })
                 ENDIF
                 outputPlan:OrderedRows := aggregateRows
             ENDIF

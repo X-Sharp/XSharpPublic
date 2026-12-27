@@ -193,9 +193,7 @@ INTERNAL CLASS SqlAggregateGroup
     INTERNAL METHOD AddRow(context AS SqlSelectAggregationContext) AS VOID
         SELF:InputCount++
         IF SELF:CountRowsOnly
-            IF context:Groups:Spilled
-                context:Groups[SELF:Sequence] := SELF
-            ENDIF
+            context:Groups:Save(SELF:Sequence, SELF)
             RETURN
         ENDIF
         VAR evaluators := context:AggregateEvaluators
@@ -215,9 +213,7 @@ INTERNAL CLASS SqlAggregateGroup
             ENDIF
             states[i]:Add(value, input == 0, context:Groups)
         NEXT
-        IF context:Groups:Spilled
-            context:Groups[SELF:Sequence] := SELF
-        ENDIF
+        context:Groups:Save(SELF:Sequence, SELF)
         RETURN
 
     INTERNAL METHOD Value(slotIndex AS INT, kind AS XTokenType) AS USUAL

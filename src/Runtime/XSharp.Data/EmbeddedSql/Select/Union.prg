@@ -97,7 +97,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         equality := current
                         seen := SqlKeySet{SqlEqualityKeyComparer{}}
                     ENDIF
-                    unionRows:Deduplicate(seen, { row => row })
+                    seen:Deduplicate(unionRows, { row => row })
                     IF !optimize .OR. branchIndex == lastDistinct
                         seen := NULL
                     ENDIF
@@ -189,24 +189,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             RETURN 0
         } AS Comparison<USUAL[]>
-        IF unionRows:Spilled
-            unionRows:Sort(compare)
-            FOREACH VAR row IN unionRows
-                plan:AppendRow(resultRdd, row)
-            NEXT
-            RETURN
-        ENDIF
-        VAR orderedRows := List<INT>{unionRows:Count}
-        FOR LOCAL rowIndex := 0 AS INT TO unionRows:Count - 1
-            orderedRows:Add(rowIndex)
-        NEXT
-        orderedRows:Sort({ left, right =>
-            VAR difference := compare(unionRows[left], unionRows[right])
-            RETURN IIF(difference != 0, difference, left:CompareTo(right))
-        })
-        FOREACH VAR orderedRow IN orderedRows
-            plan:AppendRow(resultRdd, unionRows[orderedRow])
-        NEXT
+        unionRows:VisitOrdered(compare, { row => plan:AppendRow(resultRdd, row) })
         RETURN
 
     PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
@@ -249,9 +232,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 FOR VAR index := 0 TO rows:Count - 1
                     VAR row := rows[index]
                     row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], mergedField)
-                    IF rows:Spilled
-                        rows[index] := row
-                    ENDIF
+                    rows:Save(index, row)
                 NEXT
             ENDIF
             mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;

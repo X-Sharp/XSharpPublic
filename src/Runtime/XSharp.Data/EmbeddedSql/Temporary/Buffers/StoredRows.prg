@@ -15,9 +15,9 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // The ordinal directory is itself on disk. A growing record can move without
 // changing references held by a hash, a sort run or a deferred DML operation.
-INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
-    PROTECTED _storage := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
-    PROTECTED _rows := List<T>{} AS List<T>
+INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, IDisposable
+    PRIVATE _storage := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
+    PRIVATE _rows := List<T>{} AS List<T>
     PRIVATE _directory AS SqlSpillFile
     PRIVATE _data AS SqlSpillFile
     PRIVATE _resident AS LOGIC
@@ -27,7 +27,23 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
     PROTECTED ABSTRACT METHOD Decode(values AS USUAL[]) AS T
 
     PUBLIC PROPERTY Count AS INT GET SELF:_rows?:Count ?? SELF:_count
-    INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_rows == NULL
+    INTERNAL PROPERTY CanSortInMemory AS LOGIC GET SELF:_rows != NULL
+
+    PROTECTED METHOD KeepInMemory() AS VOID
+        SELF:_storage := NULL
+        RETURN
+
+    INTERNAL PROPERTY Capacity AS INT
+        SET
+            IF SELF:_storage == NULL
+                SELF:_rows:Capacity := value
+            ENDIF
+        END SET
+    END PROPERTY
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:_storage?:Dispose()
+        RETURN
 
     PUBLIC METHOD Add(item AS T) AS VOID
         IF SELF:_storage != NULL .AND. !SELF:_resident
@@ -38,7 +54,7 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
                     SELF:_resident := TRUE
                 ELSEIF !SELF:_storage:Reserve(bytes)
                     SELF:Spill(values)
-                    IF SELF:Spilled
+                    IF SELF:_rows == NULL
                         RETURN
                     ENDIF
                 ENDIF
@@ -120,62 +136,36 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
         END SET
     END PROPERTY
 
-    INTERNAL METHOD Deduplicate(seen AS SqlKeySet, key AS Func<T,USUAL[]>) AS VOID
-        // A preceding UNION boundary may have already marked a unique prefix.
-        VAR write := seen:Count
-        FOR VAR i := write TO SELF:Count - 1
-            VAR row := SELF[i]
-            IF seen:Add(key(row))
-                IF write != i
-                    SELF[write] := row
-                ENDIF
-                write++
-            ENDIF
-        NEXT
-        SELF:Truncate(write)
+    // A row returned from disk is a copy. Resident reference types already
+    // reflect in-place edits. Use the indexer for replacement in either mode.
+    INTERNAL METHOD Save(index AS INT, item AS T) AS VOID
+        IF SELF:_rows == NULL
+            SELF[index] := item
+        ENDIF
         RETURN
+
+    INTERNAL METHOD Take(index AS INT) AS T
+        VAR row := SELF[index]
+        IF SELF:_rows != NULL
+            SELF:_rows[index] := DEFAULT(T)
+        ENDIF
+        RETURN row
 
     PUBLIC METHOD Clear() AS VOID
-        SELF:Truncate(0)
-        RETURN
-
-    // Stable merge of directory entries. Payloads never move or need to fit
-    // in a sort run. Only two decoded rows are live during each comparison.
-    INTERNAL METHOD Sort(compare AS Comparison<T>) AS VOID
-        IF SELF:_rows != NULL
-            SELF:_rows:Sort(compare)
-            RETURN
-        ENDIF
-        VAR target := SqlSpillFile{SELF:_storage}
-        target:Allocate((INT64)SELF:_capacity * 16)
-        LOCAL width := 1 AS INT64
-        DO WHILE width < SELF:_count
-            VAR start := 0
-            DO WHILE start < SELF:_count
-                VAR middle := (INT)Math.Min(start + width, (INT64)SELF:_count)
-                VAR finish := (INT)Math.Min(middle + width, (INT64)SELF:_count)
-                VAR left := start
-                VAR right := middle
-                DO WHILE start < finish
-                    VAR takeLeft := right == finish .OR. (left < middle .AND. compare(SELF[left], SELF[right]) <= 0)
-                    VAR index := IIF(takeLeft, left++, right++)
-                    VAR input := SELF:_directory:Reader(1 + (INT64)index * 16, 16)
-                    VAR output := target:Writer(1 + (INT64)start * 16, 16)
-                    output:Write(input:ReadInt64())
-                    output:Write(input:ReadInt64())
-                    start++
-                ENDDO
-            ENDDO
-            VAR previous := SELF:_directory
-            SELF:_directory := target
-            target := previous
-            width *= 2
-        ENDDO
-        target:Dispose()
+        SELF:_storage?:Dispose()
+        SELF:_rows ??= List<T>{}
+        SELF:_rows:Clear()
+        SELF:_count := 0
+        SELF:_capacity := 0
+        SELF:_directory := NULL
+        SELF:_data := NULL
+        SELF:_resident := FALSE
         RETURN
 
     INTERNAL METHOD Truncate(count AS INT) AS VOID
-        IF SELF:_rows != NULL
+        IF count == 0
+            SELF:Clear()
+        ELSEIF SELF:_rows != NULL
             SELF:_rows:RemoveRange(count, SELF:_rows:Count - count)
         ELSE
             SELF:_count := count
@@ -190,28 +180,5 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
 
     METHOD IEnumerable.GetEnumerator() AS IEnumerator
         RETURN SELF:GetEnumerator()
-END CLASS
-
-INTERNAL SEALED CLASS SqlValueRows INHERIT SqlStoredRows<USUAL[]>
-    PROTECTED OVERRIDE METHOD Encode(item AS USUAL[]) AS USUAL[]
-        RETURN item
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS USUAL[]
-        RETURN values
-END CLASS
-
-INTERNAL SEALED CLASS SqlTupleRows INHERIT SqlStoredRows<LONG[]>
-    PROTECTED OVERRIDE METHOD Encode(item AS LONG[]) AS USUAL[]
-        VAR values := USUAL[]{item:Length}
-        FOR VAR i := 1 TO item:Length
-            values[i] := item[i]
-        NEXT
-        RETURN values
-
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS LONG[]
-        VAR item := LONG[]{values:Length}
-        FOR VAR i := 1 TO item:Length
-            item[i] := (LONG)values[i]
-        NEXT
-        RETURN item
 END CLASS
 END NAMESPACE

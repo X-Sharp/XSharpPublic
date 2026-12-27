@@ -270,7 +270,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR rdds := SqlWorkarea.ResolveRdds(tables)
         VAR limit := JoinRestoreLimit(rdds:Length)
         DO WHILE input:MoveNext()
-            IF rows:Spilled .OR. rows:Count == limit
+            IF !rows:CanSortInMemory .OR. rows:Count == limit
                 RETURN FALSE
             ENDIF
             // Check the observed fan-out once, before a long run fills the entire buffer.
@@ -286,7 +286,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             rows:Add(row)
         ENDDO
-        IF rows:Spilled
+        IF !rows:CanSortInMemory
             RETURN FALSE
         ENDIF
         rows:Sort({ left, right =>

@@ -20,7 +20,7 @@ INTERNAL SEALED CLASS SqlGroupRows INHERIT SqlStoredRows<SqlAggregateGroup>
 
     INTERNAL METHOD AddGlobal(group AS SqlAggregateGroup) AS VOID
         // The single global accumulator is also updated directly by count plans.
-        SELF:_storage := NULL
+        SELF:KeepInMemory()
         SELF:Add(group)
         RETURN
 

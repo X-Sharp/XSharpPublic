@@ -25,6 +25,21 @@ INTERNAL SEALED CLASS SqlKeySet
     INTERNAL METHOD Add(key AS USUAL[]) AS LOGIC
         RETURN IIF(SELF:_memory != NULL, SELF:_memory:Add(key), SELF:_index:Add(key))
 
+    INTERNAL METHOD Deduplicate<T>(rows AS SqlStoredRows<T>, key AS Func<T,USUAL[]>) AS VOID
+        // A preceding UNION boundary may have already marked a unique prefix.
+        VAR write := SELF:Count
+        FOR VAR i := write TO rows:Count - 1
+            VAR row := rows[i]
+            IF SELF:Add(key(row))
+                IF write != i
+                    rows[write] := row
+                ENDIF
+                write++
+            ENDIF
+        NEXT
+        rows:Truncate(write)
+        RETURN
+
     INTERNAL METHOD Contains(key AS USUAL[]) AS LOGIC
         RETURN IIF(SELF:_memory != NULL, SELF:_memory:Contains(key), SELF:_index:Contains(key))
 END CLASS
@@ -36,7 +51,6 @@ INTERNAL SEALED CLASS SqlHashMap<T>
     PRIVATE _index AS SqlHashIndex
     PRIVATE INITONLY _rows AS SqlStoredRows<T>
     INTERNAL PROPERTY Count AS INT GET SELF:_memory?:Count ?? SELF:_rows:Count
-    INTERNAL PROPERTY Stored AS LOGIC GET SELF:_rows?:Spilled == TRUE
 
     INTERNAL CONSTRUCTOR(rows AS SqlStoredRows<T>, ordered := FALSE AS LOGIC)
         IF SqlTemporaryStorage.HashStorage == NULL
@@ -51,6 +65,10 @@ INTERNAL SEALED CLASS SqlHashMap<T>
         RETURN
 
     INTERNAL METHOD TryGetValue(key AS USUAL[], item OUT T) AS LOGIC
+        RETURN SELF:TryGetValue(key, OUT item, OUT VAR _)
+
+    INTERNAL METHOD TryGetValue(key AS USUAL[], item OUT T, index OUT INT) AS LOGIC
+        index := -1
         IF SELF:_memory != NULL
             RETURN SELF:_memory:TryGetValue(key, OUT item)
         ENDIF
@@ -59,8 +77,15 @@ INTERNAL SEALED CLASS SqlHashMap<T>
             item := DEFAULT(T)
             RETURN FALSE
         ENDIF
-        item := SELF:_rows[entry:First]
+        index := entry:First
+        item := SELF:_rows[index]
         RETURN TRUE
+
+    INTERNAL METHOD Save(index AS INT, item AS T) AS VOID
+        IF index >= 0
+            SELF:_rows:Save(index, item)
+        ENDIF
+        RETURN
 
     INTERNAL METHOD Add(key AS USUAL[], item AS T) AS VOID
         IF SELF:_memory != NULL
@@ -121,34 +146,5 @@ INTERNAL SEALED CLASS SqlGroupedSet
         SELF:_key[1] := id
         SELF:_key[2] := item
         RETURN SELF:_index:Contains(SELF:_key)
-END CLASS
-
-INTERNAL SEALED CLASS SqlScalarRows INHERIT SqlStoredRows<USUAL> IMPLEMENTS IList<USUAL>
-    PUBLIC PROPERTY IsReadOnly AS LOGIC GET FALSE
-    PUBLIC METHOD Contains(item AS USUAL) AS LOGIC
-        RETURN SELF:IndexOf(item) >= 0
-    PUBLIC METHOD IndexOf(item AS USUAL) AS INT
-        FOR VAR i := 0 TO SELF:Count - 1
-            IF EqualityComparer<USUAL>.Default:Equals(SELF[i], item)
-                RETURN i
-            ENDIF
-        NEXT
-        RETURN -1
-    PUBLIC METHOD CopyTo(target AS USUAL[], start AS INT) AS VOID
-        FOR VAR i := 1 TO SELF:Count
-            target[start + i] := SELF[i - 1]
-        NEXT
-        RETURN
-    PUBLIC METHOD Insert(index AS INT, item AS USUAL) AS VOID
-        THROW NotSupportedException{}
-    PUBLIC METHOD Remove(item AS USUAL) AS LOGIC
-        THROW NotSupportedException{}
-    PUBLIC METHOD RemoveAt(index AS INT) AS VOID
-        THROW NotSupportedException{}
-
-    PROTECTED OVERRIDE METHOD Encode(item AS USUAL) AS USUAL[]
-        RETURN <USUAL>{item}
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS USUAL
-        RETURN values[1]
 END CLASS
 END NAMESPACE

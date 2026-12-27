@@ -36,18 +36,10 @@ END CLASS
 INTERNAL SEALED CLASS SqlResultRows INHERIT SqlStoredRows<SqlSelectResultRow>
     INTERNAL CONSTRUCTOR(spill AS LOGIC, capacity := 0 AS INT)
         IF !spill
-            SELF:_storage := NULL
+            SELF:KeepInMemory()
         ENDIF
         SELF:Capacity := capacity
         RETURN
-
-    INTERNAL PROPERTY Capacity AS INT
-        SET
-            IF SELF:_storage == NULL
-                SELF:_rows:Capacity := value
-            ENDIF
-        END SET
-    END PROPERTY
 
     PROTECTED OVERRIDE METHOD Encode(item AS SqlSelectResultRow) AS USUAL[]
         VAR count := item:Values:Length
@@ -72,14 +64,6 @@ INTERNAL SEALED CLASS SqlResultRows INHERIT SqlStoredRows<SqlSelectResultRow>
             System.Array.Copy(values, 2 + count, keys, 0, extra)
         ENDIF
         RETURN SqlSelectResultRow{row, keys, (LONG)values[1]}
-
-    INTERNAL METHOD Order(comparer AS SqlSelectResultRowComparer, count := -1 AS INT) AS VOID
-        IF SELF:Spilled
-            SELF:Sort({ a, b => comparer:Compare(a, b) })
-        ELSE
-            SELF:_rows:Sort(0, IIF(count < 0, SELF:Count, count), comparer)
-        ENDIF
-        RETURN
 END CLASS
 
 INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRow>

@@ -251,13 +251,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR keyBuffer := USUAL[]{scan:KeyPlans:Count}
         ScanInnerTableForCorrelation(subquery, scan, { rowValues =>
             System.Array.Copy(rowValues, 1, keyBuffer, 0, keyBuffer:Length)
-            VAR found := buckets:TryGetValue(keyBuffer, OUT VAR bucket)
+            VAR found := buckets:TryGetValue(keyBuffer, OUT VAR bucket, OUT VAR index)
             bucket ??= SqlMembershipBucket{order, rows:Shared}
             bucket:Add(IIF(mergedField == NULL, rowValues[1], SqlSelectProjection.UnionValue(rowValues[1], mergedField)))
             IF !found
                 buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
-            ELSEIF buckets:Stored
-                buckets[keyBuffer] := bucket
+            ELSE
+                buckets:Save(index, bucket)
             ENDIF
         })
         IF order != XTokenType.EQ

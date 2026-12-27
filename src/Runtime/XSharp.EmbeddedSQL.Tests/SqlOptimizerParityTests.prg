@@ -129,6 +129,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryGroupStorageParity() AS VOID
+            WithDiskIndexes({ =>
+                FOREACH VAR budget IN <INT>{0, 1048576, 2048}
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := budget != 0
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := Math.Max(2048, budget)
+                    VAR before := SqlOptimizationCount("HashRowSpills")
+                    __SqlSelect("SELECT Id, COUNT(*) AS hits, SUM(Seq) AS total, COUNT(Opt) AS opts " + ;
+                        "FROM ti_large GROUP BY Id ORDER BY Id DESC INTO CURSOR ti_groups")
+                    Check.Equal(64, (INT)RecCount())
+                    Check.Equal(budget == 2048, SqlOptimizationCount("HashRowSpills") > before)
+                    FOR VAR id := 64 DOWNTO 1
+                        Check.Equal(id, (INT)FieldGet(1))
+                        Check.Equal(32, (INT)FieldGet(2))
+                        Check.Equal(32 * (1057 - id), (INT)FieldGet(3))
+                        Check.Equal(IIF(id == 1, 0, 32), (INT)FieldGet(4))
+                        DbSkip()
+                    NEXT
+                    USE IN ti_groups
+                NEXT
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD HashSpillJoins() AS VOID
             WithDiskIndexes({ =>
                 RuntimeState.SqlOptimizeTemporaryIndexes := FALSE

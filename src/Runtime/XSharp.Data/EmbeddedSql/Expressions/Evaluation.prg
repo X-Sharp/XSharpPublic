@@ -189,7 +189,7 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN IIF(SELF:_membership != NULL .AND. SELF:_membership:Compatible(candidate), SELF:_membership, NULL)
 
     INTERNAL STATIC METHOD IsUnknown(value AS USUAL) AS LOGIC
-        RETURN IsNil(value) .OR. value:IsNull
+        RETURN SqlValue.IsUnknown(value)
 
     INTERNAL STATIC METHOD StateValue(state AS SqlTriState) AS USUAL
         IF state == SqlTriState.Unknown

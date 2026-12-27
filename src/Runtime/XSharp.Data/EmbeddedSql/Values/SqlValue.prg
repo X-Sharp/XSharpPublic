@@ -2,6 +2,9 @@
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlValue
+    INTERNAL STATIC METHOD IsUnknown(value AS USUAL) AS LOGIC
+        RETURN IsNil(value) .OR. value:IsNull
+
     // The ordinary USUAL constructor maps DBNull to NIL outside FoxPro.
     INTERNAL STATIC PROPERTY NullValue AS USUAL GET USUAL{__UsualType.Null, TRUE}
 

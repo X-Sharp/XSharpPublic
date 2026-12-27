@@ -14,7 +14,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STATIC CLASS SqlTemporaryRecordCodec
     INTERNAL STATIC METHOD Supported(keys AS USUAL[]) AS LOGIC
         FOREACH VAR val IN keys
-            IF SqlExpressionPlan.IsUnknown(val)
+            IF SqlValue.IsUnknown(val)
                 LOOP
             ENDIF
             SWITCH val:Type
@@ -37,7 +37,7 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
     INTERNAL STATIC METHOD Size(keys AS USUAL[]) AS INT64
         LOCAL bytes := 4 + keys:Length AS INT64
         FOREACH VAR val IN keys
-            IF SqlExpressionPlan.IsUnknown(val)
+            IF SqlValue.IsUnknown(val)
                 LOOP
             ENDIF
             SWITCH val:Type
@@ -63,7 +63,7 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
     INTERNAL STATIC METHOD Write(output AS BinaryWriter, keys AS USUAL[], slot AS INT) AS VOID
         output:Write(slot)
         FOREACH VAR val IN keys
-            IF SqlExpressionPlan.IsUnknown(val)
+            IF SqlValue.IsUnknown(val)
                 output:Write(IIF(IsNil(val), (BYTE)255, (BYTE)0))
                 LOOP
             ENDIF

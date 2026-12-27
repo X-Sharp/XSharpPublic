@@ -23,11 +23,19 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL SEALED CLASS SqlDistinctValues
     PRIVATE _integers := HashSet<INT>{} AS HashSet<INT>
     PRIVATE INITONLY _values AS HashSet<USUAL>
+    PRIVATE INITONLY _disk AS SqlGroupedSet
 
     INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
-        SELF:_values := HashSet<USUAL>{comparer}
+        IF SqlTemporaryStorage.HashStorage == NULL
+            SELF:_values := HashSet<USUAL>{comparer}
+        ELSE
+            SELF:_disk := SqlGroupedSet{comparer}
+        ENDIF
 
     INTERNAL METHOD Add(value AS USUAL) AS LOGIC
+        IF SELF:_disk != NULL
+            RETURN SELF:_disk:Add(0, value)
+        ENDIF
         IF SELF:_integers != NULL .AND. !SqlExpressionPlan.IsUnknown(value)
             IF UsualType(value) == __UsualType.Long
                 RETURN SELF:_integers:Add((INT)value)
@@ -71,7 +79,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
     INTERNAL UnionBranch AS LOGIC
-    INTERNAL RawValues AS List<USUAL>
+    INTERNAL RawValues AS SqlScalarRows
     PRIVATE _scalar AS LOGIC
     PRIVATE _mixed AS LOGIC
     PRIVATE _numeric AS LOGIC
@@ -94,7 +102,7 @@ INTERNAL CLASS SqlSelectOutputPlan
         ENDIF
         SELF:_mixed := subquery?:Result:MembershipType != NULL
         IF SELF:_mixed .OR. SELF:_numeric .OR. column?:FieldType == DbFieldType.VarChar
-            SELF:RawValues := List<USUAL>{}
+            SELF:RawValues := SqlScalarRows{}
             IF subquery != NULL
                 SELF:_scalar := subquery:Kind == SqlInMemorySubqueryKind.Scalar
                 subquery:RawValues := SELF:RawValues

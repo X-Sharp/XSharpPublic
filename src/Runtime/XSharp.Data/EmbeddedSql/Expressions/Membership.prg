@@ -17,13 +17,26 @@ INTERNAL SEALED CLASS SqlMembershipBucket
     // Keep the first known value or the extremum for ordered comparisons.
     PRIVATE _value AS USUAL
     PRIVATE _values AS HashSet<USUAL>
-    INTERNAL PROPERTY MultipleValues AS IEnumerable<USUAL> GET SELF:_values
+    PRIVATE _shared AS SqlGroupedSet
+    PRIVATE _id AS INT
+    PRIVATE _second AS USUAL
+    // Two distinct witnesses suffice for = ALL and <> ANY. Ordered
+    // quantifiers retain only the extremum, and membership probes the set.
+    INTERNAL PROPERTY MultipleValues AS IEnumerable<USUAL>
+        GET
+            IF SELF:_id == 0
+                RETURN SELF:_values
+            ENDIF
+            RETURN <USUAL>{SELF:_value, SELF:_second}
+        END GET
+    END PROPERTY
     PRIVATE INITONLY _general AS LOGIC
     PRIVATE INITONLY _order AS XTokenType
     PRIVATE _type AS DWORD
     PRIVATE _width AS INT
 
-    INTERNAL CONSTRUCTOR(order := XTokenType.EQ AS XTokenType)
+    INTERNAL CONSTRUCTOR(order := XTokenType.EQ AS XTokenType, shared := NULL AS SqlGroupedSet)
+        SELF:_shared := shared
         SELF:_order := order
         SELF:_general := order == XTokenType.EQ .AND. SqlEqualityValueComparer.General
 
@@ -58,15 +71,26 @@ INTERNAL SEALED CLASS SqlMembershipBucket
                 SELF:_width := -1
             ENDIF
         ENDIF
-        IF SELF:_values != NULL
+        IF SELF:_id != 0
+            SELF:_shared:Add(SELF:_id, value)
+        ELSEIF SELF:_values != NULL
             SELF:_values:Add(value)
         ELSEIF SqlExpressionPlan.IsUnknown(SELF:_value)
             SELF:_value := value
         ELSEIF SELF:_order == XTokenType.EQ
             IF !SELF:MatchesSingleValue(value)
-                SELF:_values := HashSet<USUAL>{SqlEqualityValueComparer.ForCollation(SELF:_general)}
-                SELF:_values:Add(SELF:_value)
-                SELF:_values:Add(value)
+                VAR comparer := SqlEqualityValueComparer.ForCollation(SELF:_general)
+                IF SELF:_shared != NULL .OR. SqlTemporaryStorage.HashStorage != NULL
+                    SELF:_shared ??= SqlGroupedSet{comparer}
+                    SELF:_id := ++SELF:_shared:NextId
+                    SELF:_second := value
+                    SELF:_shared:Add(SELF:_id, SELF:_value)
+                    SELF:_shared:Add(SELF:_id, value)
+                ELSE
+                    SELF:_values := HashSet<USUAL>{comparer}
+                    SELF:_values:Add(SELF:_value)
+                    SELF:_values:Add(value)
+                ENDIF
             ENDIF
         ELSEIF SqlExpressionPlan.CompareValues(value, SELF:_value, SELF:_order) == SqlTriState.True
             SELF:_value := value
@@ -88,6 +112,9 @@ INTERNAL SEALED CLASS SqlMembershipBucket
         RETURN SqlEqualityValueComparer.ForCollation(SELF:_general):Equals(SELF:_value, candidate)
 
     INTERNAL METHOD Contains(candidate AS USUAL) AS LOGIC
+        IF SELF:_id != 0
+            RETURN SELF:_shared:Contains(SELF:_id, candidate)
+        ENDIF
         IF SELF:_values != NULL
             RETURN SELF:_values:Contains(candidate)
         ENDIF
@@ -112,6 +139,16 @@ INTERNAL SEALED CLASS SqlMembershipBucket
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.QuantifiedExtrema)
         ENDIF
         RETURN bucket
+
+    INTERNAL METHOD Save() AS USUAL[]
+        RETURN <USUAL>{SELF:_value, SELF:_second, SELF:HasNull, SELF:_id}
+
+    INTERNAL METHOD Restore(values AS USUAL[]) AS SqlMembershipBucket
+        SELF:_value := values[1]
+        SELF:_second := values[2]
+        SELF:HasNull := (LOGIC)values[3]
+        SELF:_id := (INT)values[4]
+        RETURN SELF
 
     INTERNAL METHOD Compatible(value AS USUAL) AS LOGIC
         VAR kind := UsualType(value)
@@ -145,4 +182,21 @@ INTERNAL SEALED CLASS SqlMembershipBucket
         RETURN SELF:_type == 0 .AND. SELF:HasNull
 END CLASS
 
+INTERNAL SEALED CLASS SqlMembershipRows INHERIT SqlStoredRows<SqlMembershipBucket>
+    PRIVATE INITONLY _order AS XTokenType
+    INTERNAL INITONLY Shared AS SqlGroupedSet
+
+    INTERNAL CONSTRUCTOR(order AS XTokenType)
+        SELF:_order := order
+        IF SqlTemporaryStorage.HashStorage != NULL .AND. order == XTokenType.EQ
+            SELF:Shared := SqlGroupedSet{SqlEqualityValueComparer.Instance}
+        ENDIF
+        RETURN
+
+    PROTECTED OVERRIDE METHOD Encode(item AS SqlMembershipBucket) AS USUAL[]
+        RETURN item:Save()
+
+    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS SqlMembershipBucket
+        RETURN SqlMembershipBucket{SELF:_order, SELF:Shared}:Restore(values)
+END CLASS
 END NAMESPACE

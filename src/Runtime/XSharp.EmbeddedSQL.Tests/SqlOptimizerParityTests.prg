@@ -177,6 +177,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD HashSpillMembership() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 2048
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VAR rows := SqlOptimizationCount("HashRowSpills")
+                VAR source := "FROM ti_left a WHERE "
+                VerifyTemporary(source + "a.Id IN (SELECT b.Seq FROM ti_large b)", 64, FALSE)
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                VerifyTemporary(source + "a.Id NOT IN (SELECT b.Opt FROM ti_large b)", 0, FALSE)
+                VerifyTemporary(source + "a.Id IN (SELECT DISTINCT b.Opt FROM ti_large b)", 63, FALSE)
+                VAR inner := " FROM ti_large b WHERE b.Id = a.Id)"
+                VerifyTemporary(source + "a.Id IN (SELECT b.Seq" + inner, 0, FALSE)
+                VerifyTemporary(source + "a.Id NOT IN (SELECT b.Seq" + inner, 64, FALSE)
+                VerifyTemporary(source + "a.Id = ANY (SELECT b.Seq" + inner, 0, FALSE)
+                VerifyTemporary(source + "a.Id < ANY (SELECT b.Seq" + inner, 64, FALSE)
+                VerifyTemporary(source + "EXISTS (SELECT *" + inner, 64, FALSE)
+                VerifyTemporary(source + "(SELECT COUNT(*)" + inner + " = 32", 64, FALSE)
+                VerifyTemporary(source + "(SELECT MIN(b.Seq)" + inner + " = 65 - a.Id", 64, FALSE)
+                VerifyTemporary(source + "(SELECT b.Id FROM ti_large b WHERE b.Seq = a.Id) = 65 - a.Id", 64, FALSE)
+                VerifyTemporary(source + "a.Id IN (SELECT b.Id FROM ti_large b WHERE b.Id = a.Id UNION ALL SELECT Id FROM ti_right)", 64, FALSE)
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexRuns() AS VOID
             WithDiskIndexes({ =>
                 VAR join := "FROM ti_left a JOIN ti_large b ON "

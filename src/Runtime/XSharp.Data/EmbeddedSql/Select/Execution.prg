@@ -151,7 +151,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
         LOCAL firstValue := NULL AS USUAL
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
-            List<USUAL>{}, NULL) AS List<USUAL>
+            SqlScalarRows{}, NULL) AS SqlScalarRows
 
         VAR countCursor := IIF(state:JoinPlan:Cursor?:CountOnly == TRUE, state:JoinPlan:Cursor, NULL)
         VAR continueProcessing := PrepareCandidateScan(state, aggregateReady, countCursor, indexedOrder)
@@ -296,7 +296,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD CompleteSubqueryRows(subquery AS SqlSubqueryCursorExecution, outputPlan AS SqlSelectOutputPlan, ;
-        recordCount AS DWORD, firstValue AS USUAL, values AS List<USUAL>) AS VOID
+        recordCount AS DWORD, firstValue AS USUAL, values AS SqlScalarRows) AS VOID
         IF subquery:Kind == SqlInMemorySubqueryKind.Exists
             subquery:Result:HasRows := FALSE
         ELSEIF values != NULL

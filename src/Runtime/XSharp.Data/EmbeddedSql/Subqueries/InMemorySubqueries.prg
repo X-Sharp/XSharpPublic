@@ -286,12 +286,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL matches := 0 AS INT
         LOCAL scalarValue := SqlValue.NullValue AS USUAL
-        LOCAL values := NULL AS List<USUAL>
-        LOCAL distinctValues := NULL AS HashSet<USUAL>
+        LOCAL values := NULL AS SqlScalarRows
+        LOCAL distinctValues := NULL AS SqlDistinctValues
         IF kind == SqlInMemorySubqueryKind.ValueList .OR. kind == SqlInMemorySubqueryKind.ScalarBranch
-            values := List<USUAL>{}
+            values := SqlScalarRows{}
             IF plan:IsDistinct
-                distinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
+                distinctValues := SqlDistinctValues{SqlEqualityValueComparer.Instance}
             ENDIF
         ENDIF
 
@@ -388,7 +388,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD AccumulateInMemorySubqueryRow(plan AS SqlInMemorySubqueryPlan, ;
         kind AS SqlInMemorySubqueryKind, aggGroup AS SqlAggregateGroup, matches REF INT, ;
-        scalarValue REF USUAL, values AS List<USUAL>, distinctValues AS HashSet<USUAL>) AS LOGIC
+        scalarValue REF USUAL, values AS SqlScalarRows, distinctValues AS SqlDistinctValues) AS LOGIC
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Exists
             matches := 1

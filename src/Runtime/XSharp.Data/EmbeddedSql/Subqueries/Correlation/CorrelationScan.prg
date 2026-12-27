@@ -26,7 +26,7 @@ INTERNAL STRUCTURE SqlCorrelationScan
     INTERNAL Scope AS SqlCorrelationScope
     INTERNAL UseOuterFilter AS LOGIC
     INTERNAL ExistsOnly AS LOGIC
-    INTERNAL Counts AS Dictionary<USUAL[], USUAL>
+    INTERNAL Counts AS SqlHashMap<USUAL>
 END STRUCTURE
 
 // Only complete physical matches are reusable. Each consumer still applies its own residual.
@@ -130,7 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // COUNT(*) can use ranks for long duplicate runs. Keep short runs for other projections.
     PRIVATE STATIC METHOD CollectCorrelationCounts(rdd AS IRdd, bounds AS SqlRangeBounds, lookup AS SqlJoinHashLookup, ;
-        records AS LONG, limit AS LONG, rows AS List<LONG>, counts AS Dictionary<USUAL[], USUAL>, spans OUT INT) AS LOGIC
+        records AS LONG, limit AS LONG, rows AS List<LONG>, counts AS SqlHashMap<USUAL>, spans OUT INT) AS LOGIC
         spans := 0
         TRY
             VAR field := bounds:RangeField

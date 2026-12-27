@@ -121,7 +121,11 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
 END CLASS
 
 INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
-    INTERNAL INITONLY ElementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
+    INTERNAL INITONLY ElementComparer AS SqlEqualityValueComparer
+
+    INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityValueComparer)
+        SELF:ElementComparer := comparer ?? SqlEqualityValueComparer.Instance
+        RETURN
 
     PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
         IF left == right

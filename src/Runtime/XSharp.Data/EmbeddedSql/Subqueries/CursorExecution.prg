@@ -21,7 +21,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Query AS FoxSelectContext
     INTERNAL Result AS SqlSubqueryResult
     INTERNAL Kind AS SqlInMemorySubqueryKind
-    INTERNAL RawValues AS List<USUAL>
+    INTERNAL RawValues AS SqlScalarRows
     INTERNAL Alias AS STRING
     PRIVATE _cursor AS SqlOwnedCursor
     PRIVATE _previousTarget AS STRING
@@ -114,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult, rawValues AS List<USUAL>) AS VOID
+    PRIVATE STATIC METHOD ReadScalarSubquery(cursor AS IRdd, result AS SqlSubqueryResult, rawValues AS SqlScalarRows) AS VOID
         IF cursor == NULL .OR. cursor:FieldCount != 1
             THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
@@ -138,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF cursor:FieldCount != 1
             THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
-        VAR values := List<USUAL>{}
+        VAR values := SqlScalarRows{}
         SqlWorkarea.GoTopChecked(cursor)
         DO WHILE !cursor:EoF
             values:Add(SqlValue.FromField(cursor:GetValue(1)))

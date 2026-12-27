@@ -345,7 +345,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
                 VAR binding := SqlProjectionBinding{item:Aggregate, item:Definition}
-                VAR values := Dictionary<USUAL[], USUAL>{context:Groups:Count, SqlEqualityKeyComparer{}}
+                VAR values := SqlHashMap<USUAL>{SqlScalarRows{}}
                 FOREACH VAR group IN context:Groups
                     values:Add(group:KeyValues, binding:Project(group:Value(slot, kind)))
                 NEXT
@@ -457,8 +457,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !isAggregate
             valuePlan:ValidateProjection()
         ENDIF
-        VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}
-        LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
+        VAR values := SqlHashMap<USUAL>{SqlScalarRows{}}
+        LOCAL multiRowKeys := NULL AS SqlKeySet
         LOCAL defaultValue := SqlValue.NullValue AS USUAL
 
         IF isAggregate .AND. SqlAggregateState.IsCount(aggFunction)
@@ -493,7 +493,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL isCardinalitySafe := isAggregate .OR. multiRowKeys == NULL AS LOGIC
         RETURN SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{scan:KeyPlans}, values, multiRowKeys, defaultValue, isCardinalitySafe, isAggregate}
 
-    PRIVATE STATIC METHOD AccumulateCorrelationCount(key AS USUAL[], counts AS Dictionary<USUAL[], USUAL>, ;
+    PRIVATE STATIC METHOD AccumulateCorrelationCount(key AS USUAL[], counts AS SqlHashMap<USUAL>, ;
         field AS SqlExpressionPlan) AS VOID
         IF field != NULL
             VAR value := field:Value()
@@ -524,8 +524,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;
         valuePlan AS SqlExpressionPlan, binding AS SqlProjectionBinding, deduplicateValues AS LOGIC, ;
-        values AS Dictionary<USUAL[], USUAL>, ;
-        multiRowKeys REF HashSet<USUAL[]>) AS VOID
+        values AS SqlHashMap<USUAL>, ;
+        multiRowKeys REF SqlKeySet) AS VOID
         // The ordinary scan evaluates all projections before reporting cardinality.
         VAR nextVal := NormalizeInMemorySubqueryValue(binding:Project(valuePlan:Value()))
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
@@ -536,7 +536,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             IF multiRowKeys == NULL
-                multiRowKeys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+                multiRowKeys := SqlKeySet{SqlEqualityKeyComparer{}}
             ENDIF
             multiRowKeys:Add((USUAL[])rowValues:Clone())
             RETURN

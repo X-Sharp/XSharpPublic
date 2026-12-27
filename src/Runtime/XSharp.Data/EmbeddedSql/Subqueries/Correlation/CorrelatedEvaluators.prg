@@ -47,12 +47,12 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
     INTERNAL ValidatedScope AS SqlCorrelationScope
     INTERNAL CanShortcutNull AS LOGIC
     INTERNAL NullKeyValue AS USUAL
-    PRIVATE _values AS Dictionary<USUAL[],USUAL>
+    PRIVATE _values AS SqlHashMap<USUAL>
     PRIVATE INITONLY _allowNullKeyComponents AS LOGIC
     PRIVATE _probe AS SqlCorrelatedKeyProbe
 
     INTERNAL CONSTRUCTOR(outerValuePlans AS IList<SqlExpressionPlan>, allowNullKeyComponents := FALSE AS LOGIC)
-        SELF:_values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
+        SELF:_values := SqlHashMap<USUAL>{SqlScalarRows{}}
         SELF:_allowNullKeyComponents := allowNullKeyComponents
         SELF:_probe := SqlCorrelatedKeyProbe{outerValuePlans}
         RETURN
@@ -86,11 +86,11 @@ END CLASS
 
 INTERNAL CLASS SqlCorrelatedInEvaluator
     PRIVATE _probe AS SqlCorrelatedKeyProbe
-    PRIVATE _buckets AS Dictionary<USUAL[],SqlMembershipBucket>
+    PRIVATE _buckets AS SqlHashMap<SqlMembershipBucket>
     PRIVATE _staticBucket AS SqlMembershipBucket
     PRIVATE _branches AS SqlCorrelatedInEvaluator[]
 
-    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS Dictionary<USUAL[],SqlMembershipBucket>)
+    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS SqlHashMap<SqlMembershipBucket>)
         SELF:_probe := probe
         SELF:_buckets := buckets
         RETURN
@@ -148,12 +148,12 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
 END CLASS
 
 INTERNAL CLASS SqlCorrelatedExistsEvaluator
-    PRIVATE _keys AS HashSet<USUAL[]>
+    PRIVATE _keys AS SqlKeySet
     PRIVATE _probe AS SqlCorrelatedKeyProbe
     PRIVATE _alwaysTrue AS LOGIC
     PRIVATE _branches AS SqlCorrelatedExistsEvaluator[]
 
-    INTERNAL CONSTRUCTOR(keys AS HashSet<USUAL[]>, probe AS SqlCorrelatedKeyProbe)
+    INTERNAL CONSTRUCTOR(keys AS SqlKeySet, probe AS SqlCorrelatedKeyProbe)
         SELF:_keys := keys
         SELF:_probe := probe
         RETURN
@@ -187,8 +187,8 @@ END CLASS
 
 INTERNAL CLASS SqlCorrelatedScalarEvaluator
     PRIVATE _probe AS SqlCorrelatedKeyProbe
-    PRIVATE _values AS Dictionary<USUAL[], USUAL>
-    PRIVATE _multiRowKeys AS HashSet<USUAL[]>
+    PRIVATE _values AS SqlHashMap<USUAL>
+    PRIVATE _multiRowKeys AS SqlKeySet
     PRIVATE _defaultValue AS USUAL
     PRIVATE _alwaysProducesRow AS LOGIC
     PRIVATE _isStatic AS LOGIC
@@ -200,8 +200,8 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
     PRIVATE _mergedField AS SqlFieldDefinition
     INTERNAL PROPERTY IsCardinalitySafe AS LOGIC AUTO
 
-    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, values AS Dictionary<USUAL[], USUAL>, ;
-        multiRowKeys AS HashSet<USUAL[]>, defaultValue AS USUAL, isCardinalitySafe AS LOGIC, ;
+    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, values AS SqlHashMap<USUAL>, ;
+        multiRowKeys AS SqlKeySet, defaultValue AS USUAL, isCardinalitySafe AS LOGIC, ;
         alwaysProducesRow := FALSE AS LOGIC)
         SELF:_probe := probe
         SELF:_values := values

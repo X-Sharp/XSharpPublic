@@ -42,7 +42,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Ordinary UNION cursors keep their normal RDD storage semantics.
         VAR capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro
-        VAR rawBranches := IIF(capture .AND. streamAll, List<USUAL>[]{selectCtx:UnionBranches:Count + 1}, NULL)
+        VAR rawBranches := IIF(capture .AND. streamAll, SqlScalarRows[]{selectCtx:UnionBranches:Count + 1}, NULL)
         VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
         // Streaming skips the row buffer but must still apply intermediate
         // conversions, e.g. N(6,0) UNION ALL B(0) UNION ALL N(6,2).
@@ -216,7 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
-        raw AS List<USUAL>, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
+        raw AS SqlScalarRows, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
         FOR LOCAL fieldIndex := 1 AS INT TO values:Length
             VAR fieldValue := IIF(raw == NULL, SqlValue.FromField(branchRdd:GetValue(fieldIndex)), raw[(INT)branchRdd:RecNo - 1])
             IF IsNil(fieldValue) .OR. fieldValue:IsNull

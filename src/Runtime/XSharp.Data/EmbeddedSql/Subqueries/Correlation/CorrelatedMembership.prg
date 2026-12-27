@@ -100,7 +100,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         scan:ExistsOnly := TRUE
         ValidateExistsProjection(query)
-        VAR keys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+        VAR keys := SqlKeySet{SqlEqualityKeyComparer{}}
         ScanInnerTableForCorrelation(query, scan, { key =>
             IF !keys:Contains(key)
                 keys:Add((USUAL[])key:Clone())
@@ -246,15 +246,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        VAR buckets := Dictionary<USUAL[],SqlMembershipBucket>{SqlEqualityKeyComparer{}}
+        VAR rows := SqlMembershipRows{order}
+        VAR buckets := SqlHashMap<SqlMembershipBucket>{rows}
         VAR keyBuffer := USUAL[]{scan:KeyPlans:Count}
         ScanInnerTableForCorrelation(subquery, scan, { rowValues =>
             System.Array.Copy(rowValues, 1, keyBuffer, 0, keyBuffer:Length)
-            IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
-                bucket := SqlMembershipBucket{order}
-                buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
-            ENDIF
+            VAR found := buckets:TryGetValue(keyBuffer, OUT VAR bucket)
+            bucket ??= SqlMembershipBucket{order, rows:Shared}
             bucket:Add(IIF(mergedField == NULL, rowValues[1], SqlSelectProjection.UnionValue(rowValues[1], mergedField)))
+            IF !found
+                buckets:Add((USUAL[])keyBuffer:Clone(), bucket)
+            ELSEIF buckets:Stored
+                buckets[keyBuffer] := bucket
+            ENDIF
         })
         IF order != XTokenType.EQ
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.QuantifiedExtrema)

@@ -75,6 +75,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL LiteralList AS LOGIC
     PRIVATE _literalValue AS USUAL
     PRIVATE _listValues AS USUAL[]
+    PRIVATE _literalValues AS SqlScalarRows
     PRIVATE _membership AS SqlMembershipBucket
     PRIVATE _membershipProbes AS INT
 
@@ -177,7 +178,12 @@ INTERNAL CLASS SqlExpressionPlan
         IF SELF:_membershipProbes < 2
             SELF:_membershipProbes++
             IF SELF:_membershipProbes == 2
-                SELF:_membership := SqlMembershipBucket.TryBuild(values, order)
+                TRY
+                    SELF:_membership := SqlMembershipBucket.TryBuild(values, order)
+                CATCH AS SqlSpillException
+                    // The complete operand list is still available for linear comparison.
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+                END TRY
             ENDIF
         ENDIF
         RETURN IIF(SELF:_membership != NULL .AND. SELF:_membership:Compatible(candidate), SELF:_membership, NULL)
@@ -776,6 +782,16 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN SELF:MembershipState(candidate, NULL, FALSE)
             ENDIF
             VAR reusable := SELF:LiteralList .AND. SELF:SubqueryResults?:StableSelect == TRUE
+            IF reusable .AND. SELF:ReuseList .AND. SqlTemporaryStorage.HashStorage != NULL
+                IF SELF:_literalValues == NULL
+                    VAR literals := SqlScalarRows{}
+                    FOREACH VAR item IN SELF:Items
+                        literals:Add(item:Value())
+                    NEXT
+                    SELF:_literalValues := literals
+                ENDIF
+                RETURN SELF:MembershipState(candidate, SELF:_literalValues, TRUE)
+            ENDIF
             IF SELF:LiteralList .AND. SELF:_listValues != NULL
                 RETURN SELF:MembershipState(candidate, SELF:_listValues, reusable)
             ENDIF
@@ -854,7 +870,7 @@ INTERNAL CLASS SqlExpressionPlan
                 IF !result:InEvaluator:TryGetBucket(OUT VAR bucket)
                     RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
                 ENDIF
-                IF membershipOp
+                IF membershipOp .OR. (isAll .AND. SELF:Op == XTokenType.POUND)
                     RETURN bucket:Evaluate(leftValue, isAll)
                 ENDIF
                 operands := bucket:MultipleValues

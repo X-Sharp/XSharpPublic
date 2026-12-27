@@ -28,7 +28,7 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
     PUBLIC PROPERTY Count AS INT GET SELF:_rows?:Count ?? SELF:_count
     INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_rows == NULL
 
-    INTERNAL METHOD Add(item AS T) AS VOID
+    PUBLIC METHOD Add(item AS T) AS VOID
         IF SELF:_storage != NULL
             VAR values := SELF:Encode(item)
             IF SELF:_rows != NULL

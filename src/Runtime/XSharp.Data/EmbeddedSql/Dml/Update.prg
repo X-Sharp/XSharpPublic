@@ -279,8 +279,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 VAR value := assignment:ValuePlan:Value()
                 SqlWriteTarget.Check(targetRdd, record)
-                VAR converted := SingleAssignmentValue(assignment:Field, value)
-                CheckMemoValue(targetRdd, assignment:Field, converted)
+                VAR converted := SqlAssignmentConversion.SingleValue(assignment:Field, value)
+                SqlAssignmentConversion.CheckMemo(targetRdd, assignment:Field, converted)
                 __FieldSet(assignment:ColumnName, SqlValue.FromField(converted))
                 SqlWriteTarget.Check(targetRdd, record)
             NEXT

@@ -11,6 +11,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
     PUBLIC CLASS DmlFailureTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AssignmentModes(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR assign_src (k I, txt C(3))
+                INSERT INTO assign_src VALUES (1, "Yes")
+                INSERT INTO assign_src VALUES (2, "yes")
+                CREATE CURSOR assign_dst (id I, flag L)
+                INSERT INTO assign_dst (flag, id) SELECT txt, k FROM assign_src
+                LOCAL oneRow := {3, " T"} AS ARRAY
+                INSERT INTO assign_dst FROM ARRAY oneRow
+                VAR invalid := XunitAssert.ThrowsAny<Error>({ => __SqlInsertValues("assign_dst", {"flag","id"}, {"Yes",4}) })
+                XunitAssert.Equal(9u, invalid:SubCode)
+                invalid := XunitAssert.ThrowsAny<Error>({ =>
+                    UPDATE assign_dst SET flag="Yes" WHERE id=2
+                })
+                XunitAssert.Equal(9u, invalid:SubCode)
+                UPDATE assign_dst SET flag=.T. WHERE id=3
+                SELECT id, flag FROM assign_dst ORDER BY id INTO CURSOR assign_check
+                VerifyTable(3, "Batch conversion and strict writes", TRUE, {{1,TRUE},{2,FALSE},{3,TRUE}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD FoxWriteEntryPoints(disable AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE TABLE targetrows FREE (id I, qty I)

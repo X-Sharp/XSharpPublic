@@ -43,7 +43,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                 NEXT
             ENDIF
-            AppendSingleRow(target, values)
+            SqlInsertWriter.AppendSingleRow(target, values)
             RETURN TRUE
         FINALLY
             RuntimeState.Tally := previous
@@ -87,14 +87,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 insertedCount++
                 FOR LOCAL col := 1 AS INT TO count
                     VAR value := IIF(rectangular, readCell(row, col), values[(DWORD)col])
-                    converted[col] := BatchInsertValue(targetRdd:GetField(col), value)
+                    converted[col] := SqlAssignmentConversion.BatchValue(targetRdd:GetField(col), value)
                 NEXT
-                AppendArrayRow(targetRdd, converted, count)
+                SqlInsertWriter.AppendArrayRow(targetRdd, converted, count)
             NEXT
         CATCH ex AS Exception
             // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
             IF insertedCount > 0
-                PositionRejectedInsert(targetRdd, ex)
+                SqlInsertWriter.PositionRejectedInsert(targetRdd, ex)
                 VAR rejectedNull := ex IS Error VAR err .AND. ;
                     (SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull
                 tally := IIF(rejectedNull, insertedCount - 1, insertedCount)

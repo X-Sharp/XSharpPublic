@@ -88,7 +88,7 @@ INTERNAL STATIC CLASS SqlCursor
             IF IsNil(val) .OR. val:IsNull
                 SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
             ELSEIF fieldType == DbFieldType.Blob .OR. (fieldType == DbFieldType.Memo .AND. fieldList[i]:Flags:HasFlag(DBFFieldFlags.Binary))
-                SqlWorkarea.PutValueChecked(resultRdd, i, SqlEngine.BatchInsertValue(resultRdd:GetField(i), val))
+                SqlWorkarea.PutValueChecked(resultRdd, i, SqlAssignmentConversion.BatchValue(resultRdd:GetField(i), val))
             ELSEIF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar .OR. fieldType == DbFieldType.Memo
                 SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
             ELSEIF fieldType == DbFieldType.Currency .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric

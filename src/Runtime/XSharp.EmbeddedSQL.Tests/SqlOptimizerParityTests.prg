@@ -173,6 +173,15 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTemporary(join, 64, FALSE)
                 Check.True(SqlOptimizationCount("HashFallbacks") > fallback)
                 Check.Equal(before, SqlOptimizationCount("HashPartitionSpills"))
+                RuntimeState.SqlTemporaryIndexDiskLimit := 0
+                VerifyRows("SELECT DISTINCT Seq FROM ti_large", 2048)
+                RuntimeState.SqlTemporaryIndexDiskLimit := 1024 * 1024
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 0
+                VerifyTemporary(join, 64, FALSE)
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                RuntimeState.Optimize := FALSE
+                VerifyRows("SELECT DISTINCT Seq FROM ti_large", 2048)
+                Check.Equal(before, SqlOptimizationCount("HashPartitionSpills"))
             })
             RETURN
 
@@ -267,6 +276,131 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     "WHERE b.Id = a.Id) = 32 * (1057 - a.Id)", 64, FALSE)
                 VerifyTemporary("FROM ti_left a WHERE (SELECT COUNT(DISTINCT b.Opt) FROM ti_large b " + ;
                     "WHERE b.Id = a.Id) = 1", 63, FALSE)
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD HashSpillDml() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                DbSelectArea("ti_large")
+                DbGoTo(77)
+                DbSelectArea("ti_left")
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                __SqlUpdate("UPDATE ti_left SET Hi = b.Seq FROM ti_large b WHERE b.Id = ti_left.Id")
+                Check.Equal(64, (INT)_TALLY)
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(65 - i, (INT)FieldGet(2))
+                NEXT
+                VAR rows := SqlOptimizationCount("HashRowSpills")
+                __SqlUpdate("UPDATE a SET Hi = b.Seq FROM ti_left a JOIN ti_large b ON b.Id = a.Id WHERE b.Seq > 64")
+                Check.Equal(64, (INT)_TALLY)
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(129 - i, (INT)FieldGet(2))
+                NEXT
+                __SqlUpdate("UPDATE ti_left SET Hi = b.Seq FROM ti_large b JOIN ti_right c ON b.Id = c.Id WHERE b.Id = ti_left.Id")
+                Check.Equal(64, (INT)_TALLY)
+                DbGoTo(10)
+                Check.Equal(55, (INT)FieldGet(2))
+                __SqlUpdate("UPDATE ti_left SET Hi = (SELECT MAX(b.Seq) FROM ti_large b WHERE b.Id = ti_left.Id)")
+                Check.Equal(64, (INT)_TALLY)
+                DbGoTo(10)
+                Check.Equal(2039, (INT)FieldGet(2))
+                __SqlDelete("DELETE ti_left FROM ti_large b WHERE b.Id = ti_left.Id AND b.Id <= 32")
+                Check.Equal(32, (INT)_TALLY)
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(i <= 32, Deleted())
+                NEXT
+                DbSelectArea("ti_large")
+                Check.Equal(77, (INT)RecNo())
+                Check.Equal(0, (INT)IndexOrd())
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD HashSpillFaults() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 2048
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                VAR hook := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE):GetField("Fault", flags)
+                VAR join := "FROM ti_left a JOIN ti_large b ON b.Seq = a.Id"
+                TRY
+                    FOREACH VAR stage IN <STRING>{"create", "hash-write", "hash-read"}
+                        LOCAL fault := { operation =>
+                            IF operation == stage
+                                THROW System.IO.IOException{"scratch " + stage}
+                            ENDIF
+                        } AS Action<STRING>
+                        hook:SetValue(NULL, fault)
+                        VAR before := SqlOptimizationCount("HashFallbacks")
+                        VerifyTemporary(join, 64, FALSE)
+                        Check.True(SqlOptimizationCount("HashFallbacks") > before)
+                        VerifyRows("SELECT DISTINCT Seq FROM ti_large", 2048)
+                        hook:SetValue(NULL, NULL)
+                    NEXT
+                    VAR reads := 0
+                    LOCAL late := { operation =>
+                        IF operation == "hash-read"
+                            reads++
+                            IF reads == 100
+                                THROW System.IO.IOException{"late state read"}
+                            ENDIF
+                        ENDIF
+                    } AS Action<STRING>
+                    hook:SetValue(NULL, late)
+                    VAR failure := Check.ThrowsAny<Exception>({ => __SqlSelect("SELECT DISTINCT Seq FROM ti_large INTO CURSOR hs_fail") })
+                    Check.Contains("late state read", failure:ToString())
+                    hook:SetValue(NULL, NULL)
+                    VerifyRows("SELECT DISTINCT Seq FROM ti_large", 2048)
+                    VAR probes := 0
+                    LOCAL afterWrite := { operation =>
+                        IF operation == "hash-probe"
+                            probes++
+                            IF probes == 5
+                                THROW System.IO.IOException{"late DML probe"}
+                            ENDIF
+                        ENDIF
+                    } AS Action<STRING>
+                    DbSelectArea("ti_left")
+                    hook:SetValue(NULL, afterWrite)
+                    VAR command := "UPDATE ti_left SET Hi = ti_left.Hi + 1 FROM ti_large b WHERE b.Id = ti_left.Id"
+                    Check.ThrowsAny<System.IO.IOException>({ => __SqlUpdate(command) })
+                    hook:SetValue(NULL, NULL)
+                    DbSelectArea("ti_left")
+                    DbGoTop()
+                    Check.Equal(3, (INT)FieldGet(2))
+                    DbGoBottom()
+                    Check.Equal(65, (INT)FieldGet(2))
+                FINALLY
+                    hook:SetValue(NULL, NULL)
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD HashSpillSkew() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                CREATE CURSOR hs_skew (Id I, KeyId I)
+                FOR VAR i := 1 TO 256
+                    INSERT INTO hs_skew VALUES (1, i * 2048)
+                    INSERT INTO hs_skew VALUES (1, i * 2048)
+                NEXT
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VerifyRows("SELECT DISTINCT KeyId FROM hs_skew", 256)
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                VerifyRows("SELECT b.KeyId FROM ti_left a JOIN hs_skew b ON a.Id = b.Id", 512)
+                VerifyRows("SELECT a.KeyId FROM hs_skew a JOIN hs_skew b ON a.KeyId = b.KeyId", 1024)
+                VerifyRows("SELECT DISTINCT Stamp, Moment, Amt, Num, Flag FROM ti_large", 64)
+                VerifyRows("SELECT Id FROM ti_left WHERE Id IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20)", 20)
             })
             RETURN
 

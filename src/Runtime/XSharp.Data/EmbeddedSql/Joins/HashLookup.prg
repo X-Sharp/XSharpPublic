@@ -23,15 +23,20 @@ INTERNAL SEALED CLASS SqlMatchedRecords
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE _key AS USUAL[]
 
-    INTERNAL CONSTRUCTOR(count := -1 AS INT)
+    INTERNAL CONSTRUCTOR(count := -1 AS INT, records := NULL AS IList<LONG>)
         VAR storage := SqlTemporaryStorage.HashStorage
         IF count >= 0 .AND. (storage == NULL .OR. storage:Reserve((count >> 3) + 32))
             SELF:_bits := System.Collections.BitArray{count}
         ELSEIF storage == NULL
-            SELF:_records := HashSet<LONG>{}
+            SELF:_records := IIF(records == NULL, HashSet<LONG>{}, HashSet<LONG>{records})
         ELSE
-            SELF:_index := SqlHashIndex{TRUE}
+            SELF:_index := SqlHashIndex{}
             SELF:_key := USUAL[]{1}
+            IF records != NULL
+                FOREACH VAR record IN records
+                    SELF:Add(record)
+                NEXT
+            ENDIF
         ENDIF
         RETURN
 
@@ -73,10 +78,10 @@ INTERNAL CLASS SqlJoinHashLookup
     INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET SELF:_index:Keys
 
     INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>, countOnly := FALSE AS LOGIC)
-        SELF:_index := SqlHashIndex{TRUE, NULL, TRUE}
+        SELF:_index := SqlHashIndex{NULL, TRUE}
         SELF:_outerKeyPlans := outerKeyPlans
         SELF:_countOnly := countOnly
-        SELF:_key := USUAL[]{outerKeyPlans:Count}
+        SELF:_key := USUAL[]{outerKeyPlans?:Count ?? 1}
         RETURN
 
     PRIVATE METHOD ReadKey(plans AS List<SqlExpressionPlan>) AS LOGIC
@@ -89,12 +94,17 @@ INTERNAL CLASS SqlJoinHashLookup
         NEXT
         RETURN TRUE
 
-    PRIVATE METHOD GetBucket() AS SqlHashEntry
-        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added, !SELF:_countOnly)
+    PRIVATE METHOD GetBucket(append := TRUE AS LOGIC) AS SqlHashEntry
+        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added, append .AND. !SELF:_countOnly)
         IF added
             SELF:_key := USUAL[]{SELF:_key:Length}
         ENDIF
         RETURN bucket
+
+    INTERNAL METHOD Discard() AS VOID
+        SELF:_index:Discard()
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+        RETURN
 
     INTERNAL METHOD FindCount() AS SqlJoinCount
         RETURN IIF(SELF:ReadKey(SELF:_outerKeyPlans), SELF:_index:Find(SELF:_key), NULL)
@@ -115,7 +125,7 @@ INTERNAL CLASS SqlJoinHashLookup
                 ENDDO
             ENDIF
         CATCH AS SqlSpillException
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+            SELF:Discard()
             RETURN FALSE
         CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
@@ -143,20 +153,31 @@ INTERNAL CLASS SqlJoinHashLookup
         IF !SELF:ReadKey(plans)
             RETURN FALSE
         ENDIF
-        VAR bucket := SELF:GetBucket()
+        RETURN SELF:AddOrdinal(rowIndex, firstOnly)
+
+    INTERNAL METHOD AddTarget(record AS LONG, rowIndex AS INT, firstOnly AS LOGIC) AS LOGIC
+        SELF:_key[1] := record
+        RETURN SELF:AddOrdinal(rowIndex, firstOnly)
+
+    PRIVATE METHOD AddOrdinal(rowIndex AS INT, firstOnly AS LOGIC) AS LOGIC
+        VAR bucket := SELF:GetBucket(!firstOnly)
         IF firstOnly .AND. bucket:Matches > 0
             RETURN FALSE
         ENDIF
         bucket:Append(rowIndex, FALSE)
         RETURN TRUE
 
-    INTERNAL METHOD FindMatches() AS IReadOnlyList<LONG>
+    INTERNAL METHOD FindMatches(target := 0 AS LONG) AS IReadOnlyList<LONG>
         // Each join step consumes its own probe before requesting the next.
         SELF:_single:Clear()
-        IF SELF:ReadKey(SELF:_outerKeyPlans)
+        IF SELF:_outerKeyPlans == NULL
+            SELF:_key[1] := target
+        ENDIF
+        IF SELF:_outerKeyPlans == NULL .OR. SELF:ReadKey(SELF:_outerKeyPlans)
             VAR bucket := SELF:_index:Find(SELF:_key)
             IF bucket != NULL .AND. bucket:Matches > 0
                 IF bucket IS SqlDiskHashEntry VAR disk
+                    SqlTemporaryStorage.Fault?:Invoke("hash-probe")
                     RETURN disk
                 ENDIF
                 IF bucket:Rows != NULL
@@ -302,7 +323,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN lookup
         CATCH AS SqlSpillException
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+            lookup:Discard()
             RETURN NULL
         CATCH failure AS Exception
             IF SqlErrors.IsFatalOrStorageException(failure)

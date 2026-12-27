@@ -18,7 +18,7 @@ INTERNAL SEALED CLASS SqlKeySet
         IF SqlTemporaryStorage.HashStorage == NULL
             SELF:_memory := HashSet<USUAL[]>{comparer}
         ELSE
-            SELF:_index := SqlHashIndex{TRUE, comparer}
+            SELF:_index := SqlHashIndex{comparer}
         ENDIF
         RETURN
 
@@ -46,7 +46,7 @@ INTERNAL SEALED CLASS SqlHashMap<T>
             ENDIF
         ELSE
             SELF:_rows := rows
-            SELF:_index := SqlHashIndex{TRUE}
+            SELF:_index := SqlHashIndex{}
         ENDIF
         RETURN
 
@@ -91,7 +91,7 @@ INTERNAL SEALED CLASS SqlHashMap<T>
         IF SELF:_memory != NULL
             SELF:_memory:Clear()
         ELSE
-            SELF:_index := SqlHashIndex{TRUE}
+            SELF:_index := SqlHashIndex{}
             SELF:_rows:Truncate(0)
         ENDIF
         RETURN
@@ -105,7 +105,7 @@ INTERNAL SEALED CLASS SqlGroupedSet
     INTERNAL NextId AS INT
 
     INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
-        SELF:_index := SqlHashIndex{TRUE, SqlEqualityKeyComparer{comparer}}
+        SELF:_index := SqlHashIndex{SqlEqualityKeyComparer{comparer}}
         RETURN
 
     INTERNAL METHOD Add(id AS INT, item AS USUAL) AS LOGIC

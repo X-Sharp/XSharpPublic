@@ -35,10 +35,10 @@ INTERNAL SEALED CLASS SqlHashIndex
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE _count AS INT
 
-    INTERNAL CONSTRUCTOR(spill := FALSE AS LOGIC, comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
+    INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
         SELF:_comparer := comparer ?? SqlEqualityKeyComparer{}
         VAR storage := SqlTemporaryStorage.HashStorage
-        IF spill .AND. storage != NULL
+        IF storage != NULL
             SELF:_parts := SqlHashPartition[]{8}
             FOR VAR i := 1 TO SELF:_parts:Length
                 SELF:_parts[i] := SqlHashPartition{storage, SELF:_comparer, optionalBuild}
@@ -85,6 +85,14 @@ INTERNAL SEALED CLASS SqlHashIndex
     INTERNAL METHOD Contains(key AS USUAL[]) AS LOGIC
         RETURN SELF:Find(key) != NULL
 
+    INTERNAL METHOD Discard() AS VOID
+        IF SELF:_parts != NULL
+            FOREACH VAR part IN SELF:_parts
+                part:Discard()
+            NEXT
+        ENDIF
+        RETURN
+
     INTERNAL METHOD IntersectKeys(later AS SqlHashIndex) AS VOID
         VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_entries:Comparer}
         FOREACH VAR key IN later:Keys
@@ -114,11 +122,19 @@ INTERNAL SEALED CLASS SqlHashPartition
         SELF:Entries := Dictionary<USUAL[],SqlHashEntry>{comparer}
         RETURN
 
+    INTERNAL METHOD Discard() AS VOID
+        IF SELF:Disk != NULL
+            SELF:Disk:File:Dispose()
+        ELSE
+            SELF:_storage:Memory += SELF:_bytes
+        ENDIF
+        RETURN
+
     INTERNAL METHOD Lookup(key AS USUAL[], hash AS INT, create AS LOGIC, append AS LOGIC, added OUT LOGIC) AS SqlHashEntry
         added := FALSE
         IF SELF:Disk == NULL
             SELF:Entries:TryGetValue(key, OUT VAR entry)
-            IF entry == NULL .AND. !create .OR. entry != NULL .AND. (!append .OR. entry:Matches == 0)
+            IF (entry == NULL .AND. !create) .OR. (entry != NULL .AND. (!append .OR. entry:Matches == 0))
                 RETURN entry
             ENDIF
             VAR bytes := IIF(entry == NULL, 136L + 24L * key:Length + SqlTemporaryRecordCodec.Size(key), ;
@@ -135,14 +151,12 @@ INTERNAL SEALED CLASS SqlHashPartition
                     ENDIF
                 ENDIF
             ENDIF
-            IF SELF:Disk == NULL
-                IF entry == NULL
-                    added := TRUE
-                    entry := SqlHashEntry{}
-                    SELF:Entries:Add(key, entry)
-                ENDIF
-                RETURN entry
+            IF entry == NULL
+                added := TRUE
+                entry := SqlHashEntry{}
+                SELF:Entries:Add(key, entry)
             ENDIF
+            RETURN entry
         ENDIF
         TRY
             RETURN SELF:Disk:Find(key, hash, create, OUT added)

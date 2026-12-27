@@ -26,8 +26,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
 
     INTERNAL STATIC PROPERTY HashStorage AS SqlTemporaryStorage GET IIF(Current != NULL .AND. ;
         RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. RuntimeState.SqlTemporaryIndexMemoryLimit > 0 .AND. ;
-        RuntimeState.Optimize .AND. ;
-        EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), Current, NULL)
+        RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), Current, NULL)
 
     INTERNAL METHOD Reserve(bytes AS INT64) AS LOGIC
         IF bytes > SELF:Memory

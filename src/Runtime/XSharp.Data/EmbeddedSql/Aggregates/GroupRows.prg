@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := SqlResultRows{TRUE, IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
+        VAR resultRows := SqlResultRows{context:Groups:Count > 1, IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
         LOCAL spare := NULL AS SqlSelectResultRow
         FOR VAR index := 0 TO context:Groups:Count - 1
             VAR group := context:Groups[index]

@@ -14,6 +14,13 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL SEALED CLASS SqlDeleteMatches INHERIT SqlStoredRows<LONG>
+    PROTECTED OVERRIDE METHOD Encode(item AS LONG) AS USUAL[]
+        RETURN <USUAL>{item}
+    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS LONG
+        RETURN (LONG)values[1]
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteDelete(sCommand AS STRING) AS LOGIC
@@ -54,7 +61,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         // Self-joins and correlated subqueries must see the rows as they were before deletion.
         VAR defer := sources != NULL .OR. plan:HasCorrelatedSubquery
-        VAR matches := IIF(defer, List<LONG>{}, NULL)
+        VAR pending := IIF(defer .AND. SqlTemporaryStorage.HashStorage != NULL, SqlDeleteMatches{}, NULL)
+        VAR matches := IIF(defer .AND. pending == NULL, List<LONG>{}, NULL)
         LOCAL dense := NULL AS RecordBitmap
         // At one match per word, a bitmap fits in the space already used by the list.
         VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), ;
@@ -70,6 +78,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             deletedCount++
             IF !defer
                 DeleteSqlRecord(targetRdd, recordNumber)
+                LOOP
+            ENDIF
+            IF pending != NULL
+                pending:Add(recordNumber)
                 LOOP
             ENDIF
             IF matches != NULL .AND. matches:Count == matches:Capacity .AND. matches:Count >= threshold
@@ -91,6 +103,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL rec := 0 AS LONG
             FOR VAR i := 1 TO deletedCount
                 rec := dense:NextMatch(rec + 1)
+                DeleteSqlRecord(targetRdd, rec)
+            NEXT
+        ELSEIF pending != NULL
+            FOREACH VAR rec IN pending
                 DeleteSqlRecord(targetRdd, rec)
             NEXT
         ELSEIF matches != NULL

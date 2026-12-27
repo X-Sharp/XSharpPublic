@@ -29,6 +29,10 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
 
     INTERNAL CONSTRUCTOR(storage AS SqlTemporaryStorage)
         SELF:_storage := storage
+        IF storage:Disk == 0
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
+            THROW SqlSpillException{"SQL temporary disk budget exhausted"}
+        ENDIF
         SELF:_file := storage:CreateFile(0)
         SELF:_input := BinaryReader{SELF:_file:Stream}
         SELF:_output := BinaryWriter{SELF:_file:Stream}

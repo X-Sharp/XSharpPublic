@@ -66,7 +66,22 @@ INTERNAL CLASS SqlDmlSources
                 SELF:ByTarget:Add(record, rows)
             ENDIF
         ENDIF
-        IF IIF(keys != NULL, SELF:Lookup:AddGroupedRow(keys, rows:Count, TRUE), !firstOnly .OR. rows:Count == 0)
+        VAR keep := !firstOnly .OR. rows:Count == 0
+        IF SELF:ByTarget == NULL .AND. (SELF:TargetIndex >= 0 .OR. keys != NULL)
+            // Earlier compacted tuples already contain the first qualifying
+            // match. Continue collecting in source order if the index fails.
+            keep := TRUE
+            IF SELF:Lookup != NULL
+                TRY
+                    keep := IIF(SELF:TargetIndex >= 0, SELF:Lookup:AddTarget(row[SELF:TargetIndex + 1], rows:Count, firstOnly), ;
+                        SELF:Lookup:AddGroupedRow(keys, rows:Count, TRUE))
+                CATCH AS SqlSpillException
+                    SELF:Lookup:Discard()
+                    SELF:Lookup := NULL
+                END TRY
+            ENDIF
+        ENDIF
+        IF keep
             rows:Add(IIF(SELF:Adaptive, (LONG[])row:Clone(), row))
         ELSE
             SELF:Compacted := TRUE

@@ -66,7 +66,9 @@ INTERNAL SEALED CLASS SqlDiskHash
             IF input:ReadInt32() == hash
                 scratch ??= USUAL[]{key:Length}
                 SqlTemporaryRecordCodec.Read(input, scratch)
+                SqlOptimizationDiagnostics.TemporaryBytesRead += input:BaseStream:Position - link - 12
                 IF SELF:_comparer:Equals(key, scratch)
+                    SqlOptimizationDiagnostics.TemporaryBytesRead += 24
                     VAR entry := SqlDiskHashEntry{SELF:File, input:BaseStream:Position}
                     entry:First := input:ReadInt32()
                     entry:Matches := input:ReadInt32()

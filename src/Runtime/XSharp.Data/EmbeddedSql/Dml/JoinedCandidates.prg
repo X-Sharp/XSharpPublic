@@ -21,7 +21,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // needs existence and records its matches before applying deletions.
     PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
         targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
-        VAR matches := sources:Lookup?:FindMatches() ?? sources:Temporary?:FindMatches()
+        VAR matches := sources:Lookup?:FindMatches(targetRecord) ?? sources:Temporary?:FindMatches()
         IF sources:Rdds:Length == 1
             VAR records := matches ?? sources:Records
             IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
@@ -41,12 +41,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF sources:ByTarget != NULL .AND. !sources:ByTarget:TryGetValue(targetRecord, OUT rows)
             RETURN FALSE
         ENDIF
-        IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
-            RETURN rows:Count > 0
-        ENDIF
+        VAR scanTarget := sources:TargetIndex >= 0 .AND. sources:ByTarget == NULL .AND. matches == NULL
         VAR count := IIF(matches != NULL, matches:Count, rows:Count)
+        IF !scanTarget .AND. whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
+            RETURN count > 0
+        ENDIF
         FOR LOCAL i := 0 AS INT TO count - 1
             VAR row := rows[IIF(matches != NULL, matches[i], i)]
+            IF scanTarget .AND. row[sources:TargetIndex + 1] != targetRecord
+                LOOP
+            ENDIF
             IF sources:TargetIndex >= 0 .AND. plan IS SqlUpdatePlan .AND. ;
                IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
                 LOOP
@@ -114,8 +118,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, records AS LONG) AS RecordBitmap
         VAR rdd := target:Target
-        IF sources:ByTarget != NULL
-            IF sources:Adaptive .AND. sources:ByTarget:Count < (records >> 1)
+        IF sources:TargetIndex >= 0 .AND. sources:Rdds:Length > 1
+            IF sources:ByTarget != NULL .AND. sources:Adaptive .AND. sources:ByTarget:Count < (records >> 1)
                 RETURN LimitDmlTargets(records, NULL, sources:ByTarget:Keys)
             ENDIF
             RETURN NULL

@@ -265,7 +265,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR outerEvalContext := input:OuterContext()
         LOCAL probes := NULL AS List<SqlJoinIndexProbe>
-        LOCAL innerRecordNumbers := NULL AS HashSet<LONG>
+        LOCAL innerRecordNumbers := NULL AS SqlMatchedRecords
         FOREACH VAR pair IN keyPairs
             VAR tagOrder := FindJoinOrder(pair, innerRdd)
             IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(input:InnerTable, tagOrder, innerRecCount)
@@ -294,10 +294,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF innerRecords != NULL .AND. innerRecordNumbers == NULL
-                innerRecordNumbers := HashSet<LONG>{innerRecords}
-                IF innerRecordNumbers:Count == 0
+                IF innerRecords:Count == 0
                     RETURN NULL
                 ENDIF
+                innerRecordNumbers := SqlMatchedRecords{-1, innerRecords}
             ENDIF
             VAR lookup := SqlJoinIndexLookup{input:InnerTable, pair:InnerField:Name, tagOrder, innerRecCount, ;
                 outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}

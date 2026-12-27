@@ -206,16 +206,18 @@ SQL can decline a build when the input is small, already indexed, unstable or ex
 
 ### Disk-backed temporary indexes
 
-Set both `RuntimeState.SqlOptimizeTemporaryIndexes` and `RuntimeState.SqlOptimizeTemporaryDiskIndexes` to `TRUE` to allow larger temporary indexes. The disk flag defaults to `FALSE`. The usual optimizer switches, source stability checks and additional expression-index opt-in still apply.
+Set `RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE` on the executing thread to let SQL spill large hash tables and their associated rows to disk. The flag defaults to `FALSE`. Hash spilling works independently of `SqlOptimizeTemporaryIndexes`. Enable both flags to allow disk-backed sorted indexes too. The usual optimizer switches, source stability checks and additional expression-index opt-in still apply.
+
+SQL can spill joins, IN and NOT IN lists, correlated lookups, DISTINCT, UNION, GROUP BY and prepared UPDATE or DELETE matches. Keys and associated rows share the statement budget and can spill separately. For example, a join with very few distinct keys can still spill a long list of matches. Disk access can cost considerably more than keeping the same data in memory. Use the `HashSpill` benchmark to compare representative workloads.
 
 | Thread-local setting | Default | Meaning |
 | --- | --- | --- |
-| `SqlTemporaryIndexMemoryLimit` | 16 MiB | Estimated index memory per statement, including sort buffers and lookup blocks. Zero disables temporary indexes. |
+| `SqlTemporaryIndexMemoryLimit` | 16 MiB | Estimated index memory per statement, including sort buffers and lookup blocks. Zero disables temporary sorted indexes and hash spilling. |
 | `SqlTemporaryIndexDiskLimit` | 1 GiB | Maximum simultaneous scratch file bytes per statement, including merge inputs and outputs. Zero disables disk indexes. |
 
-Limits are nonnegative 64-bit byte counts. The memory estimate covers temporary indexing only. Result cursors, operator buffers and other query allocations are separate. Nested queries share the statement budget. Allow at least 64 KiB of available index memory for disk sorting. SQL can still prefer a scan or reject an unprofitable build.
+Limits are nonnegative 64-bit byte counts. The memory setting is an estimate for temporary indexes and their retained rows. Result cursors, source record lists, stream buffers and other query allocations are separate. A stateful operation may keep a complete in-memory partition when a value cannot be serialized or the initial spill fails. Nested queries share the statement budget. Allow at least 64 KiB of available index memory for disk sorting. SQL can still prefer a scan or reject an unprofitable build.
 
-SQL stores keys and row positions in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. No tags are attached to a work area. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes.
+SQL stores keys and row positions in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. No tags are attached to a work area. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes. If a spill fails after the in-memory state has been released and SQL cannot safely continue, the statement reports the error.
 
 ## Opting into complex expression indexes
 

@@ -47,7 +47,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE _innerRecordCount AS LONG
     PRIVATE _innerFieldPos AS INT
     PRIVATE _innerKeyCodeBlock AS CODEBLOCK
-    PRIVATE _innerRecordNumbers AS HashSet<LONG>
+    PRIVATE _innerRecordNumbers AS SqlMatchedRecords
     PRIVATE _innerCandidateBitmap AS RecordBitmap
     PRIVATE _respectDeleted AS LOGIC
     PRIVATE _cacheEnabled AS LOGIC
@@ -66,7 +66,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, ;
         tagOrder AS LONG, innerRecordCount AS LONG, ;
         outerKeyPlan AS SqlExpressionPlan, innerFieldPos AS INT, innerKeyCodeBlock AS CODEBLOCK, ;
-        innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
+        innerRecordNumbers AS SqlMatchedRecords, innerCandidateBitmap AS RecordBitmap)
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(innerTable, "index join inner table")
         SELF:_innerFieldName := innerFieldName
         SELF:_tagOrder := tagOrder
@@ -102,7 +102,7 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     PRIVATE METHOD ComputeHasInnerRecords() AS LOGIC
         IF SELF:_innerRecordNumbers != NULL
-            RETURN SELF:_innerRecordNumbers:Count > 0
+            RETURN TRUE
         ELSEIF SELF:_innerCandidateBitmap != NULL
             RETURN SELF:_innerCandidateBitmap:NextMatch(1) > 0
         ENDIF

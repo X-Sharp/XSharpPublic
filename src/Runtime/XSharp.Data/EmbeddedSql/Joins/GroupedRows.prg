@@ -254,7 +254,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             TRY
                 lookup:AddGroupedRow(compiledRight, rightIndex)
             CATCH AS SqlSpillException
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+                lookup:Discard()
                 RETURN NULL
             END TRY
         NEXT

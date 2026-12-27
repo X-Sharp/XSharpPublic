@@ -199,7 +199,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR tables := whereClause:GetTableDependencies(aliases)
                     firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
                 ENDIF
-                sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
+                IF SqlTemporaryStorage.HashStorage != NULL
+                    sources:Lookup := SqlJoinHashLookup{NULL}
+                    sources:Rows := SqlTupleRows{}
+                ELSE
+                    sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
+                ENDIF
                 BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, ;
                     { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive, hasVolatileExpressions)
             ELSE

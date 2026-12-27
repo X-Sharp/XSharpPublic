@@ -200,7 +200,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
                 ENDIF
                 IF SqlTemporaryStorage.SpillEnabled
-                    sources:Lookup := SqlJoinHashLookup{NULL}
+                    sources:Lookup := SqlJoinHashLookup{NULL}{TargetRecord := { => sources:TargetRecord }}
                     sources:Rows := SqlTupleRows{}
                 ELSE
                     sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}

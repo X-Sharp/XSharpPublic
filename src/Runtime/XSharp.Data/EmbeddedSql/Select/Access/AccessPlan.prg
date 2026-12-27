@@ -132,12 +132,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
+        LOCAL correlated := NULL AS IReadOnlyList<LONG>
         IF canPrune .AND. correlation?:Parent != NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
            !predicateBitmapIsExact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
-            VAR matches := TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases)?:FindMatches()
-            IF matches != NULL
-                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-                candidateRows[tableNames[0]] := matches
+            correlated := SqlCandidates.Probe(TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
+            IF correlated != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
             ENDIF
         ENDIF
@@ -164,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.
             VAR unrestricted := candidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap .AND. ;
                 predicateBitmapIsExact .AND. predicateBitmap:IsAllMatch()
-            rowSource := SqlSelectScanRows{tableNames, candidateRows, IIF(unrestricted, NULL, predicateBitmap)}
+            rowSource := SqlSelectScanRows{tableNames, candidateRows, IIF(unrestricted, NULL, predicateBitmap), correlated}
             IF unrestricted
                 candidateStrategy := SqlSelectCandidateStrategy.Unfiltered
             ENDIF

@@ -37,13 +37,7 @@ INTERNAL SEALED CLASS SqlTemporaryRanges
         FOREACH VAR span IN SELF:Bounds
             VAR lo := 1
             VAR hi := index:Count + 1
-            VAR op := span:Op
-            IF op != XTokenType.LT .AND. op != XTokenType.LTE
-                lo := index:Boundary(1, span:Value, op == XTokenType.GT, lo, hi)
-            ENDIF
-            IF op != XTokenType.GT .AND. op != XTokenType.GTE
-                hi := index:Boundary(1, IIF(IsNil(span:Upper), span:Value, span:Upper), op != XTokenType.LT, lo, hi)
-            ENDIF
+            index:Narrow(1, span:Op, span:Value, IIF(IsNil(span:Upper), span:Value, span:Upper), REF lo, REF hi)
             FOR VAR i := lo TO hi - 1
                 result:SetMatchState(index:SlotAt(i), RecordBitmap.RecordMatchState.Match)
             NEXT
@@ -139,23 +133,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Restrict projection to the TOP prefix and its ties. The output plan retains
     // responsibility for final ordering, schema and destination handling.
-    PRIVATE STATIC METHOD TryTemporaryOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS VOID
+    PRIVATE STATIC METHOD TemporaryOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS ISqlSelectRowSource
         VAR output := state:OutputPlan
         VAR query := state:SelectContext
         IF state:TableNames:Count != 1 .OR. aliases:Parent != NULL .OR. output:IsDistinct .OR. ;
            state:AggregateMode .OR. state:HasRowHaving .OR. output:TopPercent .OR. output:MaxRecords <= 0 .OR. ;
            state:ChildCorrelationScope:HasVolatileExpressions .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. state:AccessPlan:ExactBitmap == NULL)
-            RETURN
+            RETURN NULL
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         IF !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableProbeSource(rdd) .OR. ;
            output:MaxRecords > (rdd:RecCount >> 3) .OR. !ResolveOrderedProjections(output:Projections, aliases)
-            RETURN
+            RETURN NULL
         ENDIF
         VAR count := query:OrderByClause:Count
         IF count > output:Projections:Count
-            RETURN
+            RETURN NULL
         ENDIF
         VAR plans := List<SqlExpressionPlan>{count}
         VAR keys := STRING[]{count}
@@ -165,7 +159,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR ordinal := output:OrderProjectionIndices[i]
             VAR expr := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
             IF SafeOperandType(expr, aliases, SqlPredicateUse.Candidate) == NULL
-                RETURN
+                RETURN NULL
             ENDIF
             keys[i] := expr:ToResolvedString(aliases)
             descending[i] := item:Descending
@@ -173,7 +167,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         VAR index := BuildTemporaryAccess(state:ChildCorrelationScope, rdd, keys, plans, output:Projections:Count - count, descending)
         IF index == NULL
-            RETURN
+            RETURN NULL
         ENDIF
         VAR bitmap := state:AccessPlan:ExactBitmap
         VAR limit := output:MaxRecords
@@ -189,17 +183,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         limit := index:TopWithTies(limit)
         IF limit > index:MatchLimit
-            RETURN
+            RETURN NULL
         ENDIF
         VAR rows := List<LONG>{}
         index:Collect(1, limit + 1, rows)
         IF bitmap != NULL
             rows:RemoveAll({ rec => bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match })
         ENDIF
-        VAR candidates := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-        candidates[state:TableNames[0]] := rows
-        state:AccessPlan:RowSource := SqlSelectScanRows{state:TableNames, candidates, NULL}
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexProbes)
-        RETURN
+        RETURN SqlSelectScanRows{state:TableNames, NULL, NULL, rows}
 END CLASS
 END NAMESPACE

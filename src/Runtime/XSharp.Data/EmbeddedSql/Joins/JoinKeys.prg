@@ -144,7 +144,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SparseJoinKeys(records, keys) .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, records)
 
     PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
-        lookup AS SqlJoinHashLookup, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
+        lookup AS ISqlKeySource, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
         bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
         VAR reverse := pair != NULL
         pair ??= lookup:SingleKey
@@ -171,7 +171,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}
         IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(outerRdd, ;
-           { => lookup:CollectOuterRecords(outerRdd, field, order, limit, rows, ;
+           { => SqlKeyProbe.Collect(lookup, outerRdd, field, order, limit, rows, ;
                REF SqlOptimizationDiagnostics.JoinKeyProbes) }, order) .OR. outerRdd:RecCount != records)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
             RETURN NULL

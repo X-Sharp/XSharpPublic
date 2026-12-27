@@ -32,7 +32,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL IsDistinct AS LOGIC
     INTERNAL CanStopEarly AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap
-    INTERNAL Temporary AS SqlTemporaryLookup
+    INTERNAL Lookup AS ISqlCandidateLookup
 END CLASS
 
 /// Runtime result values for one subquery expression node during a single query execution.
@@ -58,7 +58,7 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL StaticValues AS LOGIC
     INTERNAL IsPrepared AS LOGIC
     INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
-    INTERNAL InEvaluator AS SqlCorrelatedInEvaluator
+    INTERNAL InEvaluator AS ISqlMembership
     INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
     INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
     INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan

@@ -221,6 +221,51 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         output:MaxRecords := limit
         RETURN TRUE
 
+    // A temporary TOP prefix restricts the scan. Only an ordered row source
+    // can supply projection values and stream the final order directly.
+    PRIVATE STATIC METHOD PrepareSelectOrder(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
+        subquery AS SqlSubqueryCursorExecution) AS SqlOrderedOutcome
+        VAR outcome := RunOrderedTrial(state, aliasScope)
+        IF outcome == SqlOrderedOutcome.TopBuffered
+            RETURN SqlOrderedOutcome.TopBuffered
+        ENDIF
+        VAR outputPlan := state:OutputPlan
+        VAR accessPlan := state:AccessPlan
+        LOCAL indexedOrder := NULL AS SqlSelectIndexRows
+        IF outputPlan:HasOrderBy .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
+           !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
+            indexedOrder := PrepareOrderedAccess(state, aliasScope)
+            IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
+                IF subquery == NULL .AND. outputPlan:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
+                    RETURN SqlOrderedOutcome.TopBuffered
+                ENDIF
+                indexedOrder := NULL
+            ENDIF
+            IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
+                accessPlan:RowSource := TemporaryOrder(state, aliasScope) ?? accessPlan:RowSource
+            ENDIF
+            IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
+                outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
+            ENDIF
+        ENDIF
+        outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
+            (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
+        IF indexedOrder != NULL
+            accessPlan:RowSource := indexedOrder
+            IF indexedOrder:Bounds != NULL
+                accessPlan:RequiresWhereEvaluation := FALSE
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
+            ELSEIF indexedOrder:Bitmap != NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
+            ENDIF
+            IF outputPlan:BufferRows
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+            ELSE
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
+            ENDIF
+        ENDIF
+        RETURN outcome
+
     PRIVATE STATIC METHOD PrepareOrderedAccess(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, ;
         probe := NULL AS SqlOrderedProbe) AS SqlSelectIndexRows
         VAR output := state:OutputPlan

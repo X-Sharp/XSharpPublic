@@ -12,7 +12,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Correlated fields are checked at binding time. Prepared lists must also
 // validate every value and the current probe for hashing or ordering.
-INTERNAL SEALED CLASS SqlMembershipBucket
+INTERNAL SEALED CLASS SqlMembershipBucket IMPLEMENTS ISqlMembership
     INTERNAL HasNull AS LOGIC
     // Keep the first known value or the extremum for ordered comparisons.
     PRIVATE _value AS USUAL
@@ -120,7 +120,7 @@ INTERNAL SEALED CLASS SqlMembershipBucket
         ENDIF
         RETURN !SqlExpressionPlan.IsUnknown(SELF:_value) .AND. SELF:MatchesSingleValue(candidate)
 
-    INTERNAL METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
+    PUBLIC METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
         IF SqlExpressionPlan.IsUnknown(candidate)
             RETURN SqlTriState.Unknown
         ENDIF

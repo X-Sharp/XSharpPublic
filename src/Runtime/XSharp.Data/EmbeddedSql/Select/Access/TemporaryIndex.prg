@@ -38,8 +38,15 @@ INTERNAL SEALED CLASS SqlTemporaryIndex
     INTERNAL METHOD TopWithTies(limit AS INT) AS INT
         RETURN SELF:Sorted:TopWithTies(limit)
 
-    INTERNAL METHOD Boundary(column AS INT, val AS USUAL, after AS LOGIC, lo AS INT, hi AS INT) AS INT
-        RETURN SELF:Sorted:Boundary(column, val, after, lo, hi)
+    // Both point probes and BETWEEN use a half-open interval of sorted slots.
+    INTERNAL METHOD Narrow(column AS INT, op AS XTokenType, lower AS USUAL, upper AS USUAL, lo REF INT, hi REF INT) AS VOID
+        IF op != XTokenType.LT .AND. op != XTokenType.LTE
+            lo := SELF:Sorted:Boundary(column, lower, op == XTokenType.GT, lo, hi)
+        ENDIF
+        IF op != XTokenType.GT .AND. op != XTokenType.GTE
+            hi := SELF:Sorted:Boundary(column, upper, op != XTokenType.LT, lo, hi)
+        ENDIF
+        RETURN
 
     INTERNAL METHOD Covers(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], count AS INT, descending AS LOGIC[]) AS LOGIC
         IF !Object.ReferenceEquals(source, SELF:Source) .OR. !Object.ReferenceEquals(records, SELF:Records) .OR. ;

@@ -139,6 +139,7 @@ flowchart TD
 | [Expressions](Expressions/) | [`SqlExpressionAnalysis`](Expressions/Analysis.prg) recognizes literal shapes and collects facts about volatility, subqueries and NULL sensitivity. `SqlAliasScope` resolves names. [`SqlFieldBinding`](Expressions/FieldBinding.prg) resolves fields. [`SqlExpressionExecutor`](Expressions/Compiler.prg) compiles expressions into [`SqlExpressionPlan`](Expressions/Evaluation.prg) nodes that evaluate values and predicates. |
 | [Values](Values/) | [`SqlValue`](Values/SqlValue.prg) converts field values to SQL values. [Conversions](Values/Conversion.prg) coerce values for target fields. [`SqlKeySemantics`](Values/KeySemantics.prg) and [equality comparers](Values/EqualityComparers.prg) keep lookup and grouping keys consistent. |
 | [Select](Select/) | [`SqlSelectExecutionState`](Select/Select.prg) connects a branch's sources, [preparation](Select/Preparation.prg), [execution](Select/Execution.prg) and output. [`ISqlSelectRowSource`](Select/RowSources.prg) defines the row-positioning contract. |
+| [Access](Access/) | [Bound candidate lookups](Access/Candidates.prg) expose matching identifiers to joins, DML and subqueries. [Adaptive lookup](Access/AdaptiveLookup.prg) owns the physical-to-hash switch. [Key probes](Access/KeySource.prg) use distinct keys to restrict other sources. |
 | [Select/Access](Select/Access/) | [`SqlSelectAccessPlan`](Select/Access/AccessPlan.prg) records the row source, remaining predicate work and fallback reason. [Bitmap](Select/Access/SelectBitmap.prg) and [ordered access](Select/Access/OrderedAccess.prg) specialize SELECT. |
 | [Joins](Joins/) | [`SqlSelectJoinPlan`](Joins/JoinPlanning.prg) coordinates predicates and lookups. [`SqlJoinHashLookup`](Joins/HashLookup.prg) and [`SqlJoinIndexLookup`](Joins/IndexLookup.prg) find matches. [`SqlFlatJoin`](Joins/OuterRows.prg) shares source order and predicate state across steps. [Join row sources](Joins/JoinRows.prg) position combinations and handle streaming. |
 | [Aggregates](Aggregates/) | [`SqlSelectAggregationContext`](Aggregates/AggregationContext.prg) coordinates grouping. [`SqlAggregateGroup` and `SqlAggregateState`](Aggregates/AggregateState.prg) hold accumulated values. [Direct aggregates](Aggregates/DirectAggregates.prg) handle eligible shortcuts. |
@@ -362,6 +363,16 @@ flowchart TD
     Residual --> Result
     Exact --> Result
 ```
+
+### Index access contracts
+
+Choose and bind the lookup during planning. The lookup reads the current outer key or DML target, while the row source interprets identifiers and positions the inputs. The operator owns residual checks, unmatched rows, first-match rules and write sequencing.
+
+- Implement `ISqlCandidateLookup.TryFindMatches` for a new access path. Return true with a borrowed list in input order, including duplicates. An empty list proves a miss. Return false to request the original scan, and propagate read errors. Consume the list before probing that lookup again.
+- Use `SqlCandidates` for record lists and tuple scans. An implicit record range starts at one, and tuple positions start at zero. A lookup that can decline without an external record list must implement `ISqlCandidateSource` over the same filtered input. Bitmap and RDD scans can call `SqlCandidates.Probe` and retain their existing traversal on fallback.
+- Bind `ISqlCountLookup` only for complete predicates. Use `ISqlMembership` for three-valued membership and `ISqlKeySource` for optional enumeration and intersection. A spilled hash can still answer probes when enumeration is unavailable. Only intersect an exclusively owned index after checking key compatibility.
+- [Ordered preparation](Select/Access/OrderedAccess.prg) can return a source with `ISqlOrderedAccess` for final order, projection reads and tie handling. A temporary TOP prefix uses an ordinary scan and retains final sorting. The SELECT plan keeps the original row source until a trial succeeds.
+- The consumer disposes its bound lookup when it implements `IDisposable`. Adaptive lookup retains the physical strategy until a replacement succeeds. Sorted lookups borrow immutable indexes from the correlation scope. Keep mutable bounds, result buffers and RDD positioning outside shared storage.
 
 ### Coverage and fallback
 

@@ -169,9 +169,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 runtimeState, joinBundle:ChildScope)
             RegisterJoinLookup(lookup, selectCtx)
             nullableInputs := nullableInputs .OR. preserveLeft .OR. preserveRight
-            sources:RecordPrefilter(hasPrefilteredSource, lookup:HasLookup)
+            sources:RecordPrefilter(hasPrefilteredSource, lookup != NULL)
 
-            IF !lookup:HasLookup .AND. rightRecords == NULL
+            IF lookup == NULL .AND. rightRecords == NULL
                 rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
             ENDIF
 
@@ -180,9 +180,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     SqlSelectOuterRows{selectCtx:TableList, runtimeState, rows, rightSourceIndex})
                 VAR firstStep := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
                     joinContext:Kind, joinBundle:Plans[joinIndex]?:Plan, runtimeState}
-                firstStep:IndexLookup := lookup:IndexLookup
-                firstStep:HashLookup := lookup:HashLookup
-                firstStep:Temporary := lookup:Temporary
+                firstStep:Lookup := lookup
                 firstStep:RightRecords := rightRecords
                 input := firstStep
                 LOOP
@@ -243,32 +241,34 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, sources:WhereKeys, leftTables, ;
                         sources:FirstRecords, rightTableName, tableRdds[rightSourceIndex + 1], rightBitmap, runtimeState)
                 ELSE
-                    current:HashLookup := BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
+                    current:Lookup := BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
                         leftTables, rightTableName, current:RightRecords, runtimeState)
                 ENDIF
-                IF current:HashLookup == NULL .AND. current:IndexLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                    current:Temporary := TemporaryJoin(sources:Predicates:ChildScope, selectCtx, joinContext:OnClause ?? sources:WhereKeys, ;
+                VAR prefilterLookup := current:Lookup != NULL
+                IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                    current:Lookup := TemporaryJoin(sources:Predicates:ChildScope, selectCtx, joinContext:OnClause ?? sources:WhereKeys, ;
                         leftTables, <STRING>{rightTableName}, sources:FirstRecords:Count, current:RightRecords, runtimeState:NullExtendedTables)
                 ENDIF
-                IF sources:Adaptive .AND. !canSeek .AND. current:HashLookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
+                IF sources:Adaptive .AND. !canSeek .AND. current:Keys?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
                     VAR outerTable := pair:OuterTable
                     VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
-                    IF outerRdd != NULL .AND. !current:TryFilterHash(source, outerTable)
+                    IF outerRdd != NULL .AND. !current:TryFilterKeys(source, outerTable)
                         VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
                             TryGetJoinSourceBitmap(sources:Bitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
-                        VAR matches := TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:HashLookup, ;
+                        VAR matches := TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:Keys, ;
                             outerRdd, tableRdds[rightSourceIndex + 1], estimate)
                         current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sources:FirstRecords:Count > 1)
                     ENDIF
                 ENDIF
-                sources:RecordPrefilter(prefiltered, current:HashLookup != NULL .OR. current:IndexLookup != NULL)
+                sources:RecordPrefilter(prefiltered, prefilterLookup)
             ENDIF
         }
         RETURN step
 
     PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS SqlTupleRows, joinIndex AS INT, ;
-        lookup AS SqlJoinLookup, rightRecords AS List<LONG>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
+        lookup AS ISqlCandidateLookup, rightRecords AS List<LONG>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
         output AS Action<LONG[]>, dmlCandidates AS LOGIC) AS SqlTupleRows
+        USING VAR owner := lookup ASTYPE IDisposable
         VAR kind := sources:Query:Joins[joinIndex]:Kind
         VAR preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
         VAR preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
@@ -282,8 +282,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
             ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
 
-            VAR matches := lookup:IndexLookup?:FindMatches() ?? lookup:HashLookup?:FindMatches() ?? lookup:Temporary?:FindMatches() ?? rightRecords
-            FOREACH VAR rightRecord IN matches
+            VAR matches := SqlCandidates{lookup, rightRecords}
+            FOR LOCAL i := 0 AS INT TO matches:Count - 1
+                VAR rightRecord := matches:At(i)
                 sources:State?:SetNullExtended(rightTableName, FALSE)
                 SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
 
@@ -307,7 +308,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 matchedRightRecords, joinedRows, output)
         ENDIF
         rows:Dispose()
-        lookup:HashLookup?:Dispose()
         RETURN joinedRows
 
     PRIVATE STATIC METHOD GetOrCollectJoinSourceRecords(sourceRecords AS List<LONG>[], sourceIndex AS INT, ;
@@ -339,15 +339,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
         VAR lookup := TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, keys, query, NULL, FALSE, prefix)
         RegisterJoinLookup(lookup, query, TRUE)
-        step:IndexLookup := lookup:IndexLookup
-        step:HashLookup := lookup:HashLookup
-        IF !lookup:HasLookup
+        step:Lookup := lookup
+        IF lookup == NULL
             step:RightRecords := CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)
-        ELSEIF step:IndexLookup != NULL .AND. prefix:HasContinuation .AND. estimate <= count .AND. !step:IndexLookup:PreferHash
-            // A partial prefix can justify switching with the same keys later in this step.
-            step:ProbeLimit := count
-            step:RemainingCandidates := (INT64)count * 4
-            step:BuildHash := { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }
+        ELSEIF lookup IS SqlJoinIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
+            step:Lookup := SqlAdaptiveLookup{physical, count, ;
+                { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}
         ENDIF
         // MoveNext already obtained the first tuple before calling PrepareRight.
         prefix:MoveNext()
@@ -371,16 +368,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         joinIndex AS INT, physicalRecordOrder AS LOGIC, whereKeys AS SqlExpressionContext, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
-        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope) AS SqlJoinLookup
+        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope) AS ISqlCandidateLookup
         IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. childScope:HasVolatileExpressions
-            RETURN SqlJoinLookup{}
+            RETURN NULL
         ENDIF
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
-            RETURN SqlJoinLookup{}
+            RETURN NULL
         ENDIF
         VAR onKeys := JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
         IF onKeys == NULL .AND. whereKeys == NULL
-            RETURN SqlJoinLookup{}
+            RETURN NULL
         ENDIF
         VAR outerTables := selectCtx:TableList:GetRange(0, joinIndex + 1)
         VAR rightTableName := selectCtx:TableList[joinIndex + 1]
@@ -389,15 +386,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR hashInner := rightRecords ?? getHashInnerRecords?:Invoke()
             VAR physical := SqlJoinLookupInput{onKeys, whereKeys, selectCtx:TableAliases, ;
                 outerTables, rightTableName, state?:NullExtendedTables}
-            RETURN SqlJoinLookup{TryCreateJoinHashLookup(physical, hashInner)}
+            RETURN TryCreateJoinHashLookup(physical, hashInner)
         ENDIF
 
         VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;
             state?:NullExtendedTables, state?:DirectFieldScope}
         VAR selected := TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
             NULL, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
-        IF !selected:HasLookup .AND. SqlTemporaryIndexStore.Enabled
-            selected:Temporary := TemporaryJoin(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
+        IF selected == NULL .AND. SqlTemporaryIndexStore.Enabled
+            selected := TemporaryJoin(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
                 leftRowCount, rightRecords ?? IIF(rightBitmap != NULL, getHashInnerRecords(), NULL), state?:NullExtendedTables)
         ENDIF
         RETURN selected

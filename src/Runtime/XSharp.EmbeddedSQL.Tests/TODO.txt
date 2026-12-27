@@ -16,6 +16,15 @@
 [P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
 [P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
 [P2][RUNTIME] Evaluate avoiding MemVarLevel allocation and Debug stack capture in XSharp.RT MemVar.ReleasePrivates() for unused scopes, preserving nested PRIVATE variables and data-session restoration.
+[P2][OPTIMIZER] Support SQL-owned intermediate row sources without requiring temporary RDD cursors where eligible.
+[P2][OPTIMIZER] Generalize field binding across RDD-backed and SQL-owned row sources.
+[P2][OPTIMIZER] Allow parameterized macro evaluation against SQL-owned row values where eligible.
+[P2][OPTIMIZER] Materialize temporary RDD cursors on demand for expressions requiring work-area evaluation.
+[P2][OPTIMIZER] Evaluate adaptive switching between scans, physical indexes, temporary sorted indexes and hashes.
+[P2][OPTIMIZER] Evaluate sharing compatible index access plans across consumers within a statement.
+[P2][OPTIMIZER] Evaluate covering temporary indexes that can supply projected values without source repositioning.
+[P2][OPTIMIZER] Evaluate exact counting and existence shortcuts using temporary sorted index boundaries.
+[P2][OPTIMIZER] Evaluate combining candidate sets from different index implementations.
 [P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
 [P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.
 [P2][OPTIMIZER] Reuse identical correlated aggregate result dictionaries across projections.

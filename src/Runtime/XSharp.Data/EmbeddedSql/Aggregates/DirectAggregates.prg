@@ -283,7 +283,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         RETURN TRUE
                     ENDIF
                     // CDX ties empty and minimum dates and can reorder signed zero.
-                    RETURN !SqlSelectIndexRows.IsMinimumDate(value) .AND. ;
+                    RETURN !SqlKeySemantics.IsMinimumDate(value) .AND. ;
                         !(field:FieldType == DbFieldType.Number .AND. (REAL8)value == 0)
                 ENDIF
             ENDIF

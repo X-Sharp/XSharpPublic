@@ -50,15 +50,15 @@ INTERNAL CLASS SqlDmlSources IMPLEMENTS IDisposable
     INTERNAL ByTarget AS Dictionary<LONG, SqlTupleRows>
     INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]
-    INTERNAL Lookup AS SqlJoinHashLookup
-    INTERNAL Temporary AS SqlTemporaryLookup
+    INTERNAL Lookup AS ISqlCandidateLookup
+    INTERNAL TargetRecord AS LONG
     INTERNAL OuterState AS SqlOuterJoinRuntimeState
 
     INTERNAL PROPERTY Count AS INT GET IIF(SELF:Records != NULL, SELF:Records:Count, ;
-        IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows?:Count ?? SELF:Lookup:KeyCount))
+        IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows?:Count ?? ((ISqlKeySource)SELF:Lookup):KeyCount))
 
     PUBLIC METHOD Dispose() AS VOID
-        SELF:Lookup?:Dispose()
+        (SELF:Lookup ASTYPE IDisposable)?:Dispose()
         SELF:Rows?:Dispose()
         IF SELF:ByTarget != NULL
             FOREACH VAR rows IN SELF:ByTarget:Values
@@ -81,12 +81,12 @@ INTERNAL CLASS SqlDmlSources IMPLEMENTS IDisposable
             // Earlier compacted tuples already contain the first qualifying
             // match. Continue collecting in source order if the index fails.
             keep := TRUE
-            IF SELF:Lookup != NULL
+            IF SELF:Lookup IS SqlJoinHashLookup VAR builder
                 TRY
-                    keep := IIF(SELF:TargetIndex >= 0, SELF:Lookup:AddTarget(row[SELF:TargetIndex + 1], rows:Count, firstOnly), ;
-                        SELF:Lookup:AddGroupedRow(keys, rows:Count, TRUE))
+                    keep := IIF(SELF:TargetIndex >= 0, builder:AddTarget(row[SELF:TargetIndex + 1], rows:Count, firstOnly), ;
+                        builder:AddGroupedRow(keys, rows:Count, TRUE))
                 CATCH AS SqlSpillException
-                    SELF:Lookup:Discard()
+                    builder:Discard()
                     SELF:Lookup := NULL
                 END TRY
             ENDIF

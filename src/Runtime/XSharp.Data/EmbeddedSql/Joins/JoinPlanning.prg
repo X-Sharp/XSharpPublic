@@ -53,23 +53,6 @@ INTERNAL STRUCTURE SqlJoinLookupInput
         RETURN context
 END STRUCTURE
 
-// The default result leaves the join on its ordinary scan.
-INTERNAL STRUCTURE SqlJoinLookup
-    INTERNAL Temporary AS SqlTemporaryLookup
-    INTERNAL INITONLY IndexLookup AS SqlJoinIndexLookup
-    INTERNAL INITONLY HashLookup AS SqlJoinHashLookup
-
-    INTERNAL CONSTRUCTOR(lookup AS SqlJoinIndexLookup)
-        SELF:IndexLookup := lookup
-        SELF:HashLookup := NULL
-
-    INTERNAL CONSTRUCTOR(lookup AS SqlJoinHashLookup)
-        SELF:HashLookup := lookup
-        SELF:IndexLookup := NULL
-
-    INTERNAL PROPERTY HasLookup AS LOGIC GET SELF:IndexLookup != NULL .OR. SELF:HashLookup != NULL .OR. SELF:Temporary != NULL
-END STRUCTURE
-
 INTERNAL CLASS SqlSelectJoinPlan
     INTERNAL OnPredicates := List<SqlJoinPredicate>{} AS List<SqlJoinPredicate>
     INTERNAL Cursor AS SqlTwoTableJoinCursor
@@ -82,13 +65,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
         getHashInnerRecords AS Func<IList<LONG>>, keys AS List<SqlEqualityKeyFieldPair>, ;
         query AS FoxSelectContext, getOuterRecords := NULL AS Func<IList<LONG>>, ;
-        buildLeft := FALSE AS LOGIC, prefix := NULL AS SqlSelectOuterRows, countOnly := FALSE AS LOGIC) AS SqlJoinLookup
+        buildLeft := FALSE AS LOGIC, prefix := NULL AS SqlSelectOuterRows, countOnly := FALSE AS LOGIC) AS ISqlCandidateLookup
         IF outerEstCount <= 0 .OR. innerEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
-            RETURN SqlJoinLookup{}
+            RETURN NULL
         ENDIF
         keys ??= CollectJoinEquiKeys(input, OUT VAR _)
         IF keys:Count == 0
-            RETURN SqlJoinLookup{}
+            RETURN NULL
         ENDIF
 
         LOCAL indexLookup := NULL AS SqlJoinIndexLookup
@@ -104,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 keys, query, getOuterRecords, threshold, prefix)
             IF indexLookup != NULL
                 IF !indexLookup:PreferHash
-                    RETURN SqlJoinLookup{indexLookup}
+                    RETURN indexLookup
                 ENDIF
                 // A buffered join prefix may contain only part of the outer input.
                 buildLeft := prefix == NULL .AND. outerEstCount < innerEstCount
@@ -116,14 +99,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF indexLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashJoins)
             ENDIF
-            RETURN SqlJoinLookup{hashLookup}
+            RETURN hashLookup
         ENDIF
         IF indexLookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
         ELSEIF outerEstCount > innerEstCount
             indexLookup := TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, keys)
         ENDIF
-        RETURN SqlJoinLookup{indexLookup}
+        RETURN indexLookup
 
     // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
     // subqueries are refreshed before short-circuit evaluation of the predicate.
@@ -168,11 +151,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
         RETURN SqlJoinPredicate{SqlExpressionExecutor.CompilePredicate(expression, context), IIF(refresh, expression, NULL)}
 
-    PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS SqlJoinLookup, selectCtx AS FoxSelectContext, ;
+    PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS ISqlCandidateLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
-        IF lookup:IndexLookup != NULL
-            RegisterIndexJoin(lookup:IndexLookup, selectCtx, knownStable)
-        ELSEIF lookup:HashLookup != NULL
+        IF lookup IS SqlJoinIndexLookup VAR physical
+            RegisterIndexJoin(physical, selectCtx, knownStable)
+        ELSEIF lookup IS SqlJoinHashLookup
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
         RETURN
@@ -278,22 +261,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     { => multiTableWhereCandidates?:GetOrMaterializeRows(innerTable) }, keys, ;
                     selectCtx, getOuterRecords, buildLeft, NULL, countOnly)
 
-                IF !lookup:HasLookup .AND. SqlTemporaryIndexStore.Enabled .AND. CanFilterJoinSources(selectCtx) .AND. ;
+                IF lookup == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. CanFilterJoinSources(selectCtx) .AND. ;
                    wherePlan?:NeedsPerRowSubqueryRefresh != TRUE
-                    lookup:Temporary := TemporaryJoin(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
+                    lookup := TemporaryJoin(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
                         input:OuterTables, <STRING>{innerTable}, outerEst, multiTableWhereCandidates?:GetOrMaterializeRows(innerTable), NULL)
                     countOnly := FALSE
                 ENDIF
-                IF lookup:HasLookup
+                IF lookup != NULL
                     LOCAL outerCandidates := NULL AS List<LONG>
-                    IF lookup:HashLookup != NULL .AND. outerEst > innerEst .AND. scope != NULL .AND. ;
+                    IF lookup IS ISqlKeySource VAR keySource .AND. outerEst > innerEst .AND. scope != NULL .AND. ;
                        CanFilterJoinSources(selectCtx)
                         outerCandidates := TryFilterJoinKeys(scope, ;
-                            lookup:HashLookup, outerRdd, innerRdd, outerEst, outerBitmap)
+                            keySource, outerRdd, innerRdd, outerEst, outerBitmap)
                     ENDIF
                     outerCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     RegisterJoinLookup(lookup, selectCtx, stable)
-                    VAR indexLookup := lookup:IndexLookup
+                    VAR indexLookup := lookup ASTYPE SqlJoinIndexLookup
                     IF countOnly .AND. indexLookup != NULL
                         VAR field := IIF(keys:Count == 1, JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
@@ -302,7 +285,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             indexLookup:CountBounds := SqlRangeBounds{}{RangeField := field, OrderNumber := indexLookup:TagOrder}
                         ENDIF
                     ENDIF
-                    plan:Cursor := SqlTwoTableJoinCursor{outerTable, outerCandidates, lookup, countOnly}
+                    plan:Cursor := SqlTwoTableJoinCursor{outerTable, outerCandidates, lookup, countOnly, ;
+                        indexLookup != NULL .AND. !indexLookup:HasInnerRecords}
                     IF innerBitmap != NULL .OR. filteredOuter
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                     ENDIF

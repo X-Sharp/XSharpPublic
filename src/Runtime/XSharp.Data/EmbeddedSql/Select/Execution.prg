@@ -26,53 +26,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
-        VAR outcome := RunOrderedTrial(state, aliasScope)
+        VAR outcome := PrepareSelectOrder(state, aliasScope, subquery)
         IF outcome == SqlOrderedOutcome.TopBuffered
             RETURN
         ENDIF
-        VAR outputPlan := state:OutputPlan
-        VAR accessPlan := state:AccessPlan
-        LOCAL indexedOrder := NULL AS SqlSelectIndexRows
-        IF outputPlan:HasOrderBy .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
-           !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
-            indexedOrder := PrepareOrderedAccess(state, aliasScope)
-            IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
-                IF subquery == NULL .AND. outputPlan:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
-                    RETURN
-                ENDIF
-                indexedOrder := NULL
-            ENDIF
-            IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
-                TryTemporaryOrder(state, aliasScope)
-            ENDIF
-            IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
-                outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
-            ENDIF
-        ENDIF
-        outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
-            (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
-        IF indexedOrder != NULL
-            accessPlan:RowSource := indexedOrder
-            IF indexedOrder:Bounds != NULL
-                accessPlan:RequiresWhereEvaluation := FALSE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
-            ELSEIF indexedOrder:Bitmap != NULL
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
-            ENDIF
-            IF outputPlan:BufferRows
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
-            ELSE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
-            ENDIF
-        ENDIF
+        VAR indexedOrder := state:AccessPlan:RowSource ASTYPE ISqlOrderedAccess
         MaterializeWithOrder(state, subquery, indexedOrder, outcome == SqlOrderedOutcome.AggregateReady)
         RETURN
 
     PRIVATE STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        indexedOrder AS SqlSelectIndexRows, aggregateReady AS LOGIC) AS VOID
+        indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
         LOCAL readFailure := NULL AS Exception
         TRY
-            MaterializeSelectRows(state, subquery, aggregateReady)
+            MaterializeSelectRows(state, subquery, indexedOrder, aggregateReady)
         CATCH failure AS Exception
             readFailure := failure
             THROW
@@ -82,7 +48,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD PrepareCandidateScan(state AS SqlSelectExecutionState, aggregateReady AS LOGIC, ;
-        countCursor AS SqlTwoTableJoinCursor, indexedOrder AS SqlSelectIndexRows) AS LOGIC
+        countCursor AS SqlTwoTableJoinCursor, indexedOrder AS ISqlOrderedAccess) AS LOGIC
         VAR aggregationContext := state:AggregationContext
         VAR continueProcessing := !aggregateReady
         IF countCursor != NULL
@@ -103,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN continueProcessing
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        aggregateReady AS LOGIC) AS VOID
+        indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS IList<STRING>
@@ -146,7 +112,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outputPlan:PrepareDistinct(aggregateMode, OUT VAR distinctRows, OUT VAR distinctValues)
         USING VAR rowKeys := distinctRows
         USING VAR scalarKeys := distinctValues
-        VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL streamingValues := NULL AS USUAL[]

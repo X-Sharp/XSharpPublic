@@ -867,11 +867,13 @@ INTERNAL CLASS SqlExpressionPlan
             VAR order := XTokenType.EQ
             LOCAL operands := IIF(result != NULL, result:Values, SELF:Subquery:Values) AS IEnumerable<USUAL>
             IF result?:InEvaluator != NULL
-                IF !result:InEvaluator:TryGetBucket(OUT VAR bucket)
-                    RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
-                ENDIF
                 IF membershipOp .OR. (isAll .AND. SELF:Op == XTokenType.POUND)
-                    RETURN bucket:Evaluate(leftValue, isAll)
+                    RETURN result:InEvaluator:Evaluate(leftValue, isAll)
+                ENDIF
+                // Only a single correlated branch can supply quantified extrema.
+                VAR correlated := (SqlCorrelatedInEvaluator)result:InEvaluator
+                IF !correlated:TryGetBucket(OUT VAR bucket)
+                    RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
                 ENDIF
                 operands := bucket:MultipleValues
                 IF operands == NULL

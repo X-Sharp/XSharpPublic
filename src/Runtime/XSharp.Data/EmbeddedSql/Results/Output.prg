@@ -121,7 +121,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
-            IF state:AccessPlan:RowSource IS SqlSelectIndexRows VAR indexedOrder
+            IF state:AccessPlan:RowSource IS ISqlOrderedAccess VAR indexedOrder
                 indexedOrder:SortIfNeeded(outputPlan:OrderedRows:Count)
             ELSEIF outputPlan:HasOrderBy
                 outputPlan:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})

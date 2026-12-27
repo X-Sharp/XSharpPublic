@@ -31,7 +31,7 @@ INTERNAL CLASS SqlJoinIndexProbe
     INTERNAL STATIC METHOD TryNormalize(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
         value AS USUAL, normalized OUT OBJECT) AS LOGIC
         normalized := NULL
-        RETURN !value:IsNull .AND. !SqlSelectIndexRows.IsMinimumDate(value) .AND. ;
+        RETURN !value:IsNull .AND. !SqlKeySemantics.IsMinimumDate(value) .AND. ;
             (field:FieldType != DbFieldType.Number .OR. QueryOptimizer.IsExactNumber((REAL8)value)) .AND. ;
             QueryOptimizer.TryPrepareEqualitySeekForField(rdd, field:Ordinal, (OBJECT)value, order, FALSE, ;
                 OUT normalized) == SqlSeekValueStatus.Valid

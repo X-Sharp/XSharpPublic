@@ -24,13 +24,23 @@ INTERNAL SEALED CLASS SqlTemporaryBound
 END CLASS
 
 // Bounds belong to the consumer. Different probes can share the immutable index.
-INTERNAL SEALED CLASS SqlTemporaryLookup
+INTERNAL SEALED CLASS SqlTemporaryLookup IMPLEMENTS ISqlCandidateLookup, ISqlCandidateSource
     INTERNAL Materialized AS LOGIC
     INTERNAL Index AS SqlTemporaryIndex
     INTERNAL Bounds := List<SqlTemporaryBound>{} AS List<SqlTemporaryBound>
     PRIVATE _matches := List<LONG>{} AS List<LONG>
 
-    INTERNAL METHOD FindMatches() AS List<LONG>
+    PUBLIC METHOD ScanCount() AS INT
+        RETURN SELF:Index:Count
+
+    PUBLIC METHOD ScanAt(position AS INT) AS LONG
+        IF SELF:Materialized
+            RETURN position
+        ENDIF
+        VAR records := SELF:Index:Records
+        RETURN IIF(records == NULL, position + 1, records[position])
+
+    PUBLIC METHOD TryFindMatches(matches OUT IReadOnlyList<LONG>) AS LOGIC
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexProbes)
         VAR lo := 1
         VAR hi := SELF:Index:Count + 1
@@ -40,13 +50,7 @@ INTERNAL SEALED CLASS SqlTemporaryLookup
                 hi := lo
                 EXIT
             ENDIF
-            VAR op := bound:Op
-            IF bound:Equal .OR. op == XTokenType.GT .OR. op == XTokenType.GTE
-                lo := SELF:Index:Boundary(bound:Column, val, op == XTokenType.GT, lo, hi)
-            ENDIF
-            IF bound:Equal .OR. op == XTokenType.LT .OR. op == XTokenType.LTE
-                hi := SELF:Index:Boundary(bound:Column, val, op != XTokenType.LT, lo, hi)
-            ENDIF
+            SELF:Index:Narrow(bound:Column, bound:Op, val, val, REF lo, REF hi)
             IF hi == lo .OR. (bound:Equal .AND. val:IsString .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi))
                 // A shorter text probe can cover several distinct prefixes. A subsequent
                 // key component is sorted only within each individual prefix.
@@ -56,7 +60,8 @@ INTERNAL SEALED CLASS SqlTemporaryLookup
         IF hi - lo > SELF:Index:MatchLimit
             // The caller can scan the original input and recheck the full predicate.
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryBroadProbes)
-            RETURN NULL
+            matches := NULL
+            RETURN FALSE
         ENDIF
         SELF:Index:Collect(lo, hi, SELF:_matches)
         IF SELF:Materialized
@@ -64,7 +69,8 @@ INTERNAL SEALED CLASS SqlTemporaryLookup
                 SELF:_matches[i] -= 1
             NEXT
         ENDIF
-        RETURN SELF:_matches
+        matches := SELF:_matches
+        RETURN TRUE
 
     INTERNAL METHOD Prepare(store AS SqlTemporaryIndexStore, source AS OBJECT, records AS IList<LONG>, ;
         count AS INT, position AS Action<INT>, probes AS LONG) AS LOGIC

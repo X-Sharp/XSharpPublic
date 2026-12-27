@@ -486,6 +486,58 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD CandidateProbeTransitions() AS VOID
+            WithDiskIndexes({ =>
+                // Alternate a broad span, no matches and narrow duplicate runs on one lookup.
+                UPDATE ti_left SET Hi = 65 WHERE Id = 1
+                UPDATE ti_left SET Hi = 2 WHERE Id = 2
+                VAR broad := SqlOptimizationCount("TemporaryBroadProbes")
+                VAR span := "b.Id >= a.Id AND b.Id < a.Hi"
+                VerifyTemporary("FROM ti_left a JOIN ti_large b ON " + span, 4032)
+                Check.True(SqlOptimizationCount("TemporaryBroadProbes") > broad)
+                VerifyTemporary("FROM ti_left a LEFT JOIN ti_large b ON " + span, 4033)
+                VerifyTemporary("FROM ti_left a WHERE NOT EXISTS (SELECT * FROM ti_large b WHERE " + span + ")", 1)
+                VerifyTemporary("FROM ti_left a WHERE (SELECT COUNT(*) FROM ti_large b WHERE " + span + ") = 32", 62)
+                DbSelectArea("ti_left")
+                broad := SqlOptimizationCount("TemporaryBroadProbes")
+                UPDATE ti_left SET Hi = b.Seq FROM ti_large b WHERE b.Id >= ti_left.Id AND b.Id < ti_left.Hi
+                Check.Equal(63, (INT)_TALLY)
+                Check.True(SqlOptimizationCount("TemporaryBroadProbes") > broad)
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(IIF(i <= 2, i, 65 - i), (INT)FieldGet(2))
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CandidateDuplicateOrder(indexed AS LOGIC) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                TemporarySources()
+                IF indexed
+                    DbSelectArea("ti_right")
+                    INDEX ON Id TAG byid
+                    OrdSetFocus(0)
+                ENDIF
+                VAR counter := IIF(indexed, "IndexJoins", "HashJoins")
+                VAR before := SqlOptimizationCount(counter)
+                __SqlSelect("SELECT a.Id, b.Seq FROM ti_left a JOIN ti_right b ON b.Id = a.Id INTO CURSOR ti_out")
+                Check.True(SqlOptimizationCount(counter) > before)
+                Check.Equal(128, (INT)_TALLY)
+                DbGoTop()
+                FOR VAR i := 1 TO 64
+                    Check.Equal(i, (INT)FieldGet(1))
+                    Check.Equal(i, (INT)FieldGet(2))
+                    DbSkip()
+                    Check.Equal(i, (INT)FieldGet(1))
+                    Check.Equal(i + 64, (INT)FieldGet(2))
+                    DbSkip()
+                NEXT
+                Check.True(Eof())
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexSelect() AS VOID
             WithDiskIndexes({ =>
                 VAR span := "b.Id >= a.Id AND b.Id < a.Hi"

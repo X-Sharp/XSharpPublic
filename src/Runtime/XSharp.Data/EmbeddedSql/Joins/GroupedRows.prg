@@ -68,17 +68,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF canSeek .AND. leftCount > 0 .AND. leftCount <= (LONG)rdds[rightIndex + 1]:RecCount
                     VAR input := SqlJoinLookupInput{node:OnClause, NULL, query:TableAliases, ;
                         leftTables, rightTable, state:NullExtendedTables}
-                    current:IndexLookup := TryCreateJoinIndexLookup(input, NULL, NULL)
+                    current:Lookup := TryCreateJoinIndexLookup(input, NULL, NULL)
                 ENDIF
-                IF current:IndexLookup != NULL
-                    RegisterIndexJoin(current:IndexLookup, query)
+                IF current:Lookup != NULL
+                    RegisterJoinLookup(current:Lookup, query)
                 ELSE
                     current:RightRecords := GetOrCollectJoinSourceRecords(records, rightIndex, rightTable, NULL, FALSE)
                     IF hasLeft .AND. node:OnClause != NULL
-                        current:HashLookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
+                        current:Lookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
-                        IF current:HashLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                            current:Temporary := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                        IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                            current:Lookup := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
                                 leftCount, current:RightRecords, state:NullExtendedTables)
                         ENDIF
                     ENDIF
@@ -88,10 +88,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             step:PrepareRight := { current, hasLeft =>
                 current:RightRows := BuildGroupedJoinNodeRows(node:RightNode, query, rdds, records, bundle, FALSE, state)
                 IF hasLeft .AND. current:RightRows:Count > 0 .AND. node:OnClause != NULL
-                    current:HashLookup := TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
+                    current:Lookup := TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
                         rdds, leftTables, rightTables, rightLeaves, current:RightRows, state)
-                    IF current:HashLookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                        current:Temporary := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                    IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
+                        current:Lookup := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
                             leftCount, NULL, state:NullExtendedTables, current:RightRows, ;
                             { slot => PositionJoinLeafSources(query, rdds, rightLeaves, current:RightRows[slot - 1], state) })
                     ENDIF
@@ -317,7 +317,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     FOREACH VAR leftRow IN leftRows
                         PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
                         LOCAL foundMatch := FALSE AS LOGIC
-                        FOREACH VAR rightRecNo IN indexLookup:FindMatches()
+                        VAR matches := SqlCandidates{indexLookup}
+                        FOR LOCAL i := 0 AS INT TO matches:Count - 1
+                            VAR rightRecNo := matches:At(i)
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
                             SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
                             IF MatchesOuterJoin(predicatePlan, joinBundle)
@@ -356,11 +358,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN rows
         ENDIF
 
-        USING VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
+        USING VAR hash := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
-        LOCAL temporary := NULL AS SqlTemporaryLookup
+        LOCAL lookup := hash AS ISqlCandidateLookup
         IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
-            temporary := TemporaryJoin(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
+            lookup := TemporaryJoin(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
                 leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
                 { slot => PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
@@ -368,15 +370,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR predicate := joinBundle:Plans[node:JoinIndex]
         FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
-            LOCAL candidates := NULL AS IReadOnlyList<LONG>
-            IF lookup != NULL .OR. temporary != NULL
+            IF lookup != NULL
                 PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
-                candidates := lookup?:FindMatches() ?? temporary:FindMatches()
             ENDIF
-            VAR count := IIF(candidates != NULL, candidates:Count, rightRows:Count)
-            FOR LOCAL i := 0 AS INT TO count - 1
-                VAR rightIndex := IIF(candidates != NULL, candidates[i], i)
-                IF candidates == NULL
+            VAR candidates := SqlCandidates{lookup, NULL, rightRows:Count}
+            FOR LOCAL i := 0 AS INT TO candidates:Count - 1
+                VAR rightIndex := candidates:At(i)
+                // A declined probe follows the same positioning rules as an unindexed scan.
+                IF !candidates:Probed
                     PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
                 ENDIF
                 VAR rightRow := rightRows[rightIndex]

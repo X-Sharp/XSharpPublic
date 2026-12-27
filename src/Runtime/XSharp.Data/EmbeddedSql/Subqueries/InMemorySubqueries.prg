@@ -185,7 +185,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Only the parent owns a reusable snapshot. Duplicate source cursors have a
     // different lifetime and cannot be retained across correlated executions.
     PRIVATE STATIC METHOD TemporaryCorrelation(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
-        aliases AS SqlAliasScope) AS SqlTemporaryLookup
+        aliases AS SqlAliasScope) AS ISqlCandidateLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
            query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !CanBindSubqueryFields(owner, query)
             RETURN NULL
@@ -227,7 +227,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
                        cachedPlan:AggregationContext?:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
-                        cachedPlan:Temporary := TemporaryCorrelation(query, outerScope, aliasScope)
+                        cachedPlan:Lookup := TemporaryCorrelation(query, outerScope, aliasScope)
                     ENDIF
                     result:InMemoryPlan := cachedPlan
                 FINALLY
@@ -324,7 +324,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
             VAR predicate := plan:WherePlan
 
-            VAR candidates := plan:Temporary?:FindMatches()
+            VAR candidates := SqlCandidates.Probe(plan:Lookup)
             IF useDirectBitmap .OR. candidates != NULL
                 VAR pos := 0
                 VAR nextRec := IIF(candidates == NULL, firstMatch, IIF(candidates:Count > 0, candidates[0], 0))

@@ -84,30 +84,21 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
         RETURN
 END CLASS
 
-INTERNAL CLASS SqlCorrelatedInEvaluator
+INTERNAL CLASS SqlCorrelatedInEvaluator IMPLEMENTS ISqlMembership
     PRIVATE _probe AS SqlCorrelatedKeyProbe
     PRIVATE _buckets AS SqlHashMap<SqlMembershipBucket>
-    PRIVATE _staticBucket AS SqlMembershipBucket
-    PRIVATE _branches AS SqlCorrelatedInEvaluator[]
+    PRIVATE _branches AS ISqlMembership[]
 
     INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS SqlHashMap<SqlMembershipBucket>)
         SELF:_probe := probe
         SELF:_buckets := buckets
         RETURN
 
-    INTERNAL CONSTRUCTOR(staticBucket AS SqlMembershipBucket)
-        SELF:_staticBucket := staticBucket
-        RETURN
-
-    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedInEvaluator[])
+    INTERNAL CONSTRUCTOR(branches AS ISqlMembership[])
         SELF:_branches := branches
         RETURN
 
     INTERNAL METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
-        IF SELF:_staticBucket != NULL
-            bucket := SELF:_staticBucket
-            RETURN TRUE
-        ENDIF
         VAR probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNullKey)
         IF hasNullKey
             bucket := NULL
@@ -115,29 +106,17 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
         ENDIF
         RETURN SELF:_buckets:TryGetValue(probeKey, OUT bucket)
 
-    INTERNAL METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
+    PUBLIC METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
         IF SELF:_branches != NULL
-            LOCAL candidateUnknown := SqlExpressionPlan.IsUnknown(candidate) AS LOGIC
-            LOCAL anyRow := FALSE AS LOGIC
-            LOCAL anyNull := FALSE AS LOGIC
-            FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
-                IF SELF:_branches[i]:TryGetBucket(OUT VAR branchBucket)
-                    anyRow := TRUE
-                    IF !candidateUnknown .AND. branchBucket:Contains(candidate)
-                        RETURN IIF(negated, SqlTriState.False, SqlTriState.True)
-                    ENDIF
-                    IF branchBucket:HasNull
-                        anyNull := TRUE
-                    ENDIF
+            LOCAL unknown := FALSE AS LOGIC
+            FOREACH VAR branch IN SELF:_branches
+                VAR result := branch:Evaluate(candidate, FALSE)
+                IF result == SqlTriState.True
+                    RETURN SqlExpressionPlan.MembershipResult(TRUE, FALSE, negated)
                 ENDIF
+                unknown := unknown .OR. result == SqlTriState.Unknown
             NEXT
-            IF !anyRow
-                RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
-            ENDIF
-            IF candidateUnknown .OR. anyNull
-                RETURN SqlTriState.Unknown
-            ENDIF
-            RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+            RETURN SqlExpressionPlan.MembershipResult(FALSE, unknown, negated)
         ENDIF
 
         IF !SELF:TryGetBucket(OUT VAR bucket)

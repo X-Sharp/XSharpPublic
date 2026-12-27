@@ -18,50 +18,43 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _outerRdd AS IRdd
-    PRIVATE _temporary AS SqlTemporaryLookup
-    PRIVATE _hashLookup AS SqlJoinHashLookup
-    PRIVATE _indexLookup AS SqlJoinIndexLookup
+    PRIVATE INITONLY _lookup AS ISqlCandidateLookup
+    PRIVATE INITONLY _counter AS ISqlCountLookup
+    PRIVATE INITONLY _empty AS LOGIC
     INTERNAL INITONLY OuterCandidates AS List<LONG>
     PRIVATE _outerCandidateIndex AS INT
-    PRIVATE _currentMatches AS IReadOnlyList<LONG>
-    PRIVATE _scanCount AS INT
-    INTERNAL INITONLY CountOnly AS LOGIC
+    PRIVATE _candidates AS SqlCandidates
+    INTERNAL PROPERTY CountOnly AS LOGIC GET SELF:_counter != NULL
     INTERNAL MatchCount AS LONG
     PRIVATE _matchIndex AS INT
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
 
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS List<LONG>, lookup AS SqlJoinLookup, countOnly AS LOGIC)
-        SELF:CountOnly := countOnly
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS List<LONG>, lookup AS ISqlCandidateLookup, ;
+        countOnly AS LOGIC, emptyInput AS LOGIC)
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "join outer table")
-        SELF:_temporary := lookup:Temporary
-        SELF:_hashLookup := lookup:HashLookup
-        SELF:_indexLookup := lookup:IndexLookup
+        SELF:_lookup := lookup
+        IF countOnly
+            SELF:_counter := lookup ASTYPE ISqlCountLookup
+        ENDIF
+        SELF:_empty := emptyInput
         SELF:OuterCandidates := outerCandidates
         RETURN
 
     INTERNAL METHOD ReleaseLookup() AS VOID
-        SELF:_hashLookup?:Dispose()
+        (SELF:_lookup ASTYPE IDisposable)?:Dispose()
         RETURN
 
     INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
         innerRecNo := 0
-        IF SELF:_indexLookup != NULL .AND. !SELF:_indexLookup:HasInnerRecords
+        IF SELF:_empty
             RETURN FALSE
         ENDIF
         DO WHILE TRUE
-            IF SELF:_currentMatches != NULL .AND. SELF:_matchIndex < SELF:_currentMatches:Count
+            IF SELF:_matchIndex < SELF:_candidates:Count
                 outerRecNo := SELF:_currentOuterRecNo
-                innerRecNo := SELF:_currentMatches[SELF:_matchIndex]
-                SELF:_matchIndex++
-                RETURN TRUE
-            ENDIF
-
-            IF SELF:_matchIndex < SELF:_scanCount
-                outerRecNo := SELF:_currentOuterRecNo
-                VAR records := SELF:_temporary:Index:Records
-                innerRecNo := IIF(records == NULL, SELF:_matchIndex + 1, records[SELF:_matchIndex])
+                innerRecNo := SELF:_candidates:At(SELF:_matchIndex)
                 SELF:_matchIndex++
                 RETURN TRUE
             ENDIF
@@ -85,8 +78,8 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
-            IF SELF:CountOnly
-                VAR count := IIF(SELF:_indexLookup != NULL, SELF:_indexLookup:FindCount(), SELF:_hashLookup:FindCount())
+            IF SELF:_counter != NULL
+                VAR count := SELF:_counter:FindCount()
                 IF count == NULL .OR. count:Matches == 0
                     LOOP
                 ENDIF
@@ -95,8 +88,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 SELF:MatchCount := count:Matches
                 RETURN TRUE
             ENDIF
-            SELF:_currentMatches := SELF:_indexLookup?:FindMatches() ?? SELF:_hashLookup?:FindMatches() ?? SELF:_temporary:FindMatches()
-            SELF:_scanCount := IIF(SELF:_currentMatches == NULL, SELF:_temporary:Index:Count, 0)
+            SELF:_candidates := SqlCandidates{SELF:_lookup}
             SELF:_matchIndex := 0
         ENDDO
 END CLASS
@@ -164,7 +156,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
     PRIVATE _matchedRight AS SqlMatchedRecords
     PRIVATE _predicate AS SqlExpressionPlan
     PRIVATE _state AS SqlOuterJoinRuntimeState
-    PRIVATE _candidates AS IReadOnlyList<LONG>
+    PRIVATE _candidates AS SqlCandidates
     PRIVATE _candidateIndex AS INT
     PRIVATE _unmatchedIndex AS INT
     PRIVATE _matched AS LOGIC
@@ -173,17 +165,10 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
     PRIVATE _skipState AS RecordBitmap.RecordMatchState
     PRIVATE _missSource AS ISqlSelectRowSource
     PRIVATE _fanoutSkips AS INT64
-    PRIVATE _probes AS LONG
-    PRIVATE _cacheHits AS INT64
-    PRIVATE _consecutiveMisses AS LONG
 
     INTERNAL PrepareRight AS Action<SqlSelectStreamingJoinRows, LOGIC>
-    INTERNAL BuildHash AS Func<SqlJoinHashLookup>
-    INTERNAL ProbeLimit AS LONG
-    INTERNAL RemainingCandidates AS INT64
-    INTERNAL Temporary AS SqlTemporaryLookup
-    INTERNAL IndexLookup AS SqlJoinIndexLookup
-    INTERNAL HashLookup AS SqlJoinHashLookup
+    INTERNAL Lookup AS ISqlCandidateLookup
+    INTERNAL PROPERTY Keys AS ISqlKeySource GET SELF:Lookup ASTYPE ISqlKeySource
     INTERNAL RightRecords AS List<LONG>
     // A composite operand is replayed by row ordinal, including duplicate records.
     INTERNAL RightRows AS SqlTupleRows
@@ -258,22 +243,23 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         ENDIF
         RETURN NULL
 
-    INTERNAL METHOD TryFilterHash(source AS ISqlSelectRowSource, tableName AS STRING) AS LOGIC
+    INTERNAL METHOD TryFilterKeys(source AS ISqlSelectRowSource, tableName AS STRING) AS LOGIC
         IF source == SELF:_left
             RETURN FALSE
         ENDIF
         SELF:_missSource := source
-        VAR count := SELF:HashLookup:KeyCount
-        IF !SELF:HashLookup:CanIntersect .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
+        VAR keys := SELF:Keys
+        VAR count := keys:KeyCount
+        IF !keys:CanIntersect .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
             RETURN FALSE
         ENDIF
         // Prefer the earliest matching hash so misses avoid all subsequent joins.
-        VAR key := SELF:HashLookup:SingleKey
-        LOCAL target := NULL AS SqlJoinHashLookup
+        VAR key := keys:SingleKey
+        LOCAL target := NULL AS ISqlKeySource
         VAR input := SELF:_left
         DO WHILE input != source
             VAR step := (SqlSelectStreamingJoinRows)input
-            VAR lookup := step:HashLookup
+            VAR lookup := step:Keys
             IF lookup?:SingleKey IS SqlEqualityKeyFieldPair VAR pair .AND. count <= (lookup:KeyCount >> 1) .AND. ;
                String.Equals(pair:OuterField:Name, key:OuterField:Name, StringComparison.OrdinalIgnoreCase) .AND. ;
                String.Equals(pair:OuterTable, tableName, StringComparison.OrdinalIgnoreCase) .AND. ;
@@ -282,7 +268,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
             ENDIF
             input := step:_left
         ENDDO
-        RETURN target != NULL .AND. target:TryIntersectKeys(SELF:HashLookup)
+        RETURN target != NULL .AND. target:TryIntersectKeys(keys)
 
     INTERNAL METHOD FilterSourceRecords(source AS ISqlSelectRowSource, matches AS List<LONG>, repeated AS LOGIC) AS VOID
         IF source IS SqlSelectOuterRows VAR first
@@ -333,53 +319,12 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         ENDIF
         RETURN
 
-    PRIVATE METHOD FindAdaptiveMatches() AS IReadOnlyList<LONG>
-        // Even a cached seek can repeatedly return a large run for just one part of a composite key.
-        IF SELF:_candidates != NULL .AND. SELF:IndexLookup:HasOtherKeys
-            SELF:RemainingCandidates -= SELF:_candidates:Count
-            IF SELF:RemainingCandidates <= 0
-                RETURN SELF:TryHashMatches() ?? SELF:IndexLookup:FindMatches()
-            ENDIF
-        ENDIF
-        LOCAL matches := SELF:IndexLookup:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key) AS IReadOnlyList<LONG>
-        IF matches != NULL
-            // Cached empty results also have a key. NULL and impossible keys cost no lookup.
-            IF normalizedKey != NULL
-                SELF:_cacheHits++
-                SELF:_consecutiveMisses := 0
-            ENDIF
-            RETURN matches
-        ENDIF
-
-        // After a full budget of lookups, two cache capacities of consecutive misses
-        // justify switching if at least half the probe budget has been spent.
-        IF SELF:_probes == SELF:ProbeLimit .OR. ;
-           (SELF:_consecutiveMisses >= 2 * SqlJoinIndexLookup.MaxCachedKeys .AND. ;
-            SELF:_probes + SELF:_cacheHits >= SELF:ProbeLimit .AND. (INT64)SELF:_probes * 2 >= SELF:ProbeLimit)
-            matches := SELF:TryHashMatches()
-        ELSE
-            SELF:_probes++
-            SELF:_consecutiveMisses++
-        ENDIF
-        RETURN matches ?? SELF:IndexLookup:ReadMatches(outerKey, normalizedKey, key)
-
     PUBLIC METHOD Dispose() AS VOID
-        SELF:HashLookup?:Dispose()
+        (SELF:Lookup ASTYPE IDisposable)?:Dispose()
         SELF:_matchedRight?:Dispose()
         SELF:RightRows?:Dispose()
         (SELF:_left ASTYPE IDisposable)?:Dispose()
         RETURN
-
-    PRIVATE METHOD TryHashMatches() AS IReadOnlyList<LONG>
-        SELF:HashLookup := SELF:BuildHash()
-        SELF:BuildHash := NULL
-        IF SELF:HashLookup != NULL
-            SELF:IndexLookup := NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashSwitches)
-        ELSE
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
-        ENDIF
-        RETURN SELF:HashLookup?:FindMatches()
 
     PUBLIC METHOD MoveNext() AS LOGIC
         DO WHILE !SELF:_finishedLeft
@@ -391,7 +336,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
                     IF SELF:_preserveRight .AND. SELF:RightRows != NULL
                         SELF:_matchedRight?:Dispose()
                         SELF:_matchedRight := SqlMatchedRecords{SELF:RightRows:Count}
-                    ELSEIF !SELF:_preserveRight .AND. SELF:HashLookup != NULL
+                    ELSEIF !SELF:_preserveRight .AND. SELF:Lookup != NULL
                         // Only the unmatched pass still needs the complete record list.
                         SELF:RightRecords := NULL
                     ENDIF
@@ -400,8 +345,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
                     EXIT
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
-                SELF:_candidates := IIF(SELF:BuildHash != NULL, SELF:FindAdaptiveMatches(), ;
-                    SELF:IndexLookup?:FindMatches() ?? SELF:HashLookup?:FindMatches() ?? SELF:Temporary?:FindMatches() ?? SELF:RightRecords)
+                SELF:_candidates := SqlCandidates{SELF:Lookup, SELF:RightRecords, SELF:RightRows?:Count ?? 0}
                 // A failed residual can depend on earlier sources. Only cache a missing hash key.
                 IF SELF:_missSource != NULL .AND. SELF:_candidates:Count == 0
                     SELF:SkipMissingKey()
@@ -409,10 +353,8 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
                 SELF:_candidateIndex := 0
                 SELF:_matched := FALSE
             ENDIF
-            VAR count := IIF(SELF:_candidates != NULL, SELF:_candidates:Count, SELF:RightRows:Count)
-            DO WHILE SELF:_candidateIndex < count
-                VAR i := SELF:_candidateIndex++
-                VAR record := IIF(SELF:_candidates != NULL, SELF:_candidates[i], i)
+            DO WHILE SELF:_candidateIndex < SELF:_candidates:Count
+                VAR record := SELF:_candidates:At(SELF:_candidateIndex++)
                 IF SELF:_keyFilter != NULL .AND. SELF:_keyFilter:GetMatchState(record) == SELF:_skipState
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeySkips)
                     LOOP

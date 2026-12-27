@@ -46,7 +46,18 @@ INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
-INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
+// Optional capability of a positioned source that provides final SQL order.
+INTERNAL INTERFACE ISqlOrderedAccess
+    METHOD Key() AS USUAL
+    METHOD ProjectionValue(index AS INT) AS USUAL
+    PROPERTY Sequence AS LONG GET
+    METHOD PrepareTieRow() AS SqlSelectResultRow
+    METHOD FlushTies() AS VOID
+    METHOD SortIfNeeded(count AS INT) AS VOID
+    METHOD Restore(readFailure AS Exception) AS VOID
+END INTERFACE
+
+INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrderedAccess
     PRIVATE _rdd AS IRdd
     PRIVATE _output AS SqlSelectOutputPlan
     PRIVATE _keyPosition AS INT
@@ -80,21 +91,21 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         SELF:_comparer := SqlSelectResultRowComparer{orderBy}
 
     // WHERE can reject a row before its key is needed. Reuse the boundary check's read for ties.
-    INTERNAL METHOD Key() AS USUAL
+    PUBLIC METHOD Key() AS USUAL
         IF !SELF:_hasKey
             SELF:_key := SqlValue.FromField(SELF:_rdd:GetValue(SELF:_keyPosition))
             SELF:_hasKey := TRUE
         ENDIF
         RETURN SELF:_key
 
-    INTERNAL METHOD ProjectionValue(index AS INT) AS USUAL
+    PUBLIC METHOD ProjectionValue(index AS INT) AS USUAL
         VAR pos := SELF:_positions[index]
         RETURN IIF(pos == SELF:_keyPosition, SELF:Key(), SqlValue.FromField(SELF:_rdd:GetValue(pos)))
 
     // The final sort must break ties in the original scan order, even when walking backwards.
-    INTERNAL PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
+    PUBLIC PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
 
-    INTERNAL METHOD SortIfNeeded(count AS INT) AS VOID
+    PUBLIC METHOD SortIfNeeded(count AS INT) AS VOID
         VAR rows := SELF:_output:OrderedRows
         FOR VAR i := 1 TO count - 1
             IF SELF:_comparer:Compare(rows[i - 1], rows[i]) > 0
@@ -104,23 +115,19 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         NEXT
         RETURN
 
-    // CDX encodes an empty date and 00010101 alike. SQL orders them separately.
-    INTERNAL STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
-        RETURN key:IsDate .AND. ((DATE)key):Value == DateTime.MinValue
-
     PRIVATE STATIC METHOD SameKeyGroup(left AS USUAL, right AS USUAL) AS LOGIC
         RETURN SqlSelectResultRowComparer.CompareKeyValues(left, right) == 0 .OR. ;
-            (IsMinimumDate(left) .AND. IsMinimumDate(right))
+            (SqlKeySemantics.IsMinimumDate(left) .AND. SqlKeySemantics.IsMinimumDate(right))
 
     // Reuse the same row slots across groups. A null result streams directly.
-    INTERNAL METHOD PrepareTieRow() AS SqlSelectResultRow
+    PUBLIC METHOD PrepareTieRow() AS SqlSelectResultRow
         VAR key := SELF:Key()
         VAR rows := SELF:_output:OrderedRows
         IF SELF:_pending > 0 .AND. !SameKeyGroup(rows[0]:SortValues[1], key)
             SELF:FlushTies()
         ENDIF
         // With no original order, CDX need not preserve RecNo order for NULLs or signed zeros.
-        IF !SELF:_reverseTies .AND. !IsMinimumDate(key) .AND. ;
+        IF !SELF:_reverseTies .AND. !SqlKeySemantics.IsMinimumDate(key) .AND. ;
            (SELF:_temporaryOrder == 0 .OR. (!key:IsNull .AND. !(key:IsFloat .AND. (REAL8)key == 0)))
             RETURN NULL
         ENDIF
@@ -133,7 +140,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         SELF:_pending++
         RETURN row
 
-    INTERNAL METHOD FlushTies() AS VOID
+    PUBLIC METHOD FlushTies() AS VOID
         SELF:SortIfNeeded(SELF:_pending)
         SELF:_output:WriteOrderedRows(SELF:_pending)
         SELF:_pending := 0
@@ -195,7 +202,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
         ENDDO
 
-    INTERNAL METHOD Restore(readFailure AS Exception) AS VOID
+    PUBLIC METHOD Restore(readFailure AS Exception) AS VOID
         IF SELF:Probe != NULL
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveTopRows, SELF:_visited)
         ENDIF
@@ -210,7 +217,7 @@ END CLASS
 
 INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tableRdds AS IRdd[]
-    PRIVATE _tableCandidates AS List<LONG>[]
+    PRIVATE _tableCandidates AS IReadOnlyList<LONG>[]
     PRIVATE _positions AS INT[]
     PRIVATE _advanceFrom AS INT
     PRIVATE _predicateBitmap AS RecordBitmap
@@ -221,10 +228,10 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
-        predicateBitmap AS RecordBitmap)
+        predicateBitmap AS RecordBitmap, singleSource := NULL AS IReadOnlyList<LONG>)
         LOCAL tableCount := tables:Count AS INT
         SELF:_tableRdds := IRdd[]{tableCount}
-        SELF:_tableCandidates := List<LONG>[]{tableCount}
+        SELF:_tableCandidates := IReadOnlyList<LONG>[]{tableCount}
         SELF:_positions := INT[]{tableCount}
         SELF:_advanceFrom := tableCount
         FOR LOCAL i := 1 AS INT TO tableCount
@@ -234,12 +241,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 SELF:_tableCandidates[i] := tableCandidateList
             ENDIF
         NEXT
+        IF singleSource != NULL
+            SELF:_tableCandidates[1] := singleSource
+        ENDIF
         SELF:_predicateBitmap := predicateBitmap
         SELF:_nextBitmapRecNo := 1
         SELF:_respectDeleted := SetDeleted()
         RETURN
 
-    INTERNAL STATIC METHOD PositionFirst(rdd AS IRdd, candidates AS List<LONG>) AS VOID
+    INTERNAL STATIC METHOD PositionFirst(rdd AS IRdd, candidates AS IReadOnlyList<LONG>) AS VOID
         IF candidates == NULL
             SqlWorkarea.GoTopChecked(rdd)
         ELSEIF candidates:Count > 0
@@ -247,7 +257,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD HasRows(rdd AS IRdd, candidates AS List<LONG>) AS LOGIC
+    INTERNAL STATIC METHOD HasRows(rdd AS IRdd, candidates AS IReadOnlyList<LONG>) AS LOGIC
         RETURN IIF(candidates == NULL, !rdd:EoF, candidates:Count > 0)
 
     // A failed inner ON cannot match any suffix of this prefix. Only skip

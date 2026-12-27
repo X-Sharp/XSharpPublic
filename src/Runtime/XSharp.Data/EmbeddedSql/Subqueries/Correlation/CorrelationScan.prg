@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR complete := IIF(term:IsPoint, SqlBitmapAccess.CollectPointRecords(rdd, term, rows), ;
             CollectCorrelationRange(rdd, term:Bounds, rows))
         IF !complete .OR. rows:Count > SqlCdxProbe.SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
-           !SqlJoinHashLookup.ValidateRecords(rdd, rows)
+           !SqlKeyProbe.ValidateRecords(rdd, rows)
             RETURN NULL
         ENDIF
         scope:OuterSource := rdd
@@ -129,7 +129,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN rows
 
     // COUNT(*) can use ranks for long duplicate runs. Keep short runs for other projections.
-    PRIVATE STATIC METHOD CollectCorrelationCounts(rdd AS IRdd, bounds AS SqlRangeBounds, lookup AS SqlJoinHashLookup, ;
+    PRIVATE STATIC METHOD CollectCorrelationCounts(rdd AS IRdd, bounds AS SqlRangeBounds, lookup AS ISqlKeySource, ;
         records AS LONG, limit AS LONG, rows AS List<LONG>, counts AS SqlHashMap<USUAL>, spans OUT INT) AS LOGIC
         spans := 0
         TRY
@@ -164,7 +164,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 counts:Add(item:Value, count)
             NEXT
             spans := runs:SpanCount
-            RETURN SqlJoinHashLookup.ValidateRecords(rdd, rows)
+            RETURN SqlKeyProbe.ValidateRecords(rdd, rows)
         CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
         END TRY
@@ -232,7 +232,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF scan:Counts != NULL
                 RETURN CollectCorrelationCounts(innerRdd, bounds, lookup, records, limit, rows, scan:Counts, OUT spans)
             ENDIF
-            RETURN lookup:CollectOuterRecords(innerRdd, field, order, limit, rows, ;
+            RETURN SqlKeyProbe.Collect(lookup, innerRdd, field, order, limit, rows, ;
                 REF SqlOptimizationDiagnostics.CorrelationIndexProbes, firstOnly)
         }, order) .OR. innerRdd:RecCount != records)
             scan:Counts?:Clear()

@@ -20,7 +20,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // safe equality key without pre-scanning the inner table when no explicit
 // record subset is supplied. The complete ON/WHERE predicate remains the
 // caller's responsibility.
-INTERNAL CLASS SqlJoinIndexLookup
+INTERNAL CLASS SqlJoinIndexLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup
     INTERNAL CONST MaxCachedKeys := 64 AS INT
     PRIVATE CONST MaxCachedRecords := 4096 AS INT
     PRIVATE STATIC EmptyMatches AS List<LONG>
@@ -95,11 +95,12 @@ INTERNAL CLASS SqlJoinIndexLookup
         ENDIF
         RETURN SELF:_innerRecordCount > 0
 
-    INTERNAL METHOD FindMatches() AS List<LONG>
-        VAR matches := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
-        RETURN matches ?? SELF:ReadMatches(outerKey, normalizedKey, key)
+    PUBLIC METHOD TryFindMatches(matches OUT IReadOnlyList<LONG>) AS LOGIC
+        VAR cached := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
+        matches := cached ?? SELF:ReadMatches(outerKey, normalizedKey, key)
+        RETURN TRUE
 
-    INTERNAL METHOD FindCount() AS SqlMatchCount
+    PUBLIC METHOD FindCount() AS SqlMatchCount
         VAR rows := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
         IF rows == NULL .AND. normalizedKey != NULL .AND. SELF:CountBounds != NULL .AND. SELF:_cacheEnabled .AND. ;
            SELF:_innerRecordNumbers == NULL .AND. SELF:_innerCandidateBitmap == NULL .AND. !SELF:_respectDeleted

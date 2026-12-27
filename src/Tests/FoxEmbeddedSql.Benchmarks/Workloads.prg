@@ -2620,7 +2620,7 @@ FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS 
     END TRY
     RETURN
 
-FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT, correlationOnly := FALSE AS LOGIC) AS VOID
     VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
     CREATE CURSOR ti_outer (Id I, Hi I)
     CREATE CURSOR ti_inner (Id I, Part I, Note1 C(64), Note2 C(64), Note3 C(64), Note4 C(64))
@@ -2631,6 +2631,13 @@ FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 INSERT INTO ti_outer VALUES (i, i + 2)
             ENDIF
         NEXT
+        VAR correlation := "FROM ti_outer a WHERE EXISTS (SELECT * FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi)"
+        IF correlationOnly
+            RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+            ReportBenchmark("SELECT COUNT(*) " + correlation + " INTO CURSOR ti_result", "ti_result", ;
+                warmups, iterations, { => VerifyResultCount(128) }, FALSE, { disabled => CheckOptimizerCounter("TemporaryIndexProbes") })
+            RETURN
+        ENDIF
         FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
             RuntimeState.SqlOptimizeTemporaryIndexes := enabled
             Console.WriteLine(i"  SqlOptimizeTemporaryIndexes = {enabled}")
@@ -2642,7 +2649,7 @@ FUNCTION TemporaryIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
             measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
             measure("FROM ti_outer a JOIN (SELECT Id FROM ti_inner) b ON b.Id >= a.Id AND b.Id < a.Hi", 256)
             measure("FROM ti_outer a JOIN ti_inner b ON b.Id >= a.Id", 57408)
-            measure("FROM ti_outer a WHERE EXISTS (SELECT * FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi)", 128)
+            measure(correlation, 128)
             measure("FROM ti_outer a WHERE (SELECT COUNT(*) FROM ti_inner b WHERE b.Id >= a.Id AND b.Id < a.Hi) = 2", 128)
             VAR ranges := List<STRING>{}
             FOR VAR n := 1 TO 24
@@ -3291,8 +3298,11 @@ FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOI
             measure("FROM td_outer a JOIN (SELECT Id FROM td_inner) b ON " + span, matches)
             measure("FROM td_outer a JOIN td_inner b ON b.Code >= a.Code AND b.Code <= a.Code", matches)
             measure("FROM td_outer a WHERE EXISTS (SELECT * FROM td_inner b WHERE " + span + ")", 64)
-            measure("FROM td_outer a JOIN td_inner b ON b.Id >= a.Id AND b.Id < a.Edge", ;
-                matches + rows - ((rows - 1) >> 9) - 1)
+            // The first probe spans the entire input, then the remaining probes are selective.
+            VAR edgeMatches := matches + rows - ((rows - 1) >> 9) - 1
+            VAR edge := "td_inner b ON b.Id >= a.Id AND b.Id < a.Edge"
+            measure("FROM td_outer a JOIN " + edge, edgeMatches)
+            measure("FROM td_outer a LEFT JOIN " + edge, edgeMatches)
             Console.WriteLine("  Range join with grouped DISTINCT")
             ReportBenchmark("SELECT a.Id, COUNT(DISTINCT b.Code) AS hits FROM td_outer a JOIN td_inner b ON " + ;
                 span + " GROUP BY a.Id ORDER BY a.Id INTO CURSOR td_out", "td_out", warmups, iterations, { =>

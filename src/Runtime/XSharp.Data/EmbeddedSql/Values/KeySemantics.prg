@@ -13,6 +13,10 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlKeySemantics
+    // CDX encodes an empty date and 00010101 alike. SQL orders them separately.
+    INTERNAL STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
+        RETURN key:IsDate .AND. ((DATE)key):Value == DateTime.MinValue
+
     // Field representation only. Each caller still checks null handling, visibility and tag coverage.
     INTERNAL STATIC METHOD SupportsOrderedKey(field AS RddFieldInfo) AS LOGIC
         RETURN field != NULL .AND. (field:FieldType == DbFieldType.Date .OR. ;

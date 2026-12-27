@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{scan:KeyPlans}}
 
     PRIVATE STATIC METHOD TryCreateCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
-        outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
+        outerScope AS SqlCorrelationScope) AS ISqlMembership
         VAR subquery := inExpression:Subquery
         IF outerScope == NULL .OR. (inExpression:IsQuantified() .AND. ;
            (!outerScope:CanProbeCorrelation .OR. subquery:UnionBranches:Count > 0 .OR. inExpression:Op:Type == XTokenType.DOLLAR))
@@ -131,7 +131,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        VAR evaluators := List<SqlCorrelatedInEvaluator>{subquery:UnionBranches:Count + 1}
+        VAR evaluators := List<ISqlMembership>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
             VAR branch := UnionBranchAt(subquery, branchIndex)
             IF HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
@@ -164,7 +164,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     FOREACH VAR val IN tempResult:Values
                         staticBucket:Add(SqlSelectProjection.UnionValue(val, mergedField))
                     NEXT
-                    evaluators:Add(SqlCorrelatedInEvaluator{staticBucket})
+                    evaluators:Add(staticBucket)
                 ENDIF
             ENDIF
         NEXT

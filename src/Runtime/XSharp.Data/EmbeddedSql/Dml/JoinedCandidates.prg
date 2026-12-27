@@ -21,41 +21,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // needs existence and records its matches before applying deletions.
     PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
         targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
-        VAR matches := sources:Lookup?:FindMatches(targetRecord) ?? sources:Temporary?:FindMatches()
-        IF sources:Rdds:Length == 1
-            VAR records := matches ?? sources:Records
-            IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
-                RETURN records:Count > 0
-            ENDIF
-            VAR firstSource := sources:Rdds[1]
-            FOREACH VAR sourceRecord IN records
-                SqlWorkarea.GoToChecked(firstSource, (DWORD)sourceRecord)
-                IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-            RETURN FALSE
-        ENDIF
-
+        sources:TargetRecord := targetRecord
         VAR rows := sources:Rows
         IF sources:ByTarget != NULL .AND. !sources:ByTarget:TryGetValue(targetRecord, OUT rows)
             RETURN FALSE
         ENDIF
-        VAR scanTarget := sources:TargetIndex >= 0 .AND. sources:ByTarget == NULL .AND. matches == NULL
-        VAR count := IIF(matches != NULL, matches:Count, rows:Count)
+        VAR matches := SqlCandidates{sources:Lookup, sources:Records, rows?:Count ?? 0}
+        VAR singleSource := sources:Rdds:Length == 1
+        VAR scanTarget := !singleSource .AND. sources:TargetIndex >= 0 .AND. sources:ByTarget == NULL .AND. !matches:Probed
         IF !scanTarget .AND. whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
-            RETURN count > 0
+            RETURN matches:Count > 0
         ENDIF
-        FOR LOCAL i := 0 AS INT TO count - 1
-            VAR row := rows[IIF(matches != NULL, matches[i], i)]
-            IF scanTarget .AND. row[sources:TargetIndex + 1] != targetRecord
-                LOOP
+        FOR LOCAL i := 0 AS INT TO matches:Count - 1
+            VAR record := matches:At(i)
+            LOCAL row := NULL AS LONG[]
+            IF singleSource
+                SqlWorkarea.GoToChecked(sources:Rdds[1], (DWORD)record)
+            ELSE
+                row := rows[record]
+                IF scanTarget .AND. row[sources:TargetIndex + 1] != targetRecord
+                    LOOP
+                ENDIF
+                IF sources:TargetIndex >= 0 .AND. plan IS SqlUpdatePlan .AND. ;
+                   IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
+                    LOOP
+                ENDIF
+                PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
             ENDIF
-            IF sources:TargetIndex >= 0 .AND. plan IS SqlUpdatePlan .AND. ;
-               IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
-                LOOP
-            ENDIF
-            SqlEngine.PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
             IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
                 sources:MatchedRow := row
                 RETURN TRUE
@@ -80,7 +72,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         records[small] := CollectSingleJoinSourceRecords(table, IIF(small == 1, left, right), TRUE)
         VAR input := SqlJoinLookupInput{query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
             <STRING>{query:TableList[large - 1]}, table}
-        VAR lookup := TryCreateJoinHashLookup(input, records[small])
+        USING VAR lookup := TryCreateJoinHashLookup(input, records[small])
         IF lookup?:SingleKey != NULL
             records[large] := TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
         ENDIF
@@ -103,7 +95,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN result
 
     PRIVATE STATIC METHOD DmlSourceRecords(sources AS SqlDmlSources, target AS IRdd, scope AS SqlAliasScope, ;
-        lookup AS SqlJoinHashLookup, pair AS SqlEqualityKeyFieldPair, sourceCount AS LONG) AS IList<LONG>
+        lookup AS ISqlKeySource, pair AS SqlEqualityKeyFieldPair, sourceCount AS LONG) AS IList<LONG>
         VAR bitmap := sources:SourceBitmap
         IF pair != NULL
             VAR rows := TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
@@ -166,12 +158,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
             VAR context := sources:Context
-            sources:Temporary := TemporaryJoin(plan:OuterScope, context, whereClause, <STRING>{target:TargetArea}, ;
+            sources:Lookup := TemporaryJoin(plan:OuterScope, context, whereClause, <STRING>{target:TargetArea}, ;
                 context:TableList, candidates?:CountMatches() ?? records, sources:Records, NULL, sources:Rows, ;
                 { slot => PositionJoinSources(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
         ENDIF
-        IF sources:Adaptive .AND. sources:Lookup?:SingleKey != NULL
-            VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, sources:Lookup, rdd, sources:Rdds[1], ;
+        IF sources:Adaptive .AND. sources:Lookup IS ISqlKeySource VAR keySource .AND. keySource:SingleKey != NULL
+            VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;
                 candidates?:CountMatches() ?? records)
             IF matches != NULL
                 RETURN LimitDmlTargets(records, candidates, matches)
@@ -181,7 +173,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryCreateDmlSourceLookup(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
-        candidates AS RecordBitmap, firstOnly AS LOGIC) AS SqlJoinHashLookup
+        candidates AS RecordBitmap, firstOnly AS LOGIC) AS ISqlCandidateLookup
         IF whereClause == NULL .OR. sources:TargetIndex >= 0 .OR. sources:Count == 0
             RETURN NULL
         ENDIF

@@ -11,7 +11,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Keep the physical path usable until the replacement has been built successfully.
 INTERNAL SEALED CLASS SqlAdaptiveLookup IMPLEMENTS ISqlCandidateLookup, IDisposable
-    PRIVATE _indexLookup AS SqlJoinIndexLookup
+    PRIVATE _indexLookup AS SqlIndexLookup
     PRIVATE _hashLookup AS SqlJoinHashLookup
     PRIVATE _buildHash AS Func<SqlJoinHashLookup>
     PRIVATE _probeLimit AS LONG
@@ -21,7 +21,7 @@ INTERNAL SEALED CLASS SqlAdaptiveLookup IMPLEMENTS ISqlCandidateLookup, IDisposa
     PRIVATE _cacheHits AS INT64
     PRIVATE _consecutiveMisses AS LONG
 
-    INTERNAL CONSTRUCTOR(physical AS SqlJoinIndexLookup, limit AS LONG, build AS Func<SqlJoinHashLookup>)
+    INTERNAL CONSTRUCTOR(physical AS SqlIndexLookup, limit AS LONG, build AS Func<SqlJoinHashLookup>)
         SELF:_indexLookup := physical
         SELF:_probeLimit := limit
         SELF:_remainingCandidates := (INT64)limit * 4
@@ -59,7 +59,7 @@ INTERNAL SEALED CLASS SqlAdaptiveLookup IMPLEMENTS ISqlCandidateLookup, IDisposa
         // After a full budget of lookups, two cache capacities of consecutive misses
         // justify switching if at least half the probe budget has been spent.
         IF SELF:_probes == SELF:_probeLimit .OR. ;
-           (SELF:_consecutiveMisses >= 2 * SqlJoinIndexLookup.MaxCachedKeys .AND. ;
+           (SELF:_consecutiveMisses >= 2 * SqlIndexLookup.MaxCachedKeys .AND. ;
             SELF:_probes + SELF:_cacheHits >= SELF:_probeLimit .AND. (INT64)SELF:_probes * 2 >= SELF:_probeLimit)
             matches := SELF:TryHashMatches()
         ELSE

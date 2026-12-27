@@ -16,24 +16,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlEqualityKeyFieldPair
-    INTERNAL OuterField AS SqlNameExpressionContext
-    INTERNAL InnerField AS SqlNameExpressionContext
-    INTERNAL OuterTable AS STRING
-    INTERNAL InnerTable AS STRING
-
-    INTERNAL CONSTRUCTOR(outerField AS SqlNameExpressionContext, innerField AS SqlNameExpressionContext, ;
-        outerTable := NULL AS STRING, innerTable := NULL AS STRING)
-        SELF:OuterTable := outerTable
-        SELF:InnerTable := innerTable
-        SELF:OuterField := outerField
-        SELF:InnerField := innerField
-        RETURN
-
-    INTERNAL PROPERTY Compatible AS LOGIC GET SqlKeySemantics.FieldsCompatible( ;
-        SELF:OuterTable, SELF:OuterField:Name, SELF:InnerTable, SELF:InnerField:Name)
-END CLASS
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
         VAR rdd := SqlWorkarea.TryGetRdd(table)
@@ -64,21 +46,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN keys:Count > 0
 
-    // Match only the operands. Joins and correlated subqueries have different scope rules.
-    INTERNAL STATIC METHOD TryGetEqualityFields(expression AS SqlExpressionContext, ;
-        leftField OUT SqlNameExpressionContext, rightField OUT SqlNameExpressionContext, extended OUT LOGIC) AS LOGIC
-        leftField := NULL
-        rightField := NULL
-        extended := FALSE
-        IF expression IS SqlCompareExpressionContext VAR comparison .AND. ;
-           (comparison:Op:Type == XTokenType.EQ .OR. comparison:Op:Type == XTokenType.EEQ)
-            leftField := SqlExpressionContext.Unwrap(comparison:Left) ASTYPE SqlNameExpressionContext
-            rightField := SqlExpressionContext.Unwrap(comparison:Right) ASTYPE SqlNameExpressionContext
-            extended := comparison:Op:Type == XTokenType.EEQ .OR. comparison:Left != leftField .OR. comparison:Right != rightField
-            RETURN leftField != NULL .AND. rightField != NULL
-        ENDIF
-        RETURN FALSE
-
     // Collect all usable keys even if a residual prevents first-match compaction.
     PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS LOGIC
@@ -87,7 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR leftOnly := FindHashJoinKeys(logicExpr:Left, scope, leftTables, rightTables, keys)
             RETURN FindHashJoinKeys(logicExpr:Right, scope, leftTables, rightTables, keys) .AND. leftOnly
         ENDIF
-        IF TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
+        IF SqlEqualityKeyFieldPair.TryGetFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
            scope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. leftDepth == 0 .AND. ;
            scope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. rightDepth == 0
             // Keep the original qualified path for drivers that can observe extra reads.
@@ -136,19 +103,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDDO
         RETURN keys
 
-    // Bound both the number of seeks and the records visited before bitmap filtering.
-    INTERNAL STATIC METHOD SparseJoinKeys(records AS LONG, keys AS INT) AS LOGIC
-        RETURN records >= SqlBitmapAccess.MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
-
-    PRIVATE STATIC METHOD CanProbeJoinKeys(rdd AS IRdd, records AS LONG, keys AS INT) AS LOGIC
-        RETURN SparseJoinKeys(records, keys) .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, records)
-
     PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS ISqlKeySource, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
         bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
         VAR reverse := pair != NULL
         pair ??= lookup:SingleKey
-        IF pair == NULL .OR. !lookup:CanEnumerate .OR. !CanProbeJoinKeys(outerRdd, outerEst, lookup:KeyCount) .OR. ;
+        IF pair == NULL .OR. !lookup:CanEnumerate .OR. !SqlKeyProbe.CanProbe(outerRdd, outerEst, lookup:KeyCount) .OR. ;
            DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)

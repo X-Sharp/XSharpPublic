@@ -20,7 +20,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // safe equality key without pre-scanning the inner table when no explicit
 // record subset is supplied. The complete ON/WHERE predicate remains the
 // caller's responsibility.
-INTERNAL CLASS SqlJoinIndexLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup
+INTERNAL CLASS SqlIndexLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup
     INTERNAL CONST MaxCachedKeys := 64 AS INT
     PRIVATE CONST MaxCachedRecords := 4096 AS INT
     PRIVATE STATIC EmptyMatches AS List<LONG>

@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
                 RETURN FALSE
             ENDIF
             FOREACH VAR key IN input
-                IF !SqlJoinIndexProbe.TryNormalize(rdd, field, bounds:OrderNumber, key[1], OUT VAR normalized)
+                IF !SqlKeyProbe.TryNormalize(rdd, field, bounds:OrderNumber, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
                 keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(field:FieldTypeStr, normalized), key)
@@ -175,7 +175,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
             RETURN NULL
         ENDIF
         VAR outerCount := (LONG)outerRdd:RecCount
-        VAR filtered := !SqlEngine.SparseJoinKeys(population, outerCount)
+        VAR filtered := !SqlKeyProbe.IsSparse(population, outerCount)
         IF filtered .AND. (!scan:UseOuterFilter .OR. (scan:Scope:OuterPredicate == NULL .AND. scan:Scope:OuterRecords == NULL))
             RETURN NULL
         ENDIF
@@ -186,7 +186,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
         LOCAL selected := NULL AS List<LONG>
         IF filtered
             selected := CorrelationOuterRecords(scan:Scope, outerRdd, outerCount)
-            IF selected == NULL .OR. !SqlEngine.SparseJoinKeys(population, selected:Count)
+            IF selected == NULL .OR. !SqlKeyProbe.IsSparse(population, selected:Count)
                 RETURN NULL
             ENDIF
         ENDIF

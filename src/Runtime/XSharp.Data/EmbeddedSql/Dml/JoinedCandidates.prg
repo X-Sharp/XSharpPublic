@@ -105,7 +105,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 sources:Records := List<LONG>{}
                 RETURN candidates
             ENDIF
-            IF whereClause != NULL .AND. SparseJoinKeys(sourceCount, targetCount)
+            IF whereClause != NULL .AND. SqlKeyProbe.IsSparse(sourceCount, targetCount)
                 // Finish all reads of the small target key set and source probes before any writes.
                 VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, <STRING>{target:TargetArea}, table}
                 input:FirstOnly := firstOnly

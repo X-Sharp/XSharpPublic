@@ -151,7 +151,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
             RETURN SqlLogicExpressionContext{} { Left := leftResidual, Op := logicExpression:Op, Right := rightResidual }
         ENDIF
         // Unqualified names can be shadowed by an inner source that has not opened yet.
-        IF SqlEngine.TryGetEqualityFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
+        IF SqlEqualityKeyFieldPair.TryGetFields(expression, OUT VAR leftField, OUT VAR rightField, OUT VAR extended) .AND. ;
            (innerAllOpen .OR. (!String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table))) .AND. ;
            combinedScope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. ;
            combinedScope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. ;

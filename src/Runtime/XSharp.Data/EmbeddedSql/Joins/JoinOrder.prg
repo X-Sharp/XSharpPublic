@@ -99,7 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF tag > 0 .AND. CanReorderIndex(rdds[link:Parent], tag, link:ParentField)
                     // Same-field hash intersection already restricts both joins without a seek.
                     IF i > 2 .AND. link:Parent == 1 .AND. !link:Indexed .AND. !links[2]:Indexed .AND. ;
-                       links[2]:ParentField:Ordinal == link:ParentField:Ordinal .AND. CanProbeJoinKeys(rdds[1], sizes[1], sizes[i])
+                       links[2]:ParentField:Ordinal == link:ParentField:Ordinal .AND. SqlKeyProbe.CanProbe(rdds[1], sizes[1], sizes[i])
                         RETURN NULL
                     ENDIF
                     link:ReverseOrder := tag
@@ -170,7 +170,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 SqlWorkarea.GoToChecked(driver, (DWORD)rec)
                 VAR value := SqlValue.FromField(driver:GetValue(link:ChildField:Ordinal))
-                IF SqlJoinIndexProbe.TryNormalize(parent, probe:Field, probe:Order, value, OUT VAR normalized)
+                IF SqlKeyProbe.TryNormalize(parent, probe:Field, probe:Order, value, OUT VAR normalized)
                     probe:Keys[++samples] := normalized
                 ENDIF
             NEXT

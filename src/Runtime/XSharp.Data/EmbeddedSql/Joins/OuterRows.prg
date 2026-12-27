@@ -318,7 +318,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         step:Lookup := lookup
         IF lookup == NULL
             step:RightRecords := SqlCandidateRecords.Collect(rightTable, bitmap)
-        ELSEIF lookup IS SqlJoinIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
+        ELSEIF lookup IS SqlIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
             step:Lookup := SqlAdaptiveLookup{physical, count, ;
                 { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}
         ENDIF

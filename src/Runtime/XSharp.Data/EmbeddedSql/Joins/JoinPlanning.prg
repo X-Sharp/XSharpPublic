@@ -81,7 +81,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        LOCAL indexLookup := NULL AS SqlJoinIndexLookup
+        LOCAL indexLookup := NULL AS SqlIndexLookup
         // Prefer seeking into a larger inner table unless the sampled composite key
         // would avoid at least four candidate visits per filtered inner record.
         IF outerEstCount <= innerEstCount
@@ -149,14 +149,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS ISqlCandidateLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
-        IF lookup IS SqlJoinIndexLookup VAR physical
+        IF lookup IS SqlIndexLookup VAR physical
             RegisterIndexJoin(physical, selectCtx, knownStable)
         ELSEIF lookup IS SqlJoinHashLookup
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD RegisterIndexJoin(lookup AS SqlJoinIndexLookup, selectCtx AS FoxSelectContext, ;
+    PRIVATE STATIC METHOD RegisterIndexJoin(lookup AS SqlIndexLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
         IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
@@ -272,7 +272,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     outerCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     RegisterJoinLookup(lookup, selectCtx, stable)
-                    VAR indexLookup := lookup ASTYPE SqlJoinIndexLookup
+                    VAR indexLookup := lookup ASTYPE SqlIndexLookup
                     IF countOnly .AND. indexLookup != NULL
                         VAR field := IIF(keys:Count == 1, JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)

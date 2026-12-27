@@ -114,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR large := IIF(leftCount > rightCount, 1, 2)
         VAR small := IIF(large == 1, 2, 1)
         VAR count := Math.Max(leftCount, rightCount)
-        IF !CanProbeJoinKeys(rdds[large], count, Math.Min(leftCount, rightCount))
+        IF !SqlKeyProbe.CanProbe(rdds[large], count, Math.Min(leftCount, rightCount))
             RETURN
         ENDIF
         VAR table := query:TableList[small - 1]

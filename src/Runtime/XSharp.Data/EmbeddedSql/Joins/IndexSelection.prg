@@ -20,21 +20,13 @@ INTERNAL CLASS SqlJoinIndexProbe
     INTERNAL CONST DuplicateLimit := 16 AS INT
     INTERNAL CONST SampleCount := 3 AS INT
     INTERNAL CONST BroadKey := 8 AS INT
-    INTERNAL Lookup AS SqlJoinIndexLookup
+    INTERNAL Lookup AS SqlIndexLookup
     INTERNAL Order AS LONG
     INTERNAL Field AS RddFieldInfo
     INTERNAL Keys := OBJECT[]{SampleCount} AS OBJECT[]
     INTERNAL Rows AS List<LONG>[]
     INTERNAL Entries AS INT
     INTERNAL Capped AS LOGIC
-
-    INTERNAL STATIC METHOD TryNormalize(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
-        value AS USUAL, normalized OUT OBJECT) AS LOGIC
-        normalized := NULL
-        RETURN !value:IsNull .AND. !SqlKeySemantics.IsMinimumDate(value) .AND. ;
-            (field:FieldType != DbFieldType.Number .OR. QueryOptimizer.IsExactNumber((REAL8)value)) .AND. ;
-            QueryOptimizer.TryPrepareEqualitySeekForField(rdd, field:Ordinal, (OBJECT)value, order, FALSE, ;
-                OUT normalized) == SqlSeekValueStatus.Valid
 
     INTERNAL METHOD Measure(samples AS INT, limit AS INT, compareRows AS LOGIC) AS LOGIC
         IF compareRows
@@ -170,7 +162,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR valid := TRUE
                 FOREACH VAR probe IN probes
                     VAR value := probe:Lookup:OuterKeyPlan:Value()
-                    IF !SqlJoinIndexProbe.TryNormalize(innerRdd, probe:Field, probe:Order, value, OUT VAR normalized)
+                    IF !SqlKeyProbe.TryNormalize(innerRdd, probe:Field, probe:Order, value, OUT VAR normalized)
                         valid := FALSE
                         EXIT
                     ENDIF
@@ -205,7 +197,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN overlap * 2 <= total .AND. total - overlap >= threshold
 
     PRIVATE STATIC METHOD ChooseJoinIndex(probes AS List<SqlJoinIndexProbe>, outerRdd AS IRdd, innerRdd AS IRdd, ;
-        getOuterRecords AS Func<IList<LONG>>, hashThreshold AS INT, prefix AS SqlSelectOuterRows) AS SqlJoinIndexLookup
+        getOuterRecords AS Func<IList<LONG>>, hashThreshold AS INT, prefix AS SqlSelectOuterRows) AS SqlIndexLookup
         VAR first := probes[0]
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoinKeyTrials)
         VAR samples := SampleJoinKeys(probes, outerRdd, innerRdd, getOuterRecords, prefix)
@@ -215,9 +207,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR compareRows := hashThreshold > 0 .AND. samples == SqlJoinIndexProbe.SampleCount
         IF compareRows
             // Repeated driving keys can reuse the index lookup cache.
-            VAR a := SqlJoinIndexLookup.CacheKey(first:Keys[1])
-            VAR b := SqlJoinIndexLookup.CacheKey(first:Keys[2])
-            VAR c := SqlJoinIndexLookup.CacheKey(first:Keys[3])
+            VAR a := SqlIndexLookup.CacheKey(first:Keys[1])
+            VAR b := SqlIndexLookup.CacheKey(first:Keys[2])
+            VAR c := SqlIndexLookup.CacheKey(first:Keys[3])
             compareRows := a != b .AND. b != c .AND. a != c
         ENDIF
         VAR bestCost := Int32.MaxValue
@@ -247,7 +239,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TryCreateJoinIndexLookup(input AS SqlJoinLookupInput, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
         keyPairs := NULL AS List<SqlEqualityKeyFieldPair>, query := NULL AS FoxSelectContext, ;
-        getOuterRecords := NULL AS Func<IList<LONG>>, hashThreshold := 0 AS INT, prefix := NULL AS SqlSelectOuterRows) AS SqlJoinIndexLookup
+        getOuterRecords := NULL AS Func<IList<LONG>>, hashThreshold := 0 AS INT, prefix := NULL AS SqlSelectOuterRows) AS SqlIndexLookup
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -299,7 +291,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 innerRecordNumbers := SqlMatchedRecords{-1, innerRecords}
             ENDIF
-            VAR lookup := SqlJoinIndexLookup{input:InnerTable, pair:InnerField:Name, tagOrder, innerRecCount, ;
+            VAR lookup := SqlIndexLookup{input:InnerTable, pair:InnerField:Name, tagOrder, innerRecCount, ;
                 outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}
             lookup:HasOtherKeys := keyPairs:Count > 1
             IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. input:DirectScope == NULL .OR. ;

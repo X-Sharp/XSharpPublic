@@ -50,7 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         predicate := NULL AS SqlExpressionPlan) AS VOID
         IF !SqlExpressionSafety.CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
             predicate ??= SqlExpressionExecutor.CompilePredicate(expression, SqlExpressionEvaluationContext{scope, NULL, NULL, NULL})
-            MatchesPredicate(predicate)
+            SqlRowQualification.MatchesPredicate(predicate)
         ENDIF
         RETURN
 
@@ -147,8 +147,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         SqlWriteTarget.Position(targetRdd, targetRecord)
         VAR matches := IIF(plan:WhereNeedsSubqueryRefresh, ;
-            MatchesCorrelatedWhere(whereClause, plan:OuterScope, plan:SubqueryResults, plan:Qualification, plan:WherePlan), ;
-            MatchesPredicate(plan:WherePlan))
+            SqlRowQualification.MatchesCorrelatedWhere(whereClause, plan:OuterScope, plan:SubqueryResults, plan:Qualification, plan:WherePlan), ;
+            SqlRowQualification.MatchesPredicate(plan:WherePlan))
         SqlWriteTarget.Check(targetRdd)
         RETURN matches
 END CLASS

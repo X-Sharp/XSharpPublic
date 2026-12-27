@@ -34,6 +34,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinedScanRetry(disabled AS LOGIC) AS VOID
+            WithRows(disabled, TRUE, { =>
+                VAR joinSql := " FROM se_rows a JOIN se_outer b ON a.id>=b.id WHERE "
+                Verify("SELECT a.id" + joinSql + Probe, TRUE)
+                Verify("SELECT a.id" + joinSql + Guarded)
+                Verify("SELECT id FROM se_outer WHERE EXISTS (SELECT a.id" + joinSql + "a.qty=1)")
+                Verify("SELECT id FROM se_outer WHERE id IN (SELECT a.id" + joinSql + "a.qty>=0)")
+                Check.ThrowsAny<Error>({ =>
+                    __SqlSelect("SELECT id FROM se_outer WHERE id=(SELECT a.id" + joinSql + "a.qty>=0) INTO CURSOR se_result")
+                })
+                Verify("SELECT id FROM se_outer WHERE id=(SELECT a.id" + joinSql + "a.qty=1)")
+            })
+            RETURN
+
         [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD CompleteRows(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>

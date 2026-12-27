@@ -18,9 +18,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD NormalizeInMemorySubqueryValue(value AS USUAL) AS USUAL
-        RETURN IIF(IsNil(value) .OR. value:IsNull, SqlValue.NullValue, value)
-
     PRIVATE STATIC METHOD HasUngroupedInnerColumnOutsideAggregate(expression AS SqlExpressionContext, ;
         innerAliases AS IDictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd, ;
         insideAggregate := FALSE AS LOGIC) AS LOGIC
@@ -365,7 +362,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
-                result:Value := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
+                result:Value := SqlSubqueryCollector.Normalize(plan:Binding:Project(plan:ValuePlan:Value()))
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
@@ -397,7 +394,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggGroup:AddRow(plan:AggregationContext)
                 RETURN FALSE
             ENDIF
-            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
+            VAR val := SqlSubqueryCollector.Normalize(plan:Binding:Project(plan:ValuePlan:Value()))
             IF matches == 0
                 matches := 1
                 scalarValue := val
@@ -408,7 +405,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         CASE SqlInMemorySubqueryKind.ValueList
         CASE SqlInMemorySubqueryKind.ScalarBranch
-            VAR val := NormalizeInMemorySubqueryValue(plan:Binding:Project(plan:ValuePlan:Value()))
+            VAR val := SqlSubqueryCollector.Normalize(plan:Binding:Project(plan:ValuePlan:Value()))
             IF distinctValues == NULL .OR. distinctValues:Add(val)
                 values:Add(val)
             ENDIF

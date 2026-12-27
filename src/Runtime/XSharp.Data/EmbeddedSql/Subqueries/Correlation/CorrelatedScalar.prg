@@ -517,7 +517,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         values AS SqlHashMap<USUAL>, ;
         multiRowKeys REF SqlKeySet) AS VOID
         // The ordinary scan evaluates all projections before reporting cardinality.
-        VAR nextVal := NormalizeInMemorySubqueryValue(binding:Project(valuePlan:Value()))
+        VAR nextVal := SqlSubqueryCollector.Normalize(binding:Project(valuePlan:Value()))
         IF multiRowKeys != NULL .AND. multiRowKeys:Contains(rowValues)
             RETURN
         ENDIF

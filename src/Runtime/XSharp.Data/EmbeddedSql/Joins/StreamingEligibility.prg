@@ -34,7 +34,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN HasSafeJoinPredicates(query, scope:AliasScope, rdds:Length > 2)
 
-    PRIVATE STATIC METHOD HasSafeJoinPredicates(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD HasSafeJoinPredicates(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         checkOperands AS LOGIC, purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse) AS LOGIC
         FOREACH VAR joinContext IN query:Joins
             IF !SqlExpressionSafety.CanSkipPredicate(joinContext:OnClause, aliases, purpose)

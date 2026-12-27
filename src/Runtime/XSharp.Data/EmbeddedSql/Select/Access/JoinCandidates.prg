@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
         IF !RuntimeState.Optimize .OR. SetDeleted() .OR. query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
             RETURN FALSE
         ENDIF
@@ -28,7 +28,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD StableJoinSources(query AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD StableJoinSources(query AS FoxSelectContext) AS LOGIC
         IF DbTransactionManager.CurrentLevel > 0
             RETURN FALSE
         ENDIF

@@ -74,7 +74,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR group := context:Groups:Take(index)
             groupScope:CurrentGroup := group
 
-            IF havingPlan != NULL .AND. !MatchesPredicate(havingPlan)
+            IF havingPlan != NULL .AND. !SqlRowQualification.MatchesPredicate(havingPlan)
                 FOREACH VAR projection IN rejectedChecks
                     projection:Value()
                 NEXT

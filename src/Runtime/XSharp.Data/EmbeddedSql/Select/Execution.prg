@@ -20,10 +20,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    // VFP 9 propagates evaluation failures consistently across WHERE, HAVING, and JOIN ON.
-    PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
-        RETURN predicate:Evaluate() == SqlTriState.True
-
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
         VAR outcome := PrepareSelectOrder(state, aliasScope, subquery)
@@ -36,14 +32,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
         indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
+        VAR scan := SqlSelectScan{state:AccessPlan:RowSource}
         LOCAL readFailure := NULL AS Exception
         TRY
-            MaterializeSelectRows(state, subquery, indexedOrder, aggregateReady)
+            MaterializeSelectRows(state, subquery, indexedOrder, aggregateReady, REF scan)
         CATCH failure AS Exception
             readFailure := failure
             THROW
         FINALLY
-            indexedOrder?:Restore(readFailure)
+            scan:Close(indexedOrder, readFailure)
         END TRY
         RETURN
 
@@ -69,89 +66,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN continueProcessing
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
-        // Hoist hot-path references to locals once outside the candidate scan loop.
-        LOCAL selectCtx := state:SelectContext AS FoxSelectContext
+        indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC, scan REF SqlSelectScan) AS VOID
         LOCAL tableNames := state:TableNames AS IList<STRING>
-        LOCAL outerJoinState := state:OuterJoinState AS SqlOuterJoinRuntimeState
-        LOCAL childCorrelationScope := state:ChildCorrelationScope AS SqlCorrelationScope
-        LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
-        LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
         LOCAL writeRdd := outputPlan:Writer:WriteRdd AS IRdd
         VAR collector := outputPlan:Collector
-        LOCAL hasWhereClause := state:AccessPlan:RequiresWhereEvaluation AS LOGIC
-        LOCAL needsWhereSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
-        LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlJoinPredicate>
-        LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
-        LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
         VAR bufferRows := outputPlan:Collector:BufferRows
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
-        LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
-        LOCAL havingNeedsRefresh := state:HavingNeedsSubqueryRefresh AS LOGIC
-        LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
-        LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
-        VAR sourceOwner := rowSource ASTYPE IDisposable
-        LOCAL prefixScan := NULL AS SqlSelectScanRows
-        IF childCorrelationScope:HasVolatileExpressions .AND. checkJoinOn .AND. tableNames:Count > 2 .AND. ;
-           onPredicates:Count == tableNames:Count - 1 .AND. childCorrelationScope:Parent == NULL .AND. ;
-           EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
-           HasSafeJoinPredicates(selectCtx, childCorrelationScope:AliasScope, TRUE)
-            prefixScan := rowSource ASTYPE SqlSelectScanRows
-        ENDIF
+        scan:Bind(state)
         collector:PrepareDistinct(outputPlan, aggregateMode)
         USING VAR rowKeys := collector:RowKeys
         USING VAR scalarKeys := collector:ScalarKeys
-        LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
-        LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
-        VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
-        LOCAL firstValue := NULL AS USUAL
-        LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
-            SqlScalarRows{}, NULL) AS SqlScalarRows
+        scan:SelectPrimary(tableNames)
+        scan:Subquery := SqlSubqueryCollector{subquery}
 
         VAR countCursor := IIF(state:JoinPlan:Cursor?:CountOnly == TRUE, state:JoinPlan:Cursor, NULL)
         VAR continueProcessing := PrepareCandidateScan(state, aggregateReady, countCursor, indexedOrder)
-        DO WHILE continueProcessing .AND. rowSource:MoveNext()
-            SqlWorkarea.SelectAreaFast(primarySourceArea)
-            LOCAL includeRecord := TRUE AS LOGIC
-
-            // Join predicates run before WHERE, matching row-combination semantics.
-            IF checkJoinOn
-                FOR LOCAL joinIndex := 0 AS INT TO onPredicates:Count - 1
-                    VAR predicate := onPredicates[joinIndex]
-                    includeRecord := predicate:Matches(childCorrelationScope, subqueryResults)
-                    IF !includeRecord
-                        IF prefixScan != NULL .AND. joinIndex + 2 < tableNames:Count
-                            prefixScan:RejectPrefix(joinIndex + 2)
-                        ENDIF
-                        EXIT
-                    ENDIF
-                NEXT
-            ENDIF
-
-            IF includeRecord .AND. hasWhereClause
-                includeRecord := IIF(needsWhereSubqueryRefresh, ;
-                    MatchesCorrelatedWhere(selectCtx:WhereClause, childCorrelationScope, subqueryResults, wherePlan:Qualification, threeValueWhere), ;
-                    MatchesPredicate(threeValueWhere))
-            ENDIF
-
-            IF includeRecord .AND. hasRowHaving
-                IF havingNeedsRefresh
-                    PrepareSubqueryExpression(selectCtx:HavingClause, childCorrelationScope, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
-                ENDIF
-                includeRecord := MatchesPredicate(havingCodeBlock)
-            ENDIF
-
-            IF !includeRecord
-                LOOP
-            ELSEIF existsOnly
+        DO WHILE continueProcessing .AND. scan:MoveNext()
+            IF scan:Subquery:ExistsOnly
                 subquery:Result:HasRows := TRUE
-                sourceOwner?:Dispose()
                 RETURN
             ENDIF
 
@@ -159,7 +95,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggregationContext:Groups[0]:InputCount += countCursor:MatchCount
                 LOOP
             ELSEIF aggregateMode
-                AccumulateSelectAggregationRow(aggregationContext, tableNames, outerJoinState)
+                AccumulateSelectAggregationRow(aggregationContext, tableNames, state:OuterJoinState)
                 LOOP
             ENDIF
 
@@ -168,15 +104,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
             IF subquery != NULL
-                IF values != NULL
-                    values:Add(NormalizeInMemorySubqueryValue(sourceValues[1]))
-                ELSEIF recordCount == 0
-                    firstValue := NormalizeInMemorySubqueryValue(sourceValues[1])
-                ENDIF
+                scan:Subquery:Add(sourceValues[1], recordCount)
             ELSEIF bufferRows
                 collector:Buffer(state, indexedOrder, sourceValues, recordCount)
             ELSEIF tieRow == NULL
-                outputPlan:Writer:Emit(sourceValues, primarySourceArea, REF writeRdd)
+                outputPlan:Writer:Emit(sourceValues, scan:PrimaryArea, REF writeRdd)
             ENDIF
 
             recordCount++
@@ -185,29 +117,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDDO
 
-        sourceOwner?:Dispose()
+        scan:Release()
         IF indexedOrder != NULL .AND. !bufferRows
             indexedOrder:FlushTies()
         ELSEIF subquery != NULL
-            CompleteSubqueryRows(subquery, outputPlan, recordCount, firstValue, values)
+            scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode
             EmitAggregateRows(state, rowKeys)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD CompleteSubqueryRows(subquery AS SqlSubqueryCursorExecution, outputPlan AS SqlSelectOutputPlan, ;
-        recordCount AS DWORD, firstValue AS USUAL, values AS SqlScalarRows) AS VOID
-        IF subquery:Kind == SqlInMemorySubqueryKind.Exists
-            subquery:Result:HasRows := FALSE
-        ELSEIF values != NULL
-            subquery:Result:Values := values
-        ELSE
-            // The cursor path finishes SELECT before checking scalar cardinality.
-            IF recordCount > 1
-                THROW SqlErrors.MultipleScalarRows()
-            ENDIF
-            subquery:Result:Value := firstValue
-            subquery:Result:ResultFieldDefinition := outputPlan:Writer:FieldList[1]
         ENDIF
         RETURN
 
@@ -238,14 +154,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
-        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
-        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
-        IF state == SqlTriState.False
-            RETURN FALSE
-        ENDIF
-        PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
-        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
 END CLASS
 
 END NAMESPACE

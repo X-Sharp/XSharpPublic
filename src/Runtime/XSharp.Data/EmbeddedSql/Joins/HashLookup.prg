@@ -69,7 +69,8 @@ INTERNAL CLASS SqlJoinHashLookup
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE INITONLY _countOnly AS LOGIC
-    PRIVATE INITONLY _single := List<LONG>{1} AS List<LONG>
+    PRIVATE _single AS List<LONG>
+    INTERNAL FirstOnly AS LOGIC
     PRIVATE _key AS USUAL[]
     INTERNAL SingleKey AS SqlEqualityKeyFieldPair
     INTERNAL PROPERTY Partitioned AS LOGIC GET SELF:_index:Partitioned
@@ -95,7 +96,7 @@ INTERNAL CLASS SqlJoinHashLookup
         RETURN TRUE
 
     PRIVATE METHOD GetBucket(append := TRUE AS LOGIC) AS SqlHashEntry
-        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added, append .AND. !SELF:_countOnly)
+        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added, append .AND. !SELF:_countOnly .AND. !SELF:FirstOnly)
         IF added
             SELF:_key := USUAL[]{SELF:_key:Length}
         ENDIF
@@ -145,8 +146,10 @@ INTERNAL CLASS SqlJoinHashLookup
                 RETURN
             ENDIF
         NEXT
-        VAR bucket := IIF(leftBuilt, SELF:_index:Find(SELF:_key, !SELF:_countOnly), SELF:GetBucket())
-        bucket?:Append(recordNumber, SELF:_countOnly)
+        VAR bucket := IIF(leftBuilt, SELF:_index:Find(SELF:_key, !SELF:_countOnly .AND. !SELF:FirstOnly), SELF:GetBucket())
+        IF bucket != NULL .AND. (!SELF:FirstOnly .OR. bucket:Matches == 0)
+            bucket:Append(recordNumber, SELF:_countOnly)
+        ENDIF
         RETURN
 
     INTERNAL METHOD AddGroupedRow(plans AS List<SqlExpressionPlan>, rowIndex AS INT, firstOnly := FALSE AS LOGIC) AS LOGIC
@@ -169,6 +172,7 @@ INTERNAL CLASS SqlJoinHashLookup
 
     INTERNAL METHOD FindMatches(target := 0 AS LONG) AS IReadOnlyList<LONG>
         // Each join step consumes its own probe before requesting the next.
+        SELF:_single ??= List<LONG>{1}
         SELF:_single:Clear()
         IF SELF:_outerKeyPlans == NULL
             SELF:_key[1] := target
@@ -255,7 +259,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
 
-        keyPairs ??= CollectJoinEquiKeys(input, OUT VAR _)
+        VAR complete := FALSE
+        keyPairs ??= CollectJoinEquiKeys(input, OUT complete)
+        VAR original := keyPairs
         IF !PrepareHashJoinKeys(REF keyPairs)
             RETURN NULL
         ENDIF
@@ -294,6 +300,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 innerRecords := filterInner(lookup, IIF(leftBuilt .AND. keyPairs:Count == 1, keyPairs[0], NULL))
             ENDIF
         ENDIF
+        // A dropped equality or a residual can make a later duplicate win.
+        lookup:FirstOnly := input:FirstOnly .AND. complete .AND. original == keyPairs
         TRY
             IF innerRecords != NULL
                 FOREACH VAR recordNumber IN innerRecords
@@ -320,6 +328,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
             ELSEIF keyPairs:Count == 1
                 lookup:SingleKey := keyPairs[0]
+            ENDIF
+            IF lookup:FirstOnly
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.FirstDmlHashes)
             ENDIF
             RETURN lookup
         CATCH AS SqlSpillException

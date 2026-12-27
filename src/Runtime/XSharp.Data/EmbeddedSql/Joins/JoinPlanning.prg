@@ -32,6 +32,7 @@ INTERNAL STRUCTURE SqlJoinLookupInput
     INTERNAL TableAliases AS IDictionary<STRING,STRING>
     INTERNAL OuterTables AS IList<STRING>
     INTERNAL InnerTable AS STRING
+    INTERNAL FirstOnly AS LOGIC
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     INTERNAL DirectScope AS SqlAliasScope
 

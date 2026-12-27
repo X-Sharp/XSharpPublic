@@ -54,6 +54,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC HashFallbacks AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
+    INTERNAL STATIC FirstDmlHashes AS INT
     INTERNAL STATIC CompactDmlRows AS INT
     INTERNAL STATIC DeferredDeleteBitmaps AS INT
     INTERNAL STATIC LeftBuildHashJoins AS INT

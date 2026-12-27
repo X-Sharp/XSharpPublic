@@ -126,6 +126,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR candidates := DmlCandidates(rdd, whereClause, records, aliases, plan, target, sources)
+        VAR firstOnly := sources:Adaptive .AND. whereClause == plan:CandidateClause
         whereClause := plan:CandidateClause
         IF sources:Rdds:Length == 1 .AND. sources:Records == NULL
             VAR targetCount := candidates?:CountMatches() ?? records
@@ -138,6 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF whereClause != NULL .AND. SparseJoinKeys(sourceCount, targetCount)
                 // Finish all reads of the small target key set and source probes before any writes.
                 VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, <STRING>{target:TargetArea}, table}
+                input:FirstOnly := firstOnly
                 VAR lookup := TryCreateJoinHashLookup(input, NULL, TRUE, ;
                     { => CollectSingleJoinSourceRecords(target:TargetArea, candidates, TRUE) }, ;
                     { keys, pair => DmlSourceRecords(sources, rdd, plan:OuterScope:AliasScope, keys, pair, sourceCount) })
@@ -153,7 +155,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
-        sources:Lookup := TryCreateDmlSourceLookup(sources, target, whereClause, aliases, plan, candidates)
+        sources:Lookup := TryCreateDmlSourceLookup(sources, target, whereClause, aliases, plan, candidates, firstOnly)
         IF sources:Lookup == NULL .AND. sources:Adaptive .AND. SqlTemporaryIndexStore.Enabled .AND. ;
            whereClause != NULL .AND. sources:TargetIndex < 0 .AND. sources:Count > 0 .AND. StableDmlTarget(rdd)
             // Build only over independent, read-only inputs. The target key is evaluated
@@ -179,7 +181,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryCreateDmlSourceLookup(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
-        candidates AS RecordBitmap) AS SqlJoinHashLookup
+        candidates AS RecordBitmap, firstOnly AS LOGIC) AS SqlJoinHashLookup
         IF whereClause == NULL .OR. sources:TargetIndex >= 0 .OR. sources:Count == 0
             RETURN NULL
         ENDIF
@@ -190,6 +192,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
             VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, outerTables, sources:Context:TableList[0]}
+            input:FirstOnly := firstOnly
             VAR lookup := TryCreateJoinHashLookup(input, sources:Records)
             IF lookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)

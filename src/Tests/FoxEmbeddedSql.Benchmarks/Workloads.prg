@@ -1517,12 +1517,13 @@ FUNCTION AdaptiveDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
     INSERT INTO dml_keys VALUES (3, 9)
     INSERT INTO dml_keys VALUES (3, 99)
     INSERT INTO dml_keys VALUES (7000, 9)
-    CREATE CURSOR dml_source (Id I, Delta I, Hot I)
+    CREATE CURSOR dml_source (Id I, Delta I, Hot I, SameKey I)
     FOR VAR n := 1 TO 6400
         DbAppend()
         FieldPut(1, n)
         FieldPut(2, IIF(n <= 4, 9, 99))
         FieldPut(3, IIF(n <= 1600, 7, n))
+        FieldPut(4, 7)
     NEXT
 
     DbSelectArea("exact_rows")
@@ -1530,6 +1531,7 @@ FUNCTION AdaptiveDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR restricted := byId + " AND exact_rows.id <= 4"
     // Run the unindexed scan before any plan can warm up a full target scan.
     Console.WriteLine("  Unindexed source")
+    ReportJoinedDml(warmups, iterations, "dml_source s WHERE exact_rows.id = s.SameKey", <INT>{7}, 6400)
     ReportJoinedDml(warmups, iterations, restricted, <INT>{1, 2, 3, 4}, 4)
     DbSelectArea("dml_source")
     INDEX ON Id TAG byid

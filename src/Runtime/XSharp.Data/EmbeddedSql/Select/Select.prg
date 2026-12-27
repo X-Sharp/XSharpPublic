@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             String.IsNullOrEmpty(selectCtx:TargetTable)
             SelectCursor(selectCtx)
         ELSE
-            ExecuteSelect(selectCtx, NULL)
+            ExecuteSelect(selectCtx, SqlNestedSelectOptions{})
         ENDIF
         RETURN
 
@@ -71,39 +71,37 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
             selectCtx:OrderByClause:Count == 0
 
-    INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
-        outerScope := NULL AS SqlCorrelationScope, resolvedLongFieldNames := NULL AS List<STRING>, ;
-        unionOutput := NULL AS SqlSelectOutputPlan, nested := FALSE AS LOGIC) AS VOID
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR derivedScope := SqlDerivedTableScope{selectCtx}
-        // Unordered TOP is an X# extension that stops on the last returned row.
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !HasUnorderedTop(selectCtx)}
+    INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, options AS SqlNestedSelectOptions) AS VOID
+        VAR subquery := options:Subquery
+        VAR outerScope := options:OuterScope
+        // Unordered TOP stops on the last returned row.
+        VAR resources := SqlStatementResources{selectCtx, !HasUnorderedTop(selectCtx)}
         VAR rootSelect := !DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
-        VAR reads := DbStatementReads.BeginSelect()
-        VAR storage := SqlTemporaryStorage.BeginStatement(nested .OR. subquery != NULL)
         LOCAL statementFailure := NULL AS Exception
         TRY
+            resources:Reads := DbStatementReads.BeginSelect()
+            resources:Storage := SqlTemporaryStorage.BeginStatement(options:Nested .OR. subquery != NULL)
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
-            VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery, OutputPlan := unionOutput}
+            VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery, OutputPlan := options:UnionOutput}
             IF subquery != NULL .AND. !SqlOptimizationEligibility.CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
             VAR hasVolatileExpressions := outerScope?:HasVolatileExpressions == TRUE .OR. ;
                 !SqlExpressionSafety.HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
-            derivedScope:Materialize("DT", TRUE)
+            resources:Derived:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
-                sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
+                resources:Sources:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
             ENDIF
-            ExecuteSelectCore(state, subquery, sourceWorkAreaScope, outerScope, ;
-                resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
+            ExecuteSelectCore(state, subquery, resources:Sources, outerScope, ;
+                options:LongNames, hasVolatileExpressions, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
-            areaScope:Restore()
+            resources:Area:Restore()
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, reads, storage)
+            resources:Release(statementFailure, FALSE)
         END TRY
         RETURN
 

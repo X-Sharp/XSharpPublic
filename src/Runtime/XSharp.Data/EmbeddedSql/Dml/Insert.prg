@@ -48,7 +48,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD InsertSelect(sTable AS STRING, fields AS STRING[], sSelect AS STRING, tally REF LONG) AS LOGIC
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL resultAlias := "" AS STRING
         VAR sourceCursor := SqlOwnedCursor{}
         LOCAL statementFailure := NULL AS Exception
         // Preserve both previous counters until a result count or insert count applies.
@@ -75,15 +74,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR targetAlias := targetRdd:Alias
             areaScope:Restore()
             VAR columns := BindInsertColumns(targetRdd, fields, TRUE)
-            resultAlias := SqlTemporaryNames.NewAlias("SQLINSERT")
-            selectContext:TargetCursor := resultAlias
-            ExecuteInsertSource(selectContext)
-            VAR resultRdd := SqlWorkarea.TryGetRdd(resultAlias)
-            IF resultRdd == NULL
-                THROW Error{"INSERT SELECT did not produce a result cursor"}
-            ENDIF
-            sourceCursor := SqlOwnedCursor{resultRdd}
-
+            ExecuteInsertSource(selectContext, REF sourceCursor)
+            VAR resultRdd := sourceCursor:Rdd
             LOCAL resultColumnCount := resultRdd:FieldCount AS LONG
             LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
             IF resultColumnCount != columns:Length
@@ -152,11 +144,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // SELECT restores source positions, but navigation can clear FOUND(). The target
     // can itself be a source, so restore the flags before starting the append phase.
-    PRIVATE STATIC METHOD ExecuteInsertSource(query AS FoxSelectContext) AS VOID
+    PRIVATE STATIC METHOD ExecuteInsertSource(query AS FoxSelectContext, sourceCursor REF SqlOwnedCursor) AS VOID
+        VAR name := SqlTemporaryNames.NewAlias("SQLINSERT")
+        USING VAR target := SqlSelectTargetScope{query, name}
         VAR saved := Dictionary<IRdd, LOGIC>{}
         CaptureInsertSourceFlags(query, saved)
         TRY
-            ExecuteSelect(query)
+            sourceCursor := SqlNestedSelectExecution.Execute(query, name, SqlNestedSelectOptions{}, ;
+                "INSERT SELECT did not produce a result cursor")
         FINALLY
             FOREACH VAR entry IN saved
                 VAR rdd := entry:Key

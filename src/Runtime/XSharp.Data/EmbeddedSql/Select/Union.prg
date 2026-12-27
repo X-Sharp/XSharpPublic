@@ -61,9 +61,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF capture
                     output:Writer:UnionBranch := TRUE
                 ENDIF
-                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output, TRUE)
-                VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
-                cursors:Add(SqlOwnedCursor{branchRdd})
+                VAR options := SqlNestedSelectOptions{}{ OuterScope := outerScope, Nested := TRUE, ;
+                    LongNames := IIF(branchIndex == 0, resolvedLongFieldNames, NULL), UnionOutput := output }
+                VAR cursor := SqlNestedSelectExecution.Execute(branch, branchAlias, options)
+                VAR branchRdd := cursor:Rdd
+                cursors:Add(cursor)
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
                 VAR branchStruct := SqlCursorSchema.Read(branchRdd)
 

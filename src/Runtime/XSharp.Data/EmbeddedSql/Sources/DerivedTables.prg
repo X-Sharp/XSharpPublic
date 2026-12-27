@@ -50,24 +50,15 @@ INTERNAL CLASS SqlDerivedTableScope
             VAR entry := SqlDerivedTableMaterialization{}
             VAR cursorName := SqlTemporaryNames.NewAlias(aliasPrefix)
             entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, SELF:_owner:TableAliases[sourceAlias]}
-            VAR originalTarget := derivedQuery:TargetCursor
             SELF:_entries:Add(entry)
 
             IF prepareQuery != NULL
                 prepareQuery(derivedQuery)
             ENDIF
-            TRY
-                derivedQuery:TargetCursor := cursorName
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DerivedTableExecutions)
-                SqlEngine.ExecuteSelect(derivedQuery, NULL, NULL, NULL, NULL, TRUE)
-            FINALLY
-                derivedQuery:TargetCursor := originalTarget
-            END TRY
-            VAR derivedRdd := SqlWorkarea.TryGetRdd(cursorName)
-            IF derivedRdd == NULL
-                THROW Error{missingCursorError}
-            ENDIF
-            entry:Cursor := SqlOwnedCursor{derivedRdd}
+            USING VAR target := SqlSelectTargetScope{derivedQuery, cursorName}
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DerivedTableExecutions)
+            entry:Cursor := SqlNestedSelectExecution.Execute(derivedQuery, cursorName, ;
+                SqlNestedSelectOptions{}{ Nested := TRUE }, missingCursorError)
             entry:Binding:Apply(SELF:_owner, cursorName)
         NEXT
 

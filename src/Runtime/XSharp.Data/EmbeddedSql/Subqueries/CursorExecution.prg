@@ -24,31 +24,24 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL RawValues AS SqlScalarRows
     INTERNAL Alias AS STRING
     PRIVATE _cursor AS SqlOwnedCursor
-    PRIVATE _previousTarget AS STRING
+    PRIVATE _target AS SqlSelectTargetScope
     PRIVATE _areaScope AS SqlWorkAreaScope
     PRIVATE _outerScope AS SqlCorrelationScope
 
     INTERNAL CONSTRUCTOR(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, correlated AS LOGIC)
         SELF:Query := query
         SELF:Alias := SqlTemporaryNames.NewAlias("SQ")
-        SELF:_previousTarget := query:TargetCursor
         SELF:_areaScope := SqlWorkAreaScope.Capture()
         SELF:_outerScope := IIF(correlated, outerScope, NULL)
-        query:TargetCursor := SELF:Alias
+        SELF:_target := SqlSelectTargetScope{query, SELF:Alias}
         RETURN
 
     INTERNAL METHOD Execute(output AS SqlSubqueryResult, kind AS SqlInMemorySubqueryKind) AS IRdd
         SELF:Result := output
         SELF:Kind := kind
-        SqlEngine.ExecuteSelect(SELF:Query, SELF, SELF:_outerScope)
-        IF output:Execution:IsPrepared
-            RETURN NULL
-        ENDIF
-        VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
-        IF result != NULL
-            SELF:_cursor := SqlOwnedCursor{result}
-        ENDIF
-        RETURN result
+        SELF:_cursor := SqlNestedSelectExecution.Execute(SELF:Query, SELF:Alias, ;
+            SqlNestedSelectOptions{}{ Subquery := SELF, OuterScope := SELF:_outerScope })
+        RETURN SELF:_cursor:Rdd
 
     INTERNAL METHOD Complete() AS VOID
         SELF:Result:Execution:IsPrepared := TRUE
@@ -56,8 +49,9 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         RETURN
 
     INTERNAL METHOD Dispose(statementFailure AS Exception) AS VOID
-        SELF:Query:TargetCursor := SELF:_previousTarget
+        SELF:_target:Dispose()
         TRY
+            SELF:RawValues?:Dispose()
             SELF:_cursor:Close(statementFailure)
         FINALLY
             SELF:_areaScope:Restore()
@@ -81,7 +75,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
                     ReadScalarSubquery(cursor, result, execution:RawValues)
-                    execution:RawValues?:Dispose()
                 CASE SqlInMemorySubqueryKind.Exists
                     IF cursor == NULL
                         THROW Error{"EXISTS subquery did not produce a result cursor"}
@@ -91,6 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 CASE SqlInMemorySubqueryKind.ValueList
                     IF execution:RawValues != NULL
                         result:Values := execution:RawValues
+                        execution:RawValues := NULL
                     ELSE
                         ReadValueListSubquery(cursor, result, shortKind)
                     ENDIF

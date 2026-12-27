@@ -183,17 +183,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN fields
         ENDIF
 
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR derivedScope := SqlDerivedTableScope{context}
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{context}
-        VAR openedTables := List<SqlOwnedCursor>{}
+        VAR resources := SqlStatementResources{context, FALSE}
+        resources:Opened := List<SqlOwnedCursor>{}
         LOCAL statementFailure := NULL AS Exception
         TRY
-            derivedScope:Materialize("CVDT", TRUE)
-            sourceWorkAreaScope:OpenDuplicateSources()
+            resources:Derived:Materialize("CVDT", TRUE)
+            resources:Sources:OpenDuplicateSources()
             VAR tableNames := List<STRING>{context:TableList:Count}
             FOREACH VAR tableName IN context:TableList
-                IF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "view source", OUT VAR actual)
+                IF !SqlSelectSourceSet.TryAcquire(tableName, resources:Opened, "view source", OUT VAR actual)
                     THROW Error{"Could not open CREATE VIEW source table: " + tableName}
                 ENDIF
                 tableNames:Add(actual)
@@ -212,7 +210,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, openedTables)
+            resources:Release(statementFailure)
         END TRY
 END CLASS
 

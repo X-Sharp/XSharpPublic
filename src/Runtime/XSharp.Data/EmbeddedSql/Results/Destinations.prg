@@ -49,25 +49,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
         areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
         LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
         VAR sourceCursor := SqlOwnedCursor{}
         LOCAL statementFailure := NULL AS Exception
         TRY
-            selectCtx:TargetCursor := tempCursor
-            SqlEngine.ExecuteSelect(selectCtx, NULL, NULL, resolvedLongFieldNames)
-            VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
-            IF cursorRdd == NULL
-                THROW Error{missingCursorError}
-            ENDIF
-            sourceCursor := SqlOwnedCursor{cursorRdd}
+            USING VAR target := SqlSelectTargetScope{selectCtx, tempCursor}
+            sourceCursor := SqlNestedSelectExecution.Execute(selectCtx, tempCursor, ;
+                SqlNestedSelectOptions{}{ LongNames := resolvedLongFieldNames }, missingCursorError)
             USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
             consumer(tempCursor)
         CATCH failure AS Exception
             statementFailure := failure
             THROW
         FINALLY
-            selectCtx:TargetCursor := originalTargetCursor
             TRY
                 sourceCursor:Close(statementFailure)
             FINALLY

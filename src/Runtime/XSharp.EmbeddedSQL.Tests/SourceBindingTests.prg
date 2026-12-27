@@ -45,6 +45,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             NEXT
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReuseNestedBranches(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR nb_src (id I)
+                INSERT INTO nb_src VALUES (1)
+                VAR sql := "SELECT d.id FROM (SELECT id FROM nb_src) d UNION ALL " + ;
+                    "SELECT e.id FROM (SELECT id FROM nb_src) e INTO CURSOR nb_out"
+                VAR expected := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                VAR count := RuntimeState.Workareas:OpenAliases:Count
+                FOR VAR pass := 1 TO 2
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(2, sql, TRUE, {{pass},{pass}})
+                    VerifySources(expected, query)
+                    VerifySources(expected:UnionBranches[0], query:UnionBranches[0])
+                    Check.Equal(count, RuntimeState.Workareas:OpenAliases:Count)
+                    DbSelectArea("nb_src")
+                    DbGoTo(1)
+                    FieldPut(1, 2)
+                NEXT
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
         PUBLIC METHOD ReuseAfterFailure(disabled AS LOGIC, grouped AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

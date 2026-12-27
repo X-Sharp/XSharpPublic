@@ -103,15 +103,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteDml(updateContext AS FoxUpdateContext, deleteContext AS FoxDeleteContext) AS LOGIC
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-        VAR areaScope := SqlWorkAreaScope.Capture()
         VAR updating := updateContext != NULL
         VAR sourceContext := IIF(updating, updateContext:FromContext, deleteContext:FromContext)
-        VAR derivedScope := SqlDerivedTableScope{sourceContext}
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE}
+        VAR resources := SqlStatementResources{sourceContext, TRUE}
         VAR previousTally := RuntimeState.Tally
-        VAR storage := SqlTemporaryStorage.BeginStatement()
         LOCAL statementFailure := NULL AS Exception
         TRY
+            resources:Storage := SqlTemporaryStorage.BeginStatement()
             IF !updating .AND. deleteContext:JoinList:Count != 0
                 THROW Error{"DELETE requires comma-separated sources"}
             ENDIF
@@ -120,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR whereClause := IIF(updating, updateContext:WhereClause, deleteContext:WhereClause)
             VAR targetInfo := ResolveDmlTarget(targetName, sourceContext, commandName, updating)
             USING VAR sources := PrepareDmlSources(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
-                whereClause, derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
+                whereClause, resources:Derived, resources:Sources, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
             LOCAL affected AS LONG
             IF updating
                 affected := ExecuteUpdatePlan(updateContext, targetInfo, sources, aliases, hasVolatileExpressions)
@@ -134,7 +132,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, NULL, NULL, storage)
+            resources:Release(statementFailure)
         END TRY
 END CLASS
 END NAMESPACE

@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN IIF(String.IsNullOrEmpty(target), "QUERY", target)
 
     INTERNAL STATIC METHOD SelectCursor(context AS FoxSelectContext) AS VOID
-        ExecuteSelect(context, NULL)
+        ExecuteSelect(context, SqlNestedSelectOptions{})
         VAR resultAlias := SelectResultAlias(context)
         VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
         VAR owned := SqlOwnedCursor{result}

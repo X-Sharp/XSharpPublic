@@ -135,7 +135,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             VAR field := bounds:RangeField
             VAR keys := SortedDictionary<OBJECT, USUAL[]>{}
-            FOREACH VAR key IN lookup:Keys
+            IF !lookup:TryGetKeys(OUT VAR input)
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR key IN input
                 IF !SqlJoinIndexProbe.TryNormalize(rdd, field, bounds:OrderNumber, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
@@ -217,7 +220,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
         IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
-           lookup:Spilled .OR. outerRdd:RecCount != outerCount
+           !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}

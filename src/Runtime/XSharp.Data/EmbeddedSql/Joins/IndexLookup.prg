@@ -16,19 +16,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// The representative still passes through normal positioning and predicate checks.
-INTERNAL CLASS SqlJoinCount
-    INTERNAL First AS LONG
-    INTERNAL Matches AS LONG
-
-    INTERNAL METHOD Add(recordNumber AS LONG) AS VOID
-        IF SELF:Matches == 0
-            SELF:First := recordNumber
-        ENDIF
-        SELF:Matches++
-        RETURN
-END CLASS
-
 // Uses any eligible simple-field CDX order on the incoming source to probe one
 // safe equality key without pre-scanning the inner table when no explicit
 // record subset is supplied. The complete ON/WHERE predicate remains the
@@ -53,8 +40,8 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE _cacheEnabled AS LOGIC
     PRIVATE _cacheEmpty AS LOGIC
     INTERNAL CountBounds AS SqlRangeBounds
-    PRIVATE _countCache AS Dictionary<INT64,SqlJoinCount>
-    PRIVATE _listCount AS SqlJoinCount
+    PRIVATE _countCache AS Dictionary<INT64,SqlMatchCount>
+    PRIVATE _listCount AS SqlMatchCount
     PRIVATE _cache AS Dictionary<INT64,List<LONG>>
     PRIVATE _cacheKeys AS Queue<INT64>
     PRIVATE _cachedRecords AS INT
@@ -112,7 +99,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         VAR matches := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
         RETURN matches ?? SELF:ReadMatches(outerKey, normalizedKey, key)
 
-    INTERNAL METHOD FindCount() AS SqlJoinCount
+    INTERNAL METHOD FindCount() AS SqlMatchCount
         VAR rows := SELF:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
         IF rows == NULL .AND. normalizedKey != NULL .AND. SELF:CountBounds != NULL .AND. SELF:_cacheEnabled .AND. ;
            SELF:_innerRecordNumbers == NULL .AND. SELF:_innerCandidateBitmap == NULL .AND. !SELF:_respectDeleted
@@ -123,7 +110,7 @@ INTERNAL CLASS SqlJoinIndexLookup
             VAR count := TryCountJoinRun(SELF:_innerRdd, SELF:CountBounds, normalizedKey, SELF:_innerRecordCount)
             IF count != NULL
                 IF count:Matches > 0 .OR. SELF:_cacheEmpty
-                    SELF:_countCache ??= Dictionary<INT64,SqlJoinCount>{}
+                    SELF:_countCache ??= Dictionary<INT64,SqlMatchCount>{}
                     IF SELF:_countCache:Count == MaxCachedKeys
                         SELF:_countCache:Clear()
                     ENDIF
@@ -136,7 +123,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         IF rows:Count == 0
             RETURN NULL
         ENDIF
-        SELF:_listCount ??= SqlJoinCount{}
+        SELF:_listCount ??= SqlMatchCount{}
         SELF:_listCount:First := rows[0]
         SELF:_listCount:Matches := rows:Count
         RETURN SELF:_listCount
@@ -272,8 +259,8 @@ INTERNAL CLASS SqlJoinIndexLookup
         ENDIF
         RETURN matches
 
-    PRIVATE STATIC METHOD TryCountJoinRun(rdd AS IRdd, bounds AS SqlRangeBounds, key AS OBJECT, records AS LONG) AS SqlJoinCount
-        VAR count := SqlJoinCount{}
+    PRIVATE STATIC METHOD TryCountJoinRun(rdd AS IRdd, bounds AS SqlRangeBounds, key AS OBJECT, records AS LONG) AS SqlMatchCount
+        VAR count := SqlMatchCount{}
         VAR field := bounds:RangeField
         VAR order := bounds:OrderNumber
         IF order <= 0 .OR. !SqlWorkarea.RunIndexProbe(rdd, { =>

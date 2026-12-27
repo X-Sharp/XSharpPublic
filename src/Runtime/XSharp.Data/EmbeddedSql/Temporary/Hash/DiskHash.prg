@@ -122,6 +122,10 @@ INTERNAL SEALED CLASS SqlDiskHashEntry INHERIT SqlHashEntry IMPLEMENTS IReadOnly
         output:Write(SELF:Tail)
         RETURN
 
+    INTERNAL OVERRIDE METHOD GetRows(single AS List<LONG>) AS IReadOnlyList<LONG>
+        SqlTemporaryStorage.Fault?:Invoke("hash-probe")
+        RETURN SELF
+
     INTERNAL OVERRIDE METHOD Append(row AS LONG, countOnly AS LOGIC) AS VOID
         TRY
             SELF:AppendRow(row, countOnly)

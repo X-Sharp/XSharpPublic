@@ -70,14 +70,15 @@ INTERNAL CLASS SqlJoinHashLookup
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE INITONLY _countOnly AS LOGIC
-    PRIVATE _single AS List<LONG>
     INTERNAL FirstOnly AS LOGIC
     PRIVATE _key AS USUAL[]
     INTERNAL SingleKey AS SqlEqualityKeyFieldPair
-    INTERNAL PROPERTY Partitioned AS LOGIC GET SELF:_index:Partitioned
-    INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_index:Spilled
+    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:_index:CanIntersect
+    INTERNAL PROPERTY CanEnumerate AS LOGIC GET SELF:_index:CanEnumerate
     INTERNAL PROPERTY KeyCount AS INT GET SELF:_index:Count
-    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET SELF:_index:Keys
+
+    INTERNAL METHOD TryGetKeys(keys OUT IEnumerable<USUAL[]>) AS LOGIC
+        RETURN SELF:_index:TryGetKeys(OUT keys)
 
     INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>, countOnly := FALSE AS LOGIC)
         SELF:_index := SqlHashIndex{NULL, TRUE}
@@ -108,7 +109,7 @@ INTERNAL CLASS SqlJoinHashLookup
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
         RETURN
 
-    INTERNAL METHOD FindCount() AS SqlJoinCount
+    INTERNAL METHOD FindCount() AS SqlMatchCount
         RETURN IIF(SELF:ReadKey(SELF:_outerKeyPlans), SELF:_index:Find(SELF:_key), NULL)
 
     INTERNAL METHOD CollectLeftKeys(rdd AS IRdd, getRecords AS Func<IList<LONG>>) AS LOGIC
@@ -172,31 +173,19 @@ INTERNAL CLASS SqlJoinHashLookup
         RETURN TRUE
 
     INTERNAL METHOD FindMatches(target := 0 AS LONG) AS IReadOnlyList<LONG>
-        // Each join step consumes its own probe before requesting the next.
-        SELF:_single ??= List<LONG>{1}
-        SELF:_single:Clear()
         IF SELF:_outerKeyPlans == NULL
             SELF:_key[1] := target
+        ELSEIF !SELF:ReadKey(SELF:_outerKeyPlans)
+            RETURN SELF:_index:FindMatches(NULL)
         ENDIF
-        IF SELF:_outerKeyPlans == NULL .OR. SELF:ReadKey(SELF:_outerKeyPlans)
-            VAR bucket := SELF:_index:Find(SELF:_key)
-            IF bucket != NULL .AND. bucket:Matches > 0
-                IF bucket IS SqlDiskHashEntry VAR disk
-                    SqlTemporaryStorage.Fault?:Invoke("hash-probe")
-                    RETURN disk
-                ENDIF
-                IF bucket:Rows != NULL
-                    RETURN bucket:Rows
-                ENDIF
-                SELF:_single:Add(bucket:First)
-            ENDIF
-        ENDIF
-        RETURN SELF:_single
+        RETURN SELF:_index:FindMatches(SELF:_key)
 
-    INTERNAL METHOD IntersectKeys(later AS SqlJoinHashLookup) AS VOID
-        SELF:_index:IntersectKeys(later:_index)
+    INTERNAL METHOD TryIntersectKeys(later AS SqlJoinHashLookup) AS LOGIC
+        IF !SELF:_index:TryIntersectKeys(later:_index)
+            RETURN FALSE
+        ENDIF
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashIntersections)
-        RETURN
+        RETURN TRUE
 
     // Probe each distinct non-NULL key once. A failed trial must leave the hash usable.
     INTERNAL METHOD CollectOuterRecords(rdd AS IRdd, field AS RddFieldInfo, order AS LONG, ;
@@ -204,7 +193,10 @@ INTERNAL CLASS SqlJoinHashLookup
         LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
         VAR reverse := firstOnly .AND. SqlCdxProbe.IsDescendingOrder(rdd, order)
         TRY
-            FOREACH VAR key IN SELF:Keys
+            IF !SELF:TryGetKeys(OUT VAR keys)
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR key IN keys
                 IF !SqlJoinIndexProbe.TryNormalize(rdd, field, order, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF

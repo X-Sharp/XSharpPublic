@@ -256,7 +256,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         SELF:_missSource := source
         VAR count := SELF:HashLookup:KeyCount
-        IF SELF:HashLookup:Partitioned .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
+        IF !SELF:HashLookup:CanIntersect .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
             RETURN FALSE
         ENDIF
         // Prefer the earliest matching hash so misses avoid all subsequent joins.
@@ -274,8 +274,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
             ENDIF
             input := step:_left
         ENDDO
-        target?:IntersectKeys(SELF:HashLookup)
-        RETURN target != NULL
+        RETURN target != NULL .AND. target:TryIntersectKeys(SELF:HashLookup)
 
     INTERNAL METHOD FilterSourceRecords(source AS ISqlSelectRowSource, matches AS List<LONG>, repeated AS LOGIC) AS VOID
         IF source IS SqlSelectOuterRows VAR first

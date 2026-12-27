@@ -12,21 +12,6 @@ USING System.Threading
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlHashEntry INHERIT SqlJoinCount
-    INTERNAL Rows AS List<LONG>
-
-    INTERNAL VIRTUAL METHOD Append(row AS LONG, countOnly AS LOGIC) AS VOID
-        IF SELF:Matches > 0 .AND. !countOnly
-            IF SELF:Rows == NULL
-                SELF:Rows := List<LONG>{}
-                SELF:Rows:Add(SELF:First)
-            ENDIF
-            SELF:Rows:Add(row)
-        ENDIF
-        SELF:Add(row)
-        RETURN
-END CLASS
-
 // Keys are borrowed for probes and owned on insertion. First is an ordinal,
 // so only Matches distinguishes an empty bucket from a match at position zero.
 INTERNAL SEALED CLASS SqlHashIndex
@@ -34,6 +19,7 @@ INTERNAL SEALED CLASS SqlHashIndex
     PRIVATE INITONLY _parts AS SqlHashPartition[]
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE _count AS INT
+    PRIVATE _single AS List<LONG>
 
     INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
         SELF:_comparer := comparer ?? SqlEqualityKeyComparer{}
@@ -48,11 +34,18 @@ INTERNAL SEALED CLASS SqlHashIndex
         ENDIF
         RETURN
 
-    INTERNAL PROPERTY Partitioned AS LOGIC GET SELF:_parts != NULL
-    INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_parts != NULL .AND. SELF:_parts:Any({ part => part:Disk != NULL })
+    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:_entries != NULL
+    INTERNAL PROPERTY CanEnumerate AS LOGIC GET SELF:_parts == NULL .OR. !SELF:_parts:Any({ part => part:Disk != NULL })
     INTERNAL PROPERTY Count AS INT GET SELF:_entries?:Count ?? SELF:_count
-    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:_entries != NULL, ;
-        (IEnumerable<USUAL[]>)SELF:_entries:Keys, SELF:_parts:SelectMany({ part => (IEnumerable<USUAL[]>)part:Entries:Keys }))
+
+    INTERNAL METHOD TryGetKeys(keys OUT IEnumerable<USUAL[]>) AS LOGIC
+        keys := NULL
+        IF !SELF:CanEnumerate
+            RETURN FALSE
+        ENDIF
+        keys := IIF(SELF:_entries != NULL, (IEnumerable<USUAL[]>)SELF:_entries:Keys, ;
+            SELF:_parts:SelectMany({ part => (IEnumerable<USUAL[]>)part:Entries:Keys }))
+        RETURN TRUE
 
     INTERNAL METHOD Find(key AS USUAL[], append := FALSE AS LOGIC) AS SqlHashEntry
         IF SELF:_parts != NULL
@@ -93,15 +86,28 @@ INTERNAL SEALED CLASS SqlHashIndex
         ENDIF
         RETURN
 
-    INTERNAL METHOD IntersectKeys(later AS SqlHashIndex) AS VOID
+    // A probe borrows its matches until the next probe on this index.
+    INTERNAL METHOD FindMatches(key AS USUAL[]) AS IReadOnlyList<LONG>
+        SELF:_single ??= List<LONG>{1}
+        SELF:_single:Clear()
+        VAR bucket := IIF(key == NULL, NULL, SELF:Find(key))
+        IF bucket == NULL .OR. bucket:Matches == 0
+            RETURN SELF:_single
+        ENDIF
+        RETURN bucket:GetRows(SELF:_single)
+
+    INTERNAL METHOD TryIntersectKeys(later AS SqlHashIndex) AS LOGIC
+        IF !SELF:CanIntersect .OR. !later:CanIntersect
+            RETURN FALSE
+        ENDIF
         VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_entries:Comparer}
-        FOREACH VAR key IN later:Keys
+        FOREACH VAR key IN later:_entries:Keys
             IF SELF:_entries:TryGetValue(key, OUT VAR entry)
                 common:Add(key, entry)
             ENDIF
         NEXT
         SELF:_entries := common
-        RETURN
+        RETURN TRUE
 END CLASS
 
 // Migrate one partition at a time. Publish only after all of its entries

@@ -48,20 +48,13 @@ INTERNAL STRUCTURE SqlFunctionInference
         ENDIF
         RETURN SqlExpressionDefinition{expression, field, integerResult}
 
-    // IIF and ICASE conditions do not contribute to the result type or nullability.
-    PRIVATE STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
-        IF tokenType == XTokenType.FN_IIF
-            RETURN index > 0
-        ENDIF
-        RETURN tokenType != XTokenType.FN_ICASE .OR. (index % 2) == 1 .OR. index == count - 1
-
     PRIVATE STATIC METHOD AnyArgumentNullable(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, ;
         aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF args == NULL
             RETURN FALSE
         ENDIF
         FOR VAR i := 0 TO args:Count - 1
-            IF IsValueArgument(tokenType, i, args:Count) .AND. SqlEngine.IsSelectProjectionNullable(args[i], aliases, nullExtendedTables)
+            IF SqlFunctionMetadata.IsValueArgument(tokenType, i, args:Count) .AND. SqlEngine.IsSelectProjectionNullable(args[i], aliases, nullExtendedTables)
                 RETURN TRUE
             ENDIF
         NEXT
@@ -103,7 +96,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             RETURN argCount < 2 .OR. (argCount % 2) == 0 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
         END SWITCH
 
-        IF TemporalType(tokenType, argCount) != NULL .OR. IsKnownNullPropagatingFunction(tokenType)
+        IF TemporalType(tokenType, argCount) != NULL .OR. SqlFunctionMetadata.IsKnownNullPropagatingFunction(tokenType)
             RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
         ENDIF
         RETURN TRUE
@@ -170,71 +163,6 @@ INTERNAL STRUCTURE SqlFunctionInference
             THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
         ENDIF
         RETURN
-
-    INTERNAL STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
-        SWITCH tokenType
-        CASE XTokenType.FN_UPPER
-        CASE XTokenType.FN_LOWER
-        CASE XTokenType.FN_PROPER
-        CASE XTokenType.FN_ALLTRIM
-        CASE XTokenType.FN_LTRIM
-        CASE XTokenType.FN_RTRIM
-        CASE XTokenType.FN_TRIM
-        CASE XTokenType.FN_LEFT
-        CASE XTokenType.FN_RIGHT
-        CASE XTokenType.FN_SUBSTR
-        CASE XTokenType.FN_PADR
-        CASE XTokenType.FN_PADL
-        CASE XTokenType.FN_PADC
-        CASE XTokenType.FN_SPACE
-        CASE XTokenType.FN_REPLICATE
-        CASE XTokenType.FN_CHR
-        CASE XTokenType.FN_STR
-        CASE XTokenType.FN_DTOS
-        CASE XTokenType.FN_DTOC
-        CASE XTokenType.FN_CTOD
-        CASE XTokenType.FN_STOD
-        CASE XTokenType.FN_CTOT
-        CASE XTokenType.FN_GOMONTH
-        CASE XTokenType.FN_LEN
-        CASE XTokenType.FN_VAL
-        CASE XTokenType.FN_INT
-        CASE XTokenType.FN_ROUND
-        CASE XTokenType.FN_ABS
-        CASE XTokenType.FN_FLOOR
-        CASE XTokenType.FN_CEILING
-        CASE XTokenType.FN_MOD
-        CASE XTokenType.FN_SIGN
-        CASE XTokenType.FN_YEAR
-        CASE XTokenType.FN_MONTH
-        CASE XTokenType.FN_DAY
-        CASE XTokenType.FN_DOW
-        CASE XTokenType.FN_WEEK
-        CASE XTokenType.FN_HOUR
-        CASE XTokenType.FN_MINUTE
-        CASE XTokenType.FN_SEC
-        CASE XTokenType.FN_ASC
-        CASE XTokenType.FN_AT
-        CASE XTokenType.FN_ATC
-        CASE XTokenType.FN_RAT
-        CASE XTokenType.FN_OCCURS
-        CASE XTokenType.BETWEEN
-        CASE XTokenType.FN_STUFF
-        CASE XTokenType.FN_STRTRAN
-        CASE XTokenType.FN_SQRT
-        CASE XTokenType.FN_EXP
-        CASE XTokenType.FN_LOG
-        CASE XTokenType.FN_LOG10
-        CASE XTokenType.FN_CDOW
-        CASE XTokenType.FN_CMONTH
-        CASE XTokenType.FN_DATE
-        CASE XTokenType.FN_DATETIME
-        CASE XTokenType.FN_LIKE
-        CASE XTokenType.MIN
-        CASE XTokenType.MAX
-            RETURN TRUE
-        END SWITCH
-        RETURN FALSE
 
     INTERNAL STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -442,7 +370,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
            SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
             VAR kind := fn:FunctionToken:Type
-            IF kind == XTokenType.FN_IIF .OR. kind == XTokenType.FN_ICASE
+            IF SqlFunctionMetadata.IsConditional(kind)
                 VAR selected := SELF:PreferredArgument(kind, fn:Exprs)
                 IF selected >= 0
                     RETURN SELF:Argument(fn:Exprs[selected])?:TypeCode
@@ -460,7 +388,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         LOCAL merged := NULL AS SqlFieldDefinition
         LOCAL sawNull := FALSE AS LOGIC
         FOR VAR i := 0 TO args:Count - 1
-            IF !IsValueArgument(tokenType, i, args:Count)
+            IF !SqlFunctionMetadata.IsValueArgument(tokenType, i, args:Count)
                 LOOP
             ENDIF
             IF SqlExpressionAnalysis.IsNullLiteralExpression(args[i])

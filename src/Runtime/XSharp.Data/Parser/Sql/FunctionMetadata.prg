@@ -7,6 +7,81 @@
 BEGIN NAMESPACE XSharp.Parsers
 
 INTERNAL STATIC CLASS SqlFunctionMetadata
+    INTERNAL STATIC METHOD IsConditional(kind AS XTokenType) AS LOGIC
+        RETURN kind == XTokenType.FN_IIF .OR. kind == XTokenType.FN_ICASE
+
+    // IIF and ICASE conditions do not contribute to the result type or nullability.
+    INTERNAL STATIC METHOD IsValueArgument(tokenType AS XTokenType, index AS INT, count AS INT) AS LOGIC
+        IF tokenType == XTokenType.FN_IIF
+            RETURN index > 0
+        ENDIF
+        RETURN tokenType != XTokenType.FN_ICASE .OR. (index % 2) == 1 .OR. index == count - 1
+
+    INTERNAL STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
+        SWITCH tokenType
+        CASE XTokenType.FN_UPPER
+        CASE XTokenType.FN_LOWER
+        CASE XTokenType.FN_PROPER
+        CASE XTokenType.FN_ALLTRIM
+        CASE XTokenType.FN_LTRIM
+        CASE XTokenType.FN_RTRIM
+        CASE XTokenType.FN_TRIM
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_SUBSTR
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
+        CASE XTokenType.FN_SPACE
+        CASE XTokenType.FN_REPLICATE
+        CASE XTokenType.FN_CHR
+        CASE XTokenType.FN_STR
+        CASE XTokenType.FN_DTOS
+        CASE XTokenType.FN_DTOC
+        CASE XTokenType.FN_CTOD
+        CASE XTokenType.FN_STOD
+        CASE XTokenType.FN_CTOT
+        CASE XTokenType.FN_GOMONTH
+        CASE XTokenType.FN_LEN
+        CASE XTokenType.FN_VAL
+        CASE XTokenType.FN_INT
+        CASE XTokenType.FN_ROUND
+        CASE XTokenType.FN_ABS
+        CASE XTokenType.FN_FLOOR
+        CASE XTokenType.FN_CEILING
+        CASE XTokenType.FN_MOD
+        CASE XTokenType.FN_SIGN
+        CASE XTokenType.FN_YEAR
+        CASE XTokenType.FN_MONTH
+        CASE XTokenType.FN_DAY
+        CASE XTokenType.FN_DOW
+        CASE XTokenType.FN_WEEK
+        CASE XTokenType.FN_HOUR
+        CASE XTokenType.FN_MINUTE
+        CASE XTokenType.FN_SEC
+        CASE XTokenType.FN_ASC
+        CASE XTokenType.FN_AT
+        CASE XTokenType.FN_ATC
+        CASE XTokenType.FN_RAT
+        CASE XTokenType.FN_OCCURS
+        CASE XTokenType.BETWEEN
+        CASE XTokenType.FN_STUFF
+        CASE XTokenType.FN_STRTRAN
+        CASE XTokenType.FN_SQRT
+        CASE XTokenType.FN_EXP
+        CASE XTokenType.FN_LOG
+        CASE XTokenType.FN_LOG10
+        CASE XTokenType.FN_CDOW
+        CASE XTokenType.FN_CMONTH
+        CASE XTokenType.FN_DATE
+        CASE XTokenType.FN_DATETIME
+        CASE XTokenType.FN_LIKE
+        CASE XTokenType.MIN
+        CASE XTokenType.MAX
+            RETURN TRUE
+        END SWITCH
+        RETURN FALSE
+
     // A pure function can still require the host macro compiler. Only the SQL
     // evaluator's own functions have an argument count range here.
     INTERNAL STATIC METHOD TryGetSqlScalarArity(tokenType AS XTokenType, minimum OUT INT, maximum OUT INT) AS LOGIC

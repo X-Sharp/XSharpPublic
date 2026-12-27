@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ELSEIF item IS SqlFunctionCallExpressionContext VAR fn .AND. fn:Exprs != NULL .AND. fn:Exprs:Count > 0
             VAR kind := fn:FunctionToken:Type
-            IF kind == XTokenType.FN_IIF .OR. kind == XTokenType.FN_ICASE
+            IF SqlFunctionMetadata.IsConditional(kind)
                 VAR inference := SqlFunctionInference{scope, query:DerivedTables, NULL, NULL}
                 VAR selected := inference:PreferredArgument(kind, fn:Exprs)
                 IF fox
@@ -92,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ValidateProjectionType(fn:Exprs[selected], scope, query, needsType)
                 ENDIF
             ELSEIF kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. ;
-                   (fox .AND. (SqlFunctionMetadata.IsSqlScalar(fn) .OR. SqlFunctionInference.IsKnownNullPropagatingFunction(kind)))
+                   (fox .AND. (SqlFunctionMetadata.IsSqlScalar(fn) .OR. SqlFunctionMetadata.IsKnownNullPropagatingFunction(kind)))
                 FOR VAR i := 0 TO fn:Exprs:Count - 1
                     VAR arg := fn:Exprs[i]
                     IF fox .AND. needsType .AND. SqlExpressionAnalysis.IsNullLiteralExpression(arg) .AND. ;

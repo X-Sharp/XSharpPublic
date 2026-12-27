@@ -21,6 +21,15 @@ STATIC FUNCTION CreateScalarRows() AS VOID
 
 FUNCTION CheckScalarProjections() AS VOID
     CreateScalarRows()
+    SELECT IIF(ISNULL(qty), 0, qty) AS amount, ISNULL(UPPER(opt)) AS missing ;
+        FROM scalar_src ORDER BY id INTO CURSOR scalar_branches
+    Assert.Equal(0, (INT)FieldGet(1))
+    Assert.False((LOGIC)FieldGet(2))
+    DbSkip()
+    Assert.Equal(25, (INT)FieldGet(1))
+    Assert.True((LOGIC)FieldGet(2))
+    DbCloseArea()
+    DbSelectArea("scalar_src")
     // The FoxPro Currency overload must not change shared runtime calls.
     VAR amount := (CURRENCY)(-2.25m)
     Assert.Equal(-3, (INT)Eval(MCompile("{|x| FLOOR(x)}"), amount))

@@ -9,6 +9,19 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlConditionalTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConditionalMembershipReuse(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ce_rows (id I, tag C(3) NULL)
+                INSERT INTO ce_rows VALUES (1, "abc")
+                INSERT INTO ce_rows VALUES (2, .NULL.)
+                INSERT INTO ce_rows VALUES (3, "xyz")
+                SELECT id, ICASE(id=2, "nil", id=1, UPPER(tag), LOWER(tag)) AS label FROM ce_rows ;
+                    WHERE id IN (1,2,3) AND IIF(id=2, .T., LEN(tag)=3) ORDER BY id INTO CURSOR ce_out
+                VerifyTable(3, "Lazy branches and NULL propagation", TRUE, {{1,"ABC"},{2,"nil"},{3,"xyz"}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NestedConditionalWidths(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR sample_src (id I, txt C(6) NULL)

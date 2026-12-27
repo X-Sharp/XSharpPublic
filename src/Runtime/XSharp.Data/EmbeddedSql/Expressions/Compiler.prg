@@ -52,7 +52,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
             ValidateLogicalOperand(prefix:Expr, context, SqlErrorCode.DataTypeMismatch)
         ELSEIF operand IS SqlFunctionCallExpressionContext VAR fn .AND. code == SqlErrorCode.InvalidWhereClause .AND. ;
-               (fn:FunctionToken:Type == XTokenType.FN_IIF .OR. fn:FunctionToken:Type == XTokenType.FN_ICASE)
+               SqlFunctionMetadata.IsConditional(fn:FunctionToken:Type)
             ValidateLogicalOperand(fn:Exprs[0], context, SqlErrorCode.InvalidFunctionArgument)
         ELSEIF operand IS SqlLiteralExpressionContext VAR literal
             IF literal:Token:Type != XTokenType.TRUE_CONST .AND. literal:Token:Type != XTokenType.FALSE_CONST .AND. ;

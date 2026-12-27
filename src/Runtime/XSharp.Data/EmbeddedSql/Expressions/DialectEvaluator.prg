@@ -39,7 +39,7 @@ INTERNAL CLASS SqlDialectEvaluator
         RETURN kind == XTokenType.DOLLAR
 
     INTERNAL VIRTUAL METHOD FunctionNullMode(kind AS XTokenType, count AS INT) AS SqlFunctionNullMode
-        RETURN IIF(SqlFunctionInference.IsKnownNullPropagatingFunction(kind), ;
+        RETURN IIF(SqlFunctionMetadata.IsKnownNullPropagatingFunction(kind), ;
             SqlFunctionNullMode.Propagate, SqlFunctionNullMode.PassThrough)
 
     INTERNAL VIRTUAL METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK

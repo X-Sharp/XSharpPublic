@@ -57,7 +57,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF branchIndex == 0
                     branch:TargetDatabase := selectCtx:TargetDatabase
                 ENDIF
-                VAR output := IIF(capture, SqlSelectOutputPlan{} { UnionBranch := TRUE }, NULL)
+                VAR output := IIF(capture, SqlSelectOutputPlan{}, NULL)
+                IF capture
+                    output:Writer:UnionBranch := TRUE
+                ENDIF
                 ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output, TRUE)
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 cursors:Add(SqlOwnedCursor{branchRdd})
@@ -77,7 +80,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 IF streamAll
                     IF capture
-                        rawBranches[branchIndex + 1] := output:RawValues
+                        rawBranches[branchIndex + 1] := output:Writer:RawValues
                     ENDIF
                     IF branchIndex > 0 .AND. branchIndex < selectCtx:UnionBranches:Count
                         intermediate:Add((SqlFieldDefinition[])mergedStruct:Clone())
@@ -88,10 +91,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlWorkarea.GoTopChecked(branchRdd)
                 DO WHILE !branchRdd:EoF
                     VAR values := USUAL[]{branchStruct:Length}
-                    ReadNextUnionRow(branchRdd, values, mergedStruct, output?:RawValues)
+                    ReadNextUnionRow(branchRdd, values, mergedStruct, output?:Writer:RawValues)
                     unionRows:Add(values)
                 ENDDO
-                output?:RawValues?:Dispose()
+                output?:Writer:RawValues?:Dispose()
                 IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
                     // A branch callback may have changed the collation since the previous UNION.
                     VAR current := SqlEqualityValueComparer.Instance
@@ -112,19 +115,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"UNION query did not produce a result schema"}
             ENDIF
 
-            // Preserve existing work-area identity when replacing an open cursor.
-            LOCAL existingResultArea := 0 AS DWORD
-            CheckResultTarget(resultAlias, original)
-            IF original:Rdd != NULL
-                existingResultArea := original:Rdd:Area
-                original:Close()
-                SelectVacatedArea(existingResultArea)
-            ENDIF
-
-            VAR resultRdd := SqlCursor.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
-            result := SqlOwnedCursor{resultRdd}
+            VAR plan := SqlResultWriter{}{FieldList := mergedStruct, ResultTable := resultAlias, ;
+                WriteAlias := resultAlias, OriginalCursor := original}
+            plan:Create()
+            result := plan:WriteCursor
+            VAR resultRdd := plan:WriteRdd
             SqlCursorSchema.ApplyFieldNames(resultRdd, mergedStruct)
-            VAR plan := SqlSelectOutputPlan{}{FieldList := mergedStruct}
             IF capture
                 plan:CaptureSubquery(subquery)
             ENDIF
@@ -173,7 +169,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN value
 
-    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, plan AS SqlSelectOutputPlan, ;
+    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, plan AS SqlResultWriter, ;
         unionRows AS SqlValueRows, orderByClause AS IList<FoxOrderByItem>, ;
         longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT

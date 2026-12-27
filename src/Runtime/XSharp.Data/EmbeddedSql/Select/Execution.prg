@@ -78,22 +78,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
         LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
-        LOCAL writeRdd := outputPlan:WriteRdd AS IRdd
-        LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
+        LOCAL writeRdd := outputPlan:Writer:WriteRdd AS IRdd
+        VAR collector := outputPlan:Collector
         LOCAL hasWhereClause := state:AccessPlan:RequiresWhereEvaluation AS LOGIC
         LOCAL needsWhereSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
         LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlJoinPredicate>
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
-        LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
+        VAR bufferRows := outputPlan:Collector:BufferRows
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
-        LOCAL hasOrderBy := outputPlan:HasOrderBy AS LOGIC
-        LOCAL bufferRows := outputPlan:BufferRows AS LOGIC
-        LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
-        LOCAL orderNeedsRefresh := outputPlan:OrderNeedsSubqueryRefresh AS LOGIC[]
-        LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
-        VAR shareSortValues := bufferRows .AND. hasOrderBy .AND. CanShareSortValues(orderProjectionIndices, projections:Count)
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
@@ -109,13 +103,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            HasSafeJoinPredicates(selectCtx, childCorrelationScope:AliasScope, TRUE)
             prefixScan := rowSource ASTYPE SqlSelectScanRows
         ENDIF
-        outputPlan:PrepareDistinct(aggregateMode, OUT VAR distinctRows, OUT VAR distinctValues)
-        USING VAR rowKeys := distinctRows
-        USING VAR scalarKeys := distinctValues
+        collector:PrepareDistinct(outputPlan, aggregateMode)
+        USING VAR rowKeys := collector:RowKeys
+        USING VAR scalarKeys := collector:ScalarKeys
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
-        LOCAL streamingValues := NULL AS USUAL[]
-        LOCAL spare := NULL AS SqlSelectResultRow
         VAR existsOnly := subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
         LOCAL firstValue := NULL AS USUAL
         LOCAL values := IIF(subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.ValueList, ;
@@ -175,39 +167,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
 
-            LOCAL sourceValues AS USUAL[]
-            VAR tieRow := IIF(!bufferRows .AND. indexedOrder != NULL, indexedOrder:PrepareTieRow(), NULL)
-            IF tieRow != NULL
-                sourceValues := tieRow:Values
-            ELSEIF isDistinct .OR. (!bufferRows .AND. (writeRdd != NULL .OR. subquery != NULL))
-                streamingValues ??= spare?:Values ?? USUAL[]{projections:Count}
-                sourceValues := streamingValues
-            ELSE
-                sourceValues := spare?:Values ?? USUAL[]{projections:Count}
+            IF !collector:TryProject(state, indexedOrder, writeRdd != NULL .OR. subquery != NULL, ;
+                OUT VAR sourceValues, OUT VAR tieRow)
+                LOOP
             ENDIF
-            FOR LOCAL i := 1 AS DWORD TO projections:Count
-                VAR projection := projections[(INT)i - 1]
-                IF projection:HasCorrelatedSubquery
-                    PrepareSubqueryExpression(projection:Expression, ;
-                        childCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
-                ENDIF
-                IF indexedOrder != NULL
-                    sourceValues[i] := indexedOrder:ProjectionValue((INT)i)
-                ELSE
-                    sourceValues[i] := projection:Value()
-                ENDIF
-            NEXT
-
-            IF isDistinct
-                VAR added := IIF(distinctValues != NULL, distinctValues:Add(sourceValues[1]), distinctRows:Add(sourceValues))
-                IF !added
-                    LOOP
-                ENDIF
-                IF bufferRows .OR. distinctRows != NULL
-                    streamingValues := NULL
-                ENDIF
-            ENDIF
-
             IF subquery != NULL
                 IF values != NULL
                     values:Add(NormalizeInMemorySubqueryValue(sourceValues[1]))
@@ -215,38 +178,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     firstValue := NormalizeInMemorySubqueryValue(sourceValues[1])
                 ENDIF
             ELSEIF bufferRows
-                LOCAL sortValues := NULL AS USUAL[]
-                IF shareSortValues
-                    sortValues := sourceValues
-                ELSEIF hasOrderBy
-                    sortValues := spare?:SortValues ?? USUAL[]{orderCodeBlocks:Count}
-                    FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
-                        VAR projIdx := orderProjectionIndices[(INT)i]
-                        IF projIdx > 0
-                            sortValues[i] := sourceValues[projIdx]
-                        ELSEIF indexedOrder != NULL
-                            sortValues[i] := indexedOrder:Key()
-                        ELSE
-                            IF orderNeedsRefresh != NULL .AND. orderNeedsRefresh[(INT)i]
-                                PrepareSubqueryExpression(selectCtx:OrderByClause[(INT)i - 1]:Expression, ;
-                                    childCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
-                            ENDIF
-                            sortValues[i] := orderCodeBlocks[(INT)i - 1]:Value()
-                        ENDIF
-                    NEXT
-                ENDIF
-                IF spare == NULL
-                    spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedOrder != NULL, indexedOrder:Sequence, (LONG)recordCount)}
-                ELSE
-                    spare:Sequence := (LONG)recordCount
-                ENDIF
-                spare := outputPlan:Collect(spare)
-                // Array keys stay in the set even after TOP evicts the row.
-                IF distinctRows != NULL
-                    spare := NULL
-                ENDIF
+                collector:Buffer(state, indexedOrder, sourceValues, recordCount)
             ELSEIF tieRow == NULL
-                EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd)
+                outputPlan:Writer:Emit(sourceValues, primarySourceArea, REF writeRdd)
             ENDIF
 
             recordCount++
@@ -261,7 +195,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF subquery != NULL
             CompleteSubqueryRows(subquery, outputPlan, recordCount, firstValue, values)
         ELSEIF aggregateMode
-            EmitAggregateRows(state, distinctRows)
+            EmitAggregateRows(state, rowKeys)
         ENDIF
         RETURN
 
@@ -277,22 +211,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW SqlErrors.MultipleScalarRows()
             ENDIF
             subquery:Result:Value := firstValue
-            subquery:Result:ResultFieldDefinition := outputPlan:FieldList[1]
+            subquery:Result:ResultFieldDefinition := outputPlan:Writer:FieldList[1]
         ENDIF
         RETURN
 
     PRIVATE STATIC METHOD EmitAggregateRows(state AS SqlSelectExecutionState, distinctRows AS SqlKeySet) AS VOID
         VAR outputPlan := state:OutputPlan
-        VAR writeRdd := outputPlan:WriteRdd
+        VAR writeRdd := outputPlan:Writer:WriteRdd
         LOCAL recordCount := 0 AS DWORD
         VAR aggregateRows := ProjectSelectAggregationRows(state)
-        IF outputPlan:BufferRows
-            IF outputPlan:TopRows == NULL
+        IF outputPlan:Collector:BufferRows
+            IF outputPlan:Collector:TopRows == NULL
                 IF distinctRows != NULL
                     // Compact in projection order so the first row retains its sort keys.
                     distinctRows:Deduplicate(aggregateRows, { row => row:Values })
                 ENDIF
-                outputPlan:OrderedRows := aggregateRows
+                outputPlan:Collector:OrderedRows := aggregateRows
             ENDIF
             RETURN
         ENDIF
@@ -302,7 +236,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
             IF outputPlan:MaxRecords <= 0 .OR. recordCount < outputPlan:MaxRecords
-                EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd)
+                outputPlan:Writer:Emit(aggregateRow:Values, 0, REF writeRdd)
             ENDIF
             recordCount++
         NEXT

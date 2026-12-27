@@ -92,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Bypass the output DBF only for fields that need no conversion on write.
         VAR field := SqlFieldBinding.EarlyExitField(query:SelectList[0], aliases, TRUE)
-        VAR column := plan:FieldList[1]
+        VAR column := plan:Writer:FieldList[1]
         IF field == NULL .OR. field:FieldType != column:FieldType .OR. ;
            field:Length != column:Width .OR. field:Decimals != column:Decimals
             RETURN FALSE

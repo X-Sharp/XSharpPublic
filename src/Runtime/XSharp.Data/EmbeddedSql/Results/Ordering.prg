@@ -130,7 +130,7 @@ INTERNAL SEALED CLASS SqlTopRows
     INTERNAL STATIC LastCandidates AS INT
 
     INTERNAL CONSTRUCTOR(plan AS SqlSelectOutputPlan, orderBy AS IList<FoxOrderByItem>)
-        SELF:_rows := plan:OrderedRows
+        SELF:_rows := plan:Collector:OrderedRows
         SELF:_ties := SqlResultRows{plan:IsDistinct}
         SELF:_limit := plan:MaxRecords
         SELF:_order := SqlSelectResultRowComparer{orderBy}

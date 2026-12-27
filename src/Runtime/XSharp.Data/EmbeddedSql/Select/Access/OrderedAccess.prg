@@ -146,7 +146,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // Charge the row and its arrays once, then each projected value. Small sorts can
             // afford wide rows, but retaining several MiB can outweigh extra index visits.
             VAR width := 64
-            FOREACH VAR field IN output:FieldList
+            FOREACH VAR field IN output:Writer:FieldList
                 width += 16 + field:Width
             NEXT
             VAR retained := (INT64)width * matches
@@ -236,7 +236,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
             indexedOrder := PrepareOrderedAccess(state, aliasScope)
             IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
-                IF subquery == NULL .AND. outputPlan:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
+                IF subquery == NULL .AND. outputPlan:Writer:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
                     RETURN SqlOrderedOutcome.TopBuffered
                 ENDIF
                 indexedOrder := NULL
@@ -245,10 +245,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 accessPlan:RowSource := TemporaryOrder(state, aliasScope) ?? accessPlan:RowSource
             ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
-                outputPlan:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
+                outputPlan:Collector:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
             ENDIF
         ENDIF
-        outputPlan:BufferRows := outputPlan:TopPercent .OR. ;
+        outputPlan:Collector:BufferRows := outputPlan:TopPercent .OR. ;
             (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
         IF indexedOrder != NULL
             accessPlan:RowSource := indexedOrder
@@ -258,7 +258,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF indexedOrder:Bitmap != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
             ENDIF
-            IF outputPlan:BufferRows
+            IF outputPlan:Collector:BufferRows
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
             ELSE
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
@@ -299,7 +299,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             limit := OrderedVisitLimit(bitmap, rdd, output:MaxRecords, REF matches, output)
             IF limit == 0
                 IF output:MaxRecords <= 0 .AND. matches > 0
-                    output:OrderedRows:Capacity := matches
+                    output:Collector:OrderedRows:Capacity := matches
                 ENDIF
                 RETURN NULL
             ENDIF
@@ -350,7 +350,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR scan := state:AccessPlan:RowSource
         state:AccessPlan:RowSource := rows
-        state:OutputPlan:BufferRows := TRUE
+        state:OutputPlan:Collector:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
             MaterializeWithOrder(state, NULL, rows, FALSE)
@@ -358,7 +358,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         })
         IF !success
             state:AccessPlan:RowSource := scan
-            state:OutputPlan:OrderedRows:Clear()
+            state:OutputPlan:Collector:OrderedRows:Clear()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF

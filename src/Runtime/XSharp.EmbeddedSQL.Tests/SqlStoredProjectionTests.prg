@@ -10,6 +10,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE CONST Choice := "IIF(id=1,'a',IIF(id=2,'ac','ab'))" AS STRING
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RetainedProjectionRows(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR kept_src (id I, grp I)
+                INSERT INTO kept_src VALUES (4, 2)
+                INSERT INTO kept_src VALUES (1, 1)
+                INSERT INTO kept_src VALUES (3, 2)
+                INSERT INTO kept_src VALUES (4, 2)
+                INSERT INTO kept_src VALUES (2, 1)
+                SELECT DISTINCT TOP 3 id, grp FROM kept_src ORDER BY grp, id INTO CURSOR kept_rows
+                VerifyTable(3, "TOP retains distinct keys", TRUE, {{1,1},{2,1},{3,2}})
+                SELECT TOP 1 grp, COUNT(*) AS n FROM kept_src GROUP BY grp ORDER BY n DESC INTO CURSOR kept_groups
+                VerifyTable(1, "Grouped alias order", TRUE, {{2,3}})
+                SELECT id, grp FROM kept_src WHERE id=1 UNION ALL SELECT id, grp FROM kept_src WHERE id=2 INTO CURSOR kept_src
+                VerifyTable(2, "UNION replaces source after both branches", TRUE, {{1,1},{2,1}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD StoredVarchar(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR stored_v (id I, txt V(6) NULL)

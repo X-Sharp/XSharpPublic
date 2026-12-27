@@ -174,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 FinalizeSelectExecution(state)
             ENDIF
         CATCH failure AS Exception
-            CloseFailedOutput(state:OutputPlan, failure)
+            state:OutputPlan?:Writer:CloseFailed(failure)
             THROW
         END TRY
         RETURN

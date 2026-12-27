@@ -56,7 +56,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
-        VAR topRows := state:OutputPlan:TopRows
+        VAR topRows := state:OutputPlan:Collector:TopRows
         // Accumulation is complete. Only the ordered group list is needed for projection.
         context:GroupsByKey?:ReleaseKeys()
         context:Groups:Distinct?:Dispose()
@@ -71,9 +71,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Keep callbacks and subqueries on the accepted-row path.
         VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
             p:Binding:CheckValues .AND. IsStableForReuse(p:Expression, FALSE) }))
-        VAR orderOrdinals := state:OutputPlan:OrderProjectionIndices
-        VAR orderPlans := state:OutputPlan:OrderCodeBlocks
-        VAR shareSortValues := orderCount > 0 .AND. CanShareSortValues(orderOrdinals, selectCount)
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
         LOCAL encoding := NULL AS Encoding
@@ -94,23 +91,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
-            FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
-                resultValues[selectIndex + 1] := projections[selectIndex]:Value()
-            NEXT
-
-            LOCAL sortValues := NULL AS USUAL[]
-            IF shareSortValues
-                sortValues := resultValues
-            ELSEIF orderCount > 0
-                sortValues := spare?:SortValues ?? USUAL[]{orderCount}
-                FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-                    IF orderOrdinals[orderIndex + 1] > 0
-                        sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
-                    ELSE
-                        sortValues[orderIndex + 1] := orderPlans[orderIndex]:Value()
-                    ENDIF
-                NEXT
-            ELSEIF implicitOrder
+            state:OutputPlan:Project(state, NULL, resultValues)
+            VAR sortValues := state:OutputPlan:SortKeys(state, NULL, resultValues, spare)
+            IF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
             VAR projectedRow := spare
@@ -120,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 projectedRow:Sequence := group:Sequence
             ENDIF
             IF topRows != NULL
-                spare := state:OutputPlan:Collect(projectedRow)
+                spare := state:OutputPlan:Collector:Collect(projectedRow)
             ELSE
                 resultRows:Add(projectedRow)
             ENDIF

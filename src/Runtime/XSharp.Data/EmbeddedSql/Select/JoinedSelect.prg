@@ -22,7 +22,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         subquery AS SqlSubqueryCursorExecution, hasVolatileExpressions AS LOGIC) AS VOID
         VAR source := state:SelectContext
         VAR inheritedNullTables := outerScope?:BuildInheritedNullExtendedTables(source:TableList)
-        VAR resultAlias := state:OutputPlan:ResultTable
+        VAR resultAlias := state:OutputPlan:Writer:ResultTable
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
             VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}

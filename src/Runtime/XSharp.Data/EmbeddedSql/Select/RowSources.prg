@@ -106,7 +106,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
     PUBLIC PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
 
     PUBLIC METHOD SortIfNeeded(count AS INT) AS VOID
-        VAR rows := SELF:_output:OrderedRows
+        VAR rows := SELF:_output:Collector:OrderedRows
         FOR VAR i := 1 TO count - 1
             IF SELF:_comparer:Compare(rows[i - 1], rows[i]) > 0
                 rows:Order(SELF:_comparer, count)
@@ -122,7 +122,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
     // Reuse the same row slots across groups. A null result streams directly.
     PUBLIC METHOD PrepareTieRow() AS SqlSelectResultRow
         VAR key := SELF:Key()
-        VAR rows := SELF:_output:OrderedRows
+        VAR rows := SELF:_output:Collector:OrderedRows
         IF SELF:_pending > 0 .AND. !SameKeyGroup(rows[0]:SortValues[1], key)
             SELF:FlushTies()
         ENDIF
@@ -153,7 +153,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         DO WHILE TRUE
             // Always finish the cutoff group. Give up early if the first half of a trial misses entirely.
             IF SELF:VisitLimit > 0
-                VAR buffered := SELF:_output:OrderedRows:Count
+                VAR buffered := SELF:_output:Collector:OrderedRows:Count
                 IF buffered < SELF:_output:MaxRecords .AND. (SELF:_visited >= SELF:VisitLimit .OR. ;
                    (buffered == 0 .AND. SELF:_visited >= Math.Max(16, SELF:VisitLimit >> 1)))
                     SELF:Abandoned := TRUE
@@ -161,7 +161,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
                 ENDIF
             ELSEIF SELF:Probe != NULL
                 // Without a bitmap require one match per pair after the first 64 visits.
-                VAR buffered := SELF:_output:OrderedRows:Count
+                VAR buffered := SELF:_output:Collector:OrderedRows:Count
                 IF buffered < SELF:_output:MaxRecords .AND. ((SELF:_visited >= 16 .AND. buffered == 0) .OR. ;
                    (SELF:_visited >= 64 .AND. buffered < (SELF:_visited >> 1)))
                     SELF:Abandoned := TRUE
@@ -179,7 +179,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
             SELF:_visited++
             SELF:_hasKey := FALSE
             // A nonmatching key can still end the cutoff tie group.
-            VAR rows := SELF:_output:OrderedRows
+            VAR rows := SELF:_output:Collector:OrderedRows
             IF SELF:_output:MaxRecords > 0 .AND. rows:Count >= SELF:_output:MaxRecords .AND. ;
                !SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
                 RETURN FALSE
@@ -209,7 +209,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         IF SELF:_output:MaxRecords > 0
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexOrderedTopRows, SELF:_visited)
         ELSE
-            SqlOptimizationDiagnostics.LastIndexOrderPeak := SELF:_output:OrderedRows:Count
+            SqlOptimizationDiagnostics.LastIndexOrderPeak := SELF:_output:Collector:OrderedRows:Count
         ENDIF
         SELF:_focus:Restore(readFailure)
         RETURN

@@ -373,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
+    INTERNAL STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
         fieldInfo AS SqlFieldDefinition, projectionNullable AS LOGIC) AS SqlFieldDefinition
         LOCAL outputAlias := IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
             projection:LongOutputName, projection:OutputName) AS STRING

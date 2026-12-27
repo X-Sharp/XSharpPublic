@@ -89,7 +89,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PrepareGroupCorrelations(state)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
-            PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:OriginalTarget == NULL .AND. cursorOutput)
+            PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         state:AccessPlan := PrepareSelectAccessPlan(state, aliasScope, multiTableWhereCandidates)
         RETURN
@@ -141,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:SubqueryResults := subqueryResults
         state:HavingNeedsSubqueryRefresh := havingNeedsRefresh
         VAR outputPlan := state:OutputPlan
-        outputPlan:FieldList := fieldList
+        outputPlan:Writer:FieldList := fieldList
         outputPlan:Projections := projections
         outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         PrepareSelectInput(state, aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
@@ -151,10 +151,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             subquery := NULL
         ENDIF
         IF subquery == NULL
-            outputPlan:CaptureSubquery(state:SubqueryOutput)
+            outputPlan:Writer:CaptureSubquery(state:SubqueryOutput, projections)
         ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
-            CreateSelectOutputCursor(outputPlan)
+            outputPlan:Writer:Create()
         ENDIF
         RETURN
 

@@ -20,141 +20,40 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
-        IF RuntimeState.Workareas:GetRDD(area) != NULL
-            THROW Error{"SELECT destination work area was reused"}
-        ENDIF
-        SqlWorkarea.SelectAreaFast(area)
-        RETURN
-
-    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS SqlOwnedCursor) AS VOID
-        IF !expected:InCurrentSession .OR. !Object.ReferenceEquals(expected:Rdd, SqlWorkarea.TryGetRdd(aliasName))
-            THROW Error{"SELECT destination changed during execution: " + aliasName}
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD CreateSelectOutputCursor(outputPlan AS SqlSelectOutputPlan) AS VOID
-        IF outputPlan:CursorCreated
-            RETURN
-        ENDIF
-        // VFP replaces an INTO CURSOR target in its existing work area. Keep
-        // that area number so the new result has the same observable identity.
-        // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
-        // stage into a temporary alias and swap only after reading completes.
-        VAR existingRdd := outputPlan:OriginalTarget
-        CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
-        IF existingRdd != NULL
-            outputPlan:ExistingResultArea := existingRdd:Area
-            IF !outputPlan:SelfReplacing
-                outputPlan:OriginalCursor:Close()
-                SelectVacatedArea(outputPlan:ExistingResultArea)
-            ENDIF
-        ENDIF
-
-        LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        VAR cursor := SqlCursor.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
-        outputPlan:WriteCursor := SqlOwnedCursor{cursor}
-        RETURN
-
-    PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
-        rowValues AS USUAL[]) AS LOGIC
-        IF outputPlan:UnresolvedDynamicCount <= 0
-            RETURN TRUE
-        ENDIF
-        VAR projections := outputPlan:Projections
-        FOR LOCAL i := 0 AS INT TO projections:Count - 1
-            VAR projection := projections[i]
-            IF !projection:NeedsDynamicType
-                LOOP
-            ENDIF
-            VAR inferred := projection:Binding:Column ?? InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
-            IF inferred == NULL
-                LOOP
-            ENDIF
-            projection:Binding:Column := inferred
-            projection:Binding:TypeState := SqlProjectionType.Known
-            outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
-            outputPlan:UnresolvedDynamicCount--
-        NEXT
-        RETURN outputPlan:UnresolvedDynamicCount <= 0
-
-    PRIVATE STATIC METHOD FlushPendingDynamicRows(outputPlan AS SqlSelectOutputPlan) AS VOID
-        IF !outputPlan:CursorCreated
-            CreateSelectOutputCursor(outputPlan)
-        ENDIF
-        IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
-            FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
-                outputPlan:AppendRow(outputPlan:WriteRdd, pendingRow)
-            NEXT
-            outputPlan:PendingDynamicRows:Clear()
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD EmitStreamingSelectRow(outputPlan AS SqlSelectOutputPlan, ;
-        rowValues AS USUAL[], restoreArea AS DWORD, ;
-        writeRdd REF IRdd) AS VOID
-        IF writeRdd != NULL
-            outputPlan:AppendRow(writeRdd, rowValues)
-            RETURN
-        ENDIF
-        IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
-            FlushPendingDynamicRows(outputPlan)
-            writeRdd := outputPlan:WriteRdd
-            outputPlan:AppendRow(writeRdd, rowValues)
-            IF restoreArea > 0
-                SqlWorkarea.SelectAreaFast(restoreArea)
-            ENDIF
-        ELSE
-            outputPlan:PendingDynamicRows:Add(rowValues)
-        ENDIF
-        RETURN
-
     PRIVATE STATIC METHOD FinishSelectRows(state AS SqlSelectExecutionState, outputPlan AS SqlSelectOutputPlan) AS VOID
-        outputPlan:TopRows?:Finish()
-        outputPlan:TopRows := NULL
-        IF outputPlan:BufferRows
-            IF !outputPlan:CursorCreated
-                FOREACH VAR row IN outputPlan:OrderedRows
-                    IF TryResolveDynamicProjectionValues(outputPlan, row:Values)
+        VAR collector := outputPlan:Collector
+        VAR writer := outputPlan:Writer
+        collector:TopRows?:Finish()
+        collector:TopRows := NULL
+        IF collector:BufferRows
+            IF !writer:CursorCreated
+                FOREACH VAR row IN collector:OrderedRows
+                    IF writer:Resolve(row:Values)
                         EXIT
                     ENDIF
                 NEXT
-                CreateSelectOutputCursor(outputPlan)
+                writer:Create()
             ENDIF
             IF state:AccessPlan:RowSource IS ISqlOrderedAccess VAR indexedOrder
-                indexedOrder:SortIfNeeded(outputPlan:OrderedRows:Count)
+                indexedOrder:SortIfNeeded(collector:OrderedRows:Count)
             ELSEIF outputPlan:HasOrderBy
-                outputPlan:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
+                collector:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
-            outputPlan:WriteOrderedRows(outputPlan:RowsToWrite())
-            outputPlan:OrderedRows:Dispose()
-        ELSEIF !outputPlan:CursorCreated
-            FlushPendingDynamicRows(outputPlan)
+            outputPlan:WriteOrderedRows(collector:RowsToWrite(outputPlan))
+            collector:OrderedRows:Dispose()
+        ELSEIF !writer:CursorCreated
+            writer:FlushPending()
         ENDIF
         RETURN
 
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
         FinishSelectRows(state, outputPlan)
-        IF outputPlan:SelfReplacing
-            // The source set can own and close the original during disposal.
-            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalCursor)
-        ENDIF
+        outputPlan:Writer:ValidateReplacement()
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()
 
-        VAR resultRdd := outputPlan:WriteRdd
-        CheckResultTarget(outputPlan:WriteAlias, outputPlan:WriteCursor)
-        IF outputPlan:SelfReplacing
-            SqlCursor.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
-                outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
-        ENDIF
-
-        // Set the result table as the current work area, positioned at record 1.
-        SqlCursorSchema.ApplyFieldNames(resultRdd, outputPlan:FieldList)
-        SqlWorkarea.SelectAreaFast(resultRdd:Area)
-        SqlWorkarea.GoTopChecked(resultRdd)
-        SetSqlTally(outputPlan:WrittenRowCount)
+        outputPlan:Writer:Publish()
         RETURN
 
     PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]

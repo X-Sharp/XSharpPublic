@@ -48,7 +48,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
-           query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !HasSimpleSubqueryOutput(query, ignoreUnionBranches)
+           query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !SqlQueryFacts.HasSimpleSubqueryOutput(query, ignoreUnionBranches)
             RETURN FALSE
         ENDIF
         VAR rawInnerTable := (STRING)query:TableList[0]
@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !HasNestedProjection(query)
+            RETURN !SqlQueryFacts.HasNestedProjection(query)
         ENDIF
         IF query:SelectList:Count != 1
             RETURN FALSE
@@ -86,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // A projection can change which records qualify on the next scan.
-        VAR stable := !volatileOwner .AND. HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
+        VAR stable := !volatileOwner .AND. SqlExpressionSafety.HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
             kind == SqlInMemorySubqueryKind.Exists)
         VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, inheritedNulls, TRUE}
         IF stable .AND. CanBindSubqueryFields(owner, query)
@@ -153,7 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
                aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
-                VAR candidate := CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
+                VAR candidate := SqlExpressionSafety.CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
                 VAR selection := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
                     aggContext, aggContext?:OrderedProbe)
                 wherePlan := selection:Residual
@@ -177,8 +177,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IsDistinct := query:IsDistinct, ;
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
-                 SafeOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
-                IsSafeEarlyExitPredicate(query:WhereClause, aliasScope), ;
+                 SqlExpressionSafety.SafeOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
+                SqlExpressionSafety.IsSafeEarlyExitPredicate(query:WhereClause, aliasScope), ;
             InnerBitmap := innerBitmap }
         RETURN TRUE
 

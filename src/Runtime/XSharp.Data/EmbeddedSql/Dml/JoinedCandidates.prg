@@ -200,7 +200,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Index the combinations by ordinal, preserving duplicates and first-match order.
         VAR targetCount := IIF(candidates != NULL, candidates:CountMatches(), (LONG)target:Target:RecCount)
         IF targetCount <= 1 .OR. targetCount <= MaxNestedLoopPairs / sources:Count .OR. ;
-           !IsSafeEarlyExitPredicate(whereClause, plan:OuterScope:AliasScope) .OR. ;
+           !SqlExpressionSafety.IsSafeEarlyExitPredicate(whereClause, plan:OuterScope:AliasScope) .OR. ;
            !(target:Target IS Workarea VAR targetArea) .OR. targetArea:HasRelations
             RETURN NULL
         ENDIF

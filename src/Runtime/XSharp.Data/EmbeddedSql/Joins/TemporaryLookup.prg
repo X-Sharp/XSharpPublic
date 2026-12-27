@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF RuntimeState.SqlOptimizeExpressionIndexes .AND. expr IS SqlSimpleExpressionContext
             RETURN "X"
         ENDIF
-        RETURN SafeOperandType(expr, aliases, SqlPredicateUse.Candidate)
+        RETURN SqlExpressionSafety.SafeOperandType(expr, aliases, SqlPredicateUse.Candidate)
 
     // An opaque macro has no expression children. Require its field references to
     // identify one physical source before evaluating it away from the join loop.
@@ -140,7 +140,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 TemporaryTerms(pair:Right, aliases, innerTables, outerTables, innerContext, outerContext, lookup)
         ENDIF
         IF !(expr IS SqlCompareExpressionContext VAR cmp)
-            RETURN CanSkipPredicate(expr, aliases)
+            RETURN SqlExpressionSafety.CanSkipPredicate(expr, aliases)
         ENDIF
         VAR inner := SqlExpressionContext.Unwrap(cmp:Left)
         VAR outer := SqlExpressionContext.Unwrap(cmp:Right)
@@ -158,13 +158,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            other:Count != 1 .OR. !IsSourceTableName(outerTables, other[0]) .OR. ;
            (op != XTokenType.EQ .AND. op != XTokenType.EEQ .AND. op != XTokenType.GT .AND. ;
             op != XTokenType.GTE .AND. op != XTokenType.LT .AND. op != XTokenType.LTE)
-            RETURN CanSkipPredicate(expr, aliases)
+            RETURN SqlExpressionSafety.CanSkipPredicate(expr, aliases)
         ENDIF
         VAR a := TemporaryOperand(inner, aliases)
         VAR b := TemporaryOperand(outer, aliases)
         IF ((a == "L" .OR. b == "L") .AND. op != XTokenType.EQ .AND. op != XTokenType.EEQ) .OR. ;
            a == NULL .OR. b == NULL .OR. (a != "X" .AND. b != "X" .AND. ;
-           !((a == "C" .OR. a == "V") .AND. (b == "C" .OR. b == "V")) .AND. !CanSkipPredicate(expr, aliases))
+           !((a == "C" .OR. a == "V") .AND. (b == "C" .OR. b == "V")) .AND. !SqlExpressionSafety.CanSkipPredicate(expr, aliases))
             RETURN FALSE
         ENDIF
         IF !SqlExpressionExecutor.TryCompileValue(inner, innerContext, OUT VAR innerPlan) .OR. ;
@@ -185,7 +185,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         probes AS LONG, records AS IList<LONG>, nulls AS Dictionary<STRING,LOGIC>, ;
         rows := NULL AS SqlTupleRows, position := NULL AS Action<INT>, aliases := NULL AS SqlAliasScope) AS SqlTemporaryLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. clause == NULL .OR. probes < SqlTemporaryIndexPlan.MinimumProbes .OR. ;
-           SetDeleted() .OR. !StableJoinSources(query) .OR. HasVolatileOutput(query, NULL) .OR. HasUnorderedTop(query)
+           SetDeleted() .OR. !StableJoinSources(query) .OR. SqlQueryFacts.HasVolatileOutput(query, NULL) .OR. HasUnorderedTop(query)
             RETURN NULL
         ENDIF
         FOREACH VAR table IN query:TableList

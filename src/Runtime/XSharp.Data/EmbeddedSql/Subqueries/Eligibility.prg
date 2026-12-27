@@ -19,29 +19,6 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD CanOptimizeSubqueries(outerScope := NULL AS SqlCorrelationScope) AS LOGIC
-        RETURN RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
-            (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
-
-    // A branch of a UNION may execute independently once its caller owns the merge.
-    PRIVATE STATIC METHOD HasSimpleSubqueryOutput(query AS FoxSelectContext, ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
-        RETURN query:DerivedTables:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
-            query:OrderByClause:Count == 0 .AND. (ignoreUnionBranches .OR. query:UnionBranches:Count == 0) .AND. ;
-            query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
-
-    PRIVATE STATIC METHOD HasNestedProjection(query AS FoxSelectContext) AS LOGIC
-        RETURN query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
-
-    PRIVATE STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
-        IF !HasSimpleSubqueryOutput(query)
-            RETURN FALSE
-        ENDIF
-        IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:IsDistinct .AND. !HasNestedProjection(query)
-        ENDIF
-        RETURN query:TableList:Count > 1 .AND. CanOptimizeSubqueries() .AND. ;
-            SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. HasStableJoinExpressions(query)
-
     // Extrema retain the storage constraints of their argument.
     INTERNAL STATIC METHOD SubqueryStorageOperand(expression AS SqlExpressionContext) AS SqlExpressionContext
         VAR operand := SqlExpressionContext.Unwrap(expression)
@@ -134,8 +111,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN branch
 
     PRIVATE STATIC METHOD CanStopJoinedExists(query AS FoxSelectContext, aliases AS SqlAliasScope) AS LOGIC
-        IF query:TableList:Count < 2 .OR. !CanOptimizeSubqueries() .OR. !HasStableSubquerySources(query) .OR. ;
-           !IsSafeEarlyExitPredicate(query:WhereClause, aliases)
+        IF query:TableList:Count < 2 .OR. !SqlOptimizationEligibility.CanOptimize() .OR. !HasStableSubquerySources(query) .OR. ;
+           !SqlExpressionSafety.IsSafeEarlyExitPredicate(query:WhereClause, aliases)
             RETURN FALSE
         ENDIF
         // Simple two-table joins also support lexical references in ON.
@@ -146,7 +123,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
         VAR aliases := SqlAliasScope{query:TableAliases}
         RETURN !query:SelectList:Any({ item => !(item IS SqlWildcardExpressionContext) .AND. ;
-            SafeOperandType(item, aliases) == NULL })
+            SqlExpressionSafety.SafeOperandType(item, aliases) == NULL })
 
     PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
         aliasScope := NULL AS SqlAliasScope) AS VOID
@@ -188,22 +165,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Bind only within the current SELECT. Inherited NULLs require live alias resolution.
     PRIVATE STATIC METHOD CanBindSubqueryFields(owner AS SqlCorrelationScope, query AS FoxSelectContext) AS LOGIC
         IF owner == NULL .OR. owner:Parent != NULL .OR. owner:IsDml .OR. owner:NullExtendedTables != NULL .OR. ;
-           !CanOptimizeSubqueries(owner) .OR. DbTransactionManager.CurrentLevel != 0
+           !SqlOptimizationEligibility.CanOptimize(owner) .OR. DbTransactionManager.CurrentLevel != 0
             RETURN FALSE
         ENDIF
         FOREACH VAR table IN owner:OwnAliases:Values
-            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+            IF !SqlSourceStability.CanBindFields(SqlWorkarea.TryGetRdd(table))
                 RETURN FALSE
             ENDIF
         NEXT
         FOREACH VAR table IN query:TableList
-            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+            IF !SqlSourceStability.CanBindFields(SqlWorkarea.TryGetRdd(table))
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD CanBindSubquerySource(rdd AS IRdd) AS LOGIC
-        RETURN SqlSourceStability.HasStableFields(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd)
 END CLASS
 END NAMESPACE

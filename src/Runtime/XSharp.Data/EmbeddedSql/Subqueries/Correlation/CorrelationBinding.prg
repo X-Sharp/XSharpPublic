@@ -61,7 +61,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         // A global aggregate can project or test a group even with no physical input row.
         IF allowProbe .AND. pairs:Count == 1 .AND. query:GroupByItems:Count == 0 .AND. ;
-           IsSafeEarlyExitPredicate(scan:Remainder, innerScope) .AND. ;
+           SqlExpressionSafety.IsSafeEarlyExitPredicate(scan:Remainder, innerScope) .AND. ;
            (outerScope:OutputQuery == NULL .OR. !IsAggregateSelect(outerScope:OutputQuery))
             scan:OuterField := pairs[0]:OuterField
             scan:Scope := outerScope

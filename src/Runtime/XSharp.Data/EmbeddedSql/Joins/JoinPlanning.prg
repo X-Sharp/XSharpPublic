@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // subqueries are refreshed before short-circuit evaluation of the predicate.
     PRIVATE STATIC METHOD JoinCandidate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
         nullableInputs AS LOGIC) AS SqlExpressionContext
-        VAR candidate := CandidatePredicate(expression, scope:AliasScope)
+        VAR candidate := SqlExpressionSafety.CandidatePredicate(expression, scope:AliasScope)
         IF candidate != NULL .AND. candidate != expression .AND. ;
            (nullableInputs .OR. HasCorrelatedInSubquery(expression, scope))
             RETURN NULL
@@ -170,7 +170,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD RegisterIndexJoin(lookup AS SqlJoinIndexLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
-        IF knownStable .OR. (HasStableJoinExpressions(selectCtx) .AND. !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
+        IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
             // A skipped miss can change the final source position of unordered TOP.
             lookup:EnableCache(selectCtx:TableList, !HasUnorderedTop(selectCtx))
         ENDIF
@@ -244,13 +244,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
                (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:CandidateClause != NULL .AND. ;
                 !wherePlan:Facts:ContainsSubquery)) .AND. ;
-               !HasVolatileOutput(selectCtx, wherePlan)
+               !SqlQueryFacts.HasVolatileOutput(selectCtx, wherePlan)
                 RETURN plan
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
                 VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan) .AND. ;
-                    !HasVolatileTop(selectCtx, wherePlan)
+                    !SqlQueryFacts.HasVolatileTop(selectCtx, wherePlan)
                 VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                     SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
                 VAR filteredOuter := outerBitmap != NULL

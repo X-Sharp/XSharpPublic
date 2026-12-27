@@ -108,7 +108,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         probe := NULL
         IF query:OrderByClause:Count != 1 .OR. query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:IsDistinct .OR. query:TopPercent .OR. query:HavingClause != NULL .OR. aliases:Parent != NULL .OR. ;
-           !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
@@ -304,7 +304,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR field := OrderedField(state, aliases, 0)
         IF !TryFindFieldOrder(rdd, field, bounds, OUT VAR temporaryOrder, OUT VAR descending) .OR. ;
            (bounds == NULL .AND. probe == NULL .AND. state:AccessPlan:RequiresWhereEvaluation .AND. ;
-            !IsSafeEarlyExitPredicate(query:WhereClause, aliases))
+            !SqlExpressionSafety.IsSafeEarlyExitPredicate(query:WhereClause, aliases))
             RETURN NULL
         ENDIF
         IF positions == NULL

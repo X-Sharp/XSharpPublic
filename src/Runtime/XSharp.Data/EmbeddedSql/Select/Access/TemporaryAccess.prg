@@ -108,7 +108,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR clause := SqlExpressionContext.Unwrap(predicate)
         IF !(clause IS SqlLogicExpressionContext .OR. clause IS SqlInListExpressionContext) .OR. ;
            SetDeleted() .OR. !SqlSourceStability.CanIndexFields(rdd) .OR. ;
-           rdd:RecCount < 64 .OR. !CanSkipPredicate(clause, aliases)
+           rdd:RecCount < 64 .OR. !SqlExpressionSafety.CanSkipPredicate(clause, aliases)
             RETURN NULL
         ENDIF
         VAR context := SqlExpressionEvaluationContext{aliases, NULL, NULL, NULL}{DirectFieldScope := aliases}
@@ -157,7 +157,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR item := query:OrderByClause[i - 1]
             VAR ordinal := output:OrderProjectionIndices[i]
             VAR expr := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
-            IF SafeOperandType(expr, aliases, SqlPredicateUse.Candidate) == NULL
+            IF SqlExpressionSafety.SafeOperandType(expr, aliases, SqlPredicateUse.Candidate) == NULL
                 RETURN NULL
             ENDIF
             keys[i] := expr:ToResolvedString(aliases)

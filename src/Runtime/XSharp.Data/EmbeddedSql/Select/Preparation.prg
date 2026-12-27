@@ -24,9 +24,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL PROPERTY HasWhereClause AS LOGIC GET SELF:Facts != NULL
     // Structural facts belong to this SELECT branch and are discarded with its execution plan.
     INTERNAL Facts AS SqlExpressionFacts
-    INTERNAL StableExpressions AS Nullable<LOGIC>
-    INTERNAL VolatileOutput AS Nullable<LOGIC>
-    INTERNAL VolatileTop AS Nullable<LOGIC>
+    INTERNAL QueryFacts AS SqlQueryFacts
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
     INTERNAL Qualification AS SqlExpressionPlan
@@ -71,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF outerJoinState != NULL
             expressionEvaluationContext:DirectFieldScope := outerJoinState:DirectFieldScope
-        ELSEIF topLevel .AND. cursorOutput .AND. CanBindSelectFields(selectCtx, tableNames, aliasScope, wherePlan)
+        ELSEIF topLevel .AND. cursorOutput .AND. SqlOptimizationEligibility.CanBindSelectFields(selectCtx, tableNames, aliasScope, wherePlan)
             expressionEvaluationContext:DirectFieldScope := aliasScope
         ENDIF
         childCorrelationScope:OutputQuery := NULL
@@ -111,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         childCorrelationScope:CanProbeCorrelation := rootSelect .AND. outerScope == NULL .AND. subquery == NULL .AND. ;
             tableNames:Count == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:GroupByItems:Count == 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)
-        VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := CanOptimizeSubqueries(childCorrelationScope)}
+        VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := SqlOptimizationEligibility.CanOptimize(childCorrelationScope)}
 
         VAR projectionRefresh := PrepareProjectionSubqueries(selectCtx, childCorrelationScope, subqueryResults)
         LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
@@ -173,13 +171,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
             preparationMode, expressionContext:SubqueryResults)
         IF !childCorrelationScope:HasVolatileExpressions .AND. !plan:NeedsPerRowSubqueryRefresh .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
-            plan:CandidateClause := CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
+            plan:CandidateClause := SqlExpressionSafety.CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
         plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
         IF plan:NeedsPerRowSubqueryRefresh
-            plan:Qualification := ScalarQualification(selectCtx:WhereClause, REF plan:ThreeValueWhere, whereFacts, childCorrelationScope)
+            plan:Qualification := SqlExpressionSafety.ScalarQualification(selectCtx:WhereClause, REF plan:ThreeValueWhere, whereFacts, childCorrelationScope)
         ENDIF
         RETURN
 END CLASS

@@ -16,6 +16,7 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ScalarSubquery AS SqlSubqueryExpressionContext
     INTERNAL ContainsSubquery AS LOGIC
+    INTERNAL PROPERTY StableForJoin AS LOGIC GET !SELF:ContainsSubquery .AND. !SELF:ContainsPotentiallyVolatileOperation
     INTERNAL ContainsSqlOperation AS LOGIC
     INTERNAL ContainsFunction AS LOGIC
     INTERNAL ContainsArithmetic AS LOGIC

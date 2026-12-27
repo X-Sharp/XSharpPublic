@@ -106,7 +106,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
         hasVolatileExpressions OUT LOGIC, update AS FoxUpdateContext) AS SqlDmlSources
         aliases := SqlBoundSourceAliases{sourceWorkAreaScope}
-        hasVolatileExpressions := !HasStableDmlExpressions(sourceContext, whereClause, update)
+        hasVolatileExpressions := !SqlExpressionSafety.HasStableDmlExpressions(sourceContext, whereClause, update)
 
         targetInfo:Target := SqlWriteTarget.Open(targetInfo:TargetArea, commandName)
         IF targetInfo:Target == NULL
@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF sourceContext == NULL
             IF hasVolatileExpressions .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
-               HasStableDmlExpressions(NULL, NULL, update) .AND. CanProbeExpression(whereClause, SqlAliasScope{aliases})
+               SqlExpressionSafety.HasStableDmlExpressions(NULL, NULL, update) .AND. SqlExpressionSafety.CanProbeExpression(whereClause, SqlAliasScope{aliases})
                 hasVolatileExpressions := FALSE
             ENDIF
             ValidateDmlColumns(aliases, update, whereClause, NULL)
@@ -174,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // SET expressions can change the rows that qualify for a later target.
             sourceContext:WhereClause := NULL
             IF !hasVolatileExpressions .AND. whereClause != NULL .AND. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
-                VAR candidate := CandidatePredicate(whereClause, SqlAliasScope{aliases})
+                VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, SqlAliasScope{aliases})
                 IF sources:OuterState == NULL .OR. candidate == whereClause
                     sourceContext:WhereClause := candidate
                 ENDIF

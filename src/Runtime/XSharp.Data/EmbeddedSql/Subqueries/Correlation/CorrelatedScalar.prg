@@ -136,13 +136,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOREACH VAR derived IN query:DerivedTables:Values
             IF !IsSimpleInMemorySubquery(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
-               !CanSkipMaterializedExistsProjection(derived) .OR. !CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
+               !CanSkipMaterializedExistsProjection(derived) .OR. !SqlExpressionSafety.CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
                derived:SourceBufferingExpressions:Any({ expr => expr != NULL })
                 RETURN FALSE
             ENDIF
         NEXT
         VAR aliases := SqlAliasScope{query:TableAliases, outerScope:AliasScope}
-        IF !CanSkipPredicate(remainder, aliases) .OR. !HasSafeJoinPredicates(query, aliases, query:TableList:Count > 2)
+        IF !SqlExpressionSafety.CanSkipPredicate(remainder, aliases) .OR. !HasSafeJoinPredicates(query, aliases, query:TableList:Count > 2)
             RETURN FALSE
         ENDIF
         VAR projection := SqlExpressionContext.Unwrap(query:SelectList[0])
@@ -287,7 +287,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF !Object.ReferenceEquals(source, inner)
                 EXIT
             ENDIF
-            IF !HasStableQueryExpressions(branch) .OR. !HasExternalSubqueryReference(branch, scope) .OR. ;
+            IF !SqlExpressionSafety.HasStableQueryExpressions(branch) .OR. !HasExternalSubqueryReference(branch, scope) .OR. ;
                HasExternalSubqueryDependency(aggregate, branch:TableAliases, scope, NULL, FALSE, branch) .OR. ;
                !TryBindCorrelation(branch, scope, FALSE, OUT VAR bound) .OR. bound:Remainder != NULL .OR. ;
                bound:DirectScope == NULL .OR. !SameCorrelationKeys(scan, bound, outer)

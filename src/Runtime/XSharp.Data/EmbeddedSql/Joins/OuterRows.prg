@@ -81,7 +81,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL input := NULL AS ISqlSelectRowSource
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
             !childScope:HasVolatileExpressions .AND. CanFilterJoinSources(selectCtx) .AND. StableJoinSources(selectCtx) .AND. ;
-            (canStream .OR. (HasStableJoinExpressions(selectCtx) .AND. ;
+            (canStream .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. ;
                 HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
         VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, ;
             OUT VAR whereKeys, adaptive .OR. dmlCandidates)
@@ -90,7 +90,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL scope := NULL AS SqlAliasScope
         IF canStream
             scope := runtimeState:DirectFieldScope
-            IF !adaptive .OR. scope == NULL .OR. !IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope)
+            IF !adaptive .OR. scope == NULL .OR. !SqlExpressionSafety.IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope)
                 scope := NULL
             ENDIF
             firstStream := FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed)

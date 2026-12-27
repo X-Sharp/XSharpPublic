@@ -237,6 +237,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             recordCount++
         NEXT
         RETURN
+
+    PRIVATE STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
+        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
+        IF state == SqlTriState.False
+            RETURN FALSE
+        ENDIF
+        PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
+        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
 END CLASS
 
 END NAMESPACE

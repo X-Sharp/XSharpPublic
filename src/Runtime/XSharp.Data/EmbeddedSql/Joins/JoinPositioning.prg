@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR runtimeState := SqlOuterJoinRuntimeState{}
         runtimeState:WorkAreaRecordSnapshot := workAreaSnapshot
 
-        LOCAL nullableSources := ComputeNullableJoinSources(source) AS LOGIC[]
+        LOCAL nullableSources := SqlJoinTreeAnalysis.NullableSources(source) AS LOGIC[]
         LOCAL nullTables := NULL AS Dictionary<STRING,LOGIC>
         IF inheritedNullTables != NULL .AND. inheritedNullTables:Count > 0
             nullTables := Dictionary<STRING,LOGIC>{inheritedNullTables, StringComparer.OrdinalIgnoreCase}

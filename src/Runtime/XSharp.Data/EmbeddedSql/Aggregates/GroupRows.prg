@@ -61,7 +61,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // VFP checks the grouped column before HAVING removes the row.
         // Keep callbacks and subqueries on the accepted-row path.
         VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
-            p:Binding:CheckValues .AND. IsStableForReuse(p:Expression, FALSE) }))
+            p:Binding:CheckValues .AND. SqlExpressionSafety.IsStableForReuse(p:Expression, FALSE) }))
         LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
         LOCAL encoding := NULL AS Encoding

@@ -95,10 +95,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF pair:Op:Type == XTokenType.AND
             VAR left := IndependentOr(pair:Left, aliases)
             IF left != NULL
-                RETURN IIF(IsSafeEarlyExitPredicate(pair:Right, aliases), left, NULL)
+                RETURN IIF(SqlExpressionSafety.IsSafeEarlyExitPredicate(pair:Right, aliases), left, NULL)
             ENDIF
             VAR right := IndependentOr(pair:Right, aliases)
-            IF right != NULL .AND. IsSafeEarlyExitPredicate(pair:Left, aliases)
+            IF right != NULL .AND. SqlExpressionSafety.IsSafeEarlyExitPredicate(pair:Left, aliases)
                 RETURN right
             ENDIF
         ENDIF
@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             // IS NULL can be exact from metadata alone, even for a memo whose value could fail to load.
             IF requireExact .AND. (arm IS SqlIsNullExpressionContext .OR. arm IS SqlLogicExpressionContext) .AND. ;
-               !IsSafeEarlyExitPredicate(arm, aliases)
+               !SqlExpressionSafety.IsSafeEarlyExitPredicate(arm, aliases)
                 RETURN FALSE
             ENDIF
             VAR bitmap := QueryOptimizer.TryEvaluateExpression(arm, IIF(left, leftCount, rightCount), aliases, TRUE, table, OUT VAR exact, OUT VAR _)
@@ -222,7 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
         plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN !selectCtx:HasNestedJoinGroups .AND. !HasOuterJoin(selectCtx) .AND. ;
-            HasStableJoinExpressions(selectCtx, plan)
+            SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan)
 END CLASS
 
 END NAMESPACE

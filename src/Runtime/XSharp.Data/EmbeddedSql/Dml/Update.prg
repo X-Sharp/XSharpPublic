@@ -92,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
         targetSourceIndex AS INT) AS VOID
         IF sourceContext:HasNestedJoinGroups
-            VAR targetNullable := IsUpdateTargetNullable(sourceContext:FromRoot, targetSourceIndex, ;
+            VAR targetNullable := SqlJoinTreeAnalysis.IsSourceNullable(sourceContext:FromRoot, targetSourceIndex, ;
                 FALSE, OUT VAR targetFound, OUT VAR targetInFullJoin)
             IF targetInFullJoin
                 THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
@@ -186,13 +186,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         FOREACH VAR table IN scalar:Subquery:TableList
-            IF !CanBindSubquerySource(SqlWorkarea.TryGetRdd(table))
+            IF !SqlSourceStability.CanBindFields(SqlWorkarea.TryGetRdd(table))
                 RETURN FALSE
             ENDIF
         NEXT
         IF sources != NULL
             FOREACH VAR source IN sources:Rdds
-                IF !CanBindSubquerySource(source)
+                IF !SqlSourceStability.CanBindFields(source)
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -308,60 +308,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD IsUpdateTargetNullable(node AS FoxSelectFromNode, targetSourceIndex AS INT, ;
-        inheritedNullable AS LOGIC, targetFound OUT LOGIC, targetInFullJoin OUT LOGIC) AS LOGIC
-        targetFound := FALSE
-        targetInFullJoin := FALSE
-        IF node == NULL
-            RETURN FALSE
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            targetFound := node:LeafIndex == targetSourceIndex
-            RETURN inheritedNullable .AND. targetFound
-        ENDIF
-
-        NullableJoinInputs(node:JoinKind, inheritedNullable, OUT VAR leftNullable, OUT VAR rightNullable)
-        LOCAL nullableLeft := IsUpdateTargetNullable(node:LeftNode, targetSourceIndex, ;
-            leftNullable, OUT VAR leftFound, OUT VAR leftFull) AS LOGIC
-        LOCAL nullableRight := IsUpdateTargetNullable(node:RightNode, targetSourceIndex, ;
-            rightNullable, OUT VAR rightFound, OUT VAR rightFull) AS LOGIC
-        targetFound := leftFound .OR. rightFound
-        targetInFullJoin := leftFull .OR. rightFull .OR. ;
-            (node:JoinKind == FoxSelectJoinKind.Full .AND. targetFound)
-        RETURN nullableLeft .OR. nullableRight
-
     PRIVATE STATIC METHOD IsUnmatchedRightJoinTargetInNode(node AS FoxSelectFromNode, ;
         targetSourceIndex AS INT, sourceRow AS LONG[]) AS LOGIC
         IF node == NULL .OR. node:Kind == FoxSelectFromNodeKind.Source
             RETURN FALSE
         ENDIF
         IF node:JoinKind == FoxSelectJoinKind.Right .AND. ;
-           JoinNodeContainsSource(node:RightNode, targetSourceIndex) .AND. ;
-           JoinNodeIsNullExtended(node:LeftNode, sourceRow)
+           SqlJoinTreeAnalysis.ContainsSource(node:RightNode, targetSourceIndex) .AND. ;
+           SqlJoinTreeAnalysis.IsNullExtended(node:LeftNode, sourceRow)
             RETURN TRUE
         ENDIF
         RETURN IsUnmatchedRightJoinTargetInNode(node:LeftNode, targetSourceIndex, sourceRow) .OR. ;
                IsUnmatchedRightJoinTargetInNode(node:RightNode, targetSourceIndex, sourceRow)
-
-    PRIVATE STATIC METHOD JoinNodeContainsSource(node AS FoxSelectFromNode, sourceIndex AS INT) AS LOGIC
-        IF node == NULL
-            RETURN FALSE
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            RETURN node:LeafIndex == sourceIndex
-        ENDIF
-        RETURN JoinNodeContainsSource(node:LeftNode, sourceIndex) .OR. ;
-               JoinNodeContainsSource(node:RightNode, sourceIndex)
-
-    PRIVATE STATIC METHOD JoinNodeIsNullExtended(node AS FoxSelectFromNode, sourceRow AS LONG[]) AS LOGIC
-        IF node == NULL
-            RETURN TRUE
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            RETURN sourceRow[node:LeafIndex + 1] == 0
-        ENDIF
-        RETURN JoinNodeIsNullExtended(node:LeftNode, sourceRow) .AND. ;
-               JoinNodeIsNullExtended(node:RightNode, sourceRow)
 
 END CLASS
 

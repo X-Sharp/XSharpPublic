@@ -95,7 +95,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             adjacent := SqlExpressionContext.Unwrap(pair:Right)
             leading := SqlExpressionContext.Unwrap(pair:Left)
         ENDDO
-        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
+        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlExpressionSafety.CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
         ENDIF
         VAR term := QueryOptimizer.SelectPoints(leading, NULL, scope:AliasScope, rdd)
@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR leaves := List<SqlExpressionContext>{2}
             leaves:Add(leading)
             IF leading IS SqlCompareExpressionContext .AND. adjacent IS SqlCompareExpressionContext .AND. ;
-               CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
+               SqlExpressionSafety.CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
                 leaves:Add(adjacent)
             ENDIF
             VAR terms := QueryOptimizer.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
@@ -272,7 +272,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases}{DirectFieldScope := scan:DirectScope})
-                VAR candidate := CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
+                VAR candidate := SqlExpressionSafety.CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
                 VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
                     innerAliases, innerRdd, recordCount, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()

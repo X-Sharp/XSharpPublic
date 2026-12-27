@@ -28,7 +28,7 @@ INTERNAL ENUM SqlPredicateUse
     MEMBER EarlyExit
 END ENUM
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlExpressionSafety
 
     PRIVATE STATIC METHOD IsZeroArgDeleted(callExpr AS SqlFunctionCallExpressionContext) AS LOGIC
         RETURN callExpr:FunctionToken != NULL .AND. callExpr:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
@@ -36,7 +36,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // VFP qualifies rows with independent AND terms before checking scalar cardinality,
     // even when the scalar comes first. UNKNOWN must still reach the subquery.
-    PRIVATE STATIC METHOD ScalarQualification(expression AS SqlExpressionContext, plan REF SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD ScalarQualification(expression AS SqlExpressionContext, plan REF SqlExpressionPlan, ;
         facts AS SqlExpressionFacts, scope AS SqlCorrelationScope) AS SqlExpressionPlan
         IF facts:ScalarSubquery == NULL .OR. scope:HasVolatileExpressions .OR. plan:Kind != SqlExpressionPlanKind.AndOp
             RETURN NULL
@@ -68,18 +68,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
-        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
-        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
-        IF state == SqlTriState.False
-            RETURN FALSE
-        ENDIF
-        PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
-        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
-
     // A single-table index can prove an atomic predicate directly. When combining
     // predicates or moving them across a join, also prove what can be skipped.
-    PRIVATE STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD CandidatePredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         results := NULL AS SqlSubqueryResultStore, singleTable := FALSE AS LOGIC) AS SqlExpressionContext
         VAR predicate := SqlExpressionContext.Unwrap(expression)
         IF singleTable .AND. !(predicate IS SqlLogicExpressionContext) .AND. ;
@@ -96,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Only relax the statement WHERE gate for an operand with a matching whole key.
     // Opaque terms remain volatile for reuse, early exit and join planning.
-    PRIVATE STATIC METHOD CanProbeExpression(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
+    INTERNAL STATIC METHOD CanProbeExpression(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair
             RETURN (CanSkipPredicate(pair:Left, aliases) .OR. CanProbeExpression(pair:Left, aliases)) .AND. ;
@@ -148,7 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN IIF(CanSkipPredicate(expression, aliases, SqlPredicateUse.Prefix), expression, NULL)
 
-    PRIVATE STATIC METHOD CanSkipPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD CanSkipPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         purpose := SqlPredicateUse.Candidate AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression == NULL
@@ -237,7 +228,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Candidate pruning must not skip or duplicate calls whose behavior may be
     // observable. Opaque macro expressions and function calls therefore keep
     // the full scan/recheck path, even when another conjunct is indexable.
-    PRIVATE STATIC METHOD ContainsPotentiallyVolatileExpression(expression AS SqlExpressionContext) AS LOGIC
+    INTERNAL STATIC METHOD ContainsPotentiallyVolatileExpression(expression AS SqlExpressionContext) AS LOGIC
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
     END METHOD
 
@@ -245,7 +236,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD IsSafeEarlyExitPredicate(expression AS SqlExpressionContext, aliases AS SqlAliasScope) AS LOGIC
         RETURN CanSkipPredicate(expression, aliases, SqlPredicateUse.EarlyExit)
 
-    PRIVATE STATIC METHOD SafeOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD SafeOperandType(expression AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse, results := NULL AS SqlSubqueryResultStore) AS STRING
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext VAR literal
@@ -254,10 +245,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF purpose == SqlPredicateUse.Prefix .AND. literal:Token:Type == XTokenType.NULL
                 RETURN NULL
             ENDIF
-            RETURN InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
+            RETURN SqlEngine.InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlNameExpressionContext VAR name .AND. ;
                name:IsMemoryVariable(aliases)
-            RETURN InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
+            RETURN SqlEngine.InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlPrefixExpressionContext .AND. ;
                SqlExpressionAnalysis.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
             RETURN "N"
@@ -295,7 +286,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN field:FieldTypeStr
 
-    PRIVATE STATIC METHOD HasStableDmlExpressions(source AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD HasStableDmlExpressions(source AS FoxSelectContext, whereClause AS SqlExpressionContext, ;
         update AS FoxUpdateContext) AS LOGIC
         IF !IsStableForReuse(whereClause, TRUE, TRUE) .OR. ;
            (source != NULL .AND. !HasStableQueryExpressions(source, SqlReuseScope.Statement))
@@ -312,9 +303,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Inspect siblings before preparing any one of them. A correlated cache key
     // cannot account for an additional nested dependency in the same scope.
-    PRIVATE STATIC METHOD HasStableQueryExpressions(query AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD HasStableQueryExpressions(query AS FoxSelectContext, ;
         scope := SqlReuseScope.Correlated AS SqlReuseScope, existsOnly := FALSE AS LOGIC) AS LOGIC
-        VAR skipProjection := existsOnly .AND. CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
+        VAR skipProjection := existsOnly .AND. SqlOptimizationEligibility.CanUseSubqueryOutput(query, SqlInMemorySubqueryKind.Exists)
         IF SqlBranchExpressions.Any(query, query:WhereClause, { expr, allowAliases => ;
             !IsStableForReuse(expr, scope != SqlReuseScope.Correlated, ;
                 scope == SqlReuseScope.Statement .AND. expr == query:WhereClause) .AND. ;
@@ -339,7 +330,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD IsStableForReuse(expression AS SqlExpressionContext, inspectNested AS LOGIC, ;
+    INTERNAL STATIC METHOD IsStableForReuse(expression AS SqlExpressionContext, inspectNested AS LOGIC, ;
         allowDeleted := FALSE AS LOGIC) AS LOGIC
         IF expression == NULL
             RETURN TRUE

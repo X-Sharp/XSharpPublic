@@ -39,7 +39,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state AS SqlOuterJoinRuntimeState) AS ISqlSelectRowSource
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
-        CollectJoinNodeLeaves(node:RightNode, query, rightLeaves, rightTables)
+        SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, query, rightLeaves, rightTables)
         VAR rightIndex := rightLeaves[0]
         VAR leftTables := query:TableList:GetRange(0, rightIndex)
         VAR rightTable := rightTables[0]
@@ -187,21 +187,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN bundle
 
     // Report null extension inside this operand, excluding the join that consumes it.
-    PRIVATE STATIC METHOD CollectJoinNodeLeaves(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
-        leafIndices AS List<INT>, tableNames AS List<STRING>) AS LOGIC
-        IF node == NULL
-            RETURN FALSE
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            leafIndices:Add(node:LeafIndex)
-            tableNames:Add((STRING)selectCtx:TableList[node:LeafIndex])
-            RETURN FALSE
-        ENDIF
-        VAR leftNullable := CollectJoinNodeLeaves(node:LeftNode, selectCtx, leafIndices, tableNames)
-        VAR rightNullable := CollectJoinNodeLeaves(node:RightNode, selectCtx, leafIndices, tableNames)
-        RETURN leftNullable .OR. rightNullable .OR. ;
-            (node:JoinKind != FoxSelectJoinKind.Inner .AND. node:JoinKind != FoxSelectJoinKind.Cross)
-
     PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
         compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlJoinHashLookup
@@ -277,10 +262,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR leftLeaves := List<INT>{}
         VAR leftTables := List<STRING>{}
-        VAR leftNullable := CollectJoinNodeLeaves(node:LeftNode, selectCtx, leftLeaves, leftTables)
+        VAR leftNullable := SqlJoinTreeAnalysis.CollectLeaves(node:LeftNode, selectCtx, leftLeaves, leftTables)
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
-        VAR rightNullable := CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
+        VAR rightNullable := SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
         VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
         LOCAL onKeys := NULL AS SqlExpressionContext
         IF !physicalRecordOrder .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;

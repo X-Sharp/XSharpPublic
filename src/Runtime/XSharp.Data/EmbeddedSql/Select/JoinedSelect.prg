@@ -33,7 +33,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
            !source:HasNestedJoinGroups
             VAR directScope := SqlAliasScope{source:TableAliases}
-            IF CanBindSelectFields(source, state:TableNames, directScope)
+            IF SqlOptimizationEligibility.CanBindSelectFields(source, state:TableNames, directScope)
                 runtimeState:DirectFieldScope := directScope
             ENDIF
         ENDIF

@@ -18,7 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD StableDmlTarget(target AS IRdd) AS LOGIC
-        RETURN DbTransactionManager.CurrentLevel == 0 .AND. CanBindSubquerySource(target) .AND. ;
+        RETURN DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.CanBindFields(target) .AND. ;
             target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
             target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
 
@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
         VAR scope := plan:OuterScope
         VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
-        IF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. CanOptimizeSubqueries(scope) .AND. StableDmlTarget(target)
+        IF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
             context:DirectFieldScope := scope:AliasScope
         ENDIF
         RETURN context
@@ -48,7 +48,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CheckInitialPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         predicate := NULL AS SqlExpressionPlan) AS VOID
-        IF !CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
+        IF !SqlExpressionSafety.CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
             predicate ??= SqlExpressionExecutor.CompilePredicate(expression, SqlExpressionEvaluationContext{scope, NULL, NULL, NULL})
             MatchesPredicate(predicate)
         ENDIF
@@ -70,8 +70,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             plan:WhereNeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, ;
                 mode, plan:SubqueryResults)
         ENDIF
-        IF !hasSetSubquery .AND. !plan:WhereNeedsSubqueryRefresh .AND. CanOptimizeSubqueries(plan:OuterScope)
-            VAR candidate := CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
+        IF !hasSetSubquery .AND. !plan:WhereNeedsSubqueryRefresh .AND. SqlOptimizationEligibility.CanOptimize(plan:OuterScope)
+            VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
                 plan:OuterScope:AliasScope:Count == 1)
             IF evaluationContext:NullExtendedTables == NULL .OR. candidate == whereClause
                 plan:CandidateClause := candidate
@@ -82,7 +82,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             CheckInitialPredicate(whereClause, plan:OuterScope:AliasScope, plan:WherePlan)
         ENDIF
         IF plan:WhereNeedsSubqueryRefresh
-            plan:Qualification := ScalarQualification(whereClause, REF plan:WherePlan, plan:WhereFacts, plan:OuterScope)
+            plan:Qualification := SqlExpressionSafety.ScalarQualification(whereClause, REF plan:WherePlan, plan:WhereFacts, plan:OuterScope)
         ENDIF
         RETURN
 

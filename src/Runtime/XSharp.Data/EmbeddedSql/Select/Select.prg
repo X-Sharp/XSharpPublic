@@ -87,11 +87,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
             VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery, OutputPlan := unionOutput}
-            IF subquery != NULL .AND. !CanUseSubqueryOutput(selectCtx, subquery:Kind)
+            IF subquery != NULL .AND. !SqlOptimizationEligibility.CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
             VAR hasVolatileExpressions := outerScope?:HasVolatileExpressions == TRUE .OR. ;
-                !HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
+                !SqlExpressionSafety.HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             derivedScope:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)

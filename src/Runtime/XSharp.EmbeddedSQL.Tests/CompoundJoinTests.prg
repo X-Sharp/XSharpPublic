@@ -36,6 +36,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InheritedJoinNulls(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR qa_left (id I)
+                INSERT INTO qa_left VALUES (1)
+                INSERT INTO qa_left VALUES (2)
+                INSERT INTO qa_left VALUES (3)
+                CREATE CURSOR qa_mid (id I)
+                INSERT INTO qa_mid VALUES (1)
+                CREATE CURSOR qa_right (id I)
+                INSERT INTO qa_right VALUES (1)
+                INSERT INTO qa_right VALUES (2)
+                SELECT a.id, NVL(b.id,0) AS midid, NVL(c.id,0) AS rid ;
+                    FROM qa_left a LEFT JOIN (qa_mid b RIGHT JOIN qa_right c ON b.id=c.id) ON a.id=c.id ;
+                    WHERE b.id IS NULL OR c.id=1 ORDER BY a.id INTO CURSOR qa_out
+                VerifyTable(3, "Inherited and local NULLs", TRUE, {{1,1,1},{2,0,2},{3,0,0}})
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD PreserveAfterOn(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR cj_left (id I)

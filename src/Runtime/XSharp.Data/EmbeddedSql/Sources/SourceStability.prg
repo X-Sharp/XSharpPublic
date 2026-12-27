@@ -36,6 +36,9 @@ INTERNAL STATIC CLASS SqlSourceStability
             !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
             (rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .OR. HasStableFields(rdd)) .AND. ;
             !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))
+
+    INTERNAL STATIC METHOD CanBindFields(rdd AS IRdd) AS LOGIC
+        RETURN HasStableFields(rdd) .AND. IsStableFieldSource(rdd)
 END CLASS
 
 END NAMESPACE

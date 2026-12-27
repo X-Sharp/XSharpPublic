@@ -142,10 +142,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL expression := SqlExpressionContext.Unwrap(selectCtx:WhereClause) AS SqlExpressionContext
         IF !(expression IS SqlLogicExpressionContext VAR disjunction) .OR. disjunction:Op:Type != XTokenType.OR .OR. ;
            !(SqlExpressionContext.Unwrap(disjunction:Left) IS SqlCompareExpressionContext) .OR. ;
-           ContainsPotentiallyVolatileExpression(disjunction:Right)
+           SqlExpressionSafety.ContainsPotentiallyVolatileExpression(disjunction:Right)
             RETURN NULL
         ENDIF
-        IF ContainsVolatileSelectOutput(selectCtx)
+        IF SqlQueryFacts.HasVolatileOutput(selectCtx)
             RETURN NULL
         ENDIF
 
@@ -376,8 +376,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
             aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableFieldSource(rdd) .AND. ;
-            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !HasVolatileOutput(query, plan) .AND. ;
-            !HasVolatileTop(query, plan)
+            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlQueryFacts.HasVolatileOutput(query, plan) .AND. ;
+            !SqlQueryFacts.HasVolatileTop(query, plan)
 
     PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;

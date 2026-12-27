@@ -24,7 +24,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Finish ON checks before replacing an existing target or applying unordered TOP.
         IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
            SqlWorkarea.TryGetRdd(SelectResultAlias(query)) != NULL .OR. ;
-           !HasStableJoinExpressions(query) .OR. ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !SqlQueryFacts.HasStableJoinExpressions(query) .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN FALSE
         ENDIF
         FOREACH VAR rdd IN rdds
@@ -37,37 +37,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD HasSafeJoinPredicates(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         checkOperands AS LOGIC, purpose := SqlPredicateUse.EarlyExit AS SqlPredicateUse) AS LOGIC
         FOREACH VAR joinContext IN query:Joins
-            IF !CanSkipPredicate(joinContext:OnClause, aliases, purpose)
+            IF !SqlExpressionSafety.CanSkipPredicate(joinContext:OnClause, aliases, purpose)
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN !checkOperands .OR. (query:FromRoot != NULL .AND. ;
-            JoinOperandsInScope(query:FromRoot, query, aliases, OUT VAR _, OUT VAR _))
-
-    // A streamed parent must never reposition a different operand to evaluate ON.
-    PRIVATE STATIC METHOD JoinOperandsInScope(node AS FoxSelectFromNode, query AS FoxSelectContext, ;
-        aliases AS SqlAliasScope, first OUT INT, last OUT INT) AS LOGIC
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            first := node:LeafIndex
-            last := first
-            RETURN TRUE
-        ENDIF
-        VAR leftValid := JoinOperandsInScope(node:LeftNode, query, aliases, OUT first, OUT VAR _)
-        IF !JoinOperandsInScope(node:RightNode, query, aliases, OUT VAR _, OUT last) .OR. !leftValid
-            RETURN FALSE
-        ENDIF
-        IF node:OnClause != NULL
-            FOREACH VAR dependency IN node:OnClause:GetTableDependencies(aliases)
-                LOCAL i := first AS INT
-                DO WHILE i <= last .AND. !String.Equals((STRING)query:TableList[i], dependency, StringComparison.OrdinalIgnoreCase)
-                    i++
-                ENDDO
-                IF i > last
-                    RETURN FALSE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN TRUE
+            SqlJoinTreeAnalysis.OperandsInScope(query:FromRoot, query, aliases, OUT VAR _, OUT VAR _))
 
     PRIVATE STATIC METHOD MayUseJoinIndex(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
         leftTables AS IList<STRING>, rightTable AS STRING, whereKeys AS SqlExpressionContext, ;

@@ -304,8 +304,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             lookup:HasOtherKeys := keyPairs:Count > 1
             IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. input:DirectScope == NULL .OR. ;
                !CanFilterJoinSources(query) .OR. !StableJoinSources(query) .OR. ;
-               !IsSafeEarlyExitPredicate(input:OnClause, input:DirectScope) .OR. ;
-               !IsSafeEarlyExitPredicate(input:WhereClause, input:DirectScope))
+               !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:OnClause, input:DirectScope) .OR. ;
+               !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:WhereClause, input:DirectScope))
                 RETURN lookup
             ENDIF
             VAR field := JoinProbeField(pair, input:DirectScope, innerRdd, innerFieldPos, tagOrder, probes)
@@ -327,7 +327,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN probes[0]:Lookup
         ENDIF
         // A volatile projection can change later matches after a hash has been built.
-        IF hashThreshold > 0 .AND. (probes:Count != keyPairs:Count .OR. ContainsVolatileSelectOutput(query))
+        IF hashThreshold > 0 .AND. (probes:Count != keyPairs:Count .OR. SqlQueryFacts.HasVolatileOutput(query))
             hashThreshold := 0
         ENDIF
         RETURN ChooseJoinIndex(probes, SqlWorkarea.TryGetRdd(input:OuterTables[0]), innerRdd, getOuterRecords, hashThreshold, prefix)

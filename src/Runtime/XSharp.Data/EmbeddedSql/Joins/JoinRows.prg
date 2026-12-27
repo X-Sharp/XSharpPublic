@@ -40,6 +40,10 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
         SELF:OuterCandidates := outerCandidates
         RETURN
 
+    INTERNAL METHOD ReleaseLookup() AS VOID
+        SELF:_hashLookup?:Dispose()
+        RETURN
+
     INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
         innerRecNo := 0
@@ -97,7 +101,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
         ENDDO
 END CLASS
 
-INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
+INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource, IDisposable
     PRIVATE _outerRdd AS IRdd
     PRIVATE _innerRdd AS IRdd
     PRIVATE _cursor AS SqlTwoTableJoinCursor
@@ -108,6 +112,10 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(tables[0], "two-table join outer source")
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(tables[1], "two-table join inner source")
         SELF:_cursor := cursor
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:_cursor:ReleaseLookup()
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
@@ -143,7 +151,7 @@ END CLASS
 
 // Each step owns the position of its right operand. The left input stays
 // positioned until all its matches have been consumed.
-INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
+INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource, IDisposable
     PRIVATE CONST BufferLimit := 256 AS INT
     PRIVATE _left AS ISqlSelectRowSource
     PRIVATE _query AS FoxSelectContext
@@ -355,6 +363,13 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN matches ?? SELF:IndexLookup:ReadMatches(outerKey, normalizedKey, key)
 
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:HashLookup?:Dispose()
+        SELF:_matchedRight?:Dispose()
+        SELF:RightRows?:Dispose()
+        (SELF:_left ASTYPE IDisposable)?:Dispose()
+        RETURN
+
     PRIVATE METHOD TryHashMatches() AS IReadOnlyList<LONG>
         SELF:HashLookup := SELF:BuildHash()
         SELF:BuildHash := NULL
@@ -374,6 +389,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                     SELF:PrepareRight(SELF, !SELF:_finishedLeft)
                     SELF:PrepareRight := NULL
                     IF SELF:_preserveRight .AND. SELF:RightRows != NULL
+                        SELF:_matchedRight?:Dispose()
                         SELF:_matchedRight := SqlMatchedRecords{SELF:RightRows:Count}
                     ELSEIF !SELF:_preserveRight .AND. SELF:HashLookup != NULL
                         // Only the unmatched pass still needs the complete record list.
@@ -449,7 +465,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
-INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
+INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource, IDisposable
     PRIVATE _tables AS IList<STRING>
     PRIVATE _tableRdds AS IRdd[]
     PRIVATE _rows AS SqlTupleRows
@@ -478,6 +494,11 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         SELF:_continuation := continuation
         RETURN
 
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:_rows?:Dispose()
+        (SELF:_continuation ASTYPE IDisposable)?:Dispose()
+        RETURN
+
     INTERNAL METHOD FilterRecords(matches AS List<LONG>) AS VOID
         // Keep only unseen candidates. BufferLeft still needs the original driving list for estimates.
         matches:RemoveAll({ rec => SELF:_records:BinarySearch(rec) < SELF:_index })
@@ -499,6 +520,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
             RETURN TRUE
         ENDIF
         IF SELF:_rows == NULL .OR. SELF:_index >= SELF:_rows:Count
+            SELF:_rows?:Dispose()
             SELF:_rows := NULL
             RETURN SELF:_continuation != NULL .AND. SELF:_continuation:MoveNext()
         ENDIF

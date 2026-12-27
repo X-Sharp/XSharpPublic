@@ -195,11 +195,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF input != NULL
             IF order != NULL
                 IF order:Restore
+                    VAR stream := input ASTYPE IDisposable
                     IF !RestoreJoinOrder(input, written:TableList, rows, tableRdds[1], sourceRecords[1])
+                        rows:Dispose()
+                        stream?:Dispose()
                         // Nothing was emitted. Retry the original stream once, without speculation.
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderFallbacks)
                         RETURN BuildLeftJoinRows(written, FALSE, runtimeState, NULL, TRUE, NULL, FALSE)
                     ENDIF
+                    stream?:Dispose()
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderRestores)
                     input := SqlSelectOuterRows{written:TableList, runtimeState, rows}
                 ENDIF
@@ -272,7 +276,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR rightTableName := sources:Names[joinIndex + 2]
         VAR rightRdd := sources:Rdds[joinIndex + 2]
         VAR joinedRows := SqlTupleRows{}
-        VAR matchedRightRecords := IIF(preserveRight, SqlMatchedRecords{}, NULL)
+        USING VAR matchedRightRecords := IIF(preserveRight, SqlMatchedRecords{}, NULL)
         FOREACH VAR leftRow IN rows
             LOCAL foundMatch := FALSE AS LOGIC
             PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
@@ -302,6 +306,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             AppendUnmatchedRightJoinRows(sources:Names:Length, joinIndex, rightRecords, ;
                 matchedRightRecords, joinedRows, output)
         ENDIF
+        rows:Dispose()
+        lookup:HashLookup?:Dispose()
         RETURN joinedRows
 
     PRIVATE STATIC METHOD GetOrCollectJoinSourceRecords(sourceRecords AS List<LONG>[], sourceIndex AS INT, ;

@@ -23,18 +23,18 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     PRIVATE _memory AS INT64
     PRIVATE _disk AS INT64
     PRIVATE _disposed AS LOGIC
+    PRIVATE _failures AS List<Exception>
     INTERNAL PROPERTY Memory AS INT64 GET SELF:_memoryLimit - SELF:_memory
     INTERNAL PROPERTY Disk AS INT64 GET SELF:_diskLimit - SELF:_disk
     [ThreadStatic];
     INTERNAL STATIC Fault AS Action<STRING>
 
-    INTERNAL STATIC PROPERTY HashStorage AS SqlTemporaryStorage GET IIF(Current != NULL .AND. ;
+    INTERNAL STATIC PROPERTY SpillEnabled AS LOGIC GET Current != NULL .AND. ;
         RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. RuntimeState.SqlTemporaryIndexMemoryLimit > 0 .AND. ;
-        RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), Current, NULL)
+        RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
 
     INTERNAL STATIC METHOD NewResource() AS SqlTemporaryResource
-        VAR storage := HashStorage
-        RETURN IIF(storage == NULL, NULL, SqlTemporaryResource{storage})
+        RETURN IIF(SpillEnabled, SqlTemporaryResource{Current}, NULL)
 
     INTERNAL METHOD Resize(previous AS INT64, bytes AS INT64) AS LOGIC
         IF bytes < 0 .OR. bytes - previous > SELF:Memory
@@ -68,8 +68,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
 
     PRIVATE METHOD ChargeDisk(bytes AS INT64) AS VOID
         SELF:_disk += bytes
-        SqlOptimizationDiagnostics.TemporaryPeakDisk := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakDisk, ;
-            SELF:_disk)
+        SqlOptimizationDiagnostics.TemporaryPeakDisk := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakDisk, SELF:_disk)
         RETURN
 
     INTERNAL METHOD Grow(scratch AS SqlTemporaryFile, bytes AS INT64) AS VOID
@@ -85,8 +84,18 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     INTERNAL METHOD Release(scratch AS SqlTemporaryFile) AS VOID
         IF !SELF:_disposed .AND. SELF:_files:Remove(scratch)
             SELF:_disk -= scratch:Bytes
-            scratch:Stream:Dispose()
+            SELF:Close(scratch)
         ENDIF
+        RETURN
+
+    PRIVATE METHOD Close(scratch AS SqlTemporaryFile) AS VOID
+        TRY
+            scratch:Stream:Dispose()
+            Fault?:Invoke("close")
+        CATCH failure AS Exception
+            // Report cleanup failures alongside any execution error.
+            SqlCleanup.RecordFailure(REF SELF:_failures, failure)
+        END TRY
         RETURN
 
     PUBLIC METHOD Dispose() AS VOID
@@ -96,18 +105,12 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
         SELF:_disposed := TRUE
         Current := SELF:_previous
         IF SELF:_files != NULL
-            LOCAL failures := NULL AS List<Exception>
             FOREACH VAR scratch IN SELF:_files
-                TRY
-                    scratch:Stream:Dispose()
-                    Fault?:Invoke("close")
-                CATCH failure AS Exception
-                    SqlCleanup.RecordFailure(REF failures, failure)
-                END TRY
+                SELF:Close(scratch)
             NEXT
             SELF:_files:Clear()
-            SqlCleanup.ThrowFailures(failures, NULL)
         ENDIF
+        SqlCleanup.ThrowFailures(SELF:_failures, NULL)
         RETURN
 END CLASS
 

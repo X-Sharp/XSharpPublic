@@ -61,7 +61,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         // Self-joins and correlated subqueries must see the rows as they were before deletion.
         VAR defer := sources != NULL .OR. plan:HasCorrelatedSubquery
-        VAR pending := IIF(defer .AND. SqlTemporaryStorage.HashStorage != NULL, SqlDeleteMatches{}, NULL)
+        USING VAR pending := IIF(defer .AND. SqlTemporaryStorage.SpillEnabled, SqlDeleteMatches{}, NULL)
         VAR matches := IIF(defer .AND. pending == NULL, List<LONG>{}, NULL)
         LOCAL dense := NULL AS RecordBitmap
         // At one match per word, a bitmap fits in the space already used by the list.

@@ -16,57 +16,9 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-// Grouped rows have dense zero-based ordinals. Physical records can be sparse.
-INTERNAL SEALED CLASS SqlMatchedRecords
-    PRIVATE INITONLY _resource := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
-    PRIVATE INITONLY _bits AS System.Collections.BitArray
-    PRIVATE INITONLY _records AS HashSet<LONG>
-    PRIVATE INITONLY _index AS SqlHashIndex
-    PRIVATE _key AS USUAL[]
-
-    INTERNAL CONSTRUCTOR(count := -1 AS INT, records := NULL AS IList<LONG>)
-        VAR storage := SELF:_resource
-        IF count >= 0 .AND. (storage == NULL .OR. storage:Reserve((count >> 3) + 32))
-            SELF:_bits := System.Collections.BitArray{count}
-        ELSEIF storage == NULL
-            SELF:_records := IIF(records == NULL, HashSet<LONG>{}, HashSet<LONG>{records})
-        ELSE
-            SELF:_index := SqlHashIndex{}
-            SELF:_key := USUAL[]{1}
-            IF records != NULL
-                FOREACH VAR record IN records
-                    SELF:Add(record)
-                NEXT
-            ENDIF
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD Add(record AS LONG) AS VOID
-        IF SELF:_bits != NULL
-            SELF:_bits[record] := TRUE
-        ELSEIF SELF:_records != NULL
-            SELF:_records:Add(record)
-        ELSE
-            SELF:_key[1] := record
-            IF SELF:_index:Add(SELF:_key)
-                SELF:_key := USUAL[]{1}
-            ENDIF
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD Contains(record AS LONG) AS LOGIC
-        IF SELF:_bits != NULL
-            RETURN SELF:_bits[record]
-        ELSEIF SELF:_records != NULL
-            RETURN SELF:_records:Contains(record)
-        ENDIF
-        SELF:_key[1] := record
-        RETURN SELF:_index:Contains(SELF:_key)
-END CLASS
-
 // Buckets preserve incoming order. Flat joins store physical record numbers
 // and grouped joins store zero-based positions in the right subtree.
-INTERNAL CLASS SqlJoinHashLookup
+INTERNAL CLASS SqlJoinHashLookup IMPLEMENTS IDisposable
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE INITONLY _countOnly AS LOGIC
@@ -104,8 +56,12 @@ INTERNAL CLASS SqlJoinHashLookup
         ENDIF
         RETURN bucket
 
-    INTERNAL METHOD Discard() AS VOID
+    PUBLIC METHOD Dispose() AS VOID
         SELF:_index:Discard()
+        RETURN
+
+    INTERNAL METHOD Discard() AS VOID
+        SELF:Dispose()
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
         RETURN
 
@@ -287,6 +243,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR outerRdd := SqlWorkarea.TryGetRdd(input:OuterTables[0])
             leftBuilt := SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, getOuterRecords) })
             IF !leftBuilt
+                lookup:Dispose()
                 lookup := SqlJoinHashLookup{outerKeyPlans, countOnly}
             ENDIF
             IF filterInner != NULL
@@ -330,6 +287,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             lookup:Discard()
             RETURN NULL
         CATCH failure AS Exception
+            lookup:Dispose()
             IF SqlErrors.IsFatalOrStorageException(failure)
                 THROW
             ENDIF

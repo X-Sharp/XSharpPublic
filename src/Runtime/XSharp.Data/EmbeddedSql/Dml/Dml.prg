@@ -39,7 +39,7 @@ INTERNAL CLASS SqlDmlPlan
         SELF:WhereFacts := SqlExpressionAnalysis.Analyze(whereClause)
 END CLASS
 
-INTERNAL CLASS SqlDmlSources
+INTERNAL CLASS SqlDmlSources IMPLEMENTS IDisposable
     INTERNAL Context AS FoxSelectContext
     INTERNAL TargetIndex AS INT
     INTERNAL Adaptive AS LOGIC
@@ -56,6 +56,16 @@ INTERNAL CLASS SqlDmlSources
 
     INTERNAL PROPERTY Count AS INT GET IIF(SELF:Records != NULL, SELF:Records:Count, ;
         IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows?:Count ?? SELF:Lookup:KeyCount))
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Lookup?:Dispose()
+        SELF:Rows?:Dispose()
+        IF SELF:ByTarget != NULL
+            FOREACH VAR rows IN SELF:ByTarget:Values
+                rows:Dispose()
+            NEXT
+        ENDIF
+        RETURN
 
     INTERNAL METHOD AddRow(row AS LONG[], firstOnly AS LOGIC, keys := NULL AS List<SqlExpressionPlan>) AS VOID
         VAR rows := SELF:Rows
@@ -109,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR targetName := IIF(updating, updateContext:TableName, deleteContext:TableName)
             VAR whereClause := IIF(updating, updateContext:WhereClause, deleteContext:WhereClause)
             VAR targetInfo := ResolveDmlTarget(targetName, sourceContext, commandName, updating)
-            VAR sources := PrepareDmlSources(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
+            USING VAR sources := PrepareDmlSources(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
                 whereClause, derivedScope, sourceWorkAreaScope, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
             LOCAL affected AS LONG
             IF updating

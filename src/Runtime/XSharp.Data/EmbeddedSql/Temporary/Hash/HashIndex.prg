@@ -23,8 +23,8 @@ INTERNAL SEALED CLASS SqlHashIndex
 
     INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
         SELF:_comparer := comparer ?? SqlEqualityKeyComparer{}
-        VAR storage := SqlTemporaryStorage.HashStorage
-        IF storage != NULL
+        IF SqlTemporaryStorage.SpillEnabled
+            VAR storage := SqlTemporaryStorage.Current
             SELF:_parts := SqlHashPartition[]{8}
             FOR VAR i := 1 TO SELF:_parts:Length
                 SELF:_parts[i] := SqlHashPartition{storage, SELF:_comparer, optionalBuild}
@@ -129,6 +129,8 @@ INTERNAL SEALED CLASS SqlHashPartition
 
     INTERNAL METHOD Discard() AS VOID
         SELF:_storage:Dispose()
+        SELF:Entries := NULL
+        SELF:Disk := NULL
         RETURN
 
     INTERNAL METHOD Lookup(key AS USUAL[], hash AS INT, create AS LOGIC, append AS LOGIC, added OUT LOGIC) AS SqlHashEntry

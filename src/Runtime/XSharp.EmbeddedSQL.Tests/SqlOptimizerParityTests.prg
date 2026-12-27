@@ -578,6 +578,107 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryUnionReusesBudget() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 2048
+                VAR branch := "SELECT DISTINCT Seq FROM ti_large"
+                VerifyRows(branch, 2048)
+                VAR peak := SqlOptimizationBytes("TemporaryPeakDisk")
+                Check.True(peak > 0)
+                RuntimeState.SqlTemporaryIndexDiskLimit := peak
+                VAR before := SqlOptimizationCount("HashFallbacks")
+                VerifyRows(branch + " UNION ALL " + branch + " UNION ALL " + branch, 6144)
+                Check.Equal(before, SqlOptimizationCount("HashFallbacks"))
+                Check.True(SqlOptimizationBytes("TemporaryPeakDisk") <= peak)
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryMixedStorage() AS VOID
+            WithDiskIndexes({ =>
+                VAR sql := "SELECT a.Id, COUNT(DISTINCT b.Seq) AS hits, SUM(b.Seq) AS total " + ;
+                    "FROM ti_left a JOIN ti_large b ON b.Id >= a.Id AND b.Id < a.Hi GROUP BY a.Id ORDER BY a.Id"
+                VAR iterations := IIF(Environment.GetEnvironmentVariable("XSHARP_SQL_STRESS") == "1", 16, 2)
+                FOR VAR run := 1 TO iterations
+                    VAR sorted := SqlOptimizationCount("TemporaryDiskBuilds")
+                    VAR hashed := SqlOptimizationCount("HashPartitionSpills")
+                    __SqlSelect(sql + " INTO CURSOR ti_mixed")
+                    Check.Equal(64, (INT)RecCount())
+                    Check.Equal(64, (INT)_TALLY)
+                    FOR VAR id := 1 TO 64
+                        Check.Equal(id, (INT)FieldGet(1))
+                        Check.Equal(32, (INT)FieldGet(2))
+                        Check.Equal(32 * (1057 - id), (INT)FieldGet(3))
+                        DbSkip()
+                    NEXT
+                    USE IN ti_mixed
+                    Check.True(SqlOptimizationCount("TemporaryDiskBuilds") > sorted)
+                    Check.True(SqlOptimizationCount("HashPartitionSpills") > hashed)
+                    Check.True(SqlOptimizationBytes("TemporaryPeakMemory") <= RuntimeState.SqlTemporaryIndexMemoryLimit)
+                    Check.True(SqlOptimizationBytes("TemporaryPeakDisk") <= RuntimeState.SqlTemporaryIndexDiskLimit)
+                NEXT
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryResourceOwnership() AS VOID
+            WithDiskIndexes({ =>
+                VAR storage := System.Reflection.Assembly.Load("XSharp.Data"):GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                VAR beginScope := storage:GetMethod("BeginStatement", flags)
+                VAR current := storage:GetField("Current", flags)
+                VAR create := storage:GetMethod("NewResource", flags)
+                VAR instance := System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                VAR outer := (IDisposable)beginScope:Invoke(NULL, <OBJECT>{FALSE})
+                TRY
+                    Check.Null(beginScope:Invoke(NULL, <OBJECT>{TRUE}))
+                    Check.Same(outer, current:GetValue(NULL))
+                    LOCAL workerError := NULL AS Exception
+                    VAR worker := System.Threading.Thread{{ =>
+                        TRY
+                            Check.Null(current:GetValue(NULL))
+                            RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                            RuntimeState.SqlTemporaryIndexMemoryLimit := 128
+                            USING VAR inner := (IDisposable)beginScope:Invoke(NULL, <OBJECT>{FALSE})
+                            Check.Same(inner, current:GetValue(NULL))
+                            Check.NotSame(outer, inner)
+                        CATCH ex AS Exception
+                            workerError := ex
+                        END TRY
+                    }}
+                    worker:Start()
+                    worker:Join()
+                    Check.Null(workerError)
+                    Check.Same(outer, current:GetValue(NULL))
+                    Check.Equal((INT64)65536, RuntimeState.SqlTemporaryIndexMemoryLimit)
+                    VAR first := (IDisposable)create:Invoke(NULL, NULL)
+                    VAR second := (IDisposable)create:Invoke(NULL, NULL)
+                    VAR reserve := first:GetType():GetMethod("Reserve", instance)
+                    VAR file := first:GetType():GetMethod("CreateFile", instance)
+                    VAR memory := <OBJECT>{RuntimeState.SqlTemporaryIndexMemoryLimit}
+                    VAR disk := <OBJECT>{RuntimeState.SqlTemporaryIndexDiskLimit}
+                    Check.True((LOGIC)reserve:Invoke(first, memory))
+                    Check.NotNull(file:Invoke(first, disk))
+                    Check.False((LOGIC)reserve:Invoke(second, <OBJECT>{1L}))
+                    Check.Null(file:Invoke(second, <OBJECT>{1L}))
+                    // A top-level command on this thread gets an independent budget.
+                    VerifyTemporary("FROM ti_left a JOIN ti_large b ON b.Id >= a.Id AND b.Id < a.Hi", 2048)
+                    Check.Same(outer, current:GetValue(NULL))
+                    first:Dispose()
+                    first:Dispose()
+                    Check.True((LOGIC)reserve:Invoke(second, memory))
+                    Check.NotNull(file:Invoke(second, disk))
+                    Check.False((LOGIC)reserve:Invoke(second, <OBJECT>{1L}))
+                    Check.Null(file:Invoke(second, <OBJECT>{1L}))
+                    second:Dispose()
+                FINALLY
+                    outer:Dispose()
+                END TRY
+                Check.Null(current:GetValue(NULL))
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryIndependentBuildFailure() AS VOID
             WithDiskIndexes({ =>
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 90000

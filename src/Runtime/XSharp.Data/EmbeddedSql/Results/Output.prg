@@ -127,6 +127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outputPlan:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
             outputPlan:WriteOrderedRows(outputPlan:RowsToWrite())
+            outputPlan:OrderedRows:Dispose()
         ELSEIF !outputPlan:CursorCreated
             FlushPendingDynamicRows(outputPlan)
         ENDIF

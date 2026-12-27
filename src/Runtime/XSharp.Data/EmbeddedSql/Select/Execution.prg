@@ -135,6 +135,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
+        VAR sourceOwner := rowSource ASTYPE IDisposable
         LOCAL prefixScan := NULL AS SqlSelectScanRows
         IF childCorrelationScope:HasVolatileExpressions .AND. checkJoinOn .AND. tableNames:Count > 2 .AND. ;
            onPredicates:Count == tableNames:Count - 1 .AND. childCorrelationScope:Parent == NULL .AND. ;
@@ -143,6 +144,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             prefixScan := rowSource ASTYPE SqlSelectScanRows
         ENDIF
         outputPlan:PrepareDistinct(aggregateMode, OUT VAR distinctRows, OUT VAR distinctValues)
+        USING VAR rowKeys := distinctRows
+        USING VAR scalarKeys := distinctValues
         VAR indexedOrder := rowSource ASTYPE SqlSelectIndexRows
         LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
@@ -195,6 +198,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ELSEIF existsOnly
                 subquery:Result:HasRows := TRUE
+                sourceOwner?:Dispose()
                 RETURN
             ENDIF
 
@@ -286,6 +290,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDDO
 
+        sourceOwner?:Dispose()
         IF indexedOrder != NULL .AND. !bufferRows
             indexedOrder:FlushTies()
         ELSEIF subquery != NULL
@@ -326,7 +331,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN
         ENDIF
-        FOREACH VAR aggregateRow IN aggregateRows
+        USING VAR projected := aggregateRows
+        FOREACH VAR aggregateRow IN projected
             IF distinctRows != NULL .AND. !distinctRows:Add(aggregateRow:Values)
                 LOOP
             ENDIF

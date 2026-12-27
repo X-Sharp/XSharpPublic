@@ -331,6 +331,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             AddJoinRow(rows, leftRow, emit)
                         ENDIF
                     NEXT
+                    leftRows:Dispose()
                     RETURN rows
                 ENDIF
             ENDIF
@@ -339,16 +340,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR rightRows := BuildGroupedJoinNodeRows(node:RightNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
         IF rightRows:Count == 0 .OR. leftRows:Count == 0
             VAR preserved := IIF(rightRows:Count != 0, rightRows, IIF(preserveLeft, leftRows, rows))
+            IF preserved != leftRows
+                leftRows:Dispose()
+            ENDIF
+            IF preserved != rightRows
+                rightRows:Dispose()
+            ENDIF
             IF emit == NULL
                 RETURN preserved
             ENDIF
             FOREACH VAR row IN preserved
                 emit(row)
             NEXT
+            preserved:Dispose()
             RETURN rows
         ENDIF
 
-        VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
+        USING VAR lookup := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
         LOCAL temporary := NULL AS SqlTemporaryLookup
         IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
@@ -356,7 +364,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
                 { slot => PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
-        VAR matchedRightRows := IIF(preserveRight, SqlMatchedRecords{rightRows:Count}, NULL)
+        USING VAR matchedRightRows := IIF(preserveRight, SqlMatchedRecords{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]
         FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
@@ -394,6 +402,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
         ENDIF
+        leftRows:Dispose()
+        rightRows:Dispose()
         RETURN rows
 
     PRIVATE STATIC METHOD CombineJoinRows(leftRow AS LONG[], rightRow AS LONG[]) AS LONG[]

@@ -30,7 +30,7 @@ INTERNAL SEALED CLASS SqlAggregateDistinct
         ELSEIF SELF:_comparer:Equals(SELF:First, item)
             RETURN FALSE
         ENDIF
-        IF SqlTemporaryStorage.HashStorage != NULL
+        IF SqlTemporaryStorage.SpillEnabled
             groups:Distinct ??= SqlGroupedSet{SELF:_comparer}
             SELF:Id := ++groups:Distinct:NextId
             groups:Distinct:Add(SELF:Id, SELF:First)

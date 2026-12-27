@@ -43,7 +43,18 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL SampledBinding AS System.Nullable<SqlProjectionBinding>
     INTERNAL SampledNullable AS LOGIC
     INTERNAL MembershipType AS STRING
-    INTERNAL Values AS IList<USUAL>
+    PRIVATE _values AS IList<USUAL>
+    INTERNAL PROPERTY Values AS IList<USUAL>
+        GET
+            RETURN SELF:_values
+        END GET
+        SET
+            IF SELF:_values IS SqlScalarRows VAR previous .AND. !Object.ReferenceEquals(previous, value)
+                previous:Dispose()
+            ENDIF
+            SELF:_values := value
+        END SET
+    END PROPERTY
     INTERNAL StaticValues AS LOGIC
     INTERNAL IsPrepared AS LOGIC
     INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator

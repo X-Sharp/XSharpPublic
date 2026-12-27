@@ -295,6 +295,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
 
+        USING VAR keys := distinctValues
         VAR direct := FALSE
         IF aggGroup != NULL
             VAR context := plan:AggregationContext

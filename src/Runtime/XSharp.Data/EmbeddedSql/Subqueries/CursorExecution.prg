@@ -88,6 +88,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
                     ReadScalarSubquery(cursor, result, execution:RawValues)
+                    execution:RawValues?:Dispose()
                 CASE SqlInMemorySubqueryKind.Exists
                     IF cursor == NULL
                         THROW Error{"EXISTS subquery did not produce a result cursor"}

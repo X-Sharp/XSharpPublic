@@ -211,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         VAR candidates := IIF(sources == NULL, DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan), ;
             JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, targetRowCount))
-        VAR matches := IIF(CanPrepareUpdateMatches(plan, targetRdd, sources), SqlUpdateMatches{}, NULL)
+        USING VAR matches := IIF(CanPrepareUpdateMatches(plan, targetRdd, sources), SqlUpdateMatches{}, NULL)
         VAR saved := IIF(matches == NULL, SqlRecordPosition{}, SqlRecordPosition{targetRdd})
         LOCAL updatedCount := 0 AS LONG
         LOCAL targetRecord := 0 AS LONG

@@ -58,6 +58,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:TopRows
         // Accumulation is complete. Only the ordered group list is needed for projection.
+        context:GroupsByKey?:ReleaseKeys()
+        context:Groups:Distinct?:Dispose()
         context:GroupsByKey := NULL
         context:LookupKey := NULL
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
@@ -124,6 +126,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         groupScope:CurrentGroup := NULL
+        context:Groups:Dispose()
         context:Groups := NULL
         IF implicitOrder
             resultRows:Order(SqlSelectResultRowComparer{NULL})

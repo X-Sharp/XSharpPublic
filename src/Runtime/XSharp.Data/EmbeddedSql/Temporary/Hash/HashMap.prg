@@ -9,41 +9,6 @@ USING System.Collections.Generic
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL SEALED CLASS SqlKeySet
-    PRIVATE INITONLY _memory AS HashSet<USUAL[]>
-    PRIVATE INITONLY _index AS SqlHashIndex
-    INTERNAL PROPERTY Count AS INT GET SELF:_memory?:Count ?? SELF:_index:Count
-
-    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityKeyComparer)
-        IF SqlTemporaryStorage.HashStorage == NULL
-            SELF:_memory := HashSet<USUAL[]>{comparer}
-        ELSE
-            SELF:_index := SqlHashIndex{comparer}
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD Add(key AS USUAL[]) AS LOGIC
-        RETURN IIF(SELF:_memory != NULL, SELF:_memory:Add(key), SELF:_index:Add(key))
-
-    INTERNAL METHOD Deduplicate<T>(rows AS SqlStoredRows<T>, key AS Func<T,USUAL[]>) AS VOID
-        // A preceding UNION boundary may have already marked a unique prefix.
-        VAR write := SELF:Count
-        FOR VAR i := write TO rows:Count - 1
-            VAR row := rows[i]
-            IF SELF:Add(key(row))
-                IF write != i
-                    rows[write] := row
-                ENDIF
-                write++
-            ENDIF
-        NEXT
-        rows:Truncate(write)
-        RETURN
-
-    INTERNAL METHOD Contains(key AS USUAL[]) AS LOGIC
-        RETURN IIF(SELF:_memory != NULL, SELF:_memory:Contains(key), SELF:_index:Contains(key))
-END CLASS
-
 // Mutable payloads have stable ordinals even when the keys and values spill
 // at different times. With spilling disabled retain the direct dictionary.
 INTERNAL SEALED CLASS SqlHashMap<T>
@@ -53,7 +18,7 @@ INTERNAL SEALED CLASS SqlHashMap<T>
     INTERNAL PROPERTY Count AS INT GET SELF:_memory?:Count ?? SELF:_rows:Count
 
     INTERNAL CONSTRUCTOR(rows AS SqlStoredRows<T>, ordered := FALSE AS LOGIC)
-        IF SqlTemporaryStorage.HashStorage == NULL
+        IF !SqlTemporaryStorage.SpillEnabled
             SELF:_memory := Dictionary<USUAL[],T>{SqlEqualityKeyComparer{}}
             IF ordered
                 SELF:_rows := rows
@@ -112,39 +77,21 @@ INTERNAL SEALED CLASS SqlHashMap<T>
         END SET
     END PROPERTY
 
+    // The ordered payload buffer can outlive the lookup during projection.
+    INTERNAL METHOD ReleaseKeys() AS VOID
+        SELF:_index?:Discard()
+        SELF:_index := NULL
+        SELF:_memory := NULL
+        RETURN
+
     INTERNAL METHOD Clear() AS VOID
         IF SELF:_memory != NULL
             SELF:_memory:Clear()
         ELSE
+            SELF:_index:Discard()
             SELF:_index := SqlHashIndex{}
-            SELF:_rows:Truncate(0)
         ENDIF
+        SELF:_rows?:Clear()
         RETURN
-END CLASS
-
-// One composite index for all sets belonging to an operator. This avoids
-// opening a file or allocating a directory per group.
-INTERNAL SEALED CLASS SqlGroupedSet
-    PRIVATE INITONLY _index AS SqlHashIndex
-    PRIVATE _key := USUAL[]{2} AS USUAL[]
-    INTERNAL NextId AS INT
-
-    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
-        SELF:_index := SqlHashIndex{SqlEqualityKeyComparer{comparer}}
-        RETURN
-
-    INTERNAL METHOD Add(id AS INT, item AS USUAL) AS LOGIC
-        SELF:_key[1] := id
-        SELF:_key[2] := item
-        IF !SELF:_index:Add(SELF:_key)
-            RETURN FALSE
-        ENDIF
-        SELF:_key := USUAL[]{2}
-        RETURN TRUE
-
-    INTERNAL METHOD Contains(id AS INT, item AS USUAL) AS LOGIC
-        SELF:_key[1] := id
-        SELF:_key[2] := item
-        RETURN SELF:_index:Contains(SELF:_key)
 END CLASS
 END NAMESPACE

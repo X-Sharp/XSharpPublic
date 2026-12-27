@@ -80,7 +80,7 @@ INTERNAL SEALED CLASS SqlMembershipBucket
         ELSEIF SELF:_order == XTokenType.EQ
             IF !SELF:MatchesSingleValue(value)
                 VAR comparer := SqlEqualityValueComparer.ForCollation(SELF:_general)
-                IF SELF:_shared != NULL .OR. SqlTemporaryStorage.HashStorage != NULL
+                IF SELF:_shared != NULL .OR. SqlTemporaryStorage.SpillEnabled
                     SELF:_shared ??= SqlGroupedSet{comparer}
                     SELF:_id := ++SELF:_shared:NextId
                     SELF:_second := value
@@ -188,7 +188,7 @@ INTERNAL SEALED CLASS SqlMembershipRows INHERIT SqlStoredRows<SqlMembershipBucke
 
     INTERNAL CONSTRUCTOR(order AS XTokenType)
         SELF:_order := order
-        IF SqlTemporaryStorage.HashStorage != NULL .AND. order == XTokenType.EQ
+        IF SqlTemporaryStorage.SpillEnabled .AND. order == XTokenType.EQ
             SELF:Shared := SqlGroupedSet{SqlEqualityValueComparer.Instance}
         ENDIF
         RETURN

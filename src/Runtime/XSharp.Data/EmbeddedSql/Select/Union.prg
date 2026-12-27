@@ -43,7 +43,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro
         VAR rawBranches := IIF(capture .AND. streamAll, SqlScalarRows[]{selectCtx:UnionBranches:Count + 1}, NULL)
-        VAR unionRows := IIF(streamAll, NULL, SqlValueRows{})
+        USING VAR unionRows := IIF(streamAll, NULL, SqlValueRows{})
         // Streaming skips the row buffer but must still apply intermediate
         // conversions, e.g. N(6,0) UNION ALL B(0) UNION ALL N(6,2).
         VAR intermediate := IIF(streamAll .AND. selectCtx:UnionBranches:Count > 1, List<SqlFieldDefinition[]>{}, NULL)
@@ -68,6 +68,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     mergedStruct := branchStruct
                 ELSE
                     IF MergeUnionSchemas(mergedStruct, branchStruct, unionRows)
+                        seen?:Dispose()
                         seen := NULL
                     ENDIF
                     IF !selectCtx:UnionAll[branchIndex - 1] .AND. !System.Array.TrueForAll(mergedStruct, { column => CanDeduplicateUnionField(column) })
@@ -90,15 +91,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ReadNextUnionRow(branchRdd, values, mergedStruct, output?:RawValues)
                     unionRows:Add(values)
                 ENDDO
+                output?:RawValues?:Dispose()
                 IF branchIndex > 0 .AND. !selectCtx:UnionAll[branchIndex - 1]
                     // A branch callback may have changed the collation since the previous UNION.
                     VAR current := SqlEqualityValueComparer.Instance
                     IF seen == NULL .OR. current != equality
                         equality := current
+                        seen?:Dispose()
                         seen := SqlKeySet{SqlEqualityKeyComparer{}}
                     ENDIF
                     seen:Deduplicate(unionRows, { row => row })
                     IF !optimize .OR. branchIndex == lastDistinct
+                        seen?:Dispose()
                         seen := NULL
                     ENDIF
                 ENDIF
@@ -135,6 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         ReadNextUnionRow(source, values, mergedStruct, raw, intermediate, branchIndex)
                         plan:AppendRow(resultRdd, values)
                     ENDDO
+                    raw?:Dispose()
                 NEXT
             ELSEIF selectCtx:OrderByClause:Count > 0
                 WriteOrderedUnionRows(resultRdd, plan, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)

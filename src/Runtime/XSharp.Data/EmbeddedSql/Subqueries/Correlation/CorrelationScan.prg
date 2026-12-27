@@ -218,7 +218,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationOuterSelections)
             candidates := { => selected }
         ENDIF
-        VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
+        USING VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
         IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
            !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
             RETURN NULL

@@ -21,7 +21,7 @@ INTERNAL SEALED CLASS SqlTemporaryResource IMPLEMENTS IDisposable
         RETURN
 
     INTERNAL METHOD Reserve(bytes AS INT64) AS LOGIC
-        RETURN SELF:Resize(SELF:_bytes + bytes)
+        RETURN bytes >= 0 .AND. bytes <= SELF:Storage:Memory .AND. SELF:Resize(SELF:_bytes + bytes)
 
     INTERNAL METHOD Resize(bytes AS INT64) AS LOGIC
         IF !SELF:Storage:Resize(SELF:_bytes, bytes)

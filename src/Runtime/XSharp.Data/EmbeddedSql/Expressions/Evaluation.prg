@@ -782,7 +782,7 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN SELF:MembershipState(candidate, NULL, FALSE)
             ENDIF
             VAR reusable := SELF:LiteralList .AND. SELF:SubqueryResults?:StableSelect == TRUE
-            IF reusable .AND. SELF:ReuseList .AND. SqlTemporaryStorage.HashStorage != NULL
+            IF reusable .AND. SELF:ReuseList .AND. SqlTemporaryStorage.SpillEnabled
                 IF SELF:_literalValues == NULL
                     VAR literals := SqlScalarRows{}
                     FOREACH VAR item IN SELF:Items

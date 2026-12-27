@@ -180,6 +180,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         VAR values := tempResult:Values
+        USING VAR captured := values ASTYPE SqlScalarRows
         IF values == NULL .OR. values:Count == 0
             evaluator := SqlCorrelatedScalarEvaluator{FALSE, SqlValue.NullValue, FALSE}
             RETURN TRUE

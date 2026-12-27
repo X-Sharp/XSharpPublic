@@ -42,7 +42,12 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
     END PROPERTY
 
     PUBLIC METHOD Dispose() AS VOID
-        SELF:_storage?:Dispose()
+        IF SELF:_storage != NULL
+            SELF:_storage:Dispose()
+            SELF:_rows := NULL
+            SELF:_directory := NULL
+            SELF:_data := NULL
+        ENDIF
         RETURN
 
     PUBLIC METHOD Add(item AS T) AS VOID

@@ -158,6 +158,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF !TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
                     RETURN NULL
                 ENDIF
+                USING VAR captured := tempResult:Values ASTYPE SqlScalarRows
                 IF tempResult:Values != NULL .AND. tempResult:Values:Count > 0
                     VAR staticBucket := SqlMembershipBucket{}
                     FOREACH VAR val IN tempResult:Values

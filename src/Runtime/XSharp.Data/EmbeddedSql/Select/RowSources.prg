@@ -116,7 +116,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         RETURN
 
     PRIVATE STATIC METHOD SameKeyGroup(left AS USUAL, right AS USUAL) AS LOGIC
-        RETURN SqlSelectResultRowComparer.CompareKeyValues(left, right) == 0 .OR. ;
+        RETURN SqlKeySemantics.CompareKeyValues(left, right) == 0 .OR. ;
             (SqlKeySemantics.IsMinimumDate(left) .AND. SqlKeySemantics.IsMinimumDate(right))
 
     // Reuse the same row slots across groups. A null result streams directly.

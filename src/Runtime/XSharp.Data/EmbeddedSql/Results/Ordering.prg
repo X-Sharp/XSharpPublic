@@ -73,31 +73,13 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         SELF:_orderBy := orderBy
         RETURN
 
-    INTERNAL STATIC METHOD CompareKeyValues(leftVal AS USUAL, rightVal AS USUAL) AS INT
-        LOCAL leftNull := IsNil(leftVal) .OR. leftVal:IsNull AS LOGIC
-        LOCAL rightNull := IsNil(rightVal) .OR. rightVal:IsNull AS LOGIC
-        IF leftNull .OR. rightNull
-            IF leftNull == rightNull
-                RETURN 0
-            ENDIF
-            RETURN IIF(leftNull, -1, 1)
-        ENDIF
-        IF leftVal:IsString .AND. rightVal:IsString
-            IF SqlEqualityValueComparer.General
-                RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
-            ELSEIF SqlKeySemantics.IsMachineCollation()
-                RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
-            ENDIF
-        ENDIF
-        RETURN leftVal:CompareTo(rightVal)
-
     INTERNAL STATIC METHOD AreSortKeysEqual(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS LOGIC
         IF left:SortValues == NULL .OR. right:SortValues == NULL .OR. ;
            left:SortValues:Length != right:SortValues:Length
             RETURN FALSE
         ENDIF
         FOR LOCAL i := 1 AS INT TO left:SortValues:Length
-            IF CompareKeyValues(left:SortValues[i], right:SortValues[i]) != 0
+            IF SqlKeySemantics.CompareKeyValues(left:SortValues[i], right:SortValues[i]) != 0
                 RETURN FALSE
             ENDIF
         NEXT
@@ -105,7 +87,7 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
 
     PUBLIC METHOD Compare(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS INT
         FOR LOCAL i := 0 AS INT UPTO left:SortValues:Length - 1
-            VAR difference := CompareKeyValues(left:SortValues[i + 1], right:SortValues[i + 1])
+            VAR difference := SqlKeySemantics.CompareKeyValues(left:SortValues[i + 1], right:SortValues[i + 1])
             IF difference != 0
                 RETURN IIF(_orderBy != NULL .AND. _orderBy[i]:Descending, -difference, difference)
             ENDIF

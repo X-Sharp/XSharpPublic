@@ -23,6 +23,25 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
             query:HavingClause == NULL .AND. query:OrderByClause:Count == 0 .AND. ;
             query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
 
+    // Only the parent owns a reusable snapshot. Duplicate source cursors have a
+    // different lifetime and cannot be retained across correlated executions.
+    INTERNAL STATIC METHOD BindTemporary(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
+        aliases AS SqlAliasScope) AS ISqlCandidateLookup
+        IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
+           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !SqlEngine.CanBindSubqueryFields(owner, query)
+            RETURN NULL
+        ENDIF
+        VAR outer := owner:CollectAllTableNames()
+        IF outer:Count != 1 .OR. SqlSourceBinding.ContainsName(outer, query:TableList[0])
+            RETURN NULL
+        ENDIF
+        VAR parent := SqlWorkarea.TryGetRdd(outer[0])
+        IF !StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
+            RETURN NULL
+        ENDIF
+        RETURN SqlTemporaryBinding.Records(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
+            NULL, NULL, aliases)
+
     // Bind all evaluator kinds to the same inner field order.
     INTERNAL STATIC METHOD TryBind(query AS FoxSelectContext, outerScope AS SqlCorrelationScope, ;
         allowProbe AS LOGIC, scan OUT SqlCorrelationPlan, valuePosition := 0 AS INT) AS LOGIC

@@ -182,7 +182,7 @@ INTERNAL STATIC CLASS SqlSelectAccessPlanner
 
         IF correlation?:Parent != NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
-            selection:Correlated := SqlCandidates.Probe(SqlEngine.TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
+            selection:Correlated := SqlCandidates.Probe(SqlCorrelationBinding.BindTemporary(selectCtx, correlation:Parent, effectiveAliases))
             IF selection:Correlated != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
             ENDIF
@@ -192,7 +192,7 @@ INTERNAL STATIC CLASS SqlSelectAccessPlanner
            correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
            wherePlan:IndexRange == NULL .AND. !SqlEngine.HasUnorderedTop(selectCtx)
-            selection:Bitmap := SqlEngine.TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
+            selection:Bitmap := SqlTemporaryFilter.Prepare(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF selection:Bitmap != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
             ENDIF

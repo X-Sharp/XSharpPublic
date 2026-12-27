@@ -51,26 +51,26 @@ INTERNAL STRUCTURE SqlTemporarySpan
     INTERNAL Upper AS USUAL
 END STRUCTURE
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD CollectTemporaryRanges(expr AS SqlExpressionContext, aliases AS SqlAliasScope, ;
+INTERNAL STATIC CLASS SqlTemporaryFilter
+    PRIVATE STATIC METHOD CollectRanges(expr AS SqlExpressionContext, aliases AS SqlAliasScope, ;
         context AS SqlExpressionEvaluationContext, ranges AS SqlTemporaryRanges) AS LOGIC
         expr := SqlExpressionContext.Unwrap(expr)
         IF expr IS SqlLogicExpressionContext VAR pair
             IF pair:Op:Type == XTokenType.OR
-                RETURN CollectTemporaryRanges(pair:Left, aliases, context, ranges) .AND. ;
-                    CollectTemporaryRanges(pair:Right, aliases, context, ranges)
+                RETURN CollectRanges(pair:Left, aliases, context, ranges) .AND. ;
+                    CollectRanges(pair:Right, aliases, context, ranges)
             ENDIF
             // Either complete conjunct supplies a superset. Discard a partial OR before trying the other.
             IF pair:Op:Type == XTokenType.AND
                 VAR start := ranges:Bounds:Count
-                IF CollectTemporaryRanges(pair:Left, aliases, context, ranges)
+                IF CollectRanges(pair:Left, aliases, context, ranges)
                     RETURN TRUE
                 ENDIF
                 ranges:Bounds:RemoveRange(start, ranges:Bounds:Count - start)
                 IF start == 0
                     ranges:Expression := NULL
                 ENDIF
-                RETURN CollectTemporaryRanges(pair:Right, aliases, context, ranges)
+                RETURN CollectRanges(pair:Right, aliases, context, ranges)
             ENDIF
         ELSEIF expr IS SqlCompareExpressionContext VAR cmp .AND. ;
                QueryOptimizer.TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. ;
@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    INTERNAL STATIC METHOD TemporaryFilter(scope AS SqlCorrelationScope, rdd AS IRdd, ;
+    INTERNAL STATIC METHOD Prepare(scope AS SqlCorrelationScope, rdd AS IRdd, ;
         predicate AS SqlExpressionContext, aliases AS SqlAliasScope) AS RecordBitmap
         VAR clause := SqlExpressionContext.Unwrap(predicate)
         IF !(clause IS SqlLogicExpressionContext .OR. clause IS SqlInListExpressionContext) .OR. ;
@@ -113,75 +113,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR context := SqlExpressionEvaluationContext{aliases, NULL, NULL, NULL}{DirectFieldScope := aliases}
         VAR ranges := SqlTemporaryRanges{}
-        IF !CollectTemporaryRanges(clause, aliases, context, ranges) .OR. ranges:Bounds:Count < 16 .OR. ;
+        IF !CollectRanges(clause, aliases, context, ranges) .OR. ranges:Bounds:Count < 16 .OR. ;
            !SqlExpressionExecutor.TryCompileValue(ranges:Expression, context, OUT VAR plan)
             RETURN NULL
         ENDIF
         VAR index := scope:TemporaryIndexes:AcquireRecords(rdd, NULL, <STRING>{ranges:Key}, ;
             <SqlExpressionPlan>{plan}, 2 * ranges:Bounds:Count)
         RETURN IIF(index != NULL, ranges:Probe(index), NULL)
-
-    // Restrict projection to the TOP prefix and its ties. The output plan retains
-    // responsibility for final ordering, schema and destination handling.
-    INTERNAL STATIC METHOD TemporaryOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS ISqlSelectRowSource
-        VAR output := state:OutputPlan
-        VAR query := state:SelectContext
-        IF state:TableNames:Count != 1 .OR. aliases:Parent != NULL .OR. output:IsDistinct .OR. ;
-           state:AggregateMode .OR. state:HasRowHaving .OR. output:TopPercent .OR. output:MaxRecords <= 0 .OR. ;
-           state:ChildCorrelationScope:HasVolatileExpressions .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
-           (query:WhereClause != NULL .AND. state:AccessPlan:ExactBitmap == NULL)
-            RETURN NULL
-        ENDIF
-        VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
-        IF !SqlSourceStability.CanIndexFields(rdd) .OR. ;
-           output:MaxRecords > (rdd:RecCount >> 3) .OR. !SqlOrderedAccess.ResolveOrderedProjections(output:Projections, aliases)
-            RETURN NULL
-        ENDIF
-        VAR count := query:OrderByClause:Count
-        IF count > output:Projections:Count
-            RETURN NULL
-        ENDIF
-        VAR plans := List<SqlExpressionPlan>{count}
-        VAR keys := STRING[]{count}
-        VAR descending := LOGIC[]{count}
-        FOR VAR i := 1 TO count
-            VAR item := query:OrderByClause[i - 1]
-            VAR ordinal := output:OrderProjectionIndices[i]
-            VAR expr := IIF(ordinal > 0, output:Projections[ordinal - 1]:Expression, item:Expression)
-            IF SqlExpressionSafety.SafeOperandType(expr, aliases, SqlPredicateUse.Candidate) == NULL
-                RETURN NULL
-            ENDIF
-            keys[i] := expr:ToResolvedString(aliases)
-            descending[i] := item:Descending
-            plans:Add(IIF(ordinal > 0, output:Projections[ordinal - 1]:Evaluator, output:OrderCodeBlocks[i - 1]))
-        NEXT
-        VAR index := state:ChildCorrelationScope:TemporaryIndexes:AcquireRecords(rdd, NULL, keys, plans, ;
-            output:Projections:Count - count, descending)
-        IF index == NULL
-            RETURN NULL
-        ENDIF
-        VAR bitmap := state:AccessPlan:ExactBitmap
-        VAR limit := output:MaxRecords
-        IF bitmap != NULL
-            VAR found := 0
-            limit := 0
-            DO WHILE limit < index:Count .AND. found < output:MaxRecords
-                limit++
-                IF bitmap:GetMatchState(index:SlotAt(limit)) == RecordBitmap.RecordMatchState.Match
-                    found++
-                ENDIF
-            ENDDO
-        ENDIF
-        limit := index:TopWithTies(limit)
-        IF limit > index:MatchLimit
-            RETURN NULL
-        ENDIF
-        VAR rows := List<LONG>{}
-        index:Collect(1, limit + 1, rows)
-        IF bitmap != NULL
-            rows:RemoveAll({ rec => bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match })
-        ENDIF
-        SqlOptimizationDiagnostics.RecordProbe()
-        RETURN SqlSelectScanRows{state:TableNames, NULL, NULL, rows}
 END CLASS
 END NAMESPACE

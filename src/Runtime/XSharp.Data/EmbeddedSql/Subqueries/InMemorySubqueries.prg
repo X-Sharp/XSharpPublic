@@ -182,25 +182,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             InnerBitmap := innerBitmap }
         RETURN TRUE
 
-    // Only the parent owns a reusable snapshot. Duplicate source cursors have a
-    // different lifetime and cannot be retained across correlated executions.
-    INTERNAL STATIC METHOD TemporaryCorrelation(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
-        aliases AS SqlAliasScope) AS ISqlCandidateLookup
-        IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
-           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !CanBindSubqueryFields(owner, query)
-            RETURN NULL
-        ENDIF
-        VAR outer := owner:CollectAllTableNames()
-        IF outer:Count != 1 .OR. SqlSourceBinding.ContainsName(outer, query:TableList[0])
-            RETURN NULL
-        ENDIF
-        VAR parent := SqlWorkarea.TryGetRdd(outer[0])
-        IF !SqlCorrelationBinding.StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
-            RETURN NULL
-        ENDIF
-        RETURN SqlTemporaryBinding.Records(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
-            NULL, NULL, aliases)
-
     INTERNAL STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
@@ -227,7 +208,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
                        cachedPlan:AggregationContext?:DirectAccess:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
-                        cachedPlan:Lookup := TemporaryCorrelation(query, outerScope, aliasScope)
+                        cachedPlan:Lookup := SqlCorrelationBinding.BindTemporary(query, outerScope, aliasScope)
                     ENDIF
                     result:Strategy:InMemoryPlan := cachedPlan
                 FINALLY

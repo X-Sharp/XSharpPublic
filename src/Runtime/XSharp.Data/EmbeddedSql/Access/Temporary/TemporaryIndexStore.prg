@@ -27,7 +27,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             RETURN ((LONG)a):CompareTo((LONG)b)
         ENDIF
         IF ordering .OR. SqlExpressionPlan.IsUnknown(a) .OR. SqlExpressionPlan.IsUnknown(b)
-            RETURN SqlSelectResultRowComparer.CompareKeyValues(a, b)
+            RETURN SqlKeySemantics.CompareKeyValues(a, b)
         ENDIF
         IF UsualType(a) == __UsualType.Logic .AND. UsualType(b) == __UsualType.Logic
             RETURN ((LOGIC)a):CompareTo((LOGIC)b)

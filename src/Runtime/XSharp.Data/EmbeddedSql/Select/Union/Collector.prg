@@ -137,7 +137,7 @@ INTERNAL STRUCTURE SqlUnionCollector
             FOR VAR i := 1 TO orderCount
                 VAR field := orderFieldIndices[i]
                 VAR column := plan:FieldList[field]
-                VAR difference := SqlSelectResultRowComparer.CompareKeyValues(UnionOrderKey(a[field], column), UnionOrderKey(b[field], column))
+                VAR difference := SqlKeySemantics.CompareKeyValues(UnionOrderKey(a[field], column), UnionOrderKey(b[field], column))
                 IF difference != 0
                     RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
                 ENDIF

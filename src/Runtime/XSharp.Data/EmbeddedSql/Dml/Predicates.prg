@@ -131,7 +131,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                !plan:WhereFacts:ContainsSubquery .AND. StableDmlTarget(targetRdd)
                 // Finish all target probes before writing. Retain the last scan position
                 // even if the last physical record fails the residual predicate.
-                VAR temporary := TemporaryFilter(plan:OuterScope, targetRdd, candidate, plan:OuterScope:AliasScope)
+                VAR temporary := SqlTemporaryFilter.Prepare(plan:OuterScope, targetRdd, candidate, plan:OuterScope:AliasScope)
                 IF temporary != NULL
                     temporary:SetMatchState(recordCount, RecordBitmap.RecordMatchState.Match)
                     RETURN temporary

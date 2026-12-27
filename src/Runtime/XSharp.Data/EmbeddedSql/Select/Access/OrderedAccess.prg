@@ -242,7 +242,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
                 indexedOrder := NULL
             ENDIF
             IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
-                accessPlan:RowSource := SqlEngine.TemporaryOrder(state, aliasScope) ?? accessPlan:RowSource
+                accessPlan:RowSource := SqlTemporaryOrder.Prepare(state, aliasScope) ?? accessPlan:RowSource
             ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                 outputPlan:Collector:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}

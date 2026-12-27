@@ -13,6 +13,24 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlKeySemantics
+    INTERNAL STATIC METHOD CompareKeyValues(leftVal AS USUAL, rightVal AS USUAL) AS INT
+        LOCAL leftNull := IsNil(leftVal) .OR. leftVal:IsNull AS LOGIC
+        LOCAL rightNull := IsNil(rightVal) .OR. rightVal:IsNull AS LOGIC
+        IF leftNull .OR. rightNull
+            IF leftNull == rightNull
+                RETURN 0
+            ENDIF
+            RETURN IIF(leftNull, -1, 1)
+        ENDIF
+        IF leftVal:IsString .AND. rightVal:IsString
+            IF SqlEqualityValueComparer.General
+                RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
+            ELSEIF IsMachineCollation()
+                RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
+            ENDIF
+        ENDIF
+        RETURN leftVal:CompareTo(rightVal)
+
     // CDX encodes an empty date and 00010101 alike. SQL orders them separately.
     INTERNAL STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
         RETURN key:IsDate .AND. ((DATE)key):Value == DateTime.MinValue

@@ -13,7 +13,8 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Immutable variable-length blocks, addressed by sorted ordinal. Binary
 // searches narrow a half-open interval, including across block boundaries.
-INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
+INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
+    INTERNAL OVERRIDE PROPERTY IsDisk AS LOGIC GET TRUE
     PRIVATE _reader AS BinaryReader
     PRIVATE _offsets AS INT64[]
     PRIVATE _first AS USUAL[]
@@ -21,11 +22,18 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
     PRIVATE _keys AS USUAL[][]
     PRIVATE _block := -1 AS INT
 
-    INTERNAL CONSTRUCTOR(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], count AS INT, descending AS LOGIC[])
-        SUPER(source, records, keys, count, descending)
+    INTERNAL CONSTRUCTOR(rules AS SqlSortKeys, count AS INT)
+        SUPER(rules, count)
         RETURN
 
-    INTERNAL METHOD Materialize(storage AS SqlTemporaryResource, sorter AS SqlExternalSorter, largest AS INT64, workspace AS INT64) AS LOGIC
+    INTERNAL METHOD TryMaterialize(storage AS SqlTemporaryResource, sorter AS SqlExternalSorter, largest AS INT64, workspace AS INT64) AS LOGIC
+        TRY
+            RETURN SELF:Materialize(storage, sorter, largest, workspace)
+        CATCH failure AS Exception WHEN SqlExternalSorter.CanDiscard(failure)
+            RETURN FALSE
+        END TRY
+
+    PRIVATE METHOD Materialize(storage AS SqlTemporaryResource, sorter AS SqlExternalSorter, largest AS INT64, workspace AS INT64) AS LOGIC
         VAR stride := (INT)Math.Min((INT64)128, workspace / (4 * largest))
         IF stride == 0
             RETURN FALSE
@@ -46,7 +54,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
             SELF:_offsets := INT64[]{blocks}
             // Cache leading separators when affordable. Wide keys can always
             // use the offset directory alone.
-            IF SELF:_descending == NULL .AND. (INT64)blocks * largest <= workspace - SELF:Bytes
+            IF !SELF:Rules:Ordered .AND. (INT64)blocks * largest <= workspace - SELF:Bytes
                 SELF:_first := USUAL[]{blocks}
                 SELF:Bytes += (INT64)blocks * largest
             ENDIF
@@ -68,7 +76,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
             SELF:_slots := INT[]{stride}
             SELF:_keys := USUAL[][]{stride}
             FOR VAR i := 1 TO stride
-                SELF:_keys[i] := USUAL[]{SELF:Keys:Length}
+                SELF:_keys[i] := USUAL[]{SELF:Rules:Width}
             NEXT
             SELF:_reader := BinaryReader{scratch:Stream}
             RETURN TRUE
@@ -99,7 +107,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
     INTERNAL OVERRIDE METHOD TopWithTies(limit AS INT) AS INT
         IF limit > 0 .AND. limit < SELF:Count
             VAR last := (USUAL[])SELF:_keys[SELF:Load(limit)]:Clone()
-            DO WHILE limit < SELF:Count .AND. CompareKeys(last, SELF:_keys[SELF:Load(limit + 1)], SELF:_descending) == 0
+            DO WHILE limit < SELF:Count .AND. SELF:Rules:CompareKeys(last, SELF:_keys[SELF:Load(limit + 1)]) == 0
                 limit++
             ENDDO
         ENDIF
@@ -113,7 +121,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
             VAR last := (hi - 2) / stride + 1
             DO WHILE first <= last
                 VAR block := first + ((last - first) >> 1)
-                VAR cmp := CompareValue(SELF:_first[block], val)
+                VAR cmp := SELF:Rules:CompareValue(SELF:_first[block], val)
                 IF cmp < 0 .OR. (after .AND. cmp == 0)
                     first := block + 1
                 ELSE
@@ -126,7 +134,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         ENDIF
         DO WHILE lo < hi
             VAR mid := lo + ((hi - lo) >> 1)
-            VAR cmp := CompareValue(SELF:_keys[SELF:Load(mid)][column], val)
+            VAR cmp := SELF:Rules:CompareValue(SELF:_keys[SELF:Load(mid)][column], val)
             IF cmp < 0 .OR. (after .AND. cmp == 0)
                 lo := mid + 1
             ELSE

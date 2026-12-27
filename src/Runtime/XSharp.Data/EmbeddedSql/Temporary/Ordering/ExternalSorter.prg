@@ -30,43 +30,34 @@ END CLASS
 INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
     PRIVATE CONST FanIn := 4 AS INT
     PRIVATE _storage AS SqlTemporaryResource
-    PRIVATE _descending AS LOGIC[]
-    PRIVATE _width AS INT
+    PRIVATE INITONLY _rules AS SqlSortKeys
     PRIVATE _runs := List<SqlSortedRun>{} AS List<SqlSortedRun>
     INTERNAL INITONLY Workspace AS INT64
     INTERNAL Bytes AS INT64
 
-    INTERNAL CONSTRUCTOR(storage AS SqlTemporaryResource, width AS INT, descending AS LOGIC[], workspace AS INT64)
+    INTERNAL CONSTRUCTOR(storage AS SqlTemporaryResource, rules AS SqlSortKeys, workspace AS INT64)
         SELF:_storage := storage
-        SELF:_width := width
-        SELF:_descending := descending
+        SELF:_rules := rules
         SELF:Workspace := workspace
         RETURN
 
     // Restrict recovery to private scratch I/O. Source positioning and key
     // evaluation run in the caller and must always propagate their errors.
-    PRIVATE STATIC METHOD CanDiscard(failure AS Exception) AS LOGIC
+    INTERNAL STATIC METHOD CanDiscard(failure AS Exception) AS LOGIC
         IF failure IS IOException .OR. failure IS UnauthorizedAccessException
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskIoFallbacks)
             RETURN TRUE
         ENDIF
         RETURN FALSE
 
-    INTERNAL METHOD Finish(index AS SqlDiskTemporaryIndex, largest AS INT64, workspace AS INT64) AS LOGIC
+    INTERNAL METHOD AddRun(take AS Func<INT, USUAL[], INT>, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
         TRY
-            RETURN index:Materialize(SELF:_storage, SELF, largest, workspace)
+            RETURN SELF:WriteRun(take, used, offset, bytes, largest)
         CATCH failure AS Exception WHEN CanDiscard(failure)
             RETURN FALSE
         END TRY
 
-    INTERNAL METHOD AddRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
-        TRY
-            RETURN SELF:WriteRun(buffer, used, offset, bytes, largest)
-        CATCH failure AS Exception WHEN CanDiscard(failure)
-            RETURN FALSE
-        END TRY
-
-    PRIVATE METHOD WriteRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
+    PRIVATE METHOD WriteRun(take AS Func<INT, USUAL[], INT>, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
         // Allow for open stream buffers, merge heads and one output writer.
         DO WHILE (SELF:_runs:Count + 2) * 2048 + (FanIn + 2) * largest > SELF:Workspace
             IF SELF:_runs:Count < FanIn .OR. !SELF:Compact(SELF:_runs:Count - FanIn)
@@ -81,10 +72,9 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         SELF:Bytes += bytes
         VAR output := BinaryWriter{scratch:Stream}
         SqlTemporaryStorage.Fault?:Invoke("write")
-        VAR keys := USUAL[]{SELF:_width}
+        VAR keys := USUAL[]{SELF:_rules:Width}
         FOR VAR i := 1 TO used
-            VAR slot := buffer:SlotAt(i)
-            buffer:TakeKeys(slot, keys)
+            VAR slot := take(i, keys)
             SqlTemporaryRecordCodec.Write(output, keys, offset + slot)
         NEXT
         output:Flush()
@@ -147,7 +137,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
             VAR run := SELF:_runs[i]
             run:File:Stream:Position := 0
             run:Reader := BinaryReader{run:File:Stream}
-            run:Keys := USUAL[]{SELF:_width}
+            run:Keys := USUAL[]{SELF:_rules:Width}
             run:Advance()
             SqlOptimizationDiagnostics.TemporaryBytesRead += run:File:Bytes
         NEXT
@@ -156,7 +146,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
             FOR VAR i := start + 1 TO SELF:_runs:Count - 1
                 VAR a := SELF:_runs[i]
                 VAR b := SELF:_runs[first]
-                VAR cmp := SqlTemporaryIndex.CompareKeys(a:Keys, b:Keys, SELF:_descending)
+                VAR cmp := SELF:_rules:CompareKeys(a:Keys, b:Keys)
                 IF cmp < 0 .OR. (cmp == 0 .AND. a:Slot < b:Slot)
                     first := i
                 ENDIF

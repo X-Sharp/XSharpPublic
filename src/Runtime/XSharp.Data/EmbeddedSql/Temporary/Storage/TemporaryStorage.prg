@@ -27,7 +27,6 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     INTERNAL PROPERTY Disk AS INT64 GET SELF:_diskLimit - SELF:_disk
     [ThreadStatic];
     INTERNAL STATIC Fault AS Action<STRING>
-    INTERNAL Consumed AS LOGIC
 
     INTERNAL STATIC PROPERTY HashStorage AS SqlTemporaryStorage GET IIF(Current != NULL .AND. ;
         RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. RuntimeState.SqlTemporaryIndexMemoryLimit > 0 .AND. ;

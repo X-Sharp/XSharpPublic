@@ -82,7 +82,6 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         VAR stride := SELF:_slots:Length
         VAR block := (ordinal - 1) / stride
         IF block != SELF:_block
-            SqlTemporaryStorage.Current:Consumed := TRUE
             SqlTemporaryStorage.Fault?:Invoke("read")
             VAR offset := SELF:_offsets[block + 1]
             SELF:_reader:BaseStream:Position := offset
@@ -107,7 +106,6 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         RETURN limit
 
     INTERNAL OVERRIDE METHOD Boundary(column AS INT, val AS USUAL, after AS LOGIC, lo AS INT, hi AS INT) AS INT
-        SqlTemporaryStorage.Current:Consumed := TRUE
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskProbes)
         IF column == 1 .AND. SELF:_first != NULL .AND. lo < hi
             VAR stride := SELF:_slots:Length

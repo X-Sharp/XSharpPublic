@@ -45,8 +45,8 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
 
     // Restrict recovery to private scratch I/O. Source positioning and key
     // evaluation run in the caller and must always propagate their errors.
-    PRIVATE METHOD CanDiscard(failure AS Exception) AS LOGIC
-        IF !SELF:_storage:Storage:Consumed .AND. (failure IS IOException .OR. failure IS UnauthorizedAccessException)
+    PRIVATE STATIC METHOD CanDiscard(failure AS Exception) AS LOGIC
+        IF failure IS IOException .OR. failure IS UnauthorizedAccessException
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskIoFallbacks)
             RETURN TRUE
         ENDIF
@@ -55,14 +55,14 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
     INTERNAL METHOD Finish(index AS SqlDiskTemporaryIndex, largest AS INT64, workspace AS INT64) AS LOGIC
         TRY
             RETURN index:Materialize(SELF:_storage, SELF, largest, workspace)
-        CATCH failure AS Exception WHEN SELF:CanDiscard(failure)
+        CATCH failure AS Exception WHEN CanDiscard(failure)
             RETURN FALSE
         END TRY
 
     INTERNAL METHOD AddRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
         TRY
             RETURN SELF:WriteRun(buffer, used, offset, bytes, largest)
-        CATCH failure AS Exception WHEN SELF:CanDiscard(failure)
+        CATCH failure AS Exception WHEN CanDiscard(failure)
             RETURN FALSE
         END TRY
 

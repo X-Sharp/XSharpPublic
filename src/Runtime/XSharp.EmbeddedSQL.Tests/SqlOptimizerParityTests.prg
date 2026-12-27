@@ -578,6 +578,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryIndependentBuildFailure() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 90000
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                VAR hook := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE):GetField("Fault", flags)
+                VAR consumed := FALSE
+                VAR failed := FALSE
+                LOCAL fault := { operation =>
+                    IF operation == "read"
+                        consumed := TRUE
+                    ELSEIF consumed .AND. !failed .AND. operation == "write"
+                        failed := TRUE
+                        THROW System.IO.IOException{"independent build"}
+                    ENDIF
+                } AS Action<STRING>
+                VAR sql := "FROM ti_left a WHERE EXISTS (SELECT * FROM ti_large b WHERE b.Id >= a.Id AND b.Id < a.Hi) " + ;
+                    "AND EXISTS (SELECT * FROM ti_large c WHERE c.Seq >= a.Id AND c.Seq < a.Hi)"
+                VAR before := SqlOptimizationCount("TemporaryDiskIoFallbacks")
+                TRY
+                    hook:SetValue(NULL, fault)
+                    VerifyTemporary(sql, 64)
+                    Check.True(failed)
+                    Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskIoFallbacks"))
+                FINALLY
+                    hook:SetValue(NULL, NULL)
+                END TRY
+                VerifyTemporary(sql, 64)
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexFaults() AS VOID
             WithDiskIndexes({ =>
                 VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")

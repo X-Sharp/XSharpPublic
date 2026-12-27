@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlNullability
     INTERNAL STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
         aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN IsSelectProjectionNullable(binaryExpression:Left, aliases, nullExtendedTables) .OR. ;
                    IsSelectProjectionNullable(binaryExpression:Right, aliases, nullExtendedTables)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            RETURN SqlFunctionInference.IsNullable(functionCall, aliases, nullExtendedTables)
+            RETURN IsNullable(functionCall, aliases, nullExtendedTables)
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
                 IF IsSelectProjectionNullable(child, aliases, nullExtendedTables)
@@ -107,23 +107,58 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR field := rdd:GetField(pos)
         RETURN field != NULL .AND. field:Flags:HasFlag(DBFFieldFlags.Nullable)
 
-    PRIVATE STATIC METHOD GetTableStructField(tableName AS STRING, fieldPosition AS LONG, ;
-        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
-        IF schemaCache == NULL
-            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            RETURN IIF(rdd != NULL, SqlCursorSchema.ReadField(rdd, fieldPosition), NULL)
+    PRIVATE STATIC METHOD AnyArgumentNullable(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, ;
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
+        IF args == NULL
+            RETURN FALSE
         ENDIF
-        // Wildcards populate the whole schema before individual fields are requested.
-        IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
-            VAR rdd := SqlWorkarea.GetRddRequired(tableName, "schema inspection")
-            IF !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableRowSource(rdd, FALSE)
-                RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
+        FOR VAR i := 0 TO args:Count - 1
+            IF SqlFunctionMetadata.IsValueArgument(tokenType, i, args:Count) .AND. IsSelectProjectionNullable(args[i], aliases, nullExtendedTables)
+                RETURN TRUE
             ENDIF
-            fields := SqlFieldDefinition[]{rdd:FieldCount}
-            schemaCache[tableName] := fields
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD IsNullable(functionCall AS SqlFunctionCallExpressionContext, ;
+        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
+        IF functionCall:FunctionToken == NULL
+            RETURN TRUE
         ENDIF
-        fields[fieldPosition] ??= SqlCursorSchema.ReadField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
-        RETURN fields[fieldPosition]
+        VAR tokenType := functionCall:FunctionToken:Type
+        VAR args := functionCall:Exprs
+        LOCAL argCount := IIF(args != NULL, args:Count, 0) AS INT
+        SWITCH tokenType
+        CASE XTokenType.ISNULL
+        CASE XTokenType.FN_EMPTY
+        CASE XTokenType.FN_ISALPHA
+        CASE XTokenType.FN_ISDIGIT
+        CASE XTokenType.FN_ISLOWER
+        CASE XTokenType.FN_ISUPPER
+        CASE XTokenType.FN_DELETED
+        CASE XTokenType.FN_RECNO
+        CASE XTokenType.FN_RECCOUNT
+        CASE XTokenType.FN_BOF
+        CASE XTokenType.FN_EOF
+        CASE XTokenType.FN_FOUND
+        CASE XTokenType.FN_ISBLANK
+        CASE XTokenType.FN_TYPE
+            RETURN FALSE
+        CASE XTokenType.INLIST
+        CASE XTokenType.FN_VARTYPE
+        CASE XTokenType.FN_NVL
+        CASE XTokenType.FN_EVL
+            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
+        CASE XTokenType.FN_IIF
+            RETURN argCount != 3 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
+        CASE XTokenType.FN_ICASE
+            // Without a default, no matching condition produces NULL.
+            RETURN argCount < 2 .OR. (argCount % 2) == 0 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
+        END SWITCH
+
+        IF SqlFunctionInference.TemporalType(tokenType, argCount) != NULL .OR. SqlFunctionMetadata.IsKnownNullPropagatingFunction(tokenType)
+            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
+        ENDIF
+        RETURN TRUE
 END CLASS
 
 END NAMESPACE

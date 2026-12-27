@@ -51,7 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !SqlExpressionAnalysis.IsIndexLiteral(castExpr:Expr)
             RETURN FALSE
         ENDIF
-        VAR source := InferScalarProjectionFieldDefinition(castExpr:Expr, aliases)
+        VAR source := SqlFieldInference.InferScalarProjectionFieldDefinition(castExpr:Expr, aliases)
         VAR available := column:Width - IIF(column:Decimals > 0, column:Decimals + 1, 0)
         IF source?:FieldType == DbFieldType.Integer
             RETURN available >= 11

@@ -114,7 +114,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !SqlAggregateState.IsSupported(functionType)
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
-            context:Plan:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
+            context:Plan:CurrencyAggregates[i + 1] := SqlFieldInference.IsCurrencyAggregate(functionType, aggregate:Argument, ;
                 evaluationContext:TableAliases, selectCtx:DerivedTables, evaluationContext:SubqueryResults)
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)

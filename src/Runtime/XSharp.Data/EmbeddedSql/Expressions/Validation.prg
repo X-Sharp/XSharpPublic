@@ -13,116 +13,6 @@ USING XSharp.Parsers
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsTextField(code AS STRING) AS LOGIC
-        RETURN code == "C" .OR. code == "V" .OR. code == "M"
-
-    // Use declared types and safe conditional sampling. Never evaluate a
-    // projection just to validate it, especially before a write.
-    PRIVATE STATIC METHOD ValidateProjectionType(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
-        query AS FoxSelectContext, needsType := TRUE AS LOGIC) AS VOID
-        VAR item := SqlExpressionContext.Unwrap(expression)
-        VAR fox := RuntimeState.Dialect == XSharpDialect.FoxPro
-        IF SqlExpressionAnalysis.IsNullLiteralExpression(item)
-            IF needsType
-                THROW UnknownColumnType()
-            ENDIF
-        ELSEIF item IS SqlCastExpressionContext VAR castExpr
-            IF SqlExpressionAnalysis.IsNullLiteralExpression(castExpr:Expr)
-                IF castExpr:Nullable:HasValue .AND. !castExpr:Nullable:Value
-                    THROW SqlErrors.Create(SqlErrorCode.CastDoesNotAcceptNull, "CAST expression does not accept NULL values")
-                ENDIF
-            ELSE
-                IF fox
-                    ValidateProjectionType(castExpr:Expr, scope, query, FALSE)
-                ENDIF
-                VAR input := InferScalarProjectionFieldDefinition(castExpr:Expr, scope, query:DerivedTables)
-                SqlExpressionPlan.ValidateCastTypes(input?:TypeCode, castExpr:TargetType)
-            ENDIF
-        ELSEIF item IS SqlBinaryExpressionContext VAR binary .AND. !(item IS SqlLogicExpressionContext)
-            VAR comparison := item IS SqlCompareExpressionContext
-            IF !comparison .OR. fox
-                ValidateProjectionType(binary:Left, scope, query, needsType .AND. !comparison)
-                ValidateProjectionType(binary:Right, scope, query, needsType .AND. !comparison)
-            ENDIF
-            IF SqlExpressionAnalysis.IsNullLiteralExpression(binary:Left) .OR. SqlExpressionAnalysis.IsNullLiteralExpression(binary:Right)
-                RETURN
-            ENDIF
-            IF !comparison
-                SqlDialectEvaluator.Current:ValidateArithmetic(binary:Op:Type, binary:Left, binary:Right, ;
-                    SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
-            ENDIF
-            VAR left := InferScalarProjectionFieldDefinition(binary:Left, scope, query:DerivedTables)
-            VAR right := InferScalarProjectionFieldDefinition(binary:Right, scope, query:DerivedTables)
-            IF fox .AND. left != NULL .AND. right != NULL .AND. ;
-               (IsTextField(left:TypeCode) .OR. IsTextField(right:TypeCode))
-                SWITCH binary:Op:Type
-                CASE XTokenType.MULT
-                CASE XTokenType.DIV
-                    THROW SqlExpressionPlan.LogicalError(SqlErrorCode.DataTypeMismatch)
-                CASE XTokenType.MOD
-                CASE XTokenType.EXP
-                    THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
-                END SWITCH
-            ENDIF
-            IF left != NULL .AND. right != NULL .AND. ;
-               ((SqlKeySemantics.IsNumeric(left:TypeCode) .AND. IsTextField(right:TypeCode)) .OR. ;
-                (SqlKeySemantics.IsNumeric(right:TypeCode) .AND. IsTextField(left:TypeCode)))
-                THROW SqlErrors.Create(SqlErrorCode.OperatorOperandMismatch, "Operator/operand type mismatch")
-            ENDIF
-        ELSEIF item IS SqlPrefixExpressionContext VAR prefix
-            IF prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS
-                ValidateProjectionType(prefix:Expr, scope, query, needsType)
-            ELSEIF fox .AND. SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
-                ValidateProjectionType(prefix:Expr, scope, query, FALSE)
-                SqlExpressionExecutor.ValidateLogicalOperand(prefix:Expr, SqlExpressionEvaluationContext{scope}, SqlErrorCode.DataTypeMismatch)
-            ENDIF
-        ELSEIF item IS SqlFunctionCallExpressionContext VAR fn .AND. fn:Exprs != NULL .AND. fn:Exprs:Count > 0
-            VAR kind := fn:FunctionToken:Type
-            IF SqlFunctionMetadata.IsConditional(kind)
-                VAR inference := SqlFunctionInference{scope, query:DerivedTables, NULL, NULL}
-                VAR selected := inference:PreferredArgument(kind, fn:Exprs)
-                IF fox
-                    // Check only conditions reached by the safe metadata sample.
-                    FOR VAR i := 0 TO Math.Min(fn:Exprs:Count - 2, Math.Max(0, selected - 1)) STEP 2
-                        ValidateProjectionType(fn:Exprs[i], scope, query, FALSE)
-                        SqlExpressionExecutor.ValidateLogicalOperand(fn:Exprs[i], SqlExpressionEvaluationContext{scope}, SqlErrorCode.InvalidFunctionArgument)
-                    NEXT
-                ENDIF
-                IF selected >= 0 .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[selected])
-                    ValidateProjectionType(fn:Exprs[selected], scope, query, needsType)
-                ENDIF
-            ELSEIF kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. ;
-                   (fox .AND. (SqlFunctionMetadata.IsSqlScalar(fn) .OR. SqlFunctionMetadata.IsKnownNullPropagatingFunction(kind)))
-                FOR VAR i := 0 TO fn:Exprs:Count - 1
-                    VAR arg := fn:Exprs[i]
-                    IF fox .AND. needsType .AND. SqlExpressionAnalysis.IsNullLiteralExpression(arg) .AND. ;
-                       (kind == XTokenType.FN_MOD .OR. kind == XTokenType.FN_LEFT .OR. kind == XTokenType.FN_RIGHT .OR. ;
-                        kind == XTokenType.FN_SPACE .OR. kind == XTokenType.FN_REPLICATE .OR. (kind == XTokenType.FN_STR .AND. i < 2))
-                        THROW UnknownColumnType()
-                    ENDIF
-                    IF !SqlExpressionAnalysis.IsNullLiteralExpression(arg)
-                        ValidateProjectionType(arg, scope, query, needsType .AND. ;
-                            (kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. kind == XTokenType.FN_ABS))
-                        IF fox .AND. needsType
-                            SqlVfpDialectEvaluator.ValidateDimension(fn, i, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
-                        ENDIF
-                        VAR accepted := SqlFunctionInference.ArgumentTypes(kind, i)
-                        IF fox .AND. accepted != NULL
-                            VAR field := InferScalarProjectionFieldDefinition(arg, scope, query:DerivedTables)
-                            IF field != NULL
-                                SqlFunctionInference.ValidateArgument(accepted, field:TypeCode)
-                            ENDIF
-                        ENDIF
-                    ENDIF
-                NEXT
-                IF fox .AND. kind == XTokenType.FN_MOD
-                    SqlDialectEvaluator.Current:ValidateArithmetic(XTokenType.MOD, fn:Exprs[0], fn:Exprs[1], ;
-                        SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
-                ENDIF
-            ENDIF
-        ENDIF
-        RETURN
-
     // Bind names after opening the sources, before an empty scan or a short-circuit
     // can hide a missing column. Do not evaluate the expressions themselves.
     PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope, ;
@@ -132,16 +22,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // A wrapped aggregate is typed by its enclosing expression.
             IF SqlExpressionContext.Unwrap(item) IS SqlAggregateExpressionContext VAR aggregate .AND. !aggregate:IsStar
                 VAR argument := aggregate:Argument
-                ValidateProjectionType(argument, scope, query)
+                SqlProjectionValidation.ValidateProjectionType(argument, scope, query)
                 VAR kind := aggregate:FunctionToken:Type
                 IF SqlAggregateState.IsTotal(kind)
-                    VAR column := InferScalarProjectionFieldDefinition(argument, scope, query:DerivedTables)
+                    VAR column := SqlFieldInference.InferScalarProjectionFieldDefinition(argument, scope, query:DerivedTables)
                     IF column != NULL .AND. !SqlKeySemantics.IsNumeric(column:TypeCode)
                         THROW SqlAggregateState.NumericOperandError(kind)
                     ENDIF
                 ENDIF
             ELSEIF !unusedProjection
-                ValidateProjectionType(item, scope, query)
+                SqlProjectionValidation.ValidateProjectionType(item, scope, query)
             ENDIF
         NEXT
         SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias =>
@@ -292,9 +182,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             expression:ForEachChild({ child => depth := Math.Max(depth, CorrelationDepth(child, scope)) })
         ENDIF
         RETURN depth
-
-    PRIVATE STATIC METHOD UnknownColumnType() AS Error
-        RETURN SqlErrors.Create(SqlErrorCode.CannotDetermineColumnType, "Cannot determine datatype of SQL column")
 
     PRIVATE STATIC METHOD MissingColumn(column AS STRING) AS Error
         RETURN SqlErrors.Create(SqlErrorCode.ColumnNotFound, "SQL: Column '" + column + "' is not found.")
@@ -459,7 +346,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. fn:FunctionToken:Type == XTokenType.FN_NVL) .AND. ;
                SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[0]) .AND. ;
                (fn:FunctionToken:Type == XTokenType.FN_EVL .OR. SqlExpressionAnalysis.IsNullLiteralExpression(fn:Exprs[1]))
-                THROW UnknownColumnType()
+                THROW SqlProjectionValidation.UnknownColumnType()
             ENDIF
             ValidateNestedSubqueries(expression, nextScope, query)
         NEXT

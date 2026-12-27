@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateExistsProjection(query, aliasScope)
             IF aliasScope:Parent == NULL
                 FOREACH VAR item IN query:SelectList
-                    ValidateProjectionType(item, aliasScope, query)
+                    SqlProjectionValidation.ValidateProjectionType(item, aliasScope, query)
                 NEXT
             ENDIF
         ENDIF

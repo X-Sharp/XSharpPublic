@@ -256,6 +256,33 @@ INTERNAL STATIC CLASS SqlCursorSchema
             names:Add(name, position)
         ENDIF
         RETURN
+    INTERNAL STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition[]
+        IF !schemaCache:TryGetValue(tableName, OUT VAR structure)
+            structure := SqlCursorSchema.Read(SqlWorkarea.GetRddRequired(tableName, "schema inspection"))
+            schemaCache[tableName] := structure
+        ENDIF
+        RETURN structure
+
+    INTERNAL STATIC METHOD GetTableStructField(tableName AS STRING, fieldPosition AS LONG, ;
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        IF schemaCache == NULL
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            RETURN IIF(rdd != NULL, SqlCursorSchema.ReadField(rdd, fieldPosition), NULL)
+        ENDIF
+        // Wildcards populate the whole schema before individual fields are requested.
+        IF !schemaCache:TryGetValue(tableName, OUT VAR fields)
+            VAR rdd := SqlWorkarea.GetRddRequired(tableName, "schema inspection")
+            IF !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableRowSource(rdd, FALSE)
+                RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
+            ENDIF
+            fields := SqlFieldDefinition[]{rdd:FieldCount}
+            schemaCache[tableName] := fields
+        ENDIF
+        fields[fieldPosition] ??= SqlCursorSchema.ReadField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
+        RETURN fields[fieldPosition]
+    INTERNAL STATIC METHOD FieldTypeCode(fieldInfo AS SqlFieldDefinition) AS STRING
+        RETURN IIF(fieldInfo != NULL, fieldInfo:TypeCode, "")
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
@@ -265,8 +292,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF firstField == NULL .OR. secondField == NULL
             RETURN FALSE
         ENDIF
-        LOCAL firstCode := FieldTypeCode(firstField) AS STRING
-        LOCAL secondCode := FieldTypeCode(secondField) AS STRING
+        LOCAL firstCode := SqlCursorSchema.FieldTypeCode(firstField) AS STRING
+        LOCAL secondCode := SqlCursorSchema.FieldTypeCode(secondField) AS STRING
         IF String.IsNullOrEmpty(firstCode) .OR. String.IsNullOrEmpty(secondCode)
             RETURN FALSE
         ENDIF
@@ -349,8 +376,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD FieldTypeCode(fieldInfo AS SqlFieldDefinition) AS STRING
-        RETURN IIF(fieldInfo != NULL, fieldInfo:TypeCode, "")
 END CLASS
 
 END NAMESPACE

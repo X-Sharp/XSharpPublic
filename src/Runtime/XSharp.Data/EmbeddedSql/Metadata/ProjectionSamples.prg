@@ -15,7 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
     INTERNAL OVERRIDE METHOD ProjectionSamples(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS SqlProjectionSamples
-        IF SqlProjectionSamples.HasCallback(expression) .AND. inference:CanPrepare(expression)
+        IF SqlProjectionSamples.HasCallback(expression) .AND. inference:Sampler:CanPrepare(expression)
             RETURN SqlProjectionSamples{inference}
         ENDIF
         RETURN NULL
@@ -48,7 +48,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         IF SELF:_values:TryGetValue(expression, OUT value)
             RETURN TRUE
         ENDIF
-        IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, TRUE)
+        IF !SELF:_inference:Sampler:EvaluateSample(expression, OUT value, TRUE, TRUE)
             RETURN FALSE
         ENDIF
         IF expression IS SqlFunctionCallExpressionContext VAR fn .AND. fn:FunctionToken:Type == XTokenType.ID
@@ -61,11 +61,11 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlAggregateExpressionContext VAR agg
             IF SELF:DefinitionValue(agg:Argument, OUT VAR _) .AND. ;
-               SELF:_inference:EvaluateSample(agg:Argument, OUT VAR operand, TRUE, TRUE)
+               SELF:_inference:Sampler:EvaluateSample(agg:Argument, OUT VAR operand, TRUE, TRUE)
                 VAR kind := agg:FunctionToken:Type
                 SELF:InvalidType := !SqlAggregateState.IsCount(kind) .AND. SqlExpressionPlan.IsUnknown(operand)
                 IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX
-                    RETURN SqlEngine.InferFieldDefinitionFromRuntimeValue(operand) ?? column
+                    RETURN SqlFieldInference.InferFieldDefinitionFromRuntimeValue(operand) ?? column
                 ENDIF
                 IF SELF:_inference:Argument(agg:Argument) == NULL .AND. UsualType(operand) == __UsualType.Long .AND. !SqlAggregateState.IsCount(kind)
                     RETURN SqlFunctionInference.NumericAggregate(kind, "N", 16, 0)
@@ -73,7 +73,7 @@ INTERNAL SEALED CLASS SqlProjectionSamples
             ENDIF
         ELSEIF SELF:_values:Count == 0 .AND. SELF:DefinitionValue(expression, OUT VAR sample)
             IF column == NULL
-                column := SqlEngine.InferFieldDefinitionFromRuntimeValue(sample)
+                column := SqlFieldInference.InferFieldDefinitionFromRuntimeValue(sample)
                 IF column?:FieldType == DbFieldType.Integer
                     RETURN SqlFunctionInference.Definition("N", 10)
                 ENDIF
@@ -85,11 +85,11 @@ INTERNAL SEALED CLASS SqlProjectionSamples
         extended AS Dictionary<STRING,LOGIC>, inspect := FALSE AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF SELF:_values:Count == 0 .OR. !HasCallback(expression) .OR. expression IS SqlAggregateExpressionContext
-            RETURN SqlEngine.IsSelectProjectionNullable(expression, aliases, extended)
+            RETURN SqlNullability.IsSelectProjectionNullable(expression, aliases, extended)
         ENDIF
         LOCAL value := NIL AS USUAL
         IF inspect
-            IF !SELF:_inference:EvaluateSample(expression, OUT value, TRUE, FALSE)
+            IF !SELF:_inference:Sampler:EvaluateSample(expression, OUT value, TRUE, FALSE)
                 RETURN TRUE
             ENDIF
         ELSEIF !SELF:_values:TryGetValue(expression, OUT value)

@@ -29,7 +29,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
                 RETURN TRUE
             ENDIF
         ENDIF
-        IF inference:TrySample(expr, OUT VAR value)
+        IF inference:Sampler:TrySample(expr, OUT VAR value)
             IF SqlExpressionPlan.IsUnknown(value)
                 amount := 0
                 RETURN TRUE
@@ -89,8 +89,8 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             IF SqlExpressionAnalysis.IsNullLiteralExpression(expr)
                 RETURN TRUE
             ENDIF
-            IF !(expr IS SqlCastExpressionContext) .AND. SqlEngine.IsSelectProjectionNullable(expr, aliases, NULL) .AND. ;
-                inference:EvaluateSample(expr, OUT VAR value, FALSE, FALSE) .AND. SqlExpressionPlan.IsUnknown(value)
+            IF !(expr IS SqlCastExpressionContext) .AND. SqlNullability.IsSelectProjectionNullable(expr, aliases, NULL) .AND. ;
+                inference:Sampler:EvaluateSample(expr, OUT VAR value, FALSE, FALSE) .AND. SqlExpressionPlan.IsUnknown(value)
                 RETURN TRUE
             ENDIF
         NEXT
@@ -130,12 +130,12 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             FOR VAR i := 0 TO fn:Exprs:Count - 1
                 VAR field := inference:Argument(fn:Exprs[i])
                 VAR accepted := IIF(i == 0, "CVMQWINFBYDT", IIF(i == 1, "INFBY", "CVMQW"))
-                SqlFunctionInference.ValidateArgument(accepted, field?:TypeCode)
+                SqlProjectionValidation.ValidateArgument(accepted, field?:TypeCode)
             NEXT
             IF Dimension(inference, arg, OUT VAR size) .AND. (size < 0 .OR. size > MaxStringLength)
                 THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
             ENDIF
-            IF fn:Exprs:Count == 3 .AND. inference:TrySample(fn:Exprs[2], OUT VAR fill) .AND. ;
+            IF fn:Exprs:Count == 3 .AND. inference:Sampler:TrySample(fn:Exprs[2], OUT VAR fill) .AND. ;
                 fill:IsString .AND. ((STRING)fill):Length == 0
                 THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
             ENDIF
@@ -146,7 +146,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         IF field?:FieldType == DbFieldType.Character .OR. field?:FieldType == DbFieldType.VarChar
             RETURN field:Width
         ENDIF
-        IF field?:FieldType == DbFieldType.Memo .AND. inference:TrySample(expr, OUT VAR value)
+        IF field?:FieldType == DbFieldType.Memo .AND. inference:Sampler:TrySample(expr, OUT VAR value)
             RETURN value:ToString():Length
         ENDIF
         RETURN -1
@@ -286,8 +286,8 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             ENDIF
             expr := SqlExpressionContext.Unwrap(trim:Exprs[0])
         ENDDO
-        IF !inference:TrySample(expr, OUT VAR value) .OR. !value:IsString .OR. ;
-           !inference:TrySample(args[1], OUT VAR search) .OR. !search:IsString
+        IF !inference:Sampler:TrySample(expr, OUT VAR value) .OR. !value:IsString .OR. ;
+           !inference:Sampler:TrySample(args[1], OUT VAR search) .OR. !search:IsString
             RETURN NULL
         ENDIF
         VAR source := inference:Argument(args[0])

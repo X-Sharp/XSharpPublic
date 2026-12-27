@@ -16,10 +16,9 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Recursive metadata inference shares the caller's bindings and schema cache.
 // A function with no static definition keeps the runtime projection fallback.
 INTERNAL STRUCTURE SqlFunctionInference
-    INTERNAL INITONLY SampleBlank AS LOGIC
+    INTERNAL Sampler AS SqlMetadataSampler
     INTERNAL InsideConstant AS LOGIC
-    INTERNAL Samples AS SqlProjectionSamples
-    INTERNAL INITONLY Aliases AS IDictionary<STRING,STRING>
+    INTERNAL PROPERTY Aliases AS IDictionary<STRING,STRING> GET SELF:Sampler:Aliases
     INTERNAL INITONLY DerivedTables AS Dictionary<STRING,FoxSelectContext>
     INTERNAL INITONLY SubqueryResults AS SqlSubqueryResultStore
     INTERNAL INITONLY SchemaCache AS Dictionary<STRING, SqlFieldDefinition[]>
@@ -27,142 +26,25 @@ INTERNAL STRUCTURE SqlFunctionInference
     INTERNAL CONSTRUCTOR(aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
         sampleBlank := FALSE AS LOGIC)
-        SELF:Aliases := aliases
+        SELF:Sampler := SqlMetadataSampler{aliases, sampleBlank}
         SELF:DerivedTables := derivedTables
         SELF:SubqueryResults := subqueryResults
         SELF:SchemaCache := schemaCache
-        SELF:SampleBlank := sampleBlank
         RETURN
 
     INTERNAL METHOD Argument(expression AS SqlExpressionContext, asOperand := TRUE AS LOGIC) AS SqlFieldDefinition
-        RETURN SqlEngine.InferExpressionField(SqlExpressionContext.Unwrap(expression), SELF, asOperand, OUT VAR _)
+        RETURN SqlFieldInference.InferExpressionField(SqlExpressionContext.Unwrap(expression), SELF, asOperand, OUT VAR _)
 
     INTERNAL METHOD Operand(expression AS SqlExpressionContext, isNullLiteral := FALSE AS LOGIC) AS SqlExpressionDefinition
         expression := SqlExpressionContext.Unwrap(expression)
         IF isNullLiteral
             RETURN SqlExpressionDefinition{expression, NULL}
         ENDIF
-        VAR field := SqlEngine.InferExpressionField(expression, SELF, TRUE, OUT VAR integerResult)
+        VAR field := SqlFieldInference.InferExpressionField(expression, SELF, TRUE, OUT VAR integerResult)
         IF !integerResult .AND. field != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
             integerResult := SqlVfpDialectEvaluator.IntegerOperand(expression, field)
         ENDIF
         RETURN SqlExpressionDefinition{expression, field, integerResult}
-
-    PRIVATE STATIC METHOD AnyArgumentNullable(tokenType AS XTokenType, args AS IList<SqlExpressionContext>, ;
-        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
-        IF args == NULL
-            RETURN FALSE
-        ENDIF
-        FOR VAR i := 0 TO args:Count - 1
-            IF SqlFunctionMetadata.IsValueArgument(tokenType, i, args:Count) .AND. SqlEngine.IsSelectProjectionNullable(args[i], aliases, nullExtendedTables)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    INTERNAL STATIC METHOD IsNullable(functionCall AS SqlFunctionCallExpressionContext, ;
-        aliases AS SqlAliasScope, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
-        IF functionCall:FunctionToken == NULL
-            RETURN TRUE
-        ENDIF
-        VAR tokenType := functionCall:FunctionToken:Type
-        VAR args := functionCall:Exprs
-        LOCAL argCount := IIF(args != NULL, args:Count, 0) AS INT
-        SWITCH tokenType
-        CASE XTokenType.ISNULL
-        CASE XTokenType.FN_EMPTY
-        CASE XTokenType.FN_ISALPHA
-        CASE XTokenType.FN_ISDIGIT
-        CASE XTokenType.FN_ISLOWER
-        CASE XTokenType.FN_ISUPPER
-        CASE XTokenType.FN_DELETED
-        CASE XTokenType.FN_RECNO
-        CASE XTokenType.FN_RECCOUNT
-        CASE XTokenType.FN_BOF
-        CASE XTokenType.FN_EOF
-        CASE XTokenType.FN_FOUND
-        CASE XTokenType.FN_ISBLANK
-        CASE XTokenType.FN_TYPE
-            RETURN FALSE
-        CASE XTokenType.INLIST
-        CASE XTokenType.FN_VARTYPE
-        CASE XTokenType.FN_NVL
-        CASE XTokenType.FN_EVL
-            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
-        CASE XTokenType.FN_IIF
-            RETURN argCount != 3 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
-        CASE XTokenType.FN_ICASE
-            // Without a default, no matching condition produces NULL.
-            RETURN argCount < 2 .OR. (argCount % 2) == 0 .OR. AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
-        END SWITCH
-
-        IF TemporalType(tokenType, argCount) != NULL .OR. SqlFunctionMetadata.IsKnownNullPropagatingFunction(tokenType)
-            RETURN AnyArgumentNullable(tokenType, args, aliases, nullExtendedTables)
-        ENDIF
-        RETURN TRUE
-
-    // Only constrain positions with a known VFP signature. Unknown argument
-    // types and callbacks are left to the evaluator.
-    INTERNAL STATIC METHOD ArgumentTypes(kind AS XTokenType, index AS INT) AS STRING
-        SWITCH kind
-        CASE XTokenType.FN_LEFT
-        CASE XTokenType.FN_RIGHT
-        CASE XTokenType.FN_SUBSTR
-        CASE XTokenType.FN_REPLICATE
-            RETURN IIF(index == 0, "CVMQW", "INFBY")
-        CASE XTokenType.FN_LEN
-        CASE XTokenType.FN_ASC
-        CASE XTokenType.FN_VAL
-        CASE XTokenType.FN_UPPER
-        CASE XTokenType.FN_LOWER
-        CASE XTokenType.FN_PROPER
-        CASE XTokenType.FN_ALLTRIM
-        CASE XTokenType.FN_LTRIM
-        CASE XTokenType.FN_RTRIM
-        CASE XTokenType.FN_TRIM
-        CASE XTokenType.FN_CTOD
-        CASE XTokenType.FN_STOD
-        CASE XTokenType.FN_CTOT
-            RETURN IIF(index == 0, "CVMQW", NULL)
-        CASE XTokenType.FN_SPACE
-        CASE XTokenType.FN_CHR
-        CASE XTokenType.FN_STR
-        CASE XTokenType.FN_ABS
-        CASE XTokenType.FN_INT
-        CASE XTokenType.FN_ROUND
-        CASE XTokenType.FN_MOD
-        CASE XTokenType.FN_FLOOR
-        CASE XTokenType.FN_CEILING
-        CASE XTokenType.FN_SIGN
-        CASE XTokenType.FN_SQRT
-        CASE XTokenType.FN_EXP
-        CASE XTokenType.FN_LOG
-        CASE XTokenType.FN_LOG10
-            RETURN "INFBY"
-        CASE XTokenType.FN_DTOT
-            RETURN "D"
-        CASE XTokenType.FN_TTOD
-            RETURN "T"
-        CASE XTokenType.FN_YEAR
-        CASE XTokenType.FN_MONTH
-        CASE XTokenType.FN_DAY
-        CASE XTokenType.FN_HOUR
-        CASE XTokenType.FN_MINUTE
-        CASE XTokenType.FN_SEC
-        CASE XTokenType.FN_DTOS
-        CASE XTokenType.FN_DTOC
-        CASE XTokenType.FN_GOMONTH
-        CASE XTokenType.FN_DOW
-        CASE XTokenType.FN_WEEK
-            RETURN IIF(index == 0, "DT", "INFBY")
-        END SWITCH
-        RETURN NULL
-
-    INTERNAL STATIC METHOD ValidateArgument(accepted AS STRING, code AS STRING) AS VOID
-        IF !String.IsNullOrEmpty(code) .AND. code != "X" .AND. !accepted:Contains(code)
-            THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
-        ENDIF
-        RETURN
 
     INTERNAL STATIC METHOD Definition(typeCode AS STRING, width AS INT, decimals := 0 AS INT) AS SqlFieldDefinition
         RETURN SqlFieldDefinition{NULL, typeCode, width, decimals, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -189,13 +71,10 @@ INTERNAL STRUCTURE SqlFunctionInference
         IF SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
             VAR field := SELF:Infer(fn, OUT incompatible, OUT VAR _)
             IF !membership .AND. fn:FunctionToken != NULL .AND. fn:Exprs?:Count >= 2
-                SWITCH fn:FunctionToken:Type
-                CASE XTokenType.FN_IIF
-                CASE XTokenType.FN_ICASE
-                CASE XTokenType.FN_NVL
-                CASE XTokenType.FN_EVL
+                VAR kind := fn:FunctionToken:Type
+                IF SqlFunctionMetadata.IsConditional(kind) .OR. kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL
                     RETURN SqlDialectEvaluator.Current:ConditionalField(fn, SELF, field, OUT checkValues)
-                END SWITCH
+                ENDIF
             ENDIF
             RETURN field
         ENDIF
@@ -247,7 +126,7 @@ INTERNAL STRUCTURE SqlFunctionInference
         RETURN SELF:NumericField(tokenType, args, argCount, OUT integerResult) ?? ;
             SqlDialectEvaluator.Current:CharacterField(functionCall, SELF) ?? SELF:CharacterField(tokenType, args, argCount)
 
-    PRIVATE STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING
+    INTERNAL STATIC METHOD TemporalType(tokenType AS XTokenType, argCount AS INT) AS STRING
         SWITCH tokenType
         CASE XTokenType.FN_DATE
             RETURN IIF(argCount == 0 .OR. argCount == 3, "D", NULL)
@@ -267,103 +146,6 @@ INTERNAL STRUCTURE SqlFunctionInference
         END SWITCH
         RETURN NULL
 
-    // VFP sizes expressions from physical record one, even if WHERE
-    // excludes it. Only bound result preparation can opt into host calls.
-    PRIVATE STATIC METHOD CanSample(expression AS SqlExpressionContext, aliases AS SqlAliasScope, table REF STRING, host AS LOGIC) AS LOGIC
-        expression := SqlExpressionContext.Unwrap(expression)
-        IF expression IS SqlLiteralExpressionContext
-            RETURN TRUE
-        ELSEIF expression IS SqlNameExpressionContext VAR name
-            IF !aliases:TryResolveField(name, OUT VAR source, OUT VAR depth, FALSE) .OR. depth != 0
-                RETURN FALSE
-            ENDIF
-            table ??= source
-            RETURN String.Equals(source, table, StringComparison.OrdinalIgnoreCase)
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
-            IF !host .AND. !SqlFunctionMetadata.IsSqlScalar(fn) .AND. ;
-               !(RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlFunctionClassification.IsPureFunction(fn))
-                RETURN FALSE
-            ENDIF
-        ELSEIF !(expression IS SqlCompareExpressionContext .OR. expression IS SqlIsNullExpressionContext .OR. ;
-                 expression IS SqlLogicExpressionContext .OR. expression IS SqlCastExpressionContext .OR. ;
-                 (RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (expression IS SqlBinaryExpressionContext .OR. expression IS SqlPrefixExpressionContext)))
-            RETURN FALSE
-        ENDIF
-        VAR sourceTable := table
-        VAR safe := TRUE
-        expression:ForEachChild({ child => safe := safe .AND. CanSample(child, aliases, REF sourceTable, host) })
-        table := sourceTable
-        RETURN safe
-
-    INTERNAL METHOD CanPrepare(expression AS SqlExpressionContext) AS LOGIC
-        LOCAL table := NULL AS STRING
-        IF expression IS SqlAggregateExpressionContext VAR agg
-            expression := agg:Argument
-        ENDIF
-        RETURN CanSample(expression, (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}, REF table, TRUE)
-
-    INTERNAL METHOD TrySample(expression AS SqlExpressionContext, value OUT USUAL) AS LOGIC
-        IF SELF:Samples != NULL .AND. SqlProjectionSamples.HasCallback(expression)
-            RETURN SELF:Samples:DefinitionValue(expression, OUT value)
-        ENDIF
-        RETURN SELF:EvaluateSample(expression, OUT value, FALSE, FALSE)
-
-    INTERNAL METHOD EvaluateSample(expression AS SqlExpressionContext, value OUT USUAL, host AS LOGIC, required AS LOGIC) AS LOGIC
-        value := NIL
-        VAR aliases := (SELF:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{SELF:Aliases}
-        LOCAL table := NULL AS STRING
-        IF !CanSample(expression, aliases, REF table, host)
-            RETURN FALSE
-        ENDIF
-        VAR context := SqlExpressionEvaluationContext{aliases} { DirectFieldScope := aliases }
-        VAR position := SqlSubqueryPosition{}
-        LOCAL source := NULL AS IRdd
-        IF table != NULL
-            source := SqlWorkarea.TryGetRdd(table)
-            IF !SqlSourceStability.HasStableFields(source) .OR. !SqlSourceStability.IsStableFieldSource(source, FALSE) .OR. ;
-               !SqlSubqueryPosition.TryEnter(table, OUT position, OUT VAR _)
-                RETURN FALSE
-            ENDIF
-        ENDIF
-        TRY
-            IF table != NULL .AND. source:RecCount > 0
-                // A correlated scalar binds its conditional against the inner
-                // source's blank record, independently of the first matching key.
-                VAR blank := SELF:SampleBlank .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
-                SqlWorkarea.GoToChecked(source, IIF(blank, 0, 1))
-            ENDIF
-            value := SqlExpressionExecutor.CompileValue(expression, context):Value()
-            RETURN TRUE
-        CATCH failure AS Exception WHEN !required .AND. !SqlErrors.IsFatalOrStorageException(failure)
-            RETURN FALSE
-        FINALLY
-            IF table != NULL
-                position:Restore()
-            ENDIF
-        END TRY
-
-    INTERNAL METHOD PreferredArgument(tokenType AS XTokenType, args AS IList<SqlExpressionContext>) AS INT
-        IF tokenType == XTokenType.FN_NVL .OR. tokenType == XTokenType.FN_EVL
-            IF !SELF:TrySample(args[0], OUT VAR first)
-                RETURN -1
-            ENDIF
-            VAR missing := SqlExpressionPlan.IsUnknown(first)
-            // A CAST supplies a typed blank during VFP's metadata pass.
-            IF missing .AND. SqlExpressionContext.Unwrap(args[0]) IS SqlCastExpressionContext
-                RETURN IIF(tokenType == XTokenType.FN_NVL, 0, 1)
-            ENDIF
-            RETURN IIF(SqlExpressionPlan.UseFallback(tokenType, first), 1, 0)
-        ENDIF
-        FOR VAR i := 0 TO args:Count - 2 STEP 2
-            IF !SELF:TrySample(args[i], OUT VAR condition)
-                RETURN -1
-            ENDIF
-            IF UsualType(condition) == __UsualType.Logic .AND. (LOGIC)condition
-                RETURN i + 1
-            ENDIF
-        NEXT
-        RETURN IIF(args:Count % 2 == 1, args:Count - 1, -1)
-
     // A mixed conditional has no common DBF column. VFP checks the sampled
     // branch against the outer operand but compares the actual values row by row.
     INTERNAL METHOD MembershipType(expression AS SqlExpressionContext) AS STRING
@@ -371,7 +153,7 @@ INTERNAL STRUCTURE SqlFunctionInference
            SqlExpressionContext.Unwrap(expression) IS SqlFunctionCallExpressionContext VAR fn
             VAR kind := fn:FunctionToken:Type
             IF SqlFunctionMetadata.IsConditional(kind)
-                VAR selected := SELF:PreferredArgument(kind, fn:Exprs)
+                VAR selected := SELF:Sampler:PreferredArgument(kind, fn:Exprs)
                 IF selected >= 0
                     RETURN SELF:Argument(fn:Exprs[selected])?:TypeCode
                 ENDIF
@@ -405,7 +187,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             IF !sampled .AND. merged?:FieldType == DbFieldType.Character .AND. branch:FieldType == DbFieldType.Character .AND. ;
                merged:Width != branch:Width .AND. tokenType != XTokenType.MIN .AND. tokenType != XTokenType.MAX
                 sampled := TRUE
-                preferred := SELF:PreferredArgument(tokenType, args)
+                preferred := SELF:Sampler:PreferredArgument(tokenType, args)
                 IF preferred >= 0 .AND. preferred < i .AND. !SqlExpressionAnalysis.IsNullLiteralExpression(args[preferred])
                     chosen := merged
                 ENDIF

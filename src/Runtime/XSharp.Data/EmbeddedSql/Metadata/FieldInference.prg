@@ -54,8 +54,8 @@ INTERNAL STRUCTURE SqlExpressionDefinition
         RETURN field
 END STRUCTURE
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
+INTERNAL STATIC CLASS SqlFieldInference
+    INTERNAL STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
         IF !SqlAggregateState.IsTotal(functionType)
@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF derivedRdd != NULL
                     VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
                     IF derivedFieldPosition > 0
-                        RETURN GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
+                        RETURN SqlCursorSchema.GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
                     ENDIF
                 ENDIF
                 RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, inference:SubqueryResults, inference:SchemaCache)
@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF sourceRdd != NULL
                 VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
                 IF fieldPosition > 0
-                    RETURN GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
+                    RETURN SqlCursorSchema.GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
                 ENDIF
             ELSEIF String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                    nameExpression:TryResolveVariableOrConstant(OUT VAR value, OUT VAR _)
@@ -219,7 +219,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF negated != NULL
                     RETURN negated
                 ENDIF
-                VAR innerType := FieldTypeCode(innerDef)
+                VAR innerType := SqlCursorSchema.FieldTypeCode(innerDef)
                 IF innerType == "N"
                     LOCAL w := Math.Min(20, (INT)innerDef:Width + 1) AS INT
                     RETURN SqlFieldDefinition{NULL, "N", w, innerDef:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -363,9 +363,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR leftDefinition := lhs:Field
         VAR rightDefinition := rhs:Field
         IF leftIsNull .AND. rightDefinition != NULL
-            RETURN SqlFieldDefinition{NULL, FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, SqlCursorSchema.FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL
-            RETURN SqlFieldDefinition{NULL, FieldTypeCode(leftDefinition), leftDefinition:Width, leftDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, SqlCursorSchema.FieldTypeCode(leftDefinition), leftDefinition:Width, leftDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
@@ -377,8 +377,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF dialectField != NULL
             RETURN dialectField
         ENDIF
-        VAR leftType := FieldTypeCode(leftDefinition)
-        VAR rightType := FieldTypeCode(rightDefinition)
+        VAR leftType := SqlCursorSchema.FieldTypeCode(leftDefinition)
+        VAR rightType := SqlCursorSchema.FieldTypeCode(rightDefinition)
         LOCAL leftNumeric := SqlKeySemantics.IsNumeric(leftType) AS LOGIC
         LOCAL rightNumeric := SqlKeySemantics.IsNumeric(rightType) AS LOGIC
         IF leftNumeric .AND. rightNumeric
@@ -433,7 +433,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    (rightType == "D" .OR. rightType == "T") .AND. opType == XTokenType.MINUS
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            IF IsTextField(leftType) .AND. IsTextField(rightType)
+            IF SqlProjectionValidation.IsTextField(leftType) .AND. SqlProjectionValidation.IsTextField(rightType)
                 IF RuntimeState.Dialect == XSharpDialect.FoxPro
                     RETURN SqlVfpDialectEvaluator.Concatenation(lhs, rhs, inference)
                 ENDIF
@@ -458,7 +458,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlExpressionContext.Unwrap(expression) IS SqlAggregateExpressionContext VAR call .AND. ;
             !SqlAggregateState.IsCount(call:FunctionToken:Type) .AND. SqlExpressionAnalysis.IsNullLiteralExpression(call:Argument)
 
-    PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
+    INTERNAL STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF query == NULL .OR. query:SelectList == NULL .OR. query:SelectList:Count == 0
@@ -480,7 +480,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 projectionAliases:Add(NULL)
             ENDIF
         NEXT
-        VAR outputNames := ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
+        VAR outputNames := SqlEngine.ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
         FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
             VAR outputName := outputNames[i]
             IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)

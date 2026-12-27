@@ -245,10 +245,10 @@ INTERNAL STATIC CLASS SqlExpressionSafety
             ELSEIF purpose == SqlPredicateUse.Prefix .AND. literal:Token:Type == XTokenType.NULL
                 RETURN NULL
             ENDIF
-            RETURN SqlEngine.InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
+            RETURN SqlFieldInference.InferScalarProjectionFieldDefinition(expression, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlNameExpressionContext VAR name .AND. ;
                name:IsMemoryVariable(aliases)
-            RETURN SqlEngine.InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
+            RETURN SqlFieldInference.InferScalarProjectionFieldDefinition(name, aliases)?:TypeCode
         ELSEIF purpose != SqlPredicateUse.EarlyExit .AND. expression IS SqlPrefixExpressionContext .AND. ;
                SqlExpressionAnalysis.IndexLiteral(expression, TRUE)?:Token:Type == XTokenType.NUMERIC_CONST
             RETURN "N"

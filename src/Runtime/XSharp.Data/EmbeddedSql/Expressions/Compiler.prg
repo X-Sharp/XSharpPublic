@@ -252,7 +252,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         IF SqlExpressionAnalysis.IsNullLiteralExpression(expression)
             RETURN "X"
         ENDIF
-        VAR field := SqlEngine.InferScalarProjectionFieldDefinition(expression, context:TableAliases, ;
+        VAR field := SqlFieldInference.InferScalarProjectionFieldDefinition(expression, context:TableAliases, ;
             query?:DerivedTables, context:SubqueryResults)
         IF field == NULL .OR. field:FieldType == DbFieldType.Unknown
             RETURN "X"
@@ -406,9 +406,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             node:Items:Add(CompileOperand(betweenExpr:UpperExpression, context))
         ELSEIF expression IS SqlCastExpressionContext VAR castExpr
             node:Kind := SqlExpressionPlanKind.CastOp
-            node:CastField := SqlEngine.InferCastFieldDefinition(castExpr)
+            node:CastField := SqlFieldInference.InferCastFieldDefinition(castExpr)
             IF !SqlExpressionAnalysis.IsNullLiteralExpression(castExpr:Expr)
-                node:CastInput := SqlEngine.InferScalarProjectionFieldDefinition(castExpr:Expr, context:TableAliases, ;
+                node:CastInput := SqlFieldInference.InferScalarProjectionFieldDefinition(castExpr:Expr, context:TableAliases, ;
                     context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
             ENDIF
             node:ConstantArithmetic := SqlExpressionContext.Unwrap(castExpr:Expr) IS SqlBinaryExpressionContext .AND. ;
@@ -463,7 +463,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                     node:NullMode := context:Dialect:FunctionNullMode(node:FunctionToken:Type, node:Items:Count)
                     IF node:NullMode == SqlFunctionNullMode.Runtime .AND. node:FunctionToken:Type == XTokenType.FN_REPLICATE .AND. ;
                         node:Items[0]:Kind != SqlExpressionPlanKind.NullLiteral
-                        VAR source := SqlEngine.InferScalarProjectionFieldDefinition(functionCall:Exprs[0], context:TableAliases, ;
+                        VAR source := SqlFieldInference.InferScalarProjectionFieldDefinition(functionCall:Exprs[0], context:TableAliases, ;
                             context:GroupScope?:SelectContext?:DerivedTables, context:SubqueryResults)
                         node:NullSourceWidth := source?:Width ?? 1
                     ENDIF

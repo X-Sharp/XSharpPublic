@@ -128,7 +128,7 @@ INTERNAL SEALED CLASS SqlResultWriter
             IF !projection:NeedsDynamicType
                 LOOP
             ENDIF
-            VAR inferred := projection:Binding:Column ?? SqlEngine.InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
+            VAR inferred := projection:Binding:Column ?? SqlFieldInference.InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
             IF inferred == NULL
                 LOOP
             ENDIF

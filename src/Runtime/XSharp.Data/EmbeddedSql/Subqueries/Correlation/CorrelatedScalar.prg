@@ -36,7 +36,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            !SqlKeySemantics.TryGetFieldMetadata(pair:OuterTable, pair:OuterField:Name, OUT VAR outerType, OUT VAR outerLength)
             RETURN FALSE
         ENDIF
-        VAR field := InferDerivedTableFieldDefinition(derivedQuery, pair:InnerField:Name)
+        VAR field := SqlFieldInference.InferDerivedTableFieldDefinition(derivedQuery, pair:InnerField:Name)
         RETURN field != NULL .AND. SqlKeySemantics.TypesCompatible(outerType, outerLength, field:TypeCode, field:Width)
 
     // Only explicit SQL aliases are independent of live field lookup and work-area names.
@@ -334,7 +334,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF item:Input != NULL
                 context:Plan:SetInput(i, item:Input)
             ENDIF
-            context:Plan:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
+            context:Plan:CurrencyAggregates[i] := SqlFieldInference.IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
                 item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
         NEXT
         context:InputValues := context:Plan:ShareFieldInputs()
@@ -481,7 +481,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR aggregates := List<SqlAggregateExpressionContext>{1}
             aggregates:Add((SqlAggregateExpressionContext)projExpr)
             VAR context := SqlAggregateExecution{aggregates}
-            context:Plan:CurrencyAggregates[1] := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
+            context:Plan:CurrencyAggregates[1] := SqlFieldInference.IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
             IF !countRows
                 context:Plan:SetInput(1, valuePlan)
             ENDIF

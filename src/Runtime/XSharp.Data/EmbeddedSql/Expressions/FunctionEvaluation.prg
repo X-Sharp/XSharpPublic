@@ -130,9 +130,9 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         CATCH failure AS Exception WHEN SELF:NullMode != SqlFunctionNullMode.Runtime .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SqlErrors.IsFatalOrStorageException(failure)
             FOR VAR i := 1 TO arguments:Length
-                VAR accepted := SqlFunctionInference.ArgumentTypes(SELF:FunctionToken:Type, i - 1)
+                VAR accepted := SqlProjectionValidation.ArgumentTypes(SELF:FunctionToken:Type, i - 1)
                 IF accepted != NULL .AND. !IsUnknown(arguments[i])
-                    SqlFunctionInference.ValidateArgument(accepted, ValType(arguments[i]))
+                    SqlProjectionValidation.ValidateArgument(accepted, ValType(arguments[i]))
                 ENDIF
             NEXT
             THROW

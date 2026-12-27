@@ -65,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
+    INTERNAL STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
         aliases AS IList<STRING>, maxNameLength := 10 AS INT) AS List<STRING>
         LOCAL count := expressions:Count AS INT
         LOCAL baseNames := STRING[]{count} AS STRING[]

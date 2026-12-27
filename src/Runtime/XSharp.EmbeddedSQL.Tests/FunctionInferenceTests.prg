@@ -8,6 +8,30 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS FunctionInferenceTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SamplingAcrossExecutions(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR sample_meta (id I, flag L)
+                INSERT INTO sample_meta VALUES (1, .T.)
+                INSERT INTO sample_meta VALUES (2, .F.)
+                DbGoTo(2)
+                VAR sql := "SELECT UPPER(IIF(flag,'a','long')) AS label FROM sample_meta WHERE id=2 INTO CURSOR meta_out"
+                __SqlSelect(sql)
+                Check.Equal(1, (INT)DbStruct()[1,3])
+                VerifyTable(1, sql, TRUE, {{"L"}})
+                DbSelectArea("sample_meta")
+                Check.Equal(2, (INT)RecNo())
+                DbGoTo(1)
+                FieldPut(2, FALSE)
+                DbGoTo(2)
+                __SqlSelect(sql)
+                Check.Equal(4, (INT)DbStruct()[1,3])
+                VerifyTable(1, sql, TRUE, {{"LONG"}})
+                DbSelectArea("sample_meta")
+                Check.Equal(2, (INT)RecNo())
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD NarrowStr(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR str_src (id I, amount N(7,3) NULL)

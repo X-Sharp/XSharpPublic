@@ -57,7 +57,7 @@ INTERNAL STRUCTURE SqlProjectionBinding
         IF SELF:Column == NULL .AND. (SELF:CheckValues .OR. ;
            (SELF:TypeState == SqlProjectionType.Unknown .AND. RuntimeState.Dialect == XSharpDialect.FoxPro))
             IF !SqlExpressionPlan.IsUnknown(value)
-                SELF:Column := SqlExpressionDefinition.OutputField(SqlEngine.InferFieldDefinitionFromRuntimeValue(value))
+                SELF:Column := SqlExpressionDefinition.OutputField(SqlFieldInference.InferFieldDefinitionFromRuntimeValue(value))
                 SELF:_conversion := SELF:Column
             ENDIF
         ELSEIF SELF:CheckValues .AND. !SqlExpressionPlan.IsUnknown(value)
@@ -177,14 +177,6 @@ END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
-        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition[]
-        IF !schemaCache:TryGetValue(tableName, OUT VAR structure)
-            structure := SqlCursorSchema.Read(SqlWorkarea.GetRddRequired(tableName, "schema inspection"))
-            schemaCache[tableName] := structure
-        ENDIF
-        RETURN structure
-
     PRIVATE STATIC METHOD BindProjection(expression AS SqlExpressionContext, column AS SqlFieldDefinition, ;
         inference AS SqlFunctionInference, subquery := FALSE AS LOGIC, membership := FALSE AS LOGIC) AS SqlProjectionBinding
         VAR incompatible := FALSE
@@ -192,8 +184,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF column == NULL
             column := inference:ProjectionField(expression, OUT incompatible, OUT checkValues, membership)
         ENDIF
-        IF inference:Samples != NULL
-            column := inference:Samples:ResultField(expression, column)
+        IF inference:Sampler:Samples != NULL
+            column := inference:Sampler:Samples:ResultField(expression, column)
         ENDIF
         IF subquery
             column := SubqueryOutputField(expression, column, inference, ;
@@ -259,12 +251,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             // Correlated cursors reopen for each outer row, but their metadata
             // belongs to the enclosing execution. Never retain the sample values.
             VAR result := subquery?:Result
-            inference:Samples := NULL
+            inference:Sampler:Samples := NULL
             IF result?:SampledBinding:HasValue == TRUE
                 projection:Binding := result:SampledBinding:Value
             ELSE
                 IF fieldInfo == NULL
-                    inference:Samples := SqlDialectEvaluator.Current:ProjectionSamples(expression, inference)
+                    inference:Sampler:Samples := SqlDialectEvaluator.Current:ProjectionSamples(expression, inference)
                 ENDIF
                 projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
             ENDIF
@@ -278,10 +270,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 projectionNullable := nullExtendedTables?:ContainsKey(sourceTable) == TRUE .OR. fieldInfo:Flags:HasFlag(DBFFieldFlags.Nullable)
             ELSEIF result?:SampledBinding:HasValue == TRUE
                 projectionNullable := result:SampledNullable
-            ELSEIF inference:Samples != NULL
-                projectionNullable := inference:Samples:Nullable(expression, effectiveAliases, nullExtendedTables)
-                IF inference:Samples:InvalidType
-                    THROW UnknownColumnType()
+            ELSEIF inference:Sampler:Samples != NULL
+                projectionNullable := inference:Sampler:Samples:Nullable(expression, effectiveAliases, nullExtendedTables)
+                IF inference:Sampler:Samples:InvalidType
+                    THROW SqlProjectionValidation.UnknownColumnType()
                 ENDIF
                 projection:Binding:RejectNull := !projectionNullable
                 IF result != NULL .AND. projections:Count == 1 .AND. fieldInfo != NULL
@@ -289,7 +281,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     result:SampledNullable := projectionNullable
                 ENDIF
             ELSE
-                projectionNullable := IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)
+                projectionNullable := SqlNullability.IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)
             ENDIF
             projection:IsNullable := projectionNullable
             fieldList[projectionIndex + 1] := BuildProjectionOutputField(projection, fieldInfo, projectionNullable)
@@ -324,7 +316,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
                     LOCAL currentTable := tableNames[(INT)sourceIndex - 1] AS STRING
-                    VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
+                    VAR sourceStruct := SqlCursorSchema.GetCachedTableStruct(currentTable, schemaCache)
                     VAR qualifier := SqlSourceBinding.SourceAlias(selectCtx, (INT)sourceIndex - 1)
                     FOR LOCAL fieldIndex := 1 AS DWORD TO sourceStruct:Length
                         LOCAL fieldInfo := sourceStruct[fieldIndex] AS SqlFieldDefinition
@@ -368,7 +360,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR pos := IIF(rdd != NULL, rdd:FieldIndex(targetName:Name), 0)
             IF pos > 0
                 table := resolved
-                RETURN GetTableStructField(resolved, pos, schemaCache)
+                RETURN SqlCursorSchema.GetTableStructField(resolved, pos, schemaCache)
             ENDIF
         ENDIF
         RETURN NULL

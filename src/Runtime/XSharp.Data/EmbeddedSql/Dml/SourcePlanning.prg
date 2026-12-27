@@ -190,7 +190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
                 scope:HasVolatileExpressions := hasVolatileExpressions
                 VAR bitmaps := CollectJoinWhereBitmaps(sourceContext, TRUE, scope, OUT VAR _)
-                sources:Records := SqlCandidateRecords.Collect(table, TryGetJoinSourceBitmap(bitmaps, table, TRUE), TRUE)
+                sources:Records := SqlCandidateRecords.Collect(table, SqlCandidateBitmaps.ForTable(bitmaps, table), TRUE)
             ELSEIF sources:TargetIndex >= 0
                 // Keep FROM order. A right-only UPDATE target may have to be skipped.
                 VAR firstOnly := whereClause == NULL .AND. !HasRightOrFullJoin(sourceContext)

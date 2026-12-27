@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR largest := 0
         VAR smallest := Int32.MaxValue
         FOR VAR i := 1 TO count
-            sizes[i] := TryGetJoinSourceBitmap(bitmaps, query:TableList[i - 1], TRUE)?:CountMatches() ?? (INT)rdds[i]:RecCount
+            sizes[i] := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[i - 1])?:CountMatches() ?? (INT)rdds[i]:RecCount
             largest := Math.Max(largest, sizes[i])
             smallest := Math.Min(smallest, sizes[i])
         NEXT
@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF trial:Cost >= best:Cost .OR. trial:Cost * 2 > original:Cost
                 LOOP
             ENDIF
-            VAR bitmap := TryGetJoinSourceBitmap(bitmaps, query:TableList[driver - 1], TRUE)
+            VAR bitmap := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[driver - 1])
             VAR fanout := EstimateJoinFanout(rdds[driver], rdds[link:Parent], bitmap, link)
             IF fanout == 0
                 LOOP

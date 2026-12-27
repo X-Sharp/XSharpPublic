@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         LOCAL sourceRecords := List<LONG>[]{tableCount} AS List<LONG>[]
-        VAR firstBitmap := TryGetJoinSourceBitmap(whereBitmaps, tableNames[1], TRUE)
+        VAR firstBitmap := SqlCandidateBitmaps.ForTable(whereBitmaps, tableNames[1])
         LOCAL hasPrefilteredSource := firstBitmap != NULL AS LOGIC
         IF dmlCandidates
             ProbeDmlJoin(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR rightTableName := tableNames[joinIndex + 2]
             VAR step := SqlJoinStep{joinContext:Kind, joinBundle, joinIndex}
             VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargets(selectCtx, joinIndex, runtimeState)
-            VAR rightBitmap := TryGetJoinSourceBitmap(whereBitmaps, rightTableName, !hasOuter)
+            VAR rightBitmap := IIF(hasOuter, NULL, SqlCandidateBitmaps.ForTable(whereBitmaps, rightTableName))
             IF rightBitmap != NULL
                 hasPrefilteredSource := TRUE
             ENDIF
@@ -244,7 +244,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR outerRdd := current:FindFilterSource(outerTable, OUT VAR source)
                     IF outerRdd != NULL .AND. !current:TryFilterKeys(source, outerTable)
                         VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
-                            TryGetJoinSourceBitmap(sources:Bitmaps, outerTable, TRUE)?:CountMatches() ?? (LONG)outerRdd:RecCount)
+                            SqlCandidateBitmaps.ForTable(sources:Bitmaps, outerTable)?:CountMatches() ?? (LONG)outerRdd:RecCount)
                         VAR matches := TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:Keys, ;
                             outerRdd, tableRdds[rightSourceIndex + 1], estimate)
                         current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sources:FirstRecords:Count > 1)
@@ -299,13 +299,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sourceRecords[sourceIndex + 1] := SqlCandidateRecords.Collect(tableName, candidateBitmap, physicalRecordOrder)
         ENDIF
         RETURN sourceRecords[sourceIndex + 1]
-
-    PRIVATE STATIC METHOD TryGetJoinSourceBitmap(whereBitmaps AS Dictionary<STRING, RecordBitmap>, ;
-        tableName AS STRING, allowPrefilter AS LOGIC) AS RecordBitmap
-        IF allowPrefilter .AND. whereBitmaps != NULL .AND. whereBitmaps:TryGetValue(tableName, OUT VAR bitmap)
-            RETURN bitmap
-        ENDIF
-        RETURN NULL
 
     PRIVATE STATIC METHOD PrepareStreamingIndex(step AS SqlSelectStreamingJoinRows, query AS FoxSelectContext, ;
         onClause AS SqlExpressionContext, whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, firstRecords AS List<LONG>, ;

@@ -138,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF hideDeleted
                 SetDeleted(FALSE)
             ENDIF
-            bitmaps := JoinBitmaps(candidate, childScope:AliasScope, tableRecordCounts, ;
+            bitmaps := SqlCandidateBitmaps.Prepare(candidate, childScope:AliasScope, tableRecordCounts, ;
                 !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx), NULL, IIF(adaptive, selectCtx, NULL))
         FINALLY
             IF hideDeleted

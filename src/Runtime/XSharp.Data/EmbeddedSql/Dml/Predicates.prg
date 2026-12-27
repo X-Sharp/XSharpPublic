@@ -109,11 +109,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF deferred
                         counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
                     ENDIF
-                    VAR candidates := JoinBitmaps(candidate, aliases, counts, FALSE, predicate)
+                    VAR candidates := SqlCandidateBitmaps.Prepare(candidate, aliases, counts, FALSE, predicate)
                     IF deferred
-                        sources:SourceBitmap := TryGetJoinSourceBitmap(candidates, sources:Context:TableList[0], TRUE)
+                        sources:SourceBitmap := SqlCandidateBitmaps.ForTable(candidates, sources:Context:TableList[0])
                     ENDIF
-                    RETURN TryGetJoinSourceBitmap(candidates, joinedTarget:TargetArea, TRUE)
+                    RETURN SqlCandidateBitmaps.ForTable(candidates, joinedTarget:TargetArea)
                 ENDIF
             FINALLY
                 SetDeleted(savedDeleted)

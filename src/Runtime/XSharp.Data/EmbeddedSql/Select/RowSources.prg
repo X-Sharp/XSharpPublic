@@ -428,38 +428,4 @@ INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
         SELF:_finished := TRUE
         RETURN FALSE
 END CLASS
-
-INTERNAL CLASS SqlMultiTableWhereCandidates
-    PRIVATE INITONLY _bitmaps AS Dictionary<STRING, RecordBitmap>
-    PRIVATE _materializedRows AS Dictionary<STRING, List<LONG>>
-
-    INTERNAL CONSTRUCTOR(bitmaps AS Dictionary<STRING, RecordBitmap>)
-        SELF:_bitmaps := bitmaps
-        RETURN
-
-    INTERNAL PROPERTY HasCandidates AS LOGIC GET SELF:_bitmaps:Count > 0
-
-    INTERNAL METHOD GetBitmap(tableName AS STRING) AS RecordBitmap
-        RETURN IIF(SELF:_bitmaps:TryGetValue(tableName, OUT VAR bitmap), bitmap, NULL)
-
-    INTERNAL METHOD GetOrMaterializeRows(tableName AS STRING) AS List<LONG>
-        IF SELF:_materializedRows != NULL .AND. SELF:_materializedRows:TryGetValue(tableName, OUT VAR cached)
-            RETURN cached
-        ENDIF
-        VAR bitmap := SELF:GetBitmap(tableName)
-        IF bitmap == NULL
-            RETURN NULL
-        ENDIF
-        VAR rows := SqlCandidateRecords.Collect(tableName, bitmap)
-        SELF:_materializedRows ??= Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
-        SELF:_materializedRows[tableName] := rows
-        RETURN rows
-
-    INTERNAL METHOD MaterializeAllRows(tableNames AS IList<STRING>) AS Dictionary<STRING, List<LONG>>
-        FOR VAR i := 0 TO tableNames:Count - 1
-            SELF:GetOrMaterializeRows(tableNames[i])
-        NEXT
-        RETURN SELF:_materializedRows
-END CLASS
-
 END NAMESPACE

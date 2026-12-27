@@ -58,8 +58,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Probe the larger input before the first physical join expands either side into tuples.
     PRIVATE STATIC METHOD ProbeDmlJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlAliasScope, ;
         bitmaps AS Dictionary<STRING, RecordBitmap>, records AS List<LONG>[]) AS VOID
-        VAR left := TryGetJoinSourceBitmap(bitmaps, query:TableList[0], TRUE)
-        VAR right := TryGetJoinSourceBitmap(bitmaps, query:TableList[1], TRUE)
+        VAR left := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[0])
+        VAR right := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[1])
         VAR leftCount := left?:CountMatches() ?? (LONG)rdds[1]:RecCount
         VAR rightCount := right?:CountMatches() ?? (LONG)rdds[2]:RecCount
         VAR large := IIF(leftCount > rightCount, 1, 2)

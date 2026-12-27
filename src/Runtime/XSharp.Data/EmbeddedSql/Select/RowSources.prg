@@ -203,14 +203,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         ENDDO
 
     PUBLIC METHOD Restore(readFailure AS Exception) AS VOID
-        IF SELF:Probe != NULL
-            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.AdaptiveTopRows, SELF:_visited)
-        ENDIF
-        IF SELF:_output:MaxRecords > 0
-            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.IndexOrderedTopRows, SELF:_visited)
-        ELSE
-            SqlOptimizationDiagnostics.LastIndexOrderPeak := SELF:_output:Collector:OrderedRows:Count
-        ENDIF
+        SqlOptimizationDiagnostics.RecordOrderedRows(SELF:_output, SELF:_visited, SELF:Probe != NULL)
         SELF:_focus:Restore(readFailure)
         RETURN
 END CLASS

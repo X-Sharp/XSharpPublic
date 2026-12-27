@@ -72,7 +72,7 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
                 written++
             })
             output:Flush()
-            SqlOptimizationDiagnostics.TemporaryBytesWritten += scratch:Bytes
+            SqlOptimizationDiagnostics.RecordWrite(scratch:Bytes)
             SELF:_slots := INT[]{stride}
             SELF:_keys := USUAL[][]{stride}
             FOR VAR i := 1 TO stride
@@ -96,7 +96,7 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
             FOR VAR i := 1 TO Math.Min(stride, SELF:Count - block * stride)
                 SELF:_slots[i] := SqlTemporaryRecordCodec.Read(SELF:_reader, SELF:_keys[i])
             NEXT
-            SqlOptimizationDiagnostics.TemporaryBytesRead += SELF:_reader:BaseStream:Position - offset
+            SqlOptimizationDiagnostics.RecordRead(SELF:_reader:BaseStream:Position - offset)
             SELF:_block := block
         ENDIF
         RETURN ordinal - block * stride

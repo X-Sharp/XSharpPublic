@@ -203,17 +203,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderRestores)
                     input := SqlSelectOuterRows{written:TableList, runtimeState, rows}
                 ENDIF
-                IF order:Sources[1] != 1
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinDriverChanges)
-                ENDIF
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinReorders)
+                SqlOptimizationDiagnostics.RecordReorder(order:Sources[1] != 1)
             ENDIF
             runtimeState:OuterJoinRows := input
-            IF tableCount == 2
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingOuterJoins)
-            ELSE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingMultiTableJoins)
-            ENDIF
+            SqlOptimizationDiagnostics.RecordStreamingJoin(tableCount)
             RETURN NULL
         ENDIF
         runtimeState?:ResetNullState(selectCtx:TableList)

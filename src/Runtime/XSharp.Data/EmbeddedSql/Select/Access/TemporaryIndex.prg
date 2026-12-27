@@ -137,10 +137,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
         plans AS IList<SqlExpressionPlan>, position AS Action<INT>, probes AS LONG, descending := NULL AS LOGIC[]) AS SqlTemporaryIndex
         FOREACH VAR existing IN SELF:_indexes
             IF existing:Covers(source, records, keys, count, descending)
-                Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexReuses)
-                IF existing:Sorted:IsDisk
-                    Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskReuses)
-                ENDIF
+                SqlOptimizationDiagnostics.RecordReuse(existing:Sorted:IsDisk)
                 RETURN existing
             ENDIF
         NEXT

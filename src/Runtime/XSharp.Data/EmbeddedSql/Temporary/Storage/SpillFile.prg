@@ -54,13 +54,13 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
 
     INTERNAL METHOD Reader(offset AS INT64, bytes AS INT64) AS BinaryReader
         SqlTemporaryStorage.Fault?:Invoke("hash-read")
-        SqlOptimizationDiagnostics.TemporaryBytesRead += bytes
+        SqlOptimizationDiagnostics.RecordRead(bytes)
         SELF:_file:Stream:Position := offset
         RETURN SELF:_input
 
     INTERNAL METHOD Writer(offset AS INT64, bytes AS INT64) AS BinaryWriter
         SqlTemporaryStorage.Fault?:Invoke("hash-write")
-        SqlOptimizationDiagnostics.TemporaryBytesWritten += bytes
+        SqlOptimizationDiagnostics.RecordWrite(bytes)
         SELF:_file:Stream:Position := offset
         RETURN SELF:_output
 

@@ -160,13 +160,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 state:Count := count
             ENDIF
         NEXT
-        IF context:RangeCount >= 0
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.RangeCountPlans)
-        ELSEIF context:ExactBitmap != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapCountPlans)
-        ELSE
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.RecordCountPlans)
-        ENDIF
+        SqlOptimizationDiagnostics.RecordCountPlan(context)
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryReadIndexMinMax(context AS SqlSelectAggregationContext, group AS SqlAggregateGroup, ;
@@ -257,12 +251,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 group:InputCount := 1
             ENDIF
         NEXT
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexMinMaxPlans)
-        IF context:IndexRange != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeMinMaxPlans)
-        ELSEIF context:ExactBitmap != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexMinMaxPlans)
-        ENDIF
+        SqlOptimizationDiagnostics.RecordMinMaxPlan(context)
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryReadIndexEndpoint(rdd AS IRdd, context AS SqlSelectAggregationContext, pair AS SqlAggregateEndpoints, ;

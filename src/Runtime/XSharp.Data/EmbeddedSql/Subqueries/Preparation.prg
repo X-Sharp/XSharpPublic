@@ -87,29 +87,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             IF expression:IsScalar()
                 result:Strategy:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(query, outerScope)
-                IF result:Strategy:ScalarEvaluator != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarPlans)
-                ELSE
+                IF result:Strategy:ScalarEvaluator == NULL
                     result:Strategy:ScalarMemo := TryCreateCorrelatedScalarMemo(query, outerScope)
-                    IF result:Strategy:ScalarMemo != NULL
-                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
-                    ENDIF
                 ENDIF
             ELSEIF expression:IsExists()
                 result:Strategy:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(query, outerScope)
-                IF result:Strategy:ExistsEvaluator != NULL
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
-                ENDIF
             ELSEIF expression:IsIn() .OR. expression:IsQuantified()
                 result:Strategy:BindMembership(TryCreateCorrelatedInEvaluator(expression, outerScope), expression:IsQuantified())
-                IF result:Strategy:InEvaluator != NULL
-                    IF expression:IsQuantified()
-                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedQuantifiedPlans)
-                    ELSE
-                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
-                    ENDIF
-                ENDIF
             ENDIF
+            SqlOptimizationDiagnostics.RecordCorrelationPlan(result:Strategy)
         CATCH failure AS Exception WHEN IsSubqueryCalculationError(failure)
             // Ordinary per-row execution reports the error if and when it is reached.
             RETURN

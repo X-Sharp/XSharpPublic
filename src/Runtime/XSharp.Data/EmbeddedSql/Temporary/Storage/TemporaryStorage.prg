@@ -41,7 +41,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
             RETURN FALSE
         ENDIF
         SELF:_memory += bytes - previous
-        SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, SELF:_memory)
+        SqlOptimizationDiagnostics.RecordMemory(SELF:_memory)
         RETURN TRUE
 
     INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC) AS SqlTemporaryStorage
@@ -49,8 +49,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
             !RuntimeState.SqlOptimizeTemporaryIndexes .AND. !RuntimeState.SqlOptimizeTemporaryDiskIndexes)
             RETURN NULL
         ENDIF
-        SqlOptimizationDiagnostics.TemporaryPeakMemory := 0
-        SqlOptimizationDiagnostics.TemporaryPeakDisk := 0
+        SqlOptimizationDiagnostics.BeginStorage()
         Current := SqlTemporaryStorage{}{_previous := Current}
         RETURN Current
 
@@ -68,7 +67,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
 
     PRIVATE METHOD ChargeDisk(bytes AS INT64) AS VOID
         SELF:_disk += bytes
-        SqlOptimizationDiagnostics.TemporaryPeakDisk := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakDisk, SELF:_disk)
+        SqlOptimizationDiagnostics.RecordDisk(SELF:_disk)
         RETURN
 
     INTERNAL METHOD Grow(scratch AS SqlTemporaryFile, bytes AS INT64) AS VOID

@@ -6,7 +6,6 @@
 
 USING System
 USING System.Collections.Generic
-USING System.Threading
 USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
@@ -42,7 +41,7 @@ INTERNAL SEALED CLASS SqlTemporaryRanges
                 result:SetMatchState(index:SlotAt(i), RecordBitmap.RecordMatchState.Match)
             NEXT
         NEXT
-        Interlocked.Add(REF SqlOptimizationDiagnostics.TemporaryIndexProbes, SELF:Bounds:Count)
+        SqlOptimizationDiagnostics.RecordProbe(SELF:Bounds:Count)
         RETURN result
 END CLASS
 
@@ -190,7 +189,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF bitmap != NULL
             rows:RemoveAll({ rec => bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match })
         ENDIF
-        Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexProbes)
+        SqlOptimizationDiagnostics.RecordProbe()
         RETURN SqlSelectScanRows{state:TableNames, NULL, NULL, rows}
 END CLASS
 END NAMESPACE

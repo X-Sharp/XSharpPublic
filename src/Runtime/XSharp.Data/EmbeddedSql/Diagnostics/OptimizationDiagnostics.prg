@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Threading
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -135,35 +136,171 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC AccessPlanFallbackAlternativePlan AS INT
     INTERNAL STATIC AccessPlanFallbackNoSelectiveCandidates AS INT
 
+    // Keep counters as fields for benchmark and test readers. Plan counters are cumulative.
+    // Peak storage belongs to the current thread and resets only on entry to a new storage scope.
+    INTERNAL STATIC METHOD BeginStorage() AS VOID
+        TemporaryPeakMemory := 0
+        TemporaryPeakDisk := 0
+        RETURN
+
+    INTERNAL STATIC METHOD RecordMemory(bytes AS INT64) AS VOID
+        TemporaryPeakMemory := Math.Max(TemporaryPeakMemory, bytes)
+        RETURN
+
+    INTERNAL STATIC METHOD RecordDisk(bytes AS INT64) AS VOID
+        TemporaryPeakDisk := Math.Max(TemporaryPeakDisk, bytes)
+        RETURN
+
+    INTERNAL STATIC METHOD RecordReuse(disk AS LOGIC) AS VOID
+        Interlocked.Increment(REF TemporaryIndexReuses)
+        IF disk
+            Interlocked.Increment(REF TemporaryDiskReuses)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordProbe(count := 1 AS INT) AS VOID
+        Interlocked.Add(REF TemporaryIndexProbes, count)
+        RETURN
+
+    INTERNAL STATIC METHOD RecordRead(bytes AS INT64) AS VOID
+        TemporaryBytesRead += bytes
+        RETURN
+
+    INTERNAL STATIC METHOD RecordWrite(bytes AS INT64) AS VOID
+        TemporaryBytesWritten += bytes
+        RETURN
+
+    INTERNAL STATIC METHOD RecordStreamingJoin(tableCount AS INT) AS VOID
+        IF tableCount == 2
+            Interlocked.Increment(REF StreamingOuterJoins)
+        ELSE
+            Interlocked.Increment(REF StreamingMultiTableJoins)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordReorder(changedDriver AS LOGIC) AS VOID
+        IF changedDriver
+            Interlocked.Increment(REF JoinDriverChanges)
+        ENDIF
+        Interlocked.Increment(REF JoinReorders)
+        RETURN
+
+    INTERNAL STATIC METHOD RecordCorrelationIndex(count AS INT) AS VOID
+        Interlocked.Increment(REF CorrelationIndexPlans)
+        Interlocked.Add(REF CorrelationIndexRows, count)
+        RETURN
+
+    INTERNAL STATIC METHOD RecordCorrelationPlan(strategy AS SqlSubqueryStrategy) AS VOID
+        IF strategy:ScalarEvaluator != NULL
+            Interlocked.Increment(REF CorrelatedScalarPlans)
+        ELSEIF strategy:ScalarMemo != NULL
+            Interlocked.Increment(REF CorrelatedScalarCachePlans)
+        ELSEIF strategy:ExistsEvaluator != NULL
+            Interlocked.Increment(REF CorrelatedExistsPlans)
+        ELSEIF strategy:Quantified != NULL
+            Interlocked.Increment(REF CorrelatedQuantifiedPlans)
+        ELSEIF strategy:InEvaluator != NULL
+            Interlocked.Increment(REF CorrelatedInPlans)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordSubquery(kind AS SqlInMemorySubqueryKind, joined AS LOGIC) AS VOID
+        IF joined
+            SWITCH kind
+            CASE SqlInMemorySubqueryKind.Exists
+                Interlocked.Increment(REF JoinedExistsExecutions)
+            CASE SqlInMemorySubqueryKind.Scalar
+                Interlocked.Increment(REF JoinedScalarExecutions)
+            CASE SqlInMemorySubqueryKind.ValueList
+                Interlocked.Increment(REF JoinedValueListExecutions)
+            END SWITCH
+        ELSE
+            SWITCH kind
+            CASE SqlInMemorySubqueryKind.Exists
+                Interlocked.Increment(REF InMemoryExistsExecutions)
+            CASE SqlInMemorySubqueryKind.Scalar
+                Interlocked.Increment(REF InMemoryScalarExecutions)
+            CASE SqlInMemorySubqueryKind.ValueList
+            CASE SqlInMemorySubqueryKind.ScalarBranch
+                Interlocked.Increment(REF InMemoryValueListExecutions)
+            END SWITCH
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordCountPlan(context AS SqlSelectAggregationContext) AS VOID
+        IF context:RangeCount >= 0
+            Interlocked.Increment(REF RangeCountPlans)
+        ELSEIF context:ExactBitmap != NULL
+            Interlocked.Increment(REF BitmapCountPlans)
+        ELSE
+            Interlocked.Increment(REF RecordCountPlans)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordMinMaxPlan(context AS SqlSelectAggregationContext) AS VOID
+        Interlocked.Increment(REF IndexMinMaxPlans)
+        IF context:IndexRange != NULL
+            Interlocked.Increment(REF IndexRangeMinMaxPlans)
+        ELSEIF context:ExactBitmap != NULL
+            Interlocked.Increment(REF BitmapIndexMinMaxPlans)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordOrderedPlan(rows AS SqlSelectIndexRows, buffered AS LOGIC, trial AS LOGIC) AS VOID
+        IF !trial .AND. rows:Bounds != NULL
+            Interlocked.Increment(REF IndexRangeOrderPlans)
+        ELSEIF rows:Bitmap != NULL
+            Interlocked.Increment(REF BitmapIndexOrderPlans)
+        ELSEIF trial
+            Interlocked.Increment(REF AdaptiveTopPlans)
+        ENDIF
+        IF buffered
+            Interlocked.Increment(REF IndexOrderedTopPlans)
+        ELSE
+            Interlocked.Increment(REF IndexOrderedPlans)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordOrderedRows(output AS SqlSelectOutputPlan, visited AS INT, adaptive AS LOGIC) AS VOID
+        IF adaptive
+            Interlocked.Add(REF AdaptiveTopRows, visited)
+        ENDIF
+        IF output:MaxRecords > 0
+            Interlocked.Add(REF IndexOrderedTopRows, visited)
+        ELSE
+            LastIndexOrderPeak := output:Collector:OrderedRows:Count
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD RecordSelectAccessPlan(plan AS SqlSelectAccessPlan) AS VOID
         IF plan:CandidateStrategy == SqlSelectCandidateStrategy.MultiTableCandidates
-            System.Threading.Interlocked.Increment(REF MultiTableCandidatePlans)
+            Interlocked.Increment(REF MultiTableCandidatePlans)
         ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.IndexedOr
-            System.Threading.Interlocked.Increment(REF IndexedOrPlans)
+            Interlocked.Increment(REF IndexedOrPlans)
         ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.NegatedBitmap
-            System.Threading.Interlocked.Increment(REF NegatedBitmapPlans)
+            Interlocked.Increment(REF NegatedBitmapPlans)
         ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.CorrelationCandidates
-            System.Threading.Interlocked.Increment(REF CorrelationCandidateReuses)
+            Interlocked.Increment(REF CorrelationCandidateReuses)
         ENDIF
 
         IF plan:FallbackReason == SqlSelectAccessFallbackReason.NoFallback
             RETURN
         ENDIF
 
-        System.Threading.Interlocked.Increment(REF AccessPlanFallbacks)
+        Interlocked.Increment(REF AccessPlanFallbacks)
         SWITCH plan:FallbackReason
         CASE SqlSelectAccessFallbackReason.OptimizationsDisabled
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackOptimizationsDisabled)
+            Interlocked.Increment(REF AccessPlanFallbackOptimizationsDisabled)
         CASE SqlSelectAccessFallbackReason.NoPredicate
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoPredicate)
+            Interlocked.Increment(REF AccessPlanFallbackNoPredicate)
         CASE SqlSelectAccessFallbackReason.CorrelatedPredicate
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackCorrelatedPredicate)
+            Interlocked.Increment(REF AccessPlanFallbackCorrelatedPredicate)
         CASE SqlSelectAccessFallbackReason.VolatilePredicate
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackVolatilePredicate)
+            Interlocked.Increment(REF AccessPlanFallbackVolatilePredicate)
         CASE SqlSelectAccessFallbackReason.AlternativePlan
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackAlternativePlan)
+            Interlocked.Increment(REF AccessPlanFallbackAlternativePlan)
         CASE SqlSelectAccessFallbackReason.NoSelectiveCandidates
-            System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoSelectiveCandidates)
+            Interlocked.Increment(REF AccessPlanFallbackNoSelectiveCandidates)
         END SWITCH
         RETURN
 END CLASS

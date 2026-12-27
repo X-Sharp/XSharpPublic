@@ -248,8 +248,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ParentField := outerField:Ordinal, ChildField := field:Ordinal, Tag := order, ;
                 ParentCount := outerCount, ChildCount := records, Candidates := selected, Records := rows}
         ENDIF
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexPlans)
-        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelationIndexRows, rows:Count)
+        SqlOptimizationDiagnostics.RecordCorrelationIndex(rows:Count)
         RETURN rows
 
     PRIVATE STATIC METHOD ScanInnerTableForCorrelation(query AS FoxSelectContext, scan AS SqlCorrelationScan, ;

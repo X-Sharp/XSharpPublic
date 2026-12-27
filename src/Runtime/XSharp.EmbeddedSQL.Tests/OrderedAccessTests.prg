@@ -37,6 +37,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             NEXT
             RETURN expected
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OrderedPlanCounters(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR plain := SqlOptimizationCount("IndexOrderedPlans")
+                VAR visited := SqlOptimizationCount("IndexOrderedTopRows")
+                Verify("SELECT TOP 2 Id FROM broad_rows ORDER BY DayKey", {{1}, {2}}, "IndexOrderedTopPlans")
+                Check.Equal(plain, SqlOptimizationCount("IndexOrderedPlans"))
+                VAR after := SqlOptimizationCount("IndexOrderedTopRows")
+                Check.True(IIF(disabled, after == visited, after >= visited + 2))
+                OrdSetFocus("byrev")
+                Verify("SELECT TOP 2 Id FROM broad_rows ORDER BY Id", {{1}, {2}}, "IndexOrderedTopPlans", FALSE)
+                Check.Equal(after, SqlOptimizationCount("IndexOrderedTopRows"))
+            }, 1024)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD OrderedKeyEligibility(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

@@ -79,7 +79,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         NEXT
         output:Flush()
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporarySortedRuns)
-        SqlOptimizationDiagnostics.TemporaryBytesWritten += bytes
+        SqlOptimizationDiagnostics.RecordWrite(bytes)
         DO WHILE SELF:_runs:Count >= FanIn
             VAR start := SELF:_runs:Count - FanIn
             IF SELF:_runs[start]:Level != SELF:_runs[start + FanIn - 1]:Level
@@ -112,7 +112,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
             THROW
         END TRY
         SELF:_runs:Add(SqlSortedRun{}{File := scratch, Count := count, Level := level})
-        SqlOptimizationDiagnostics.TemporaryBytesWritten += bytes
+        SqlOptimizationDiagnostics.RecordWrite(bytes)
         RETURN TRUE
 
     // Finish intermediate passes before reserving space for the final file.
@@ -139,7 +139,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
             run:Reader := BinaryReader{run:File:Stream}
             run:Keys := USUAL[]{SELF:_rules:Width}
             run:Advance()
-            SqlOptimizationDiagnostics.TemporaryBytesRead += run:File:Bytes
+            SqlOptimizationDiagnostics.RecordRead(run:File:Bytes)
         NEXT
         DO WHILE SELF:_runs:Count > start
             VAR first := start

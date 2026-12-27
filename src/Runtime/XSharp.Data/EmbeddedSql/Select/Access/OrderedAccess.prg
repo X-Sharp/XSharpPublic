@@ -254,15 +254,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             accessPlan:RowSource := indexedOrder
             IF indexedOrder:Bounds != NULL
                 accessPlan:RequiresWhereEvaluation := FALSE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexRangeOrderPlans)
-            ELSEIF indexedOrder:Bitmap != NULL
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
             ENDIF
-            IF outputPlan:Collector:BufferRows
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
-            ELSE
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedPlans)
-            ENDIF
+            SqlOptimizationDiagnostics.RecordOrderedPlan(indexedOrder, outputPlan:Collector:BufferRows, FALSE)
         ENDIF
         RETURN outcome
 
@@ -362,12 +355,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF
-        IF rows:Bitmap != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.BitmapIndexOrderPlans)
-        ELSE
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopPlans)
-        ENDIF
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexOrderedTopPlans)
+        SqlOptimizationDiagnostics.RecordOrderedPlan(rows, TRUE, TRUE)
         RETURN TRUE
 
     PRIVATE STATIC METHOD RunOrderedTrial(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlOrderedOutcome

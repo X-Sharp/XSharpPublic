@@ -41,7 +41,7 @@ INTERNAL SEALED CLASS SqlTemporaryLookup IMPLEMENTS ISqlCandidateLookup, ISqlCan
         RETURN IIF(records == NULL, position + 1, records[position])
 
     PUBLIC METHOD TryFindMatches(matches OUT IReadOnlyList<LONG>) AS LOGIC
-        Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexProbes)
+        SqlOptimizationDiagnostics.RecordProbe()
         VAR lo := 1
         VAR hi := SELF:Index:Count + 1
         FOREACH VAR bound IN SELF:Bounds

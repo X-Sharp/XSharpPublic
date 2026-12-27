@@ -362,7 +362,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Exists
             result:HasRows := matches != 0
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryExistsExecutions)
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
@@ -377,13 +376,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := plan:Binding:Column
             ENDIF
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryScalarExecutions)
         CASE SqlInMemorySubqueryKind.ValueList
         CASE SqlInMemorySubqueryKind.ScalarBranch
             result:MembershipType := plan:Binding:MembershipType
             result:Values := values
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
         END SWITCH
+        SqlOptimizationDiagnostics.RecordSubquery(kind, FALSE)
         result:Execution:IsPrepared := TRUE
         RETURN TRUE
 

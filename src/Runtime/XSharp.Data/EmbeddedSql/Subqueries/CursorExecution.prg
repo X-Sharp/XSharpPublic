@@ -52,14 +52,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
 
     INTERNAL METHOD Complete() AS VOID
         SELF:Result:Execution:IsPrepared := TRUE
-        SWITCH SELF:Kind
-        CASE SqlInMemorySubqueryKind.Exists
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedExistsExecutions)
-        CASE SqlInMemorySubqueryKind.Scalar
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedScalarExecutions)
-        CASE SqlInMemorySubqueryKind.ValueList
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedValueListExecutions)
-        END SWITCH
+        SqlOptimizationDiagnostics.RecordSubquery(SELF:Kind, TRUE)
         RETURN
 
     INTERNAL METHOD Dispose(statementFailure AS Exception) AS VOID

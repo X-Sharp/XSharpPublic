@@ -6,6 +6,24 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS OptimizerContractTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndependentAccessAttempts(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR oc_range (id I, flag L)
+                INSERT INTO oc_range VALUES (1, TRUE)
+                INSERT INTO oc_range VALUES (2, FALSE)
+                INSERT INTO oc_range VALUES (3, TRUE)
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                SELECT id FROM oc_range WHERE id >= 1 AND flag ORDER BY id INTO CURSOR oc_check
+                VerifyTable(2, "All-match candidate still checks residual", TRUE, {{1},{3}})
+                SELECT COUNT(*) AS n FROM oc_range WHERE id > 3 INTO CURSOR oc_check
+                VerifyTable(1, "Empty candidate", TRUE, {{0}})
+                SELECT id FROM oc_range WHERE id = 2 OR flag ORDER BY id INTO CURSOR oc_check
+                VerifyTable(3, "Incomplete OR checks remaining rows", TRUE, {{1},{2},{3}})
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD OuterJoinAccess(disabled AS LOGIC, filtered AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

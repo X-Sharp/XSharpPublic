@@ -22,6 +22,9 @@ INTERNAL STATIC CLASS SqlSourceStability
     INTERNAL STATIC METHOD HasStableFields(rdd AS IRdd) AS LOGIC
         RETURN rdd != NULL .AND. SqlRddDrivers.Capabilities(rdd):HasFlag(SqlRddCapabilities.StableFields)
 
+    INTERNAL STATIC METHOD CanIndexFields(rdd AS IRdd) AS LOGIC
+        RETURN HasStableFields(rdd) .AND. IsStableProbeSource(rdd)
+
     INTERNAL STATIC METHOD IsStableProbeSource(rdd AS IRdd) AS LOGIC
         RETURN IsStableFieldSource(rdd) .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
 

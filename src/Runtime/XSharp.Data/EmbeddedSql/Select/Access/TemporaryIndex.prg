@@ -133,25 +133,6 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             RETURN extra
         }
 
-    // Compare repeated scans against sorting and buffered merge passes. For
-    // TOP the saving is the non-key projections avoided on discarded rows.
-    PRIVATE METHOD CanSpill(count AS INT, rowBytes AS INT, width AS INT, probes AS LONG, ordering AS LOGIC) AS LOGIC
-        IF !RuntimeState.SqlOptimizeTemporaryDiskIndexes
-            RETURN FALSE
-        ENDIF
-        VAR bytes := (INT64)count * rowBytes
-        IF SELF:_storage:Memory < 65536 .OR. SELF:_storage:Disk < (INT64)count * (4 + width) * 2
-            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
-            RETURN FALSE
-        ENDIF
-        VAR runs := Math.Max(1.0, (REAL8)bytes * 3 / SELF:_storage:Memory)
-        VAR passes := 1 + Math.Ceiling(Math.Log(runs, 4))
-        IF IIF(ordering, probes < 2 + passes, probes < Math.Max(32.0, Math.Log(count, 2) * width + 6 * passes))
-            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskCostRejections)
-            RETURN FALSE
-        ENDIF
-        RETURN TRUE
-
     INTERNAL METHOD Acquire(source AS OBJECT, records AS IList<LONG>, count AS INT, keys AS STRING[], ;
         plans AS IList<SqlExpressionPlan>, position AS Action<INT>, probes AS LONG, descending := NULL AS LOGIC[]) AS SqlTemporaryIndex
         FOREACH VAR existing IN SELF:_indexes
@@ -163,40 +144,20 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
                 RETURN existing
             ENDIF
         NEXT
-        VAR rowBytes := 12 + 40 * keys:Length
-        IF SELF:_storage == NULL .OR. count < 64 .OR. (descending == NULL .AND. ;
-           (probes < 16 .OR. (INT64)probes * count < 4096 .OR. probes < Math.Log(count, 2) * keys:Length))
+        IF !SqlTemporaryIndexPlan.TryPlan(SELF:_storage, count, keys:Length, probes, descending != NULL, OUT VAR plan)
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
             RETURN NULL
-        ENDIF
-        VAR memory := SELF:_storage:Memory
-        VAR disk := SELF:CanSpill(count, rowBytes, keys:Length, probes, descending != NULL)
-        VAR workspace := IIF(disk, Math.Min((INT64)262144, memory / 3), (INT64)0)
-        VAR budget := memory - workspace
-        VAR capacity := count
-        IF (INT64)count * rowBytes > budget
-            IF (INT64)count * rowBytes <= memory
-                disk := FALSE
-                workspace := 0
-                budget := memory
-            ELSEIF !disk .OR. budget < 2 * rowBytes
-                Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
-                RETURN NULL
-            ELSE
-                capacity := (INT)(budget / (2 * rowBytes))
-            ENDIF
         ENDIF
         VAR owner := SqlTemporaryResource{SELF:_storage}
         LOCAL index := NULL AS SqlTemporaryIndex
         TRY
-            VAR fixedBytes := (INT64)capacity * rowBytes
-            IF !owner:Reserve(fixedBytes + workspace)
+            IF !owner:Reserve(plan:FixedBytes + plan:Workspace)
                 RETURN NULL
             ENDIF
             VAR rules := SqlSortKeys{keys:Length, descending, { a, b, ordered => CompareValue(a, b, ordered) }}
-            USING VAR sorter := IIF(disk, SqlExternalSorter{owner, rules, workspace}, NULL)
-            VAR buffer := SqlMemorySortedIndex{rules, capacity}{Bytes := fixedBytes, Resource := owner}
-            VAR sorted := buffer:Build(KeyReader(plans, position, descending), count, budget, sorter)
+            USING VAR sorter := IIF(plan:Disk, SqlExternalSorter{owner, rules, plan:Workspace}, NULL)
+            VAR buffer := SqlMemorySortedIndex{rules, plan:Capacity}{Bytes := plan:FixedBytes, Resource := owner}
+            VAR sorted := buffer:Build(KeyReader(plans, position, descending), count, plan:Budget, sorter)
             IF sorted == NULL .OR. !owner:Resize(sorted:Bytes)
                 RETURN NULL
             ENDIF

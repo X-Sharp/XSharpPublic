@@ -108,7 +108,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         predicate AS SqlExpressionContext, aliases AS SqlAliasScope) AS RecordBitmap
         VAR clause := SqlExpressionContext.Unwrap(predicate)
         IF !(clause IS SqlLogicExpressionContext .OR. clause IS SqlInListExpressionContext) .OR. ;
-           SetDeleted() .OR. !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableProbeSource(rdd) .OR. ;
+           SetDeleted() .OR. !SqlSourceStability.CanIndexFields(rdd) .OR. ;
            rdd:RecCount < 64 .OR. !CanSkipPredicate(clause, aliases)
             RETURN NULL
         ENDIF
@@ -143,7 +143,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
-        IF !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableProbeSource(rdd) .OR. ;
+        IF !SqlSourceStability.CanIndexFields(rdd) .OR. ;
            output:MaxRecords > (rdd:RecCount >> 3) .OR. !ResolveOrderedProjections(output:Projections, aliases)
             RETURN NULL
         ENDIF

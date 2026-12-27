@@ -52,6 +52,58 @@ INTERNAL CLASS SqlSelectAccessPlan
         RETURN
 END CLASS
 
+/// A trial owns candidate data until the row source and residual predicate are committed together.
+INTERNAL STRUCTURE SqlAccessSelection
+    INTERNAL Bitmap AS RecordBitmap
+    INTERNAL Exact AS LOGIC
+    INTERNAL OrSeed AS RecordBitmap
+    INTERNAL Rows AS Dictionary<STRING,List<LONG>>
+    INTERNAL Correlated AS IReadOnlyList<LONG>
+    INTERNAL Strategy AS SqlSelectCandidateStrategy
+    INTERNAL FullCandidate AS LOGIC
+    INTERNAL Enabled AS LOGIC
+    INTERNAL VolatilePredicate AS LOGIC
+    INTERNAL Decorrelated AS LOGIC
+    INTERNAL OuterRows AS LOGIC
+
+    INTERNAL CONSTRUCTOR(state AS SqlSelectExecutionState)
+        SELF:Strategy := SqlSelectCandidateStrategy.Unfiltered
+        VAR plan := state:WherePlan
+        SELF:Enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+        SELF:VolatilePredicate := state:ChildCorrelationScope:HasVolatileExpressions
+        SELF:Decorrelated := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
+        SELF:FullCandidate := plan:HasWhereClause .AND. plan:CandidateClause == state:SelectContext:WhereClause
+        SELF:OuterRows := state:OuterJoinState?:OuterJoinRows != NULL
+
+    INTERNAL METHOD CanPrune(plan AS SqlSelectWherePlan) AS LOGIC
+        RETURN SELF:Enabled .AND. !SELF:VolatilePredicate .AND. !plan:NeedsPerRowSubqueryRefresh
+
+    INTERNAL METHOD Finish(rows AS ISqlSelectRowSource, state AS SqlSelectExecutionState) AS SqlSelectAccessPlan
+        // Ordinary bitmaps prune candidates. Only exact coverage or an OR source can remove WHERE.
+        VAR requiresWhere := state:WherePlan:HasWhereClause .AND. !SELF:Exact .AND. SELF:OrSeed == NULL
+        RETURN SqlSelectAccessPlan{rows, requiresWhere, SELF:Strategy, SELF:Fallback(state)} { ;
+            ExactBitmap := IIF(SELF:Exact, SELF:Bitmap, NULL) }
+
+    PRIVATE METHOD Fallback(state AS SqlSelectExecutionState) AS SqlSelectAccessFallbackReason
+        IF SELF:Exact .OR. SELF:Strategy != SqlSelectCandidateStrategy.Unfiltered
+            RETURN SqlSelectAccessFallbackReason.NoFallback
+        ENDIF
+        IF !SELF:Enabled
+            RETURN SqlSelectAccessFallbackReason.OptimizationsDisabled
+        ELSEIF !state:WherePlan:HasWhereClause
+            RETURN SqlSelectAccessFallbackReason.NoPredicate
+        ELSEIF SELF:Decorrelated
+            RETURN SqlSelectAccessFallbackReason.AlternativePlan
+        ELSEIF state:WherePlan:NeedsPerRowSubqueryRefresh
+            RETURN SqlSelectAccessFallbackReason.CorrelatedPredicate
+        ELSEIF SELF:OuterRows .OR. state:JoinPlan:Cursor != NULL
+            RETURN SqlSelectAccessFallbackReason.AlternativePlan
+        ELSEIF SELF:VolatilePredicate
+            RETURN SqlSelectAccessFallbackReason.VolatilePredicate
+        ENDIF
+        RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
+END STRUCTURE
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
@@ -61,40 +113,32 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !retry .AND. wherePlan:OrderedProbe?:IsTrial == TRUE
             RETURN SqlSelectAccessPlan{NULL, FALSE, SqlSelectCandidateStrategy.Unfiltered, SqlSelectAccessFallbackReason.NoFallback}
         ENDIF
+        VAR selection := SqlAccessSelection{state}
+        IF selection:CanPrune(wherePlan)
+            PrepareCandidates(state, effectiveAliases, multiTableWhereCandidates, retry, REF selection)
+        ENDIF
+        RETURN BindRowSource(state, effectiveAliases, multiTableWhereCandidates, selection)
+
+    PRIVATE STATIC METHOD PrepareCandidates(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
+        multiTableWhereCandidates AS SqlMultiTableWhereCandidates, retry AS LOGIC, selection REF SqlAccessSelection) AS VOID
         VAR selectCtx := state:SelectContext
         VAR tableNames := state:TableNames
-        VAR joinPlan := state:JoinPlan
-        VAR outerJoinState := state:OuterJoinState
-        VAR hasVolatilePredicate := state:ChildCorrelationScope:HasVolatileExpressions
+        VAR wherePlan := state:WherePlan
         VAR aggregation := IIF(retry, NULL, state:AggregationContext)
         VAR correlation := IIF(retry, NULL, state:ChildCorrelationScope)
-        LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
-        LOCAL needsPerRowSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
-        VAR hasDecorrelatedSubquery := wherePlan:HasCorrelatedWhere .AND. !needsPerRowSubqueryRefresh
-        VAR fullCandidate := hasWhereClause .AND. wherePlan:CandidateClause == selectCtx:WhereClause
-        LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
-        LOCAL predicateBitmap := NULL AS RecordBitmap
-        LOCAL predicateBitmapIsExact := FALSE AS LOGIC
-        LOCAL indexedOrSeed := NULL AS RecordBitmap
-        LOCAL candidateRows := NULL AS Dictionary<STRING,List<LONG>>
-        LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
-        LOCAL hasOuterJoinRows := outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL AS LOGIC
-
-        // A callback can change eligibility, and a per-row subquery can fail before WHERE.
-        VAR canPrune := optimizationsEnabled .AND. !hasVolatilePredicate .AND. !needsPerRowSubqueryRefresh
         // The leading predicate only prunes rows. Evaluate the original WHERE on every candidate.
-        IF canPrune .AND. correlation?:OuterRecords != NULL .AND. aggregation?:NeedsSourcePositions != TRUE .AND. ;
+        IF correlation?:OuterRecords != NULL .AND. aggregation?:NeedsSourcePositions != TRUE .AND. ;
            wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL .AND. ;
-           (hasDecorrelatedSubquery .OR. !fullCandidate) .AND. ;
+           (selection:Decorrelated .OR. !selection:FullCandidate) .AND. ;
            CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
-            candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-            candidateRows[tableNames[0]] := correlation:OuterRecords
-            candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
-        ELSEIF canPrune .AND. hasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
+            selection:Rows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+            selection:Rows[tableNames[0]] := correlation:OuterRecords
+            selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
+        ELSEIF wherePlan:HasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact)
-            candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
-        ELSEIF canPrune
+               TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT selection:Bitmap, OUT selection:Exact)
+            selection:Strategy := SqlSelectCandidateStrategy.NegatedBitmap
+        ELSE
             LOCAL points := NULL AS SqlSelectIndexTerm
             IF tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
                wherePlan:OrderedProbe == NULL .AND. wherePlan:ThreeValueWhere != NULL .AND. ;
@@ -102,87 +146,84 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
-                   fullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
+                   selection:FullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
                     points := QueryOptimizer.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
-                    indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
+                    selection:OrSeed := TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
                 ENDIF
             ENDIF
-            IF indexedOrSeed != NULL
-                candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
-            ELSEIF wherePlan:IndexRange == NULL .AND. !hasOuterJoinRows
+            IF selection:OrSeed != NULL
+                selection:Strategy := SqlSelectCandidateStrategy.IndexedOr
+            ELSEIF wherePlan:IndexRange == NULL .AND. !selection:OuterRows
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
                     VAR result := SelectBitmap(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
                         wherePlan:ThreeValueWhere, aggregation, wherePlan:OrderedProbe, points, wherePlan)
                     wherePlan:ThreeValueWhere := result:Residual
                     IF result:IsExact .OR. (result:Bitmap != NULL .AND. !result:Bitmap:IsAllMatch())
-                        predicateBitmap := result:Bitmap
-                        predicateBitmapIsExact := result:IsExact
-                        candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
+                        selection:Bitmap := result:Bitmap
+                        selection:Exact := result:IsExact
+                        selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
                     ENDIF
-                ELSEIF multiTableWhereCandidates != NULL .AND. joinPlan:Cursor == NULL .AND. ;
+                ELSEIF multiTableWhereCandidates != NULL .AND. state:JoinPlan:Cursor == NULL .AND. ;
                        multiTableWhereCandidates:HasCandidates
-                    candidateRows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
-                    IF candidateRows:Count > 0
-                        candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
+                    selection:Rows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
+                    IF selection:Rows:Count > 0
+                        selection:Strategy := SqlSelectCandidateStrategy.MultiTableCandidates
                     ENDIF
                 ENDIF
             ENDIF
         ENDIF
 
-        LOCAL correlated := NULL AS IReadOnlyList<LONG>
-        IF canPrune .AND. correlation?:Parent != NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
-           !predicateBitmapIsExact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
-            correlated := SqlCandidates.Probe(TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
-            IF correlated != NULL
-                candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
+        IF correlation?:Parent != NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
+           !selection:Exact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
+            selection:Correlated := SqlCandidates.Probe(TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
+            IF selection:Correlated != NULL
+                selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
             ENDIF
         ENDIF
 
-        IF canPrune .AND. SqlTemporaryIndexStore.Enabled .AND. fullCandidate .AND. correlation != NULL .AND. ;
-           correlation:Parent == NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
-           !predicateBitmapIsExact .AND. indexedOrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
+        IF SqlTemporaryIndexStore.Enabled .AND. selection:FullCandidate .AND. correlation != NULL .AND. ;
+           correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
+           !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
            wherePlan:IndexRange == NULL .AND. !HasUnorderedTop(selectCtx)
-            predicateBitmap := TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
-            IF predicateBitmap != NULL
-                candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
+            selection:Bitmap := TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
+            IF selection:Bitmap != NULL
+                selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
             ENDIF
         ENDIF
 
+        RETURN
+
+    PRIVATE STATIC METHOD BindRowSource(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
+        multiTableWhereCandidates AS SqlMultiTableWhereCandidates, selection AS SqlAccessSelection) AS SqlSelectAccessPlan
+        VAR selectCtx := state:SelectContext
+        VAR tableNames := state:TableNames
+        VAR wherePlan := state:WherePlan
         LOCAL rowSource AS ISqlSelectRowSource
-        IF hasOuterJoinRows
-            rowSource := outerJoinState:OuterJoinRows
-        ELSEIF joinPlan:Cursor != NULL
-            rowSource := SqlSelectTwoTableJoinRows{tableNames, joinPlan:Cursor}
-        ELSEIF fullCandidate .AND. ;
+        IF selection:OuterRows
+            rowSource := state:OuterJoinState:OuterJoinRows
+        ELSEIF state:JoinPlan:Cursor != NULL
+            rowSource := SqlSelectTwoTableJoinRows{tableNames, state:JoinPlan:Cursor}
+        ELSEIF selection:FullCandidate .AND. ;
                TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
-            candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
+            selection:Strategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.
-            VAR unrestricted := candidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap .AND. ;
-                predicateBitmapIsExact .AND. predicateBitmap:IsAllMatch()
-            rowSource := SqlSelectScanRows{tableNames, candidateRows, IIF(unrestricted, NULL, predicateBitmap), correlated}
+            VAR unrestricted := selection:Strategy == SqlSelectCandidateStrategy.SingleTableBitmap .AND. ;
+                selection:Exact .AND. selection:Bitmap:IsAllMatch()
+            rowSource := SqlSelectScanRows{tableNames, selection:Rows, IIF(unrestricted, NULL, selection:Bitmap), selection:Correlated}
             IF unrestricted
-                candidateStrategy := SqlSelectCandidateStrategy.Unfiltered
+                selection:Strategy := SqlSelectCandidateStrategy.Unfiltered
             ENDIF
         ENDIF
 
-        IF indexedOrSeed != NULL
-            rowSource := SqlSelectOrRows{rowSource, tableNames[0], indexedOrSeed, wherePlan:ThreeValueWhere:Right}
+        IF selection:OrSeed != NULL
+            rowSource := SqlSelectOrRows{rowSource, tableNames[0], selection:OrSeed, wherePlan:ThreeValueWhere:Right}
         ENDIF
 
-        LOCAL fallbackReason := IIF(predicateBitmapIsExact, SqlSelectAccessFallbackReason.NoFallback, ;
-            DetermineAccessFallbackReason(candidateStrategy, optimizationsEnabled, ;
-            hasWhereClause, hasDecorrelatedSubquery, needsPerRowSubqueryRefresh, hasOuterJoinRows, ;
-            joinPlan, hasVolatilePredicate)) AS SqlSelectAccessFallbackReason
-
-        // Ordinary bitmaps only prune candidates. An exact bitmap or the OR
-        // row source has already evaluated the complete predicate.
-        VAR requiresWhere := hasWhereClause .AND. !predicateBitmapIsExact .AND. indexedOrSeed == NULL
-        RETURN SqlSelectAccessPlan{rowSource, requiresWhere, candidateStrategy, fallbackReason} { ;
-            ExactBitmap := IIF(predicateBitmapIsExact, predicateBitmap, NULL) }
+        RETURN selection:Finish(rowSource, state)
 
     PRIVATE STATIC METHOD HasVolatileOutput(query AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
         IF plan == NULL
@@ -259,28 +300,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         RETURN TRUE
-
-    PRIVATE STATIC METHOD DetermineAccessFallbackReason(candidateStrategy AS SqlSelectCandidateStrategy, ;
-        optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasDecorrelatedSubquery AS LOGIC, ;
-        needsPerRowSubqueryRefresh AS LOGIC, hasOuterJoinRows AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
-        hasVolatilePredicate AS LOGIC) AS SqlSelectAccessFallbackReason
-        IF candidateStrategy != SqlSelectCandidateStrategy.Unfiltered
-            RETURN SqlSelectAccessFallbackReason.NoFallback
-        ENDIF
-        IF !optimizationsEnabled
-            RETURN SqlSelectAccessFallbackReason.OptimizationsDisabled
-        ELSEIF !hasWhereClause
-            RETURN SqlSelectAccessFallbackReason.NoPredicate
-        ELSEIF hasDecorrelatedSubquery
-            RETURN SqlSelectAccessFallbackReason.AlternativePlan
-        ELSEIF needsPerRowSubqueryRefresh
-            RETURN SqlSelectAccessFallbackReason.CorrelatedPredicate
-        ELSEIF hasOuterJoinRows .OR. joinPlan:Cursor != NULL
-            RETURN SqlSelectAccessFallbackReason.AlternativePlan
-        ELSEIF hasVolatilePredicate
-            RETURN SqlSelectAccessFallbackReason.VolatilePredicate
-        ENDIF
-        RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
 END CLASS
 
 END NAMESPACE

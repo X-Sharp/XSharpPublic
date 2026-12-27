@@ -16,6 +16,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Slots identify the original input sequence, including duplicate materialized rows.
 INTERNAL ABSTRACT CLASS SqlTemporaryIndex
+    INTERNAL Resource AS SqlTemporaryResource
     INTERNAL INITONLY Source AS OBJECT
     INTERNAL INITONLY Records AS IList<LONG>
     INTERNAL INITONLY Keys AS STRING[]
@@ -177,7 +178,11 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
                 ENDIF
                 used := 0
                 encoded := 0
+                SELF:Resource:Resize(fixedBytes + sorter:Workspace)
                 SELF:Bytes := fixedBytes
+            ENDIF
+            IF extra > 0 .AND. !SELF:Resource:Reserve(extra)
+                RETURN NULL
             ENDIF
             used++
             SELF:Order[used] := used
@@ -198,7 +203,7 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
             RETURN NULL
         ENDIF
         VAR disk := SqlDiskTemporaryIndex{SELF:Source, SELF:Records, SELF:Keys, total, SELF:_descending}
-        IF !sorter:Finish(disk, largest, budget - fixedBytes)
+        IF !SELF:Resource:Resize(budget + sorter:Workspace) .OR. !sorter:Finish(disk, largest, budget - fixedBytes)
             RETURN NULL
         ENDIF
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBuilds)
@@ -299,15 +304,28 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
                 capacity := (INT)(budget / (2 * rowBytes))
             ENDIF
         ENDIF
-        USING VAR sorter := IIF(disk, SqlExternalSorter{SELF:_storage, keys:Length, descending, workspace}, NULL)
-        VAR buffer := SqlMemoryTemporaryIndex{source, records, keys, capacity, descending}{Bytes := (INT64)capacity * rowBytes}
-        VAR index := buffer:Build(plans, position, count, budget, sorter)
-        IF index == NULL
-            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
-            RETURN NULL
-        ENDIF
-        SELF:_storage:Reserve(index:Bytes)
-        SELF:_indexes:Add(index)
+        VAR owner := SqlTemporaryResource{SELF:_storage}
+        LOCAL index := NULL AS SqlTemporaryIndex
+        TRY
+            VAR fixedBytes := (INT64)capacity * rowBytes
+            IF !owner:Reserve(fixedBytes + workspace)
+                RETURN NULL
+            ENDIF
+            USING VAR sorter := IIF(disk, SqlExternalSorter{owner, keys:Length, descending, workspace}, NULL)
+            VAR buffer := SqlMemoryTemporaryIndex{source, records, keys, capacity, descending}{Bytes := fixedBytes, Resource := owner}
+            VAR built := buffer:Build(plans, position, count, budget, sorter)
+            IF built == NULL .OR. !owner:Resize(built:Bytes)
+                RETURN NULL
+            ENDIF
+            built:Resource := owner
+            SELF:_indexes:Add(built)
+            index := built
+        FINALLY
+            IF index == NULL
+                owner:Dispose()
+                Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
+            ENDIF
+        END TRY
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexBuilds)
         RETURN index
 END CLASS

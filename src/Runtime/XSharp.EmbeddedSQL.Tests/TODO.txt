@@ -36,9 +36,7 @@
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
-[P1][OPTIMIZER] Centralize temporary SQL storage ownership, reservations and resource disposal.
 [P1][OPTIMIZER] Reclaim temporary index and buffer resources when operators finish or abandon them.
-[P1][OPTIMIZER] Enforce shared temporary memory and disk budgets throughout index construction and publication.
 [P1][OPTIMIZER] Isolate scratch I/O recovery decisions between independent temporary operations.
 [P1][OPTIMIZER] Make mutable temporary row updates independent of storage representation.
 [P1][TESTS] Stress mixed temporary indexes and buffers under constrained budgets, nested execution and injected storage failures.

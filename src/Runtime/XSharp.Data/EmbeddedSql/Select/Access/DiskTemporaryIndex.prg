@@ -25,7 +25,7 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         SUPER(source, records, keys, count, descending)
         RETURN
 
-    INTERNAL METHOD Materialize(storage AS SqlTemporaryStorage, sorter AS SqlExternalSorter, largest AS INT64, workspace AS INT64) AS LOGIC
+    INTERNAL METHOD Materialize(storage AS SqlTemporaryResource, sorter AS SqlExternalSorter, largest AS INT64, workspace AS INT64) AS LOGIC
         VAR stride := (INT)Math.Min((INT64)128, workspace / (4 * largest))
         IF stride == 0
             RETURN FALSE

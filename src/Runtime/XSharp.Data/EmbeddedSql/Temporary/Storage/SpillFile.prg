@@ -21,19 +21,19 @@ END CLASS
 // Grow in pages under the statement's disk reservation. FileStream supplies a
 // bounded read/write buffer. Position zero is reserved for a missing link.
 INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
-    PRIVATE INITONLY _storage AS SqlTemporaryStorage
+    PRIVATE INITONLY _owner AS SqlTemporaryResource
     PRIVATE INITONLY _file AS SqlTemporaryFile
     PRIVATE INITONLY _input AS BinaryReader
     PRIVATE INITONLY _output AS BinaryWriter
     PRIVATE _end := 1L AS INT64
 
-    INTERNAL CONSTRUCTOR(storage AS SqlTemporaryStorage)
-        SELF:_storage := storage
-        IF storage:Disk == 0
+    INTERNAL CONSTRUCTOR(owner AS SqlTemporaryResource)
+        SELF:_owner := owner
+        IF owner:Storage:Disk == 0
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
             THROW SqlSpillException{"SQL temporary disk budget exhausted"}
         ENDIF
-        SELF:_file := storage:CreateFile(0)
+        SELF:_file := owner:CreateFile(0)
         SELF:_input := BinaryReader{SELF:_file:Stream}
         SELF:_output := BinaryWriter{SELF:_file:Stream}
         RETURN
@@ -42,14 +42,12 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
         VAR offset := SELF:_end
         VAR required := offset + bytes - SELF:_file:Bytes
         IF required > 0
-            IF required > SELF:_storage:Disk
+            IF required > SELF:_owner:Storage:Disk
                 Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
                 THROW SqlSpillException{"SQL temporary disk budget exhausted"}
             ENDIF
-            VAR growth := Math.Min(SELF:_storage:Disk, (required + 4095L) & -4096L)
-            SELF:_storage:ChargeDisk(growth)
-            SELF:_file:Bytes += growth
-            SELF:_file:Stream:SetLength(SELF:_file:Bytes)
+            VAR growth := Math.Min(SELF:_owner:Storage:Disk, (required + 4095L) & -4096L)
+            SELF:_owner:Storage:Grow(SELF:_file, growth)
         ENDIF
         SELF:_end += bytes
         RETURN offset
@@ -67,7 +65,7 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
         RETURN SELF:_output
 
     PUBLIC METHOD Dispose() AS VOID
-        SELF:_storage:Release(SELF:_file)
+        SELF:_owner:Release(SELF:_file)
         RETURN
 END CLASS
 END NAMESPACE

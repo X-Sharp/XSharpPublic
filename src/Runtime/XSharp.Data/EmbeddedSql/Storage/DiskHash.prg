@@ -20,7 +20,7 @@ INTERNAL SEALED CLASS SqlDiskHash
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE CONST PageBytes := 2048 AS INT
 
-    INTERNAL CONSTRUCTOR(storage AS SqlTemporaryStorage, comparer AS SqlEqualityKeyComparer)
+    INTERNAL CONSTRUCTOR(storage AS SqlTemporaryResource, comparer AS SqlEqualityKeyComparer)
         SELF:File := SqlSpillFile{storage}
         SELF:_comparer := comparer
         TRY

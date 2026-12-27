@@ -16,11 +16,11 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // The ordinal directory is itself on disk. A growing record can move without
 // changing references held by a hash, a sort run or a deferred DML operation.
 INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
-    PROTECTED _storage := SqlTemporaryStorage.HashStorage AS SqlTemporaryStorage
+    PROTECTED _storage := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
     PROTECTED _rows := List<T>{} AS List<T>
-    PRIVATE _bytes AS INT64
     PRIVATE _directory AS SqlSpillFile
     PRIVATE _data AS SqlSpillFile
+    PRIVATE _resident AS LOGIC
     PRIVATE _count AS INT
     PRIVATE _capacity AS INT
     PROTECTED ABSTRACT METHOD Encode(item AS T) AS USUAL[]
@@ -30,15 +30,13 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
     INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_rows == NULL
 
     PUBLIC METHOD Add(item AS T) AS VOID
-        IF SELF:_storage != NULL
+        IF SELF:_storage != NULL .AND. !SELF:_resident
             VAR values := SELF:Encode(item)
             IF SELF:_rows != NULL
                 VAR bytes := 48L + 24L * values:Length + SqlTemporaryRecordCodec.Size(values)
                 IF !SqlTemporaryRecordCodec.Supported(values)
-                    SELF:_storage := NULL
-                ELSEIF SELF:_storage:Reserve(bytes)
-                    SELF:_bytes += bytes
-                ELSE
+                    SELF:_resident := TRUE
+                ELSEIF !SELF:_storage:Reserve(bytes)
                     SELF:Spill(values)
                     IF SELF:Spilled
                         RETURN
@@ -67,12 +65,12 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
         CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException
             SELF:_directory?:Dispose()
             SELF:_data?:Dispose()
-            SELF:_storage := NULL
+            SELF:_resident := TRUE
             Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
             RETURN
         END TRY
         SELF:_rows := NULL
-        SELF:_storage:Memory += SELF:_bytes
+        SELF:_storage:Resize(0)
         Interlocked.Increment(REF SqlOptimizationDiagnostics.HashRowSpills)
         RETURN
 

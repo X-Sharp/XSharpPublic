@@ -109,25 +109,20 @@ END CLASS
 INTERNAL SEALED CLASS SqlHashPartition
     INTERNAL Entries AS Dictionary<USUAL[],SqlHashEntry>
     INTERNAL Disk AS SqlDiskHash
-    PRIVATE INITONLY _storage AS SqlTemporaryStorage
+    PRIVATE INITONLY _storage AS SqlTemporaryResource
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE INITONLY _optional AS LOGIC
-    PRIVATE _bytes AS INT64
     PRIVATE _resident AS LOGIC
 
     INTERNAL CONSTRUCTOR(storage AS SqlTemporaryStorage, comparer AS SqlEqualityKeyComparer, optionalBuild AS LOGIC)
-        SELF:_storage := storage
+        SELF:_storage := SqlTemporaryResource{storage}
         SELF:_comparer := comparer
         SELF:_optional := optionalBuild
         SELF:Entries := Dictionary<USUAL[],SqlHashEntry>{comparer}
         RETURN
 
     INTERNAL METHOD Discard() AS VOID
-        IF SELF:Disk != NULL
-            SELF:Disk:File:Dispose()
-        ELSE
-            SELF:_storage:Memory += SELF:_bytes
-        ENDIF
+        SELF:_storage:Dispose()
         RETURN
 
     INTERNAL METHOD Lookup(key AS USUAL[], hash AS INT, create AS LOGIC, append AS LOGIC, added OUT LOGIC) AS SqlHashEntry
@@ -142,9 +137,7 @@ INTERNAL SEALED CLASS SqlHashPartition
             IF !SELF:_resident
                 IF !SqlTemporaryRecordCodec.Supported(key)
                     SELF:_resident := TRUE
-                ELSEIF SELF:_storage:Reserve(bytes)
-                    SELF:_bytes += bytes
-                ELSE
+                ELSEIF !SELF:_storage:Reserve(bytes)
                     VAR result := SELF:Spill(key, hash, create, OUT added)
                     IF result != NULL
                         RETURN result
@@ -195,7 +188,7 @@ INTERNAL SEALED CLASS SqlHashPartition
         END TRY
         SELF:Disk := disk
         SELF:Entries := NULL
-        SELF:_storage:Memory += SELF:_bytes
+        SELF:_storage:Resize(0)
         Interlocked.Increment(REF SqlOptimizationDiagnostics.HashPartitionSpills)
         RETURN result
 END CLASS

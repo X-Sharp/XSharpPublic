@@ -18,13 +18,14 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // Grouped rows have dense zero-based ordinals. Physical records can be sparse.
 INTERNAL SEALED CLASS SqlMatchedRecords
+    PRIVATE INITONLY _resource := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
     PRIVATE INITONLY _bits AS System.Collections.BitArray
     PRIVATE INITONLY _records AS HashSet<LONG>
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE _key AS USUAL[]
 
     INTERNAL CONSTRUCTOR(count := -1 AS INT, records := NULL AS IList<LONG>)
-        VAR storage := SqlTemporaryStorage.HashStorage
+        VAR storage := SELF:_resource
         IF count >= 0 .AND. (storage == NULL .OR. storage:Reserve((count >> 3) + 32))
             SELF:_bits := System.Collections.BitArray{count}
         ELSEIF storage == NULL

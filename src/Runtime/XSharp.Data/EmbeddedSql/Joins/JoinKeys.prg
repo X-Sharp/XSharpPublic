@@ -95,10 +95,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (!StableJoinKeySource(leftTable) .OR. !StableJoinKeySource(rightTable))
                 RETURN FALSE
             ENDIF
-            IF IsSourceTableName(leftTables, leftTable) .AND. IsSourceTableName(rightTables, rightTable)
+            IF SqlSourceBinding.ContainsName(leftTables, leftTable) .AND. SqlSourceBinding.ContainsName(rightTables, rightTable)
                 keys:Add(SqlEqualityKeyFieldPair{leftField, rightField, leftTable, rightTable})
                 RETURN TRUE
-            ELSEIF IsSourceTableName(rightTables, leftTable) .AND. IsSourceTableName(leftTables, rightTable)
+            ELSEIF SqlSourceBinding.ContainsName(rightTables, leftTable) .AND. SqlSourceBinding.ContainsName(leftTables, rightTable)
                 keys:Add(SqlEqualityKeyFieldPair{rightField, leftField, rightTable, leftTable})
                 RETURN TRUE
             ENDIF

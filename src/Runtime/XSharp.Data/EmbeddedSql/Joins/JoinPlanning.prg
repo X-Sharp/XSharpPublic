@@ -259,7 +259,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
                 IF lookup == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. CanFilterJoinSources(selectCtx) .AND. ;
                    wherePlan?:NeedsPerRowSubqueryRefresh != TRUE
-                    lookup := TemporaryJoin(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
+                    lookup := SqlTemporaryBinding.Records(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
                         input:OuterTables, <STRING>{innerTable}, outerEst, multiTableWhereCandidates?:GetOrMaterializeRows(innerTable), NULL)
                     countOnly := FALSE
                 ENDIF

@@ -236,7 +236,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 VAR prefilterLookup := current:Lookup != NULL
                 IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                    current:Lookup := TemporaryJoin(sources:Predicates:ChildScope, selectCtx, joinContext:OnClause ?? sources:WhereKeys, ;
+                    current:Lookup := SqlTemporaryBinding.Records(sources:Predicates:ChildScope, selectCtx, joinContext:OnClause ?? sources:WhereKeys, ;
                         leftTables, <STRING>{rightTableName}, sources:FirstRecords:Count, current:RightRecords, runtimeState:NullExtendedTables)
                 ENDIF
                 IF sources:Adaptive .AND. !canSeek .AND. current:Keys?:SingleKey IS SqlEqualityKeyFieldPair VAR pair
@@ -370,7 +370,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR selected := TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
             NULL, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
         IF selected == NULL .AND. SqlTemporaryIndexStore.Enabled
-            selected := TemporaryJoin(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
+            selected := SqlTemporaryBinding.Records(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
                 leftRowCount, rightRecords ?? IIF(rightBitmap != NULL, getHashInnerRecords(), NULL), state?:NullExtendedTables)
         ENDIF
         RETURN selected

@@ -135,9 +135,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             NEXT
             VAR context := sources:Context
-            sources:Lookup := TemporaryJoin(plan:OuterScope, context, whereClause, <STRING>{target:TargetArea}, ;
-                context:TableList, candidates?:CountMatches() ?? records, sources:Records, NULL, sources:Rows, ;
-                { slot => SqlRowPosition.Restore(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
+            VAR probes := candidates?:CountMatches() ?? records
+            IF sources:Rows == NULL
+                sources:Lookup := SqlTemporaryBinding.Records(plan:OuterScope, context, whereClause, ;
+                    <STRING>{target:TargetArea}, context:TableList, probes, sources:Records, NULL)
+            ELSE
+                sources:Lookup := SqlTemporaryBinding.Tuples(plan:OuterScope, context, whereClause, ;
+                    <STRING>{target:TargetArea}, context:TableList, probes, sources:Rows, NULL, ;
+                    { slot => SqlRowPosition.Restore(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
+            ENDIF
         ENDIF
         IF sources:Adaptive .AND. sources:Lookup IS ISqlKeySource VAR keySource .AND. keySource:SingleKey != NULL
             VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;

@@ -181,19 +181,11 @@ INTERNAL CLASS SqlSelectOutputPlan
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS IList<STRING>, candidate AS STRING) AS LOGIC
-        FOR LOCAL i := 1 AS DWORD TO tableNames:Count
-            IF String.Equals(tableNames[(INT)i - 1], candidate, StringComparison.OrdinalIgnoreCase)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
         VAR writer := state:OutputPlan:Writer
         writer:ResultTable := SelectResultAlias(state:SelectContext)
         writer:OriginalCursor := SqlOwnedCursor{SqlWorkarea.TryGetRdd(writer:ResultTable)}
-        writer:SelfReplacing := IsSourceTableName(state:TableNames, writer:ResultTable)
+        writer:SelfReplacing := SqlSourceBinding.ContainsName(state:TableNames, writer:ResultTable)
         writer:WriteAlias := IIF(writer:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), writer:ResultTable)
         RETURN
 

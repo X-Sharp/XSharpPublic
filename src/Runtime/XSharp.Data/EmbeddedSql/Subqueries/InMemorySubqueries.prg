@@ -191,15 +191,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR outer := owner:CollectAllTableNames()
-        IF outer:Count != 1 .OR. IsSourceTableName(outer, query:TableList[0])
+        IF outer:Count != 1 .OR. SqlSourceBinding.ContainsName(outer, query:TableList[0])
             RETURN NULL
         ENDIF
         VAR parent := SqlWorkarea.TryGetRdd(outer[0])
         IF !SqlCorrelationBinding.StableCorrelationSources(parent, SqlWorkarea.TryGetRdd(query:TableList[0]))
             RETURN NULL
         ENDIF
-        RETURN TemporaryJoin(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
-            NULL, NULL, NULL, NULL, aliases)
+        RETURN SqlTemporaryBinding.Records(owner, query, query:WhereClause, outer, query:TableList, (LONG)parent:RecCount, ;
+            NULL, NULL, aliases)
 
     INTERNAL STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
@@ -210,7 +210,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR rawInnerTable := (STRING)query:TableList[0]
         VAR reserved := IIF(correlated .AND. outerScope != NULL, outerScope:CollectAllTableNames(), NULL)
-        IF reserved == NULL .OR. !IsSourceTableName(reserved, rawInnerTable)
+        IF reserved == NULL .OR. !SqlSourceBinding.ContainsName(reserved, rawInnerTable)
             VAR cachedPlan := result:Strategy:InMemoryPlan
             IF cachedPlan == NULL
                 IF !SqlWorkAreaScope.TryEnter(rawInnerTable, OUT VAR buildAreaScope, OUT VAR buildRdd)

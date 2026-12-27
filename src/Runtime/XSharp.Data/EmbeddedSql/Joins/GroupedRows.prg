@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         current:Lookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
                         IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                            current:Lookup := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                            current:Lookup := SqlTemporaryBinding.Records(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
                                 leftCount, current:RightRecords, state:NullExtendedTables)
                         ENDIF
                     ENDIF
@@ -91,8 +91,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     current:Lookup := TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
                         rdds, leftTables, rightTables, rightLeaves, current:RightRows, state)
                     IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                        current:Lookup := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
-                            leftCount, NULL, state:NullExtendedTables, current:RightRows, ;
+                        current:Lookup := SqlTemporaryBinding.Tuples(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
+                            leftCount, current:RightRows, state:NullExtendedTables, ;
                             { slot => SqlRowPosition.RestoreLeaves(query:TableList, rdds, rightLeaves, current:RightRows[slot - 1], state) })
                     ENDIF
                 ENDIF
@@ -268,8 +268,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
         LOCAL lookup := hash AS ISqlCandidateLookup
         IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
-            lookup := TemporaryJoin(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
-                leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
+            lookup := SqlTemporaryBinding.Tuples(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
+                leftRows:Count, rightRows, runtimeState:NullExtendedTables, ;
                 { slot => SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
         USING VAR matchedRightRows := step:TrackRight(rightRows:Count)

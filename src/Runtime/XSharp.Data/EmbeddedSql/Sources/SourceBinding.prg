@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -29,6 +30,14 @@ INTERNAL STRUCTURE SqlSourceBinding
             SELF:_joinTable := SELF:_join:TableName
         ENDIF
         RETURN
+
+    INTERNAL STATIC METHOD ContainsName(tableNames AS IList<STRING>, candidate AS STRING) AS LOGIC
+        FOR VAR i := 0 TO tableNames:Count - 1
+            IF String.Equals(tableNames[i], candidate, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     INTERNAL STATIC METHOD SourceAlias(sourceContext AS FoxSelectContext, sourceIndex AS INT) AS STRING
         IF sourceContext:SourceAliases != NULL .AND. sourceIndex < sourceContext:SourceAliases:Count .AND. ;

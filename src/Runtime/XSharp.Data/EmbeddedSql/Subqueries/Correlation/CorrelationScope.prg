@@ -61,16 +61,7 @@ INTERNAL CLASS SqlCorrelationScope
         ENDIF
         VAR inherited := Dictionary<STRING,LOGIC>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR entry IN SELF:NullExtendedTables
-            LOCAL shadowed := FALSE AS LOGIC
-            IF shadowedTables != NULL
-                FOREACH VAR innerTable IN shadowedTables
-                    IF String.Equals((STRING)innerTable, entry:Key, StringComparison.OrdinalIgnoreCase)
-                        shadowed := TRUE
-                        EXIT
-                    ENDIF
-                NEXT
-            ENDIF
-            IF !shadowed
+            IF shadowedTables == NULL .OR. !SqlSourceBinding.ContainsName(shadowedTables, entry:Key)
                 inherited[entry:Key] := entry:Value
             ENDIF
         NEXT

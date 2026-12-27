@@ -49,6 +49,9 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC TemporaryBytesWritten AS INT64
     [ThreadStatic];
     INTERNAL STATIC TemporaryPeakDisk AS INT64
+    INTERNAL STATIC HashPartitionSpills AS INT
+    INTERNAL STATIC HashRowSpills AS INT
+    INTERNAL STATIC HashFallbacks AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC JoinedDmlHashLookups AS INT
     INTERNAL STATIC CompactDmlRows AS INT

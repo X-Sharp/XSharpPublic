@@ -306,9 +306,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
             RETURN NULL
         ENDIF
-        SELF:_storage:Memory -= index:Bytes
-        SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, ;
-            RuntimeState.SqlTemporaryIndexMemoryLimit - SELF:_storage:Memory)
+        SELF:_storage:Reserve(index:Bytes)
         SELF:_indexes:Add(index)
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexBuilds)
         RETURN index

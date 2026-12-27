@@ -24,8 +24,23 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     INTERNAL Consumed AS LOGIC
     INTERNAL Disk := RuntimeState.SqlTemporaryIndexDiskLimit AS INT64
 
+    INTERNAL STATIC PROPERTY HashStorage AS SqlTemporaryStorage GET IIF(Current != NULL .AND. ;
+        RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. RuntimeState.SqlTemporaryIndexMemoryLimit > 0 .AND. ;
+        RuntimeState.Optimize .AND. ;
+        EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), Current, NULL)
+
+    INTERNAL METHOD Reserve(bytes AS INT64) AS LOGIC
+        IF bytes > SELF:Memory
+            RETURN FALSE
+        ENDIF
+        SELF:Memory -= bytes
+        SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, ;
+            RuntimeState.SqlTemporaryIndexMemoryLimit - SELF:Memory)
+        RETURN TRUE
+
     INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC) AS SqlTemporaryStorage
-        IF (nested .AND. Current != NULL) .OR. (Current == NULL .AND. !RuntimeState.SqlOptimizeTemporaryIndexes)
+        IF (nested .AND. Current != NULL) .OR. (Current == NULL .AND. ;
+            !RuntimeState.SqlOptimizeTemporaryIndexes .AND. !RuntimeState.SqlOptimizeTemporaryDiskIndexes)
             RETURN NULL
         ENDIF
         SqlOptimizationDiagnostics.TemporaryPeakMemory := 0
@@ -42,10 +57,14 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
         Fault?:Invoke("create")
         VAR result := SqlTemporaryFile{bytes}
         SELF:_files:Add(result)
+        SELF:ChargeDisk(bytes)
+        RETURN result
+
+    INTERNAL METHOD ChargeDisk(bytes AS INT64) AS VOID
         SELF:Disk -= bytes
         SqlOptimizationDiagnostics.TemporaryPeakDisk := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakDisk, ;
             RuntimeState.SqlTemporaryIndexDiskLimit - SELF:Disk)
-        RETURN result
+        RETURN
 
     INTERNAL METHOD Release(scratch AS SqlTemporaryFile) AS VOID
         scratch:Stream:Dispose()
@@ -72,7 +91,7 @@ END CLASS
 
 INTERNAL SEALED CLASS SqlTemporaryFile
     INTERNAL INITONLY Stream AS FileStream
-    INTERNAL INITONLY Bytes AS INT64
+    INTERNAL Bytes AS INT64
 
     INTERNAL CONSTRUCTOR(bytes AS INT64)
         SELF:Bytes := bytes

@@ -16,23 +16,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlJoinPredicate
-    INTERNAL Plan AS SqlExpressionPlan
-    // Only correlated expressions need to be retained for refresh.
-    INTERNAL RefreshExpression AS SqlExpressionContext
-
-    INTERNAL CONSTRUCTOR(plan AS SqlExpressionPlan, refreshExpression AS SqlExpressionContext)
-        SELF:Plan := plan
-        SELF:RefreshExpression := refreshExpression
-
-    INTERNAL METHOD Matches(scope AS SqlCorrelationScope, results AS SqlSubqueryResultStore) AS LOGIC
-        IF SELF:RefreshExpression != NULL
-            SqlEngine.PrepareSubqueryExpression(SELF:RefreshExpression, scope, ;
-                SqlSubqueryPreparationMode.RefreshCorrelated, results)
-        ENDIF
-        RETURN SELF:Plan:Evaluate() == SqlTriState.True
-END CLASS
-
 INTERNAL STRUCTURE SqlJoinLookupInput
     INTERNAL OnClause AS SqlExpressionContext
     INTERNAL WhereClause AS SqlExpressionContext
@@ -141,12 +124,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD CompileJoinPredicate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
-        context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate
-        VAR refresh := PrepareSubqueryExpression(expression, scope, ;
-            SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
-        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompilePredicate(expression, context), IIF(refresh, expression, NULL)}
-
     PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS ISqlCandidateLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         IF lookup IS SqlIndexLookup VAR physical
@@ -195,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlCorrelationScope.Create(selectCtx:TableAliases, evaluationContext:NullExtendedTables))
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                plan:OnPredicates:Add(CompileJoinPredicate(joinContext:OnClause, effectiveScope, evaluationContext))
+                plan:OnPredicates:Add(SqlJoinPredicate.Bind(joinContext:OnClause, effectiveScope, evaluationContext))
             ENDIF
         NEXT
 

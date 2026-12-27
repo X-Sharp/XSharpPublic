@@ -16,12 +16,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlJoinPredicateBundle
-    INTERNAL Plans AS List<SqlJoinPredicate>
-    INTERNAL SubqueryResults AS SqlSubqueryResultStore
-    INTERNAL ChildScope AS SqlCorrelationScope
-END CLASS
-
 // The flat join may start streaming after a materialized prefix. Both paths use
 // the same source order, bound predicates and null-extension state.
 INTERNAL SEALED CLASS SqlFlatJoin
@@ -76,7 +70,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             tableRdds[i + 1] := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
+        VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         VAR canStream := allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         LOCAL input := NULL AS ISqlSelectRowSource
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
@@ -299,81 +293,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sourceRecords[sourceIndex + 1] := SqlCandidateRecords.Collect(tableName, candidateBitmap, physicalRecordOrder)
         ENDIF
         RETURN sourceRecords[sourceIndex + 1]
-
-    PRIVATE STATIC METHOD PrepareStreamingIndex(step AS SqlSelectStreamingJoinRows, query AS FoxSelectContext, ;
-        onClause AS SqlExpressionContext, whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, firstRecords AS List<LONG>, ;
-        rightTable AS STRING, rightRdd AS IRdd, bitmap AS RecordBitmap, state AS SqlOuterJoinRuntimeState) AS VOID
-        VAR count := IIF(bitmap != NULL, bitmap:CountMatches(), (LONG)rightRdd:RecCount)
-        IF count == 0
-            step:RightRecords := List<LONG>{}
-            RETURN
-        ENDIF
-
-        VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
-        LOCAL getRecords := { => IIF(bitmap == NULL, NULL, SqlCandidateRecords.Collect(rightTable, bitmap)) } AS Func<IList<LONG>>
-        VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, NULL, state:DirectFieldScope}
-        VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
-        VAR lookup := TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, keys, query, NULL, FALSE, prefix)
-        RegisterJoinLookup(lookup, query, TRUE)
-        step:Lookup := lookup
-        IF lookup == NULL
-            step:RightRecords := SqlCandidateRecords.Collect(rightTable, bitmap)
-        ELSEIF lookup IS SqlIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
-            step:Lookup := SqlAdaptiveLookup{physical, count, ;
-                { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}
-        ENDIF
-        // MoveNext already obtained the first tuple before calling PrepareRight.
-        prefix:MoveNext()
-        RETURN
-
-    PRIVATE STATIC METHOD BuildStreamingHash(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
-        whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, rightTable AS STRING, records AS List<LONG>, ;
-        state AS SqlOuterJoinRuntimeState) AS SqlHashLookup
-        IF records:Count == 0
-            RETURN NULL
-        ENDIF
-        VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, ;
-            state:NullExtendedTables, state:DirectFieldScope}
-        VAR lookup := TryCreateJoinHashLookup(input, records)
-        IF lookup != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        ENDIF
-        RETURN lookup
-
-    PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, nullableInputs AS LOGIC, ;
-        joinIndex AS INT, physicalRecordOrder AS LOGIC, whereKeys AS SqlExpressionContext, ;
-        leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
-        getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
-        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope) AS ISqlCandidateLookup
-        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. childScope:HasVolatileExpressions
-            RETURN NULL
-        ENDIF
-        IF physicalRecordOrder .AND. !RuntimeState.Optimize
-            RETURN NULL
-        ENDIF
-        VAR onKeys := JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
-        IF onKeys == NULL .AND. whereKeys == NULL
-            RETURN NULL
-        ENDIF
-        VAR outerTables := selectCtx:TableList:GetRange(0, joinIndex + 1)
-        VAR rightTableName := selectCtx:TableList[joinIndex + 1]
-        IF physicalRecordOrder
-            // Preserve exact physical record order in hash buckets for DML statements.
-            VAR hashInner := rightRecords ?? getHashInnerRecords?:Invoke()
-            VAR physical := SqlJoinLookupInput{onKeys, whereKeys, selectCtx:TableAliases, ;
-                outerTables, rightTableName, state?:NullExtendedTables}
-            RETURN TryCreateJoinHashLookup(physical, hashInner)
-        ENDIF
-
-        VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;
-            state?:NullExtendedTables, state?:DirectFieldScope}
-        VAR selected := TrySelectJoinLookup(input, leftRowCount, rightEstCount, rightRecords, rightBitmap, getHashInnerRecords, ;
-            NULL, IIF(getOuterRecords != NULL, selectCtx, NULL), getOuterRecords)
-        IF selected == NULL .AND. SqlTemporaryIndexStore.Enabled
-            selected := SqlTemporaryBinding.Records(childScope, selectCtx, onKeys ?? whereKeys, outerTables, <STRING>{rightTableName}, ;
-                leftRowCount, rightRecords ?? IIF(rightBitmap != NULL, getHashInnerRecords(), NULL), state?:NullExtendedTables)
-        ENDIF
-        RETURN selected
 
     // Only the final join may send rows directly to the consumer.
     PRIVATE STATIC METHOD AddJoinRow(rows AS SqlTupleRows, row AS LONG[], emit AS Action<LONG[]>) AS VOID

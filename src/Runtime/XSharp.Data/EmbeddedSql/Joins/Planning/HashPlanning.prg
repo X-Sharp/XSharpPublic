@@ -110,6 +110,51 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             RETURN NULL
         END TRY
+
+    PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
+        compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlHashLookup
+        compiledRight := NULL
+        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
+        VAR scope := IIF(aliases IS SqlAliasScope VAR scoped, scoped, SqlAliasScope{aliases})
+        VAR complete := FindHashJoinKeys(predicate, scope, leftTables, rightTables, keyPairs)
+        IF (requireComplete .AND. !complete) .OR. !PrepareHashJoinKeys(REF keyPairs, requireComplete)
+            RETURN NULL
+        ENDIF
+
+        VAR evalContext := SqlExpressionEvaluationContext{aliases, NULL, NULL, runtimeState?:NullExtendedTables}
+        VAR compiledLeft := List<SqlExpressionPlan>{keyPairs:Count}
+        compiledRight := List<SqlExpressionPlan>{keyPairs:Count}
+        FOREACH VAR pair IN keyPairs
+            IF !SqlExpressionExecutor.TryCompileValue(pair:OuterField, evalContext, OUT VAR lp) .OR. ;
+               !SqlExpressionExecutor.TryCompileValue(pair:InnerField, evalContext, OUT VAR rp)
+                RETURN NULL
+            ENDIF
+            compiledLeft:Add(lp)
+            compiledRight:Add(rp)
+        NEXT
+
+        RETURN SqlHashLookup{compiledLeft}
+
+    PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        selectCtx AS FoxSelectContext, tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
+        rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlHashLookup
+        VAR lookup := TryBindGroupedJoinKeys(predicate, aliases, leftTables, rightTables, runtimeState, OUT VAR compiledRight)
+        IF lookup == NULL
+            RETURN NULL
+        ENDIF
+        FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
+            IF rightLeaves == NULL
+                SqlRowPosition.Restore(selectCtx:TableList, tableRdds, rightRows[rightIndex], runtimeState)
+            ELSE
+                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
+            ENDIF
+            IF !lookup:TryAddTuple(rightIndex, compiledRight, FALSE, OUT VAR _)
+                RETURN NULL
+            ENDIF
+        NEXT
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+        RETURN lookup
 END CLASS
 
 END NAMESPACE

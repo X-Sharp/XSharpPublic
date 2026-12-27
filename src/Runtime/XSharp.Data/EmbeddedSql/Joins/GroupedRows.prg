@@ -22,7 +22,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         emit AS Action<LONG[]>) AS SqlTupleRows
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
-        VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
+        VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         IF allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
             runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
@@ -99,74 +99,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             }
         ENDIF
         RETURN step
-
-    PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
-        state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
-        VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}
-        VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR nullExtendedTables := state?:NullExtendedTables
-        VAR aliasScope := state?:DirectFieldScope ?? childScope:AliasScope
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliasScope, subqueryResults, NULL, nullExtendedTables, selectPlan}
-        evaluationContext:DirectFieldScope := state?:DirectFieldScope
-        FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
-            VAR onClause := selectCtx:Joins[joinIndex]:OnClause
-            IF onClause == NULL
-                plans:Add(NULL)
-            ELSE
-                plans:Add(CompileJoinPredicate(onClause, childScope, evaluationContext))
-            ENDIF
-        NEXT
-        VAR bundle := SqlJoinPredicateBundle{}
-        bundle:Plans := plans
-        bundle:SubqueryResults := subqueryResults
-        bundle:ChildScope := childScope
-        RETURN bundle
-
-    // Report null extension inside this operand, excluding the join that consumes it.
-    PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
-        compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlHashLookup
-        compiledRight := NULL
-        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        VAR scope := IIF(aliases IS SqlAliasScope VAR scoped, scoped, SqlAliasScope{aliases})
-        VAR complete := FindHashJoinKeys(predicate, scope, leftTables, rightTables, keyPairs)
-        IF (requireComplete .AND. !complete) .OR. !PrepareHashJoinKeys(REF keyPairs, requireComplete)
-            RETURN NULL
-        ENDIF
-
-        VAR evalContext := SqlExpressionEvaluationContext{aliases, NULL, NULL, runtimeState?:NullExtendedTables}
-        VAR compiledLeft := List<SqlExpressionPlan>{keyPairs:Count}
-        compiledRight := List<SqlExpressionPlan>{keyPairs:Count}
-        FOREACH VAR pair IN keyPairs
-            IF !SqlExpressionExecutor.TryCompileValue(pair:OuterField, evalContext, OUT VAR lp) .OR. ;
-               !SqlExpressionExecutor.TryCompileValue(pair:InnerField, evalContext, OUT VAR rp)
-                RETURN NULL
-            ENDIF
-            compiledLeft:Add(lp)
-            compiledRight:Add(rp)
-        NEXT
-
-        RETURN SqlHashLookup{compiledLeft}
-
-    PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        selectCtx AS FoxSelectContext, tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
-        rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlHashLookup
-        VAR lookup := TryBindGroupedJoinKeys(predicate, aliases, leftTables, rightTables, runtimeState, OUT VAR compiledRight)
-        IF lookup == NULL
-            RETURN NULL
-        ENDIF
-        FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
-            IF rightLeaves == NULL
-                SqlRowPosition.Restore(selectCtx:TableList, tableRdds, rightRows[rightIndex], runtimeState)
-            ELSE
-                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
-            ENDIF
-            IF !lookup:TryAddTuple(rightIndex, compiledRight, FALSE, OUT VAR _)
-                RETURN NULL
-            ENDIF
-        NEXT
-        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        RETURN lookup
 
     PRIVATE STATIC METHOD BuildGroupedJoinNodeRows(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
         tableRdds AS IRdd[], sourceRecords AS List<LONG>[], joinBundle AS SqlJoinPredicateBundle, physicalRecordOrder AS LOGIC, ;

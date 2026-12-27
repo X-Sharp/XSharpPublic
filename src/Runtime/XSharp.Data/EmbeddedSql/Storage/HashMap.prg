@@ -38,9 +38,12 @@ INTERNAL SEALED CLASS SqlHashMap<T>
     INTERNAL PROPERTY Count AS INT GET SELF:_memory?:Count ?? SELF:_rows:Count
     INTERNAL PROPERTY Stored AS LOGIC GET SELF:_rows?:Spilled == TRUE
 
-    INTERNAL CONSTRUCTOR(rows AS SqlStoredRows<T>)
+    INTERNAL CONSTRUCTOR(rows AS SqlStoredRows<T>, ordered := FALSE AS LOGIC)
         IF SqlTemporaryStorage.HashStorage == NULL
             SELF:_memory := Dictionary<USUAL[],T>{SqlEqualityKeyComparer{}}
+            IF ordered
+                SELF:_rows := rows
+            ENDIF
         ELSE
             SELF:_rows := rows
             SELF:_index := SqlHashIndex{TRUE}
@@ -62,6 +65,7 @@ INTERNAL SEALED CLASS SqlHashMap<T>
     INTERNAL METHOD Add(key AS USUAL[], item AS T) AS VOID
         IF SELF:_memory != NULL
             SELF:_memory:Add(key, item)
+            SELF:_rows?:Add(item)
         ELSE
             SELF[key] := item
         ENDIF

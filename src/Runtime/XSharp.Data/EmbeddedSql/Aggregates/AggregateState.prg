@@ -11,10 +11,40 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+// The common singleton case needs only the first non-NULL operand. Allocate
+// a set only when a second, unequal value is actually seen.
+INTERNAL SEALED CLASS SqlAggregateDistinct
+    INTERNAL First AS USUAL
+    INTERNAL Id AS INT
+    PRIVATE INITONLY _comparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
+    PRIVATE _values AS HashSet<USUAL>
+
+    INTERNAL METHOD Add(item AS USUAL, groups AS SqlGroupRows) AS LOGIC
+        IF SELF:_values != NULL
+            RETURN SELF:_values:Add(item)
+        ELSEIF SELF:Id != 0
+            RETURN groups:Distinct:Add(SELF:Id, item)
+        ELSEIF SqlExpressionPlan.IsUnknown(SELF:First)
+            SELF:First := item
+            RETURN TRUE
+        ELSEIF SELF:_comparer:Equals(SELF:First, item)
+            RETURN FALSE
+        ENDIF
+        IF SqlTemporaryStorage.HashStorage != NULL
+            groups:Distinct ??= SqlGroupedSet{SELF:_comparer}
+            SELF:Id := ++groups:Distinct:NextId
+            groups:Distinct:Add(SELF:Id, SELF:First)
+            RETURN groups:Distinct:Add(SELF:Id, item)
+        ENDIF
+        SELF:_values := HashSet<USUAL>{SELF:_comparer}
+        SELF:_values:Add(SELF:First)
+        RETURN SELF:_values:Add(item)
+END CLASS
+
 INTERNAL CLASS SqlAggregateState
     PUBLIC PROPERTY FunctionType AS XTokenType AUTO
     PUBLIC PROPERTY IsDistinct AS LOGIC AUTO
-    PUBLIC PROPERTY DistinctValues AS HashSet<USUAL> AUTO
+    INTERNAL DistinctValues AS SqlAggregateDistinct
     PUBLIC PROPERTY Count AS LONG AUTO
     PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
     INTERNAL CurrencyTotal AS System.Decimal
@@ -42,7 +72,7 @@ INTERNAL CLASS SqlAggregateState
         ENDIF
         SELF:IsDistinct := isDistinct
         IF isDistinct
-            SELF:DistinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
+            SELF:DistinctValues := SqlAggregateDistinct{}
         ENDIF
         SELF:Count := 0
         SELF:NumericTotal := 0
@@ -50,12 +80,12 @@ INTERNAL CLASS SqlAggregateState
         SELF:HasValue := FALSE
         RETURN
 
-    INTERNAL METHOD Add(value AS USUAL, isStar AS LOGIC) AS VOID
+    INTERNAL METHOD Add(value AS USUAL, isStar AS LOGIC, groups AS SqlGroupRows) AS VOID
         IF IsCount(SELF:FunctionType)
             IF isStar
                 SELF:Count++
             ELSEIF !IsNil(value) .AND. !value:IsNull
-                IF !SELF:IsDistinct .OR. SELF:DistinctValues:Add(value)
+                IF !SELF:IsDistinct .OR. SELF:DistinctValues:Add(value, groups)
                     SELF:Count++
                 ENDIF
             ENDIF
@@ -64,7 +94,7 @@ INTERNAL CLASS SqlAggregateState
         IF IsNil(value) .OR. value:IsNull
             RETURN
         ENDIF
-        IF SELF:IsDistinct .AND. !SELF:DistinctValues:Add(value)
+        IF SELF:IsDistinct .AND. !SELF:DistinctValues:Add(value, groups)
             RETURN
         ENDIF
         IF IsTotal(SELF:FunctionType)
@@ -163,6 +193,9 @@ INTERNAL CLASS SqlAggregateGroup
     INTERNAL METHOD AddRow(context AS SqlSelectAggregationContext) AS VOID
         SELF:InputCount++
         IF SELF:CountRowsOnly
+            IF context:Groups:Spilled
+                context:Groups[SELF:Sequence] := SELF
+            ENDIF
             RETURN
         ENDIF
         VAR evaluators := context:AggregateEvaluators
@@ -180,8 +213,11 @@ INTERNAL CLASS SqlAggregateGroup
             ELSEIF input > 0
                 value := values[input]
             ENDIF
-            states[i]:Add(value, input == 0)
+            states[i]:Add(value, input == 0, context:Groups)
         NEXT
+        IF context:Groups:Spilled
+            context:Groups[SELF:Sequence] := SELF
+        ENDIF
         RETURN
 
     INTERNAL METHOD Value(slotIndex AS INT, kind AS XTokenType) AS USUAL

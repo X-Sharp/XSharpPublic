@@ -28,8 +28,8 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL GroupExpressions AS List<SqlExpressionContext>
     INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
     INTERNAL LookupKey AS USUAL[]
-    INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
-    INTERNAL Groups AS List<SqlAggregateGroup>
+    INTERNAL GroupsByKey AS SqlHashMap<SqlAggregateGroup>
+    INTERNAL Groups AS SqlGroupRows
     INTERNAL SourceRdds AS IRdd[]
     INTERNAL NeedsSourcePositions AS LOGIC
     INTERNAL GroupedCountOnly AS LOGIC
@@ -56,8 +56,8 @@ INTERNAL CLASS SqlSelectAggregationContext
         NEXT
         SELF:GroupExpressions := List<SqlExpressionContext>{}
         SELF:GroupCodeBlocks := List<SqlExpressionPlan>{}
-        SELF:GroupsByKey := Dictionary<USUAL[],SqlAggregateGroup>{SqlEqualityKeyComparer{}}
-        SELF:Groups := List<SqlAggregateGroup>{}
+        SELF:Groups := SqlGroupRows{SELF}
+        SELF:GroupsByKey := SqlHashMap<SqlAggregateGroup>{SELF:Groups, TRUE}
         RETURN
 
     INTERNAL METHOD SetInput(slot AS INT, evaluator AS SqlExpressionPlan) AS VOID
@@ -137,6 +137,10 @@ INTERNAL CLASS SqlSelectAggregationContext
         NEXT
         RETURN FALSE
 
+    INTERNAL METHOD Accumulate(key AS USUAL[]) AS VOID
+        SELF:GetGroup(key):AddRow(SELF)
+        RETURN
+
     INTERNAL METHOD GetGroup(keyValues AS USUAL[]) AS SqlAggregateGroup
         IF !SELF:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
             // A correlated scan owns its scratch buffer. GROUP BY can transfer its key instead.
@@ -148,7 +152,6 @@ INTERNAL CLASS SqlSelectAggregationContext
             group := SqlAggregateGroup{keyValues, SELF:Aggregates, SELF:CurrencyAggregates, ;
                 (LONG)SELF:Groups:Count, SELF:GroupedCountOnly}
             SELF:GroupsByKey:Add(keyValues, group)
-            SELF:Groups:Add(group)
         ENDIF
         RETURN group
 END CLASS

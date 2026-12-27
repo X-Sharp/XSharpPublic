@@ -147,7 +147,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF context:GroupExpressions:Count == 0
             VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
-            context:Groups:Add(emptyGroup)
+            context:Groups:AddGlobal(emptyGroup)
             PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
             context:LookupKey := USUAL[]{context:GroupExpressions:Count}

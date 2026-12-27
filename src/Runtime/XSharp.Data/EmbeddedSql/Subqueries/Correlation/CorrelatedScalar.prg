@@ -340,7 +340,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         PrepareGroupedCounts(context, inner)
         TRY
             ScanInnerTableForCorrelation(items[0]:Expression:Subquery, scan, ;
-                { key => context:GetGroup(key):AddRow(context) })
+                { key => context:Accumulate(key) })
             FOREACH VAR item IN items
                 VAR slot := context:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
@@ -477,13 +477,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             scan:Counts := values
             ScanInnerTableForCorrelation(subquery, scan, { row => AccumulateCorrelationCount(row, values, valuePlan) })
         ELSEIF isAggregate
-            VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}
-            VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
-            ScanInnerTableForCorrelation(subquery, scan, ;
-                { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, ;
-                    aggFunction, aggIsDistinct, countRows, isCurrency, valuePlan, states) })
-            FOREACH VAR entry IN states
-                values[entry:Key] := binding:Project(entry:Value:Result(TRUE, aggFunction))
+            VAR aggregates := List<SqlAggregateExpressionContext>{1}
+            aggregates:Add((SqlAggregateExpressionContext)projExpr)
+            VAR context := SqlSelectAggregationContext{aggregates}
+            context:CurrencyAggregates[1] := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
+            IF !countRows
+                context:SetInput(1, valuePlan)
+            ENDIF
+            ScanInnerTableForCorrelation(subquery, scan, { key => context:Accumulate(key) })
+            FOREACH VAR group IN context:Groups
+                values:Add(group:KeyValues, binding:Project(group:Value(1, aggFunction)))
             NEXT
         ELSE
             ScanInnerTableForCorrelation(subquery, scan, ;
@@ -506,20 +509,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             counts:Add((USUAL[])key:Clone(), 1)
         ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], ;
-        aggFunction AS XTokenType, aggIsDistinct AS LOGIC, countRows AS LOGIC, isCurrency AS LOGIC, ;
-        valuePlan AS SqlExpressionPlan, states AS Dictionary<USUAL[], SqlAggregateState>) AS VOID
-        IF !states:TryGetValue(rowValues, OUT VAR state)
-            state := SqlAggregateState{aggFunction, aggIsDistinct, isCurrency}
-            states:Add((USUAL[])rowValues:Clone(), state)
-        ENDIF
-        LOCAL val := NIL AS USUAL
-        IF !countRows
-            val := valuePlan:Value()
-        ENDIF
-        state:Add(val, countRows)
         RETURN
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarValue(rowValues AS USUAL[], ;

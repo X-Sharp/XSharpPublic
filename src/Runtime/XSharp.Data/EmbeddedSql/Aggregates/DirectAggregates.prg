@@ -250,9 +250,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Publish only after every tag succeeded. A later endpoint can still require a scan.
         FOREACH VAR pair IN context:Endpoints
             IF !pair:FirstValue:IsNull
-                states[pair:FirstSlot]:Add(pair:FirstValue, FALSE)
+                states[pair:FirstSlot]:Add(pair:FirstValue, FALSE, context:Groups)
                 IF pair:SecondSlot != 0
-                    states[pair:SecondSlot]:Add(pair:SecondValue, FALSE)
+                    states[pair:SecondSlot]:Add(pair:SecondValue, FALSE, context:Groups)
                 ENDIF
                 group:InputCount := 1
             ENDIF

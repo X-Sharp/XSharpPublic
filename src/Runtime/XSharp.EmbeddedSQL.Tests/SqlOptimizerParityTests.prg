@@ -235,6 +235,42 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD HashSpillGroups() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VAR rows := SqlOptimizationCount("HashRowSpills")
+                VAR sql := "SELECT Id, COUNT(*) AS hits, COUNT(DISTINCT Opt) AS opts, COUNT(DISTINCT Seq) AS seqs, " + ;
+                    "SUM(Amt) AS money, AVG(Num) AS mean, MIN(Seq) AS lo, MAX(Seq) AS hi FROM ti_large GROUP BY Id " + ;
+                    "HAVING COUNT(*) > 31 ORDER BY Id"
+                __SqlSelect(sql + " INTO CURSOR hs_group")
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                Check.Equal(64, (INT)RecCount())
+                FOR VAR i := 1 TO 64
+                    Check.Equal(i, (INT)FieldGet(1))
+                    Check.Equal(32, (INT)FieldGet(2))
+                    Check.Equal(IIF(i == 1, 0, 1), (INT)FieldGet(3))
+                    Check.Equal(32, (INT)FieldGet(4))
+                    Check.Equal(32 * i, (INT)FieldGet(5))
+                    Check.Equal(i, (INT)FieldGet(6))
+                    Check.Equal(65 - i, (INT)FieldGet(7))
+                    Check.Equal(2049 - i, (INT)FieldGet(8))
+                    DbSkip()
+                NEXT
+                USE IN hs_group
+                VerifyRows("SELECT Code, COUNT(*) AS hits FROM ti_large GROUP BY Code", 64)
+                VerifyRows("SELECT Seq, COUNT(*) AS hits FROM ti_large GROUP BY Seq", 2048)
+                VerifyRows("SELECT DISTINCT COUNT(*) AS hits FROM ti_large GROUP BY Id", 1)
+                VerifyTemporary("FROM ti_left a WHERE (SELECT SUM(DISTINCT b.Seq) FROM ti_large b " + ;
+                    "WHERE b.Id = a.Id) = 32 * (1057 - a.Id)", 64, FALSE)
+                VerifyTemporary("FROM ti_left a WHERE (SELECT COUNT(DISTINCT b.Opt) FROM ti_large b " + ;
+                    "WHERE b.Id = a.Id) = 1", 63, FALSE)
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexRuns() AS VOID
             WithDiskIndexes({ =>
                 VAR join := "FROM ti_left a JOIN ti_large b ON "

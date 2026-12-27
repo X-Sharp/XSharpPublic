@@ -82,7 +82,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL spare := NULL AS SqlSelectResultRow
         FOR VAR index := 0 TO context:Groups:Count - 1
             VAR group := context:Groups[index]
-            context:Groups[index] := NULL
+            IF !context:Groups:Spilled
+                context:Groups[index] := NULL
+            ENDIF
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL .AND. !MatchesPredicate(havingPlan)

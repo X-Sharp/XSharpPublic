@@ -3324,3 +3324,38 @@ FUNCTION OrdinaryHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
         USE IN hj_inner
     END TRY
     RETURN
+
+FUNCTION HashSpillBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+    VAR memory := RuntimeState.SqlTemporaryIndexMemoryLimit
+    CREATE CURSOR hs_input (Id I, Grp I)
+    TRY
+        FOR VAR i := 1 TO 4096
+            INSERT INTO hs_input VALUES (i, i % 64)
+        NEXT
+        RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
+        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlOptimizeTemporaryDiskIndexes := enabled
+            Console.WriteLine(i"  Disk spill = {enabled}")
+            LOCAL measure := { query, expected =>
+                VAR before := SqlOptimizationBytes("TemporaryBytesWritten")
+                Console.WriteLine("  " + query)
+                ReportBenchmark(query + " INTO CURSOR hs_out", "hs_out", warmups, iterations, { =>
+                    IF RecCount() != expected .OR. _TALLY != expected
+                        THROW InvalidOperationException{"Incorrect hash result"}
+                    ENDIF
+                }, FALSE)
+                VAR bytes := SqlOptimizationBytes("TemporaryBytesWritten") - before
+                Console.WriteLine(i"  {bytes} scratch bytes written")
+            } AS Action<STRING,INT>
+            measure("SELECT Id, COUNT(DISTINCT Grp) AS hits FROM hs_input GROUP BY Id", 4096)
+            measure("SELECT Grp, COUNT(DISTINCT Id) AS hits FROM hs_input GROUP BY Grp", 64)
+            measure("SELECT DISTINCT Id FROM hs_input", 4096)
+            measure("SELECT a.Id FROM hs_input a JOIN hs_input b ON a.Id = b.Id", 4096)
+        NEXT
+    FINALLY
+        RuntimeState.SqlTemporaryIndexMemoryLimit := memory
+        RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+        USE IN hs_input
+    END TRY
+    RETURN

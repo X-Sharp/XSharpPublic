@@ -22,7 +22,6 @@
 [P2][OPTIMIZER] Share correlated aggregate scans on indexed sources when individual index probes cannot help.
 [P2][OPTIMIZER] Optimize exact indexed inequality predicates (<>, != and #) through bitmap and count inversion.
 [P2][OPTIMIZER] Optimize exact indexed NOT BETWEEN predicates through range complements.
-[P2][OPTIMIZER] Defer DISTINCT aggregate hash-set allocation until a second distinct non-NULL value appears.
 [P2][OPTIMIZER] Avoid empty record-list allocations when collecting lookup keys only.
 [P2][OPTIMIZER] Retain only the first matching source record for eligible joined UPDATE operations.
 [P2][OPTIMIZER] Retain only the first matching source record for eligible joined DELETE operations.
@@ -41,7 +40,6 @@
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
 [P2][SELECT] Evaluate disk spilling for large sorts.
-[P2][SELECT] Evaluate disk spilling for large grouped aggregations.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
 [P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
 [P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().

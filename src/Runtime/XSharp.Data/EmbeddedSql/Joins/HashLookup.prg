@@ -16,19 +16,64 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+// Grouped rows have dense zero-based ordinals. Physical records can be sparse.
+INTERNAL SEALED CLASS SqlMatchedRecords
+    PRIVATE INITONLY _bits AS System.Collections.BitArray
+    PRIVATE INITONLY _records AS HashSet<LONG>
+    PRIVATE INITONLY _index AS SqlHashIndex
+    PRIVATE _key AS USUAL[]
+
+    INTERNAL CONSTRUCTOR(count := -1 AS INT)
+        VAR storage := SqlTemporaryStorage.HashStorage
+        IF count >= 0 .AND. (storage == NULL .OR. storage:Reserve((count >> 3) + 32))
+            SELF:_bits := System.Collections.BitArray{count}
+        ELSEIF storage == NULL
+            SELF:_records := HashSet<LONG>{}
+        ELSE
+            SELF:_index := SqlHashIndex{TRUE}
+            SELF:_key := USUAL[]{1}
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Add(record AS LONG) AS VOID
+        IF SELF:_bits != NULL
+            SELF:_bits[record] := TRUE
+        ELSEIF SELF:_records != NULL
+            SELF:_records:Add(record)
+        ELSE
+            SELF:_key[1] := record
+            IF SELF:_index:Add(SELF:_key)
+                SELF:_key := USUAL[]{1}
+            ENDIF
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Contains(record AS LONG) AS LOGIC
+        IF SELF:_bits != NULL
+            RETURN SELF:_bits[record]
+        ELSEIF SELF:_records != NULL
+            RETURN SELF:_records:Contains(record)
+        ENDIF
+        SELF:_key[1] := record
+        RETURN SELF:_index:Contains(SELF:_key)
+END CLASS
+
 // Buckets preserve incoming order. Flat joins store physical record numbers
 // and grouped joins store zero-based positions in the right subtree.
 INTERNAL CLASS SqlJoinHashLookup
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
-    PRIVATE INITONLY _index := SqlHashIndex{} AS SqlHashIndex
+    PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE INITONLY _countOnly AS LOGIC
     PRIVATE INITONLY _single := List<LONG>{1} AS List<LONG>
     PRIVATE _key AS USUAL[]
     INTERNAL SingleKey AS SqlEqualityKeyFieldPair
+    INTERNAL PROPERTY Partitioned AS LOGIC GET SELF:_index:Partitioned
+    INTERNAL PROPERTY Spilled AS LOGIC GET SELF:_index:Spilled
     INTERNAL PROPERTY KeyCount AS INT GET SELF:_index:Count
     INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET SELF:_index:Keys
 
     INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>, countOnly := FALSE AS LOGIC)
+        SELF:_index := SqlHashIndex{TRUE, NULL, TRUE}
         SELF:_outerKeyPlans := outerKeyPlans
         SELF:_countOnly := countOnly
         SELF:_key := USUAL[]{outerKeyPlans:Count}
@@ -45,7 +90,7 @@ INTERNAL CLASS SqlJoinHashLookup
         RETURN TRUE
 
     PRIVATE METHOD GetBucket() AS SqlHashEntry
-        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added)
+        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added, !SELF:_countOnly)
         IF added
             SELF:_key := USUAL[]{SELF:_key:Length}
         ENDIF
@@ -69,6 +114,9 @@ INTERNAL CLASS SqlJoinHashLookup
                     SqlWorkarea.SkipChecked(rdd, 1)
                 ENDDO
             ENDIF
+        CATCH AS SqlSpillException
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+            RETURN FALSE
         CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
             RETURN FALSE
         END TRY
@@ -87,7 +135,7 @@ INTERNAL CLASS SqlJoinHashLookup
                 RETURN
             ENDIF
         NEXT
-        VAR bucket := IIF(leftBuilt, SELF:_index:Find(SELF:_key), SELF:GetBucket())
+        VAR bucket := IIF(leftBuilt, SELF:_index:Find(SELF:_key, !SELF:_countOnly), SELF:GetBucket())
         bucket?:Append(recordNumber, SELF:_countOnly)
         RETURN
 
@@ -102,12 +150,15 @@ INTERNAL CLASS SqlJoinHashLookup
         bucket:Append(rowIndex, FALSE)
         RETURN TRUE
 
-    INTERNAL METHOD FindMatches() AS List<LONG>
+    INTERNAL METHOD FindMatches() AS IReadOnlyList<LONG>
         // Each join step consumes its own probe before requesting the next.
         SELF:_single:Clear()
         IF SELF:ReadKey(SELF:_outerKeyPlans)
             VAR bucket := SELF:_index:Find(SELF:_key)
             IF bucket != NULL .AND. bucket:Matches > 0
+                IF bucket IS SqlDiskHashEntry VAR disk
+                    RETURN disk
+                ENDIF
                 IF bucket:Rows != NULL
                     RETURN bucket:Rows
                 ENDIF
@@ -250,6 +301,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 lookup:SingleKey := keyPairs[0]
             ENDIF
             RETURN lookup
+        CATCH AS SqlSpillException
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+            RETURN NULL
         CATCH failure AS Exception
             IF SqlErrors.IsFatalOrStorageException(failure)
                 THROW

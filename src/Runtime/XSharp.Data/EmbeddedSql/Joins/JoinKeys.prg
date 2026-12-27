@@ -148,7 +148,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
         VAR reverse := pair != NULL
         pair ??= lookup:SingleKey
-        IF pair == NULL .OR. !CanProbeJoinKeys(outerRdd, outerEst, lookup:KeyCount) .OR. ;
+        IF pair == NULL .OR. lookup:Spilled .OR. !CanProbeJoinKeys(outerRdd, outerEst, lookup:KeyCount) .OR. ;
            DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)

@@ -44,7 +44,6 @@
 [P2][SELECT] Evaluate disk spilling for large DISTINCT results.
 [P2][SELECT] Evaluate disk spilling for large UNION results.
 [P2][SELECT] Evaluate disk spilling for large grouped aggregations.
-[P2][SELECT] Evaluate disk spilling for large hash joins.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
 [P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
 [P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().

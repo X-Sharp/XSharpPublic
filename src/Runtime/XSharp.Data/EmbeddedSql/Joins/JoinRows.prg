@@ -23,7 +23,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     PRIVATE _indexLookup AS SqlJoinIndexLookup
     INTERNAL INITONLY OuterCandidates AS List<LONG>
     PRIVATE _outerCandidateIndex AS INT
-    PRIVATE _currentMatches AS List<LONG>
+    PRIVATE _currentMatches AS IReadOnlyList<LONG>
     PRIVATE _scanCount AS INT
     INTERNAL INITONLY CountOnly AS LOGIC
     INTERNAL MatchCount AS LONG
@@ -153,11 +153,10 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _right AS IRdd
     PRIVATE _preserveLeft AS LOGIC
     PRIVATE _preserveRight AS LOGIC
-    PRIVATE _matchedRight AS HashSet<LONG>
-    PRIVATE _matchedRows AS LOGIC[]
+    PRIVATE _matchedRight AS SqlMatchedRecords
     PRIVATE _predicate AS SqlExpressionPlan
     PRIVATE _state AS SqlOuterJoinRuntimeState
-    PRIVATE _candidates AS List<LONG>
+    PRIVATE _candidates AS IReadOnlyList<LONG>
     PRIVATE _candidateIndex AS INT
     PRIVATE _unmatchedIndex AS INT
     PRIVATE _matched AS LOGIC
@@ -179,7 +178,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL HashLookup AS SqlJoinHashLookup
     INTERNAL RightRecords AS List<LONG>
     // A composite operand is replayed by row ordinal, including duplicate records.
-    INTERNAL RightRows AS List<LONG[]>
+    INTERNAL RightRows AS SqlTupleRows
     PRIVATE _rightLeaves AS List<INT>
 
     INTERNAL CONSTRUCTOR(left AS ISqlSelectRowSource, query AS FoxSelectContext, rdds AS IRdd[], ;
@@ -195,7 +194,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         SELF:_preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
         SELF:_preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
         IF SELF:_preserveRight .AND. rightLeaves == NULL
-            SELF:_matchedRight := HashSet<LONG>{}
+            SELF:_matchedRight := SqlMatchedRecords{}
         ENDIF
         SELF:_predicate := predicate
         SELF:_state := state
@@ -206,7 +205,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
     // the work areas of the suspended stream before it advances again.
     INTERNAL METHOD BufferLeft(rightCount AS LONG, firstRecords AS List<LONG>, estimate OUT INT) AS SqlSelectOuterRows
         VAR limit := IIF(rightCount < BufferLimit, (INT)rightCount + 1, BufferLimit)
-        VAR rows := List<LONG[]>{}
+        VAR rows := SqlTupleRows{}
         REPEAT
             VAR row := LONG[]{SELF:_rightIndex}
             FOR LOCAL i := 1 AS INT TO SELF:_rightIndex
@@ -257,7 +256,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         SELF:_missSource := source
         VAR count := SELF:HashLookup:KeyCount
-        IF count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
+        IF SELF:HashLookup:Partitioned .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
             RETURN FALSE
         ENDIF
         // Prefer the earliest matching hash so misses avoid all subsequent joins.
@@ -327,7 +326,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN
 
-    PRIVATE METHOD FindAdaptiveMatches() AS List<LONG>
+    PRIVATE METHOD FindAdaptiveMatches() AS IReadOnlyList<LONG>
         // Even a cached seek can repeatedly return a large run for just one part of a composite key.
         IF SELF:_candidates != NULL .AND. SELF:IndexLookup:HasOtherKeys
             SELF:RemainingCandidates -= SELF:_candidates:Count
@@ -335,7 +334,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 RETURN SELF:TryHashMatches() ?? SELF:IndexLookup:FindMatches()
             ENDIF
         ENDIF
-        VAR matches := SELF:IndexLookup:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key)
+        LOCAL matches := SELF:IndexLookup:PrepareLookup(OUT VAR outerKey, OUT VAR normalizedKey, OUT VAR key) AS IReadOnlyList<LONG>
         IF matches != NULL
             // Cached empty results also have a key. NULL and impossible keys cost no lookup.
             IF normalizedKey != NULL
@@ -357,7 +356,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         RETURN matches ?? SELF:IndexLookup:ReadMatches(outerKey, normalizedKey, key)
 
-    PRIVATE METHOD TryHashMatches() AS List<LONG>
+    PRIVATE METHOD TryHashMatches() AS IReadOnlyList<LONG>
         SELF:HashLookup := SELF:BuildHash()
         SELF:BuildHash := NULL
         IF SELF:HashLookup != NULL
@@ -376,7 +375,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                     SELF:PrepareRight(SELF, !SELF:_finishedLeft)
                     SELF:PrepareRight := NULL
                     IF SELF:_preserveRight .AND. SELF:RightRows != NULL
-                        SELF:_matchedRows := LOGIC[]{SELF:RightRows:Count}
+                        SELF:_matchedRight := SqlMatchedRecords{SELF:RightRows:Count}
                     ELSEIF !SELF:_preserveRight .AND. SELF:HashLookup != NULL
                         // Only the unmatched pass still needs the complete record list.
                         SELF:RightRecords := NULL
@@ -407,11 +406,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
                 IF SELF:_predicate == NULL .OR. SELF:_predicate:Evaluate() == SqlTriState.True
                     // A later WHERE rejection must not produce an unmatched row.
                     SELF:_matched := TRUE
-                    IF SELF:_matchedRows != NULL
-                        SELF:_matchedRows[record + 1] := TRUE
-                    ELSE
-                        SELF:_matchedRight?:Add(record)
-                    ENDIF
+                    SELF:_matchedRight?:Add(record)
                     RETURN TRUE
                 ENDIF
             ENDDO
@@ -443,8 +438,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource
         DO WHILE SELF:_unmatchedIndex < count
             VAR i := SELF:_unmatchedIndex++
             VAR record := IIF(SELF:RightRows != NULL, i, SELF:RightRecords[i])
-            VAR matched := IIF(SELF:_matchedRows != NULL, SELF:_matchedRows[i + 1], SELF:_matchedRight:Contains(record))
-            IF !matched
+            IF !SELF:_matchedRight:Contains(record)
                 FOR LOCAL leaf := 0 AS INT TO SELF:_rightIndex - 1
                     SELF:_state:SetNullExtended((STRING)SELF:_query:TableList[leaf], TRUE)
                 NEXT
@@ -459,7 +453,7 @@ END CLASS
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tables AS IList<STRING>
     PRIVATE _tableRdds AS IRdd[]
-    PRIVATE _rows AS List<LONG[]>
+    PRIVATE _rows AS SqlTupleRows
     PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
     PRIVATE _records AS List<LONG>
@@ -475,7 +469,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         SELF:_records := records
         RETURN
 
-    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS List<LONG[]>, ;
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState, rows AS SqlTupleRows, ;
         count := -1 AS INT, continuation := NULL AS ISqlSelectRowSource)
         SELF:_tables := tables
         SELF:_tableRdds := SqlWorkarea.ResolveRdds(tables)

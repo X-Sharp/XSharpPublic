@@ -45,9 +45,9 @@ INTERNAL CLASS SqlDmlSources
     INTERNAL Adaptive AS LOGIC
     INTERNAL SourceBitmap AS RecordBitmap
     INTERNAL Records AS List<LONG>
-    INTERNAL Rows AS List<LONG[]>
+    INTERNAL Rows AS SqlTupleRows
     INTERNAL MatchedRow AS LONG[]
-    INTERNAL ByTarget AS Dictionary<LONG, List<LONG[]>>
+    INTERNAL ByTarget AS Dictionary<LONG, SqlTupleRows>
     INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]
     INTERNAL Lookup AS SqlJoinHashLookup
@@ -62,7 +62,7 @@ INTERNAL CLASS SqlDmlSources
         IF SELF:ByTarget != NULL
             VAR record := row[SELF:TargetIndex + 1]
             IF !SELF:ByTarget:TryGetValue(record, OUT rows)
-                rows := List<LONG[]>{1}
+                rows := SqlTupleRows{}
                 SELF:ByTarget:Add(record, rows)
             ENDIF
         ENDIF

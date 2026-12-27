@@ -129,6 +129,54 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD HashSpillJoins() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VAR join := "FROM ti_left a JOIN ti_large b ON a.Id = b.Id"
+                __SqlSelect("SELECT a.Id, b.Seq " + join + " INTO CURSOR hs_out")
+                Check.Equal(2048, (INT)RecCount())
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR id := 1 TO 64
+                    FOR VAR i := 1 TO 32
+                        Check.Equal(id, (INT)FieldGet(1))
+                        Check.Equal(64 * i - id + 1, (INT)FieldGet(2))
+                        DbSkip()
+                    NEXT
+                NEXT
+                USE IN hs_out
+                VerifyTemporary(join, 2048, FALSE)
+                VerifyTemporary(join + " AND a.Opt = b.Opt", 2016, FALSE)
+                VerifyTemporary("FROM ti_left a FULL JOIN ti_large b ON a.Opt = b.Opt", 2049, FALSE)
+                VerifyTemporary("FROM ti_left a JOIN (SELECT Seq, Id FROM ti_large) b ON a.Id = b.Id", 2048, FALSE)
+                VerifyTemporary("FROM ti_left a JOIN ti_large b ON a.Id = b.Seq", 64, FALSE)
+                VerifyTemporary("FROM ti_left a JOIN ti_large b ON a.Stamp = b.Stamp", 2048, FALSE)
+                VAR rows := SqlOptimizationCount("HashRowSpills")
+                VerifyTemporary("FROM ti_left a JOIN (ti_right b JOIN ti_large c ON b.Id = c.Id) ON a.Id = b.Id", 4096, FALSE)
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD HashSpillLimits() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                VAR join := "FROM ti_left a JOIN ti_large b ON a.Id = b.Seq"
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := FALSE
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VerifyTemporary(join, 64, FALSE)
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                RuntimeState.SqlTemporaryIndexDiskLimit := 100
+                VAR fallback := SqlOptimizationCount("HashFallbacks")
+                VerifyTemporary(join, 64, FALSE)
+                Check.True(SqlOptimizationCount("HashFallbacks") > fallback)
+                Check.Equal(before, SqlOptimizationCount("HashPartitionSpills"))
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexRuns() AS VOID
             WithDiskIndexes({ =>
                 VAR join := "FROM ti_left a JOIN ti_large b ON "

@@ -177,7 +177,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD TemporaryJoin(scope AS SqlCorrelationScope, query AS FoxSelectContext, ;
         clause AS SqlExpressionContext, outerTables AS IList<STRING>, innerTables AS IList<STRING>, ;
         probes AS LONG, records AS IList<LONG>, nulls AS Dictionary<STRING,LOGIC>, ;
-        rows := NULL AS List<LONG[]>, position := NULL AS Action<INT>, aliases := NULL AS SqlAliasScope) AS SqlTemporaryLookup
+        rows := NULL AS SqlTupleRows, position := NULL AS Action<INT>, aliases := NULL AS SqlAliasScope) AS SqlTemporaryLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. clause == NULL .OR. probes < 16 .OR. ;
            SetDeleted() .OR. !StableJoinSources(query) .OR. HasVolatileOutput(query, NULL) .OR. HasUnorderedTop(query)
             RETURN NULL

@@ -199,7 +199,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR tables := whereClause:GetTableDependencies(aliases)
                     firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
                 ENDIF
-                sources:ByTarget := Dictionary<LONG, List<LONG[]>>{}
+                sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
                 BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, ;
                     { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive, hasVolatileExpressions)
             ELSE
@@ -209,7 +209,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     sources:Lookup := TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
                         sourceContext:TableList, NULL, OUT VAR keys, TRUE)
                     IF whereClause == NULL .OR. sources:Lookup != NULL
-                        sources:Rows := List<LONG[]>{}
+                        sources:Rows := SqlTupleRows{}
                         emit := { row => sources:AddRow(row, TRUE, keys) }
                     ENDIF
                 ENDIF

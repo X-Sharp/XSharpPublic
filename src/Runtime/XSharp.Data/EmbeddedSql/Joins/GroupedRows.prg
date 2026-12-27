@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
-        emit AS Action<LONG[]>) AS List<LONG[]>
+        emit AS Action<LONG[]>) AS SqlTupleRows
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         VAR joinBundle := CompileJoinPredicatePlans(selectCtx, runtimeState, childScope, !physicalRecordOrder)
@@ -240,7 +240,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         selectCtx AS FoxSelectContext, tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
-        rightRows AS List<LONG[]>, runtimeState AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
+        rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
         VAR lookup := TryBindGroupedJoinKeys(predicate, aliases, leftTables, rightTables, runtimeState, OUT VAR compiledRight)
         IF lookup == NULL
             RETURN NULL
@@ -251,15 +251,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
             ENDIF
-            lookup:AddGroupedRow(compiledRight, rightIndex)
+            TRY
+                lookup:AddGroupedRow(compiledRight, rightIndex)
+            CATCH AS SqlSpillException
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
+                RETURN NULL
+            END TRY
         NEXT
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         RETURN lookup
 
     PRIVATE STATIC METHOD BuildGroupedJoinNodeRows(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
         tableRdds AS IRdd[], sourceRecords AS List<LONG>[], joinBundle AS SqlJoinPredicateBundle, physicalRecordOrder AS LOGIC, ;
-        runtimeState AS SqlOuterJoinRuntimeState, emit := NULL AS Action<LONG[]>) AS List<LONG[]>
-        VAR rows := List<LONG[]>{}
+        runtimeState AS SqlOuterJoinRuntimeState, emit := NULL AS Action<LONG[]>) AS SqlTupleRows
+        VAR rows := SqlTupleRows{}
         IF node == NULL
             RETURN rows
         ENDIF
@@ -337,7 +342,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF emit == NULL
                 RETURN preserved
             ENDIF
-            preserved:ForEach(emit)
+            FOREACH VAR row IN preserved
+                emit(row)
+            NEXT
             RETURN rows
         ENDIF
 
@@ -349,11 +356,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
                 { slot => PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
-        VAR matchedRightRows := IIF(preserveRight, LOGIC[]{rightRows:Count}, NULL)
+        VAR matchedRightRows := IIF(preserveRight, SqlMatchedRecords{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]
         FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
-            LOCAL candidates := NULL AS List<LONG>
+            LOCAL candidates := NULL AS IReadOnlyList<LONG>
             IF lookup != NULL .OR. temporary != NULL
                 PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
                 candidates := lookup?:FindMatches() ?? temporary:FindMatches()
@@ -369,7 +376,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF node:JoinKind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
                     foundMatch := TRUE
                     IF preserveRight
-                        matchedRightRows[rightIndex + 1] := TRUE
+                        matchedRightRows:Add(rightIndex)
                     ENDIF
                     AddJoinRow(rows, CombineJoinRows(leftRow, rightRow), emit)
                 ENDIF
@@ -382,7 +389,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF preserveRight
             FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
-                IF !matchedRightRows[rightIndex + 1]
+                IF !matchedRightRows:Contains(rightIndex)
                     AddJoinRow(rows, rightRows[rightIndex], emit)
                 ENDIF
             NEXT

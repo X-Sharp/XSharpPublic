@@ -265,12 +265,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         bundle:Plans := plans
         RETURN result
 
-    PRIVATE STATIC METHOD RestoreJoinOrder(input AS ISqlSelectRowSource, tables AS IList<STRING>, rows AS List<LONG[]>, ;
+    PRIVATE STATIC METHOD RestoreJoinOrder(input AS ISqlSelectRowSource, tables AS IList<STRING>, rows AS SqlTupleRows, ;
         driver AS IRdd, records AS List<LONG>) AS LOGIC
         VAR rdds := SqlWorkarea.ResolveRdds(tables)
         VAR limit := JoinRestoreLimit(rdds:Length)
         DO WHILE input:MoveNext()
-            IF rows:Count == limit
+            IF rows:Spilled .OR. rows:Count == limit
                 RETURN FALSE
             ENDIF
             // Check the observed fan-out once, before a long run fills the entire buffer.
@@ -286,6 +286,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
             rows:Add(row)
         ENDDO
+        IF rows:Spilled
+            RETURN FALSE
+        ENDIF
         rows:Sort({ left, right =>
             FOR VAR i := 1 TO left:Length
                 IF left[i] != right[i]

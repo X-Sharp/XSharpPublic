@@ -216,7 +216,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             candidates := { => selected }
         ENDIF
         VAR lookup := SqlJoinHashLookup{scan:KeyPlans}
-        IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. outerRdd:RecCount != outerCount
+        IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
+           lookup:Spilled .OR. outerRdd:RecCount != outerCount
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}

@@ -50,8 +50,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         runtimeState := NULL AS SqlOuterJoinRuntimeState, ;
         outerScope := NULL AS SqlCorrelationScope, allowStreaming := FALSE AS LOGIC, ;
         emit := NULL AS Action<LONG[]>, allowReorder := TRUE AS LOGIC, dmlCandidates := FALSE AS LOGIC, ;
-        hasVolatileExpressions := FALSE AS LOGIC) AS List<LONG[]>
-        LOCAL rows := List<LONG[]>{} AS List<LONG[]>
+        hasVolatileExpressions := FALSE AS LOGIC) AS SqlTupleRows
+        LOCAL rows := SqlTupleRows{} AS SqlTupleRows
         IF selectCtx:TableList:Count == 0
             RETURN rows
         ENDIF
@@ -262,17 +262,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         }
         RETURN step
 
-    PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS List<LONG[]>, joinIndex AS INT, ;
+    PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS SqlTupleRows, joinIndex AS INT, ;
         lookup AS SqlJoinLookup, rightRecords AS List<LONG>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
-        output AS Action<LONG[]>, dmlCandidates AS LOGIC) AS List<LONG[]>
+        output AS Action<LONG[]>, dmlCandidates AS LOGIC) AS SqlTupleRows
         VAR kind := sources:Query:Joins[joinIndex]:Kind
         VAR preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
         VAR preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
         VAR predicatePlan := sources:Predicates:Plans[joinIndex]
         VAR rightTableName := sources:Names[joinIndex + 2]
         VAR rightRdd := sources:Rdds[joinIndex + 2]
-        VAR joinedRows := List<LONG[]>{}
-        VAR matchedRightRecords := IIF(preserveRight, HashSet<LONG>{}, NULL)
+        VAR joinedRows := SqlTupleRows{}
+        VAR matchedRightRecords := IIF(preserveRight, SqlMatchedRecords{}, NULL)
         FOREACH VAR leftRow IN rows
             LOCAL foundMatch := FALSE AS LOGIC
             PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
@@ -397,7 +397,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN selected
 
     // Only the final join may send rows directly to the consumer.
-    PRIVATE STATIC METHOD AddJoinRow(rows AS List<LONG[]>, row AS LONG[], emit AS Action<LONG[]>) AS VOID
+    PRIVATE STATIC METHOD AddJoinRow(rows AS SqlTupleRows, row AS LONG[], emit AS Action<LONG[]>) AS VOID
         IF emit == NULL
             rows:Add(row)
         ELSE
@@ -406,8 +406,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD AppendUnmatchedRightJoinRows(tableCount AS INT, ;
-        joinIndex AS INT, rightRecords AS IList<LONG>, matchedRightRecords AS HashSet<LONG>, ;
-        joinedRows AS List<LONG[]>, emit AS Action<LONG[]>) AS VOID
+        joinIndex AS INT, rightRecords AS IList<LONG>, matchedRightRecords AS SqlMatchedRecords, ;
+        joinedRows AS SqlTupleRows, emit AS Action<LONG[]>) AS VOID
         FOREACH VAR rightRecord IN rightRecords
             IF matchedRightRecords:Contains(rightRecord)
                 LOOP

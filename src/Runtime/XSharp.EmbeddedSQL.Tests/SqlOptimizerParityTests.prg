@@ -73,6 +73,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD OrdinaryHashJoinBuckets() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                TemporarySources()
+                INSERT INTO ti_left (Id) VALUES (99)
+                INSERT INTO ti_left (Id) VALUES (1)
+                INSERT INTO ti_right (Id, Seq) VALUES (99, 900)
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                VAR counts := SqlOptimizationCount("JoinCountPlans")
+                __SqlSelect("SELECT a.Id, b.Seq FROM ti_left a JOIN ti_right b ON a.Id = b.Id INTO CURSOR hj_out")
+                Check.True(SqlOptimizationCount("HashJoins") > hashes)
+                Check.Equal(counts, SqlOptimizationCount("JoinCountPlans"))
+                Check.Equal(131, (INT)RecCount())
+                FOR VAR i := 1 TO 131
+                    VAR id := IIF(i <= 128, ((i - 1) >> 1) + 1, IIF(i == 129, 99, 1))
+                    Check.Equal(id, (INT)FieldGet(1))
+                    Check.Equal(IIF(i == 129, 900, id + IIF((i <= 128 .AND. i % 2 == 0) .OR. i == 131, 64, 0)), (INT)FieldGet(2))
+                    DbSkip()
+                NEXT
+            })
+            RETURN
+
         PRIVATE STATIC METHOD WithDiskIndexes(work AS Action) AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes

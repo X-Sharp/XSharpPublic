@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 // The representative still passes through normal positioning and predicate checks.
-INTERNAL SEALED CLASS SqlJoinCount
+INTERNAL CLASS SqlJoinCount
     INTERNAL First AS LONG
     INTERNAL Matches AS LONG
 

@@ -3303,3 +3303,24 @@ FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOI
         USE IN td_inner
     END TRY
     RETURN
+
+FUNCTION OrdinaryHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR hj_outer (Id I)
+    CREATE CURSOR hj_inner (Id I, Seq I)
+    TRY
+        FOR VAR i := 1 TO 8192
+            INSERT INTO hj_outer VALUES (i)
+            INSERT INTO hj_inner VALUES (i, i)
+        NEXT
+        ReportBenchmark("SELECT a.Id, b.Seq FROM hj_outer a JOIN hj_inner b ON a.Id = b.Id INTO CURSOR hj_out", ;
+            "hj_out", warmups, iterations, { =>
+                IF RecCount() != 8192 .OR. _TALLY != 8192
+                    THROW InvalidOperationException{"Incorrect ordinary hash join"}
+                ENDIF
+            }, ;
+            FALSE, { disabled => CheckOptimizerCounter("HashJoins") })
+    FINALLY
+        USE IN hj_outer
+        USE IN hj_inner
+    END TRY
+    RETURN

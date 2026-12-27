@@ -23,11 +23,9 @@
 [P2][OPTIMIZER] Optimize exact indexed inequality predicates (<>, != and #) through bitmap and count inversion.
 [P2][OPTIMIZER] Optimize exact indexed NOT BETWEEN predicates through range complements.
 [P2][OPTIMIZER] Defer DISTINCT aggregate hash-set allocation until a second distinct non-NULL value appears.
-[P2][OPTIMIZER] Avoid record-list allocations for singleton hash join keys.
 [P2][OPTIMIZER] Avoid empty record-list allocations when collecting lookup keys only.
 [P2][OPTIMIZER] Retain only the first matching source record for eligible joined UPDATE operations.
 [P2][OPTIMIZER] Retain only the first matching source record for eligible joined DELETE operations.
-[P2][BENCHMARKS] Measure ordinary hash join allocations independently of count-only join optimizations.
 [P2][OPTIMIZER] Reuse projection arrays for ORDER BY keys matching a leading projection subset, preserving TOP ties.
 [P2][OPTIMIZER] Exploit leading-column indexes for eligible multi-column ORDER BY TOP queries.
 [P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in EXISTS predicates.

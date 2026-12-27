@@ -19,27 +19,18 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Buckets preserve incoming order. Flat joins store physical record numbers
 // and grouped joins store zero-based positions in the right subtree.
 INTERNAL CLASS SqlJoinHashLookup
-    PRIVATE STATIC EmptyMatches AS List<LONG>
     PRIVATE INITONLY _outerKeyPlans AS List<SqlExpressionPlan>
-    PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
-    PRIVATE INITONLY _counts AS Dictionary<USUAL[],SqlJoinCount>
+    PRIVATE INITONLY _index := SqlHashIndex{} AS SqlHashIndex
+    PRIVATE INITONLY _countOnly AS LOGIC
+    PRIVATE INITONLY _single := List<LONG>{1} AS List<LONG>
     PRIVATE _key AS USUAL[]
     INTERNAL SingleKey AS SqlEqualityKeyFieldPair
-    INTERNAL PROPERTY KeyCount AS INT GET SELF:_counts?:Count ?? SELF:_buckets:Count
-    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:_counts != NULL, ;
-        (IEnumerable<USUAL[]>)SELF:_counts:Keys, (IEnumerable<USUAL[]>)SELF:_buckets:Keys)
-
-    STATIC CONSTRUCTOR
-        EmptyMatches := List<LONG>{}
-        RETURN
+    INTERNAL PROPERTY KeyCount AS INT GET SELF:_index:Count
+    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET SELF:_index:Keys
 
     INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>, countOnly := FALSE AS LOGIC)
         SELF:_outerKeyPlans := outerKeyPlans
-        IF countOnly
-            SELF:_counts := Dictionary<USUAL[],SqlJoinCount>{SqlEqualityKeyComparer{}}
-        ELSE
-            SELF:_buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
-        ENDIF
+        SELF:_countOnly := countOnly
         SELF:_key := USUAL[]{outerKeyPlans:Count}
         RETURN
 
@@ -53,34 +44,15 @@ INTERNAL CLASS SqlJoinHashLookup
         NEXT
         RETURN TRUE
 
-    PRIVATE METHOD GetBucket<T>(buckets AS Dictionary<USUAL[],T>, create AS LOGIC, factory AS Func<T>) AS T
-        IF !buckets:TryGetValue(SELF:_key, OUT VAR bucket) .AND. create
-            // Only a new bucket takes ownership of the key.
-            bucket := factory()
-            buckets:Add(SELF:_key, bucket)
+    PRIVATE METHOD GetBucket() AS SqlHashEntry
+        VAR bucket := SELF:_index:GetOrAdd(SELF:_key, OUT VAR added)
+        IF added
             SELF:_key := USUAL[]{SELF:_key:Length}
         ENDIF
         RETURN bucket
 
-    PRIVATE METHOD AddKey(recordNumber AS LONG, create AS LOGIC) AS VOID
-        IF SELF:_counts != NULL
-            VAR count := SELF:GetBucket(SELF:_counts, create, { => SqlJoinCount{} })
-            IF recordNumber > 0
-                count?:Add(recordNumber)
-            ENDIF
-        ELSE
-            VAR bucket := SELF:GetBucket(SELF:_buckets, create, { => List<LONG>{} })
-            IF recordNumber > 0
-                bucket?:Add(recordNumber)
-            ENDIF
-        ENDIF
-        RETURN
-
     INTERNAL METHOD FindCount() AS SqlJoinCount
-        IF SELF:ReadKey(SELF:_outerKeyPlans) .AND. SELF:_counts:TryGetValue(SELF:_key, OUT VAR count)
-            RETURN count
-        ENDIF
-        RETURN NULL
+        RETURN IIF(SELF:ReadKey(SELF:_outerKeyPlans), SELF:_index:Find(SELF:_key), NULL)
 
     INTERNAL METHOD CollectLeftKeys(rdd AS IRdd, getRecords AS Func<IList<LONG>>) AS LOGIC
         TRY
@@ -104,7 +76,7 @@ INTERNAL CLASS SqlJoinHashLookup
 
     PRIVATE METHOD AddLeftKey() AS VOID
         IF SELF:ReadKey(SELF:_outerKeyPlans)
-            SELF:AddKey(0, TRUE)
+            SELF:GetBucket()
         ENDIF
         RETURN
 
@@ -115,36 +87,37 @@ INTERNAL CLASS SqlJoinHashLookup
                 RETURN
             ENDIF
         NEXT
-        SELF:AddKey(recordNumber, !leftBuilt)
+        VAR bucket := IIF(leftBuilt, SELF:_index:Find(SELF:_key), SELF:GetBucket())
+        bucket?:Append(recordNumber, SELF:_countOnly)
         RETURN
 
     INTERNAL METHOD AddGroupedRow(plans AS List<SqlExpressionPlan>, rowIndex AS INT, firstOnly := FALSE AS LOGIC) AS LOGIC
         IF !SELF:ReadKey(plans)
             RETURN FALSE
         ENDIF
-        VAR bucket := SELF:GetBucket(SELF:_buckets, TRUE, { => List<LONG>{} })
-        IF firstOnly .AND. bucket:Count > 0
+        VAR bucket := SELF:GetBucket()
+        IF firstOnly .AND. bucket:Matches > 0
             RETURN FALSE
         ENDIF
-        bucket:Add(rowIndex)
+        bucket:Append(rowIndex, FALSE)
         RETURN TRUE
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        IF SELF:ReadKey(SELF:_outerKeyPlans) .AND. SELF:_buckets:TryGetValue(SELF:_key, OUT VAR matches)
-            RETURN matches
-        ENDIF
-        RETURN EmptyMatches
-
-    // Both lookups use the same outer field. Keep the original lists, including
-    // duplicates and the current list still being consumed by the earlier join.
-    INTERNAL METHOD IntersectKeys(later AS SqlJoinHashLookup) AS VOID
-        VAR common := Dictionary<USUAL[],List<LONG>>{later:KeyCount, SELF:_buckets:Comparer}
-        FOREACH VAR key IN later:_buckets:Keys
-            IF SELF:_buckets:TryGetValue(key, OUT VAR matches)
-                common:Add(key, matches)
+        // Each join step consumes its own probe before requesting the next.
+        SELF:_single:Clear()
+        IF SELF:ReadKey(SELF:_outerKeyPlans)
+            VAR bucket := SELF:_index:Find(SELF:_key)
+            IF bucket != NULL .AND. bucket:Matches > 0
+                IF bucket:Rows != NULL
+                    RETURN bucket:Rows
+                ENDIF
+                SELF:_single:Add(bucket:First)
             ENDIF
-        NEXT
-        SELF:_buckets := common
+        ENDIF
+        RETURN SELF:_single
+
+    INTERNAL METHOD IntersectKeys(later AS SqlJoinHashLookup) AS VOID
+        SELF:_index:IntersectKeys(later:_index)
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashIntersections)
         RETURN
 

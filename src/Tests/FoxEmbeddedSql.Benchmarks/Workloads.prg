@@ -3293,6 +3293,13 @@ FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOI
             measure("FROM td_outer a WHERE EXISTS (SELECT * FROM td_inner b WHERE " + span + ")", 64)
             measure("FROM td_outer a JOIN td_inner b ON b.Id >= a.Id AND b.Id < a.Edge", ;
                 matches + rows - ((rows - 1) >> 9) - 1)
+            Console.WriteLine("  Range join with grouped DISTINCT")
+            ReportBenchmark("SELECT a.Id, COUNT(DISTINCT b.Code) AS hits FROM td_outer a JOIN td_inner b ON " + ;
+                span + " GROUP BY a.Id ORDER BY a.Id INTO CURSOR td_out", "td_out", warmups, iterations, { =>
+                    IF RecCount() != 64 .OR. (INT)FieldGet(2) != 1
+                        THROW InvalidOperationException{"Incorrect grouped range result"}
+                    ENDIF
+                }, FALSE)
             DbSelectArea("td_outer")
             ReportJoinedDml(warmups, iterations, "td_inner s WHERE s.Id >= td_outer.Id AND s.Id < td_outer.Hi", ;
                 System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(1, 64)), 64, "td_outer")
@@ -3335,8 +3342,8 @@ FUNCTION HashSpillBenchmark(warmups AS INT, iterations AS INT) AS VOID
         FOR VAR i := 1 TO 4096
             INSERT INTO hs_input VALUES (i, i % 64)
         NEXT
-        RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
         FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
             RuntimeState.SqlOptimizeTemporaryDiskIndexes := enabled
             Console.WriteLine(i"  Disk spill = {enabled}")
             LOCAL measure := { query, expected =>
@@ -3354,6 +3361,11 @@ FUNCTION HashSpillBenchmark(warmups AS INT, iterations AS INT) AS VOID
             measure("SELECT Grp, COUNT(DISTINCT Id) AS hits FROM hs_input GROUP BY Grp", 64)
             measure("SELECT DISTINCT Id FROM hs_input", 4096)
             measure("SELECT a.Id FROM hs_input a JOIN hs_input b ON a.Id = b.Id", 4096)
+            // Force the small groups and successive UNION sets through the shared budget.
+            RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+            measure("SELECT Grp, SUM(Id) AS total FROM hs_input GROUP BY Grp ORDER BY total", 64)
+            measure("SELECT DISTINCT Grp FROM hs_input UNION SELECT DISTINCT Grp FROM hs_input " + ;
+                "UNION SELECT DISTINCT Grp FROM hs_input ORDER BY Grp", 64)
         NEXT
     FINALLY
         RuntimeState.SqlTemporaryIndexMemoryLimit := memory

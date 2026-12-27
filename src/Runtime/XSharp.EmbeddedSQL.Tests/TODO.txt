@@ -36,7 +36,6 @@
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
-[P1][TESTS] Stress mixed temporary indexes and buffers under constrained budgets, nested execution and injected storage failures.
 [P2][SELECT] Spill large standalone ORDER BY results using shared external sorting.
 [P2][SELECT] Spill large TOP candidate and tie buffers while preserving ordering and tie semantics.
 [P2][OPTIMIZER] Spill large source record-number lists and materialized candidate collections.

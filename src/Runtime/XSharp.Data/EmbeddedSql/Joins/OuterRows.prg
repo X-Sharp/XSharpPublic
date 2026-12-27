@@ -115,7 +115,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF dmlCandidates
             ProbeDmlJoin(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
         ENDIF
-        sourceRecords[1] ??= CollectSingleJoinSourceRecords(tableNames[1], firstBitmap, physicalRecordOrder)
+        sourceRecords[1] ??= SqlCandidateRecords.Collect(tableNames[1], firstBitmap, physicalRecordOrder)
 
         VAR sources := SqlFlatJoin{}{Query := selectCtx, Names := tableNames, Rdds := tableRdds, ;
             Predicates := joinBundle, State := runtimeState, WhereKeys := whereKeys, Bitmaps := whereBitmaps, ;
@@ -222,7 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR step := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
             SqlJoinStep{joinContext:Kind, sources:Predicates, rightSourceIndex - 1}, runtimeState}
         IF !canSeek
-            step:RightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, FALSE)
+            step:RightRecords := SqlCandidateRecords.Collect(rightTableName, rightBitmap)
         ENDIF
         step:PrepareRight := { current, hasLeft =>
             IF hasLeft
@@ -296,7 +296,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD GetOrCollectJoinSourceRecords(sourceRecords AS List<LONG>[], sourceIndex AS INT, ;
         tableName AS STRING, candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
         IF sourceRecords[sourceIndex + 1] == NULL
-            sourceRecords[sourceIndex + 1] := CollectSingleJoinSourceRecords(tableName, candidateBitmap, physicalRecordOrder)
+            sourceRecords[sourceIndex + 1] := SqlCandidateRecords.Collect(tableName, candidateBitmap, physicalRecordOrder)
         ENDIF
         RETURN sourceRecords[sourceIndex + 1]
 
@@ -317,14 +317,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
-        LOCAL getRecords := { => IIF(bitmap == NULL, NULL, CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)) } AS Func<IList<LONG>>
+        LOCAL getRecords := { => IIF(bitmap == NULL, NULL, SqlCandidateRecords.Collect(rightTable, bitmap)) } AS Func<IList<LONG>>
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, NULL, state:DirectFieldScope}
         VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
         VAR lookup := TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, keys, query, NULL, FALSE, prefix)
         RegisterJoinLookup(lookup, query, TRUE)
         step:Lookup := lookup
         IF lookup == NULL
-            step:RightRecords := CollectSingleJoinSourceRecords(rightTable, bitmap, FALSE)
+            step:RightRecords := SqlCandidateRecords.Collect(rightTable, bitmap)
         ELSEIF lookup IS SqlJoinIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
             step:Lookup := SqlAdaptiveLookup{physical, count, ;
                 { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}

@@ -24,6 +24,42 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CandidateRecordOrder(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR oc_target (id I, picked I)
+                INSERT INTO oc_target VALUES (1, 0)
+                CREATE CURSOR oc_feed (id I, seq I)
+                INSERT INTO oc_feed VALUES (1, 30)
+                INSERT INTO oc_feed VALUES (1, 20)
+                INSERT INTO oc_feed VALUES (1, 10)
+                INSERT INTO oc_feed VALUES (2, 40)
+                DbGoTo(1)
+                DbDelete()
+                INDEX ON id TAG byid
+                INDEX ON seq TAG byseq
+
+                // The cross-product scan follows the active order. UPDATE takes the first visible physical match.
+                FOREACH VAR hideDeleted IN <LOGIC>{FALSE, TRUE}
+                    SetDeleted(hideDeleted)
+                    SELECT f.seq FROM oc_target t, oc_feed f WHERE t.id = 1 AND f.id = 1 INTO CURSOR oc_out
+                    IF hideDeleted
+                        VerifyTable(2, "Visible ordered candidates", TRUE, {{10}, {20}})
+                    ELSE
+                        VerifyTable(3, "All ordered candidates", TRUE, {{10}, {20}, {30}})
+                    ENDIF
+                    SELECT oc_target
+                    UPDATE oc_target SET picked = f.seq FROM oc_feed f WHERE oc_target.id = f.id AND f.id = 1
+                    Check.Equal(1, (INT)_TALLY)
+                    DbGoTo(1)
+                    Check.Equal(IIF(hideDeleted, 20, 30), (INT)FieldGet(2))
+                    SELECT oc_feed
+                    Check.Equal(2, (INT)OrdNumber())
+                    Check.Equal(hideDeleted, SetDeleted())
+                NEXT
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD OuterJoinAccess(disabled AS LOGIC, filtered AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

@@ -210,7 +210,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             VAR savedRecNo := rightRdd:RecNo
             TRY
-                rightCandidates := SqlSelectBitmap.MaterializeCandidateRecordList(rightName, rightBitmap)
+                rightCandidates := SqlCandidateRecords.Collect(rightName, rightBitmap)
             FINALLY
                 SqlWorkarea.GoToChecked(rightRdd, savedRecNo)
             END TRY

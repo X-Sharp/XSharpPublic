@@ -69,7 +69,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
         VAR table := query:TableList[small - 1]
-        records[small] := CollectSingleJoinSourceRecords(table, IIF(small == 1, left, right), TRUE)
+        records[small] := SqlCandidateRecords.Collect(table, IIF(small == 1, left, right), TRUE)
         VAR input := SqlJoinLookupInput{query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
             <STRING>{query:TableList[large - 1]}, table}
         USING VAR lookup := TryCreateJoinHashLookup(input, records[small])
@@ -105,7 +105,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         // Without a selective bitmap the hash builder can scan the source once.
-        RETURN IIF(bitmap == NULL, NULL, SqlSelectBitmap.MaterializeCandidateRecordList(sources:Context:TableList[0], bitmap, 0, TRUE))
+        RETURN IIF(bitmap == NULL, NULL, SqlCandidateRecords.Collect(sources:Context:TableList[0], bitmap, TRUE))
 
     PRIVATE STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, records AS LONG) AS RecordBitmap
@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, <STRING>{target:TargetArea}, table}
                 input:FirstOnly := firstOnly
                 VAR lookup := TryCreateJoinHashLookup(input, NULL, TRUE, ;
-                    { => CollectSingleJoinSourceRecords(target:TargetArea, candidates, TRUE) }, ;
+                    { => SqlCandidateRecords.Collect(target:TargetArea, candidates, TRUE) }, ;
                     { keys, pair => DmlSourceRecords(sources, rdd, plan:OuterScope:AliasScope, keys, pair, sourceCount) })
                 IF lookup != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
@@ -141,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN candidates
                 ENDIF
             ENDIF
-            sources:Records := CollectSingleJoinSourceRecords(table, sources:SourceBitmap, TRUE)
+            sources:Records := SqlCandidateRecords.Collect(table, sources:SourceBitmap, TRUE)
             IF sources:Records:Count == 0 .OR. targetCount <= MaxNestedLoopPairs / sources:Records:Count
                 RETURN candidates
             ENDIF

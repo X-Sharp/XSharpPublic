@@ -17,35 +17,6 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlSelectBitmap
-    INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;
-        candidateBitmap AS RecordBitmap, excludedRecNo := 0 AS LONG, ;
-        physicalRecordOrder := FALSE AS LOGIC) AS List<LONG>
-        VAR candidateRecNos := List<LONG>{}
-        VAR candidateRdd := SqlWorkarea.GetRddRequired(candidateTable, "candidate bitmap materialization")
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        IF physicalRecordOrder .OR. SqlWorkarea.IsWorkareaUnfilteredUnordered(candidateRdd)
-            LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
-            DO WHILE nextRec > 0
-                IF nextRec != excludedRecNo
-                    IF SqlWorkarea.PositionVisibleRecord(candidateRdd, nextRec, respectDeleted)
-                        candidateRecNos:Add(nextRec)
-                    ENDIF
-                ENDIF
-                nextRec := candidateBitmap:NextMatch(nextRec + 1)
-            ENDDO
-        ELSE
-            SqlWorkarea.GoTopChecked(candidateRdd)
-            DO WHILE !candidateRdd:EoF
-                VAR candidateRecNo := (LONG)candidateRdd:RecNo
-                IF candidateRecNo != excludedRecNo .AND. ;
-                   candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
-                    candidateRecNos:Add(candidateRecNo)
-                ENDIF
-                SqlWorkarea.SkipChecked(candidateRdd, 1)
-            ENDDO
-        ENDIF
-        RETURN candidateRecNos
-
     INTERNAL STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;

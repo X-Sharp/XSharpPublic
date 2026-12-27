@@ -450,7 +450,7 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         IF bitmap == NULL
             RETURN NULL
         ENDIF
-        VAR rows := SqlSelectBitmap.MaterializeCandidateRecordList(tableName, bitmap, 0)
+        VAR rows := SqlCandidateRecords.Collect(tableName, bitmap)
         SELF:_materializedRows ??= Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
         SELF:_materializedRows[tableName] := rows
         RETURN rows

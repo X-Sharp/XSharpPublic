@@ -147,23 +147,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN IIF(bitmaps:Count > 0, bitmaps, NULL)
 
-    PRIVATE STATIC METHOD CollectSingleJoinSourceRecords(tableName AS STRING, ;
-        candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
-        IF candidateBitmap != NULL
-            RETURN SqlSelectBitmap.MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
-        ENDIF
-        IF physicalRecordOrder
-            RETURN SqlWorkarea.CollectPhysicalRecords(tableName, 0)
-        ENDIF
-        VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
-        VAR tableRecords := List<LONG>{}
-        SqlWorkarea.GoTopChecked(tableRdd)
-        DO WHILE !tableRdd:EoF
-            tableRecords:Add((LONG)tableRdd:RecNo)
-            SqlWorkarea.SkipChecked(tableRdd, 1)
-        ENDDO
-        RETURN tableRecords
-
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
         VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}

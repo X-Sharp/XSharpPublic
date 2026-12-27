@@ -202,25 +202,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ApplyUpdateRows(whereClause AS SqlExpressionContext, ;
         targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
-        VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "UPDATE target")
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL targetRowCount := (LONG)targetRdd:RecCount AS LONG
-        IF targetRowCount <= 0
+        VAR matcher := PrepareDmlTargets(whereClause, targetInfo, sources, aliases, plan)
+        IF matcher:Count == 0
             RETURN 0
         ENDIF
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR candidates := IIF(sources == NULL, DmlCandidates(targetRdd, whereClause, targetRowCount, aliases, plan), ;
-            JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, targetRowCount))
+        VAR targetRdd := matcher:Target
         USING VAR matches := IIF(CanPrepareUpdateMatches(plan, targetRdd, sources), SqlUpdateMatches{}, NULL)
         VAR saved := IIF(matches == NULL, SqlRecordPosition{}, SqlRecordPosition{targetRdd})
         LOCAL updatedCount := 0 AS LONG
-        LOCAL targetRecord := 0 AS LONG
         TRY
-            DO WHILE NextVisibleTarget(targetRdd, candidates, targetRowCount, respectDeleted, REF targetRecord)
-                IF !IIF(sources == NULL, EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan), ;
-                        MatchDmlSource(sources, targetRdd, targetRecord, whereClause, plan))
-                    LOOP
-                ENDIF
+            DO WHILE matcher:MoveNext()
+                VAR targetRecord := matcher:Record
                 SqlWriteTarget.Position(targetRdd, targetRecord)
                 IF matches == NULL
                     ApplyUpdateAssignments(targetRdd, plan, FALSE)
@@ -260,8 +252,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
                 NEXT
             ENDIF
-            IF targetRecord > 0 .AND. (sources == NULL .OR. matches != NULL)
-                SqlWriteTarget.Position(targetRdd, targetRecord)
+            IF sources == NULL .OR. matches != NULL
+                matcher:Finish()
             ENDIF
         FINALLY
             sources?:OuterState?:ResetNullState(sources:Context:TableList)

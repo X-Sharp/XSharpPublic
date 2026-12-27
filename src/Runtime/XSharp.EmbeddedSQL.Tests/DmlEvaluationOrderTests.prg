@@ -72,6 +72,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinedFirstMatchAndEmptyFeed(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR ed_target (id I, stamp I)
+                INSERT INTO ed_target VALUES (1, 0)
+                INSERT INTO ed_target VALUES (2, 0)
+                INSERT INTO ed_target VALUES (3, 0)
+                CreateFeed()
+                UPDATE ed_target SET stamp=s.delta FROM ed_feed s WHERE ed_target.id=s.sid
+                Check.Equal(2, (INT)_TALLY)
+                SELECT id, stamp FROM ed_target ORDER BY id INTO CURSOR ed_out
+                VerifyTable(3, "First source per target", TRUE, {{1,1},{2,2},{3,0}})
+                CREATE CURSOR ed_empty (sid I)
+                DELETE ed_target FROM ed_empty e WHERE ed_target.id=e.sid
+                Check.Equal(0, (INT)_TALLY)
+                DbSelectArea("ed_target")
+                Check.Equal(3, (INT)RecNo())
+                Check.False(Deleted())
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD IndexedPredicate(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             FOREACH VAR isDelete IN <LOGIC>{FALSE, TRUE}

@@ -39,26 +39,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ApplyDeleteRows(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
-        VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "DELETE target")
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
-        IF recordCount <= 0
+        VAR matcher := PrepareDmlTargets(whereClause, targetInfo, sources, aliases, plan)
+        IF matcher:Count == 0
             RETURN 0
         ENDIF
-
-        LOCAL candidates AS RecordBitmap
-        IF sources == NULL
-            candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
-        ELSE
-            candidates := JoinedDmlCandidates(sources, targetInfo, whereClause, aliases, plan, recordCount)
-            IF sources:Count == 0 .AND. candidates == NULL
-                SqlWriteTarget.Position(targetRdd, recordCount)
-                RETURN 0
-            ENDIF
-            respectDeleted := SetDeleted()
-        ENDIF
-
+        VAR targetRdd := matcher:Target
         // Self-joins and correlated subqueries must see the rows as they were before deletion.
         VAR defer := sources != NULL .OR. plan:HasCorrelatedSubquery
         USING VAR pending := IIF(defer .AND. SqlTemporaryStorage.SpillEnabled, SqlDeleteMatches{}, NULL)
@@ -66,15 +51,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL dense := NULL AS RecordBitmap
         // At one match per word, a bitmap fits in the space already used by the list.
         VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), ;
-            System.Math.Max(256, ((recordCount - 1) >> 5) + 1), System.Int32.MaxValue)
+            System.Math.Max(256, ((matcher:Count - 1) >> 5) + 1), System.Int32.MaxValue)
         LOCAL deletedCount := 0 AS LONG
-        LOCAL recordNumber := 0 AS LONG
-        DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
-            VAR matched := IIF(sources == NULL, EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan), ;
-                MatchDmlSource(sources, targetRdd, recordNumber, whereClause, plan))
-            IF !matched
-                LOOP
-            ENDIF
+        DO WHILE matcher:MoveNext()
+            VAR recordNumber := matcher:Record
             deletedCount++
             IF !defer
                 DeleteSqlRecord(targetRdd, recordNumber)
@@ -85,7 +65,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOOP
             ENDIF
             IF matches != NULL .AND. matches:Count == matches:Capacity .AND. matches:Count >= threshold
-                dense := RecordBitmap{}{Length := recordCount}
+                dense := RecordBitmap{}{Length := matcher:Count}
                 FOREACH VAR rec IN matches
                     dense:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
                 NEXT
@@ -114,9 +94,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 DeleteSqlRecord(targetRdd, rec)
             NEXT
         ENDIF
-        IF recordNumber > 0
-            SqlWriteTarget.Position(targetRdd, recordNumber)
-        ENDIF
+        matcher:Finish()
         RETURN deletedCount
 
     PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS VOID

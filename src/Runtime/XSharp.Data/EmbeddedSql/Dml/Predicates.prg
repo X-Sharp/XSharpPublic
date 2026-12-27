@@ -98,7 +98,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR savedDeleted := SetDeleted()
             LOCAL bitmap AS RecordBitmap
             TRY
-                // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
+                // Collect physical candidates. The target matcher applies SET DELETED after positioning.
                 SetDeleted(FALSE)
                 IF joinedTarget == NULL
                     bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
@@ -140,25 +140,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD NextVisibleTarget(targetRdd AS IRdd, candidates AS RecordBitmap, ;
-        recordCount AS LONG, respectDeleted AS LOGIC, recordNumber REF LONG) AS LOGIC
-        DO WHILE recordNumber < recordCount
-            // Keep the last examined row even when the bitmap is exhausted.
-            VAR nextRecord := recordNumber + 1
-            IF candidates != NULL
-                nextRecord := candidates:NextMatch(nextRecord)
-                IF nextRecord <= 0
-                    RETURN FALSE
-                ENDIF
-            ENDIF
-            recordNumber := nextRecord
-            IF SqlWorkarea.PositionVisibleRecord(targetRdd, recordNumber, respectDeleted)
-                RETURN TRUE
-            ENDIF
-        ENDDO
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD EvaluateDmlWhere(targetRdd AS IRdd, targetRecord AS LONG, ;
+    INTERNAL STATIC METHOD EvaluateDmlWhere(targetRdd AS IRdd, targetRecord AS LONG, ;
         whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
         IF whereClause == NULL
             RETURN TRUE

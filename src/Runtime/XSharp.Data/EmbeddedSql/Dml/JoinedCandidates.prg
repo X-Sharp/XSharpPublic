@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Leave the first match positioned for UPDATE assignments. DELETE only
     // needs existence and records its matches before applying deletions.
-    PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
+    INTERNAL STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
         targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
         sources:TargetRecord := targetRecord
         VAR rows := sources:Rows

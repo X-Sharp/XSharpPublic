@@ -104,9 +104,9 @@ INTERNAL STRUCTURE SqlAccessSelection
         RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
 END STRUCTURE
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlSelectAccessPlanner
 
-    PRIVATE STATIC METHOD PrepareSelectAccessPlan(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD Prepare(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, retry := FALSE AS LOGIC) AS SqlSelectAccessPlan
         VAR wherePlan := state:WherePlan
         // The probe supplies its own row source. Only a retry needs a scan plan.
@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
         ELSEIF wherePlan:HasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT selection:Bitmap, OUT selection:Exact)
+               SqlEqualityBitmap.TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT selection:Bitmap, OUT selection:Exact)
             selection:Strategy := SqlSelectCandidateStrategy.NegatedBitmap
         ELSE
             LOCAL points := NULL AS SqlSelectIndexTerm
@@ -146,11 +146,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
-                   selection:FullCandidate .AND. CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
-                    points := QueryOptimizer.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
+                   selection:FullCandidate .AND. SqlSelectBitmap.CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
+                    points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
-                    selection:OrSeed := TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
+                    selection:OrSeed := SqlEqualityBitmap.TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
                 ENDIF
             ENDIF
             IF selection:OrSeed != NULL
@@ -158,7 +158,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSEIF wherePlan:IndexRange == NULL .AND. !selection:OuterRows
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
-                    VAR result := SelectBitmap(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
+                    VAR result := SqlSelectBitmap.Prepare(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
                         wherePlan:ThreeValueWhere, IIF(aggregation == NULL, SqlDirectAggregatePlan{}, aggregation:Direct), ;
                         wherePlan:OrderedProbe, points, wherePlan)
                     IF result:Kind == SqlSelectBitmapKind.DirectCount
@@ -182,7 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF correlation?:Parent != NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
-            selection:Correlated := SqlCandidates.Probe(TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
+            selection:Correlated := SqlCandidates.Probe(SqlEngine.TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases))
             IF selection:Correlated != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
             ENDIF
@@ -191,8 +191,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF SqlTemporaryIndexStore.Enabled .AND. selection:FullCandidate .AND. correlation != NULL .AND. ;
            correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
-           wherePlan:IndexRange == NULL .AND. !HasUnorderedTop(selectCtx)
-            selection:Bitmap := TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
+           wherePlan:IndexRange == NULL .AND. !SqlEngine.HasUnorderedTop(selectCtx)
+            selection:Bitmap := SqlEngine.TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF selection:Bitmap != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
             ENDIF
@@ -211,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF state:JoinPlan:Cursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, state:JoinPlan:Cursor}
         ELSEIF selection:FullCandidate .AND. ;
-               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
+               SqlEngine.TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
             selection:Strategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.

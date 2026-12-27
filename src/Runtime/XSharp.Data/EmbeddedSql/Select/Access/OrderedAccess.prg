@@ -37,15 +37,15 @@ INTERNAL SEALED CLASS SqlOrderedProbe
         ENDIF
         FOREACH VAR slot IN SELF:Terms
             VAR term := slot:Probe
-            IF !QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(term:Bounds:RangeField:Ordinal))
+            IF !term:Matches(rdd:GetValue(term:Bounds:RangeField:Ordinal))
                 RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareOrderedRange(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, ;
+INTERNAL STATIC CLASS SqlOrderedAccess
+    INTERNAL STATIC METHOD PrepareOrderedRange(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, ;
         projections AS List<SqlSelectProjection>, allowProbe AS LOGIC) AS VOID
         VAR plan := state:WherePlan
         VAR aggregation := state:AggregationContext
@@ -60,7 +60,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
         IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
@@ -68,18 +68,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         allowProbe := allowProbe .AND. rdd:RecCount >= Math.Max(1024, topLimit * 8)
-        VAR direct := QueryOptimizer.SelectRange(query:WhereClause, predicate, aliases, rdd, field, allowProbe, OUT VAR bounds)
+        VAR direct := SqlSelectIndexTerms.SelectRange(query:WhereClause, predicate, aliases, rdd, field, allowProbe, OUT VAR bounds)
         IF bounds != NULL
             probe := SqlOrderedProbe{}{Range := bounds}
         ELSEIF direct == NULL .AND. allowProbe .AND. !SetDeleted() .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. ;
-               CanUseExactBitmap(query, aliases, rdd)
+               SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd)
             probe := OrderedPointProbe(query, aliases, predicate, rdd)
         ENDIF
         RETURN direct
 
     PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
-        VAR terms := QueryOptimizer.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
+        VAR terms := SqlSelectIndexTerms.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
         IF terms == NULL .OR. !terms:Exists({ slot => slot:Probe:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
             RETURN NULL
         ENDIF
@@ -112,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
-        VAR ordinal := ResolveOrderByProjectionIndex(expression, projections, query:TableAliases, FALSE)
+        VAR ordinal := SqlEngine.ResolveOrderByProjectionIndex(expression, projections, query:TableAliases, FALSE)
         VAR field := SqlFieldBinding.EarlyExitField(IIF(ordinal > 0, projections[ordinal - 1]:Expression, expression), aliases)
         IF field == NULL .OR. !ResolveOrderedProjections(projections, aliases)
             RETURN NULL
@@ -124,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             topLimit > 0 .AND. topLimit <= 256, OUT probe, topLimit)
 
     // Zero selects the candidate scan. A full ORDER BY must decide before streaming its first row.
-    PRIVATE STATIC METHOD OrderedVisitLimit(bitmap AS RecordBitmap, rdd AS IRdd, requested AS INT, ;
+    INTERNAL STATIC METHOD OrderedVisitLimit(bitmap AS RecordBitmap, rdd AS IRdd, requested AS INT, ;
         matches REF INT, output := NULL AS SqlSelectOutputPlan) AS INT
         IF bitmap == NULL .OR. bitmap:Length == 0 .OR. bitmap:Length != rdd:RecCount
             RETURN 0
@@ -165,7 +165,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN Math.Min(budget, Math.Max(16, (INT)expected * 2))
 
-    PRIVATE STATIC METHOD ResolveOrderedProjections(projections AS List<SqlSelectProjection>, ;
+    INTERNAL STATIC METHOD ResolveOrderedProjections(projections AS List<SqlSelectProjection>, ;
         aliases AS SqlAliasScope, positions := NULL AS INT[]) AS LOGIC
         FOR VAR i := 1 TO projections:Count
             VAR projected := SqlFieldBinding.EarlyExitField(projections[i - 1]:Expression, aliases)
@@ -194,7 +194,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
-           !CanUseExactBitmap(query, aliases, rdd, state:WherePlan)
+           !SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd, state:WherePlan)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount
@@ -223,7 +223,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // A temporary TOP prefix restricts the scan. Only an ordered row source
     // can supply projection values and stream the final order directly.
-    PRIVATE STATIC METHOD PrepareSelectOrder(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD PrepareSelectOrder(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS SqlOrderedOutcome
         VAR outcome := RunOrderedTrial(state, aliasScope)
         IF outcome == SqlOrderedOutcome.TopBuffered
@@ -242,7 +242,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 indexedOrder := NULL
             ENDIF
             IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
-                accessPlan:RowSource := TemporaryOrder(state, aliasScope) ?? accessPlan:RowSource
+                accessPlan:RowSource := SqlEngine.TemporaryOrder(state, aliasScope) ?? accessPlan:RowSource
             ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                 outputPlan:Collector:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
@@ -317,7 +317,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             Probe := probe, Bounds := bounds, Bitmap := bitmap, ;
             VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }
 
-    PRIVATE STATIC METHOD TryFindFieldOrder(rdd AS IRdd, field AS RddFieldInfo, bounds AS SqlRangeBounds, ;
+    INTERNAL STATIC METHOD TryFindFieldOrder(rdd AS IRdd, field AS RddFieldInfo, bounds AS SqlRangeBounds, ;
         temporaryOrder OUT LONG, descending OUT LOGIC) AS LOGIC
         temporaryOrder := 0
         descending := FALSE
@@ -346,7 +346,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:OutputPlan:Collector:BufferRows := TRUE
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
-            MaterializeWithOrder(state, NULL, rows, FALSE)
+            SqlEngine.MaterializeWithOrder(state, NULL, rows, FALSE)
             RETURN !rows:Abandoned
         })
         IF !success
@@ -365,7 +365,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR aggregation := state:AggregationContext
         IF aggregation != NULL
-            IF TryReadIndexMinMax(aggregation, aggregation:Store:Rows[0], probe)
+            IF SqlEngine.TryReadIndexMinMax(aggregation, aggregation:Store:Rows[0], probe)
                 RETURN SqlOrderedOutcome.AggregateReady
             ENDIF
         ELSEIF TryAdaptiveTop(state, PrepareOrderedAccess(state, aliases, probe))
@@ -373,7 +373,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // Ordered trials have one source. Reuse its bounds without repeating the trial.
-        state:AccessPlan := PrepareSelectAccessPlan(state, aliases, NULL, TRUE)
+        state:AccessPlan := SqlSelectAccessPlanner.Prepare(state, aliases, NULL, TRUE)
         RETURN SqlOrderedOutcome.Scan
 END CLASS
 

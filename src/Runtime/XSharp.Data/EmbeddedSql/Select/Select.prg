@@ -67,7 +67,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
         RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
             selectCtx:OrderByClause:Count == 0
 

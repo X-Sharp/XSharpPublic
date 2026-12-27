@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD TemporaryFilter(scope AS SqlCorrelationScope, rdd AS IRdd, ;
+    INTERNAL STATIC METHOD TemporaryFilter(scope AS SqlCorrelationScope, rdd AS IRdd, ;
         predicate AS SqlExpressionContext, aliases AS SqlAliasScope) AS RecordBitmap
         VAR clause := SqlExpressionContext.Unwrap(predicate)
         IF !(clause IS SqlLogicExpressionContext .OR. clause IS SqlInListExpressionContext) .OR. ;
@@ -132,7 +132,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Restrict projection to the TOP prefix and its ties. The output plan retains
     // responsibility for final ordering, schema and destination handling.
-    PRIVATE STATIC METHOD TemporaryOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS ISqlSelectRowSource
+    INTERNAL STATIC METHOD TemporaryOrder(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS ISqlSelectRowSource
         VAR output := state:OutputPlan
         VAR query := state:SelectContext
         IF state:TableNames:Count != 1 .OR. aliases:Parent != NULL .OR. output:IsDistinct .OR. ;
@@ -143,7 +143,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         IF !SqlSourceStability.CanIndexFields(rdd) .OR. ;
-           output:MaxRecords > (rdd:RecCount >> 3) .OR. !ResolveOrderedProjections(output:Projections, aliases)
+           output:MaxRecords > (rdd:RecCount >> 3) .OR. !SqlOrderedAccess.ResolveOrderedProjections(output:Projections, aliases)
             RETURN NULL
         ENDIF
         VAR count := query:OrderByClause:Count

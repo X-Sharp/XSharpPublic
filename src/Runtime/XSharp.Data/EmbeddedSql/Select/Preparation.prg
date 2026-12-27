@@ -87,9 +87,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             PrepareGroupCorrelations(state)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
-            PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
+            SqlOrderedAccess.PrepareOrderedRange(state, aliasScope, state:OutputPlan:Projections, state:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
-        state:AccessPlan := PrepareSelectAccessPlan(state, aliasScope, multiTableWhereCandidates)
+        state:AccessPlan := SqlSelectAccessPlanner.Prepare(state, aliasScope, multiTableWhereCandidates)
         RETURN
 
     PRIVATE STATIC METHOD PrepareSelectExecution(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;

@@ -36,6 +36,20 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 IIF(EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), work, 0), predicate)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OverlappingRangesAndResiduals(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR ranges := "((Id>=4 AND Id<=7) OR (Id>=6 AND Id<10))"
+                VAR keys := "Id IN (9,5,7,5,.NULL.)"
+                VAR sql := "SELECT Id FROM broad_rows WHERE "
+                BroadRangeTests.VerifyRows(sql + ranges + " AND (" + keys + " AND MaybeId>0)", {{9},{5}})
+                BroadRangeTests.VerifyRows(sql + keys + " AND " + ranges + " AND Extra=0", {})
+                BroadRangeTests.VerifyRows(sql + ranges + " AND MaybeId NOT IN (5,.NULL.)", {})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*) FROM broad_rows WHERE " + ranges, {{6}})
+                BroadRangeTests.VerifyRows(sql + ranges + " AND MaybeId IS NULL", {{7}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD SelectiveTermsFirst(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

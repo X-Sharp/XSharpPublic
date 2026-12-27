@@ -112,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             FOREACH VAR pair IN context:Direct:Endpoints
                 requested += IIF(pair:SecondSlot != 0, 2, 1)
             NEXT
-            budget := OrderedVisitLimit(context:DirectAccess:ExactBitmap, rdd, requested, REF matches)
+            budget := SqlOrderedAccess.OrderedVisitLimit(context:DirectAccess:ExactBitmap, rdd, requested, REF matches)
             IF budget == 0 .OR. (budget <= 64 .AND. context:OrderedProbe?:IsTrial == TRUE)
                 RETURN FALSE
             ENDIF
@@ -163,11 +163,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlOptimizationDiagnostics.RecordCountPlan(context)
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryReadIndexMinMax(context AS SqlAggregateExecution, group AS SqlAggregateGroup, ;
+    INTERNAL STATIC METHOD TryReadIndexMinMax(context AS SqlAggregateExecution, group AS SqlAggregateGroup, ;
         probe := NULL AS SqlOrderedProbe, matches := -1 AS INT, budget := Int32.MaxValue AS INT) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         FOREACH VAR pair IN context:Direct:Endpoints
-            IF !TryFindFieldOrder(rdd, pair:Field, context:DirectAccess:IndexRange, OUT pair:TemporaryOrder, OUT pair:Descending)
+            IF !SqlOrderedAccess.TryFindFieldOrder(rdd, pair:Field, context:DirectAccess:IndexRange, OUT pair:TemporaryOrder, OUT pair:Descending)
                 RETURN FALSE
             ENDIF
         NEXT

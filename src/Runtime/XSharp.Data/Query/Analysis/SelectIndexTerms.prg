@@ -33,9 +33,15 @@ INTERNAL CLASS SqlSelectIndexTerm
     INTERNAL Span AS SqlCdxSpan
 
     INTERNAL PROPERTY Priority AS INT GET IIF(SELF:IsPoint, 0, IIF(SELF:Bounds:HasLower .AND. SELF:Bounds:HasUpper, 1, 2))
+
+    INTERNAL METHOD Matches(value AS OBJECT) AS LOGIC
+        IF SELF:Keys != NULL
+            RETURN SELF:Keys:Contains(QueryOptimizer.BuildCanonicalDedupeKey(SELF:Bounds:RangeField:FieldTypeStr, value))
+        ENDIF
+        RETURN SELF:Bounds:ContainsKey(USUAL{value})
 END CLASS
 
-PUBLIC PARTIAL CLASS QueryOptimizer
+INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
     INTERNAL STATIC METHOD SelectPoints(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, negated := FALSE AS LOGIC) AS SqlSelectIndexTerm
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
@@ -50,7 +56,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                subquery:IsNegated != negated .OR. predicate:SubqueryResults == NULL .OR. ;
                !predicate:SubqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:StaticValues .OR. ;
                !result:Execution:IsPrepared .OR. result:Values == NULL .OR. ;
-               !TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
+               !QueryOptimizer.TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
                !MatchesRangeField(bounds, tableName, fieldName) .OR. !BindSelectRange(bounds)
                 RETURN NULL
             ENDIF
@@ -66,7 +72,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                    !SelectKeyValue(bounds:RangeField, item, OUT VAR value)
                     RETURN NULL
                 ENDIF
-                term:Keys:Add(BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
+                term:Keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
             NEXT
             RETURN term
         ENDIF
@@ -87,7 +93,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         IF !(expression IS SqlInListExpressionContext VAR list) .OR. list:IsNegated != negated .OR. ;
            (predicate != NULL .AND. predicate:Kind != SqlExpressionPlanKind.InOp) .OR. ;
-           !TryExtractSingleTableField(list:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
+           !QueryOptimizer.TryExtractSingleTableField(list:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
            !MatchesRangeField(bounds, tableName, fieldName)
             RETURN FALSE
         ENDIF
@@ -102,15 +108,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !SelectBoundValue(bounds:RangeField, item, IIF(predicate != NULL, predicate:Items[i], NULL), OUT VAR value)
                 RETURN FALSE
             ENDIF
-            term:Keys:Add(BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
+            term:Keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
         NEXT
         RETURN TRUE
-
-    INTERNAL STATIC METHOD MatchesSelectTerm(term AS SqlSelectIndexTerm, value AS OBJECT) AS LOGIC
-        IF term:Keys != NULL
-            RETURN term:Keys:Contains(BuildCanonicalDedupeKey(term:Bounds:RangeField:FieldTypeStr, value))
-        ENDIF
-        RETURN term:Bounds:ContainsKey(USUAL{value})
 
     INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
@@ -186,9 +186,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF !ranges:TryGetValue(ordinal, OUT VAR term)
             term := SqlSelectIndexTerm{}{Bounds := bounds}
             ranges:Add(ordinal, term)
-        ELSEIF (bounds:HasLower .AND. !MergeRangeBound(term:Bounds, ;
+        ELSEIF (bounds:HasLower .AND. !QueryOptimizer.MergeRangeBound(term:Bounds, ;
                     IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT), bounds:LowerValue)) .OR. ;
-               (bounds:HasUpper .AND. !MergeRangeBound(term:Bounds, ;
+               (bounds:HasUpper .AND. !QueryOptimizer.MergeRangeBound(term:Bounds, ;
                     IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT), bounds:UpperValue))
             RETURN FALSE
         ENDIF
@@ -215,7 +215,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF !left:HasLower .OR. !right:HasLower
             RETURN left:HasLower:CompareTo(right:HasLower)
         ENDIF
-        TryCompareInvariantValues(left:LowerValue, right:LowerValue, OUT VAR cmp)
+        QueryOptimizer.TryCompareInvariantValues(left:LowerValue, right:LowerValue, OUT VAR cmp)
         // A closed interval can bridge two intervals open at the same endpoint.
         RETURN IIF(cmp == 0, right:LowerInclusive:CompareTo(left:LowerInclusive), cmp)
 
@@ -234,11 +234,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF !current:HasUpper
                 EXIT
             ENDIF
-            IF other:HasLower .AND. TryCompareInvariantValues(current:UpperValue, other:LowerValue, OUT VAR gap) .AND. ;
+            IF other:HasLower .AND. QueryOptimizer.TryCompareInvariantValues(current:UpperValue, other:LowerValue, OUT VAR gap) .AND. ;
                (gap < 0 .OR. (gap == 0 .AND. !current:UpperInclusive .AND. !other:LowerInclusive))
                 last++
                 intervals[last] := other
-            ELSEIF !other:HasUpper .OR. (TryCompareInvariantValues(current:UpperValue, other:UpperValue, OUT VAR cmp) .AND. ;
+            ELSEIF !other:HasUpper .OR. (QueryOptimizer.TryCompareInvariantValues(current:UpperValue, other:UpperValue, OUT VAR cmp) .AND. ;
                    (cmp < 0 .OR. (cmp == 0 .AND. other:UpperInclusive)))
                 current:HasUpper := other:HasUpper
                 current:UpperValue := other:UpperValue

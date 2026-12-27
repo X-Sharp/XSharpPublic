@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
-    PRIVATE STATIC METHOD HasExactKey(tag AS SqlIndexTagMatch, fieldType AS STRING, length AS INT, nullable AS LOGIC) AS LOGIC
+    INTERNAL STATIC METHOD HasExactKey(tag AS SqlIndexTagMatch, fieldType AS STRING, length AS INT, nullable AS LOGIC) AS LOGIC
         IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField
             RETURN FALSE
         ENDIF

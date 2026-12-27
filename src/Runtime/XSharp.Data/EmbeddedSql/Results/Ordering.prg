@@ -204,7 +204,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
         projections AS IList<SqlSelectProjection>, aliases AS IDictionary<STRING,STRING>, validate := TRUE AS LOGIC) AS INT
         IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
             RETURN 0

@@ -22,7 +22,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
-        VAR outcome := PrepareSelectOrder(state, aliasScope, subquery)
+        VAR outcome := SqlOrderedAccess.PrepareSelectOrder(state, aliasScope, subquery)
         IF outcome == SqlOrderedOutcome.TopBuffered
             RETURN
         ENDIF
@@ -30,7 +30,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         MaterializeWithOrder(state, subquery, indexedOrder, outcome == SqlOrderedOutcome.AggregateReady)
         RETURN
 
-    PRIVATE STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+    INTERNAL STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
         indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
         VAR scan := SqlSelectScan{state:AccessPlan:RowSource}
         LOCAL readFailure := NULL AS Exception

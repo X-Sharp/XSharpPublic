@@ -150,7 +150,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CollectSingleJoinSourceRecords(tableName AS STRING, ;
         candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
         IF candidateBitmap != NULL
-            RETURN MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
+            RETURN SqlSelectBitmap.MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
         ENDIF
         IF physicalRecordOrder
             RETURN SqlWorkarea.CollectPhysicalRecords(tableName, 0)

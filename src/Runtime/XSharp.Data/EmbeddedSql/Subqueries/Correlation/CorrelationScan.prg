@@ -86,7 +86,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
         IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlExpressionSafety.CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
         ENDIF
-        VAR term := QueryOptimizer.SelectPoints(leading, NULL, scope:AliasScope, rdd)
+        VAR term := SqlSelectIndexTerms.SelectPoints(leading, NULL, scope:AliasScope, rdd)
         IF term == NULL
             VAR leaves := List<SqlExpressionContext>{2}
             leaves:Add(leading)
@@ -94,14 +94,14 @@ INTERNAL STATIC CLASS SqlCorrelationScan
                SqlExpressionSafety.CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
                 leaves:Add(adjacent)
             ENDIF
-            VAR terms := QueryOptimizer.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
+            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
             IF terms == NULL .OR. terms:Count == 0
                 RETURN NULL
             ENDIF
             term := terms[0]:Probe
         ENDIF
         IF (term:Keys != NULL .AND. term:Keys:Count > SqlCdxProbe.SmallCandidateLimit) .OR. ;
-           !QueryOptimizer.BindSelectRange(term:Bounds)
+           !SqlSelectIndexTerms.BindSelectRange(term:Bounds)
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{}
@@ -180,7 +180,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
             RETURN NULL
         ENDIF
         VAR bounds := SqlRangeBounds{}{TableName := innerRdd:Alias, FieldName := field:Name, RangeField := field}
-        IF !QueryOptimizer.BindSelectRange(bounds)
+        IF !SqlSelectIndexTerms.BindSelectRange(bounds)
             RETURN NULL
         ENDIF
         LOCAL selected := NULL AS List<LONG>

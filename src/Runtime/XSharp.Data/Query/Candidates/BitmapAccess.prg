@@ -30,7 +30,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
-        VAR terms := QueryOptimizer.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
+        VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
         IF !BindCandidateTerms(terms)
             RETURN NULL
         ENDIF
@@ -50,7 +50,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         ENDIF
         FOREACH VAR slot IN terms
             VAR term := slot:Probe
-            IF term:Intervals != NULL .OR. (term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds))
+            IF term:Intervals != NULL .OR. (term:Bounds:OrderNumber == 0 .AND. !SqlSelectIndexTerms.BindSelectRange(term:Bounds))
                 RETURN FALSE
             ENDIF
         NEXT
@@ -154,7 +154,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         VAR rec := bitmap:NextMatch(1)
         DO WHILE rec > 0
             SqlWorkarea.GoToChecked(rdd, (DWORD)rec)
-            IF !QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(field))
+            IF !term:Matches(rdd:GetValue(field))
                 bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.NoMatch)
             ENDIF
             rec := bitmap:NextMatch(rec + 1)
@@ -176,7 +176,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
                 IF rdd:EoF
                     RETURN FALSE
                 ENDIF
-                IF QueryOptimizer.MatchesSelectTerm(term, rdd:GetValue(ordinal))
+                IF term:Matches(rdd:GetValue(ordinal))
                     bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
                 ENDIF
                 SqlWorkarea.SkipChecked(rdd, 1)
@@ -279,7 +279,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         directCount := -1
         VAR bounds := term:Bounds
         capped := FALSE
-        IF bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(bounds)
+        IF bounds:OrderNumber == 0 .AND. !SqlSelectIndexTerms.BindSelectRange(bounds)
             RETURN NULL
         ENDIF
         IF adaptive .AND. term:Keys != NULL
@@ -377,7 +377,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
                         IF term:Intervals == NULL
                             rangeCount--
                         ENDIF
-                        IF term:Bounds:OrderNumber == 0 .AND. !QueryOptimizer.BindSelectRange(term:Bounds)
+                        IF term:Bounds:OrderNumber == 0 .AND. !SqlSelectIndexTerms.BindSelectRange(term:Bounds)
                             LOOP
                         ENDIF
                     ENDIF

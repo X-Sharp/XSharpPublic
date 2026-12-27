@@ -177,7 +177,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD IsDateSeekObject(val AS OBJECT) AS LOGIC
         RETURN val IS IDate .OR. val IS DateTime
 
-    PRIVATE STATIC METHOD ToComparisonDateTime(val AS OBJECT) AS DateTime
+    INTERNAL STATIC METHOD ToComparisonDateTime(val AS OBJECT) AS DateTime
         IF val IS IDate VAR d
             RETURN IIF(d:IsEmpty, DateTime.MinValue, DateTime{d:Year, d:Month, d:Day})
         ELSEIF val IS DateTime VAR dt
@@ -193,7 +193,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryCompareInvariantValues(leftVal AS OBJECT, rightVal AS OBJECT, cmp OUT INT) AS LOGIC
+    INTERNAL STATIC METHOD TryCompareInvariantValues(leftVal AS OBJECT, rightVal AS OBJECT, cmp OUT INT) AS LOGIC
         cmp := 0
         IF IsNumericSeekObject(leftVal) .AND. IsNumericSeekObject(rightVal)
             cmp := Convert.ToDouble(leftVal):CompareTo(Convert.ToDouble(rightVal))
@@ -233,7 +233,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END SWITCH
         RETURN FALSE
 
-    PRIVATE STATIC METHOD BuildFieldToBoundComparer(fieldType AS STRING) AS Func<USUAL, OBJECT, INT>
+    INTERNAL STATIC METHOD BuildFieldToBoundComparer(fieldType AS STRING) AS Func<USUAL, OBJECT, INT>
         SWITCH fieldType
         CASE "I"
             RETURN { currentVal, boundVal => ((LONG)currentVal):CompareTo((LONG)boundVal) }

@@ -154,7 +154,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN leftBitmap != NULL .AND. rightBitmap != NULL
 
-    PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+    INTERNAL STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS IDictionary<STRING,STRING>, plan AS SqlSelectWherePlan, candidates AS SqlMultiTableWhereCandidates, ;
         rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL
@@ -210,7 +210,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSE
             VAR savedRecNo := rightRdd:RecNo
             TRY
-                rightCandidates := MaterializeCandidateRecordList(rightName, rightBitmap)
+                rightCandidates := SqlSelectBitmap.MaterializeCandidateRecordList(rightName, rightBitmap)
             FINALLY
                 SqlWorkarea.GoToChecked(rightRdd, savedRecNo)
             END TRY

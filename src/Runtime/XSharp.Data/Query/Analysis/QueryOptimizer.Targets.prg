@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 PUBLIC PARTIAL CLASS QueryOptimizer
-    PRIVATE STATIC METHOD TryExtractSingleTableField(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD TryExtractSingleTableField(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableName OUT STRING, fieldName OUT STRING) AS LOGIC
         tableName := NULL
         fieldName := NULL

@@ -105,7 +105,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         // Without a selective bitmap the hash builder can scan the source once.
-        RETURN IIF(bitmap == NULL, NULL, MaterializeCandidateRecordList(sources:Context:TableList[0], bitmap, 0, TRUE))
+        RETURN IIF(bitmap == NULL, NULL, SqlSelectBitmap.MaterializeCandidateRecordList(sources:Context:TableList[0], bitmap, 0, TRUE))
 
     PRIVATE STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, records AS LONG) AS RecordBitmap

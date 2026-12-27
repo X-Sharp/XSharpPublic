@@ -141,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN FALSE
             END TRY
             IF stable .AND. aggContext?:Direct:MinMaxField != NULL .AND. !aggContext:Direct:HasCount
-                aggContext:DirectAccess:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
+                aggContext:DirectAccess:IndexRange := SqlOrderedAccess.TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:Direct:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
                 IF aggContext:OrderedProbe?:IsTrial == TRUE
                     aggContext:ProbeAliases := aliasScope
@@ -151,7 +151,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
                aggContext?:DirectAccess:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
                 VAR candidate := SqlExpressionSafety.CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
-                VAR selection := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
+                VAR selection := SqlSelectBitmap.Prepare(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
                     IIF(aggContext == NULL, SqlDirectAggregatePlan{}, aggContext:Direct), aggContext?:OrderedProbe)
                 IF selection:Kind == SqlSelectBitmapKind.DirectCount
                     aggContext:DirectAccess := selection:Aggregate
@@ -184,7 +184,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Only the parent owns a reusable snapshot. Duplicate source cursors have a
     // different lifetime and cannot be retained across correlated executions.
-    PRIVATE STATIC METHOD TemporaryCorrelation(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
+    INTERNAL STATIC METHOD TemporaryCorrelation(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
         aliases AS SqlAliasScope) AS ISqlCandidateLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
            query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !CanBindSubqueryFields(owner, query)
@@ -306,7 +306,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
-                    VAR selection := SelectBitmap(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
+                    VAR selection := SqlSelectBitmap.Prepare(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
                         plan:WherePlan, context:Direct, context:OrderedProbe)
                     IF selection:Kind == SqlSelectBitmapKind.DirectCount
                         context:DirectAccess := selection:Aggregate

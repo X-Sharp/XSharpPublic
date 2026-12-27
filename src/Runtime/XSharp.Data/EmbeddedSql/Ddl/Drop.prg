@@ -27,7 +27,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"DROP TABLE requires a table name"}
             ENDIF
             IF SqlCommandPolicy.RequiresFreeTables
-                VAR path := CheckSchemaTarget(SqlWorkarea.TryGetRdd(trimmed), FALSE, TRUE)
+                VAR path := SqlTableMutation.CheckSchemaTarget(SqlWorkarea.TryGetRdd(trimmed), FALSE, TRUE)
                 SqlTableCatalog.ThrowIfTargetInTransaction("DROP TABLE", NULL, path, trimmed)
                 DropTableFiles(path, NULL)
                 RETURN TRUE

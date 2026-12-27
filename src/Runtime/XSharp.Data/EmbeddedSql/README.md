@@ -333,21 +333,21 @@ sequenceDiagram
 sequenceDiagram
     participant C as SQL command
     participant S as Staging
-    participant F as Table file swap
+    participant F as SqlTablePublication
     participant D as Work areas and catalog
     C->>S: Stage schema or rows
-    C->>F: InstallNewTable
+    C->>F: Install
     F->>F: Prepare, check and install
     C->>D: Open result and update catalog if needed
     alt Success
-        C->>F: CommitBackups
+        C->>F: Commit
     else Failure during publication
         C->>F: Check commit state before rollback
         C->>D: Restore areas when safe
     end
 ```
 
-`CreatePersistentTable` and [`CopySelectCursorToTable`](Storage/SelectIntoTable.prg) share the install step. Each owns its preparation and completion rules. ALTER and DROP have distinct paths. [`RecoverTableMutation`](Storage/TableMutation.prg) coordinates SQL cleanup and recovery with Core's [`DbTableFileSwap`](../../XSharp.Core/RDD/DbTableFileSwap.prg). Respect the commit state and retain files needed for [pending recovery](../../XSharp.EmbeddedSQL.Tests/README.md#schema-change-recovery).
+CREATE, ALTER and [SELECT INTO TABLE](Storage/SelectIntoTable.prg) own their schema, data and catalog changes. [SqlTablePublication](Storage/TablePublication.prg) tracks the stage, suspended areas, installation and commit. It uses [SQL table guards](Storage/TableMutation.prg) and Core's [DbTableFileSwap](../../XSharp.Core/RDD/DbTableFileSwap.prg) for recovery. DROP remains separate. Respect the commit state and retain files needed for [pending recovery](../../XSharp.EmbeddedSQL.Tests/README.md#schema-change-recovery).
 
 ## Optimizer decisions
 

@@ -31,18 +31,11 @@ INTERNAL CLASS SqlTableFileSwap INHERIT DbTableFileSwap
         RETURN
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-
-    PRIVATE STATIC METHOD InstallNewTable(swap AS SqlTableFileSwap, database AS DbcDatabase, ;
-        path AS STRING, aliasName AS STRING, alternatePath := NULL AS STRING) AS VOID
-        swap:Prepare(database, alternatePath)
-        CheckNewTable(path, aliasName, Path.GetExtension(swap:OldMemo))
-        swap:InstallStagedFiles()
-        RETURN
+INTERNAL STATIC CLASS SqlTableMutation
 
     // Shared SQL has no SAFETY switch. Never replace a persistent destination,
     // including an unrelated memo or structural index with the same base name.
-    PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING, memoExtension AS STRING) AS VOID
+    INTERNAL STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING, memoExtension AS STRING) AS VOID
         IF !SqlCommandPolicy.RequiresFreeTables
             VAR existing := DbTableFileSwap.FindOpenTable(path)
             IF SqlCursor.GetStorage(existing) != NULL
@@ -67,7 +60,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD CheckAbsentCompanion(path AS STRING) AS VOID
+    INTERNAL STATIC METHOD CheckAbsentCompanion(path AS STRING) AS VOID
         TRY
             File.GetAttributes(path)
         CATCH AS FileNotFoundException
@@ -86,7 +79,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     // Closing a work area loses its locks. Validate ownership before suspending it.
-    PRIVATE STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING
+    INTERNAL STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING
         IF rdd == NULL .OR. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase) .OR. ;
             (LOGIC)rdd:Info(DBI_ISREADONLY, NULL) .OR. !String.IsNullOrEmpty(SqlTableCatalog.GetLinkedCatalogPath(rdd))
             THROW Error{"Expected a writable, open, free DBFVFP work area"}
@@ -124,7 +117,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     // Capture cursor-only metadata before closing the original work area.
     // Publish the recovery action before changing the delete-on-close flag.
-    PRIVATE STATIC METHOD SuspendMutationArea(rdd AS IRdd, restoreArea OUT System.Action, ;
+    INTERNAL STATIC METHOD SuspendMutationArea(rdd AS IRdd, restoreArea OUT System.Action, ;
         temporaryPath OUT STRING, capturedRules OUT DatabasePropertyCollection) AS VOID
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
         LOCAL candidateTags := NULL AS HashSet<STRING>
@@ -179,69 +172,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlTableFiles.CloseOwned(rdd)
         RETURN
 
-    PRIVATE STATIC METHOD SuspendTrackedArea(rdd AS IRdd, closed AS List<Action>) AS VOID
-        LOCAL restore := NULL AS Action
-        TRY
-            SuspendMutationArea(rdd, OUT restore, OUT VAR _, OUT VAR _)
-        FINALLY
-            IF restore != NULL
-                closed:Add(restore)
-            ENDIF
-        END TRY
-        RETURN
-
     INTERNAL STATIC METHOD CloseMutationArea(aliasName AS STRING, path := NULL AS STRING) AS VOID
         SqlTableFiles.CloseOwned(IIF(path == NULL, SqlWorkarea.TryGetRdd(aliasName), SqlDatabaseAdapter.MatchingArea(aliasName, path)))
         RETURN
-
-    PRIVATE STATIC METHOD RecoverTableMutation(command AS STRING, failure AS Exception, swap AS SqlTableFileSwap, ;
-        stageAlias AS STRING, targetAlias AS STRING, opening AS LOGIC, restorePrevious AS System.Action, ;
-        areaScope AS SqlWorkAreaScope, closed := NULL AS List<Action>) AS VOID
-        IF swap != NULL .AND. swap:Committed
-            RETURN
-        ENDIF
-        VAR errors := List<Exception>{}
-        TryMutationRecovery({ => CloseMutationArea(stageAlias, swap?:NewFile) }, errors)
-        IF opening
-            TryMutationRecovery({ => CloseMutationArea(targetAlias, swap?:OldFile) }, errors)
-        ENDIF
-        IF swap != NULL .AND. (errors:Count == 0 .OR. swap:Durable)
-            TryMutationRecovery({ => swap:Rollback() }, errors, FALSE)
-        ELSEIF swap != NULL
-            swap:ReportBackups(errors)
-        ENDIF
-        IF errors:Count == 0 .AND. !DbTransactionManager.DecisionPending
-            TryMutationRecovery(restorePrevious, errors)
-            IF closed != NULL
-                FOREACH VAR restore IN closed
-                    TryMutationRecovery(restore, errors)
-                NEXT
-            ENDIF
-        ENDIF
-        IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
-            TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors, FALSE)
-        ENDIF
-        TryMutationRecovery({ => areaScope:Restore() }, errors)
-        IF errors:Count != 0
-            errors:Insert(0, failure)
-            THROW AggregateException{command + " recovery failed", errors}
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD TryMutationRecovery(action AS System.Action, errors AS List<Exception>, retryAction := TRUE AS LOGIC) AS VOID
-        IF action != NULL
-            TRY
-                IF retryAction
-                    SqlTableFileSwap.Retry(action)
-                ELSE
-                    action()
-                ENDIF
-            CATCH failure AS Exception
-                errors:Add(failure)
-            END TRY
-        ENDIF
-        RETURN
-
 END CLASS
 
 END NAMESPACE

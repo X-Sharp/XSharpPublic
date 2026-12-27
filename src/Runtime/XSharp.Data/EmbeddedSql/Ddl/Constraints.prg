@@ -263,7 +263,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FINALLY
             TRY
                 IF opened
-                    CloseMutationArea(aliasName, path)
+                    SqlTableMutation.CloseMutationArea(aliasName, path)
                 ENDIF
             FINALLY
                 scope:Restore()

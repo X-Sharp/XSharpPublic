@@ -171,12 +171,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         FINALLY
             TRY
                 IF targetOpened
-                    SqlEngine.CloseMutationArea(targetAlias, targetPath)
+                    SqlTableMutation.CloseMutationArea(targetAlias, targetPath)
                 ENDIF
             FINALLY
                 TRY
                     IF sourceOpened
-                        SqlEngine.CloseMutationArea(sourceAlias, sourcePath)
+                        SqlTableMutation.CloseMutationArea(sourceAlias, sourcePath)
                     ENDIF
                 FINALLY
                     RuntimeState.AutoOrder := savedAutoOrder

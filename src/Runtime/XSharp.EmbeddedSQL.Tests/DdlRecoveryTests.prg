@@ -72,6 +72,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             XunitAssert.Equal(73, worker:Finish())
             RETURN
 
+        [Theory, InlineData("alter.copy"), InlineData("alter.open")];
+        PUBLIC METHOD ClosedAlterTarget(stepName AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                DbCloseArea()
+                CREATE CURSOR ddl_caller (id I)
+                INSERT INTO ddl_caller VALUES (17)
+                VAR caller := RuntimeState.Workareas:CurrentWorkarea
+                TRY
+                    Install({ op, fileName =>
+                        IF op == stepName
+                            THROW IOException{"Closed target " + op}
+                        ENDIF
+                    })
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("alter") })
+                    XunitAssert.Contains("Closed target " + stepName, failure:ToString())
+                FINALLY
+                    Install(NULL)
+                END TRY
+                XunitAssert.Same(caller, RuntimeState.Workareas:CurrentWorkarea)
+                XunitAssert.Equal(17, (INT)FieldGet(1))
+                XunitAssert.False(Used("ddlrows"))
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQL*"))
+                ExecuteChange("alter")
+                DbSelectArea("ddlrows")
+                XunitAssert.Equal(4, (INT)FCount())
+                XunitAssert.Equal(2, (INT)RecCount())
+                XunitAssert.True(Seek(1, "ddlrows", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD AlterPreservesStructuralIndexFlag(durable AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

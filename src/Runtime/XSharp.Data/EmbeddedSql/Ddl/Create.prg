@@ -207,7 +207,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR cAlias := oTable:Name
             VAR areaScope := SqlWorkAreaScope.Capture()
             LOCAL cFullPath := SqlTableFiles.ResolveTablePath(cTable) AS STRING
-            CheckAbsentCompanion(cFullPath)
+            SqlTableMutation.CheckAbsentCompanion(cFullPath)
             DbTableFileSwap.CheckCompanions(cFullPath)
             LOCAL initialized := FALSE AS LOGIC
             LOCAL ownsAlias := FALSE AS LOGIC
@@ -218,17 +218,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR previous := SqlWorkarea.TryGetRdd(cAlias)
                 IF previous != NULL
                     IF SqlCommandPolicy.RequiresFreeTables
-                        VAR previousPath := CheckSchemaTarget(previous, TRUE, FALSE)
+                        VAR previousPath := SqlTableMutation.CheckSchemaTarget(previous, TRUE, FALSE)
                         DbTableFileSwap.CheckRegistration(previousPath, NULL)
                     ENDIF
-                    SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
+                    SqlTableMutation.SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
                 ownsAlias := TRUE
                 IF !SqlTableFiles.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE, IIF(oTable:HasCodePage, oTable:CodePage, -1))
                     SqlWorkarea.ThrowRddError("CREATE CURSOR", cAlias)
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
-                CloseMutationArea(cAlias, cFullPath)
+                SqlTableMutation.CloseMutationArea(cAlias, cFullPath)
 
                 IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, cFullPath, cAlias, FALSE, FALSE)
                     THROW Error{"Could not reopen " + cTable}
@@ -294,7 +294,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"NAME requires a database table"}
             ENDIF
             table:Free := TRUE
-            CheckNewTable(path, aliasName, driver:SwapMemoExtension)
+            SqlTableMutation.CheckNewTable(path, aliasName, driver:SwapMemoExtension)
         ENDIF
         VAR database := SqlCommandPolicy.ActiveDatabase
         IF database != NULL .AND. !table:Free
@@ -326,18 +326,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         DbTableFileSwap.CheckRegistration(path, NULL)
         aliasName := SqlDatabaseAdapter.DestinationAlias(aliasName, path)
         VAR relations := ResolveCreateRelations(database, keys, tableName)
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR token := SqlTemporaryNames.NewToken()
+        VAR publication := SqlTablePublication{}
         IF driver != SqlTableDriver.Vfp .AND. (table:HasCodePage .OR. keys:Count != 0)
             THROW Error{"Explicit CODEPAGE and SQL keys require DBFVFP"}
         ENDIF
         VAR columns := driver:PrepareFields(fields)
-        VAR swap := SqlTableFileSwap{path, driver:SwapMemoExtension, token, "_SQLCREATE"}
-        VAR stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLCREATE", token)
-        LOCAL restorePrevious := NULL AS System.Action
-        LOCAL oldTemporaryPath := "" AS STRING
-        LOCAL opening := FALSE AS LOGIC
         TRY
+            VAR swap := publication:Stage(path, driver:SwapMemoExtension, "SQLCREATE")
+            VAR stageAlias := publication:StageAlias
             IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
                 SqlWorkarea.ThrowRddError("CREATE TABLE", table:Name)
             ENDIF
@@ -350,16 +346,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF swap:Durable .AND. keys:Count != 0
                 CreateSqlTags(staged, swap:NewFile, keys)
             ENDIF
-            CloseMutationArea(stageAlias, swap:NewFile)
+            SqlTableMutation.CloseMutationArea(stageAlias, swap:NewFile)
 
-            IF !SqlCommandPolicy.RequiresFreeTables
-                VAR previous := SqlWorkarea.TryGetRdd(aliasName)
-                IF previous != NULL
-                    SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
-                ENDIF
-            ENDIF
-            InstallNewTable(swap, IIF(table:Free, NULL, database), path, aliasName)
-            opening := TRUE
+            publication:SuspendPrevious(aliasName)
+            publication:Install(IIF(table:Free, NULL, database), aliasName)
             LOCAL openResult := { =>
                 OpenCreatedTable(table, path, aliasName, driver)
                 SqlTableFileSwap.Check("create.open", path)
@@ -374,14 +364,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 openResult()
             ENDIF
-            swap:CommitBackups(SqlWorkarea.TryGetRdd(aliasName))
-            IF !String.IsNullOrEmpty(oldTemporaryPath) .AND. ;
-                !String.Equals(path, oldTemporaryPath, StringComparison.OrdinalIgnoreCase)
-                SqlTableFiles.CloseAndDeleteCursor("", oldTemporaryPath)
-            ENDIF
+            publication:Commit(aliasName)
         CATCH failure AS Exception
-            RecoverTableMutation("CREATE TABLE", failure, swap, stageAlias, aliasName, ;
-                opening, restorePrevious, areaScope)
+            publication:Recover("CREATE TABLE", failure, aliasName)
             THROW
         END TRY
         RETURN

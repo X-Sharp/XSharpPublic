@@ -30,13 +30,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-        VAR areaScope := SqlWorkAreaScope.Capture()
+        VAR publication := SqlTablePublication{}
         LOCAL oldFile := "" AS STRING
-        LOCAL tempAlias := "" AS STRING
-        LOCAL fileSwap := NULL AS SqlTableFileSwap
-        LOCAL restorePrevious := NULL AS System.Action
         LOCAL opened := FALSE AS LOGIC
-        LOCAL opening := FALSE AS LOGIC
         LOCAL targetAlias := "" AS STRING
 
         TRY
@@ -55,7 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 DbTransactionManager.ThrowIfInTransaction("ALTER TABLE")
             ENDIF
             IF SqlCommandPolicy.RequiresFreeTables
-                CheckSchemaTarget(oRdd, TRUE, TRUE)
+                SqlTableMutation.CheckSchemaTarget(oRdd, TRUE, TRUE)
             ENDIF
             LOCAL column := table:ColumnInfo AS FoxColumnContext
             VAR linkedDbc := ValidateAlterTableLinkedDbc(oRdd)
@@ -93,9 +89,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL)
             LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
-            LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
-            tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
-
             VAR wasTemporary := oRdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
             IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. ;
                (change:WriteProperties != NULL .OR. table:ChangeDefault .OR. table:ChangeCheck)
@@ -103,28 +96,19 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     "CHECK and DEFAULT require a database table or cursor")
             ENDIF
 
-            SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR _, OUT VAR recordRules)
-            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart, "_SQLALT", !wasTemporary}
+            VAR recordRules := publication:StageAlter(oldFile, memoExt, oRdd, wasTemporary)
             USING VAR reservation := DbSchemaChange.ReserveTarget(oldFile)
-            StageAlteredTable(fileSwap, change, tempAlias, codePage, index)
-            fileSwap:Prepare(IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbcManager.ActiveDatabase))
-            fileSwap:InstallStagedFiles()
-            opening := TRUE
+            StageAlteredTable(publication:Swap, change, publication:StageAlias, codePage, index)
+            publication:Install(IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbcManager.ActiveDatabase), targetAlias)
             SyncAlteredTableMetadata(change, targetAlias, oldFile, linkedDbc, index, oldFields, wasTemporary, recordRules)
-            fileSwap:CommitBackups(SqlWorkarea.TryGetRdd(targetAlias))
-            areaScope:Restore()
+            publication:Commit(targetAlias)
+            publication:AreaScope:Restore()
             RETURN TRUE
         CATCH failure AS Exception
-            IF fileSwap != NULL .AND. fileSwap:Committed
+            IF publication:Swap?:Committed == TRUE
                 THROW
             ENDIF
-            IF opened
-                restorePrevious := NULL
-                opening := TRUE
-            ENDIF
-            RecoverTableMutation("ALTER TABLE", failure, fileSwap, tempAlias, ;
-                IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), ;
-                opening, restorePrevious, areaScope)
+            publication:Recover("ALTER TABLE", failure, IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), opened)
             // The CDX sort writer wraps candidate violations in ERDD_SORT_END.
             IF failure IS RddError .AND. failure:GetBaseException() IS Error VAR cause .AND. ;
                (SqlErrorCode)cause:SubCode == SqlErrorCode.IndexUniquenessViolation
@@ -282,7 +266,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     CreateSqlTags(staged, fileSwap:NewFile, List<FoxKeyContext>{} { key })
                 ENDIF
             FINALLY
-                CloseMutationArea(tempAlias, fileSwap:NewFile)
+                SqlTableMutation.CloseMutationArea(tempAlias, fileSwap:NewFile)
             END TRY
             fileSwap:SyncStagedIndex()
         ENDIF
@@ -301,7 +285,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR reopened := SqlWorkarea.GetRddRequired(targetAlias, "altered table")
                 SqlTableCatalog.WriteRelativeBacklink(reopened, linkedDbc)
             FINALLY
-                CloseMutationArea(targetAlias, oldFile)
+                SqlTableMutation.CloseMutationArea(targetAlias, oldFile)
             END TRY
 
             VAR database := DbcManager.ActiveDatabase

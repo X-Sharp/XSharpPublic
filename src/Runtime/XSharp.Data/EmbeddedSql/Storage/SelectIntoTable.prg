@@ -39,13 +39,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL openedTargetDbc := FALSE AS LOGIC
         LOCAL previousDbc := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
         LOCAL switchedDbc := FALSE AS LOGIC
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL swap := NULL AS SqlTableFileSwap
-        LOCAL stageAlias := "" AS STRING
-        LOCAL targetOpening := FALSE AS LOGIC
+        VAR publication := SqlTablePublication{}
         LOCAL statementFailure := NULL AS Exception
         LOCAL alternatePath := "" AS STRING
-        VAR closedAreas := List<System.Action>{}
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
         LOCAL openAlias := longTableName AS STRING
 
@@ -57,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     openAlias := longTableName
                 ENDIF
             ENDIF
-            CheckNewTable(tablePath, openAlias, driver:SwapMemoExtension)
+            SqlTableMutation.CheckNewTable(tablePath, openAlias, driver:SwapMemoExtension)
             openAlias := SqlDatabaseAdapter.DestinationAlias(openAlias, tablePath)
             DbSchemaChange.CheckPending(tablePath)
             SqlTableCatalog.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)
@@ -101,10 +97,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
 
-            VAR token := SqlTemporaryNames.NewToken()
             VAR columns := driver:PrepareFields(fieldList)
-            swap := SqlTableFileSwap{tablePath, driver:SwapMemoExtension, token, "_SQLSEL"}
-            stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
+            VAR swap := publication:Stage(tablePath, driver:SwapMemoExtension, "SQLSEL")
+            VAR stageAlias := publication:StageAlias
             IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias)
                 THROW Error{"Could not stage SELECT INTO TABLE target: " + tablePath}
             ENDIF
@@ -113,23 +108,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             driver:CheckStagedMemo(targetRdd, swap:NewFile)
             CopyTableRows(cursorRdd, targetRdd, fieldList)
             SqlTableFiles.CloseOwned(targetRdd)
-            IF !SqlCommandPolicy.RequiresFreeTables
-                FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
-                    VAR rdd := RuntimeState.Workareas:GetRDD(area)
-                    IF rdd == NULL
-                        LOOP
-                    ENDIF
-                    VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
-                    IF !String.Equals(rdd:Alias, openAlias, StringComparison.OrdinalIgnoreCase) .AND. ;
-                        !String.Equals(path, tablePath, StringComparison.OrdinalIgnoreCase) .AND. ;
-                        (String.IsNullOrEmpty(alternatePath) .OR. !String.Equals(path, alternatePath, StringComparison.OrdinalIgnoreCase))
-                        LOOP
-                    ENDIF
-                    SuspendTrackedArea(rdd, closedAreas)
-                NEXT
-            ENDIF
-            InstallNewTable(swap, targetDbc, tablePath, openAlias, alternatePath)
-            targetOpening := TRUE
+            publication:SuspendDestinations(openAlias, alternatePath)
+            publication:Install(targetDbc, openAlias, alternatePath)
             IF targetDbc != NULL_OBJECT
                 XSharp.RDD.DbcManager.Activate(targetDbc)
                 switchedDbc := TRUE
@@ -138,14 +118,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 OpenSelectTableDestination(tablePath, openAlias, "", driver)
             ENDIF
-            swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
+            publication:Commit(openAlias)
             SetSqlTally(rowCount)
         CATCH failure AS Exception
             statementFailure := failure
             TRY
-                // Recovery owns stage cleanup, including retries and pending transaction checks.
-                RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
-                    targetOpening, NULL, areaScope, closedAreas)
+                publication:Recover("SELECT INTO TABLE", failure, openAlias)
             CATCH recovery AS Exception
                 statementFailure := recovery
                 THROW
@@ -252,7 +230,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 END TRY
             FINALLY
                 TRY
-                    CloseMutationArea(alternateAlias, alternatePath)
+                    SqlTableMutation.CloseMutationArea(alternateAlias, alternatePath)
                 FINALLY
                     scope:Restore()
                 END TRY

@@ -4272,6 +4272,15 @@
         <summary>Allow embedded SQL to build statement-local in-memory indexes on this thread. Defaults to FALSE.</summary>
         <remarks>SET OPTIMIZE must be enabled. With SqlOptimizeExpressionIndexes, opaque keys may be evaluated early or more often.</remarks>
     </RuntimeState.SqlOptimizeTemporaryIndexes>
+    <RuntimeState.SqlOptimizeTemporaryDiskIndexes>
+        <summary>Allow statement-local disk indexes on this thread when SqlOptimizeTemporaryIndexes is enabled. Defaults to FALSE.</summary>
+    </RuntimeState.SqlOptimizeTemporaryDiskIndexes>
+    <RuntimeState.SqlTemporaryIndexMemoryLimit>
+        <summary>Estimated temporary index memory budget per statement in bytes. Defaults to 16 MiB. Zero disables temporary indexes.</summary>
+    </RuntimeState.SqlTemporaryIndexMemoryLimit>
+    <RuntimeState.SqlTemporaryIndexDiskLimit>
+        <summary>Scratch file budget per statement in bytes. Defaults to 1 GiB. Zero disables disk indexes.</summary>
+    </RuntimeState.SqlTemporaryIndexDiskLimit>
     <RuntimeState.SqlOptimizeExpressionIndexes>
         <summary>Allow embedded SQL to use matching complex index expressions on the current thread. Defaults to false.</summary>
         <remarks>Enable only when index expressions are stable, have no side effects and agree with SQL evaluation.</remarks>

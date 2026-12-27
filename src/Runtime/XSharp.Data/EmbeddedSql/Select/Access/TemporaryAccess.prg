@@ -33,10 +33,10 @@ INTERNAL SEALED CLASS SqlTemporaryRanges
         RETURN TRUE
 
     INTERNAL METHOD Probe(index AS SqlTemporaryIndex) AS RecordBitmap
-        VAR result := RecordBitmap{}{Length := index:Order:Length}
+        VAR result := RecordBitmap{}{Length := index:Count}
         FOREACH VAR span IN SELF:Bounds
             VAR lo := 1
-            VAR hi := index:Order:Length + 1
+            VAR hi := index:Count + 1
             VAR op := span:Op
             IF op != XTokenType.LT .AND. op != XTokenType.LTE
                 lo := index:Boundary(1, span:Value, op == XTokenType.GT, lo, hi)
@@ -45,7 +45,7 @@ INTERNAL SEALED CLASS SqlTemporaryRanges
                 hi := index:Boundary(1, IIF(IsNil(span:Upper), span:Value, span:Upper), op != XTokenType.LT, lo, hi)
             ENDIF
             FOR VAR i := lo TO hi - 1
-                result:SetMatchState(index:Order[i], RecordBitmap.RecordMatchState.Match)
+                result:SetMatchState(index:SlotAt(i), RecordBitmap.RecordMatchState.Match)
             NEXT
         NEXT
         Interlocked.Add(REF SqlOptimizationDiagnostics.TemporaryIndexProbes, SELF:Bounds:Count)
@@ -180,9 +180,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF bitmap != NULL
             VAR found := 0
             limit := 0
-            DO WHILE limit < index:Order:Length .AND. found < output:MaxRecords
+            DO WHILE limit < index:Count .AND. found < output:MaxRecords
                 limit++
-                IF bitmap:GetMatchState(index:Order[limit]) == RecordBitmap.RecordMatchState.Match
+                IF bitmap:GetMatchState(index:SlotAt(limit)) == RecordBitmap.RecordMatchState.Match
                     found++
                 ENDIF
             ENDDO

@@ -84,6 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR derivedScope := SqlDerivedTableScope{sourceContext}
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE}
         VAR previousTally := RuntimeState.Tally
+        VAR storage := SqlTemporaryStorage.BeginStatement()
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF !updating .AND. deleteContext:JoinList:Count != 0
@@ -108,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, NULL, NULL, storage)
         END TRY
 END CLASS
 END NAMESPACE

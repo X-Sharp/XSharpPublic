@@ -299,6 +299,37 @@ BEGIN NAMESPACE XSharp.Core.Tests
         END METHOD
 
         [Fact];
+        PUBLIC METHOD TemporaryDiskIndexes_AreThreadLocal() AS VOID
+            VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+            VAR memoryLimit := RuntimeState.SqlTemporaryIndexMemoryLimit
+            VAR diskLimit := RuntimeState.SqlTemporaryIndexDiskLimit
+            VAR defaults := FALSE
+            TRY
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 0
+                RuntimeState.SqlTemporaryIndexDiskLimit := (INT64)4000000 * 1024
+                Assert.Throws<ArgumentOutOfRangeException>({ => RuntimeState.SqlTemporaryIndexDiskLimit := -1 })
+                Assert.Throws<ArgumentOutOfRangeException>({ => RuntimeState.SqlTemporaryIndexMemoryLimit := -1 })
+                VAR worker := Thread{ThreadStart{ { =>
+                    defaults := !RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. ;
+                        RuntimeState.SqlTemporaryIndexMemoryLimit == 16 * 1024 * 1024 .AND. ;
+                        RuntimeState.SqlTemporaryIndexDiskLimit == 1024 * 1024 * 1024
+                    RuntimeState.SqlTemporaryIndexDiskLimit := 0
+                }}}
+                worker:Start()
+                Assert.True(worker:Join(10000))
+                Assert.True(defaults)
+                Assert.True(RuntimeState.SqlOptimizeTemporaryDiskIndexes)
+                Assert.True(RuntimeState.SqlTemporaryIndexMemoryLimit == 0)
+                Assert.True(RuntimeState.SqlTemporaryIndexDiskLimit == (INT64)4000000 * 1024)
+            FINALLY
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                RuntimeState.SqlTemporaryIndexMemoryLimit := memoryLimit
+                RuntimeState.SqlTemporaryIndexDiskLimit := diskLimit
+            END TRY
+        END METHOD
+
+        [Fact];
         PUBLIC METHOD LastRddError_IsThreadLocalAcrossDataSessions() AS VOID
             VAR original := RuntimeState.LastRddError
             VAR session := RuntimeState.DataSession

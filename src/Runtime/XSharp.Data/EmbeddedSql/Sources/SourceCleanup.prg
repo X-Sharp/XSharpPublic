@@ -13,8 +13,14 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ReleaseSqlSources(statementFailure AS Exception, sources AS SqlSourceWorkAreaScope, ;
         derived AS SqlDerivedTableScope, area AS SqlWorkAreaScope, restoreArea := TRUE AS LOGIC, ;
-        opened := NULL AS List<SqlOwnedCursor>, reads := NULL AS IDisposable) AS VOID
+        opened := NULL AS List<SqlOwnedCursor>, reads := NULL AS IDisposable, ;
+        storage := NULL AS SqlTemporaryStorage) AS VOID
         LOCAL failures := NULL AS List<Exception>
+        TRY
+            storage?:Dispose()
+        CATCH failure AS Exception
+            SqlCleanup.RecordFailure(REF failures, failure)
+        END TRY
         IF opened != NULL
             SqlTableFiles.CloseSources(opened, REF failures)
         ENDIF

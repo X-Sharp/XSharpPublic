@@ -33,7 +33,7 @@ INTERNAL SEALED CLASS SqlTemporaryLookup
     INTERNAL METHOD FindMatches() AS List<LONG>
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexProbes)
         VAR lo := 1
-        VAR hi := SELF:Index:Order:Length + 1
+        VAR hi := SELF:Index:Count + 1
         FOREACH VAR bound IN SELF:Bounds
             VAR val := bound:Outer:Value()
             IF SqlExpressionPlan.IsUnknown(val)

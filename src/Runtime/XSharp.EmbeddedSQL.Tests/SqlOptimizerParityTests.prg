@@ -74,6 +74,35 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryIndexStatementBudget() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                VAR memoryLimit := RuntimeState.SqlTemporaryIndexMemoryLimit
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    VAR join := "FROM ti_left a JOIN ti_right b ON b.Id >= a.Id AND b.Id < a.Hi"
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := 0
+                    VerifyTemporary(join, 128, FALSE)
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := 8000
+                    VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    VAR query := "SELECT COUNT(*) AS hits " + join
+                    __SqlSelect(query + " UNION ALL " + query + " INTO CURSOR ti_out")
+                    Check.Equal(2, (INT)RecCount())
+                    Check.Equal(128, (INT)FieldGet(1))
+                    DbGoBottom()
+                    Check.Equal(128, (INT)FieldGet(1))
+                    USE IN ti_out
+                    Check.Equal(before + 1, SqlOptimizationCount("TemporaryIndexBuilds"))
+                    VerifyTemporary(join, 128)
+                FINALLY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := memoryLimit
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryIndexKeys() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes

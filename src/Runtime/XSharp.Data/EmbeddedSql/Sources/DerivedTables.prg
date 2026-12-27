@@ -59,7 +59,7 @@ INTERNAL CLASS SqlDerivedTableScope
             TRY
                 derivedQuery:TargetCursor := cursorName
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DerivedTableExecutions)
-                SqlEngine.ExecuteSelect(derivedQuery)
+                SqlEngine.ExecuteSelect(derivedQuery, NULL, NULL, NULL, NULL, TRUE)
             FINALLY
                 derivedQuery:TargetCursor := originalTarget
             END TRY

@@ -73,13 +73,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, subquery AS SqlSubqueryCursorExecution, ;
         outerScope := NULL AS SqlCorrelationScope, resolvedLongFieldNames := NULL AS List<STRING>, ;
-        unionOutput := NULL AS SqlSelectOutputPlan) AS VOID
+        unionOutput := NULL AS SqlSelectOutputPlan, nested := FALSE AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !HasUnorderedTop(selectCtx)}
         VAR rootSelect := !DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
         VAR reads := DbStatementReads.BeginSelect()
+        VAR storage := SqlTemporaryStorage.BeginStatement(nested .OR. subquery != NULL)
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF outerScope == NULL
@@ -102,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             areaScope:Restore()
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, reads)
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, reads, storage)
         END TRY
         RETURN
 

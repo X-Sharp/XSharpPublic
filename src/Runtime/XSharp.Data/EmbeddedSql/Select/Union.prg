@@ -58,7 +58,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     branch:TargetDatabase := selectCtx:TargetDatabase
                 ENDIF
                 VAR output := IIF(capture, SqlSelectOutputPlan{} { UnionBranch := TRUE }, NULL)
-                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output)
+                ExecuteSelect(branch, NULL, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL), output, TRUE)
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 cursors:Add(SqlOwnedCursor{branchRdd})
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)

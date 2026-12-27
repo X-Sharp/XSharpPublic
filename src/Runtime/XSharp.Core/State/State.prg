@@ -537,6 +537,29 @@ CLASS XSharp.RuntimeState
     PUBLIC STATIC PROPERTY SqlOptimizeTemporaryIndexes AS LOGIC ;
         GET GetInstance():_sqlOptimizeTemporaryIndexes ;
         SET GetInstance():_sqlOptimizeTemporaryIndexes := value
+    PRIVATE _sqlOptimizeTemporaryDiskIndexes AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeTemporaryDiskIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlOptimizeTemporaryDiskIndexes AS LOGIC ;
+        GET GetInstance():_sqlOptimizeTemporaryDiskIndexes ;
+        SET GetInstance():_sqlOptimizeTemporaryDiskIndexes := value
+
+    PRIVATE _sqlTemporaryIndexMemoryLimit := 16 * 1024 * 1024 AS INT64
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTemporaryIndexMemoryLimit/*" />
+    PUBLIC STATIC PROPERTY SqlTemporaryIndexMemoryLimit AS INT64 ;
+        GET GetInstance():_sqlTemporaryIndexMemoryLimit ;
+        SET GetInstance():_sqlTemporaryIndexMemoryLimit := ValidateIndexLimit(value)
+
+    PRIVATE _sqlTemporaryIndexDiskLimit := 1024 * 1024 * 1024 AS INT64
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTemporaryIndexDiskLimit/*" />
+    PUBLIC STATIC PROPERTY SqlTemporaryIndexDiskLimit AS INT64 ;
+        GET GetInstance():_sqlTemporaryIndexDiskLimit ;
+        SET GetInstance():_sqlTemporaryIndexDiskLimit := ValidateIndexLimit(value)
+
+    PRIVATE STATIC METHOD ValidateIndexLimit(bytes AS INT64) AS INT64
+        IF bytes < 0
+            THROW ArgumentOutOfRangeException{nameof(bytes)}
+        ENDIF
+        RETURN bytes
 
     PRIVATE _sqlOptimizeExpressionIndexes AS LOGIC
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeExpressionIndexes/*" />

@@ -73,6 +73,86 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD WithDiskIndexes(work AS Action) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+                VAR memoryLimit := RuntimeState.SqlTemporaryIndexMemoryLimit
+                VAR diskLimit := RuntimeState.SqlTemporaryIndexDiskLimit
+                VAR delta := RuntimeState.FloatDelta
+                TRY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
+                    RuntimeState.SqlTemporaryIndexDiskLimit := 1024 * 1024
+                    RuntimeState.FloatDelta := 0
+                    TemporarySources()
+                    CREATE CURSOR ti_large (Id I, Seq I, Code C(64), Stamp D, Opt I NULL, Num N(8,2), Amt Y, Moment T, Flag L)
+                    FOR VAR i := 1 TO 2048
+                        VAR id := (2048 - i) % 64 + 1
+                        VAR code := id:ToString("D4")
+                        VAR stamp := {^2025-01-01} + id
+                        VAR moment := DToT(stamp)
+                        INSERT INTO ti_large VALUES (id, i, code, stamp, IIF(id == 1, NULL, id), id, id, moment, id <= 32)
+                    NEXT
+                    work()
+                FINALLY
+                    RuntimeState.FloatDelta := delta
+                    RuntimeState.SqlTemporaryIndexDiskLimit := diskLimit
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := memoryLimit
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryDiskIndexRuns() AS VOID
+            WithDiskIndexes({ =>
+                VAR join := "FROM ti_left a JOIN ti_large b ON "
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                VAR merges := SqlOptimizationCount("TemporaryMerges")
+                FOREACH VAR col IN <STRING>{"Id", "Num", "Amt"}
+                    VerifyTemporary(join + "a.Id <= b." + col + " AND b." + col + " < a.Hi", 2048)
+                NEXT
+                VerifyTemporary(join + "a.Stamp <= b.Stamp AND b.Stamp <= a.Stamp", 2048)
+                VerifyTemporary(join + "a.Stamp <= b.Moment AND b.Moment <= a.Stamp", 2048)
+                VerifyTemporary(join + "a.Opt <= b.Opt AND b.Opt <= a.Opt", 2016)
+                VerifyTemporary(join + "a.Code <= b.Code AND b.Code <= a.Code", 2048)
+                Check.Equal(before + 7, SqlOptimizationCount("TemporaryDiskBuilds"))
+                Check.True(SqlOptimizationCount("TemporaryMerges") > merges + 7)
+                // Spill on actual string width even though the row count fits in memory.
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 196608
+                VerifyTemporary(join + "a.Code <= b.Code AND b.Code <= a.Code", 2048)
+                Check.Equal(before + 8, SqlOptimizationCount("TemporaryDiskBuilds"))
+                VerifyTemporary(join + "a.Id <= b.Id AND b.Id < a.Hi", 2048)
+                Check.Equal(before + 8, SqlOptimizationCount("TemporaryDiskBuilds"))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryDiskIndexLimits() AS VOID
+            WithDiskIndexes({ =>
+                VAR join := "FROM ti_left a JOIN ti_large b ON a.Id <= b.Id AND b.Id < a.Hi"
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := FALSE
+                VerifyTemporary(join, 2048, FALSE)
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                VerifyTemporary(join, 2048, FALSE)
+                RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                RuntimeState.SqlTemporaryIndexDiskLimit := 0
+                VerifyTemporary(join, 2048, FALSE)
+                // A run fits, but its merge output cannot coexist with all inputs.
+                RuntimeState.SqlTemporaryIndexDiskLimit := 2048 * 9
+                VerifyTemporary(join, 2048, FALSE)
+                Check.Equal(before, SqlOptimizationCount("TemporaryDiskBuilds"))
+                RuntimeState.SqlTemporaryIndexDiskLimit := 2048 * 18
+                VerifyTemporary(join, 2048)
+                Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskBuilds"))
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD TemporaryIndexStatementBudget() AS VOID
             WithOptimizer(FALSE, TRUE, { =>

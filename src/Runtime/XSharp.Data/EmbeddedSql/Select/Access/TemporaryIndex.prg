@@ -64,6 +64,15 @@ INTERNAL ABSTRACT CLASS SqlTemporaryIndex
         ENDIF
         RETURN IIF(SqlExpressionPlan.CompareValues(a, b, XTokenType.GT) == SqlTriState.True, 1, 0)
 
+    INTERNAL STATIC METHOD CompareKeys(a AS USUAL[], b AS USUAL[], descending AS LOGIC[]) AS INT
+        FOR VAR i := 1 TO a:Length
+            VAR cmp := CompareValue(a[i], b[i], descending != NULL)
+            IF cmp != 0
+                RETURN IIF(descending != NULL .AND. descending[i], -cmp, cmp)
+            ENDIF
+        NEXT
+        RETURN 0
+
     INTERNAL METHOD Collect(lo AS INT, hi AS INT, rows AS List<LONG>, ordered := FALSE AS LOGIC) AS VOID
         rows:Clear()
         IF !ordered .AND. hi - lo > (SELF:Count >> 3)
@@ -110,46 +119,89 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
     INTERNAL OVERRIDE METHOD SlotAt(ordinal AS INT) AS INT
         RETURN SELF:Order[ordinal]
 
-    INTERNAL METHOD Build(plans AS IList<SqlExpressionPlan>, position AS Action<INT>, budget AS INT64) AS LOGIC
-        LOCAL kinds := DWORD[]{plans:Count} AS DWORD[]
+    INTERNAL METHOD TakeKeys(slot AS INT, keys AS USUAL[]) AS VOID
+        FOR VAR i := 1 TO keys:Length
+            keys[i] := SELF:_values[i][slot]
+            SELF:_values[i][slot] := NIL
+        NEXT
+        RETURN
+
+    INTERNAL METHOD Build(plans AS IList<SqlExpressionPlan>, position AS Action<INT>, total AS INT, ;
+        budget AS INT64, sorter AS SqlExternalSorter, storage AS SqlTemporaryStorage) AS SqlTemporaryIndex
+        VAR kinds := DWORD[]{plans:Count}
         VAR widths := INT[]{plans:Count}
-        FOR VAR slot := 1 TO SELF:Count
+        VAR row := USUAL[]{plans:Count}
+        VAR used := 0
+        LOCAL encoded := 0 AS INT64
+        LOCAL largest := 0 AS INT64
+        VAR fixedBytes := SELF:Bytes
+        FOR VAR slot := 1 TO total
             position(slot)
-            SELF:Order[slot] := slot
+            LOCAL extra := 0 AS INT64
             FOR VAR i := 1 TO plans:Count
                 VAR val := plans[i - 1]:Value()
-                SELF:_values[i][slot] := val
+                row[i] := val
                 IF SqlExpressionPlan.IsUnknown(val)
                     LOOP
                 ENDIF
                 VAR kind := UsualType(val)
                 IF kinds[i] != 0 .AND. kinds[i] != kind
-                    RETURN FALSE
+                    RETURN NULL
                 ENDIF
                 IF val:IsString
                     VAR width := ((STRING)val):Length
                     // ANSI OFF prefix equality is not transitive across different lengths.
                     IF SELF:_descending == NULL .AND. kinds[i] != 0 .AND. widths[i] != width .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
-                        RETURN FALSE
+                        RETURN NULL
                     ENDIF
                     widths[i] := width
-                    SELF:Bytes += 24 + 2 * width
-                    IF SELF:Bytes > budget
-                        RETURN FALSE
-                    ENDIF
+                    extra += 24 + (INT64)2 * width
                 ELSEIF val:IsNumeric
                     IF (kind == __UsualType.Float .AND. RuntimeState.FloatDelta != 0) .OR. ;
                        Double.IsNaN((REAL8)val) .OR. Double.IsInfinity((REAL8)val)
-                        RETURN FALSE
+                        RETURN NULL
                     ENDIF
                 ELSEIF kind != __UsualType.Date .AND. kind != __UsualType.DateTime .AND. kind != __UsualType.Logic
-                    RETURN FALSE
+                    RETURN NULL
                 ENDIF
                 kinds[i] := kind
             NEXT
+            IF used == SELF:Count .OR. SELF:Bytes + extra > budget
+                IF sorter == NULL .OR. used == 0 .OR. fixedBytes + extra > budget
+                    RETURN NULL
+                ENDIF
+                System.Array.Sort<INT>(SELF:Order, 0, used, SELF)
+                IF !sorter:AddRun(SELF, used, slot - used - 1, encoded, largest)
+                    RETURN NULL
+                ENDIF
+                used := 0
+                encoded := 0
+                SELF:Bytes := fixedBytes
+            ENDIF
+            used++
+            SELF:Order[used] := used
+            FOR VAR i := 1 TO plans:Count
+                SELF:_values[i][used] := row[i]
+            NEXT
+            SELF:Bytes += extra
+            IF sorter != NULL
+                encoded += SqlTemporaryRecordCodec.Size(row)
+                largest := Math.Max(largest, 64 + 40 * plans:Count + extra)
+            ENDIF
         NEXT
-        System.Array.Sort<INT>(SELF:Order, SELF)
-        RETURN TRUE
+        System.Array.Sort<INT>(SELF:Order, 0, used, SELF)
+        IF used == total
+            RETURN SELF
+        ENDIF
+        IF !sorter:AddRun(SELF, used, total - used, encoded, largest)
+            RETURN NULL
+        ENDIF
+        VAR disk := SqlDiskTemporaryIndex{SELF:Source, SELF:Records, SELF:Keys, total, SELF:_descending}
+        IF !disk:Materialize(storage, sorter, largest, budget - fixedBytes)
+            RETURN NULL
+        ENDIF
+        Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBuilds)
+        RETURN disk
 
     PUBLIC METHOD Compare(a AS INT, b AS INT) AS INT
         VAR difference := SELF:CompareKeys(a, b)
@@ -184,7 +236,6 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
             ENDIF
         ENDDO
         RETURN lo
-
 END CLASS
 
 // Owned by an execution scope, never by reusable syntax or a work area.
@@ -203,14 +254,33 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
                 RETURN existing
             ENDIF
         NEXT
-        VAR bytes := (INT64)count * (12 + 40 * keys:Length)
-        IF SELF:_storage == NULL .OR. count < 64 .OR. bytes > SELF:_storage:Memory .OR. (descending == NULL .AND. ;
+        VAR rowBytes := 12 + 40 * keys:Length
+        IF SELF:_storage == NULL .OR. count < 64 .OR. (descending == NULL .AND. ;
            (probes < 16 .OR. (INT64)probes * count < 4096 .OR. probes < Math.Log(count, 2) * keys:Length))
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
             RETURN NULL
         ENDIF
-        VAR index := SqlMemoryTemporaryIndex{source, records, keys, count, descending}{Bytes := bytes}
-        IF !index:Build(plans, position, SELF:_storage:Memory)
+        VAR memory := SELF:_storage:Memory
+        VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. !SELF:_storage:Dml .AND. ;
+            SELF:_storage:Disk > 0 .AND. memory >= 65536 .AND. probes >= 64
+        VAR workspace := IIF(disk, Math.Min((INT64)262144, memory / 3), (INT64)0)
+        VAR budget := memory - workspace
+        VAR capacity := count
+        IF (INT64)count * rowBytes > budget
+            IF (INT64)count * rowBytes <= memory
+                disk := FALSE
+                budget := memory
+            ELSEIF !disk .OR. budget < 2 * rowBytes
+                Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
+                RETURN NULL
+            ELSE
+                capacity := (INT)(budget / (2 * rowBytes))
+            ENDIF
+        ENDIF
+        USING VAR sorter := IIF(disk, SqlExternalSorter{SELF:_storage, keys:Length, descending, workspace}, NULL)
+        VAR buffer := SqlMemoryTemporaryIndex{source, records, keys, capacity, descending}{Bytes := (INT64)capacity * rowBytes}
+        VAR index := buffer:Build(plans, position, count, budget, sorter, SELF:_storage)
+        IF index == NULL
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
             RETURN NULL
         ENDIF

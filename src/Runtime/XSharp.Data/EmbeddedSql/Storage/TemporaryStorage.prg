@@ -5,6 +5,9 @@
 //
 
 USING System
+USING System.Collections.Generic
+USING System.IO
+USING XSharp.Data.Query
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -15,17 +18,60 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     INTERNAL STATIC Current AS SqlTemporaryStorage
     PRIVATE _previous AS SqlTemporaryStorage
     INTERNAL Memory := RuntimeState.SqlTemporaryIndexMemoryLimit AS INT64
+    INTERNAL Dml AS LOGIC
     INTERNAL Disk := RuntimeState.SqlTemporaryIndexDiskLimit AS INT64
 
-    INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC) AS SqlTemporaryStorage
+    INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC, dml := FALSE AS LOGIC) AS SqlTemporaryStorage
         IF (nested .AND. Current != NULL) .OR. (Current == NULL .AND. !RuntimeState.SqlOptimizeTemporaryIndexes)
             RETURN NULL
         ENDIF
-        Current := SqlTemporaryStorage{}{_previous := Current}
+        Current := SqlTemporaryStorage{}{_previous := Current, Dml := dml}
         RETURN Current
+
+    PRIVATE _files AS List<SqlTemporaryFile>
+
+    INTERNAL METHOD CreateFile(bytes AS INT64) AS SqlTemporaryFile
+        IF bytes > SELF:Disk
+            RETURN NULL
+        ENDIF
+        SELF:_files ??= List<SqlTemporaryFile>{}
+        VAR result := SqlTemporaryFile{bytes}
+        SELF:_files:Add(result)
+        SELF:Disk -= bytes
+        SqlOptimizationDiagnostics.TemporaryPeakDisk := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakDisk, ;
+            RuntimeState.SqlTemporaryIndexDiskLimit - SELF:Disk)
+        RETURN result
+
+    INTERNAL METHOD Release(scratch AS SqlTemporaryFile) AS VOID
+        scratch:Stream:Dispose()
+        SELF:_files:Remove(scratch)
+        SELF:Disk += scratch:Bytes
+        RETURN
 
     PUBLIC METHOD Dispose() AS VOID
         Current := SELF:_previous
+        IF SELF:_files != NULL
+            LOCAL failures := NULL AS List<Exception>
+            FOREACH VAR scratch IN SELF:_files
+                TRY
+                    scratch:Stream:Dispose()
+                CATCH failure AS Exception
+                    SqlCleanup.RecordFailure(REF failures, failure)
+                END TRY
+            NEXT
+            SqlCleanup.ThrowFailures(failures, NULL)
+        ENDIF
+        RETURN
+END CLASS
+
+INTERNAL SEALED CLASS SqlTemporaryFile
+    INTERNAL INITONLY Stream AS FileStream
+    INTERNAL INITONLY Bytes AS INT64
+
+    INTERNAL CONSTRUCTOR(bytes AS INT64)
+        SELF:Bytes := bytes
+        SELF:Stream := FileStream{SqlTemporaryNames.NewTemporaryPath("xsql", ".tmp"), ;
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1024, FileOptions.DeleteOnClose}
         RETURN
 END CLASS
 END NAMESPACE

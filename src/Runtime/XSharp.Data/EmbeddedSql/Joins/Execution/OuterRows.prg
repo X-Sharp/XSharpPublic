@@ -129,7 +129,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             LOCAL rightSourceIndex := joinIndex + 1 AS INT
             VAR rightTableName := tableNames[joinIndex + 2]
             VAR step := SqlJoinStep{joinContext:Kind, joinBundle, joinIndex}
-            VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargets(selectCtx, joinIndex, runtimeState)
+            VAR outOfScopeTargets := SqlJoinSnapshot.ForStep(selectCtx, joinIndex, runtimeState)
             VAR rightBitmap := IIF(hasOuter, NULL, SqlCandidateBitmaps.ForTable(whereBitmaps, rightTableName))
             IF rightBitmap != NULL
                 hasPrefilteredSource := TRUE
@@ -143,7 +143,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             LOCAL rightRecords := NULL AS List<LONG>
             IF physicalRecordOrder .OR. step:Cross .OR. step:PreserveRight
-                rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
+                rightRecords := SqlJoinTuples.SourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
             ENDIF
 
             VAR rightRdd := tableRdds[joinIndex + 2]
@@ -157,14 +157,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR lookup := TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
                 IIF(outOfScopeTargets == NULL, whereKeys, NULL), IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
                 rightRecords, rightBitmap, getOuterRecords, ;
-                { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
+                { => SqlJoinTuples.SourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState, joinBundle:ChildScope)
             RegisterJoinLookup(lookup, selectCtx)
             nullableInputs := nullableInputs .OR. step:PreserveLeft .OR. step:PreserveRight
             sources:RecordPrefilter(hasPrefilteredSource, lookup != NULL)
 
             IF lookup == NULL .AND. rightRecords == NULL
-                rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
+                rightRecords := SqlJoinTuples.SourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
             ENDIF
 
             IF joinIndex == firstStream
@@ -259,7 +259,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR matchedRightRecords := step:TrackRight()
         FOREACH VAR leftRow IN rows
             SqlRowPosition.Restore(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
-            ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
+            SqlJoinSnapshot.Apply(outOfScopeTargets, sources:State)
 
             VAR matches := step:BeginLeft(lookup, rightRecords)
             FOR LOCAL i := 0 AS INT TO matches:Count - 1
@@ -269,14 +269,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
                 IF step:Matches(rightRecord, outOfScopeTargets, sources:State)
                     // The DML consumer copies only rows it retains. Still evaluate every ON condition.
-                    VAR joinedRow := IIF(dmlCandidates .AND. output != NULL, leftRow, CloneJoinRow(leftRow))
+                    VAR joinedRow := IIF(dmlCandidates .AND. output != NULL, leftRow, (LONG[])leftRow:Clone())
                     joinedRow[joinIndex + 2] := rightRecord
-                    AddJoinRow(joinedRows, joinedRow, output)
+                    SqlJoinTuples.Emit(joinedRows, joinedRow, output)
                 ENDIF
             NEXT
 
             IF step:UnmatchedLeft
-                AddJoinRow(joinedRows, leftRow, output)
+                SqlJoinTuples.Emit(joinedRows, leftRow, output)
             ENDIF
         NEXT
 
@@ -287,22 +287,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         rows:Dispose()
         RETURN joinedRows
 
-    PRIVATE STATIC METHOD GetOrCollectJoinSourceRecords(sourceRecords AS List<LONG>[], sourceIndex AS INT, ;
-        tableName AS STRING, candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
-        IF sourceRecords[sourceIndex + 1] == NULL
-            sourceRecords[sourceIndex + 1] := SqlCandidateRecords.Collect(tableName, candidateBitmap, physicalRecordOrder)
-        ENDIF
-        RETURN sourceRecords[sourceIndex + 1]
-
-    // Only the final join may send rows directly to the consumer.
-    PRIVATE STATIC METHOD AddJoinRow(rows AS SqlTupleRows, row AS LONG[], emit AS Action<LONG[]>) AS VOID
-        IF emit == NULL
-            rows:Add(row)
-        ELSE
-            emit(row)
-        ENDIF
-        RETURN
-
     PRIVATE STATIC METHOD AppendUnmatchedRightJoinRows(tableCount AS INT, ;
         joinIndex AS INT, rightRecords AS IList<LONG>, matchedRightRecords AS SqlMatchedRecords, ;
         joinedRows AS SqlTupleRows, emit AS Action<LONG[]>) AS VOID
@@ -312,7 +296,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR unmatchedRightRow := LONG[]{tableCount}
             unmatchedRightRow[joinIndex + 2] := rightRecord
-            AddJoinRow(joinedRows, unmatchedRightRow, emit)
+            SqlJoinTuples.Emit(joinedRows, unmatchedRightRow, emit)
         NEXT
         RETURN
 END CLASS

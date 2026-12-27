@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
         IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
            EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
-            workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
+            workAreaSnapshot := SqlJoinSnapshot.Capture(selectCtx)
         ENDIF
 
         IF selectCtx:TableList:Count == 0

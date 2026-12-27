@@ -48,7 +48,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL left AS ISqlSelectRowSource
         LOCAL leftCount := -1 AS INT
         IF node:LeftNode:Kind == FoxSelectFromNodeKind.Source
-            VAR first := GetOrCollectJoinSourceRecords(records, 0, leftTables[0], NULL, FALSE)
+            VAR first := SqlJoinTuples.SourceRecords(records, 0, leftTables[0], NULL, FALSE)
             left := SqlSelectOuterRows{rdds[1], first}
             leftCount := first:Count
         ELSEIF canSeek .AND. MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
@@ -73,7 +73,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF current:Lookup != NULL
                     RegisterJoinLookup(current:Lookup, query)
                 ELSE
-                    current:RightRecords := GetOrCollectJoinSourceRecords(records, rightIndex, rightTable, NULL, FALSE)
+                    current:RightRecords := SqlJoinTuples.SourceRecords(records, rightIndex, rightTable, NULL, FALSE)
                     IF hasLeft .AND. node:OnClause != NULL
                         current:Lookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         IF node:Kind == FoxSelectFromNodeKind.Source
             VAR tableName := (STRING)selectCtx:TableList[node:LeafIndex]
-            VAR leafRecords := GetOrCollectJoinSourceRecords(sourceRecords, node:LeafIndex, tableName, NULL, physicalRecordOrder)
+            VAR leafRecords := SqlJoinTuples.SourceRecords(sourceRecords, node:LeafIndex, tableName, NULL, physicalRecordOrder)
             FOREACH VAR recordNumber IN leafRecords
                 VAR row := LONG[]{selectCtx:TableList:Count}
                 row[node:LeafIndex + 1] := recordNumber
@@ -131,7 +131,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
         VAR rightNullable := SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
-        VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
+        VAR outOfScopeTargets := SqlJoinSnapshot.ForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
         LOCAL onKeys := NULL AS SqlExpressionContext
         IF !physicalRecordOrder .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
            node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
@@ -159,13 +159,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
                             SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
                             IF step:Matches(rightRecNo)
-                                VAR joinedRow := CloneJoinRow(leftRow)
+                                VAR joinedRow := (LONG[])leftRow:Clone()
                                 joinedRow[rightLeafIndex + 1] := rightRecNo
-                                AddJoinRow(rows, joinedRow, emit)
+                                SqlJoinTuples.Emit(rows, joinedRow, emit)
                             ENDIF
                         NEXT
                         IF step:UnmatchedLeft
-                            AddJoinRow(rows, leftRow, emit)
+                            SqlJoinTuples.Emit(rows, leftRow, emit)
                         ENDIF
                     NEXT
                     leftRows:Dispose()
@@ -216,126 +216,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR rightRow := rightRows[rightIndex]
                 SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRow, runtimeState)
                 IF step:Matches(rightIndex, outOfScopeTargets, runtimeState)
-                    AddJoinRow(rows, CombineJoinRows(leftRow, rightRow), emit)
+                    SqlJoinTuples.Emit(rows, SqlJoinTuples.Combine(leftRow, rightRow), emit)
                 ENDIF
             NEXT
 
             IF step:UnmatchedLeft
-                AddJoinRow(rows, leftRow, emit)
+                SqlJoinTuples.Emit(rows, leftRow, emit)
             ENDIF
         NEXT
 
         IF step:PreserveRight
             FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
                 IF !matchedRightRows:Contains(rightIndex)
-                    AddJoinRow(rows, rightRows[rightIndex], emit)
+                    SqlJoinTuples.Emit(rows, rightRows[rightIndex], emit)
                 ENDIF
             NEXT
         ENDIF
         leftRows:Dispose()
         rightRows:Dispose()
         RETURN rows
-
-    PRIVATE STATIC METHOD CombineJoinRows(leftRow AS LONG[], rightRow AS LONG[]) AS LONG[]
-        VAR result := LONG[]{leftRow:Length}
-        FOR LOCAL sourceIndex := 1 AS INT TO leftRow:Length
-            IF leftRow[sourceIndex] != 0
-                result[sourceIndex] := leftRow[sourceIndex]
-            ENDIF
-            IF rightRow[sourceIndex] != 0
-                result[sourceIndex] := rightRow[sourceIndex]
-            ENDIF
-        NEXT
-        RETURN result
-
-    PRIVATE STATIC METHOD CloneJoinRow(sourceRow AS LONG[]) AS LONG[]
-        VAR result := LONG[]{sourceRow:Length}
-        FOR LOCAL sourceIndex := 1 AS INT TO sourceRow:Length
-            result[sourceIndex] := sourceRow[sourceIndex]
-        NEXT
-        RETURN result
-
-    PRIVATE STATIC METHOD CaptureWorkAreaRecordNumbers(selectCtx AS FoxSelectContext) AS Dictionary<STRING,LONG>
-        VAR result := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase}
-        FOREACH VAR sourceName IN selectCtx:TableList
-            IF !result:ContainsKey(sourceName)
-                VAR rdd := SqlWorkarea.TryGetRdd(sourceName)
-                IF rdd != NULL
-                    result[sourceName] := (LONG)rdd:RecNo
-                ENDIF
-            ENDIF
-        NEXT
-        RETURN result
-
-    PRIVATE STATIC METHOD BuildOutOfScopeJoinSnapshotTargetsForNode(node AS FoxSelectFromNode, ;
-        selectCtx AS FoxSelectContext, leftLeaves AS IList<INT>, rightLeaves AS IList<INT>, ;
-        runtimeState AS SqlOuterJoinRuntimeState) AS List<KeyValuePair<STRING,LONG>>
-        IF !EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled() .OR. ;
-           runtimeState == NULL .OR. runtimeState:WorkAreaRecordSnapshot == NULL .OR. ;
-           node == NULL .OR. node:OnClause == NULL
-            RETURN NULL
-        ENDIF
-        VAR inScopeLeaves := HashSet<INT>{leftLeaves}
-        inScopeLeaves:UnionWith(rightLeaves)
-        RETURN JoinSnapshotTargets(selectCtx, node:OnClause, runtimeState, selectCtx:TableList:Count, inScopeLeaves)
-
-    /// Precomputes out-of-scope comma-group sources and their snapshot record
-    /// numbers once per join step so inner row loops avoid repeated AST walks.
-    PRIVATE STATIC METHOD BuildOutOfScopeJoinSnapshotTargets(selectCtx AS FoxSelectContext, ;
-        joinIndex AS INT, runtimeState AS SqlOuterJoinRuntimeState) AS List<KeyValuePair<STRING,LONG>>
-        IF !EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled() .OR. ;
-           runtimeState == NULL .OR. runtimeState:WorkAreaRecordSnapshot == NULL .OR. ;
-           joinIndex < 0 .OR. joinIndex >= selectCtx:Joins:Count .OR. ;
-           selectCtx:Joins[joinIndex]:OnClause == NULL
-            RETURN NULL
-        ENDIF
-
-        // A comma starts a new table expression. Earlier comma groups are outside
-        // the operands of joins in the current group and VFP reads their current row.
-        LOCAL scopeStart := 0 AS INT
-        FOR LOCAL previousJoin := joinIndex - 1 AS INT DOWNTO 0
-            IF selectCtx:Joins[previousJoin]:IsCommaSource
-                scopeStart := previousJoin + 1
-                EXIT
-            ENDIF
-        NEXT
-        IF scopeStart == 0
-            RETURN NULL
-        ENDIF
-
-        RETURN JoinSnapshotTargets(selectCtx, selectCtx:Joins[joinIndex]:OnClause, runtimeState, scopeStart)
-
-    PRIVATE STATIC METHOD JoinSnapshotTargets(selectCtx AS FoxSelectContext, onClause AS SqlExpressionContext, ;
-        runtimeState AS SqlOuterJoinRuntimeState, limit AS INT, inScopeLeaves := NULL AS HashSet<INT>) AS List<KeyValuePair<STRING,LONG>>
-        LOCAL targets := NULL AS List<KeyValuePair<STRING,LONG>>
-        FOREACH VAR dependency IN onClause:GetTableDependencies(selectCtx:TableAliases)
-            FOR VAR sourceIndex := 0 TO limit - 1
-                IF !String.Equals(selectCtx:TableList[sourceIndex], dependency, StringComparison.OrdinalIgnoreCase)
-                    LOOP
-                ENDIF
-                IF (inScopeLeaves == NULL .OR. !inScopeLeaves:Contains(sourceIndex)) .AND. ;
-                   runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
-                    targets ??= List<KeyValuePair<STRING,LONG>>{}
-                    targets:Add(KeyValuePair<STRING,LONG>{dependency, recordNumber})
-                ENDIF
-                EXIT
-            NEXT
-        NEXT
-        RETURN targets
-
-    INTERNAL STATIC METHOD ApplyOutOfScopeJoinSnapshotTargets(targets AS List<KeyValuePair<STRING,LONG>>, ;
-        runtimeState := NULL AS SqlOuterJoinRuntimeState) AS VOID
-        IF targets == NULL
-            RETURN
-        ENDIF
-        FOREACH VAR target IN targets
-            runtimeState?:SetNullExtended(target:Key, FALSE)
-            VAR rdd := SqlWorkarea.TryGetRdd(target:Key)
-            IF rdd != NULL
-                SqlWorkarea.GoToChecked(rdd, (DWORD)target:Value)
-            ENDIF
-        NEXT
-        RETURN
 END CLASS
 
 END NAMESPACE

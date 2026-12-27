@@ -51,7 +51,7 @@ INTERNAL STRUCTURE SqlJoinStep
         targets := NULL AS List<KeyValuePair<STRING,LONG>>, state := NULL AS SqlOuterJoinRuntimeState) AS LOGIC
         IF !SELF:Cross
             IF targets != NULL
-                SqlEngine.ApplyOutOfScopeJoinSnapshotTargets(targets, state)
+                SqlJoinSnapshot.Apply(targets, state)
             ENDIF
             IF !SELF:_predicate:Matches(SELF:_bundle:ChildScope, SELF:_bundle:SubqueryResults)
                 RETURN FALSE

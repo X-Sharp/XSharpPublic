@@ -3243,3 +3243,58 @@ FUNCTION OrderedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ENDIF
     END TRY
     RETURN
+
+FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+    VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+    VAR memory := RuntimeState.SqlTemporaryIndexMemoryLimit
+    IF !Int32.TryParse(Environment.GetEnvironmentVariable("XSHARP_SQL_DISK_ROWS"), OUT VAR rows) .OR. rows < 2048
+        rows := 2048
+    ENDIF
+    IF !Int64.TryParse(Environment.GetEnvironmentVariable("XSHARP_SQL_DISK_MEMORY"), OUT VAR budget) .OR. budget < 65536
+        budget := 65536
+    ENDIF
+    CREATE CURSOR td_outer (Id I, Hi I, Code C(240))
+    CREATE CURSOR td_inner (Id I, Code C(240))
+    TRY
+        FOR VAR i := 1 TO rows
+            VAR id := (i - 1) % 512 + 1
+            VAR code := id:ToString("D4")
+            INSERT INTO td_inner VALUES (id, code)
+            IF i <= 64
+                INSERT INTO td_outer VALUES (i, i + 1, code)
+            ENDIF
+        NEXT
+        RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+        VAR matches := (rows >> 9) * 64 + Math.Min(rows % 512, 64)
+        FOR VAR mode := 0 TO 2
+            RuntimeState.SqlOptimizeTemporaryIndexes := mode > 0
+            RuntimeState.SqlOptimizeTemporaryDiskIndexes := mode == 2
+            Console.WriteLine(i"  {rows} rows, {budget} bytes, temporary = {mode > 0}, disk = {mode == 2}")
+            LOCAL measure := { query, expected =>
+                VAR builds := SqlOptimizationCount("TemporaryDiskBuilds")
+                VAR written := SqlOptimizationBytes("TemporaryBytesWritten")
+                VAR reads := SqlOptimizationBytes("TemporaryBytesRead")
+                Console.WriteLine("  " + query)
+                ReportBenchmark("SELECT COUNT(*) " + query + " INTO CURSOR td_out", "td_out", ;
+                    warmups, iterations, { => VerifyResultCount(expected) }, FALSE)
+                VAR count := SqlOptimizationCount("TemporaryDiskBuilds") - builds
+                VAR output := SqlOptimizationBytes("TemporaryBytesWritten") - written
+                VAR input := SqlOptimizationBytes("TemporaryBytesRead") - reads
+                VAR peak := SqlOptimizationBytes("TemporaryPeakDisk")
+                Console.WriteLine(i"  {count} disk builds, {output} bytes written, {input} bytes read, {peak} peak disk bytes")
+            } AS Action<STRING,INT>
+            VAR span := "b.Id >= a.Id AND b.Id < a.Hi"
+            measure("FROM td_outer a JOIN td_inner b ON " + span, matches)
+            measure("FROM td_outer a JOIN (SELECT Id FROM td_inner) b ON " + span, matches)
+            measure("FROM td_outer a JOIN td_inner b ON b.Code >= a.Code AND b.Code <= a.Code", matches)
+            measure("FROM td_outer a WHERE EXISTS (SELECT * FROM td_inner b WHERE " + span + ")", 64)
+        NEXT
+    FINALLY
+        RuntimeState.SqlTemporaryIndexMemoryLimit := memory
+        RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+        RuntimeState.SqlOptimizeTemporaryIndexes := saved
+        USE IN td_outer
+        USE IN td_inner
+    END TRY
+    RETURN

@@ -53,6 +53,11 @@ INTERNAL SEALED CLASS SqlTemporaryLookup
                 EXIT
             ENDIF
         NEXT
+        IF hi - lo > SELF:Index:MatchLimit
+            // The caller can scan the original input and recheck the full predicate.
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryBroadProbes)
+            RETURN NULL
+        ENDIF
         SELF:Index:Collect(lo, hi, SELF:_matches)
         IF SELF:Materialized
             FOR VAR i := 0 TO SELF:_matches:Count - 1

@@ -154,6 +154,55 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryDiskIndexSelect() AS VOID
+            WithDiskIndexes({ =>
+                VAR span := "b.Id >= a.Id AND b.Id < a.Hi"
+                VAR probes := SqlOptimizationCount("TemporaryDiskProbes")
+                VerifyTemporary("FROM ti_left a JOIN (SELECT Id FROM ti_large) b ON " + span, 2048)
+                VerifyTemporary("FROM ti_left a LEFT JOIN ti_large b ON " + span, 2048)
+                VerifyTemporary("FROM ti_left a WHERE EXISTS (SELECT * FROM ti_large b WHERE " + span + ")", 64)
+                VerifyTemporary("FROM ti_left a WHERE (SELECT COUNT(*) FROM ti_large b WHERE " + span + ") = 32", 64)
+                VAR reuses := SqlOptimizationCount("TemporaryDiskReuses")
+                VerifyTemporary("FROM ti_left a WHERE EXISTS (SELECT * FROM ti_large b WHERE " + span + ;
+                    ") AND a.Id IN (SELECT b.Id FROM ti_large b WHERE " + span + ")", 64)
+                Check.True(SqlOptimizationCount("TemporaryDiskReuses") > reuses)
+                Check.True(SqlOptimizationBytes("TemporaryPeakMemory") <= RuntimeState.SqlTemporaryIndexMemoryLimit)
+                Check.True(SqlOptimizationBytes("TemporaryPeakDisk") <= RuntimeState.SqlTemporaryIndexDiskLimit)
+                VAR broad := SqlOptimizationCount("TemporaryBroadProbes")
+                VerifyTemporary("FROM ti_left a JOIN ti_large b ON b.Id >= a.Id", 66560)
+                Check.True(SqlOptimizationCount("TemporaryBroadProbes") > broad)
+                Check.True(SqlOptimizationCount("TemporaryDiskProbes") > probes)
+                VAR ranges := System.Collections.Generic.List<STRING>{}
+                FOR VAR i := 1 TO 32
+                    ranges:Add(i"Id BETWEEN {i} AND {i + 1}")
+                NEXT
+                VerifyTemporary("FROM ti_large WHERE " + String.Join(" OR ", ranges), 1056)
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                __SqlSelect("SELECT TOP 3 Id, Flag, Seq, Code, Stamp, Num, Amt, Moment, Opt FROM ti_large " + ;
+                    "ORDER BY Flag DESC, Id INTO CURSOR ti_out")
+                Check.Equal(32, (INT)RecCount())
+                DbGoTop()
+                FOR VAR i := 1 TO 32
+                    Check.Equal(1, (INT)FieldGet(1))
+                    Check.Equal(i * 64, (INT)FieldGet(3))
+                    DbSkip()
+                NEXT
+                USE IN ti_out
+                Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskBuilds"))
+                VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
+                TRY
+                    VAR opaque := "FROM ti_left a JOIN ti_large b ON @@UPPER(ti_large->Code) = a.Code"
+                    RuntimeState.SqlOptimizeExpressionIndexes := FALSE
+                    VerifyTemporary(opaque, 2048, FALSE)
+                    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                    VerifyTemporary(opaque, 2048)
+                FINALLY
+                    RuntimeState.SqlOptimizeExpressionIndexes := expressions
+                END TRY
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryIndexStatementBudget() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes

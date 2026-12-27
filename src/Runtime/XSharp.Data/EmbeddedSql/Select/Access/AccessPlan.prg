@@ -134,10 +134,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         IF canPrune .AND. correlation?:Parent != NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
            !predicateBitmapIsExact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
-            VAR temporary := TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases)
-            IF temporary != NULL
+            VAR matches := TemporaryCorrelation(selectCtx, correlation:Parent, effectiveAliases)?:FindMatches()
+            IF matches != NULL
                 candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-                candidateRows[tableNames[0]] := temporary:FindMatches()
+                candidateRows[tableNames[0]] := matches
                 candidateStrategy := SqlSelectCandidateStrategy.CorrelationCandidates
             ENDIF
         ENDIF

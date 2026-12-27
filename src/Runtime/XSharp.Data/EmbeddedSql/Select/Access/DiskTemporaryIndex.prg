@@ -7,6 +7,7 @@
 USING System
 USING System.Collections.Generic
 USING System.IO
+USING System.Threading
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -15,6 +16,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
     PRIVATE _reader AS BinaryReader
     PRIVATE _offsets AS INT64[]
+    PRIVATE _first AS USUAL[]
     PRIVATE _slots AS INT[]
     PRIVATE _keys AS USUAL[][]
     PRIVATE _block := -1 AS INT
@@ -30,6 +32,9 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         ENDIF
         VAR blocks := (SELF:Count - 1) / stride + 1
         SELF:Bytes := (INT64)blocks * 8 + (stride + 1) * largest + 2048
+        // Reserve room for a candidate list, including List<T> growth.
+        SELF:MatchLimit := (INT)Math.Min((INT64)65536, workspace / 32)
+        SELF:Bytes += SELF:MatchLimit * 8
         IF SELF:Bytes > workspace .OR. !sorter:PrepareMerge()
             RETURN FALSE
         ENDIF
@@ -39,11 +44,21 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         ENDIF
         TRY
             SELF:_offsets := INT64[]{blocks}
+            // Cache leading separators when affordable. Wide keys can always
+            // use the offset directory alone.
+            IF SELF:_descending == NULL .AND. (INT64)blocks * largest <= workspace - SELF:Bytes
+                SELF:_first := USUAL[]{blocks}
+                SELF:Bytes += (INT64)blocks * largest
+            ENDIF
             VAR output := BinaryWriter{scratch:Stream}
             VAR written := 0
             sorter:ReadOrdered({ keys, slot =>
                 IF written % stride == 0
-                    SELF:_offsets[written / stride + 1] := scratch:Stream:Position
+                    VAR block := written / stride + 1
+                    SELF:_offsets[block] := scratch:Stream:Position
+                    IF SELF:_first != NULL
+                        SELF:_first[block] := keys[1]
+                    ENDIF
                 ENDIF
                 SqlTemporaryRecordCodec.Write(output, keys, slot)
                 written++
@@ -90,6 +105,24 @@ INTERNAL SEALED CLASS SqlDiskTemporaryIndex INHERIT SqlTemporaryIndex
         RETURN limit
 
     INTERNAL OVERRIDE METHOD Boundary(column AS INT, val AS USUAL, after AS LOGIC, lo AS INT, hi AS INT) AS INT
+        Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskProbes)
+        IF column == 1 .AND. SELF:_first != NULL .AND. lo < hi
+            VAR stride := SELF:_slots:Length
+            VAR first := (lo - 1) / stride + 1
+            VAR last := (hi - 2) / stride + 1
+            DO WHILE first <= last
+                VAR block := first + ((last - first) >> 1)
+                VAR cmp := CompareValue(SELF:_first[block], val)
+                IF cmp < 0 .OR. (after .AND. cmp == 0)
+                    first := block + 1
+                ELSE
+                    last := block - 1
+                ENDIF
+            ENDDO
+            // The preceding block can contain the first qualifying row.
+            lo := Math.Max(lo, (first - 2) * stride + 1)
+            hi := (INT)Math.Min((INT64)hi, (INT64)(first - 1) * stride + 1)
+        ENDIF
         DO WHILE lo < hi
             VAR mid := lo + ((hi - lo) >> 1)
             VAR cmp := CompareValue(SELF:_keys[SELF:Load(mid)][column], val)

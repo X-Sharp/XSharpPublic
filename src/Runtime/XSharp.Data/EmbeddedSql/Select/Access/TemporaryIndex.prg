@@ -23,6 +23,7 @@ INTERNAL ABSTRACT CLASS SqlTemporaryIndex
     PROTECT _descending AS LOGIC[]
     PRIVATE _selected AS LOGIC[]
     INTERNAL Bytes AS INT64
+    INTERNAL MatchLimit := Int32.MaxValue AS INT
 
     INTERNAL CONSTRUCTOR(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], count AS INT, descending AS LOGIC[])
         SELF:Source := source
@@ -75,7 +76,7 @@ INTERNAL ABSTRACT CLASS SqlTemporaryIndex
 
     INTERNAL METHOD Collect(lo AS INT, hi AS INT, rows AS List<LONG>, ordered := FALSE AS LOGIC) AS VOID
         rows:Clear()
-        IF !ordered .AND. hi - lo > (SELF:Count >> 3)
+        IF SELF:MatchLimit == Int32.MaxValue .AND. !ordered .AND. hi - lo > (SELF:Count >> 3)
             // Preserve input order for broad spans without sorting a large result on every probe.
             SELF:_selected ??= LOGIC[]{SELF:Count}
             FOR VAR i := lo TO hi - 1
@@ -246,11 +247,33 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
     INTERNAL STATIC PROPERTY Enabled AS LOGIC GET RuntimeState.SqlOptimizeTemporaryIndexes .AND. ;
         RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
 
+    // Compare repeated scans against sorting and buffered merge passes. For
+    // TOP the saving is the non-key projections avoided on discarded rows.
+    PRIVATE METHOD CanSpill(count AS INT, rowBytes AS INT, width AS INT, probes AS LONG, ordering AS LOGIC) AS LOGIC
+        IF !RuntimeState.SqlOptimizeTemporaryDiskIndexes .OR. SELF:_storage:Dml
+            RETURN FALSE
+        ENDIF
+        VAR bytes := (INT64)count * rowBytes
+        IF SELF:_storage:Memory < 65536 .OR. SELF:_storage:Disk < (INT64)count * (4 + width) * 2
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
+            RETURN FALSE
+        ENDIF
+        VAR runs := Math.Max(1.0, (REAL8)bytes * 3 / SELF:_storage:Memory)
+        VAR passes := 1 + Math.Ceiling(Math.Log(runs, 4))
+        IF IIF(ordering, probes < 2 + passes, probes < Math.Max(32.0, Math.Log(count, 2) * width + 6 * passes))
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskCostRejections)
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
     INTERNAL METHOD Acquire(source AS OBJECT, records AS IList<LONG>, count AS INT, keys AS STRING[], ;
         plans AS IList<SqlExpressionPlan>, position AS Action<INT>, probes AS LONG, descending := NULL AS LOGIC[]) AS SqlTemporaryIndex
         FOREACH VAR existing IN SELF:_indexes
             IF existing:Covers(source, records, keys, count, descending)
                 Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexReuses)
+                IF existing IS SqlDiskTemporaryIndex
+                    Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskReuses)
+                ENDIF
                 RETURN existing
             ENDIF
         NEXT
@@ -261,8 +284,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             RETURN NULL
         ENDIF
         VAR memory := SELF:_storage:Memory
-        VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. !SELF:_storage:Dml .AND. ;
-            SELF:_storage:Disk > 0 .AND. memory >= 65536 .AND. probes >= 64
+        VAR disk := SELF:CanSpill(count, rowBytes, keys:Length, probes, descending != NULL)
         VAR workspace := IIF(disk, Math.Min((INT64)262144, memory / 3), (INT64)0)
         VAR budget := memory - workspace
         VAR capacity := count
@@ -285,6 +307,8 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
             RETURN NULL
         ENDIF
         SELF:_storage:Memory -= index:Bytes
+        SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, ;
+            RuntimeState.SqlTemporaryIndexMemoryLimit - SELF:_storage:Memory)
         SELF:_indexes:Add(index)
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexBuilds)
         RETURN index

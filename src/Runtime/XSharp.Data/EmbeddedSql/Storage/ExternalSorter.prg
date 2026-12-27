@@ -45,13 +45,18 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
 
     INTERNAL METHOD AddRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
         // Allow for open stream buffers, merge heads and one output writer.
-        IF (SELF:_runs:Count + 2) * 2048 + (FanIn + 2) * largest > SELF:_workspace
-            RETURN FALSE
-        ENDIF
+        DO WHILE (SELF:_runs:Count + 2) * 2048 + (FanIn + 2) * largest > SELF:_workspace
+            IF SELF:_runs:Count < FanIn .OR. !SELF:Compact(SELF:_runs:Count - FanIn)
+                RETURN FALSE
+            ENDIF
+        ENDDO
         VAR scratch := SELF:_storage:CreateFile(bytes)
         IF scratch == NULL
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
             RETURN FALSE
         ENDIF
+        SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, ;
+            RuntimeState.SqlTemporaryIndexMemoryLimit - SELF:_storage:Memory + buffer:Bytes + SELF:_workspace)
         SELF:_runs:Add(SqlSortedRun{}{File := scratch, Count := used})
         SELF:Bytes += bytes
         VAR output := BinaryWriter{scratch:Stream}

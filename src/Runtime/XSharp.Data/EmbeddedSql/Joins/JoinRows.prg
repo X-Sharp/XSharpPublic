@@ -24,6 +24,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
     INTERNAL INITONLY OuterCandidates AS List<LONG>
     PRIVATE _outerCandidateIndex AS INT
     PRIVATE _currentMatches AS List<LONG>
+    PRIVATE _scanCount AS INT
     INTERNAL INITONLY CountOnly AS LOGIC
     INTERNAL MatchCount AS LONG
     PRIVATE _matchIndex AS INT
@@ -53,6 +54,13 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 RETURN TRUE
             ENDIF
 
+            IF SELF:_matchIndex < SELF:_scanCount
+                outerRecNo := SELF:_currentOuterRecNo
+                VAR records := SELF:_temporary:Index:Records
+                innerRecNo := IIF(records == NULL, SELF:_matchIndex + 1, records[SELF:_matchIndex])
+                SELF:_matchIndex++
+                RETURN TRUE
+            ENDIF
             IF SELF:OuterCandidates != NULL
                 IF SELF:_outerCandidateIndex >= SELF:OuterCandidates:Count
                     RETURN FALSE
@@ -84,6 +92,7 @@ INTERNAL SEALED CLASS SqlTwoTableJoinCursor
                 RETURN TRUE
             ENDIF
             SELF:_currentMatches := SELF:_indexLookup?:FindMatches() ?? SELF:_hashLookup?:FindMatches() ?? SELF:_temporary:FindMatches()
+            SELF:_scanCount := IIF(SELF:_currentMatches == NULL, SELF:_temporary:Index:Count, 0)
             SELF:_matchIndex := 0
         ENDDO
 END CLASS

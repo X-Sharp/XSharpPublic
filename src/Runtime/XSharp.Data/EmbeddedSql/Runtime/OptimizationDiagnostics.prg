@@ -33,6 +33,13 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC TemporaryIndexProbes AS INT
     INTERNAL STATIC TemporaryIndexRejections AS INT
     INTERNAL STATIC TemporaryDiskBuilds AS INT
+    INTERNAL STATIC TemporaryDiskReuses AS INT
+    INTERNAL STATIC TemporaryDiskProbes AS INT
+    INTERNAL STATIC TemporaryBroadProbes AS INT
+    INTERNAL STATIC TemporaryDiskCostRejections AS INT
+    INTERNAL STATIC TemporaryDiskBudgetRejections AS INT
+    [ThreadStatic];
+    INTERNAL STATIC TemporaryPeakMemory AS INT64
     INTERNAL STATIC TemporarySortedRuns AS INT
     INTERNAL STATIC TemporaryMerges AS INT
     [ThreadStatic];

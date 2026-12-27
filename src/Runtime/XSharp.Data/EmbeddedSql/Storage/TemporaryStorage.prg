@@ -25,6 +25,8 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
         IF (nested .AND. Current != NULL) .OR. (Current == NULL .AND. !RuntimeState.SqlOptimizeTemporaryIndexes)
             RETURN NULL
         ENDIF
+        SqlOptimizationDiagnostics.TemporaryPeakMemory := 0
+        SqlOptimizationDiagnostics.TemporaryPeakDisk := 0
         Current := SqlTemporaryStorage{}{_previous := Current, Dml := dml}
         RETURN Current
 

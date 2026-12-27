@@ -171,7 +171,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             descending[i] := item:Descending
             plans:Add(IIF(ordinal > 0, output:Projections[ordinal - 1]:Evaluator, output:OrderCodeBlocks[i - 1]))
         NEXT
-        VAR index := BuildTemporaryAccess(state:ChildCorrelationScope, rdd, keys, plans, 1, descending)
+        VAR index := BuildTemporaryAccess(state:ChildCorrelationScope, rdd, keys, plans, output:Projections:Count - count, descending)
         IF index == NULL
             RETURN
         ENDIF
@@ -187,8 +187,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDDO
         ENDIF
+        limit := index:TopWithTies(limit)
+        IF limit > index:MatchLimit
+            RETURN
+        ENDIF
         VAR rows := List<LONG>{}
-        index:Collect(1, index:TopWithTies(limit) + 1, rows)
+        index:Collect(1, limit + 1, rows)
         IF bitmap != NULL
             rows:RemoveAll({ rec => bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match })
         ENDIF

@@ -313,7 +313,8 @@ INTERNAL STATIC CLASS SqlOrderedAccess
                 RETURN NULL
             ENDIF
         ENDIF
-        RETURN SqlSelectIndexRows{rdd, output, field:Ordinal, positions, temporaryOrder, descending, query:OrderByClause} { ;
+        RETURN SqlSelectIndexRows{rdd, output:MaxRecords, field:Ordinal, positions, temporaryOrder, descending, ;
+            query:OrderByClause[0]:Descending} { ;
             Probe := probe, Bounds := bounds, Bitmap := bitmap, ;
             VisitLimit := IIF(limit == Int32.MaxValue, 0, limit) }
 

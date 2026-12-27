@@ -81,6 +81,9 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
             SELF:_spare:Sequence := (LONG)recordCount
         ENDIF
         SELF:_spare := SELF:Collect(SELF:_spare, SELF:RowKeys != NULL)
+        IF indexedOrder != NULL
+            indexedOrder:Buffered(SELF:OrderedRows:Count, sortValues[1])
+        ENDIF
         RETURN
 
     // A row retained as a DISTINCT key cannot be recycled after TOP evicts it.

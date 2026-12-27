@@ -261,14 +261,14 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD RecordOrderedRows(output AS SqlSelectOutputPlan, visited AS INT, adaptive AS LOGIC) AS VOID
+    INTERNAL STATIC METHOD RecordOrderedRows(visited AS INT, adaptive AS LOGIC, limited AS LOGIC, buffered AS INT) AS VOID
         IF adaptive
             Interlocked.Add(REF AdaptiveTopRows, visited)
         ENDIF
-        IF output:MaxRecords > 0
+        IF limited
             Interlocked.Add(REF IndexOrderedTopRows, visited)
         ELSE
-            LastIndexOrderPeak := output:Collector:OrderedRows:Count
+            LastIndexOrderPeak := buffered
         ENDIF
         RETURN
 

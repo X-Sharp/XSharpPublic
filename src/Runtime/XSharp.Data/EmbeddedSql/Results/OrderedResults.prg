@@ -38,6 +38,7 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         ENDIF
         IF SELF:_pending == rows:Count
             rows:Add(SqlSelectResultRow{USUAL[]{state:OutputPlan:Projections:Count}, USUAL[]{1}, 0})
+            source:Buffered(rows:Count, key)
         ENDIF
         VAR row := rows[SELF:_pending]
         row:SortValues[1] := key

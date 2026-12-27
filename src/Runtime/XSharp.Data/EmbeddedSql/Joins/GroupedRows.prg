@@ -125,7 +125,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Report null extension inside this operand, excluding the join that consumes it.
     PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
-        compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlJoinHashLookup
+        compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlHashLookup
         compiledRight := NULL
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
         VAR scope := IIF(aliases IS SqlAliasScope VAR scoped, scoped, SqlAliasScope{aliases})
@@ -146,11 +146,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             compiledRight:Add(rp)
         NEXT
 
-        RETURN SqlJoinHashLookup{compiledLeft}
+        RETURN SqlHashLookup{compiledLeft}
 
     PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         selectCtx AS FoxSelectContext, tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
-        rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
+        rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlHashLookup
         VAR lookup := TryBindGroupedJoinKeys(predicate, aliases, leftTables, rightTables, runtimeState, OUT VAR compiledRight)
         IF lookup == NULL
             RETURN NULL
@@ -161,12 +161,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
             ENDIF
-            TRY
-                lookup:AddGroupedRow(compiledRight, rightIndex)
-            CATCH AS SqlSpillException
-                lookup:Discard()
+            IF !lookup:TryAddTuple(rightIndex, compiledRight, FALSE, OUT VAR _)
                 RETURN NULL
-            END TRY
+            ENDIF
         NEXT
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         RETURN lookup

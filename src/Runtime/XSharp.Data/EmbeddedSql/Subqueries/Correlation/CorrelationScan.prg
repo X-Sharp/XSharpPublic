@@ -206,7 +206,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationOuterSelections)
             candidates := { => selected }
         ENDIF
-        USING VAR lookup := SqlJoinHashLookup{scan:Keys:KeyPlans}
+        USING VAR lookup := SqlHashLookup{scan:Keys:KeyPlans}
         IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
            !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
             RETURN NULL

@@ -328,7 +328,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD BuildStreamingHash(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
         whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, rightTable AS STRING, records AS List<LONG>, ;
-        state AS SqlOuterJoinRuntimeState) AS SqlJoinHashLookup
+        state AS SqlOuterJoinRuntimeState) AS SqlHashLookup
         IF records:Count == 0
             RETURN NULL
         ENDIF

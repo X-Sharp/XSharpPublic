@@ -12,8 +12,8 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Keep the physical path usable until the replacement has been built successfully.
 INTERNAL SEALED CLASS SqlAdaptiveLookup IMPLEMENTS ISqlCandidateLookup, IDisposable
     PRIVATE _indexLookup AS SqlIndexLookup
-    PRIVATE _hashLookup AS SqlJoinHashLookup
-    PRIVATE _buildHash AS Func<SqlJoinHashLookup>
+    PRIVATE _hashLookup AS SqlHashLookup
+    PRIVATE _buildHash AS Func<SqlHashLookup>
     PRIVATE _probeLimit AS LONG
     PRIVATE _remainingCandidates AS INT64
     PRIVATE _previousCount AS INT
@@ -21,7 +21,7 @@ INTERNAL SEALED CLASS SqlAdaptiveLookup IMPLEMENTS ISqlCandidateLookup, IDisposa
     PRIVATE _cacheHits AS INT64
     PRIVATE _consecutiveMisses AS LONG
 
-    INTERNAL CONSTRUCTOR(physical AS SqlIndexLookup, limit AS LONG, build AS Func<SqlJoinHashLookup>)
+    INTERNAL CONSTRUCTOR(physical AS SqlIndexLookup, limit AS LONG, build AS Func<SqlHashLookup>)
         SELF:_indexLookup := physical
         SELF:_probeLimit := limit
         SELF:_remainingCandidates := (INT64)limit * 4

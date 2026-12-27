@@ -151,7 +151,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         knownStable := FALSE AS LOGIC) AS VOID
         IF lookup IS SqlIndexLookup VAR physical
             RegisterIndexJoin(physical, selectCtx, knownStable)
-        ELSEIF lookup IS SqlJoinHashLookup
+        ELSEIF lookup IS SqlHashLookup
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
         RETURN

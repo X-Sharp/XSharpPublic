@@ -81,14 +81,12 @@ INTERNAL CLASS SqlDmlSources IMPLEMENTS IDisposable
             // Earlier compacted tuples already contain the first qualifying
             // match. Continue collecting in source order if the index fails.
             keep := TRUE
-            IF SELF:Lookup IS SqlJoinHashLookup VAR builder
-                TRY
-                    keep := IIF(SELF:TargetIndex >= 0, builder:AddTarget(row[SELF:TargetIndex + 1], rows:Count, firstOnly), ;
-                        builder:AddGroupedRow(keys, rows:Count, TRUE))
-                CATCH AS SqlSpillException
-                    builder:Discard()
+            IF SELF:Lookup IS SqlHashLookup VAR builder
+                VAR byRecord := SELF:TargetIndex >= 0
+                IF !builder:TryAddTuple(rows:Count, IIF(byRecord, NULL, keys), !byRecord .OR. firstOnly, ;
+                    OUT keep, IIF(byRecord, row[SELF:TargetIndex + 1], 0))
                     SELF:Lookup := NULL
-                END TRY
+                ENDIF
             ENDIF
         ENDIF
         IF keep

@@ -36,7 +36,27 @@
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
-[P2][SELECT] Evaluate disk spilling for large sorts.
+[P1][OPTIMIZER] Centralize temporary SQL storage ownership, reservations and resource disposal.
+[P1][OPTIMIZER] Reclaim temporary index and buffer resources when operators finish or abandon them.
+[P1][OPTIMIZER] Enforce shared temporary memory and disk budgets throughout index construction and publication.
+[P1][OPTIMIZER] Isolate scratch I/O recovery decisions between independent temporary operations.
+[P1][OPTIMIZER] Make mutable temporary row updates independent of storage representation.
+[P1][TESTS] Stress mixed temporary indexes and buffers under constrained budgets, nested execution and injected storage failures.
+[P2][SELECT] Spill large standalone ORDER BY results using shared external sorting.
+[P2][SELECT] Spill large TOP candidate and tie buffers while preserving ordering and tie semantics.
+[P2][OPTIMIZER] Spill large source record-number lists and materialized candidate collections.
+[P2][OPTIMIZER] Spill large duplicate-match collections produced by physical index probes.
+[P2][OPTIMIZER] Evaluate spillable candidate bitmaps and dense or sparse record sets.
+[P2][OPTIMIZER] Support disk-backed join order restoration and large reordered join results.
+[P2][OPTIMIZER] Reuse external sorting across temporary indexes and spillable result buffers.
+[P2][OPTIMIZER] Reduce repeated payload decoding during disk-backed ordering.
+[P2][OPTIMIZER] Reclaim or reuse disk space from relocated, truncated and discarded temporary rows.
+[P2][OPTIMIZER] Evaluate streaming final merge output where random index access is unnecessary.
+[P2][OPTIMIZER] Support efficient key enumeration and intersections for spilled hash indexes.
+[P2][OPTIMIZER] Evaluate adaptive hash partitioning and skew handling for large disk-backed hashes.
+[P2][OPTIMIZER] Evaluate bounded page caching and sequential I/O improvements for temporary storage.
+[P2][OPTIMIZER] Improve temporary index and spill cost estimates using row widths, cardinality and expected reuse.
+[P2][OPTIMIZER] Extend spill diagnostics with resident memory, scratch space, I/O, fallback and resource lifetime statistics.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
 [P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
 [P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().

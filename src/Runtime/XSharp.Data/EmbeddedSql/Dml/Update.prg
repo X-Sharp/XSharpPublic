@@ -250,7 +250,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 saved := SqlRecordPosition{}
                 FOREACH VAR pending IN matches
                     IF sources != NULL
-                        PositionJoinSources(sources:Context:TableList, sources:Rdds, pending:SourceRow, sources:OuterState)
+                        SqlRowPosition.Restore(sources:Context:TableList, sources:Rdds, pending:SourceRow, sources:OuterState)
                     ENDIF
                     SqlWriteTarget.Position(targetRdd, pending:Record)
                     IF plan:SetResult != NULL

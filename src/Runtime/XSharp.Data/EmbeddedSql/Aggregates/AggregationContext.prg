@@ -78,7 +78,7 @@ INTERNAL CLASS SqlSelectAggregationContext
             FOR VAR j := 1 TO used
                 VAR previous := SELF:Aggregates[j - 1]
                 IF rowCount != (SELF:AggregateInputs[j] == 0) .OR. (!rowCount .AND. ;
-                   (fields[i]:FieldPosition != fields[j]:FieldPosition .OR. !Object.ReferenceEquals(fields[i]:FieldRdd, fields[j]:FieldRdd)))
+                   !fields[i]:Column:SameField(fields[j]:Column))
                     LOOP
                 ENDIF
                 input := SELF:AggregateInputs[j]
@@ -92,7 +92,7 @@ INTERNAL CLASS SqlSelectAggregationContext
                     VAR reuse := SqlAggregateState.IsTotal(previousKind) .AND. ;
                         (SqlAggregateState.IsTotal(kind) .OR. SqlAggregateState.IsCount(kind))
                     IF !(promote .OR. reuse) .OR. ;
-                       !SqlKeySemantics.IsNumeric(fields[i]:FieldRdd:GetField((INT)fields[i]:FieldPosition)?:FieldTypeStr)
+                       !SqlKeySemantics.IsNumeric(fields[i]:Column:Field?:FieldTypeStr)
                         LOOP
                     ENDIF
                     IF promote

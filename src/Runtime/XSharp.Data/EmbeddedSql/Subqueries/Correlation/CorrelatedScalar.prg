@@ -296,9 +296,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR item := SqlCorrelationAggregate{}{Aggregate := aggregate}
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate)
                 item:Input := SqlFieldBinding.BindSelectField(aggregate:Argument, bound:DirectScope)
-                IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:FieldRdd, inner) .OR. ;
+                IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:Column:Source:Rdd, inner) .OR. ;
                    (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
-                    !SqlKeySemantics.IsNumeric(inner:GetField((INT)item:Input:FieldPosition):FieldTypeStr))
+                    !SqlKeySemantics.IsNumeric(item:Input:Column:Field:FieldTypeStr))
                     EXIT
                 ENDIF
             ENDIF
@@ -374,9 +374,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOR VAR i := 0 TO nextScan:KeyPlans:Count - 1
             VAR key := nextScan:KeyPlans[i]
-            IF key:Kind != SqlExpressionPlanKind.FieldRef .OR. !Object.ReferenceEquals(key:FieldRdd, outer) .OR. ;
+            IF key:Kind != SqlExpressionPlanKind.FieldRef .OR. !Object.ReferenceEquals(key:Column:Source:Rdd, outer) .OR. ;
                (first:KeyPlans != NULL .AND. (first:Positions[i + 1] != nextScan:Positions[i + 1] .OR. ;
-                first:KeyPlans[i]:FieldPosition != key:FieldPosition))
+                first:KeyPlans[i]:Column:Position != key:Column:Position))
                 RETURN FALSE
             ENDIF
         NEXT

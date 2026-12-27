@@ -60,7 +60,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             IF group:SourceRecordNumbers != NULL
-                PositionJoinSources(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
+                SqlRowPosition.Restore(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
             ENDIF
         ENDIF
         PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
@@ -169,12 +169,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR item := context:Aggregates[slot - 1]
             VAR plan := context:AggregateEvaluators[slot]
             IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
-               plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:NullExtendedTables != NULL .OR. ;
-               !Object.ReferenceEquals(source, plan:FieldRdd) .OR. !SqlSourceStability.HasStableFields(source) .OR. !source:Exclusive .OR. ;
+               plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:Column:Source:Nulls != NULL .OR. ;
+               !Object.ReferenceEquals(source, plan:Column:Source:Rdd) .OR. !SqlSourceStability.HasStableFields(source) .OR. !source:Exclusive .OR. ;
                DbTransactionManager.CurrentLevel > 0 .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(source)
                 RETURN
             ENDIF
-            VAR field := source:GetField((INT)plan:FieldPosition)
+            VAR field := plan:Column:Field
             IF field == NULL .OR. !CanCountField(field) .OR. !((field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
                (field:FieldType == DbFieldType.Logic .AND. field:Length == 1))
                 RETURN

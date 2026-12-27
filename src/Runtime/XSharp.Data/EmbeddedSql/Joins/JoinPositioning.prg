@@ -75,31 +75,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         runtimeState:NullExtendedTables := nullTables
         RETURN runtimeState
-
-    INTERNAL STATIC METHOD PositionJoinSources(tableNames AS IList<STRING>, tableRdds AS IRdd[], ;
-        row AS LONG[], outerJoinState AS SqlOuterJoinRuntimeState, count := -1 AS INT) AS VOID
-        LOCAL limit := IIF(count >= 0, count, tableNames:Count) AS INT
-        FOR LOCAL sourceIndex := 0 AS INT TO limit - 1
-            PositionJoinSource(tableNames[sourceIndex], tableRdds, sourceIndex + 1, row, outerJoinState)
-        NEXT
-        RETURN
-
-    INTERNAL STATIC METHOD PositionJoinLeafSources(selectCtx AS FoxSelectContext, tableRdds AS IRdd[], ;
-        leafIndices AS IList<INT>, row AS LONG[], outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
-        FOR LOCAL i := 0 AS INT TO leafIndices:Count - 1
-            VAR leafIndex := leafIndices[i]
-            PositionJoinSource(selectCtx:TableList[leafIndex], tableRdds, leafIndex + 1, row, outerJoinState)
-        NEXT
-        RETURN
-
-    PRIVATE STATIC METHOD PositionJoinSource(tableName AS STRING, tableRdds AS IRdd[], slot AS INT, ;
-        row AS LONG[], outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
-        VAR recNo := row[slot]
-        outerJoinState?:SetNullExtended(tableName, recNo <= 0)
-        IF recNo > 0
-            SqlWorkarea.GoToChecked(tableRdds[slot], (DWORD)recNo)
-        ENDIF
-        RETURN
 END CLASS
 
 END NAMESPACE

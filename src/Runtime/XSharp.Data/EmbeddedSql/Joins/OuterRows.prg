@@ -279,7 +279,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         USING VAR matchedRightRecords := IIF(preserveRight, SqlMatchedRecords{}, NULL)
         FOREACH VAR leftRow IN rows
             LOCAL foundMatch := FALSE AS LOGIC
-            PositionJoinSources(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
+            SqlRowPosition.Restore(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
             ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
 
             VAR matches := SqlCandidates{lookup, rightRecords}

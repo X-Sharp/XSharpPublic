@@ -52,6 +52,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(actual == bindings, i"{sql} expected {bindings} field bindings, got {actual}")
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BoundOuterColumnReplay(disabled AS LOGIC) AS VOID
+            WithRows(disabled, { =>
+                CREATE CURSOR bind_side (Id I, k I)
+                INSERT INTO bind_side VALUES (1, 7)
+                SELECT a.Id, b.k, COUNT(*) AS n FROM bind_rows a LEFT JOIN bind_side b ON a.Id=b.Id ;
+                    GROUP BY a.Id, b.k ORDER BY a.Id INTO CURSOR bind_groups
+                SELECT Id, NVL(k,-1) AS k, n FROM bind_groups ORDER BY Id INTO CURSOR bind_out
+                VerifyTable(2, "Unmatched slot stays NULL after group replay", TRUE, {{1,7,1},{2,-1,1}})
+            })
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD NestedStringCalls(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>

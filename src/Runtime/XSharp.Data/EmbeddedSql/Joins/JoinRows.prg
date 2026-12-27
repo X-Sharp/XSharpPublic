@@ -200,11 +200,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         VAR limit := IIF(rightCount < BufferLimit, (INT)rightCount + 1, BufferLimit)
         VAR rows := SqlTupleRows{}
         REPEAT
-            VAR row := LONG[]{SELF:_rightIndex}
-            FOR LOCAL i := 1 AS INT TO SELF:_rightIndex
-                row[i] := (LONG)SELF:_rdds[i]:RecNo
-            NEXT
-            rows:Add(row)
+            rows:Add(SqlRowPosition.Capture(SELF:_rdds, SELF:_rightIndex))
         UNTIL rows:Count == limit .OR. !SELF:_left:MoveNext()
         System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.BufferedJoinRows, rows:Count)
         estimate := rows:Count
@@ -315,7 +311,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         IF SELF:RightRows == NULL
             SqlWorkarea.GoToChecked(SELF:_right, (DWORD)record)
         ELSE
-            SqlEngine.PositionJoinLeafSources(SELF:_query, SELF:_rdds, SELF:_rightLeaves, SELF:RightRows[record], SELF:_state)
+            SqlRowPosition.RestoreLeaves(SELF:_query:TableList, SELF:_rdds, SELF:_rightLeaves, SELF:RightRows[record], SELF:_state)
         ENDIF
         RETURN
 
@@ -450,7 +446,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource, IDisposable
         RETURN
 
     INTERNAL METHOD PositionRow(index AS INT) AS VOID
-        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[index], SELF:_outerJoinState, SELF:_count)
+        SqlRowPosition.Restore(SELF:_tables, SELF:_tableRdds, SELF:_rows[index], SELF:_outerJoinState, SELF:_count)
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC

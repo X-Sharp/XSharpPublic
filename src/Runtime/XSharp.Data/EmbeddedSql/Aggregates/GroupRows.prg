@@ -39,16 +39,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
         tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
         IF context:NeedsSourcePositions .AND. group:InputCount == 0
-            LOCAL tableCount := tableNames:Count AS INT
-            group:SourceRecordNumbers := LONG[]{tableCount}
-            FOR LOCAL sourceIndex := 1 AS INT TO tableCount
-                VAR tableName := tableNames[(INT)sourceIndex - 1]
-                IF outerJoinState != NULL .AND. outerJoinState:IsNullExtended(tableName)
-                    group:SourceRecordNumbers[sourceIndex] := 0
-                ELSE
-                    group:SourceRecordNumbers[sourceIndex] := (LONG)context:SourceRdds[sourceIndex]:RecNo
-                ENDIF
-            NEXT
+            group:SourceRecordNumbers := SqlRowPosition.Capture(context:SourceRdds, tableNames:Count, tableNames, outerJoinState)
         ENDIF
         group:AddRow(context)
         RETURN

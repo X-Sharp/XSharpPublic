@@ -65,10 +65,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Source AS SqlExpressionContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL SlotIndex AS INT
-    INTERNAL FieldTable AS STRING
-    INTERNAL FieldRdd AS IRdd
-    INTERNAL FieldPosition AS DWORD
-    INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
+    INTERNAL Column AS SqlBoundColumn
     INTERNAL IsLiteral AS LOGIC
     INTERNAL ConstantArithmetic AS LOGIC
     INTERNAL ReuseList AS LOGIC
@@ -82,18 +79,17 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL STATIC METHOD ForLiteral(value AS USUAL) AS SqlExpressionPlan
         RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.Value, IsLiteral := TRUE, _literalValue := value}
 
-    INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD) AS SqlExpressionPlan
-        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, FieldRdd := rdd, FieldPosition := position}
+    INTERNAL STATIC METHOD ForField(rdd AS IRdd, position AS DWORD, tableName := NULL AS STRING, ;
+        nulls := NULL AS Dictionary<STRING,LOGIC>) AS SqlExpressionPlan
+        VAR source := SqlBoundSource{}{Rdd := rdd, Name := tableName, Nulls := nulls}
+        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.FieldRef, ;
+            Column := SqlBoundColumn{}{Source := source, Position := position}}
 
     INTERNAL UseSqlComparison := TRUE AS LOGIC
 
     INTERNAL METHOD Value() AS USUAL
         IF SELF:Kind == SqlExpressionPlanKind.FieldRef
-            IF SELF:NullExtendedTables != NULL .AND. ;
-               SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT VAR isNullExtended) .AND. isNullExtended
-                RETURN SqlValue.NullValue
-            ENDIF
-            RETURN SqlValue.FromField(SELF:FieldRdd:GetValue((INT)SELF:FieldPosition))
+            RETURN SELF:Column:Read()
         ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef

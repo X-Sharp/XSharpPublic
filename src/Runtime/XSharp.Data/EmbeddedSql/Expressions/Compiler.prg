@@ -211,10 +211,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
             IF expression IS SqlNameExpressionContext VAR nameExpr
                 IF SqlFieldBinding.TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
-                    VAR fieldNode := SqlExpressionPlan.ForField(fieldRdd, fieldPos)
-                    fieldNode:FieldTable := fieldTable
-                    fieldNode:NullExtendedTables := context:NullExtendedTables
-                    RETURN fieldNode
+                    RETURN SqlExpressionPlan.ForField(fieldRdd, fieldPos, fieldTable, context:NullExtendedTables)
                 ENDIF
             ELSEIF context:NullExtendedTables != NULL .AND. !(expression IS SqlLiteralExpressionContext) .AND. ;
                    !(expression IS SqlSimpleExpressionContext) .AND. ;

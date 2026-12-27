@@ -93,7 +93,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
                         current:Lookup := TemporaryJoin(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
                             leftCount, NULL, state:NullExtendedTables, current:RightRows, ;
-                            { slot => PositionJoinLeafSources(query, rdds, rightLeaves, current:RightRows[slot - 1], state) })
+                            { slot => SqlRowPosition.RestoreLeaves(query:TableList, rdds, rightLeaves, current:RightRows[slot - 1], state) })
                     ENDIF
                 ENDIF
             }
@@ -247,9 +247,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
             IF rightLeaves == NULL
-                PositionJoinSources(selectCtx:TableList, tableRdds, rightRows[rightIndex], runtimeState)
+                SqlRowPosition.Restore(selectCtx:TableList, tableRdds, rightRows[rightIndex], runtimeState)
             ELSE
-                PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
+                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
             ENDIF
             TRY
                 lookup:AddGroupedRow(compiledRight, rightIndex)
@@ -315,7 +315,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RegisterIndexJoin(indexLookup, selectCtx)
                     VAR predicatePlan := joinBundle:Plans[node:JoinIndex]
                     FOREACH VAR leftRow IN leftRows
-                        PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
+                        SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
                         LOCAL foundMatch := FALSE AS LOGIC
                         VAR matches := SqlCandidates{indexLookup}
                         FOR LOCAL i := 0 AS INT TO matches:Count - 1
@@ -364,24 +364,24 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
             lookup := TemporaryJoin(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
                 leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
-                { slot => PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
+                { slot => SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
         USING VAR matchedRightRows := IIF(preserveRight, SqlMatchedRecords{rightRows:Count}, NULL)
         VAR predicate := joinBundle:Plans[node:JoinIndex]
         FOREACH VAR leftRow IN leftRows
             LOCAL foundMatch := FALSE AS LOGIC
             IF lookup != NULL
-                PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
+                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
             ENDIF
             VAR candidates := SqlCandidates{lookup, NULL, rightRows:Count}
             FOR LOCAL i := 0 AS INT TO candidates:Count - 1
                 VAR rightIndex := candidates:At(i)
                 // A declined probe follows the same positioning rules as an unindexed scan.
                 IF !candidates:Probed
-                    PositionJoinLeafSources(selectCtx, tableRdds, leftLeaves, leftRow, runtimeState)
+                    SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
                 ENDIF
                 VAR rightRow := rightRows[rightIndex]
-                PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRow, runtimeState)
+                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRow, runtimeState)
                 IF node:JoinKind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
                     foundMatch := TRUE
                     IF preserveRight

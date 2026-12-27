@@ -46,7 +46,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
                     LOOP
                 ENDIF
-                PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
+                SqlRowPosition.Restore(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
             ENDIF
             IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
                 sources:MatchedRow := row
@@ -160,7 +160,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR context := sources:Context
             sources:Lookup := TemporaryJoin(plan:OuterScope, context, whereClause, <STRING>{target:TargetArea}, ;
                 context:TableList, candidates?:CountMatches() ?? records, sources:Records, NULL, sources:Rows, ;
-                { slot => PositionJoinSources(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
+                { slot => SqlRowPosition.Restore(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
         ENDIF
         IF sources:Adaptive .AND. sources:Lookup IS ISqlKeySource VAR keySource .AND. keySource:SingleKey != NULL
             VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;

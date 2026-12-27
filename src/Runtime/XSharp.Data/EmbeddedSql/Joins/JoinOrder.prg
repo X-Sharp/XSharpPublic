@@ -280,11 +280,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN FALSE
                 ENDIF
             ENDIF
-            VAR row := LONG[]{rdds:Length}
-            FOR VAR i := 1 TO row:Length
-                row[i] := (LONG)rdds[i]:RecNo
-            NEXT
-            rows:Add(row)
+            rows:Add(SqlRowPosition.Capture(rdds, rdds:Length))
         ENDDO
         IF !rows:CanSortInMemory
             RETURN FALSE

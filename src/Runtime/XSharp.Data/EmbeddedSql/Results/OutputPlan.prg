@@ -63,7 +63,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL HasDynamicProjections AS LOGIC
     INTERNAL UnresolvedDynamicCount AS INT
-    INTERNAL PendingDynamicRows AS List<USUAL[]>
+    INTERNAL PendingDynamicRows AS SqlValueRows
     INTERNAL PROPERTY CursorCreated AS LOGIC GET SELF:WriteRdd != NULL
     INTERNAL DistinctComparer AS SqlEqualityKeyComparer
     INTERNAL PROPERTY IsDistinct AS LOGIC GET SELF:DistinctComparer != NULL
@@ -75,7 +75,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
     INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
     INTERNAL OrderProjectionIndices AS INT[]
-    INTERNAL OrderedRows AS List<SqlSelectResultRow>
+    INTERNAL OrderedRows AS SqlResultRows
     INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
     INTERNAL UnionBranch AS LOGIC
@@ -114,7 +114,7 @@ INTERNAL CLASS SqlSelectOutputPlan
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
         RETURN Math.Min(total, Math.Max(0, count))
 
-    INTERNAL METHOD PrepareDistinct(aggregateMode AS LOGIC, distinctRows OUT HashSet<USUAL[]>, ;
+    INTERNAL METHOD PrepareDistinct(aggregateMode AS LOGIC, distinctRows OUT SqlKeySet, ;
         distinctValues OUT SqlDistinctValues) AS VOID
         // Full sorts retain every projection anyway. Pending dynamic rows also own their arrays.
         distinctRows := NULL
@@ -124,7 +124,7 @@ INTERNAL CLASS SqlSelectOutputPlan
                (!SELF:BufferRows .OR. SELF:TopRows != NULL)
                 distinctValues := SqlDistinctValues{SELF:DistinctComparer:ElementComparer}
             ELSE
-                distinctRows := HashSet<USUAL[]>{SELF:DistinctComparer}
+                distinctRows := SqlKeySet{SELF:DistinctComparer}
             ENDIF
         ENDIF
         RETURN
@@ -223,7 +223,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:UnresolvedDynamicCount := dynamicCount
         plan:HasDynamicProjections := dynamicCount > 0
         IF plan:HasDynamicProjections
-            plan:PendingDynamicRows := List<USUAL[]>{}
+            plan:PendingDynamicRows := SqlValueRows{}
         ENDIF
         IF selectCtx:IsDistinct
             // Capture collation before evaluating TOP, even when the set is built later.
@@ -250,7 +250,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
         plan:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        plan:OrderedRows := List<SqlSelectResultRow>{}
+        plan:OrderedRows := SqlResultRows{plan:IsDistinct .OR. state:AggregateMode}
         IF plan:HasOrderBy
             expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1

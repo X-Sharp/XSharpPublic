@@ -135,9 +135,6 @@ INTERNAL SEALED CLASS SqlScalarRows INHERIT SqlStoredRows<USUAL> IMPLEMENTS ILis
             target[start + i] := SELF[i - 1]
         NEXT
         RETURN
-    PUBLIC METHOD Clear() AS VOID
-        SELF:Truncate(0)
-        RETURN
     PUBLIC METHOD Insert(index AS INT, item AS USUAL) AS VOID
         THROW NotSupportedException{}
     PUBLIC METHOD Remove(item AS USUAL) AS LOGIC

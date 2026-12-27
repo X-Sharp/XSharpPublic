@@ -32,7 +32,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL statementFailure := NULL AS Exception
         LOCAL failures := NULL AS List<Exception>
         VAR lastDistinct := selectCtx:UnionAll:LastIndexOf(FALSE) + 1
-        LOCAL seen := NULL AS HashSet<USUAL[]>
+        LOCAL seen := NULL AS SqlKeySet
         LOCAL equality := NULL AS SqlEqualityValueComparer
         VAR optimize := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         // Finish reading all branches before closing an existing destination.
@@ -43,7 +43,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro
         VAR rawBranches := IIF(capture .AND. streamAll, SqlScalarRows[]{selectCtx:UnionBranches:Count + 1}, NULL)
-        VAR unionRows := IIF(streamAll, NULL, List<USUAL[]>{})
+        VAR unionRows := IIF(streamAll, NULL, SqlValueRows{})
         // Streaming skips the row buffer but must still apply intermediate
         // conversions, e.g. N(6,0) UNION ALL B(0) UNION ALL N(6,2).
         VAR intermediate := IIF(streamAll .AND. selectCtx:UnionBranches:Count > 1, List<SqlFieldDefinition[]>{}, NULL)
@@ -95,9 +95,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     VAR current := SqlEqualityValueComparer.Instance
                     IF seen == NULL .OR. current != equality
                         equality := current
-                        seen := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+                        seen := SqlKeySet{SqlEqualityKeyComparer{}}
                     ENDIF
-                    DeduplicateUnionRows(unionRows, seen)
+                    unionRows:Deduplicate(seen, { row => row })
                     IF !optimize .OR. branchIndex == lastDistinct
                         seen := NULL
                     ENDIF
@@ -161,21 +161,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD DeduplicateUnionRows(rows AS List<USUAL[]>, seen AS HashSet<USUAL[]>) AS VOID
-        // The prefix already in seen is unique. Include any intervening UNION ALL rows now.
-        VAR write := seen:Count
-        FOR VAR i := write TO rows:Count - 1
-            VAR row := rows[i]
-            IF seen:Add(row)
-                IF write != i
-                    rows[write] := row
-                ENDIF
-                write++
-            ENDIF
-        NEXT
-        rows:RemoveRange(write, rows:Count - write)
-        RETURN
-
     // Blank padding is insignificant for ordering, but remains part of the value.
     PRIVATE STATIC METHOD UnionOrderKey(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
         IF column:FieldType == DbFieldType.VarChar .AND. value:IsString
@@ -184,7 +169,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN value
 
     PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, plan AS SqlSelectOutputPlan, ;
-        unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
+        unionRows AS SqlValueRows, orderByClause AS IList<FoxOrderByItem>, ;
         longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
@@ -193,13 +178,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             orderFieldIndices[orderIndex + 1] := fieldIndex
         NEXT
 
-        VAR orderedRows := List<INT>{unionRows:Count}
-        FOR LOCAL rowIndex := 0 AS INT TO unionRows:Count - 1
-            orderedRows:Add(rowIndex)
-        NEXT
-        orderedRows:Sort({ left, right =>
-            VAR a := unionRows[left]
-            VAR b := unionRows[right]
+        LOCAL compare := { a, b =>
             FOR VAR i := 1 TO orderCount
                 VAR field := orderFieldIndices[i]
                 VAR column := plan:FieldList[field]
@@ -208,7 +187,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
                 ENDIF
             NEXT
-            RETURN left:CompareTo(right)
+            RETURN 0
+        } AS Comparison<USUAL[]>
+        IF unionRows:Spilled
+            unionRows:Sort(compare)
+            FOREACH VAR row IN unionRows
+                plan:AppendRow(resultRdd, row)
+            NEXT
+            RETURN
+        ENDIF
+        VAR orderedRows := List<INT>{unionRows:Count}
+        FOR LOCAL rowIndex := 0 AS INT TO unionRows:Count - 1
+            orderedRows:Add(rowIndex)
+        NEXT
+        orderedRows:Sort({ left, right =>
+            VAR difference := compare(unionRows[left], unionRows[right])
+            RETURN IIF(difference != 0, difference, left:CompareTo(right))
         })
         FOREACH VAR orderedRow IN orderedRows
             plan:AppendRow(resultRdd, unionRows[orderedRow])
@@ -234,7 +228,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[], ;
-        rows AS List<USUAL[]>) AS LOGIC
+        rows AS SqlValueRows) AS LOGIC
         LOCAL changed := FALSE AS LOGIC
         IF mergedSchema:Length != nextSchema:Length
             THROW SqlErrors.Create(SqlErrorCode.IncompatibleUnion, "UNION branches must return the same number of columns")
@@ -252,8 +246,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                firstField:Decimals != mergedField:Decimals)
                 // Discard the old hash keys whenever an earlier row is converted.
                 changed := TRUE
-                FOREACH VAR row IN rows
+                FOR VAR index := 0 TO rows:Count - 1
+                    VAR row := rows[index]
                     row[fieldIndex] := SqlSelectProjection.UnionValue(row[fieldIndex], mergedField)
+                    IF rows:Spilled
+                        rows[index] := row
+                    ENDIF
                 NEXT
             ENDIF
             mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;

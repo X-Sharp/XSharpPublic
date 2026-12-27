@@ -311,7 +311,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD EmitAggregateRows(state AS SqlSelectExecutionState, distinctRows AS HashSet<USUAL[]>) AS VOID
+    PRIVATE STATIC METHOD EmitAggregateRows(state AS SqlSelectExecutionState, distinctRows AS SqlKeySet) AS VOID
         VAR outputPlan := state:OutputPlan
         VAR writeRdd := outputPlan:WriteRdd
         LOCAL recordCount := 0 AS DWORD
@@ -320,8 +320,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outputPlan:TopRows == NULL
                 IF distinctRows != NULL
                     // Compact in projection order so the first row retains its sort keys.
-                    VAR seen := distinctRows
-                    aggregateRows:RemoveAll({ row => !seen:Add(row:Values) })
+                    aggregateRows:Deduplicate(distinctRows, { row => row:Values })
                 ENDIF
                 outputPlan:OrderedRows := aggregateRows
             ENDIF

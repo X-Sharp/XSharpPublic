@@ -23,6 +23,7 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
             CASE __UsualType.DateTime
             CASE __UsualType.Logic
             CASE __UsualType.String
+            CASE __UsualType.Binary
             CASE __UsualType.Date
             CASE __UsualType.Decimal
             CASE __UsualType.Currency
@@ -47,6 +48,8 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
                 bytes += 8
             CASE __UsualType.Logic
                 bytes++
+            CASE __UsualType.Binary
+                bytes += 4 + ((__Binary)val):Length
             CASE __UsualType.String
                 bytes += 4 + (INT64)2 * ((STRING)val):Length
             CASE __UsualType.Date
@@ -72,6 +75,10 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
                 output:Write((INT64)val)
             CASE __UsualType.Logic
                 output:Write((LOGIC)val)
+            CASE __UsualType.Binary
+                VAR data := ((__Binary)val):Value
+                output:Write(data:Length)
+                output:Write(data)
             CASE __UsualType.String
                 VAR str := (STRING)val
                 output:Write(str:Length)
@@ -126,6 +133,13 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
                 keys[i] := input:ReadInt64()
             CASE __UsualType.Logic
                 keys[i] := input:ReadBoolean()
+            CASE __UsualType.Binary
+                VAR length := input:ReadInt32()
+                VAR data := input:ReadBytes(length)
+                IF data:Length != length
+                    THROW EndOfStreamException{}
+                ENDIF
+                keys[i] := __Binary{data}
             CASE __UsualType.String
                 VAR chars := CHAR[]{input:ReadInt32()}
                 FOR VAR j := 1 TO chars:Length

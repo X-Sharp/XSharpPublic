@@ -98,7 +98,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         VAR rows := SELF:_output:OrderedRows
         FOR VAR i := 1 TO count - 1
             IF SELF:_comparer:Compare(rows[i - 1], rows[i]) > 0
-                rows:Sort(0, count, SELF:_comparer)
+                rows:Order(SELF:_comparer, count)
                 EXIT
             ENDIF
         NEXT

@@ -203,6 +203,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD HashSpillDistinctUnion() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                VerifyRows("SELECT DISTINCT Opt FROM ti_large", 64)
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                VAR rows := SqlOptimizationCount("HashRowSpills")
+                __SqlSelect("SELECT DISTINCT Code, Id, Opt FROM ti_large ORDER BY Id DESC INTO CURSOR hs_dist")
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                Check.Equal(64, (INT)RecCount())
+                FOR VAR i := 64 DOWNTO 1
+                    Check.Equal(i, (INT)FieldGet(2))
+                    Check.Equal(i:ToString("D4"), ((STRING)FieldGet(1)):TrimEnd())
+                    DbSkip()
+                NEXT
+                USE IN hs_dist
+                VAR branch := "SELECT Id, Code FROM ti_large"
+                VerifyRows(branch + " UNION ALL " + branch + " UNION SELECT Id, Code FROM ti_left", 64)
+                VerifyRows(branch + " UNION SELECT Id, Code FROM ti_left UNION ALL " + branch, 2112)
+                __SqlSelect("SELECT Id, Code FROM ti_left UNION " + branch + " ORDER BY 1 DESC INTO CURSOR hs_union")
+                Check.Equal(64, (INT)RecCount())
+                Check.Equal(64, (INT)FieldGet(1))
+                DbGoBottom()
+                Check.Equal(1, (INT)FieldGet(1))
+                USE IN hs_union
+                VerifyRows("SELECT Id FROM ti_large UNION SELECT Num FROM ti_large", 64)
+                VerifyRows("SELECT DISTINCT TOP 5 Id FROM ti_large ORDER BY Id", 5)
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryDiskIndexRuns() AS VOID
             WithDiskIndexes({ =>
                 VAR join := "FROM ti_left a JOIN ti_large b ON "

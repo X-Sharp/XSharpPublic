@@ -31,6 +31,57 @@ INTERNAL CLASS SqlSelectResultRow
         RETURN
 END CLASS
 
+// Retained projections, sort expressions and sequence must survive together.
+// Standalone ordering and reusable indexed tie buffers stay in memory.
+INTERNAL SEALED CLASS SqlResultRows INHERIT SqlStoredRows<SqlSelectResultRow>
+    INTERNAL CONSTRUCTOR(spill AS LOGIC, capacity := 0 AS INT)
+        IF !spill
+            SELF:_storage := NULL
+        ENDIF
+        SELF:Capacity := capacity
+        RETURN
+
+    INTERNAL PROPERTY Capacity AS INT
+        SET
+            IF SELF:_storage == NULL
+                SELF:_rows:Capacity := value
+            ENDIF
+        END SET
+    END PROPERTY
+
+    PROTECTED OVERRIDE METHOD Encode(item AS SqlSelectResultRow) AS USUAL[]
+        VAR count := item:Values:Length
+        VAR extra := item:SortValues?:Length ?? 0
+        VAR values := USUAL[]{2 + count + extra}
+        values[1] := item:Sequence
+        values[2] := count
+        System.Array.Copy(item:Values, 0, values, 2, count)
+        IF extra > 0
+            System.Array.Copy(item:SortValues, 0, values, 2 + count, extra)
+        ENDIF
+        RETURN values
+
+    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS SqlSelectResultRow
+        VAR count := (INT)values[2]
+        VAR row := USUAL[]{count}
+        System.Array.Copy(values, 2, row, 0, count)
+        VAR extra := values:Length - 2 - count
+        LOCAL keys := NULL AS USUAL[]
+        IF extra > 0
+            keys := USUAL[]{extra}
+            System.Array.Copy(values, 2 + count, keys, 0, extra)
+        ENDIF
+        RETURN SqlSelectResultRow{row, keys, (LONG)values[1]}
+
+    INTERNAL METHOD Order(comparer AS SqlSelectResultRowComparer, count := -1 AS INT) AS VOID
+        IF SELF:Spilled
+            SELF:Sort({ a, b => comparer:Compare(a, b) })
+        ELSE
+            SELF:_rows:Sort(0, IIF(count < 0, SELF:Count, count), comparer)
+        ENDIF
+        RETURN
+END CLASS
+
 INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRow>
     PRIVATE _orderBy AS IList<FoxOrderByItem>
 
@@ -81,8 +132,8 @@ END CLASS
 // The root is the worst retained row. Keep ties outside the heap because
 // sequence stabilizes the ordering but must not break a VFP cutoff tie.
 INTERNAL SEALED CLASS SqlTopRows
-    PRIVATE INITONLY _rows AS List<SqlSelectResultRow>
-    PRIVATE INITONLY _ties := List<SqlSelectResultRow>{} AS List<SqlSelectResultRow>
+    PRIVATE INITONLY _rows AS SqlResultRows
+    PRIVATE INITONLY _ties AS SqlResultRows
     PRIVATE INITONLY _limit AS INT
     PRIVATE INITONLY _order AS SqlSelectResultRowComparer
     PRIVATE _seen AS INT
@@ -96,6 +147,7 @@ INTERNAL SEALED CLASS SqlTopRows
 
     INTERNAL CONSTRUCTOR(plan AS SqlSelectOutputPlan, orderBy AS IList<FoxOrderByItem>)
         SELF:_rows := plan:OrderedRows
+        SELF:_ties := SqlResultRows{plan:IsDistinct}
         SELF:_limit := plan:MaxRecords
         SELF:_order := SqlSelectResultRowComparer{orderBy}
         RETURN
@@ -146,7 +198,9 @@ INTERNAL SEALED CLASS SqlTopRows
         RETURN NULL
 
     INTERNAL METHOD Finish() AS VOID
-        SELF:_rows:AddRange(SELF:_ties)
+        FOREACH VAR row IN SELF:_ties
+            SELF:_rows:Add(row)
+        NEXT
         LastCandidates := SELF:_seen
         LastPeak := SELF:_peak
         LastDiscarded := SELF:_seen - SELF:_rows:Count

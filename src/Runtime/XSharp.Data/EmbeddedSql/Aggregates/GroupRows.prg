@@ -53,7 +53,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         group:AddRow(context)
         RETURN
 
-    PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS List<SqlSelectResultRow>
+    PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:TopRows
@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
+        VAR resultRows := SqlResultRows{TRUE, IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
         LOCAL spare := NULL AS SqlSelectResultRow
         FOR VAR index := 0 TO context:Groups:Count - 1
             VAR group := context:Groups[index]
@@ -127,7 +127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         groupScope:CurrentGroup := NULL
         context:Groups := NULL
         IF implicitOrder
-            resultRows:Sort(SqlSelectResultRowComparer{NULL})
+            resultRows:Order(SqlSelectResultRowComparer{NULL})
         ENDIF
         RETURN resultRows
 

@@ -16,12 +16,13 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // The ordinal directory is itself on disk. A growing record can move without
 // changing references held by a hash, a sort run or a deferred DML operation.
 INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
-    PRIVATE _storage := SqlTemporaryStorage.HashStorage AS SqlTemporaryStorage
-    PRIVATE _rows := List<T>{} AS List<T>
+    PROTECTED _storage := SqlTemporaryStorage.HashStorage AS SqlTemporaryStorage
+    PROTECTED _rows := List<T>{} AS List<T>
     PRIVATE _bytes AS INT64
     PRIVATE _directory AS SqlSpillFile
     PRIVATE _data AS SqlSpillFile
     PRIVATE _count AS INT
+    PRIVATE _capacity AS INT
     PROTECTED ABSTRACT METHOD Encode(item AS T) AS USUAL[]
     PROTECTED ABSTRACT METHOD Decode(values AS USUAL[]) AS T
 
@@ -85,8 +86,9 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
             IF input:ReadInt64() >= bytes
                 offset := previous
             ENDIF
-        ELSE
+        ELSEIF index == SELF:_capacity
             SELF:_directory:Allocate(16)
+            SELF:_capacity++
         ENDIF
         IF offset == 0
             offset := SELF:_data:Allocate(bytes)
@@ -120,8 +122,58 @@ INTERNAL ABSTRACT CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>
         END SET
     END PROPERTY
 
+    INTERNAL METHOD Deduplicate(seen AS SqlKeySet, key AS Func<T,USUAL[]>) AS VOID
+        // A preceding UNION boundary may have already marked a unique prefix.
+        VAR write := seen:Count
+        FOR VAR i := write TO SELF:Count - 1
+            VAR row := SELF[i]
+            IF seen:Add(key(row))
+                IF write != i
+                    SELF[write] := row
+                ENDIF
+                write++
+            ENDIF
+        NEXT
+        SELF:Truncate(write)
+        RETURN
+
+    PUBLIC METHOD Clear() AS VOID
+        SELF:Truncate(0)
+        RETURN
+
+    // Stable merge of directory entries. Payloads never move or need to fit
+    // in a sort run. Only two decoded rows are live during each comparison.
     INTERNAL METHOD Sort(compare AS Comparison<T>) AS VOID
-        SELF:_rows:Sort(compare)
+        IF SELF:_rows != NULL
+            SELF:_rows:Sort(compare)
+            RETURN
+        ENDIF
+        VAR target := SqlSpillFile{SELF:_storage}
+        target:Allocate((INT64)SELF:_capacity * 16)
+        LOCAL width := 1 AS INT64
+        DO WHILE width < SELF:_count
+            VAR start := 0
+            DO WHILE start < SELF:_count
+                VAR middle := (INT)Math.Min(start + width, (INT64)SELF:_count)
+                VAR finish := (INT)Math.Min(middle + width, (INT64)SELF:_count)
+                VAR left := start
+                VAR right := middle
+                DO WHILE start < finish
+                    VAR takeLeft := right == finish .OR. (left < middle .AND. compare(SELF[left], SELF[right]) <= 0)
+                    VAR index := IIF(takeLeft, left++, right++)
+                    VAR input := SELF:_directory:Reader(1 + (INT64)index * 16, 16)
+                    VAR output := target:Writer(1 + (INT64)start * 16, 16)
+                    output:Write(input:ReadInt64())
+                    output:Write(input:ReadInt64())
+                    start++
+                ENDDO
+            ENDDO
+            VAR previous := SELF:_directory
+            SELF:_directory := target
+            target := previous
+            width *= 2
+        ENDDO
+        target:Dispose()
         RETURN
 
     INTERNAL METHOD Truncate(count AS INT) AS VOID

@@ -124,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF state:AccessPlan:RowSource IS SqlSelectIndexRows VAR indexedOrder
                 indexedOrder:SortIfNeeded(outputPlan:OrderedRows:Count)
             ELSEIF outputPlan:HasOrderBy
-                outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
+                outputPlan:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
             outputPlan:WriteOrderedRows(outputPlan:RowsToWrite())
         ELSEIF !outputPlan:CursorCreated

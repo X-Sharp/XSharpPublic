@@ -24,6 +24,13 @@ INTERNAL CLASS SqlJoinPredicate
     INTERNAL CONSTRUCTOR(plan AS SqlExpressionPlan, refreshExpression AS SqlExpressionContext)
         SELF:Plan := plan
         SELF:RefreshExpression := refreshExpression
+
+    INTERNAL METHOD Matches(scope AS SqlCorrelationScope, results AS SqlSubqueryResultStore) AS LOGIC
+        IF SELF:RefreshExpression != NULL
+            SqlEngine.PrepareSubqueryExpression(SELF:RefreshExpression, scope, ;
+                SqlSubqueryPreparationMode.RefreshCorrelated, results)
+        ENDIF
+        RETURN SELF:Plan:Evaluate() == SqlTriState.True
 END CLASS
 
 INTERNAL STRUCTURE SqlJoinLookupInput

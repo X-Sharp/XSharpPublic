@@ -134,9 +134,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR joinContext := selectCtx:Joins[joinIndex]
             LOCAL rightSourceIndex := joinIndex + 1 AS INT
             VAR rightTableName := tableNames[joinIndex + 2]
-            VAR isCrossJoin := joinContext:Kind == FoxSelectJoinKind.Cross
-            VAR preserveLeft := joinContext:Kind == FoxSelectJoinKind.Left .OR. joinContext:Kind == FoxSelectJoinKind.Full
-            VAR preserveRight := joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
+            VAR step := SqlJoinStep{joinContext:Kind, joinBundle, joinIndex}
             VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargets(selectCtx, joinIndex, runtimeState)
             VAR rightBitmap := TryGetJoinSourceBitmap(whereBitmaps, rightTableName, !hasOuter)
             IF rightBitmap != NULL
@@ -150,7 +148,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             LOCAL rightRecords := NULL AS List<LONG>
-            IF physicalRecordOrder .OR. isCrossJoin .OR. preserveRight
+            IF physicalRecordOrder .OR. step:Cross .OR. step:PreserveRight
                 rightRecords := GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder)
             ENDIF
 
@@ -168,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState, joinBundle:ChildScope)
             RegisterJoinLookup(lookup, selectCtx)
-            nullableInputs := nullableInputs .OR. preserveLeft .OR. preserveRight
+            nullableInputs := nullableInputs .OR. step:PreserveLeft .OR. step:PreserveRight
             sources:RecordPrefilter(hasPrefilteredSource, lookup != NULL)
 
             IF lookup == NULL .AND. rightRecords == NULL
@@ -179,7 +177,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 input := IIF(joinIndex == 0, SqlSelectOuterRows{tableRdds[1], sourceRecords[1]}, ;
                     SqlSelectOuterRows{selectCtx:TableList, runtimeState, rows, rightSourceIndex})
                 VAR firstStep := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
-                    joinContext:Kind, joinBundle:Plans[joinIndex]?:Plan, runtimeState}
+                    step, runtimeState}
                 firstStep:Lookup := lookup
                 firstStep:RightRecords := rightRecords
                 input := firstStep
@@ -187,7 +185,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR output := IIF(rightSourceIndex == tableCount - 1, emit, NULL)
-            rows := MaterializeJoinStep(sources, rows, joinIndex, lookup, rightRecords, outOfScopeTargets, ;
+            rows := MaterializeJoinStep(sources, rows, joinIndex, step, lookup, rightRecords, outOfScopeTargets, ;
                 output, dmlCandidates)
         NEXT
         IF input != NULL
@@ -227,10 +225,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR tableRdds := sources:Rdds
         VAR runtimeState := sources:State
         VAR joinContext := selectCtx:Joins[rightSourceIndex - 1]
-        VAR predicatePlan := sources:Predicates:Plans[rightSourceIndex - 1]
         VAR rightTableName := sources:Names[rightSourceIndex + 1]
         VAR step := SqlSelectStreamingJoinRows{input, selectCtx, tableRdds, rightSourceIndex, ;
-            joinContext:Kind, predicatePlan?:Plan, runtimeState}
+            SqlJoinStep{joinContext:Kind, sources:Predicates, rightSourceIndex - 1}, runtimeState}
         IF !canSeek
             step:RightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, FALSE)
         ENDIF
@@ -265,45 +262,38 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         }
         RETURN step
 
-    PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS SqlTupleRows, joinIndex AS INT, ;
+    PRIVATE STATIC METHOD MaterializeJoinStep(sources AS SqlFlatJoin, rows AS SqlTupleRows, joinIndex AS INT, step AS SqlJoinStep, ;
         lookup AS ISqlCandidateLookup, rightRecords AS List<LONG>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
         output AS Action<LONG[]>, dmlCandidates AS LOGIC) AS SqlTupleRows
         USING VAR owner := lookup ASTYPE IDisposable
-        VAR kind := sources:Query:Joins[joinIndex]:Kind
-        VAR preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
-        VAR preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
-        VAR predicatePlan := sources:Predicates:Plans[joinIndex]
         VAR rightTableName := sources:Names[joinIndex + 2]
         VAR rightRdd := sources:Rdds[joinIndex + 2]
         VAR joinedRows := SqlTupleRows{}
-        USING VAR matchedRightRecords := IIF(preserveRight, SqlMatchedRecords{}, NULL)
+        USING VAR matchedRightRecords := step:TrackRight()
         FOREACH VAR leftRow IN rows
-            LOCAL foundMatch := FALSE AS LOGIC
             SqlRowPosition.Restore(sources:Names, sources:Rdds, leftRow, sources:State, joinIndex + 1)
             ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, sources:State)
 
-            VAR matches := SqlCandidates{lookup, rightRecords}
+            VAR matches := step:BeginLeft(lookup, rightRecords)
             FOR LOCAL i := 0 AS INT TO matches:Count - 1
                 VAR rightRecord := matches:At(i)
                 sources:State?:SetNullExtended(rightTableName, FALSE)
                 SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
 
-                IF kind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicatePlan, sources:Predicates, outOfScopeTargets, sources:State)
+                IF step:Matches(rightRecord, outOfScopeTargets, sources:State)
                     // The DML consumer copies only rows it retains. Still evaluate every ON condition.
                     VAR joinedRow := IIF(dmlCandidates .AND. output != NULL, leftRow, CloneJoinRow(leftRow))
                     joinedRow[joinIndex + 2] := rightRecord
-                    foundMatch := TRUE
-                    matchedRightRecords?:Add(rightRecord)
                     AddJoinRow(joinedRows, joinedRow, output)
                 ENDIF
             NEXT
 
-            IF !foundMatch .AND. preserveLeft
+            IF step:UnmatchedLeft
                 AddJoinRow(joinedRows, leftRow, output)
             ENDIF
         NEXT
 
-        IF preserveRight
+        IF step:PreserveRight
             AppendUnmatchedRightJoinRows(sources:Names:Length, joinIndex, rightRecords, ;
                 matchedRightRecords, joinedRows, output)
         ENDIF

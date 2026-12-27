@@ -151,15 +151,11 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
     PRIVATE _rightIndex AS INT
     PRIVATE _rightTable AS STRING
     PRIVATE _right AS IRdd
-    PRIVATE _preserveLeft AS LOGIC
-    PRIVATE _preserveRight AS LOGIC
-    PRIVATE _matchedRight AS SqlMatchedRecords
-    PRIVATE _predicate AS SqlExpressionPlan
+    PRIVATE _step AS SqlJoinStep
     PRIVATE _state AS SqlOuterJoinRuntimeState
     PRIVATE _candidates AS SqlCandidates
     PRIVATE _candidateIndex AS INT
     PRIVATE _unmatchedIndex AS INT
-    PRIVATE _matched AS LOGIC
     PRIVATE _finishedLeft AS LOGIC
     PRIVATE _keyFilter AS RecordBitmap
     PRIVATE _skipState AS RecordBitmap.RecordMatchState
@@ -175,7 +171,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
     PRIVATE _rightLeaves AS List<INT>
 
     INTERNAL CONSTRUCTOR(left AS ISqlSelectRowSource, query AS FoxSelectContext, rdds AS IRdd[], ;
-        rightIndex AS INT, kind AS FoxSelectJoinKind, predicate AS SqlExpressionPlan, state AS SqlOuterJoinRuntimeState, ;
+        rightIndex AS INT, step AS SqlJoinStep, state AS SqlOuterJoinRuntimeState, ;
         rightLeaves := NULL AS List<INT>)
         SELF:_left := left
         SELF:_query := query
@@ -184,12 +180,10 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         SELF:_rightLeaves := rightLeaves
         SELF:_rightTable := (STRING)query:TableList[rightIndex]
         SELF:_right := rdds[rightIndex + 1]
-        SELF:_preserveLeft := kind == FoxSelectJoinKind.Left .OR. kind == FoxSelectJoinKind.Full
-        SELF:_preserveRight := kind == FoxSelectJoinKind.Right .OR. kind == FoxSelectJoinKind.Full
-        IF SELF:_preserveRight .AND. rightLeaves == NULL
-            SELF:_matchedRight := SqlMatchedRecords{}
+        SELF:_step := step
+        IF rightLeaves == NULL
+            SELF:_step:TrackRight()
         ENDIF
-        SELF:_predicate := predicate
         SELF:_state := state
         SELF:_candidateIndex := -1
         RETURN
@@ -317,7 +311,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
 
     PUBLIC METHOD Dispose() AS VOID
         (SELF:Lookup ASTYPE IDisposable)?:Dispose()
-        SELF:_matchedRight?:Dispose()
+        SELF:_step:MatchedRight?:Dispose()
         SELF:RightRows?:Dispose()
         (SELF:_left ASTYPE IDisposable)?:Dispose()
         RETURN
@@ -326,13 +320,13 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         DO WHILE !SELF:_finishedLeft
             IF SELF:_candidateIndex < 0
                 SELF:_finishedLeft := !SELF:_left:MoveNext()
-                IF SELF:PrepareRight != NULL .AND. (!SELF:_finishedLeft .OR. SELF:_preserveRight)
+                IF SELF:PrepareRight != NULL .AND. (!SELF:_finishedLeft .OR. SELF:_step:PreserveRight)
                     SELF:PrepareRight(SELF, !SELF:_finishedLeft)
                     SELF:PrepareRight := NULL
-                    IF SELF:_preserveRight .AND. SELF:RightRows != NULL
-                        SELF:_matchedRight?:Dispose()
-                        SELF:_matchedRight := SqlMatchedRecords{SELF:RightRows:Count}
-                    ELSEIF !SELF:_preserveRight .AND. SELF:Lookup != NULL
+                    IF SELF:_step:PreserveRight .AND. SELF:RightRows != NULL
+                        SELF:_step:MatchedRight?:Dispose()
+                        SELF:_step:TrackRight(SELF:RightRows:Count)
+                    ELSEIF !SELF:_step:PreserveRight .AND. SELF:Lookup != NULL
                         // Only the unmatched pass still needs the complete record list.
                         SELF:RightRecords := NULL
                     ENDIF
@@ -341,13 +335,12 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
                     EXIT
                 ENDIF
                 SELF:_state:SetNullExtended(SELF:_rightTable, FALSE)
-                SELF:_candidates := SqlCandidates{SELF:Lookup, SELF:RightRecords, SELF:RightRows?:Count ?? 0}
+                SELF:_candidates := SELF:_step:BeginLeft(SELF:Lookup, SELF:RightRecords, SELF:RightRows?:Count ?? 0)
                 // A failed residual can depend on earlier sources. Only cache a missing hash key.
                 IF SELF:_missSource != NULL .AND. SELF:_candidates:Count == 0
                     SELF:SkipMissingKey()
                 ENDIF
                 SELF:_candidateIndex := 0
-                SELF:_matched := FALSE
             ENDIF
             DO WHILE SELF:_candidateIndex < SELF:_candidates:Count
                 VAR record := SELF:_candidates:At(SELF:_candidateIndex++)
@@ -356,15 +349,12 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
                     LOOP
                 ENDIF
                 SELF:PositionRight(record)
-                IF SELF:_predicate == NULL .OR. SELF:_predicate:Evaluate() == SqlTriState.True
-                    // A later WHERE rejection must not produce an unmatched row.
-                    SELF:_matched := TRUE
-                    SELF:_matchedRight?:Add(record)
+                IF SELF:_step:MatchesStream(record)
                     RETURN TRUE
                 ENDIF
             ENDDO
             SELF:_candidateIndex := -1
-            IF !SELF:_matched .AND. SELF:_preserveLeft
+            IF SELF:_step:UnmatchedLeft
                 IF SELF:_rightLeaves == NULL
                     SELF:_state:SetNullExtended(SELF:_rightTable, TRUE)
                 ELSE
@@ -384,14 +374,14 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
 
     // RIGHT and FULL append right-only rows in the original source order.
     PRIVATE METHOD NextUnmatchedRight() AS LOGIC
-        IF !SELF:_preserveRight
+        IF !SELF:_step:PreserveRight
             RETURN FALSE
         ENDIF
         VAR count := IIF(SELF:RightRows != NULL, SELF:RightRows:Count, SELF:RightRecords:Count)
         DO WHILE SELF:_unmatchedIndex < count
             VAR i := SELF:_unmatchedIndex++
             VAR record := IIF(SELF:RightRows != NULL, i, SELF:RightRecords[i])
-            IF !SELF:_matchedRight:Contains(record)
+            IF !SELF:_step:MatchedRight:Contains(record)
                 FOR LOCAL leaf := 0 AS INT TO SELF:_rightIndex - 1
                     SELF:_state:SetNullExtended((STRING)SELF:_query:TableList[leaf], TRUE)
                 NEXT

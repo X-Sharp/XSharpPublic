@@ -35,6 +35,22 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PreserveAfterOn(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cj_left (id I)
+                INSERT INTO cj_left VALUES (1)
+                INSERT INTO cj_left VALUES (2)
+                CREATE CURSOR cj_right (id I, seq I)
+                INSERT INTO cj_right VALUES (1, 10)
+                INSERT INTO cj_right VALUES (1, 20)
+                INSERT INTO cj_right VALUES (3, 30)
+                SELECT NVL(a.id,0) AS lid, NVL(b.seq,0) AS seq FROM cj_left a FULL JOIN cj_right b ;
+                    ON a.id=b.id WHERE b.seq IS NULL OR b.seq<>10 ORDER BY lid INTO CURSOR cj_out
+                VerifyTable(3, "ON match survives WHERE rejection", TRUE, {{0,30},{1,20},{2,0}})
+            }, disabled)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD OnClauseCandidates(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

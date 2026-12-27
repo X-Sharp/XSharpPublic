@@ -123,11 +123,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF checkJoinOn
                 FOR LOCAL joinIndex := 0 AS INT TO onPredicates:Count - 1
                     VAR predicate := onPredicates[joinIndex]
-                    IF predicate:RefreshExpression != NULL
-                        PrepareSubqueryExpression(predicate:RefreshExpression, childCorrelationScope, ;
-                            SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
-                    ENDIF
-                    includeRecord := MatchesPredicate(predicate:Plan)
+                    includeRecord := predicate:Matches(childCorrelationScope, subqueryResults)
                     IF !includeRecord
                         IF prefixScan != NULL .AND. joinIndex + 2 < tableNames:Count
                             prefixScan:RejectPrefix(joinIndex + 2)

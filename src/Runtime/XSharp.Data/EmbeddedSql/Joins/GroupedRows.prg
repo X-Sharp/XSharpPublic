@@ -59,8 +59,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             left := StreamGroupedJoin(node:LeftNode, query, rdds, records, bundle, state)
         ENDIF
 
-        VAR step := SqlSelectStreamingJoinRows{left, query, rdds, rightIndex, node:JoinKind, ;
-            bundle:Plans[node:JoinIndex]?:Plan, state, IIF(rightLeaves:Count > 1, rightLeaves, NULL)}
+        VAR step := SqlSelectStreamingJoinRows{left, query, rdds, rightIndex, ;
+            SqlJoinStep{node:JoinKind, bundle, node:JoinIndex}, state, IIF(rightLeaves:Count > 1, rightLeaves, NULL)}
         // As in the eager tree, skip the right operand for an empty left input
         // unless this join must return unmatched right rows.
         IF node:RightNode:Kind == FoxSelectFromNodeKind.Source
@@ -163,17 +163,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             SqlWorkarea.SkipChecked(tableRdd, 1)
         ENDDO
         RETURN tableRecords
-
-    PRIVATE STATIC METHOD MatchesOuterJoin(predicate AS SqlJoinPredicate, bundle AS SqlJoinPredicateBundle, ;
-        targets := NULL AS List<KeyValuePair<STRING,LONG>>, runtimeState := NULL AS SqlOuterJoinRuntimeState) AS LOGIC
-        IF targets != NULL
-            ApplyOutOfScopeJoinSnapshotTargets(targets, runtimeState)
-        ENDIF
-        IF predicate:RefreshExpression != NULL
-            PrepareSubqueryExpression(predicate:RefreshExpression, bundle:ChildScope, ;
-                SqlSubqueryPreparationMode.RefreshCorrelated, bundle:SubqueryResults)
-        ENDIF
-        RETURN MatchesPredicate(predicate:Plan)
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         state AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, selectPlan AS LOGIC) AS SqlJoinPredicateBundle
@@ -280,10 +269,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         // Rows are immutable and already contain zero for all sources outside their subtree.
-        VAR preserveLeft := node:JoinKind == FoxSelectJoinKind.Left .OR. node:JoinKind == FoxSelectJoinKind.Full
-        VAR preserveRight := node:JoinKind == FoxSelectJoinKind.Right .OR. node:JoinKind == FoxSelectJoinKind.Full
+        VAR step := SqlJoinStep{node:JoinKind, joinBundle, node:JoinIndex}
         VAR leftRows := BuildGroupedJoinNodeRows(node:LeftNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
-        IF leftRows:Count == 0 .AND. !preserveRight
+        IF leftRows:Count == 0 .AND. !step:PreserveRight
             RETURN rows
         ENDIF
 
@@ -313,23 +301,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR indexLookup := TryCreateJoinIndexLookup(input, NULL, NULL)
                 IF indexLookup != NULL
                     RegisterIndexJoin(indexLookup, selectCtx)
-                    VAR predicatePlan := joinBundle:Plans[node:JoinIndex]
                     FOREACH VAR leftRow IN leftRows
                         SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
-                        LOCAL foundMatch := FALSE AS LOGIC
-                        VAR matches := SqlCandidates{indexLookup}
+                        VAR matches := step:BeginLeft(indexLookup)
                         FOR LOCAL i := 0 AS INT TO matches:Count - 1
                             VAR rightRecNo := matches:At(i)
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
                             SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
-                            IF MatchesOuterJoin(predicatePlan, joinBundle)
+                            IF step:Matches(rightRecNo)
                                 VAR joinedRow := CloneJoinRow(leftRow)
                                 joinedRow[rightLeafIndex + 1] := rightRecNo
-                                foundMatch := TRUE
                                 AddJoinRow(rows, joinedRow, emit)
                             ENDIF
                         NEXT
-                        IF !foundMatch .AND. preserveLeft
+                        IF step:UnmatchedLeft
                             AddJoinRow(rows, leftRow, emit)
                         ENDIF
                     NEXT
@@ -341,7 +326,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         VAR rightRows := BuildGroupedJoinNodeRows(node:RightNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
         IF rightRows:Count == 0 .OR. leftRows:Count == 0
-            VAR preserved := IIF(rightRows:Count != 0, rightRows, IIF(preserveLeft, leftRows, rows))
+            VAR preserved := IIF(rightRows:Count != 0, rightRows, IIF(step:PreserveLeft, leftRows, rows))
             IF preserved != leftRows
                 leftRows:Dispose()
             ENDIF
@@ -366,14 +351,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 leftRows:Count, NULL, runtimeState:NullExtendedTables, rightRows, ;
                 { slot => SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
         ENDIF
-        USING VAR matchedRightRows := IIF(preserveRight, SqlMatchedRecords{rightRows:Count}, NULL)
-        VAR predicate := joinBundle:Plans[node:JoinIndex]
+        USING VAR matchedRightRows := step:TrackRight(rightRows:Count)
         FOREACH VAR leftRow IN leftRows
-            LOCAL foundMatch := FALSE AS LOGIC
             IF lookup != NULL
                 SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
             ENDIF
-            VAR candidates := SqlCandidates{lookup, NULL, rightRows:Count}
+            VAR candidates := step:BeginLeft(lookup, NULL, rightRows:Count)
             FOR LOCAL i := 0 AS INT TO candidates:Count - 1
                 VAR rightIndex := candidates:At(i)
                 // A declined probe follows the same positioning rules as an unindexed scan.
@@ -382,21 +365,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 VAR rightRow := rightRows[rightIndex]
                 SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRow, runtimeState)
-                IF node:JoinKind == FoxSelectJoinKind.Cross .OR. MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
-                    foundMatch := TRUE
-                    IF preserveRight
-                        matchedRightRows:Add(rightIndex)
-                    ENDIF
+                IF step:Matches(rightIndex, outOfScopeTargets, runtimeState)
                     AddJoinRow(rows, CombineJoinRows(leftRow, rightRow), emit)
                 ENDIF
             NEXT
 
-            IF !foundMatch .AND. preserveLeft
+            IF step:UnmatchedLeft
                 AddJoinRow(rows, leftRow, emit)
             ENDIF
         NEXT
 
-        IF preserveRight
+        IF step:PreserveRight
             FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
                 IF !matchedRightRows:Contains(rightIndex)
                     AddJoinRow(rows, rightRows[rightIndex], emit)
@@ -494,7 +473,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN targets
 
-    PRIVATE STATIC METHOD ApplyOutOfScopeJoinSnapshotTargets(targets AS List<KeyValuePair<STRING,LONG>>, ;
+    INTERNAL STATIC METHOD ApplyOutOfScopeJoinSnapshotTargets(targets AS List<KeyValuePair<STRING,LONG>>, ;
         runtimeState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         IF targets == NULL
             RETURN

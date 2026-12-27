@@ -38,6 +38,19 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DirectAndGroupedInputs(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                BroadRangeTests.VerifyRows("SELECT COUNT(*), MIN(Id), MAX(Id) FROM broad_rows WHERE Id BETWEEN 2 AND 5", ;
+                    {{4,2,5}})
+                BroadRangeTests.VerifyRows("SELECT Extra, COUNT(Id), SUM(Id), AVG(Id), MIN(Id), MAX(Id) " + ;
+                    "FROM broad_rows WHERE Id BETWEEN 2 AND 5 GROUP BY Extra ORDER BY Extra", ;
+                    {{0,2,6,3,2,4},{1,2,8,4,3,5}})
+                BroadRangeTests.VerifyRows("SELECT COUNT(*), MIN(Id), MAX(Id) FROM broad_rows WHERE Id>2000", ;
+                    {{0,NULL,NULL}})
+            }, 1024)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD JoinCountHash(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>

@@ -8,13 +8,46 @@ USING System
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
+INTERNAL STRUCTURE SqlGroupStore
+    INTERNAL LookupKey AS USUAL[]
+    INTERNAL Rows AS SqlGroupRows
+    PRIVATE _keys AS SqlHashMap<SqlAggregateGroup>
+
+    INTERNAL CONSTRUCTOR(context AS SqlAggregateExecution)
+        SELF:LookupKey := NULL
+        SELF:Rows := SqlGroupRows{context}
+        SELF:_keys := SqlHashMap<SqlAggregateGroup>{SELF:Rows, TRUE}
+
+    INTERNAL METHOD GetGroup(keyValues AS USUAL[], context AS SqlAggregateExecution) AS SqlAggregateGroup
+        IF !SELF:_keys:TryGetValue(keyValues, OUT VAR group)
+            // A correlated scan owns its scratch buffer. GROUP BY can transfer its key instead.
+            IF SELF:LookupKey == NULL
+                keyValues := (USUAL[])keyValues:Clone()
+            ELSE
+                SELF:LookupKey := USUAL[]{keyValues:Length}
+            ENDIF
+            group := SqlAggregateGroup{keyValues, context:Plan:Aggregates, context:Plan:CurrencyAggregates, ;
+                (LONG)SELF:Rows:Count, context:Grouping:GroupedCountOnly}
+            SELF:_keys:Add(keyValues, group)
+        ENDIF
+        RETURN group
+
+    // Projection needs the ordered rows, but no longer needs the lookup or DISTINCT keys.
+    INTERNAL METHOD FinishGrouping() AS VOID
+        SELF:_keys?:ReleaseKeys()
+        SELF:Rows:Distinct?:Dispose()
+        SELF:_keys := NULL
+        SELF:LookupKey := NULL
+        RETURN
+END STRUCTURE
+
 // Function kinds, currency flags and input sharing belong to the plan.
 // Keep only mutable state, first-row positions and original group order on disk.
 INTERNAL SEALED CLASS SqlGroupRows INHERIT SqlStoredRows<SqlAggregateGroup>
-    PRIVATE INITONLY _context AS SqlSelectAggregationContext
+    PRIVATE INITONLY _context AS SqlAggregateExecution
     INTERNAL Distinct AS SqlGroupedSet
 
-    INTERNAL CONSTRUCTOR(context AS SqlSelectAggregationContext)
+    INTERNAL CONSTRUCTOR(context AS SqlAggregateExecution)
         SELF:_context := context
         RETURN
 
@@ -56,8 +89,8 @@ INTERNAL SEALED CLASS SqlGroupRows INHERIT SqlStoredRows<SqlAggregateGroup>
     PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS SqlAggregateGroup
         VAR keys := USUAL[]{(INT)values[3]}
         System.Array.Copy(values, 4, keys, 0, keys:Length)
-        VAR group := SqlAggregateGroup{keys, SELF:_context:Aggregates, SELF:_context:CurrencyAggregates, ;
-            (LONG)values[1], SELF:_context:GroupedCountOnly}
+        VAR group := SqlAggregateGroup{keys, SELF:_context:Plan:Aggregates, SELF:_context:Plan:CurrencyAggregates, ;
+            (LONG)values[1], SELF:_context:Grouping:GroupedCountOnly}
         group:InputCount := (LONG)values[2]
         VAR n := 4 + keys:Length
         VAR positions := (INT)values[4]

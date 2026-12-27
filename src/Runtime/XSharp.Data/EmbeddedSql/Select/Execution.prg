@@ -49,16 +49,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR aggregationContext := state:AggregationContext
         VAR continueProcessing := !aggregateReady
         IF countCursor != NULL
-            aggregationContext:Groups[0]:CountRowsOnly := TRUE
+            aggregationContext:Store:Rows[0]:CountRowsOnly := TRUE
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinCountPlans)
         ENDIF
-        IF continueProcessing .AND. state:AggregateMode .AND. aggregationContext:CanReadDirect .AND. ;
+        IF continueProcessing .AND. state:AggregateMode .AND. aggregationContext:Direct:CanReadDirect .AND. ;
            !state:ChildCorrelationScope:HasVolatileExpressions
-            IF aggregationContext:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
-                aggregationContext:ExactBitmap := state:AccessPlan:ExactBitmap
+            IF aggregationContext:Direct:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
+                aggregationContext:DirectAccess:ExactBitmap := state:AccessPlan:ExactBitmap
             ENDIF
             continueProcessing := !TryReadDirectAggregate(state:SelectContext, aggregationContext, ;
-                aggregationContext:Groups[0], state:WherePlan:Facts)
+                aggregationContext:Store:Rows[0], state:WherePlan:Facts)
         ENDIF
         IF indexedOrder == NULL .AND. (continueProcessing .OR. state:AccessPlan:ExactBitmap != NULL)
             SqlOptimizationDiagnostics.RecordSelectAccessPlan(state:AccessPlan)
@@ -73,7 +73,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR collector := outputPlan:Collector
         VAR bufferRows := outputPlan:Collector:BufferRows
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
-        LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
+        LOCAL aggregationContext := state:AggregationContext AS SqlAggregateExecution
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL recordCount := 0 AS DWORD
         scan:Bind(state)
@@ -92,10 +92,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF countCursor != NULL
-                aggregationContext:Groups[0]:InputCount += countCursor:MatchCount
+                aggregationContext:Store:Rows[0]:InputCount += countCursor:MatchCount
                 LOOP
             ELSEIF aggregateMode
-                AccumulateSelectAggregationRow(aggregationContext, tableNames, state:OuterJoinState)
+                aggregationContext:AccumulateRow(tableNames, state:OuterJoinState)
                 LOOP
             ENDIF
 

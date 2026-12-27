@@ -12,11 +12,11 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// Holds the active aggregate group during single-compile grouped expression evaluation.
 INTERNAL CLASS SqlGroupEvaluationScope
     INTERNAL SelectContext AS FoxSelectContext
-    INTERNAL AggregationContext AS SqlSelectAggregationContext
+    INTERNAL AggregationContext AS SqlAggregateExecution
     INTERNAL CurrentGroup AS SqlAggregateGroup
     INTERNAL ResolvingAliases AS HashSet<STRING>
 
-    INTERNAL CONSTRUCTOR(selectContext AS FoxSelectContext, aggregationContext AS SqlSelectAggregationContext)
+    INTERNAL CONSTRUCTOR(selectContext AS FoxSelectContext, aggregationContext AS SqlAggregateExecution)
         SELF:SelectContext := selectContext
         SELF:AggregationContext := aggregationContext
         RETURN

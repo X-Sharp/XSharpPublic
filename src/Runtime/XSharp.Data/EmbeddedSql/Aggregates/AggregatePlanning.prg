@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN aggregates
 
     PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
-        evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlSelectAggregationContext
+        evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlAggregateExecution
         VAR aggregates := CollectSelectAggregates(selectCtx)
         IF aggregates:Count == 0 .AND. selectCtx:GroupByItems:Count == 0
             RETURN NULL
@@ -87,7 +87,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"SELECT * is not valid with GROUP BY or aggregate functions"}
         ENDIF
 
-        VAR context := SqlSelectAggregationContext{aggregates}
+        VAR context := SqlAggregateExecution{aggregates}
         context:SourceRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         FOREACH VAR groupItem IN selectCtx:GroupByItems
             VAR resolvedGroupItem := ResolveGroupItem(groupItem, selectCtx)
@@ -98,8 +98,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW SqlErrors.Create(code, "Aggregate functions are not allowed in GROUP BY")
             ENDIF
             ValidateGroupByFieldType(resolvedGroupItem, evaluationContext:TableAliases)
-            context:GroupExpressions:Add(resolvedGroupItem)
-            context:GroupCodeBlocks:Add(SqlExpressionExecutor.CompileValue(resolvedGroupItem, evaluationContext))
+            context:Grouping:GroupExpressions:Add(resolvedGroupItem)
+            context:Grouping:GroupCodeBlocks:Add(SqlExpressionExecutor.CompileValue(resolvedGroupItem, evaluationContext))
         NEXT
 
         VAR shareInputs := evaluationContext:DirectFieldScope != NULL .AND. aggregates:Count > 1
@@ -114,26 +114,26 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !SqlAggregateState.IsSupported(functionType)
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
-            context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
+            context:Plan:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
                 evaluationContext:TableAliases, selectCtx:DerivedTables, evaluationContext:SubqueryResults)
             IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
-                context:SetInput(i + 1, evaluator)
+                context:Plan:SetInput(i + 1, evaluator)
                 shareInputs := shareInputs .AND. evaluator:Kind == SqlExpressionPlanKind.FieldRef
             ELSEIF !SqlAggregateState.IsCount(functionType)
                 THROW Error{"Only COUNT(*) is supported with '*'"}
             ENDIF
         NEXT
         IF shareInputs
-            context:ShareFieldInputs()
+            context:InputValues := context:Plan:ShareFieldInputs()
         ENDIF
 
-        IF context:GroupExpressions:Count == 0
-            VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
-            context:Groups:AddGlobal(emptyGroup)
+        IF context:Grouping:GroupExpressions:Count == 0
+            VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Plan:Aggregates, context:Plan:CurrencyAggregates, 0}
+            context:Store:Rows:AddGlobal(emptyGroup)
             PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
-            context:LookupKey := USUAL[]{context:GroupExpressions:Count}
+            context:Store:LookupKey := USUAL[]{context:Grouping:GroupExpressions:Count}
             PrepareGroupedCounts(context, IIF(evaluationContext:DirectFieldScope != NULL .AND. ;
                 context:SourceRdds:Length == 1 .AND. selectCtx:DerivedTables:Count == 0 .AND. selectCtx:Joins:Count == 0, ;
                 context:SourceRdds[1], NULL))
@@ -141,16 +141,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN context
 
     // Check the final slots, including HAVING and ORDER BY. A total can have taken over a count.
-    PRIVATE STATIC METHOD PrepareGroupedCounts(context AS SqlSelectAggregationContext, source AS IRdd) AS VOID
-        IF context:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    PRIVATE STATIC METHOD PrepareGroupedCounts(context AS SqlAggregateExecution, source AS IRdd) AS VOID
+        IF context:Plan:Aggregates:Count == 0 .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN
         ENDIF
-        FOR VAR slot := 1 TO context:Aggregates:Count
-            IF context:AggregateInputs[slot] == 0
+        FOR VAR slot := 1 TO context:Plan:Aggregates:Count
+            IF context:Plan:AggregateInputs[slot] == 0
                 LOOP
             ENDIF
-            VAR item := context:Aggregates[slot - 1]
-            VAR plan := context:AggregateEvaluators[slot]
+            VAR item := context:Plan:Aggregates[slot - 1]
+            VAR plan := context:Plan:AggregateEvaluators[slot]
             IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
                plan:Kind != SqlExpressionPlanKind.FieldRef .OR. plan:Column:Source:Nulls != NULL .OR. ;
                !Object.ReferenceEquals(source, plan:Column:Source:Rdd) .OR. !SqlSourceStability.HasStableFields(source) .OR. !source:Exclusive .OR. ;
@@ -163,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
         NEXT
-        context:GroupedCountOnly := TRUE
+        context:Grouping:GroupedCountOnly := TRUE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.GroupedCountPlans)
         RETURN
 
@@ -214,7 +214,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                    HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
                     THROW UngroupedCorrelationError()
                 ENDIF
-                state:AggregationContext:NeedsSourcePositions := TRUE
+                state:AggregationContext:Grouping:NeedsSourcePositions := TRUE
             ENDIF
             state:SubqueryResults:GetOrCreate(node):Execution:GroupState := state
         ENDIF

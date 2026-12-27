@@ -227,21 +227,21 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD RecordCountPlan(context AS SqlSelectAggregationContext) AS VOID
-        IF context:RangeCount >= 0
+    INTERNAL STATIC METHOD RecordCountPlan(context AS SqlAggregateExecution) AS VOID
+        IF context:DirectAccess:RangeCount >= 0
             Interlocked.Increment(REF RangeCountPlans)
-        ELSEIF context:ExactBitmap != NULL
+        ELSEIF context:DirectAccess:ExactBitmap != NULL
             Interlocked.Increment(REF BitmapCountPlans)
         ELSE
             Interlocked.Increment(REF RecordCountPlans)
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD RecordMinMaxPlan(context AS SqlSelectAggregationContext) AS VOID
+    INTERNAL STATIC METHOD RecordMinMaxPlan(context AS SqlAggregateExecution) AS VOID
         Interlocked.Increment(REF IndexMinMaxPlans)
-        IF context:IndexRange != NULL
+        IF context:DirectAccess:IndexRange != NULL
             Interlocked.Increment(REF IndexRangeMinMaxPlans)
-        ELSEIF context:ExactBitmap != NULL
+        ELSEIF context:DirectAccess:ExactBitmap != NULL
             Interlocked.Increment(REF BitmapIndexMinMaxPlans)
         ENDIF
         RETURN

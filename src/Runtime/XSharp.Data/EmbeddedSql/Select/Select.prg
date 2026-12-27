@@ -35,7 +35,7 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan
     INTERNAL OutputPlan AS SqlSelectOutputPlan
-    INTERNAL AggregationContext AS SqlSelectAggregationContext
+    INTERNAL AggregationContext AS SqlAggregateExecution
     INTERNAL PROPERTY AggregateMode AS LOGIC GET SELF:AggregationContext != NULL
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL PROPERTY HasRowHaving AS LOGIC GET !SELF:AggregateMode .AND. SELF:HavingCodeBlock != NULL

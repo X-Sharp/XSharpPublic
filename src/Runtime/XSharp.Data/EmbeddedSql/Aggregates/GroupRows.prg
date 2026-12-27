@@ -18,41 +18,11 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
-        tableNames AS IList<STRING>, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
-        IF context:LookupKey == NULL
-            AccumulateGroupRow(context:Groups[0], context, tableNames, outerJoinState)
-            RETURN
-        ENDIF
-        VAR keyValues := context:LookupKey
-        FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
-            VAR plan := context:GroupCodeBlocks[keyIndex - 1]
-            VAR value := plan:Value()
-            IF plan:CastField != NULL
-                value := SqlSelectProjection.ConvertValue(value, SqlSelectProjection.NumericConversion(plan:Source, plan:CastField))
-            ENDIF
-            keyValues[keyIndex] := value
-        NEXT
-        AccumulateGroupRow(context:GetGroup(keyValues), context, tableNames, outerJoinState)
-        RETURN
-
-    PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
-        tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
-        IF context:NeedsSourcePositions .AND. group:InputCount == 0
-            group:SourceRecordNumbers := SqlRowPosition.Capture(context:SourceRdds, tableNames:Count, tableNames, outerJoinState)
-        ENDIF
-        group:AddRow(context)
-        RETURN
-
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
         VAR topRows := state:OutputPlan:Collector:TopRows
-        // Accumulation is complete. Only the ordered group list is needed for projection.
-        context:GroupsByKey?:ReleaseKeys()
-        context:Groups:Distinct?:Dispose()
-        context:GroupsByKey := NULL
-        context:LookupKey := NULL
+        context:Store:FinishGrouping()
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
         VAR groupScope := state:GroupScope
@@ -62,16 +32,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Keep callbacks and subqueries on the accepted-row path.
         VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
             p:Binding:CheckValues .AND. SqlExpressionSafety.IsStableForReuse(p:Expression, FALSE) }))
-        LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
+        LOCAL implicitOrder := orderCount == 0 .AND. context:Grouping:GroupExpressions:Count > 0 .AND. ;
             selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. SqlKeySemantics.IsMachineCollation() AS LOGIC
         LOCAL encoding := NULL AS Encoding
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := SqlResultRows{context:Groups:Count > 1, IIF(topRows == NULL .AND. havingPlan == NULL, context:Groups:Count, 0)}
+        VAR resultRows := SqlResultRows{context:Store:Rows:Count > 1, IIF(topRows == NULL .AND. havingPlan == NULL, context:Store:Rows:Count, 0)}
         LOCAL spare := NULL AS SqlSelectResultRow
-        FOR VAR index := 0 TO context:Groups:Count - 1
-            VAR group := context:Groups:Take(index)
+        FOR VAR index := 0 TO context:Store:Rows:Count - 1
+            VAR group := context:Store:Rows:Take(index)
             groupScope:CurrentGroup := group
 
             IF havingPlan != NULL .AND. !SqlRowQualification.MatchesPredicate(havingPlan)
@@ -100,8 +70,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         NEXT
         groupScope:CurrentGroup := NULL
-        context:Groups:Dispose()
-        context:Groups := NULL
+        context:Store:Rows:Dispose()
+        context:Store:Rows := NULL
         IF implicitOrder
             resultRows:Order(SqlSelectResultRowComparer{NULL})
         ENDIF

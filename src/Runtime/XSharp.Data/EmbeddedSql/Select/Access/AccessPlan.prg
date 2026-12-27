@@ -127,7 +127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR aggregation := IIF(retry, NULL, state:AggregationContext)
         VAR correlation := IIF(retry, NULL, state:ChildCorrelationScope)
         // The leading predicate only prunes rows. Evaluate the original WHERE on every candidate.
-        IF correlation?:OuterRecords != NULL .AND. aggregation?:NeedsSourcePositions != TRUE .AND. ;
+        IF correlation?:OuterRecords != NULL .AND. aggregation?:Grouping:NeedsSourcePositions != TRUE .AND. ;
            wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL .AND. ;
            (selection:Decorrelated .OR. !selection:FullCandidate) .AND. ;
            CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
@@ -159,7 +159,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
                     VAR result := SelectBitmap(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
-                        wherePlan:ThreeValueWhere, aggregation, wherePlan:OrderedProbe, points, wherePlan)
+                        wherePlan:ThreeValueWhere, IIF(aggregation == NULL, SqlDirectAggregatePlan{}, aggregation:Direct), ;
+                        wherePlan:OrderedProbe, points, wherePlan)
+                    IF result:Kind == SqlSelectBitmapKind.DirectCount
+                        aggregation:DirectAccess := result:Aggregate
+                    ENDIF
                     wherePlan:ThreeValueWhere := result:Residual
                     IF result:IsExact .OR. (result:Bitmap != NULL .AND. !result:Bitmap:IsAllMatch())
                         selection:Bitmap := result:Bitmap

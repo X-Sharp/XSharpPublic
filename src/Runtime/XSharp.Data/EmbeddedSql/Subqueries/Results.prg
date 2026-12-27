@@ -26,7 +26,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL BoundSource AS IRdd
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
-    INTERNAL AggregationContext AS SqlSelectAggregationContext
+    INTERNAL AggregationContext AS SqlAggregateExecution
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL Binding AS SqlProjectionBinding
     INTERNAL IsDistinct AS LOGIC

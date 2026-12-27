@@ -190,14 +190,14 @@ INTERNAL CLASS SqlAggregateGroup
         NEXT
         RETURN
 
-    INTERNAL METHOD AddRow(context AS SqlSelectAggregationContext) AS VOID
+    INTERNAL METHOD AddRow(context AS SqlAggregateExecution) AS VOID
         SELF:InputCount++
         IF SELF:CountRowsOnly
-            context:Groups:Save(SELF:Sequence, SELF)
+            context:Store:Rows:Save(SELF:Sequence, SELF)
             RETURN
         ENDIF
-        VAR evaluators := context:AggregateEvaluators
-        VAR inputs := context:AggregateInputs
+        VAR evaluators := context:Plan:AggregateEvaluators
+        VAR inputs := context:Plan:AggregateInputs
         VAR values := context:InputValues
         VAR states := SELF:States
         FOR LOCAL i := 1 AS INT TO states:Length
@@ -211,9 +211,9 @@ INTERNAL CLASS SqlAggregateGroup
             ELSEIF input > 0
                 value := values[input]
             ENDIF
-            states[i]:Add(value, input == 0, context:Groups)
+            states[i]:Add(value, input == 0, context:Store:Rows)
         NEXT
-        context:Groups:Save(SELF:Sequence, SELF)
+        context:Store:Rows:Save(SELF:Sequence, SELF)
         RETURN
 
     INTERNAL METHOD Value(slotIndex AS INT, kind AS XTokenType) AS USUAL

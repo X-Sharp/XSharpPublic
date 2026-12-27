@@ -52,10 +52,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF aggregation == NULL
             plan:IndexRange := OrderedRange(state:SelectContext, aliases, plan:ThreeValueWhere, ;
                 projections, allowProbe, OUT plan:OrderedProbe)
-        ELSEIF !aggregation:HasCount .AND. aggregation:MinMaxField != NULL
+        ELSEIF !aggregation:Direct:HasCount .AND. aggregation:Direct:MinMaxField != NULL
             plan:IndexRange := TrySelectRange(state:SelectContext, aliases, plan:ThreeValueWhere, ;
-                aggregation:SourceRdds[1], aggregation:MinMaxField, allowProbe, OUT plan:OrderedProbe)
-            aggregation:IndexRange := plan:IndexRange
+                aggregation:SourceRdds[1], aggregation:Direct:MinMaxField, allowProbe, OUT plan:OrderedProbe)
+            aggregation:DirectAccess:IndexRange := plan:IndexRange
             aggregation:OrderedProbe := plan:OrderedProbe
         ENDIF
         RETURN
@@ -365,7 +365,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR aggregation := state:AggregationContext
         IF aggregation != NULL
-            IF TryReadIndexMinMax(aggregation, aggregation:Groups[0], probe)
+            IF TryReadIndexMinMax(aggregation, aggregation:Store:Rows[0], probe)
                 RETURN SqlOrderedOutcome.AggregateReady
             ENDIF
         ELSEIF TryAdaptiveTop(state, PrepareOrderedAccess(state, aliases, probe))

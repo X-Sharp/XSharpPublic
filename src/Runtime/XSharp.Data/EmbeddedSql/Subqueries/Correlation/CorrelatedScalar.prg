@@ -324,30 +324,30 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Do not retry overlapping suffixes of a failed scan.
         nextStart := start + items:Count
-        RETURN BuildSharedAggregates(items, scan, inner, SqlSelectAggregationContext{aggregates}, results)
+        RETURN BuildSharedAggregates(items, scan, inner, SqlAggregateExecution{aggregates}, results)
 
     PRIVATE STATIC METHOD BuildSharedAggregates(items AS List<SqlCorrelationAggregate>, scan AS SqlCorrelationScan, inner AS IRdd, ;
-        context AS SqlSelectAggregationContext, results AS SqlSubqueryResultStore) AS LOGIC
+        context AS SqlAggregateExecution, results AS SqlSubqueryResultStore) AS LOGIC
         FOR VAR i := 1 TO items:Count
             VAR item := items[i - 1]
             VAR branch := item:Expression:Subquery
             IF item:Input != NULL
-                context:SetInput(i, item:Input)
+                context:Plan:SetInput(i, item:Input)
             ENDIF
-            context:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
+            context:Plan:CurrencyAggregates[i] := IsCurrencyAggregate(item:Aggregate:FunctionToken:Type, ;
                 item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
         NEXT
-        context:ShareFieldInputs()
+        context:InputValues := context:Plan:ShareFieldInputs()
         PrepareGroupedCounts(context, inner)
         TRY
             ScanInnerTableForCorrelation(items[0]:Expression:Subquery, scan, ;
                 { key => context:Accumulate(key) })
             FOREACH VAR item IN items
-                VAR slot := context:AggregateIndexMap[item:Aggregate]
+                VAR slot := context:Plan:AggregateIndexMap[item:Aggregate]
                 VAR kind := item:Aggregate:FunctionToken:Type
                 VAR binding := SqlProjectionBinding{item:Aggregate, item:Definition}
                 VAR values := SqlHashMap<USUAL>{SqlScalarRows{}}
-                FOREACH VAR group IN context:Groups
+                FOREACH VAR group IN context:Store:Rows
                     values:Add(group:KeyValues, binding:Project(group:Value(slot, kind)))
                 NEXT
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
@@ -480,13 +480,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF isAggregate
             VAR aggregates := List<SqlAggregateExpressionContext>{1}
             aggregates:Add((SqlAggregateExpressionContext)projExpr)
-            VAR context := SqlSelectAggregationContext{aggregates}
-            context:CurrencyAggregates[1] := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
+            VAR context := SqlAggregateExecution{aggregates}
+            context:Plan:CurrencyAggregates[1] := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
             IF !countRows
-                context:SetInput(1, valuePlan)
+                context:Plan:SetInput(1, valuePlan)
             ENDIF
             ScanInnerTableForCorrelation(subquery, scan, { key => context:Accumulate(key) })
-            FOREACH VAR group IN context:Groups
+            FOREACH VAR group IN context:Store:Rows
                 values:Add(group:KeyValues, binding:Project(group:Value(1, aggFunction)))
             NEXT
         ELSE

@@ -78,7 +78,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         VAR selectCtx := groupScope:SelectContext
 
         IF expression IS SqlAggregateExpressionContext VAR aggExpr
-            IF aggCtx:AggregateIndexMap:TryGetValue(aggExpr, OUT VAR aggSlot)
+            IF aggCtx:Plan:AggregateIndexMap:TryGetValue(aggExpr, OUT VAR aggSlot)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.AggregateRef
                 plan:Op := aggExpr:FunctionToken:Type
@@ -90,7 +90,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
 
         IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
-            IF aggCtx:TryMatchExpression(expression, context:TableAliases, OUT VAR matchedGroupIndex)
+            IF aggCtx:Grouping:TryMatchExpression(expression, context:TableAliases, OUT VAR matchedGroupIndex)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.GroupKey
                 plan:GroupScope := groupScope

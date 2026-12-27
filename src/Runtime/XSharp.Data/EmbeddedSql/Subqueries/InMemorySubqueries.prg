@@ -90,7 +90,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             evalContext:DirectFieldScope := aliasScope
         ENDIF
         LOCAL valuePlan := NULL AS SqlExpressionPlan
-        LOCAL aggContext := NULL AS SqlSelectAggregationContext
+        LOCAL aggContext := NULL AS SqlAggregateExecution
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
         VAR binding := SqlProjectionBinding{}
 
@@ -140,22 +140,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
                 RETURN FALSE
             END TRY
-            IF stable .AND. aggContext?:MinMaxField != NULL .AND. !aggContext:HasCount
-                aggContext:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
-                    aggContext:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
+            IF stable .AND. aggContext?:Direct:MinMaxField != NULL .AND. !aggContext:Direct:HasCount
+                aggContext:DirectAccess:IndexRange := TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
+                    aggContext:Direct:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
                 IF aggContext:OrderedProbe?:IsTrial == TRUE
                     aggContext:ProbeAliases := aliasScope
                 ENDIF
             ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
-               aggContext?:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
+               aggContext?:DirectAccess:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
                 VAR candidate := SqlExpressionSafety.CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
                 VAR selection := SelectBitmap(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
-                    aggContext, aggContext?:OrderedProbe)
+                    IIF(aggContext == NULL, SqlDirectAggregatePlan{}, aggContext:Direct), aggContext?:OrderedProbe)
+                IF selection:Kind == SqlSelectBitmapKind.DirectCount
+                    aggContext:DirectAccess := selection:Aggregate
+                ENDIF
                 wherePlan := selection:Residual
                 IF selection:IsExact .AND. aggContext != NULL
-                    aggContext:ExactBitmap := selection:Bitmap
+                    aggContext:DirectAccess:ExactBitmap := selection:Bitmap
                 ENDIF
                 IF selection:Bitmap != NULL .AND. !selection:Bitmap:IsAllMatch()
                     innerBitmap := selection:Bitmap
@@ -223,7 +226,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         RETURN FALSE
                     ENDIF
                     IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
-                       cachedPlan:AggregationContext?:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
+                       cachedPlan:AggregationContext?:DirectAccess:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
                         cachedPlan:Lookup := TemporaryCorrelation(query, outerScope, aliasScope)
                     ENDIF
                     result:Strategy:InMemoryPlan := cachedPlan
@@ -277,8 +280,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL aggGroup := NULL AS SqlAggregateGroup
         IF kind == SqlInMemorySubqueryKind.Scalar .AND. plan:AggregationContext != NULL
-            aggGroup := SqlAggregateGroup{USUAL[]{0}, plan:AggregationContext:Aggregates, ;
-                plan:AggregationContext:CurrencyAggregates, 0}
+            aggGroup := SqlAggregateGroup{USUAL[]{0}, plan:AggregationContext:Plan:Aggregates, ;
+                plan:AggregationContext:Plan:CurrencyAggregates, 0}
         ENDIF
 
         LOCAL matches := 0 AS INT
@@ -304,11 +307,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
                     VAR selection := SelectBitmap(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
-                        plan:WherePlan, context, context:OrderedProbe)
+                        plan:WherePlan, context:Direct, context:OrderedProbe)
+                    IF selection:Kind == SqlSelectBitmapKind.DirectCount
+                        context:DirectAccess := selection:Aggregate
+                    ENDIF
                     plan:WherePlan := selection:Residual
                     plan:InnerBitmap := selection:Bitmap
                     IF selection:IsExact
-                        context:ExactBitmap := plan:InnerBitmap
+                        context:DirectAccess:ExactBitmap := plan:InnerBitmap
                         direct := TryReadDirectAggregate(query, context, aggGroup)
                     ENDIF
                 ENDIF

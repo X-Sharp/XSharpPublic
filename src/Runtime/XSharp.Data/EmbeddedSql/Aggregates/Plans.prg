@@ -17,33 +17,13 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlSelectAggregationContext
+INTERNAL STRUCTURE SqlAggregatePlan
     INTERNAL Aggregates AS List<SqlAggregateExpressionContext>
     INTERNAL AggregateIndexMap AS Dictionary<SqlAggregateExpressionContext, INT>
     INTERNAL AggregateEvaluators AS SqlExpressionPlan[]
     // Each input is zero for a row count, its own slot, or an earlier slot for the same field.
     INTERNAL AggregateInputs AS INT[]
-    INTERNAL InputValues AS USUAL[]
     INTERNAL CurrencyAggregates AS LOGIC[]
-    INTERNAL GroupExpressions AS List<SqlExpressionContext>
-    INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
-    INTERNAL LookupKey AS USUAL[]
-    INTERNAL GroupsByKey AS SqlHashMap<SqlAggregateGroup>
-    INTERNAL Groups AS SqlGroupRows
-    INTERNAL SourceRdds AS IRdd[]
-    INTERNAL NeedsSourcePositions AS LOGIC
-    INTERNAL GroupedCountOnly AS LOGIC
-    INTERNAL HasCount AS LOGIC
-    INTERNAL PROPERTY CountOnly AS LOGIC GET SELF:HasCount .AND. SELF:Endpoints == NULL
-    INTERNAL PROPERTY CanReadDirect AS LOGIC GET SELF:HasCount .OR. SELF:Endpoints != NULL
-    INTERNAL RangeCount := -1 AS LONG
-    INTERNAL RangeRecords AS LONG
-    INTERNAL Endpoints AS List<SqlAggregateEndpoints>
-    INTERNAL PROPERTY MinMaxField AS RddFieldInfo GET IIF(SELF:Endpoints?:Count == 1, SELF:Endpoints[0]:Field, NULL)
-    INTERNAL IndexRange AS SqlRangeBounds
-    INTERNAL ProbeAliases AS SqlAliasScope
-    INTERNAL OrderedProbe AS SqlOrderedProbe
-    INTERNAL ExactBitmap AS RecordBitmap
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
         SELF:Aggregates := aggregates
@@ -54,11 +34,6 @@ INTERNAL CLASS SqlSelectAggregationContext
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
             SELF:AggregateIndexMap[aggregates[i]] := i + 1
         NEXT
-        SELF:GroupExpressions := List<SqlExpressionContext>{}
-        SELF:GroupCodeBlocks := List<SqlExpressionPlan>{}
-        SELF:Groups := SqlGroupRows{SELF}
-        SELF:GroupsByKey := SqlHashMap<SqlAggregateGroup>{SELF:Groups, TRUE}
-        RETURN
 
     INTERNAL METHOD SetInput(slot AS INT, evaluator AS SqlExpressionPlan) AS VOID
         SELF:AggregateInputs[slot] := slot
@@ -66,7 +41,8 @@ INTERNAL CLASS SqlSelectAggregationContext
         RETURN
 
     // Keep every expression in the slot map. SUM and AVG already count non-NULL inputs.
-    INTERNAL METHOD ShareFieldInputs() AS VOID
+    INTERNAL METHOD ShareFieldInputs() AS USUAL[]
+        LOCAL values := NULL AS USUAL[]
         VAR fields := SELF:AggregateEvaluators
         VAR used := 0
         FOR VAR i := 1 TO fields:Length
@@ -117,14 +93,21 @@ INTERNAL CLASS SqlSelectAggregationContext
             ENDIF
             SELF:AggregateInputs[used] := input
             IF input > 0 .AND. input < used
-                SELF:InputValues ??= USUAL[]{fields:Length}
+                values ??= USUAL[]{fields:Length}
             ENDIF
         NEXT
         IF used < fields:Length
             SELF:Aggregates:RemoveRange(used, fields:Length - used)
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.SharedAggregateStates, fields:Length - used)
         ENDIF
-        RETURN
+        RETURN values
+END STRUCTURE
+
+INTERNAL STRUCTURE SqlGroupingPlan
+    INTERNAL GroupExpressions AS List<SqlExpressionContext>
+    INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL NeedsSourcePositions AS LOGIC
+    INTERNAL GroupedCountOnly AS LOGIC
 
     INTERNAL METHOD TryMatchExpression(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, groupIndex OUT INT) AS LOGIC
@@ -136,24 +119,14 @@ INTERNAL CLASS SqlSelectAggregationContext
             ENDIF
         NEXT
         RETURN FALSE
+END STRUCTURE
 
-    INTERNAL METHOD Accumulate(key AS USUAL[]) AS VOID
-        SELF:GetGroup(key):AddRow(SELF)
-        RETURN
-
-    INTERNAL METHOD GetGroup(keyValues AS USUAL[]) AS SqlAggregateGroup
-        IF !SELF:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
-            // A correlated scan owns its scratch buffer. GROUP BY can transfer its key instead.
-            IF SELF:LookupKey == NULL
-                keyValues := (USUAL[])keyValues:Clone()
-            ELSE
-                SELF:LookupKey := USUAL[]{keyValues:Length}
-            ENDIF
-            group := SqlAggregateGroup{keyValues, SELF:Aggregates, SELF:CurrencyAggregates, ;
-                (LONG)SELF:Groups:Count, SELF:GroupedCountOnly}
-            SELF:GroupsByKey:Add(keyValues, group)
-        ENDIF
-        RETURN group
-END CLASS
+INTERNAL STRUCTURE SqlDirectAggregatePlan
+    INTERNAL HasCount AS LOGIC
+    INTERNAL PROPERTY CountOnly AS LOGIC GET SELF:HasCount .AND. SELF:Endpoints == NULL
+    INTERNAL PROPERTY CanReadDirect AS LOGIC GET SELF:HasCount .OR. SELF:Endpoints != NULL
+    INTERNAL Endpoints AS List<SqlAggregateEndpoints>
+    INTERNAL PROPERTY MinMaxField AS RddFieldInfo GET IIF(SELF:Endpoints?:Count == 1, SELF:Endpoints[0]:Field, NULL)
+END STRUCTURE
 
 END NAMESPACE

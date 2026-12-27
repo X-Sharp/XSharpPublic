@@ -29,10 +29,12 @@ INTERNAL STRUCTURE SqlSelectBitmapResult
     INTERNAL Kind AS SqlSelectBitmapKind
     INTERNAL Bitmap AS RecordBitmap
     INTERNAL Residual AS SqlExpressionPlan
+    INTERNAL Aggregate AS SqlAggregateAccess
 
     INTERNAL CONSTRUCTOR(kind AS SqlSelectBitmapKind, residual AS SqlExpressionPlan, bitmap := NULL AS RecordBitmap)
         SELF:Kind := kind
         SELF:Residual := residual
+        SELF:Aggregate := SqlAggregateAccess{}
         SELF:Bitmap := bitmap
 
     INTERNAL PROPERTY IsExact AS LOGIC GET SELF:Kind == SqlSelectBitmapKind.Exact
@@ -381,7 +383,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD SelectBitmap(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;
-        aggregation := NULL AS SqlSelectAggregationContext, probe := NULL AS SqlOrderedProbe, ;
+        direct AS SqlDirectAggregatePlan, probe := NULL AS SqlOrderedProbe, ;
         points := NULL AS SqlSelectIndexTerm, plan := NULL AS SqlSelectWherePlan) AS SqlSelectBitmapResult
         IF candidate == NULL .OR. !RuntimeState.Optimize .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
@@ -394,7 +396,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN ResolveBitmap(bitmap, predicate, canUseExact, SqlPredicateCoverage{}, query:WhereClause)
         ENDIF
         IF fullPredicate .AND. canUseExact .AND. predicate != NULL .AND. !SetDeleted() .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, records)
-            VAR result := SelectIndexBitmap(query:WhereClause, aliases, rdd, records, predicate, aggregation, probe, points)
+            VAR result := SelectIndexBitmap(query:WhereClause, aliases, rdd, records, predicate, direct, probe, points)
             IF result:Kind != SqlSelectBitmapKind.None
                 RETURN result
             ENDIF
@@ -432,13 +434,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.Candidates, predicate, bitmap}
 
     PRIVATE STATIC METHOD SelectIndexBitmap(whereClause AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
-        rdd AS IRdd, records AS LONG, predicate AS SqlExpressionPlan, aggregation AS SqlSelectAggregationContext, ;
+        rdd AS IRdd, records AS LONG, predicate AS SqlExpressionPlan, direct AS SqlDirectAggregatePlan, ;
         probe AS SqlOrderedProbe, points AS SqlSelectIndexTerm) AS SqlSelectBitmapResult
         LOCAL bitmap := NULL AS RecordBitmap
         VAR coverage := SqlPredicateCoverage{}
         VAR complete := TRUE
+        VAR aggregateAccess := SqlAggregateAccess{}{RangeCount := -1}
         // Scalar subqueries enter here without the outer SELECT's OR seed check.
-        IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
+        IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. direct:CountOnly
             points ??= QueryOptimizer.SelectPoints(whereClause, predicate, aliases, rdd)
         ENDIF
         VAR bounds := IIF(probe != NULL, probe:Range, ;
@@ -451,14 +454,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probe:Terms, probe:RangeCount, OUT complete, OUT coverage, FALSE, TRUE)
             ENDIF
         ELSEIF bounds != NULL .AND. !bounds:RangeField:Flags:HasFlag(DBFFieldFlags.Nullable)
-            VAR allowCount := aggregation != NULL .AND. aggregation:HasCount .AND. ;
-                (aggregation:CountOnly .OR. aggregation:MinMaxField?:Ordinal == bounds:RangeField:Ordinal)
+            VAR allowCount := direct:HasCount .AND. ;
+                (direct:CountOnly .OR. direct:MinMaxField?:Ordinal == bounds:RangeField:Ordinal)
             bitmap := SqlBitmapAccess.RangeBitmap(rdd, bounds, records, allowCount, OUT VAR matches)
             IF matches >= 0
-                aggregation:RangeCount := matches
-                aggregation:RangeRecords := records
-                IF !aggregation:CountOnly
-                    aggregation:IndexRange := bounds
+                aggregateAccess:RangeCount := matches
+                aggregateAccess:RangeRecords := records
+                IF !direct:CountOnly
+                    aggregateAccess:IndexRange := bounds
                 ENDIF
             ENDIF
         ELSEIF points != NULL .OR. (predicate:Kind == SqlExpressionPlanKind.InOp .AND. ;
@@ -468,27 +471,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             points ??= QueryOptimizer.SelectPoints(whereClause, predicate, aliases, rdd, negated)
             IF points != NULL
                 bitmap := SqlBitmapAccess.PointBitmap(rdd, points, records, TRUE, OUT VAR _, ;
-                    aggregation != NULL .AND. aggregation:CountOnly, OUT VAR pointCount, TRUE)
+                    direct:CountOnly, OUT VAR pointCount, TRUE)
                 IF pointCount >= 0
-                    aggregation:RangeCount := pointCount
-                    aggregation:RangeRecords := records
+                    aggregateAccess:RangeCount := pointCount
+                    aggregateAccess:RangeRecords := records
                 ENDIF
                 // Only a standalone, NULL-free NOT IN can invert the full set of matches.
                 IF negated
                     IF bitmap != NULL
                         bitmap:Not()
-                    ELSEIF aggregation != NULL .AND. aggregation:RangeCount >= 0
-                        aggregation:RangeCount := records - aggregation:RangeCount
+                    ELSEIF aggregateAccess:RangeCount >= 0
+                        aggregateAccess:RangeCount := records - aggregateAccess:RangeCount
                     ENDIF
                 ENDIF
             ENDIF
-        ELSEIF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. aggregation != NULL .AND. aggregation:CountOnly
+        ELSEIF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. direct:CountOnly
             VAR intervals := QueryOptimizer.SelectIntervals(whereClause, predicate, aliases, rdd, OUT VAR merged)
             IF intervals != NULL .AND. QueryOptimizer.BindSelectRange(intervals[0])
                 VAR count := SqlBitmapAccess.IndexedRangeCount(rdd, intervals, records)
                 IF count >= 0
-                    aggregation:RangeCount := count
-                    aggregation:RangeRecords := records
+                    aggregateAccess:RangeCount := count
+                    aggregateAccess:RangeRecords := records
                     IF merged
                         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MergedRangePlans)
                     ENDIF
@@ -501,9 +504,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT coverage)
             ENDIF
         ENDIF
-        IF aggregation != NULL .AND. aggregation:RangeCount >= 0
+        IF aggregateAccess:RangeCount >= 0
             // The aggregate owns the count and range. A rejected count still needs the original filter.
-            RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.DirectCount, predicate}
+            RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.DirectCount, predicate}{Aggregate := aggregateAccess}
         ENDIF
         RETURN ResolveBitmap(bitmap, predicate, complete, coverage, whereClause)
 END CLASS

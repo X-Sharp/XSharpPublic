@@ -21,7 +21,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // needs existence and records its matches before applying deletions.
     PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
         targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
-        VAR matches := sources:Lookup?:FindMatches()
+        VAR matches := sources:Lookup?:FindMatches() ?? sources:Temporary?:FindMatches()
         IF sources:Rdds:Length == 1
             VAR records := matches ?? sources:Records
             IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
@@ -150,6 +150,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         sources:Lookup := TryCreateDmlSourceLookup(sources, target, whereClause, aliases, plan, candidates)
+        IF sources:Lookup == NULL .AND. sources:Adaptive .AND. SqlTemporaryIndexStore.Enabled .AND. ;
+           whereClause != NULL .AND. sources:TargetIndex < 0 .AND. sources:Count > 0 .AND. StableDmlTarget(rdd)
+            // Build only over independent, read-only inputs. The target key is evaluated
+            // anew for each target row and the original predicate selects the first match.
+            FOREACH VAR source IN sources:Rdds
+                IF !StableCorrelationSources(rdd, source)
+                    RETURN candidates
+                ENDIF
+            NEXT
+            VAR context := sources:Context
+            sources:Temporary := TemporaryJoin(plan:OuterScope, context, whereClause, <STRING>{target:TargetArea}, ;
+                context:TableList, candidates?:CountMatches() ?? records, sources:Records, NULL, sources:Rows, ;
+                { slot => PositionJoinSources(context:TableList, sources:Rdds, sources:Rows[slot - 1], sources:OuterState) })
+        ENDIF
         IF sources:Adaptive .AND. sources:Lookup?:SingleKey != NULL
             VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, sources:Lookup, rdd, sources:Rdds[1], ;
                 candidates?:CountMatches() ?? records)

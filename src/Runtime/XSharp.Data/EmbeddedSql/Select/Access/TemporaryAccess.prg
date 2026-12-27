@@ -110,29 +110,28 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD TemporaryFilter(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS RecordBitmap
-        VAR query := state:SelectContext
-        VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
-        VAR clause := SqlExpressionContext.Unwrap(query:WhereClause)
+    PRIVATE STATIC METHOD TemporaryFilter(scope AS SqlCorrelationScope, rdd AS IRdd, ;
+        predicate AS SqlExpressionContext, aliases AS SqlAliasScope) AS RecordBitmap
+        VAR clause := SqlExpressionContext.Unwrap(predicate)
         IF !(clause IS SqlLogicExpressionContext .OR. clause IS SqlInListExpressionContext) .OR. ;
            SetDeleted() .OR. !SqlSourceStability.HasStableFields(rdd) .OR. !SqlSourceStability.IsStableProbeSource(rdd) .OR. ;
-           rdd:RecCount < 64 .OR. !CanSkipPredicate(query:WhereClause, aliases)
+           rdd:RecCount < 64 .OR. !CanSkipPredicate(clause, aliases)
             RETURN NULL
         ENDIF
         VAR context := SqlExpressionEvaluationContext{aliases, NULL, NULL, NULL}{DirectFieldScope := aliases}
         VAR ranges := SqlTemporaryRanges{}
-        IF !CollectTemporaryRanges(query:WhereClause, aliases, context, ranges) .OR. ranges:Bounds:Count < 16 .OR. ;
+        IF !CollectTemporaryRanges(clause, aliases, context, ranges) .OR. ranges:Bounds:Count < 16 .OR. ;
            !SqlExpressionExecutor.TryCompileValue(ranges:Expression, context, OUT VAR plan)
             RETURN NULL
         ENDIF
-        VAR index := BuildTemporaryAccess(state, rdd, <STRING>{ranges:Key}, <SqlExpressionPlan>{plan}, 2 * ranges:Bounds:Count, NULL)
+        VAR index := BuildTemporaryAccess(scope, rdd, <STRING>{ranges:Key}, <SqlExpressionPlan>{plan}, 2 * ranges:Bounds:Count, NULL)
         RETURN IIF(index != NULL, ranges:Probe(index), NULL)
 
-    PRIVATE STATIC METHOD BuildTemporaryAccess(state AS SqlSelectExecutionState, rdd AS IRdd, keys AS STRING[], ;
+    PRIVATE STATIC METHOD BuildTemporaryAccess(scope AS SqlCorrelationScope, rdd AS IRdd, keys AS STRING[], ;
         plans AS IList<SqlExpressionPlan>, probes AS INT, descending AS LOGIC[]) AS SqlTemporaryIndex
         LOCAL index := NULL AS SqlTemporaryIndex
         SqlWorkarea.RunIndexProbe(rdd, { =>
-            index := state:ChildCorrelationScope:TemporaryIndexes:Acquire(rdd, NULL, (LONG)rdd:RecCount, keys, plans, ;
+            index := scope:TemporaryIndexes:Acquire(rdd, NULL, (LONG)rdd:RecCount, keys, plans, ;
                 { slot => SqlWorkarea.GoToChecked(rdd, (DWORD)slot) }, probes, descending)
             RETURN index != NULL
         })
@@ -172,7 +171,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             descending[i] := item:Descending
             plans:Add(IIF(ordinal > 0, output:Projections[ordinal - 1]:Evaluator, output:OrderCodeBlocks[i - 1]))
         NEXT
-        VAR index := BuildTemporaryAccess(state, rdd, keys, plans, 1, descending)
+        VAR index := BuildTemporaryAccess(state:ChildCorrelationScope, rdd, keys, plans, 1, descending)
         IF index == NULL
             RETURN
         ENDIF

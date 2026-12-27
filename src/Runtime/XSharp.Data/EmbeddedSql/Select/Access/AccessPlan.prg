@@ -146,7 +146,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            correlation:Parent == NULL .AND. candidateRows == NULL .AND. predicateBitmap == NULL .AND. ;
            !predicateBitmapIsExact .AND. indexedOrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
            wherePlan:IndexRange == NULL .AND. !HasUnorderedTop(selectCtx)
-            predicateBitmap := TemporaryFilter(state, effectiveAliases)
+            predicateBitmap := TemporaryFilter(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF predicateBitmap != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
             ENDIF

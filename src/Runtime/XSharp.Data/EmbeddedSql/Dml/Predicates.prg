@@ -127,6 +127,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !bitmap:IsAllMatch()
                 RETURN bitmap
             ENDIF
+            IF SqlTemporaryIndexStore.Enabled .AND. !savedDeleted .AND. candidate == whereClause .AND. ;
+               !plan:WhereFacts:ContainsSubquery .AND. StableDmlTarget(targetRdd)
+                // Finish all target probes before writing. Retain the last scan position
+                // even if the last physical record fails the residual predicate.
+                VAR temporary := TemporaryFilter(plan:OuterScope, targetRdd, candidate, plan:OuterScope:AliasScope)
+                IF temporary != NULL
+                    temporary:SetMatchState(recordCount, RecordBitmap.RecordMatchState.Match)
+                    RETURN temporary
+                ENDIF
+            ENDIF
         ENDIF
         RETURN NULL
 

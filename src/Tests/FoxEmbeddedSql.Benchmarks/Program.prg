@@ -157,6 +157,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexedOrderBy", { warmup, runs => IndexedOrderByBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedPaddedText", { warmup, runs => GroupedPaddedTextBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedCurrency", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryDml", { warmup, runs => TemporaryDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryIndexes", { warmup, runs => TemporaryIndexesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ComplexExpressionIndex", { warmup, runs => ComplexExpressionIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})
@@ -676,6 +677,40 @@ FUNCTION SparseDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
         NEXT
     FINALLY
         RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN
+
+STATIC FUNCTION TemporaryDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+    CREATE CURSOR ti_target (Id I, Hi I, Qty I)
+    CREATE CURSOR ti_source (Id I)
+    TRY
+        FOR VAR i := 1 TO 512
+            INSERT INTO ti_source VALUES (i)
+            IF i <= 128
+                INSERT INTO ti_target VALUES (i, i + 2, 0)
+            ENDIF
+        NEXT
+        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+            VAR elapsed := MeasureStatement({ =>
+                UPDATE ti_target SET Qty = s.Id FROM ti_source s WHERE s.Id >= ti_target.Id AND s.Id < ti_target.Hi
+            }, NULL, warmups, iterations, FALSE, { =>
+                IF _TALLY != 128
+                    THROW Exception{"Unexpected temporary UPDATE tally"}
+                ENDIF
+                DbSelectArea("ti_target")
+                DbGoTo(128)
+                IF (INT)FieldGet(3) != 128
+                    THROW Exception{"Unexpected temporary UPDATE match"}
+                ENDIF
+            }, NULL)
+            Console.WriteLine(i"  SqlOptimizeTemporaryIndexes = {enabled}, median {elapsed:F3} ms")
+        NEXT
+    FINALLY
+        RuntimeState.SqlOptimizeTemporaryIndexes := saved
+        USE IN ti_target
+        USE IN ti_source
     END TRY
     RETURN
 

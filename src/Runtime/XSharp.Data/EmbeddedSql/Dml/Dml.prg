@@ -51,6 +51,7 @@ INTERNAL CLASS SqlDmlSources
     INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]
     INTERNAL Lookup AS SqlJoinHashLookup
+    INTERNAL Temporary AS SqlTemporaryLookup
     INTERNAL OuterState AS SqlOuterJoinRuntimeState
 
     INTERNAL PROPERTY Count AS INT GET IIF(SELF:Records != NULL, SELF:Records:Count, ;

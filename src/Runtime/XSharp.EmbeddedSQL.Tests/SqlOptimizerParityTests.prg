@@ -224,6 +224,82 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporaryIndexDml(enabled AS LOGIC) AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    TemporarySources()
+                    RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+                    CREATE CURSOR ti_dest (Id I, Hi I, Picked I)
+                    FOR VAR i := 1 TO 64
+                        INSERT INTO ti_dest VALUES (i, i + 1, 0)
+                    NEXT
+                    DbSelectArea("ti_right")
+                    DbGoTo(77)
+                    DbSelectArea("ti_dest")
+                    VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    UPDATE ti_dest SET Picked = b.Seq FROM ti_right b WHERE b.Id >= ti_dest.Id AND b.Id < ti_dest.Hi
+                    Check.Equal(64, (INT)_TALLY)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    Check.Equal(64, (INT)RecNo())
+                    FOR VAR i := 1 TO 64
+                        DbGoTo(i)
+                        Check.Equal(i, (INT)FieldGet(3))
+                    NEXT
+                    DbSelectArea("ti_right")
+                    Check.Equal(77, (INT)RecNo())
+                    Check.Equal(0, (INT)IndexOrd())
+                    DbSelectArea("ti_dest")
+                    before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    UPDATE ti_dest SET Picked = b.Seq FROM ti_right b JOIN ti_left c ON b.Id = c.Id ;
+                        WHERE b.Id >= ti_dest.Id AND b.Id < ti_dest.Hi AND b.Seq > 64
+                    Check.Equal(64, (INT)_TALLY)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    DbGoTo(9)
+                    Check.Equal(73, (INT)FieldGet(3))
+
+                    CREATE CURSOR ti_copy (Id I, Seq I)
+                    before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    INSERT INTO ti_copy SELECT a.Id, b.Seq FROM ti_left a JOIN ti_right b ON b.Id >= a.Id AND b.Id < a.Hi
+                    Check.Equal(128, (INT)_TALLY)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+
+                    DbSelectArea("ti_dest")
+                    before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    DELETE ti_dest FROM ti_right b WHERE b.Id >= ti_dest.Id AND b.Id < ti_dest.Hi AND b.Id <= 32
+                    Check.Equal(32, (INT)_TALLY)
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    FOR VAR i := 1 TO 64
+                        DbGoTo(i)
+                        Check.Equal(i <= 32, Deleted())
+                    NEXT
+                    DbSelectArea("ti_right")
+                    Check.Equal(77, (INT)RecNo())
+                    Check.Equal(128, (INT)RecCount())
+                    Check.False(Deleted())
+                    DbSelectArea("ti_dest")
+                    before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    DbSelectArea("ti_copy")
+                    UPDATE ti_copy SET Id = Id + 100 WHERE Id IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16)
+                    Check.Equal(32, (INT)_TALLY)
+                    Check.Equal(128, (INT)RecNo())
+                    Check.Equal(enabled, SqlOptimizationCount("TemporaryIndexBuilds") > before)
+                    DELETE FROM ti_copy WHERE Id IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16)
+                    Check.Equal(0, (INT)_TALLY)
+                    DbGoTop()
+                    Check.Equal(101, (INT)FieldGet(1))
+                    DbSelectArea("ti_dest")
+                    before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    UPDATE t SET Picked = t.Id FROM ti_dest t WHERE t.Id <= 32
+                    Check.Equal(32, (INT)_TALLY)
+                    Check.Equal(before, SqlOptimizationCount("TemporaryIndexBuilds"))
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+            })
+            RETURN
+
         PRIVATE STATIC METHOD VerifyExpression(predicate AS STRING, seek AS LOGIC, ids PARAMS INT[]) AS VOID
             VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
             VAR exact := SqlOptimizationCount("ExactBitmapPlans")

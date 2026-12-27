@@ -34,8 +34,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 NEXT
                 writer:Create()
             ENDIF
-            IF state:AccessPlan:RowSource IS ISqlOrderedAccess VAR indexedOrder
-                indexedOrder:SortIfNeeded(collector:OrderedRows:Count)
+            IF state:AccessPlan:RowSource IS ISqlOrderedAccess
+                collector:SortIfNeeded(state, collector:OrderedRows:Count)
             ELSEIF outputPlan:HasOrderBy
                 collector:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF

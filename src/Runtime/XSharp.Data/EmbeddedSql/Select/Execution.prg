@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         scan:Release()
         IF indexedOrder != NULL .AND. !bufferRows
-            indexedOrder:FlushTies()
+            collector:FlushTies(state)
         ELSEIF subquery != NULL
             scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode

@@ -51,9 +51,8 @@ INTERNAL INTERFACE ISqlOrderedAccess
     METHOD Key() AS USUAL
     METHOD ProjectionValue(index AS INT) AS USUAL
     PROPERTY Sequence AS LONG GET
-    METHOD PrepareTieRow() AS SqlSelectResultRow
-    METHOD FlushTies() AS VOID
-    METHOD SortIfNeeded(count AS INT) AS VOID
+    PROPERTY ReverseTies AS LOGIC GET
+    PROPERTY TemporaryOrder AS LOGIC GET
     METHOD Restore(readFailure AS Exception) AS VOID
 END INTERFACE
 
@@ -75,8 +74,9 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
     PRIVATE _step AS INT
     PRIVATE _visited AS INT
     PRIVATE _reverseTies AS LOGIC
-    PRIVATE _pending AS INT
-    PRIVATE _comparer AS SqlSelectResultRowComparer
+
+    PUBLIC PROPERTY ReverseTies AS LOGIC GET SELF:_reverseTies
+    PUBLIC PROPERTY TemporaryOrder AS LOGIC GET SELF:_temporaryOrder != 0
 
     INTERNAL CONSTRUCTOR(rdd AS IRdd, output AS SqlSelectOutputPlan, keyPosition AS INT, positions AS INT[], ;
         temporaryOrder AS LONG, descending AS LOGIC, orderBy AS IList<FoxOrderByItem>)
@@ -88,7 +88,6 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
         SELF:_descending := descending
         SELF:_step := IIF(descending == orderBy[0]:Descending, 1, -1)
         SELF:_reverseTies := IIF(temporaryOrder != 0, orderBy[0]:Descending, SELF:_step < 0)
-        SELF:_comparer := SqlSelectResultRowComparer{orderBy}
 
     // WHERE can reject a row before its key is needed. Reuse the boundary check's read for ties.
     PUBLIC METHOD Key() AS USUAL
@@ -104,47 +103,6 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
 
     // The final sort must break ties in the original scan order, even when walking backwards.
     PUBLIC PROPERTY Sequence AS LONG GET IIF(SELF:_temporaryOrder != 0, (LONG)SELF:_rdd:RecNo, SELF:_visited * SELF:_step)
-
-    PUBLIC METHOD SortIfNeeded(count AS INT) AS VOID
-        VAR rows := SELF:_output:Collector:OrderedRows
-        FOR VAR i := 1 TO count - 1
-            IF SELF:_comparer:Compare(rows[i - 1], rows[i]) > 0
-                rows:Order(SELF:_comparer, count)
-                EXIT
-            ENDIF
-        NEXT
-        RETURN
-
-    PRIVATE STATIC METHOD SameKeyGroup(left AS USUAL, right AS USUAL) AS LOGIC
-        RETURN SqlKeySemantics.CompareKeyValues(left, right) == 0 .OR. ;
-            (SqlKeySemantics.IsMinimumDate(left) .AND. SqlKeySemantics.IsMinimumDate(right))
-
-    // Reuse the same row slots across groups. A null result streams directly.
-    PUBLIC METHOD PrepareTieRow() AS SqlSelectResultRow
-        VAR key := SELF:Key()
-        VAR rows := SELF:_output:Collector:OrderedRows
-        IF SELF:_pending > 0 .AND. !SameKeyGroup(rows[0]:SortValues[1], key)
-            SELF:FlushTies()
-        ENDIF
-        // With no original order, CDX need not preserve RecNo order for NULLs or signed zeros.
-        IF !SELF:_reverseTies .AND. !SqlKeySemantics.IsMinimumDate(key) .AND. ;
-           (SELF:_temporaryOrder == 0 .OR. (!key:IsNull .AND. !(key:IsFloat .AND. (REAL8)key == 0)))
-            RETURN NULL
-        ENDIF
-        IF SELF:_pending == rows:Count
-            rows:Add(SqlSelectResultRow{USUAL[]{SELF:_output:Projections:Count}, USUAL[]{1}, 0})
-        ENDIF
-        VAR row := rows[SELF:_pending]
-        row:SortValues[1] := key
-        row:Sequence := SELF:Sequence
-        SELF:_pending++
-        RETURN row
-
-    PUBLIC METHOD FlushTies() AS VOID
-        SELF:SortIfNeeded(SELF:_pending)
-        SELF:_output:WriteOrderedRows(SELF:_pending)
-        SELF:_pending := 0
-        RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_visited == 0 .AND. SELF:_temporaryOrder != 0
@@ -181,7 +139,7 @@ INTERNAL SEALED CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource, ISqlOrd
             // A nonmatching key can still end the cutoff tie group.
             VAR rows := SELF:_output:Collector:OrderedRows
             IF SELF:_output:MaxRecords > 0 .AND. rows:Count >= SELF:_output:MaxRecords .AND. ;
-               !SameKeyGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
+               !SqlKeySemantics.SameIndexGroup(rows[SELF:_output:MaxRecords - 1]:SortValues[1], SELF:Key())
                 RETURN FALSE
             ENDIF
             IF SELF:Probe != NULL

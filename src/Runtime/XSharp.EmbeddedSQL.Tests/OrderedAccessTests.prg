@@ -85,6 +85,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD OrderedBoundaryGroups(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                // Both ends tie. Reuse slots across shorter groups and flush the last pair.
+                FOREACH VAR reverse IN <LOGIC>{FALSE, TRUE}
+                    OrdDescend("bytwin",, reverse)
+                    OrdSetFocus(0)
+                    DbGoTo(4)
+                    Verify("SELECT Id FROM broad_rows ORDER BY Twin DESC", ;
+                        {{8}, {7}, {6}, {5}, {4}, {3}, {2}, {1}}, "IndexOrderedPlans")
+                    Verify("SELECT TOP 1 Twin, Id FROM broad_rows ORDER BY Twin", {{2, 2}, {2, 1}}, "IndexOrderedTopPlans")
+                    Verify("SELECT TOP 1 Id FROM broad_rows ORDER BY Twin DESC", {{8}, {7}}, "IndexOrderedTopPlans")
+                    Verify("SELECT TOP 1 Twin FROM broad_rows ORDER BY Twin", {{2}, {2}}, "IndexOrderedTopPlans")
+                NEXT
+            }, 8)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TopAndTies(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 FOREACH VAR isDesc IN <LOGIC>{FALSE, TRUE}

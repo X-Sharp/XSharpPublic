@@ -31,6 +31,10 @@ INTERNAL STATIC CLASS SqlKeySemantics
         ENDIF
         RETURN leftVal:CompareTo(rightVal)
 
+    INTERNAL STATIC METHOD SameIndexGroup(left AS USUAL, right AS USUAL) AS LOGIC
+        RETURN CompareKeyValues(left, right) == 0 .OR. ;
+            (IsMinimumDate(left) .AND. IsMinimumDate(right))
+
     // CDX encodes an empty date and 00010101 alike. SQL orders them separately.
     INTERNAL STATIC METHOD IsMinimumDate(key AS USUAL) AS LOGIC
         RETURN key:IsDate .AND. ((DATE)key):Value == DateTime.MinValue

@@ -20,7 +20,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 /// Per-execution buffers. Only a rejected or evicted row can return to the producer.
-INTERNAL SEALED CLASS SqlResultCollector
+INTERNAL SEALED PARTIAL CLASS SqlResultCollector
     INTERNAL BufferRows AS LOGIC
     INTERNAL OrderedRows AS SqlResultRows
     INTERNAL TopRows AS SqlTopRows
@@ -49,7 +49,7 @@ INTERNAL SEALED CLASS SqlResultCollector
     INTERNAL METHOD TryProject(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, canStream AS LOGIC, ;
         sourceValues OUT USUAL[], tieRow OUT SqlSelectResultRow) AS LOGIC
         VAR outputPlan := state:OutputPlan
-        tieRow := IIF(!SELF:BufferRows .AND. indexedOrder != NULL, indexedOrder:PrepareTieRow(), NULL)
+        tieRow := IIF(!SELF:BufferRows .AND. indexedOrder != NULL, SELF:PrepareTieRow(state, indexedOrder), NULL)
         IF tieRow != NULL
             sourceValues := tieRow:Values
         ELSEIF outputPlan:IsDistinct .OR. (!SELF:BufferRows .AND. canStream)

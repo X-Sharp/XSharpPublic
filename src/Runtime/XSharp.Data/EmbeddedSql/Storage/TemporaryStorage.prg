@@ -17,26 +17,29 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
     [ThreadStatic];
     INTERNAL STATIC Current AS SqlTemporaryStorage
     PRIVATE _previous AS SqlTemporaryStorage
+    PRIVATE _files AS List<SqlTemporaryFile>
     INTERNAL Memory := RuntimeState.SqlTemporaryIndexMemoryLimit AS INT64
-    INTERNAL Dml AS LOGIC
+    [ThreadStatic];
+    INTERNAL STATIC Fault AS Action<STRING>
+    INTERNAL Consumed AS LOGIC
     INTERNAL Disk := RuntimeState.SqlTemporaryIndexDiskLimit AS INT64
 
-    INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC, dml := FALSE AS LOGIC) AS SqlTemporaryStorage
+    INTERNAL STATIC METHOD BeginStatement(nested := FALSE AS LOGIC) AS SqlTemporaryStorage
         IF (nested .AND. Current != NULL) .OR. (Current == NULL .AND. !RuntimeState.SqlOptimizeTemporaryIndexes)
             RETURN NULL
         ENDIF
         SqlOptimizationDiagnostics.TemporaryPeakMemory := 0
         SqlOptimizationDiagnostics.TemporaryPeakDisk := 0
-        Current := SqlTemporaryStorage{}{_previous := Current, Dml := dml}
+        Current := SqlTemporaryStorage{}{_previous := Current}
         RETURN Current
-
-    PRIVATE _files AS List<SqlTemporaryFile>
 
     INTERNAL METHOD CreateFile(bytes AS INT64) AS SqlTemporaryFile
         IF bytes > SELF:Disk
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
             RETURN NULL
         ENDIF
         SELF:_files ??= List<SqlTemporaryFile>{}
+        Fault?:Invoke("create")
         VAR result := SqlTemporaryFile{bytes}
         SELF:_files:Add(result)
         SELF:Disk -= bytes
@@ -57,6 +60,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
             FOREACH VAR scratch IN SELF:_files
                 TRY
                     scratch:Stream:Dispose()
+                    Fault?:Invoke("close")
                 CATCH failure AS Exception
                     SqlCleanup.RecordFailure(REF failures, failure)
                 END TRY

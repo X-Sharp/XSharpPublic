@@ -3254,15 +3254,15 @@ FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOI
     IF !Int64.TryParse(Environment.GetEnvironmentVariable("XSHARP_SQL_DISK_MEMORY"), OUT VAR budget) .OR. budget < 65536
         budget := 65536
     ENDIF
-    CREATE CURSOR td_outer (Id I, Hi I, Code C(240))
-    CREATE CURSOR td_inner (Id I, Code C(240))
+    CREATE CURSOR td_outer (Id I, Hi I, Code C(240), Bucket I, Edge I)
+    CREATE CURSOR td_inner (Id I, Code C(240), Delta I)
     TRY
         FOR VAR i := 1 TO rows
             VAR id := (i - 1) % 512 + 1
             VAR code := id:ToString("D4")
-            INSERT INTO td_inner VALUES (id, code)
+            INSERT INTO td_inner VALUES (id, code, 9)
             IF i <= 64
-                INSERT INTO td_outer VALUES (i, i + 1, code)
+                INSERT INTO td_outer VALUES (i, i + 1, code, 0, IIF(i == 1, 513, i + 1))
             ENDIF
         NEXT
         RuntimeState.SqlTemporaryIndexMemoryLimit := budget
@@ -3289,6 +3289,11 @@ FUNCTION TemporaryDiskIndexesBenchmark(warmups AS INT, iterations AS INT) AS VOI
             measure("FROM td_outer a JOIN (SELECT Id FROM td_inner) b ON " + span, matches)
             measure("FROM td_outer a JOIN td_inner b ON b.Code >= a.Code AND b.Code <= a.Code", matches)
             measure("FROM td_outer a WHERE EXISTS (SELECT * FROM td_inner b WHERE " + span + ")", 64)
+            measure("FROM td_outer a JOIN td_inner b ON b.Id >= a.Id AND b.Id < a.Edge", ;
+                matches + rows - ((rows - 1) >> 9) - 1)
+            DbSelectArea("td_outer")
+            ReportJoinedDml(warmups, iterations, "td_inner s WHERE s.Id >= td_outer.Id AND s.Id < td_outer.Hi", ;
+                System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(1, 64)), 64, "td_outer")
         NEXT
     FINALLY
         RuntimeState.SqlTemporaryIndexMemoryLimit := memory

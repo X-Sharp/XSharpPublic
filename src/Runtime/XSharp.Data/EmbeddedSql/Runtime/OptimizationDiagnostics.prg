@@ -32,6 +32,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC TemporaryIndexReuses AS INT
     INTERNAL STATIC TemporaryIndexProbes AS INT
     INTERNAL STATIC TemporaryIndexRejections AS INT
+    INTERNAL STATIC TemporaryDiskIoFallbacks AS INT
     INTERNAL STATIC TemporaryDiskBuilds AS INT
     INTERNAL STATIC TemporaryDiskReuses AS INT
     INTERNAL STATIC TemporaryDiskProbes AS INT

@@ -204,6 +204,19 @@ Set `RuntimeState.SqlOptimizeTemporaryIndexes := TRUE` on the executing thread t
 
 SQL can decline a build when the input is small, already indexed, unstable or exceeds the statement's estimated memory budget. Indexes expire with execution and leave no tags or files behind. With `SqlOptimizeExpressionIndexes` also enabled, SQL may evaluate opaque key expressions earlier or more often. Only enable both when those keys are deterministic, have no side effects and depend only on the identified source. A predicate recheck cannot recover a row excluded by an unstable key.
 
+### Disk-backed temporary indexes
+
+Set both `RuntimeState.SqlOptimizeTemporaryIndexes` and `RuntimeState.SqlOptimizeTemporaryDiskIndexes` to `TRUE` to allow larger temporary indexes. The disk flag defaults to `FALSE`. The usual optimizer switches, source stability checks and additional expression-index opt-in still apply.
+
+| Thread-local setting | Default | Meaning |
+| --- | --- | --- |
+| `SqlTemporaryIndexMemoryLimit` | 16 MiB | Estimated index memory per statement, including sort buffers and lookup blocks. Zero disables temporary indexes. |
+| `SqlTemporaryIndexDiskLimit` | 1 GiB | Maximum simultaneous scratch file bytes per statement, including merge inputs and outputs. Zero disables disk indexes. |
+
+Limits are nonnegative 64-bit byte counts. The memory estimate covers temporary indexing only. Result cursors, operator buffers and other query allocations are separate. Nested queries share the statement budget. Allow at least 64 KiB of available index memory for disk sorting. SQL can still prefer a scan or reject an unprofitable build.
+
+SQL stores keys and row positions in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. No tags are attached to a work area. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes.
+
 ## Opting into complex expression indexes
 
 `RuntimeState.SqlOptimizeExpressionIndexes` defaults to `FALSE` on each new thread. Enable it on the thread executing SQL to let SELECT, UPDATE and DELETE use a matching whole index expression when ordinary index matching fails. Existing optimizations such as `UPPER(Name)` still work with the flag off. Both `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.

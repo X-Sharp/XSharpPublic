@@ -128,7 +128,7 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
         RETURN
 
     INTERNAL METHOD Build(plans AS IList<SqlExpressionPlan>, position AS Action<INT>, total AS INT, ;
-        budget AS INT64, sorter AS SqlExternalSorter, storage AS SqlTemporaryStorage) AS SqlTemporaryIndex
+        budget AS INT64, sorter AS SqlExternalSorter) AS SqlTemporaryIndex
         VAR kinds := DWORD[]{plans:Count}
         VAR widths := INT[]{plans:Count}
         VAR row := USUAL[]{plans:Count}
@@ -198,7 +198,7 @@ INTERNAL SEALED CLASS SqlMemoryTemporaryIndex INHERIT SqlTemporaryIndex IMPLEMEN
             RETURN NULL
         ENDIF
         VAR disk := SqlDiskTemporaryIndex{SELF:Source, SELF:Records, SELF:Keys, total, SELF:_descending}
-        IF !disk:Materialize(storage, sorter, largest, budget - fixedBytes)
+        IF !sorter:Finish(disk, largest, budget - fixedBytes)
             RETURN NULL
         ENDIF
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBuilds)
@@ -250,7 +250,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
     // Compare repeated scans against sorting and buffered merge passes. For
     // TOP the saving is the non-key projections avoided on discarded rows.
     PRIVATE METHOD CanSpill(count AS INT, rowBytes AS INT, width AS INT, probes AS LONG, ordering AS LOGIC) AS LOGIC
-        IF !RuntimeState.SqlOptimizeTemporaryDiskIndexes .OR. SELF:_storage:Dml
+        IF !RuntimeState.SqlOptimizeTemporaryDiskIndexes
             RETURN FALSE
         ENDIF
         VAR bytes := (INT64)count * rowBytes
@@ -301,7 +301,7 @@ INTERNAL SEALED CLASS SqlTemporaryIndexStore
         ENDIF
         USING VAR sorter := IIF(disk, SqlExternalSorter{SELF:_storage, keys:Length, descending, workspace}, NULL)
         VAR buffer := SqlMemoryTemporaryIndex{source, records, keys, capacity, descending}{Bytes := (INT64)capacity * rowBytes}
-        VAR index := buffer:Build(plans, position, count, budget, sorter, SELF:_storage)
+        VAR index := buffer:Build(plans, position, count, budget, sorter)
         IF index == NULL
             Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryIndexRejections)
             RETURN NULL

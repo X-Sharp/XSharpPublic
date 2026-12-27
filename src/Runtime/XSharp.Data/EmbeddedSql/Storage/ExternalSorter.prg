@@ -43,7 +43,30 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         SELF:_workspace := workspace
         RETURN
 
+    // Restrict recovery to private scratch I/O. Source positioning and key
+    // evaluation run in the caller and must always propagate their errors.
+    PRIVATE METHOD CanDiscard(failure AS Exception) AS LOGIC
+        IF !SELF:_storage:Consumed .AND. (failure IS IOException .OR. failure IS UnauthorizedAccessException)
+            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskIoFallbacks)
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
+    INTERNAL METHOD Finish(index AS SqlDiskTemporaryIndex, largest AS INT64, workspace AS INT64) AS LOGIC
+        TRY
+            RETURN index:Materialize(SELF:_storage, SELF, largest, workspace)
+        CATCH failure AS Exception WHEN SELF:CanDiscard(failure)
+            RETURN FALSE
+        END TRY
+
     INTERNAL METHOD AddRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
+        TRY
+            RETURN SELF:WriteRun(buffer, used, offset, bytes, largest)
+        CATCH failure AS Exception WHEN SELF:CanDiscard(failure)
+            RETURN FALSE
+        END TRY
+
+    PRIVATE METHOD WriteRun(buffer AS SqlMemoryTemporaryIndex, used AS INT, offset AS INT, bytes AS INT64, largest AS INT64) AS LOGIC
         // Allow for open stream buffers, merge heads and one output writer.
         DO WHILE (SELF:_runs:Count + 2) * 2048 + (FanIn + 2) * largest > SELF:_workspace
             IF SELF:_runs:Count < FanIn .OR. !SELF:Compact(SELF:_runs:Count - FanIn)
@@ -52,7 +75,6 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         ENDDO
         VAR scratch := SELF:_storage:CreateFile(bytes)
         IF scratch == NULL
-            Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryDiskBudgetRejections)
             RETURN FALSE
         ENDIF
         SqlOptimizationDiagnostics.TemporaryPeakMemory := Math.Max(SqlOptimizationDiagnostics.TemporaryPeakMemory, ;
@@ -60,6 +82,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         SELF:_runs:Add(SqlSortedRun{}{File := scratch, Count := used})
         SELF:Bytes += bytes
         VAR output := BinaryWriter{scratch:Stream}
+        SqlTemporaryStorage.Fault?:Invoke("write")
         VAR keys := USUAL[]{SELF:_width}
         FOR VAR i := 1 TO used
             VAR slot := buffer:SlotAt(i)
@@ -120,6 +143,7 @@ INTERNAL SEALED CLASS SqlExternalSorter IMPLEMENTS IDisposable
         RETURN
 
     PRIVATE METHOD Merge(start AS INT, consume AS Action<USUAL[], INT>) AS VOID
+        SqlTemporaryStorage.Fault?:Invoke("merge")
         Interlocked.Increment(REF SqlOptimizationDiagnostics.TemporaryMerges)
         FOR VAR i := start TO SELF:_runs:Count - 1
             VAR run := SELF:_runs[i]

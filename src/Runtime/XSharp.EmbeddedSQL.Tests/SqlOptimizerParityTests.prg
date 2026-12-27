@@ -203,6 +203,115 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryDiskIndexDml() AS VOID
+            WithDiskIndexes({ =>
+                CREATE CURSOR ti_dest (Id I, Hi I, Picked I)
+                FOR VAR i := 1 TO 64
+                    INSERT INTO ti_dest VALUES (i, i + 1, 0)
+                NEXT
+                DbSelectArea("ti_large")
+                DbGoTo(77)
+                DbSelectArea("ti_dest")
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                UPDATE ti_dest SET Picked = b.Seq FROM ti_large b WHERE b.Id >= ti_dest.Id AND b.Id < ti_dest.Hi
+                Check.Equal(64, (INT)_TALLY)
+                Check.Equal(64, (INT)RecNo())
+                Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskBuilds"))
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(65 - i, (INT)FieldGet(3))
+                NEXT
+                DELETE ti_dest FROM ti_large b WHERE b.Id >= ti_dest.Id AND b.Id < ti_dest.Hi AND b.Id <= 32
+                Check.Equal(32, (INT)_TALLY)
+                Check.Equal(before + 2, SqlOptimizationCount("TemporaryDiskBuilds"))
+                FOR VAR i := 1 TO 64
+                    DbGoTo(i)
+                    Check.Equal(i <= 32, Deleted())
+                NEXT
+                DbSelectArea("ti_large")
+                Check.Equal(77, (INT)RecNo())
+                Check.Equal(0, (INT)IndexOrd())
+                VAR ranges := System.Collections.Generic.List<STRING>{}
+                FOR VAR i := 1 TO 32
+                    ranges:Add(i"Id BETWEEN {i} AND {i + 1}")
+                NEXT
+                VAR predicate := " WHERE " + String.Join(" OR ", ranges)
+                __SqlUpdate("UPDATE ti_large SET Id = Id + 100" + predicate)
+                Check.Equal(1056, (INT)_TALLY)
+                Check.Equal(2048, (INT)RecNo())
+                __SqlDelete("DELETE FROM ti_large" + predicate)
+                Check.Equal(0, (INT)_TALLY)
+                Check.Equal(before + 4, SqlOptimizationCount("TemporaryDiskBuilds"))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryDiskIndexFaults() AS VOID
+            WithDiskIndexes({ =>
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                VAR hook := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE):GetField("Fault", flags)
+                VAR directoryHook := assembly:GetType("XSharp.Data.Sql.SqlTemporaryNames", TRUE):GetMethod("SetTemporaryDirectoryForTesting", flags)
+                VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+                System.IO.Directory.CreateDirectory(folder)
+                VAR previous := directoryHook:Invoke(NULL, <OBJECT>{folder})
+                VAR join := "FROM ti_left a JOIN ti_large b ON b.Id >= a.Id AND b.Id < a.Hi"
+                TRY
+                    FOREACH VAR stage IN <STRING>{"create", "write", "merge", "read", "close"}
+                        LOCAL fault := { operation =>
+                            IF operation == stage
+                                THROW System.IO.IOException{"scratch " + stage}
+                            ENDIF
+                        } AS Action<STRING>
+                        hook:SetValue(NULL, fault)
+                        IF stage == "read" .OR. stage == "close"
+                            VAR failure := Check.ThrowsAny<Exception>({ => __SqlSelect("SELECT COUNT(*) " + join + " INTO CURSOR ti_fault") })
+                            Check.Contains("scratch " + stage, failure:ToString())
+                            IF Used("ti_fault")
+                                USE IN ti_fault
+                            ENDIF
+                        ELSE
+                            VAR before := SqlOptimizationCount("TemporaryDiskIoFallbacks")
+                            VerifyTemporary(join, 2048, FALSE)
+                            Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskIoFallbacks"))
+                        ENDIF
+                        hook:SetValue(NULL, NULL)
+                        Check.Empty(System.IO.Directory.GetFiles(folder, "xsql*.tmp"))
+                        VerifyTemporary(join, 2048)
+                        Check.Empty(System.IO.Directory.GetFiles(folder, "xsql*.tmp"))
+                    NEXT
+                    // Fail after earlier targets have already consumed the lookup.
+                    VAR blocks := 0
+                    LOCAL late := { operation =>
+                        IF operation == "read"
+                            blocks++
+                            IF blocks == 5
+                                THROW System.IO.IOException{"late probe"}
+                            ENDIF
+                        ENDIF
+                    } AS Action<STRING>
+                    hook:SetValue(NULL, late)
+                    VAR command := "UPDATE ti_left SET Hi = ti_left.Hi + 1 FROM ti_large b " + ;
+                        "WHERE b.Id >= ti_left.Id AND b.Id < ti_left.Hi"
+                    Check.ThrowsAny<System.IO.IOException>({ => __SqlUpdate(command) })
+                    hook:SetValue(NULL, NULL)
+                    Check.Equal(5, blocks)
+                    Check.Empty(System.IO.Directory.GetFiles(folder, "xsql*.tmp"))
+                    DbSelectArea("ti_left")
+                    FOR VAR i := 1 TO 64
+                        DbGoTo(i)
+                        Check.InRange((INT)FieldGet(2), i + 1, i + 2)
+                    NEXT
+                    Check.Equal(65, (INT)FieldGet(2))
+                FINALLY
+                    hook:SetValue(NULL, NULL)
+                    directoryHook:Invoke(NULL, <OBJECT>{previous})
+                    System.IO.Directory.Delete(folder)
+                END TRY
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryIndexStatementBudget() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes

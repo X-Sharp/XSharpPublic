@@ -16,6 +16,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     #pragma options("memvar", off)
     PUBLIC CLASS ReadFaultRdd INHERIT DBFVFP
         INTERNAL Fault AS STRING
+        INTERNAL FieldFaultRecord := 2u AS DWORD
         INTERNAL NextFault := "" AS STRING
         INTERNAL Hits AS INT
         INTERNAL QtyReads AS INT
@@ -141,7 +142,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             IF position == 2
                 SELF:QtyReads++
             ENDIF
-            IF SELF:RecNo == 2
+            IF SELF:RecNo == SELF:FieldFaultRecord
                 IF SELF:FailOnce("field") .OR. (position == 1 .AND. SELF:FailOnce("id"))
                     THROW IOException{"Field read failed"}
                 ELSEIF SELF:FailOnce("key")
@@ -298,17 +299,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             END TRY
             RETURN
 
-        [Fact];
-        PUBLIC METHOD TemporaryIndexReadFailure() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporaryIndexReadFailure(spill AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                VAR disk := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+                VAR memoryLimit := RuntimeState.SqlTemporaryIndexMemoryLimit
                 TRY
                     RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := spill
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
                     SET DELETED OFF
                     SET OPTIMIZE ON
                     SqlRddDrivers.Register(TYPEOF(StableReadFaultRdd), SqlRddCapabilities.StableFields)
                     CREATE TABLE faultrows FREE (id I)
-                    FOR VAR i := 1 TO 128
+                    FOR VAR i := 1 TO IIF(spill, 2048, 128)
                         INSERT INTO faultrows VALUES (i)
                     NEXT
                     VAR driver := (ReadFaultRdd)OpenFaultRows(TYPEOF(StableReadFaultRdd), FALSE)
@@ -320,8 +325,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbGoTo(64)
                     VAR sql := "SELECT COUNT(*) FROM feed f JOIN faultrows b ON b.Id >= f.Id AND b.Id <= f.Id"
                     VAR before := SqlOptimizationCount("TemporaryIndexBuilds")
+                    VAR runs := SqlOptimizationCount("TemporarySortedRuns")
+                    IF spill
+                        driver:FieldFaultRecord := 1024u
+                    ENDIF
                     driver:Fault := "id"
                     Check.ThrowsAny<IOException>({ => __SqlSelect(sql + " INTO CURSOR broad_out") })
+                    Check.Equal(spill, SqlOptimizationCount("TemporarySortedRuns") > runs)
                     Check.False(Used("broad_out"))
                     Check.Equal("FAULTROWS", Alias())
                     Check.Equal(64, (INT)RecNo())
@@ -331,6 +341,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTable(1, sql, TRUE, {{32}})
                     Check.Equal(before + 1, SqlOptimizationCount("TemporaryIndexBuilds"))
                 FINALLY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := memoryLimit
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
                     RuntimeState.SqlOptimizeTemporaryIndexes := saved
                 END TRY
             }, FALSE)

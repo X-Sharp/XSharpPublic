@@ -6,6 +6,9 @@ FUNCTION LocalAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     MeasureLocals("one", { => OneLocal() }, warmups, iterations)
     MeasureLocals("eight", { => EightLocals() }, warmups, iterations)
     MeasureLocals("thirty-two", { => ManyLocals() }, warmups, iterations)
+    MeasureLocals("long names", { => LongNames() }, warmups, iterations)
+    MeasureLocals("read", { => ReadLocal() }, warmups, iterations)
+    MeasureLocals("write", { => WriteLocal() }, warmups, iterations)
     MeasureLocals("arithmetic", { => Arithmetic() }, warmups, iterations)
     RETURN
 
@@ -58,7 +61,35 @@ STATIC FUNCTION ManyLocals() AS VOID
     ENDDO
     RETURN
 
+STATIC FUNCTION LongNames() AS VOID
+    LOCAL counter := 0 AS INT
+    LOCAL customerAccountIdentifier, customerBillingAddress, customerShippingAddress AS INT
+    LOCAL customerPaymentMethod, customerContactInformation, customerTransactionHistory, customerOrderDetails AS INT
+    DO WHILE counter < 1000
+        MemVarPut("counter", (INT)MemVarGet("counter") + 1)
+    ENDDO
+    RETURN
+
 #pragma warnings(219, default)
+
+STATIC FUNCTION ReadLocal() AS VOID
+    LOCAL counter := 42 AS INT
+    FOR VAR n := 1 TO 1000
+        IF (INT)MemVarGet("counter") != 42
+            THROW Exception{"Unexpected counter"}
+        ENDIF
+    NEXT
+    RETURN
+
+STATIC FUNCTION WriteLocal() AS VOID
+    LOCAL counter := 0 AS INT
+    FOR VAR n := 1 TO 1000
+        MemVarPut("counter", n)
+    NEXT
+    IF counter != 1000
+        THROW Exception{"Unexpected counter"}
+    ENDIF
+    RETURN
 STATIC FUNCTION Arithmetic() AS VOID
     LOCAL counter := 0 AS INT
     MemVarPut("counter", 1)

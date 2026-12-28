@@ -9514,10 +9514,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     newToken.StartIndex += offset;
                     newToken.Column += offset;
                 }
+                int errorsBefore = _parseErrors.Count;
                 res = ParseSubExpression(expr, out var extra, newToken, parseErrors);
                 if (parseErrors.Count > 0)
                 {
                     _parseErrors.AddRange(parseErrors);
+                }
+                for (int i = errorsBefore; i < _parseErrors.Count; i++)
+                {
+                    _parseErrors[i].IsInString = true;
                 }
                 if (res == null)
                 {

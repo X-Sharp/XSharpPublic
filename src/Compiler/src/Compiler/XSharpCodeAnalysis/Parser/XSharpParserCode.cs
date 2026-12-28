@@ -1399,6 +1399,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         internal readonly IXParseTree Node;
         internal readonly ErrorCode Code;
         internal readonly object[] Args;
+        /// <summary>
+        /// The error comes from an expression in an interpolated string
+        /// </summary>
+        internal bool IsInString;
         internal ParseErrorData(IErrorNode enode, ErrorCode code, params object[] args) :
             this(token: enode.Symbol, code: code, args: args)
         {

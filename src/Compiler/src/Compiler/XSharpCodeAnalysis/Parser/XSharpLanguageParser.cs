@@ -391,6 +391,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors, pp.IncludedFiles));
                     }
+                    else if (pp == null && !_options.MacroScript && parseErrors.Exists(IsReportedWithoutPreprocessor))
+                    {
+                        // a file that is not preprocessed (/nostddefs, no directive or symbol): its other messages stay unreported as before
+                        eof = AddLeadingSkippedSyntax(eof, ParserErrorsAsTrivia(parseErrors.FindAll(IsReportedWithoutPreprocessor),
+                            new Dictionary<string, SourceText>()));
+                    }
                 }
                 var result = _syntaxFactory.CompilationUnit(
                         treeTransform.GlobalEntities.Externs,
@@ -493,6 +499,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ForceEndOfFile(); // force the scanner to report that it is at the end of the input.
             return fileAsTrivia;
         }
+
+        /// <summary>
+        /// The message is reported for a file that is not preprocessed: an error of an expression in a string, without which the string would be
+        /// compiled without the expression, or an exception.
+        /// </summary>
+        private static bool IsReportedWithoutPreprocessor(ParseErrorData error)
+            => error.Code == ErrorCode.ERR_Internal || (error.IsInString && !ErrorFacts.IsWarning(error.Code));
 
         private SkippedTokensTriviaSyntax ParserErrorsAsTrivia(List<ParseErrorData> parseErrors, IDictionary<string, SourceText> includes)
         {

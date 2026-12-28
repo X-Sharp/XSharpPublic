@@ -9515,7 +9515,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     newToken.Column += offset;
                 }
                 int errorsBefore = _parseErrors.Count;
-                res = ParseSubExpression(expr, out var extra, newToken, parseErrors);
+                res = ParseSubExpression(expr, newToken, parseErrors);
                 if (parseErrors.Count > 0)
                 {
                     _parseErrors.AddRange(parseErrors);
@@ -10671,14 +10671,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #region ExpressionParser
 
-        protected ExpressionSyntax ParseSubExpression(string expression, out string extraText, IToken starttoken, List<ParseErrorData> parseErrors)
+        /// <summary>
+        /// The alignment of an expression in an interpolated string: a comma and a whole number, as in {expression,-10}
+        /// </summary>
+        private static bool IsAlignment(List<IToken> tokens)
+        {
+            int last = tokens.Count - 1;
+            return (last == 1 || (last == 2 && (tokens[1].Type == XP.MINUS || tokens[1].Type == XP.PLUS)))
+                && tokens[0].Type == XP.COMMA
+                && tokens[last].Type == XP.INT_CONST;
+        }
+
+        protected ExpressionSyntax ParseSubExpression(string expression, IToken starttoken, List<ParseErrorData> parseErrors)
         {
             // do not include the standard defs here. These have already been processed at the file level
             var options = _options.WithNoStdDef(true);
             // add spaces to the offset of the first token in the result matches the offset of the "anchor"
             var lexer = XSharpLexer.Create(expression, _fileName, options);
             lexer.OffSet = starttoken.StartIndex;
-            extraText = null;
             BufferedTokenStream tokenStream;
             try
             {
@@ -10722,18 +10732,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 tree = parser.expression();
 
-                // check to see if the whole expression was matched. If not then there may be a syntax error
-                int t = tokenStream.La(1);
-                string textafter = "";
-                while (t != XSharpLexer.EOS && t != XSharpLexer.Eof)
+                // The parser stops after the first complete expression: for "1 +" that is "1".
+                // The rest is a syntax error, unless it is the alignment. The alignment is accepted but not used.
+                var extraTokens = new List<IToken>();
+                while (tokenStream.La(1) != XSharpLexer.Eof)
                 {
                     var token = tokenStream.Lt(1);
                     tokenStream.Consume();
-                    textafter += token.Text;
-                    t = tokenStream.La(1);
+                    if (token.Type != XSharpLexer.EOS)
+                    {
+                        extraTokens.Add(token);
+                    }
                 }
-                if (textafter.Length > 0)
-                    extraText = textafter;
+                if (extraTokens.Count > 0 && parseErrors.Count == 0 && !IsAlignment(extraTokens))
+                {
+                    parseErrors.Add(new ParseErrorData(extraTokens[0], ErrorCode.ERR_ParserError, "unexpected input '" + extraTokens[0].Text + "'"));
+                }
             }
             catch (Exception e)
             {

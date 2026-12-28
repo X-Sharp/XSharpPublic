@@ -111,7 +111,7 @@ INTERNAL STATIC CLASS SqlProjectionValidation
                 RETURN
             ENDIF
             IF !comparison
-                SqlDialectEvaluator.Current:ValidateArithmetic(binary:Op:Type, binary:Left, binary:Right, ;
+                SqlDialectMetadata.Current:ValidateArithmetic(binary:Op:Type, binary:Left, binary:Right, ;
                     SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
             ENDIF
             VAR left := SqlFieldInference.InferScalarProjectionFieldDefinition(binary:Left, scope, query:DerivedTables)
@@ -167,7 +167,7 @@ INTERNAL STATIC CLASS SqlProjectionValidation
                         ValidateProjectionType(arg, scope, query, needsType .AND. ;
                             (kind == XTokenType.FN_NVL .OR. kind == XTokenType.FN_EVL .OR. kind == XTokenType.FN_ABS))
                         IF fox .AND. needsType
-                            SqlVfpDialectEvaluator.ValidateDimension(fn, i, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
+                            SqlVfpDialectMetadata.ValidateDimension(fn, i, SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
                         ENDIF
                         VAR accepted := ArgumentTypes(kind, i)
                         IF fox .AND. accepted != NULL
@@ -179,7 +179,7 @@ INTERNAL STATIC CLASS SqlProjectionValidation
                     ENDIF
                 NEXT
                 IF fox .AND. kind == XTokenType.FN_MOD
-                    SqlDialectEvaluator.Current:ValidateArithmetic(XTokenType.MOD, fn:Exprs[0], fn:Exprs[1], ;
+                    SqlDialectMetadata.Current:ValidateArithmetic(XTokenType.MOD, fn:Exprs[0], fn:Exprs[1], ;
                         SqlFunctionInference{scope, query:DerivedTables, NULL, NULL})
                 ENDIF
             ENDIF

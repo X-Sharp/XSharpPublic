@@ -56,7 +56,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
 
         VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
         VAR sampleBlank := !membership .AND. outerScope != NULL .AND. ;
-            (subquery != NULL .OR. SqlCorrelationBinding.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
+            (subquery != NULL .OR. SqlSubqueryAnalysis.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
         VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache, sampleBlank}
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
@@ -75,7 +75,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
                 projection:Binding := result:SampledBinding:Value
             ELSE
                 IF fieldInfo == NULL
-                    inference:Sampler:Samples := SqlDialectEvaluator.Current:ProjectionSamples(expression, inference)
+                    inference:Sampler:Samples := SqlDialectMetadata.Current:ProjectionSamples(expression, inference)
                 ENDIF
                 projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
             ENDIF
@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
             VAR pos := IIF(rdd != NULL, rdd:FieldIndex(targetName:Name), 0)
             IF pos > 0
                 table := resolved
-                RETURN SqlCursorSchema.GetTableStructField(resolved, pos, schemaCache)
+                RETURN SqlSchemaReader.GetTableStructField(resolved, pos, schemaCache)
             ENDIF
         ENDIF
         RETURN NULL

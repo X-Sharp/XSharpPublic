@@ -169,12 +169,12 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             SELF:Prepare(aliasScope, REF subquery, rootSelect)
             SELF:ExecuteSelectPlan(aliasScope, subquery)
             IF subquery != NULL
-                subquery:Complete()
+                subquery:RecordDirectOutput()
             ELSE
                 SELF:FinalizeSelectExecution()
             ENDIF
         CATCH failure AS Exception
-            SELF:OutputPlan:Writer:CloseFailed(failure)
+            SELF:OutputPlan:Writer:Destination:CloseFailed(failure)
             THROW
         END TRY
         RETURN
@@ -182,7 +182,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
     PRIVATE METHOD FinalizeSelectExecution() AS VOID
         VAR outputPlan := SELF:OutputPlan
         outputPlan:Collector:Finish(outputPlan, SELF:SelectContext:OrderByClause, SELF:AccessPlan:RowSource IS ISqlOrderedAccess)
-        outputPlan:Writer:ValidateReplacement()
+        outputPlan:Writer:Destination:ValidateReplacement()
         SELF:SourceSet:CloseNewlyOpenedSources()
         SELF:SourceWorkAreaScope?:Dispose()
 

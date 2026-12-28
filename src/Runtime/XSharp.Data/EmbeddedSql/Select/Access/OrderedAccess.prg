@@ -58,7 +58,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
         IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
-           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+           SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
         allowProbe := allowProbe .AND. rdd:RecCount >= Math.Max(1024, topLimit * 8)
@@ -140,7 +140,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
             // Charge the row and its arrays once, then each projected value. Small sorts can
             // afford wide rows, but retaining several MiB can outweigh extra index visits.
             VAR width := 64
-            FOREACH VAR field IN output:Writer:FieldList
+            FOREACH VAR field IN output:Writer:Schema:FieldList
                 width += 16 + field:Width
             NEXT
             VAR retained := (INT64)width * matches
@@ -285,7 +285,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         IF order <= 0
             RETURN FALSE
         ENDIF
-        VAR current := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        VAR current := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER)
         IF current != 0 .AND. current != order
             RETURN FALSE
         ENDIF

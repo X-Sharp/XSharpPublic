@@ -111,7 +111,7 @@ INTERNAL STATIC CLASS SqlJoinCandidates
             <STRING>{query:TableList[large - 1]}, table}
         USING VAR lookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, records[small])
         IF lookup?:SingleKey != NULL
-            records[large] := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
+            records[large] := SqlKeyProbe.TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
         ENDIF
         RETURN
 END CLASS

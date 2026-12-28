@@ -41,17 +41,6 @@ END CLASS
 /// </summary>
 PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
 
-    INTERNAL STATIC METHOD GetOrderIntDirect(oRdd AS IRdd, nOrdinal AS DWORD, info := NULL AS DbOrderInfo) AS LONG
-        info ??= DbOrderInfo{}
-        VAR raw := oRdd:OrderInfo(nOrdinal, info)
-        IF raw == NULL .AND. info:Result != NULL
-            raw := info:Result
-        ENDIF
-        IF raw == NULL .OR. raw IS DBNull
-            RETURN 0
-        ENDIF
-        RETURN Convert.ToInt32(raw)
-
     PRIVATE STATIC METHOD TryValidateOrderBase(orderNumber AS LONG, allowNotDeletedFilter AS LOGIC, ;
         keyExpression OUT STRING, isNotDeletedFiltered OUT LOGIC) AS LOGIC
         keyExpression := NULL
@@ -121,7 +110,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
               field:Decimals == 0 .AND. field:Length <= 9 .AND. RuntimeState.FloatDelta == 0))
             RETURN NULL
         ENDIF
-        VAR orders := GetOrderIntDirect(rdd, DBOI_ORDERCOUNT)
+        VAR orders := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT)
         FOR VAR number := 1 TO orders
             IF !IsSimpleFieldOrderNumber(number, field:Name) .OR. (LOGIC)DbOrderInfo(DBOI_ISDESC, "", number)
                 LOOP
@@ -144,206 +133,11 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         ENDIF
         RETURN String.Equals(keyExpression, fieldName:Trim(), StringComparison.OrdinalIgnoreCase)
 
-    PRIVATE STATIC METHOD TokenizeMeaningful(exprText AS STRING) AS List<XToken>
-        VAR result := List<XToken>{}
-        IF String.IsNullOrWhiteSpace(exprText)
-            RETURN result
-        ENDIF
-        VAR tokens := XSqlLexer{exprText}:AllTokens()
-        FOREACH VAR tok IN tokens
-            IF tok:Type != XTokenType.EOS .AND. tok:Type != XTokenType.EOF
-                result:Add(tok)
-            ENDIF
-        NEXT
-        SQLParser.PromoteFunctionTokens(result)
-        RETURN result
-
-    PRIVATE STATIC METHOD UnwrapOuterParens(tokens AS List<XToken>) AS List<XToken>
-        LOCAL startIdx := 0 AS INT
-        LOCAL endIdx := tokens:Count - 1 AS INT
-        DO WHILE startIdx < endIdx .AND. tokens[startIdx]:Type == XTokenType.LPAREN .AND. ;
-                 tokens[endIdx]:Type == XTokenType.RPAREN
-            LOCAL depth := 0 AS INT
-            LOCAL wrapsEntire := TRUE AS LOGIC
-            FOR LOCAL i := startIdx AS INT TO endIdx - 1
-                IF tokens[i]:Type == XTokenType.LPAREN
-                    depth++
-                ELSEIF tokens[i]:Type == XTokenType.RPAREN
-                    depth--
-                    IF depth == 0
-                        wrapsEntire := FALSE
-                        EXIT
-                    ENDIF
-                ENDIF
-            NEXT
-            IF !wrapsEntire
-                EXIT
-            ENDIF
-            startIdx++
-            endIdx--
-        ENDDO
-        IF startIdx == 0 .AND. endIdx == tokens:Count - 1
-            RETURN tokens
-        ENDIF
-        VAR slice := List<XToken>{endIdx - startIdx + 1}
-        FOR LOCAL i := startIdx AS INT TO endIdx
-            slice:Add(tokens[i])
-        NEXT
-        RETURN slice
-
-    /// <summary>
-    /// Returns TRUE when condition is a canonical !DELETED() / NOT DELETED() / .NOT. DELETED() filter.
-    /// </summary>
     PUBLIC STATIC METHOD IsNotDeletedCondition(condition AS STRING) AS LOGIC
-        VAR tokens := UnwrapOuterParens(TokenizeMeaningful(condition))
-        IF tokens:Count != 4
-            RETURN FALSE
-        ENDIF
-        LOCAL opType := tokens[0]:Type AS XTokenType
-        IF opType != XTokenType.NOT .AND. opType != XTokenType.EXCLAMATIONMARK .AND. opType != XTokenType.LOGIC_NOT
-            RETURN FALSE
-        ENDIF
-        RETURN tokens[1]:Type == XTokenType.FN_DELETED .AND. ;
-               tokens[2]:Type == XTokenType.LPAREN .AND. ;
-               tokens[3]:Type == XTokenType.RPAREN
-
-    INTERNAL STATIC METHOD ExpressionKey(source AS STRING, tableName AS STRING) AS STRING
-        RETURN CanonicalizeTokens(TokenizeMeaningful(source), tableName, TRUE)
-
-    PRIVATE STATIC METHOD CanonicalizeTokens(tokens AS List<XToken>, tableName AS STRING, wholeKey := FALSE AS LOGIC) AS STRING
-        tokens := UnwrapOuterParens(tokens)
-        VAR sb := StringBuilder{}
-        LOCAL i := 0 AS INT
-        DO WHILE i < tokens:Count
-            IF i + 2 < tokens:Count .AND. ;
-               (tokens[i + 1]:Type == XTokenType.DOT .OR. tokens[i + 1]:Type == XTokenType.ALIAS)
-                LOCAL qualifier := tokens[i]:Text AS STRING
-                IF !String.IsNullOrEmpty(tableName) .AND. String.Equals(qualifier, tableName, StringComparison.OrdinalIgnoreCase)
-                    i += 2
-                    LOOP
-                ENDIF
-            ENDIF
-            VAR token := tokens[i]
-            IF wholeKey
-                // Keep token boundaries and literal case significant, including in merged ranges.
-                VAR text := token:Text
-                IF (token:Type == XTokenType.ID .AND. (Char.IsLetter(text[0]) .OR. text[0] == c'_')) .OR. ;
-                   token:Type:IsFunctionToken() .OR. token:Type:IsSqlKeyword()
-                    text := text:ToUpperInvariant()
-                ENDIF
-                sb:Append((INT)token:Type):Append(c':'):Append(text:Length):Append(c':'):Append(text)
-            ELSE
-                sb:Append(token:Text:ToUpperInvariant())
-            ENDIF
-            i++
-        ENDDO
-        RETURN sb:ToString()
-
-    PRIVATE STATIC METHOD TryExtractLeadingConcatSegment(tokens AS List<XToken>, leadingTokens OUT List<XToken>) AS LOGIC
-        leadingTokens := NULL
-        tokens := UnwrapOuterParens(tokens)
-        LOCAL depth := 0 AS INT
-        FOR LOCAL i := 0 AS INT TO tokens:Count - 1
-            VAR tokType := tokens[i]:Type
-            IF tokType == XTokenType.LPAREN
-                depth++
-            ELSEIF tokType == XTokenType.RPAREN
-                depth--
-                IF depth < 0
-                    RETURN FALSE
-                ENDIF
-            ELSEIF tokType == XTokenType.PLUS .AND. depth == 0 .AND. i > 0 .AND. i < tokens:Count - 1
-                leadingTokens := List<XToken>{i}
-                FOR LOCAL j := 0 AS INT TO i - 1
-                    leadingTokens:Add(tokens[j])
-                NEXT
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
+        RETURN SqlIndexExpression.IsNotDeletedCondition(condition)
 
     INTERNAL STATIC METHOD SupportsBinaryKeyOptimization(oRdd AS IRdd) AS LOGIC
         RETURN oRdd IS IDbIndexCapabilities VAR caps .AND. caps:SupportsBinaryKeyOptimization
-
-    PRIVATE STATIC METHOD CountCallArguments(tokens AS List<XToken>, openParenIndex AS INT) AS INT
-        IF openParenIndex + 1 >= tokens:Count
-            RETURN -1
-        ENDIF
-        IF tokens[openParenIndex + 1]:Type == XTokenType.RPAREN
-            RETURN 0
-        ENDIF
-        LOCAL depth := 1 AS INT
-        LOCAL commas := 0 AS INT
-        FOR LOCAL j := openParenIndex + 1 AS INT TO tokens:Count - 1
-            VAR t := tokens[j]:Type
-            IF t == XTokenType.LPAREN
-                depth++
-            ELSEIF t == XTokenType.RPAREN
-                depth--
-                IF depth == 0
-                    RETURN commas + 1
-                ENDIF
-            ELSEIF t == XTokenType.COMMA .AND. depth == 1
-                commas++
-            ENDIF
-        NEXT
-        RETURN -1
-
-    PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>, wholeKey := FALSE AS LOGIC) AS LOGIC
-        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
-        IF oRdd == NULL
-            RETURN FALSE
-        ENDIF
-        FOR LOCAL i := 0 AS INT TO tokens:Count - 1
-            VAR tok := tokens[i]
-            IF wholeKey .AND. tok:Type == XTokenType.ID .AND. tok:Text[0] == c'"'
-                LOOP
-            ENDIF
-            // A whole-key opt-in can trust an application function. Prefixes still require
-            // known pure functions throughout the key, including its unmatched suffix.
-            IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN .AND. ;
-               (tok:Type:IsFunctionToken() .OR. tok:Type == XTokenType.ID .OR. tok:Type:IsSqlKeyword())
-                IF tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR
-                    LOOP
-                ENDIF
-                LOCAL argCount := CountCallArguments(tokens, i + 1) AS INT
-                IF !(wholeKey .AND. tok:Type == XTokenType.ID) .AND. !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
-                    RETURN FALSE
-                ENDIF
-                LOOP
-            ENDIF
-            IF tok:Type != XTokenType.ID .AND. !tok:Type:IsSqlKeyword()
-                LOOP
-            ENDIF
-            // Reject memory-variable (m.) or cross-workarea qualifiers; allow only self-table alias qualifiers.
-            IF i + 1 < tokens:Count .AND. ;
-               (tokens[i + 1]:Type == XTokenType.DOT .OR. tokens[i + 1]:Type == XTokenType.ALIAS)
-                IF String.Equals(tok:Text, "M", StringComparison.OrdinalIgnoreCase) .OR. ;
-                   !String.Equals(tok:Text, oRdd:Alias, StringComparison.OrdinalIgnoreCase)
-                    RETURN FALSE
-                ENDIF
-                LOOP
-            ENDIF
-            // Ignore logical operator/literal keywords in expressions.
-            IF tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR .OR. ;
-               tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.LOGIC_AND .OR. ;
-               tok:Type == XTokenType.LOGIC_OR .OR. tok:Type == XTokenType.LOGIC_NOT .OR. ;
-               tok:Type == XTokenType.TRUE_CONST .OR. tok:Type == XTokenType.FALSE_CONST .OR. ;
-               tok:Type == XTokenType.NULL
-                LOOP
-            ENDIF
-            LOCAL fieldPos := oRdd:FieldIndex(tok:Text) AS LONG
-            IF fieldPos <= 0
-                // Unknown identifier (e.g. memory variable or external symbol): index key is not local/immutable.
-                RETURN FALSE
-            ENDIF
-            VAR fieldInfo := oRdd:GetField(fieldPos)
-            IF fieldInfo == NULL .OR. ;
-               ((LONG)fieldInfo:Flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
 
     PRIVATE STATIC METHOD CreateTagMatch(orderNumber AS LONG, matchKind AS SqlIndexMatchKind, ;
         keyType AS INT, keySize AS INT, prefixWidth AS INT, isNotDeletedFiltered AS LOGIC) AS SqlIndexTagMatch
@@ -369,7 +163,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         IF !TryValidateOrderBase(orderNumber, allowNotDeletedFilter, OUT VAR rawKeyExpr, OUT VAR isNotDeletedFiltered)
             RETURN FALSE
         ENDIF
-        VAR tagTokens := TokenizeMeaningful(rawKeyExpr)
+        VAR tagTokens := SqlIndexExpression.TokenizeMeaningful(rawKeyExpr)
         IF tagTokens:Count == 0
             RETURN FALSE
         ENDIF
@@ -379,7 +173,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         LOCAL keyType := IIF(!IsNil(keyTypeObj) .AND. !keyTypeObj:IsNull, (INT)keyTypeObj, 0) AS INT
         LOCAL keySize := IIF(!IsNil(keySizeObj) .AND. !keySizeObj:IsNull, (INT)keySizeObj, 0) AS INT
 
-        LOCAL tagCanonical := CanonicalizeTokens(tagTokens, tableName, wholeKey) AS STRING
+        LOCAL tagCanonical := SqlIndexExpression.CanonicalizeTokens(tagTokens, tableName, wholeKey) AS STRING
         IF String.Equals(tagCanonical, canonicalExpr, IIF(wholeKey, StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase))
             IF isSimpleField
                 candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.SimpleField, ;
@@ -411,7 +205,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
                 RETURN FALSE
             ENDCASE
             IF (expectedPrefixWidth > 0 .AND. keySize != expectedPrefixWidth) .OR. ;
-               !AllReferencedFieldsNonNullableNonBinary(tagTokens, wholeKey)
+               !SqlIndexExpression.AllReferencedFieldsNonNullableNonBinary(tagTokens, wholeKey)
                 RETURN FALSE
             ENDIF
             candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.Expression, ;
@@ -425,9 +219,9 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         IF !isDeletedExpr .AND. expectedPrefixWidth > 0 .AND. ;
            keyType == (INT)__UsualType.String .AND. keySize > expectedPrefixWidth .AND. ;
            IsMachineTagCollation(orderNumber) .AND. ;
-           TryExtractLeadingConcatSegment(tagTokens, OUT VAR leadingTokens) .AND. ;
-           AllReferencedFieldsNonNullableNonBinary(tagTokens)
-            LOCAL leadingCanonical := CanonicalizeTokens(leadingTokens, tableName) AS STRING
+           SqlIndexExpression.TryExtractLeadingConcatSegment(tagTokens, OUT VAR leadingTokens) .AND. ;
+           SqlIndexExpression.AllReferencedFieldsNonNullableNonBinary(tagTokens)
+            LOCAL leadingCanonical := SqlIndexExpression.CanonicalizeTokens(leadingTokens, tableName) AS STRING
             IF String.Equals(leadingCanonical, canonicalExpr, StringComparison.OrdinalIgnoreCase)
                 candidate := CreateTagMatch(orderNumber, SqlIndexMatchKind.CompositePrefix, ;
                     keyType, keySize, expectedPrefixWidth, isNotDeletedFiltered)
@@ -468,7 +262,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             ENDIF
             LOCAL bestMatch := NULL AS SqlIndexTagMatch
             LOCAL bestPriority := 0 AS INT
-            LOCAL activeOrder := GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
+            LOCAL activeOrder := SqlWorkarea.GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
             IF activeOrder > 0 .AND. ;
                TryMatchOrderCandidate(activeOrder, tableName, canonicalExpr, isSimpleField, ;
                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, wholeKey, OUT VAR activeCandidate, OUT VAR activePriority)
@@ -478,7 +272,7 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
                     RETURN bestMatch
                 ENDIF
             ENDIF
-            LOCAL orderCount := GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
+            LOCAL orderCount := SqlWorkarea.GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
             FOR LOCAL orderNumber := 1 AS LONG TO orderCount
                 IF orderNumber == activeOrder
                     LOOP
@@ -504,57 +298,6 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             areaScope:Restore()
         END TRY
 
-    // The calling optimizer scope restores the previous order after the seek.
-    INTERNAL STATIC METHOD TryActivateCoveredOrder(tagMatch AS SqlIndexTagMatch, savedOrder AS LONG, ;
-        recordCount AS LONG) AS LOGIC
-        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
-        IF tagMatch:OrderNumber == savedOrder
-            IF SqlWorkarea.CurrentOrder(rdd) != savedOrder
-                RETURN FALSE
-            ENDIF
-        ELSEIF !SqlWorkarea.TrySetOrder(rdd, tagMatch:OrderNumber, TRUE)
-            RETURN FALSE
-        ENDIF
-        RETURN HasValidKeyCoverage(tagMatch, recordCount)
-
-    /// <summary>
-    /// Verifies in O(1) via IDbIndexCapabilities (falling back to metadata checks on non-capability RDDs)
-    /// that the active matched tag covers all visible records without scanning index pages.
-    /// </summary>
-    PUBLIC STATIC METHOD HasValidKeyCoverage(tagMatch AS SqlIndexTagMatch, recordCount AS LONG) AS LOGIC
-        IF tagMatch == NULL .OR. tagMatch:OrderNumber <= 0 .OR. recordCount < 0
-            RETURN FALSE
-        ENDIF
-        IF tagMatch:IsNotDeletedFiltered .AND. !SetDeleted()
-            RETURN FALSE
-        ENDIF
-        TRY
-            VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
-            IF oRdd IS IDbIndexCapabilities VAR caps
-                IF !caps:HasCompleteOrderCoverage((INT)tagMatch:OrderNumber, tagMatch:IsNotDeletedFiltered, OUT VAR isNotDeleted)
-                    RETURN FALSE
-                ENDIF
-                RETURN !tagMatch:IsNotDeletedFiltered .OR. isNotDeleted
-            ENDIF
-            IF !tagMatch:IsNotDeletedFiltered
-                RETURN HasCompleteKeyCoverage(tagMatch:OrderNumber, recordCount)
-            ENDIF
-            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != tagMatch:OrderNumber
-                RETURN FALSE
-            ENDIF
-            VAR keyCount := (USUAL)DbOrderInfo(DBOI_KEYCOUNT, "", tagMatch:OrderNumber)
-            IF IsNil(keyCount) .OR. keyCount:IsNull
-                RETURN FALSE
-            ENDIF
-            LOCAL count := (LONG)keyCount AS LONG
-            RETURN count >= 0 .AND. count <= recordCount
-        CATCH ex AS Exception
-            IF SqlErrors.IsFatalOrStorageException(ex)
-                THROW
-            ENDIF
-            RETURN FALSE
-        END TRY
-
     PRIVATE STATIC METHOD IsWorkareaFilterActive(oRdd AS IRdd) AS LOGIC
         RETURN oRdd IS Workarea VAR workarea .AND. workarea:HasActiveFilter
 
@@ -575,11 +318,11 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN 0
             ENDIF
-            LOCAL activeOrder := GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
+            LOCAL activeOrder := SqlWorkarea.GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
             IF IsSimpleFieldOrderNumber(activeOrder, fieldName)
                 RETURN activeOrder
             ENDIF
-            LOCAL orderCount := GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
+            LOCAL orderCount := SqlWorkarea.GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
             FOR LOCAL orderNumber := 1 AS LONG TO orderCount
                 IF orderNumber == activeOrder
                     LOOP
@@ -615,45 +358,6 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             ENDIF
         ENDIF
         RETURN TRUE
-
-    /// <summary>
-    /// Verifies that the active orderNumber in the currently selected, unfiltered
-    /// workarea covers every physical record (DBOI_KEYCOUNT == recordCount with
-    /// SET DELETED OFF). Restores SET DELETED before returning.
-    /// </summary>
-    PUBLIC STATIC METHOD HasCompleteKeyCoverage(orderNumber AS LONG, recordCount AS LONG) AS LOGIC
-        IF orderNumber <= 0 .OR. recordCount < 0
-            RETURN FALSE
-        ENDIF
-        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
-        IF oRdd IS IDbIndexCapabilities VAR caps
-            RETURN caps:HasCompleteOrderCoverage((INT)orderNumber, FALSE, OUT VAR _)
-        ENDIF
-        // NTX key counting can navigate after an unchecked GoCold. Surface a
-        // pending write failure before asking the driver to count the order.
-        RuntimeState.LastRddError := NULL
-        IF !oRdd:GoCold()
-            SqlWorkarea.ThrowRddError("Save index source", oRdd:Alias)
-        ENDIF
-        LOCAL savedDeleted := SetDeleted() AS LOGIC
-        TRY
-            SetDeleted(FALSE)
-            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != orderNumber
-                RETURN FALSE
-            ENDIF
-            VAR keyCount := (USUAL)DbOrderInfo(DBOI_KEYCOUNT, "", orderNumber)
-            IF IsNil(keyCount) .OR. keyCount:IsNull
-                RETURN FALSE
-            ENDIF
-            RETURN (LONG)keyCount == recordCount
-        CATCH ex AS Exception
-            IF SqlErrors.IsFatalOrStorageException(ex)
-                THROW
-            ENDIF
-            RETURN FALSE
-        FINALLY
-            SetDeleted(savedDeleted)
-        END TRY
 
 END CLASS
 

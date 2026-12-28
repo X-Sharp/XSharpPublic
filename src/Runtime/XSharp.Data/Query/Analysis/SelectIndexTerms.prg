@@ -54,13 +54,12 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         IF expression IS SqlSubqueryExpressionContext VAR subquery
             IF predicate == NULL .OR. predicate:Kind != SqlExpressionPlanKind.InOp .OR. ;
                subquery:IsNegated != negated .OR. predicate:SubqueryResults == NULL .OR. ;
-               !predicate:SubqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:StaticValues .OR. ;
-               !result:Execution:IsPrepared .OR. result:Values == NULL .OR. ;
+               !predicate:SubqueryResults:TryGetStaticValues(subquery, OUT VAR values) .OR. ;
                !QueryOptimizer.TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
                !MatchesRangeField(bounds, tableName, fieldName) .OR. !BindSelectRange(bounds)
                 RETURN NULL
             ENDIF
-            FOREACH VAR item IN result:Values
+            FOREACH VAR item IN values
                 IF SqlExpressionPlan.IsUnknown(item)
                     IF negated
                         RETURN NULL

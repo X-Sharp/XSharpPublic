@@ -82,7 +82,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             terms[i]:Info := info
             IF !IsRangeOperator(info:NormalizedOperator) .OR. info:Target == NULL .OR. info:Target:IsDeletedExpression .OR. ;
                (!String.IsNullOrEmpty(targetTable) .AND. !String.Equals(info:TableName, targetTable, StringComparison.OrdinalIgnoreCase)) .OR. ;
-               !TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .OR. isNullVal
+               !SqlIndexInvariant.TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .OR. isNullVal
                 LOOP
             ENDIF
             VAR key := info:TableName + "|" + info:Target:CanonicalExpression
@@ -253,8 +253,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
         info := NULL
-        VAR fieldOnRight := IsInvariantExpression(compareExpr:Left, tableAliases)
-        IF fieldOnRight == IsInvariantExpression(compareExpr:Right, tableAliases)
+        VAR fieldOnRight := SqlIndexInvariant.IsInvariantExpression(compareExpr:Left, tableAliases)
+        IF fieldOnRight == SqlIndexInvariant.IsInvariantExpression(compareExpr:Right, tableAliases)
             RETURN FALSE
         ENDIF
         VAR fieldExpr := IIF(fieldOnRight, compareExpr:Right, compareExpr:Left)

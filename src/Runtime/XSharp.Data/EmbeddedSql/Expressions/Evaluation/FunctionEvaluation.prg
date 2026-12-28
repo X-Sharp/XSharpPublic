@@ -116,7 +116,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             IF SELF:NullMode == SqlFunctionNullMode.Propagate
                 RETURN SqlValue.NullValue
             ENDIF
-            SqlVfpDialectEvaluator.ValidateNullDimensions(SELF, arguments)
+            SqlCharacterDimensions.ValidateNullDimensions(SELF, arguments)
         ENDIF
         TRY
             IF SELF:ValueEvaluator != NULL

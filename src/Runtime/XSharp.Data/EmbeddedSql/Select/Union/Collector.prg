@@ -33,7 +33,7 @@ INTERNAL STRUCTURE SqlUnionCollector
     INTERNAL METHOD Collect(branch REF SqlUnionBranch, index AS INT) AS VOID
         VAR source := branch:Cursor:Rdd
         SqlWorkarea.SelectAreaFast(source:Area)
-        VAR sourceFields := SqlCursorSchema.Read(source)
+        VAR sourceFields := SqlSchemaReader.Read(source)
         VAR deduplicate := index > 0 .AND. !SELF:_plan:Query:UnionAll[index - 1]
         IF index == 0
             SELF:Fields := sourceFields
@@ -129,14 +129,14 @@ INTERNAL STRUCTURE SqlUnionCollector
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, plan:FieldList, longFieldNames)
+            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, plan:Schema:FieldList, longFieldNames)
             orderFieldIndices[orderIndex + 1] := fieldIndex
         NEXT
 
         LOCAL compare := { a, b =>
             FOR VAR i := 1 TO orderCount
                 VAR field := orderFieldIndices[i]
-                VAR column := plan:FieldList[field]
+                VAR column := plan:Schema:FieldList[field]
                 VAR difference := SqlKeySemantics.CompareKeyValues(UnionOrderKey(a[field], column), UnionOrderKey(b[field], column))
                 IF difference != 0
                     RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)

@@ -19,63 +19,7 @@ INTERNAL ENUM SqlInMemorySubqueryKind
     MEMBER ScalarBranch := 3
 END ENUM
 
-/// Cached compiled plan for evaluating a simple single-table subquery in memory
-/// without creating a temporary DBF cursor on each outer row.
-INTERNAL CLASS SqlInMemorySubqueryPlan
-    INTERNAL ProbeAliases AS SqlAliasScope
-    INTERNAL InnerTable AS STRING
-    INTERNAL BoundSource AS IRdd
-    INTERNAL WherePlan AS SqlExpressionPlan
-    INTERNAL ValuePlan AS SqlExpressionPlan
-    INTERNAL AggregationContext AS SqlAggregateExecution
-    INTERNAL GroupScope AS SqlGroupEvaluationScope
-    INTERNAL Binding AS SqlProjectionBinding
-    INTERNAL IsDistinct AS LOGIC
-    INTERNAL CanStopEarly AS LOGIC
-    INTERNAL InnerBitmap AS RecordBitmap
-    INTERNAL Lookup AS ISqlCandidateLookup
-END CLASS
-
-INTERNAL STRUCTURE SqlSubqueryStrategy
-    INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
-    INTERNAL InEvaluator AS ISqlMembership
-    INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
-    INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
-    INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
-    INTERNAL InMemoryPlanUnavailable AS LOGIC
-    INTERNAL Quantified AS ISqlQuantifiedLookup
-
-    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
-
-    // UPDATE evaluates this scalar against the original key before applying SET.
-    INTERNAL METHOD TakeScalarEvaluator() AS SqlCorrelatedScalarEvaluator
-        VAR evaluator := SELF:ScalarEvaluator
-        SELF:ScalarEvaluator := NULL
-        RETURN evaluator
-
-    // A decorrelated scalar may still need a cardinality check for the current outer key.
-    INTERNAL METHOD HandlesRefresh(mode AS SqlSubqueryPreparationMode) AS LOGIC
-        IF mode != SqlSubqueryPreparationMode.RefreshCorrelated .OR. !SELF:HasDecorrelatedEvaluator
-            RETURN FALSE
-        ENDIF
-        IF SELF:ScalarEvaluator != NULL .AND. !SELF:ScalarEvaluator:IsCardinalitySafe
-            SELF:ScalarEvaluator:CheckCardinality()
-        ENDIF
-        RETURN TRUE
-
-    INTERNAL METHOD BindMembership(lookup AS ISqlMembership, quantified AS LOGIC) AS VOID
-        IF quantified
-            SELF:Quantified := lookup ASTYPE ISqlQuantifiedLookup
-            IF SELF:Quantified == NULL
-                RETURN
-            ENDIF
-        ENDIF
-        SELF:InEvaluator := lookup
-        RETURN
-END STRUCTURE
-
 INTERNAL STRUCTURE SqlSubqueryExecution
-    INTERNAL IsPrepared AS LOGIC
     INTERNAL GroupState AS SqlGroupEvaluationScope
     PRIVATE LastGroup AS SqlAggregateGroup
 
@@ -99,31 +43,68 @@ END STRUCTURE
 
 /// Runtime result values for one expression in this statement.
 INTERNAL CLASS SqlSubqueryResult
-    INTERNAL HasRows AS LOGIC
-    INTERNAL Value AS USUAL
-    INTERNAL ResultFieldDefinition AS SqlFieldDefinition
+    INTERNAL PROPERTY HasRows AS LOGIC AUTO GET PRIVATE SET
+    INTERNAL PROPERTY Value AS USUAL AUTO GET PRIVATE SET
+    INTERNAL PROPERTY ResultFieldDefinition AS SqlFieldDefinition AUTO GET PRIVATE SET
     INTERNAL SampledBinding AS System.Nullable<SqlProjectionBinding>
     INTERNAL SampledNullable AS LOGIC
     INTERNAL MembershipType AS STRING
-    PRIVATE _values AS IList<USUAL>
-    INTERNAL PROPERTY Values AS IList<USUAL>
-        GET
-            RETURN SELF:_values
-        END GET
-        SET
-            IF SELF:_values IS SqlScalarRows VAR previous .AND. !Object.ReferenceEquals(previous, value)
-                previous:Dispose()
-            ENDIF
-            SELF:_values := value
-        END SET
-    END PROPERTY
-    INTERNAL StaticValues AS LOGIC
+    INTERNAL PROPERTY Values AS IList<USUAL> AUTO GET PRIVATE SET
+    INTERNAL PROPERTY StaticValues AS LOGIC AUTO GET PRIVATE SET
     INTERNAL Strategy AS SqlSubqueryStrategy
     INTERNAL Execution AS SqlSubqueryExecution
 
+    INTERNAL PROPERTY IsPrepared AS LOGIC AUTO GET PRIVATE SET
+
+    INTERNAL METHOD BeginExecution(stableList AS LOGIC) AS VOID
+        SELF:IsPrepared := FALSE
+        SELF:StaticValues := stableList
+        RETURN
+
+    INTERNAL METHOD Defer(expression AS SqlSubqueryExpressionContext, outerScope AS SqlCorrelationScope, ;
+        kind AS SqlInMemorySubqueryKind) AS LOGIC
+        SWITCH kind
+        CASE SqlInMemorySubqueryKind.Scalar
+            SELF:Value := NULL
+            IF SELF:ResultFieldDefinition == NULL
+                SELF:ResultFieldDefinition := SqlScalarInference.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
+            ENDIF
+        CASE SqlInMemorySubqueryKind.Exists
+            SELF:HasRows := FALSE
+        CASE SqlInMemorySubqueryKind.ValueList
+            SELF:ReplaceValues(List<USUAL>{})
+        END SWITCH
+        SqlCorrelationPlanner.Prepare(expression, outerScope, SELF)
+        SELF:IsPrepared := TRUE
+        RETURN !SELF:Strategy:HasDecorrelatedEvaluator .OR. ;
+            (SELF:Strategy:ScalarEvaluator != NULL .AND. !SELF:Strategy:ScalarEvaluator:IsCardinalitySafe)
+
+    INTERNAL METHOD CompleteExists(found AS LOGIC) AS VOID
+        SELF:HasRows := found
+        SELF:IsPrepared := TRUE
+        RETURN
+
+    INTERNAL METHOD CompleteScalar(value AS USUAL, field AS SqlFieldDefinition) AS VOID
+        SELF:ResultFieldDefinition := field
+        SELF:RestoreScalar(value)
+        RETURN
+
+    PRIVATE METHOD ReplaceValues(rows AS IList<USUAL>) AS VOID
+        IF SELF:Values IS SqlScalarRows VAR previous .AND. !Object.ReferenceEquals(previous, rows)
+            previous:Dispose()
+        ENDIF
+        SELF:Values := rows
+        RETURN
+
+    INTERNAL METHOD TakeValues(rows REF SqlScalarRows) AS VOID
+        SELF:ReplaceValues(rows)
+        rows := NULL
+        SELF:IsPrepared := TRUE
+        RETURN
+
     INTERNAL METHOD RestoreScalar(value AS USUAL, prepared := TRUE AS LOGIC) AS VOID
         SELF:Value := value
-        SELF:Execution:IsPrepared := prepared
+        SELF:IsPrepared := prepared
         RETURN
 
     INTERNAL METHOD RememberBinding(binding AS SqlProjectionBinding, nullable AS LOGIC) AS VOID
@@ -156,8 +137,15 @@ INTERNAL CLASS SqlSubqueryResultStore
         ENDIF
         RETURN SELF:_results:TryGetValue(expression, OUT result)
 
+    INTERNAL METHOD TryGetStaticValues(expression AS SqlSubqueryExpressionContext, values OUT IEnumerable<USUAL>) AS LOGIC
+        values := NULL
+        IF SELF:TryGet(expression, OUT VAR result) .AND. result:StaticValues .AND. result:IsPrepared
+            values := result:Values
+        ENDIF
+        RETURN values != NULL
+
     INTERNAL METHOD GetRequired(expression AS SqlSubqueryExpressionContext, kind AS STRING) AS SqlSubqueryResult
-        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:Execution:IsPrepared
+        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:IsPrepared
             IF result:Execution:GroupState != NULL
                 result:Execution:RefreshGroup(expression)
             ENDIF

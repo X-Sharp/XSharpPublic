@@ -245,9 +245,20 @@ INTERNAL STATIC CLASS SqlWorkarea
         info:Result := NULL
         RETURN info
 
+    INTERNAL STATIC METHOD GetOrderIntDirect(oRdd AS IRdd, nOrdinal AS DWORD, info := NULL AS DbOrderInfo) AS LONG
+        info ??= DbOrderInfo{}
+        VAR raw := oRdd:OrderInfo(nOrdinal, info)
+        IF raw == NULL .AND. info:Result != NULL
+            raw := info:Result
+        ENDIF
+        IF raw == NULL .OR. raw IS DBNull
+            RETURN 0
+        ENDIF
+        RETURN Convert.ToInt32(raw)
+
     INTERNAL STATIC METHOD CurrentOrder(rdd AS IRdd, request := NULL AS DbOrderInfo) AS LONG
         RuntimeState.LastRddError := NULL
-        VAR number := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER, OrderRequest(request))
+        VAR number := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER, OrderRequest(request))
         IF RuntimeState.LastRddError != NULL
             ThrowRddError("Get index order", rdd:Alias)
         ENDIF

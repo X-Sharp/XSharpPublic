@@ -67,6 +67,34 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReuseJoinAfterScalarFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR jr_left (id I)
+                INSERT INTO jr_left VALUES (1)
+                INSERT INTO jr_left VALUES (2)
+                CREATE CURSOR jr_right (id I)
+                INSERT INTO jr_right VALUES (1)
+                INSERT INTO jr_right VALUES (1)
+                CREATE CURSOR jr_lookup (id I)
+                INSERT INTO jr_lookup VALUES (2)
+                INSERT INTO jr_lookup VALUES (2)
+                VAR sql := "SELECT a.id, b.id AS matched, (SELECT c.id FROM jr_lookup c WHERE c.id=a.id) AS val " + ;
+                    "FROM jr_left a LEFT JOIN jr_right b ON a.id=b.id ORDER BY a.id INTO CURSOR jr_out"
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                VAR expected := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                Check.ThrowsAny<Error>({ => FoxEmbeddedSQL.ExecuteSelect(query) })
+                Check.False(Used("jr_out"))
+                VerifySources(expected, query)
+                DbSelectArea("jr_lookup")
+                DbGoTo(2)
+                FieldPut(1, 3)
+                FoxEmbeddedSQL.ExecuteSelect(query)
+                VerifyTable(3u, sql, TRUE, {{1,1,NULL},{1,1,NULL},{2,NULL,2}})
+                VerifySources(expected, query)
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ReuseGroupedScalarAfterFailure(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR rg_parent (grp I)

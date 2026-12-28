@@ -130,10 +130,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(table)
         IF !SqlSourceStability.IsStableFieldSource(rdd) .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
-           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) == 0
+           SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) == 0
             RETURN FALSE
         ENDIF
-        VAR key := SqlIndexHelper.ExpressionKey(expression:ToResolvedString(tableAliases), table)
+        VAR key := SqlIndexExpression.ExpressionKey(expression:ToResolvedString(tableAliases), table)
         VAR tag := SqlIndexHelper.FindMatchingOrder(table, key, FALSE, 0, FALSE, TRUE, SetDeleted(), TRUE)
         IF tag == NULL
             RETURN FALSE

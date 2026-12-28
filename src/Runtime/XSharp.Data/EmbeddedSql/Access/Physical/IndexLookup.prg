@@ -76,7 +76,7 @@ INTERNAL CLASS SqlIndexLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup
             IF !(rdd IS Workarea VAR area) .OR. area:HasActiveFilter .OR. area:HasRelations
                 RETURN
             ENDIF
-            VAR order := SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER)
+            VAR order := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER)
             IF order != 0 .AND. (rdd != SELF:_innerRdd .OR. order != SELF:_tagOrder)
                 RETURN
             ENDIF

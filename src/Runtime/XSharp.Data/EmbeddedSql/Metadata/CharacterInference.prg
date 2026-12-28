@@ -14,7 +14,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 // FoxPro sizes character expressions before the scan. Use the declared field
 // width through TRIM and case conversions, and sample only safe operands.
-INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
+INTERNAL SEALED PARTIAL CLASS SqlVfpDialectMetadata
     PRIVATE STATIC METHOD Dimension(inference AS SqlFunctionInference, expr AS SqlExpressionContext, amount OUT INT) AS LOGIC
         IF SqlExpressionAnalysis.TryExtractIntLiteral(expr, OUT amount)
             RETURN TRUE
@@ -41,47 +41,6 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
         ENDIF
         RETURN FALSE
 
-    PRIVATE CONST MaxStringLength := 16777184 AS INT
-
-    PRIVATE STATIC METHOD ValidateFormat(index AS INT, amount AS INT) AS VOID
-        IF amount < 0 .OR. amount > IIF(index == 1, 237, 18)
-            THROW SqlErrors.Create(SqlErrorCode.InvalidStrFormat, "Width or decimal place argument is invalid.")
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD ValidateRepeat(width AS INT, count AS INT) AS VOID
-        IF width != 0 .AND. (count < 0 .OR. (INT64)width * count > MaxStringLength)
-            THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
-        ENDIF
-        RETURN
-
-    // A literal NULL masks later errors. A NULL from a typed operand still has dimensions.
-    INTERNAL STATIC METHOD ValidateNullDimensions(plan AS SqlExpressionPlan, args AS USUAL[]) AS VOID
-        SWITCH plan:FunctionToken:Type
-        CASE XTokenType.FN_STR
-            IF plan:Items[0]:Kind == SqlExpressionPlanKind.NullLiteral
-                RETURN
-            ENDIF
-            FOR VAR i := 1 TO args:Length - 1
-                IF plan:Items[i]:Kind == SqlExpressionPlanKind.NullLiteral
-                    RETURN
-                ENDIF
-                VAR arg := args[i+1]
-                IF arg:IsNumeric
-                    ValidateFormat(i, (INT)arg)
-                ELSEIF !arg:IsNull
-                    THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
-                ENDIF
-            NEXT
-        CASE XTokenType.FN_REPLICATE
-            IF args[1]:IsNull .AND. args[2]:IsNumeric
-                ValidateRepeat(plan:NullSourceWidth, (INT)args[2])
-            ENDIF
-        END SWITCH
-        RETURN
-
-    // VFP uses the input width for padding when a sampled argument is NULL.
-    // CAST supplies its own type. Never invoke a callback just to test for NULL.
     PRIVATE STATIC METHOD PaddingHasNull(fn AS SqlFunctionCallExpressionContext, inference AS SqlFunctionInference) AS LOGIC
         VAR aliases := (inference:Aliases ASTYPE SqlAliasScope) ?? SqlAliasScope{inference:Aliases}
         FOREACH VAR arg IN fn:Exprs
@@ -106,18 +65,18 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
             ENDIF
         CASE XTokenType.FN_STR
             IF index > 0 .AND. Dimension(inference, arg, OUT VAR format)
-                ValidateFormat(index, format)
+                SqlCharacterDimensions.ValidateFormat(index, format)
             ENDIF
         CASE XTokenType.FN_REPLICATE
             IF index == 1 .AND. Dimension(inference, arg, OUT VAR count)
                 VAR source := fn:Exprs[0]
-                ValidateRepeat(TextWidth(inference, source, inference:Argument(source)), count)
+                SqlCharacterDimensions.ValidateRepeat(TextWidth(inference, source, inference:Argument(source)), count)
             ENDIF
         CASE XTokenType.FN_SPACE
             IF index == 0 .AND. Dimension(inference, arg, OUT VAR spaces)
                 IF spaces < 0
                     THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
-                ELSEIF spaces > MaxStringLength
+                ELSEIF spaces > SqlCharacterDimensions.MaxStringLength
                     THROW SqlErrors.Create(SqlErrorCode.StringTooLong, "String is too long to fit.")
                 ENDIF
             ENDIF
@@ -132,7 +91,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
                 VAR accepted := IIF(i == 0, "CVMQWINFBYDT", IIF(i == 1, "INFBY", "CVMQW"))
                 SqlProjectionValidation.ValidateArgument(accepted, field?:TypeCode)
             NEXT
-            IF Dimension(inference, arg, OUT VAR size) .AND. (size < 0 .OR. size > MaxStringLength)
+            IF Dimension(inference, arg, OUT VAR size) .AND. (size < 0 .OR. size > SqlCharacterDimensions.MaxStringLength)
                 THROW SqlExpressionPlan.LogicalError(SqlErrorCode.InvalidFunctionArgument)
             ENDIF
             IF fn:Exprs:Count == 3 .AND. inference:Sampler:TrySample(fn:Exprs[2], OUT VAR fill) .AND. ;
@@ -154,7 +113,7 @@ INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
     // Zero and over-wide operands participate in enclosing expressions.
     // The projected column is capped separately from the value length check.
     PRIVATE STATIC METHOD SizedText(width AS INT64, source := NULL AS SqlFieldDefinition) AS SqlFieldDefinition
-        VAR length := (INT)Math.Max((INT64)0, Math.Min((INT64)MaxStringLength, width))
+        VAR length := (INT)Math.Max((INT64)0, Math.Min((INT64)SqlCharacterDimensions.MaxStringLength, width))
         RETURN SqlFunctionInference.Definition(IIF(source?:FieldType == DbFieldType.VarChar, "V", "C"), length)
 
     INTERNAL STATIC METHOD Concatenation(lhs AS SqlExpressionDefinition, rhs AS SqlExpressionDefinition, ;

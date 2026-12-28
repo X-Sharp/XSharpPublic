@@ -27,7 +27,7 @@ INTERNAL STATIC CLASS SqlBitmapAccess
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
         IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
-           SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+           SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN NULL
         ENDIF
         VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)

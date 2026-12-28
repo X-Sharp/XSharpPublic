@@ -164,7 +164,7 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         IF SELF:BufferRows
             IF !writer:CursorCreated
                 FOREACH VAR row IN SELF:OrderedRows
-                    IF writer:Resolve(row:Values)
+                    IF writer:Schema:Resolve(row:Values)
                         EXIT
                     ENDIF
                 NEXT

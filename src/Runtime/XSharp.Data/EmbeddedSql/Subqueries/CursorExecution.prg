@@ -43,8 +43,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             SqlNestedSelectOptions{}{ Subquery := SELF, OuterScope := SELF:_outerScope })
         RETURN SELF:_cursor:Rdd
 
-    INTERNAL METHOD Complete() AS VOID
-        SELF:Result:Execution:IsPrepared := TRUE
+    INTERNAL METHOD RecordDirectOutput() AS VOID
         SqlOptimizationDiagnostics.RecordSubquery(SELF:Kind, TRUE)
         RETURN
 
@@ -69,7 +68,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         TRY
             VAR cursor := execution?:Execute(result, kind)
             // Both the in-memory scan and a joined SELECT can prepare the result directly.
-            IF !result:Execution:IsPrepared
+            IF !result:IsPrepared
                 SWITCH kind
                 CASE SqlInMemorySubqueryKind.Scalar
                     ReadScalarSubquery(cursor, result, execution:RawValues)
@@ -78,16 +77,14 @@ INTERNAL CLASS SqlSubqueryCursorExecution
                         THROW Error{"EXISTS subquery did not produce a result cursor"}
                     ENDIF
                     SqlWorkarea.GoTopChecked(cursor)
-                    result:HasRows := !cursor:EoF
+                    result:CompleteExists(!cursor:EoF)
                 CASE SqlInMemorySubqueryKind.ValueList
                     IF execution:RawValues != NULL
-                        result:Values := execution:RawValues
-                        execution:RawValues := NULL
+                        result:TakeValues(REF execution:RawValues)
                     ELSE
                         ReadValueListSubquery(cursor, result, shortKind)
                     ENDIF
                 END SWITCH
-                result:Execution:IsPrepared := TRUE
             ENDIF
             IF memoKey != NULL
                 result:Strategy:ScalarMemo:StoreValue(memoKey, result:Value)
@@ -105,16 +102,17 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         SqlWorkarea.SelectAreaFast(cursor:Area)
-        result:ResultFieldDefinition := SqlCursorSchema.ReadField(cursor, 1)
+        VAR field := SqlSchemaReader.ReadField(cursor, 1)
         SqlWorkarea.GoTopChecked(cursor)
-        result:Value := NULL
+        LOCAL scalar := NULL AS USUAL
         IF !cursor:EoF
-            result:Value := IIF(rawValues != NULL, rawValues[0], SqlValue.FromField(cursor:GetValue(1)))
+            scalar := IIF(rawValues != NULL, rawValues[0], SqlValue.FromField(cursor:GetValue(1)))
             SqlWorkarea.SkipChecked(cursor, 1)
             IF !cursor:EoF
                 THROW SqlErrors.MultipleScalarRows()
             ENDIF
         ENDIF
+        result:CompleteScalar(scalar, field)
         RETURN
 
     PRIVATE STATIC METHOD ReadValueListSubquery(cursor AS IRdd, result AS SqlSubqueryResult, shortKind AS STRING) AS VOID
@@ -130,7 +128,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             values:Add(SqlValue.FromField(cursor:GetValue(1)))
             SqlWorkarea.SkipChecked(cursor, 1)
         ENDDO
-        result:Values := values
+        result:TakeValues(REF values)
         RETURN
 END CLASS
 

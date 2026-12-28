@@ -21,7 +21,7 @@ INTERNAL SEALED CLASS SqlTemporaryRanges
 
     INTERNAL METHOD Add(expr AS SqlExpressionContext, aliases AS SqlAliasScope, op AS XTokenType, ;
         val AS USUAL, upper := NIL AS USUAL) AS LOGIC
-        VAR name := SqlIndexHelper.ExpressionKey(expr:ToResolvedString(aliases), NULL)
+        VAR name := SqlIndexExpression.ExpressionKey(expr:ToResolvedString(aliases), NULL)
         IF SELF:Expression == NULL
             SELF:Expression := expr
             SELF:Key := name

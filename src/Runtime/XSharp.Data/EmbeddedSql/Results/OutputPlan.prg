@@ -81,11 +81,8 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
         RETURN Math.Min(total, Math.Max(0, count))
 
     INTERNAL METHOD BindTarget(query AS FoxSelectContext, tables AS IList<STRING>) AS VOID
-        VAR writer := SELF:Writer
-        writer:ResultTable := SqlEngine.SelectResultAlias(query)
-        writer:OriginalCursor := SqlOwnedCursor{SqlWorkarea.TryGetRdd(writer:ResultTable)}
-        writer:SelfReplacing := SqlSourceBinding.ContainsName(tables, writer:ResultTable)
-        writer:WriteAlias := IIF(writer:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), writer:ResultTable)
+        VAR name := SqlEngine.SelectResultAlias(query)
+        SELF:Writer:Destination:Bind(name, SqlOwnedCursor{SqlWorkarea.TryGetRdd(name)}, SqlSourceBinding.ContainsName(tables, name))
         RETURN
 
     INTERNAL METHOD CompileProjectionEvaluators(context AS SqlExpressionEvaluationContext) AS VOID
@@ -101,18 +98,7 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
         IF !grouped
             SELF:CompileProjectionEvaluators(expressionContext)
         ENDIF
-        LOCAL dynamicCount := 0 AS INT
-        FOREACH VAR projection IN projections
-            IF projection:NeedsDynamicType
-                dynamicCount++
-            ENDIF
-        NEXT
-        SELF:Writer:UnresolvedDynamicCount := dynamicCount
-        SELF:HasDynamicProjections := dynamicCount > 0
-        IF SELF:HasDynamicProjections
-            SELF:Writer:DynamicProjections := projections
-            SELF:Writer:PendingDynamicRows := SqlValueRows{}
-        ENDIF
+        SELF:HasDynamicProjections := SELF:Writer:Schema:Prepare(projections)
         IF selectCtx:IsDistinct
             // Capture collation before evaluating TOP, even when the set is built later.
             SELF:DistinctComparer := SqlEqualityKeyComparer{}

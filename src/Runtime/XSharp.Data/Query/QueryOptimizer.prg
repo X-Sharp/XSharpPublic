@@ -45,7 +45,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
         // Literal, variable, or pure-function invariant expressions are evaluated once as seek keys.
-        IF IsInvariantExpression(expression, tableAliases)
+        IF SqlIndexInvariant.IsInvariantExpression(expression, tableAliases)
             RETURN TRUE
         ENDIF
         IF expression IS SqlNameExpressionContext
@@ -82,8 +82,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             RETURN TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT VAR betweenTarget) .AND. ;
                    !betweenTarget:IsDeletedExpression .AND. ;
-                   IsInvariantExpression(betweenExpr:LowerExpression, tableAliases) .AND. ;
-                   IsInvariantExpression(betweenExpr:UpperExpression, tableAliases)
+                   SqlIndexInvariant.IsInvariantExpression(betweenExpr:LowerExpression, tableAliases) .AND. ;
+                   SqlIndexInvariant.IsInvariantExpression(betweenExpr:UpperExpression, tableAliases)
         ENDIF
 
         IF expression IS SqlInListExpressionContext VAR inExpr
@@ -96,7 +96,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN FALSE
             ENDIF
             FOREACH VAR item IN inExpr:Items
-                IF !IsInvariantExpression(item, tableAliases)
+                IF !SqlIndexInvariant.IsInvariantExpression(item, tableAliases)
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -109,7 +109,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             RETURN TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT VAR likeTarget) .AND. ;
                    !likeTarget:IsDeletedExpression .AND. ;
-                   IsInvariantExpression(likeExpr:PatternExpression, tableAliases)
+                   SqlIndexInvariant.IsInvariantExpression(likeExpr:PatternExpression, tableAliases)
         ENDIF
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr

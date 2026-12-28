@@ -147,7 +147,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             VAR original := SqlWorkarea.GetRddRequired(field:Table, "SQL work area")
             VAR saved := SqlWorkAreaScope.Capture()
             TRY
-                VAR copy := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(original), TRUE, SqlTemporaryNames.NewAlias("WA"))
+                VAR copy := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(original), TRUE, SqlTemporaryNames.NewAlias("WA"))
                 fixedArea := SqlOwnedCursor{copy}
                 SELF:_fixedAreas:Add(field:Table, fixedArea)
                 SqlCursorSchema.CopyFieldNames(original, copy)
@@ -194,7 +194,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 VAR copyRows := cloneRdd == NULL
                 IF copyRows
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlCursorSchema.Read(baseRdd), TRUE, cloneAlias)
+                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(baseRdd), TRUE, cloneAlias)
                 ENDIF
                 VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY

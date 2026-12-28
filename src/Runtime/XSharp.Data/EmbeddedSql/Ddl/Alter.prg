@@ -59,8 +59,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR tableLevel := table:Mode == FoxAlterMode.AlterTable .OR. table:Key != NULL
             VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
             VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
-            VAR oldFields := SqlFieldDefinition.CaptureFieldSnapshot(oRdd)
-            VAR newStruct := SqlSchemaTransformation.BuildAlteredTableStructure(table, SqlCursorSchema.Read(oRdd), index)
+            VAR oldFields := SqlAlterFieldMetadata.CaptureFieldSnapshot(oRdd)
+            VAR newStruct := SqlSchemaTransformation.BuildAlteredTableStructure(table, SqlSchemaReader.Read(oRdd), index)
             VAR change := SqlSchemaChange{table, newStruct}
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
                 change:Key := SqlConstraints.PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
@@ -238,7 +238,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         SqlTableFileSwap.Check("alter.open", oldFile)
         VAR oRdd := SqlWorkarea.GetRddRequired(targetAlias, "reopened altered table")
-        SqlFieldDefinition.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
+        SqlAlterFieldMetadata.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
             IIF(table:Mode == FoxAlterMode.AddColumn, column:Name, NULL), ;
             IIF(table:Mode == FoxAlterMode.AddColumn, column:Caption, NULL), ;
             IIF(table:Mode == FoxAlterMode.AddColumn, change:WriteProperties, NULL))

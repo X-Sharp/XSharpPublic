@@ -33,7 +33,7 @@ INTERNAL STRUCTURE SqlRowQualification
         SELF:_having := IIF(state:HasRowHaving, state:HavingCodeBlock, NULL)
         SELF:_prefix := NULL
         SELF:_on := NULL
-        IF state:OuterJoinState?:OuterJoinRows == NULL .AND. state:JoinPlan:OnPredicates:Count > 0
+        IF state:OuterJoinState == NULL .AND. state:JoinPlan:OnPredicates:Count > 0
             SELF:_on := state:JoinPlan:OnPredicates
             VAR scope := state:ChildCorrelationScope
             VAR query := state:SelectContext

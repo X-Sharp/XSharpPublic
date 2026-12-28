@@ -99,7 +99,7 @@ INTERNAL STATIC CLASS SqlInMemoryPlanner
             // Only execute callbacks after committing to a result path.
             VAR membership := kind == SqlInMemorySubqueryKind.ValueList
             VAR inference := SqlFunctionInference{aliasScope, query:DerivedTables, NULL, NULL, !membership .AND. aliasScope:Parent != NULL}
-            IF SqlDialectEvaluator.Current:ProjectionSamples(projExpr, inference) != NULL
+            IF SqlDialectMetadata.Current:ProjectionSamples(projExpr, inference) != NULL
                 RETURN FALSE
             ENDIF
             VAR projectionContext := evalContext

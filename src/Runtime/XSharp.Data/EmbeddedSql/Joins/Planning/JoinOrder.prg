@@ -86,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
             IF link:ChildField?:FieldType != DbFieldType.Integer .OR. link:ParentField?:FieldType != DbFieldType.Integer
                 RETURN NULL
             ENDIF
-            VAR tag := SqlJoinLookupPlanner.FindJoinOrder(pair)
+            VAR tag := SqlJoinIndexEligibility.FindJoinOrder(pair)
             IF tag > 0
                 IF !CanReorderIndex(rdds[i], tag, link:ChildField)
                     RETURN NULL

@@ -60,7 +60,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         residualWhere := SqlCorrelationBinding.ExtractCorrelatedKeyEqualities(branch:WhereClause, ;
             branch:TableAliases, outerScope, correlationKeys)
-        IF SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, residualWhere)
+        IF SqlSubqueryAnalysis.HasSingleBranchExternalReference(branch, outerScope, residualWhere)
             RETURN FALSE
         ELSEIF correlationKeys:Count == 0
             stableReferences := FALSE

@@ -122,7 +122,7 @@ INTERNAL STATIC CLASS SqlDirectAggregateReader
         IF !context:Direct:HasCount
             RETURN TryReadIndexMinMax(context, group, NULL, OUT VAR _, matches, budget)
         ENDIF
-        IF SetDeleted() .OR. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+        IF SetDeleted() .OR. SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
             RETURN FALSE
         ENDIF
         IF query:WhereClause != NULL .AND. context:DirectAccess:ExactBitmap == NULL .AND. context:DirectAccess:RangeCount < 0

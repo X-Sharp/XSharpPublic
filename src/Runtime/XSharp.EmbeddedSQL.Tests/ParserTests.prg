@@ -15,6 +15,16 @@ USING XSharp.VFP
 
 FUNCTION TestParserPromotedSqlWords() AS VOID
 
+    VAR call := SQLParser.FromCommand("iIf(a.id > 0, ROUND(a.qty * 2, 1), CAST(0 AS N(6,1)))"):ParseExpressionContext()
+    VAR conditional := call ASTYPE SqlFunctionCallExpressionContext
+    XunitAssert.NotNull(conditional)
+    XunitAssert.Equal(XTokenType.FN_IIF, conditional:FunctionToken:Type)
+    XunitAssert.Equal(3, conditional:Exprs:Count)
+    XunitAssert.True(conditional:Exprs[2] IS SqlCastExpressionContext)
+    FOREACH VAR invalidCall IN <STRING>{"IIF(a, b)", "ROUND(a, 2, 3)", "ICASE(a)", "VARTYPE()", "INLIST(a)"}
+        XunitAssert.ThrowsAny<ArgumentException>({ => SQLParser.FromCommand(invalidCall):ParseExpressionContext() })
+    NEXT
+
     FOREACH VAR invalid IN <STRING>{"CREATE TABLE x CODEPAGE 850 (id I)", ;
         "CREATE CURSOR x CODEPAGE = invalid (id I)", "CREATE TABLE x FROM", ;
         "CREATE TABLE x FROM ARRAY", "CREATE TABLE x (id I) FROM ARRAY fields", ;

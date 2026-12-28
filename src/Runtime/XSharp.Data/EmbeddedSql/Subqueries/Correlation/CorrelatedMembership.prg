@@ -49,8 +49,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
         VAR evaluators := List<SqlCorrelatedExistsEvaluator>{query:UnionBranches:Count + 1}
         LOCAL alwaysTrue := FALSE AS LOGIC
         FOR VAR branchIndex := 0 TO query:UnionBranches:Count
-            VAR branch := SqlUnionPlan.UnionBranchAt(query, branchIndex)
-            IF SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
+            IF SqlSubqueryAnalysis.IsCorrelatedBranch(query, branchIndex, outerScope, OUT VAR branch)
                 VAR branchEval := TryCreateExistsBranch(branch, outerScope)
                 IF branchEval == NULL
                     RETURN NULL
@@ -135,8 +134,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
 
         VAR evaluators := List<ISqlMembership>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
-            VAR branch := SqlUnionPlan.UnionBranchAt(subquery, branchIndex)
-            IF SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
+            IF SqlSubqueryAnalysis.IsCorrelatedBranch(subquery, branchIndex, outerScope, OUT VAR branch)
                 VAR branchEval := TryCreateMembershipBranch(inExpression, branch, outerScope, FALSE, mergedField)
                 IF branchEval == NULL
                     RETURN NULL

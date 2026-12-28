@@ -13,7 +13,7 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
+INTERNAL SEALED PARTIAL CLASS SqlVfpDialectMetadata
     INTERNAL OVERRIDE METHOD ProjectionSamples(expression AS SqlExpressionContext, inference AS SqlFunctionInference) AS SqlProjectionSamples
         IF SqlProjectionSamples.HasCallback(expression) .AND. inference:Sampler:CanPrepare(expression)
             RETURN SqlProjectionSamples{inference}

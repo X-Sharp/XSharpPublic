@@ -51,7 +51,7 @@ INTERNAL STATIC CLASS SqlScalarInference
         ELSEIF expression IS SqlBinaryExpressionContext VAR binary
             RETURN HasVariableTextResult(binary:Left, inference) .OR. HasVariableTextResult(binary:Right, inference)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR fn
-            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlVfpDialectEvaluator.VariableText(fn, inference)
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SqlVfpDialectMetadata.VariableText(fn, inference)
                 RETURN TRUE
             ENDIF
             SWITCH fn:FunctionToken:Type

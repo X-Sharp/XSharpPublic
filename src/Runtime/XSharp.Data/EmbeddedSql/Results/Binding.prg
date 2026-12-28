@@ -75,7 +75,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
                 projection:Binding := result:SampledBinding:Value
             ELSE
                 IF fieldInfo == NULL
-                    inference:Sampler:Samples := SqlDialectEvaluator.Current:ProjectionSamples(expression, inference)
+                    inference:Sampler:Samples := SqlDialectMetadata.Current:ProjectionSamples(expression, inference)
                 ENDIF
                 projection:Binding := BindProjection(expression, fieldInfo, inference, subquery != NULL, membership)
             ENDIF

@@ -300,7 +300,7 @@ When a result looks wrong, find the last decision that was still correct. A look
 
 ### Dialect and result boundaries
 
-`SqlExpressionEvaluationContext` captures the stateless [dialect evaluator](Expressions/DialectEvaluator.prg) when a plan is built. The base policy retains host operators. Only `XSharpDialect.FoxPro` selects `SqlVfpDialectEvaluator`. Keep execution state, samples and field bindings off both this singleton and reusable syntax nodes.
+`SqlExpressionEvaluationContext` captures the stateless [dialect evaluator](Expressions/DialectEvaluator.prg) when a plan is built. [Dialect metadata](Metadata/DialectMetadata.prg) handles field inference and sampling. The base policy retains host operators. Only `XSharpDialect.FoxPro` selects `SqlVfpDialectEvaluator`. Keep execution state, samples and field bindings off both this singleton and reusable syntax nodes.
 
 `SqlExpressionDefinition` pairs an operand with its inferred field during preparation. Its natural width can differ from a DBF storage width. Integer evaluation is tracked separately from numeric scale, so a zero-scale CAST can retain its width inside ABS. Use `SqlFunctionInference.Operand` for arithmetic and function operands. `ProjectionField` finalizes the output dimensions, including for UNION schema checks. `BindProjection` applies scalar or membership rules and retains the conversion for row processing. Dynamic results use the same output limits when the first value establishes a type.
 

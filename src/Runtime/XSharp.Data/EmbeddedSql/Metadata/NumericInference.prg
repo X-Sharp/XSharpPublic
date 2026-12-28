@@ -13,17 +13,7 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL SEALED PARTIAL CLASS SqlVfpDialectEvaluator
-    // VFP normalizes three guard digits before applying the field scale.
-    // For N(7,2), 1.0049949 becomes 1.00 and 1.004995 becomes 1.01.
-    // Keep this separate from ROUND() and from unprojected expression values.
-    INTERNAL OVERRIDE METHOD ProjectNumber(value AS REAL8, scale AS INT) AS REAL8
-        IF Math.Abs(value) < Math.Pow(10.0, 15 - scale)
-            VAR guard := Math.Round((System.Decimal)value, scale + 3, MidpointRounding.AwayFromZero)
-            RETURN (REAL8)Math.Round(guard, scale, MidpointRounding.AwayFromZero)
-        ENDIF
-        RETURN SUPER:ProjectNumber(value, scale)
-
+INTERNAL SEALED PARTIAL CLASS SqlVfpDialectMetadata
     // Scale zero alone does not imply an integer. In particular a numeric CAST
     // and ROUND retain their declared widths, even for small whole values.
     INTERNAL STATIC METHOD IntegerOperand(expr AS SqlExpressionContext, field AS SqlFieldDefinition) AS LOGIC

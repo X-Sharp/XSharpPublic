@@ -1,0 +1,244 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Linq
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+// Only complete physical matches are reusable. Each consumer still applies its own residual.
+INTERNAL SEALED CLASS SqlCorrelationRecords
+    INTERNAL Parent AS IRdd
+    INTERNAL Child AS IRdd
+    INTERNAL ParentField AS LONG
+    INTERNAL ChildField AS LONG
+    INTERNAL ParentCount AS LONG
+    INTERNAL ChildCount AS LONG
+    INTERNAL Tag AS LONG
+    INTERNAL Candidates AS List<LONG>
+    INTERNAL Records AS List<LONG>
+END CLASS
+
+INTERNAL STATIC CLASS SqlCorrelationProbes
+    INTERNAL STATIC METHOD CanReuseOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd) AS LOGIC
+        RETURN Object.ReferenceEquals(scope:OuterSource, rdd) .AND. !SetDeleted() .AND. ;
+            DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.IsStableProbeSource(rdd) .AND. ;
+            rdd:RecCount == scope:OuterCount
+
+    PRIVATE STATIC METHOD CollectCorrelationRange(rdd AS IRdd, bounds AS SqlRangeBounds, rows AS List<LONG>) AS LOGIC
+        // Avoid last-key seeks over unbounded duplicate runs. For (low, high] let WHERE discard low.
+        IF bounds:HasLower .AND. bounds:HasUpper .AND. bounds:UpperInclusive
+            bounds:LowerInclusive := TRUE
+        ENDIF
+        RETURN SqlWorkarea.RunIndexProbe(rdd, { =>
+            TRY
+                VAR descending := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
+                VAR fromTop := (!bounds:HasLower .OR. (bounds:HasUpper .AND. bounds:LowerInclusive)) != descending
+                VAR step := IIF(fromTop, 1, -1)
+                VAR ordinal := bounds:RangeField:Ordinal
+                SqlIndexHelper.PositionIndex(rdd, fromTop, descending, bounds)
+                DO WHILE !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
+                    IF rows:Count == SqlCdxProbe.SmallCandidateLimit
+                        RETURN FALSE
+                    ENDIF
+                    rows:Add((LONG)rdd:RecNo)
+                    // Reject broad ranges in one skip without penalizing the shortest runs.
+                    IF rows:Count == 8
+                        VAR current := rdd:RecNo
+                        SqlWorkarea.SkipChecked(rdd, step * (SqlCdxProbe.SmallCandidateLimit + 1 - rows:Count))
+                        IF !rdd:BoF .AND. !rdd:EoF .AND. bounds:ContainsKey(USUAL{rdd:GetValue(ordinal)})
+                            RETURN FALSE
+                        ENDIF
+                        SqlWorkarea.GoToChecked(rdd, current)
+                    ENDIF
+                    SqlWorkarea.SkipChecked(rdd, step)
+                ENDDO
+                RETURN TRUE
+            CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
+                RETURN FALSE
+            END TRY
+        }, bounds:OrderNumber)
+
+    // Only a definite FALSE in the leading conjunct can exclude an outer row.
+    // The full WHERE still runs in its original order.
+    PRIVATE STATIC METHOD CorrelationOuterRecords(scope AS SqlCorrelationScope, rdd AS IRdd, records AS LONG) AS List<LONG>
+        VAR leading := SqlExpressionContext.Unwrap(scope:OuterPredicate)
+        IF leading == NULL
+            RETURN IIF(scope:OuterRecords != NULL .AND. CanReuseOuterRecords(scope, rdd), scope:OuterRecords, NULL)
+        ENDIF
+        scope:OuterPredicate := NULL
+        LOCAL adjacent := NULL AS SqlExpressionContext
+        DO WHILE leading IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
+            adjacent := SqlExpressionContext.Unwrap(pair:Right)
+            leading := SqlExpressionContext.Unwrap(pair:Left)
+        ENDDO
+        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlExpressionSafety.CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
+            RETURN NULL
+        ENDIF
+        VAR term := SqlSelectIndexTerms.SelectPoints(leading, NULL, scope:AliasScope, rdd)
+        IF term == NULL
+            VAR leaves := List<SqlExpressionContext>{2}
+            leaves:Add(leading)
+            IF leading IS SqlCompareExpressionContext .AND. adjacent IS SqlCompareExpressionContext .AND. ;
+               SqlExpressionSafety.CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
+                leaves:Add(adjacent)
+            ENDIF
+            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
+            IF terms == NULL .OR. terms:Count == 0
+                RETURN NULL
+            ENDIF
+            term := terms[0]:Probe
+        ENDIF
+        IF (term:Keys != NULL .AND. term:Keys:Count > SqlCdxProbe.SmallCandidateLimit) .OR. ;
+           !SqlSelectIndexTerms.BindSelectRange(term:Bounds)
+            RETURN NULL
+        ENDIF
+        VAR rows := List<LONG>{}
+        VAR complete := IIF(term:IsPoint, SqlBitmapAccess.CollectPointRecords(rdd, term, rows), ;
+            CollectCorrelationRange(rdd, term:Bounds, rows))
+        IF !complete .OR. rows:Count > SqlCdxProbe.SmallCandidateLimit .OR. rdd:RecCount != records .OR. ;
+           !SqlKeyProbe.ValidateRecords(rdd, rows)
+            RETURN NULL
+        ENDIF
+        scope:OuterSource := rdd
+        scope:OuterCount := records
+        scope:OuterRecords := rows
+        RETURN rows
+
+    // COUNT(*) can use ranks for long duplicate runs. Keep short runs for other projections.
+    PRIVATE STATIC METHOD CollectCorrelationCounts(rdd AS IRdd, bounds AS SqlRangeBounds, lookup AS ISqlKeySource, ;
+        records AS LONG, limit AS LONG, rows AS List<LONG>, counts AS SqlHashMap<USUAL>, spans OUT INT) AS LOGIC
+        spans := 0
+        TRY
+            VAR field := bounds:RangeField
+            VAR keys := SortedDictionary<OBJECT, USUAL[]>{}
+            IF !lookup:TryGetKeys(OUT VAR input)
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR key IN input
+                IF !SqlKeyProbe.TryNormalize(rdd, field, bounds:OrderNumber, key[1], OUT VAR normalized)
+                    RETURN FALSE
+                ENDIF
+                keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(field:FieldTypeStr, normalized), key)
+            NEXT
+            VAR runs := SqlPointRuns{}
+            VAR reverse := SqlCdxProbe.IsDescendingOrder(rdd, bounds:OrderNumber)
+            LOCAL collect := { rec => rows:Add(rec) } AS Action<LONG>
+            FOREACH VAR item IN keys
+                VAR start := rows:Count
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexProbes)
+                VAR complete := SqlIndexHelper.TryCollectEqualitySeekRecNos(item:Key, Math.Min(SqlCdxProbe.SmallCandidateLimit, limit - start), ;
+                    collect, field:Name, field:Ordinal, reverse)
+                VAR hits := rows:Count - start
+                VAR count := SqlCdxProbe.MeasurePointRun(rdd, bounds, item:Key, records, hits, complete, REF runs)
+                IF count > hits
+                    // A verified span owns the extra lookahead. Keep the full budget for the next key.
+                    rows:RemoveAt(rows:Count - 1)
+                ENDIF
+                IF count < 0 .OR. rows:Count > limit
+                    RETURN FALSE
+                ENDIF
+                counts:Add(item:Value, count)
+            NEXT
+            spans := runs:SpanCount
+            RETURN SqlKeyProbe.ValidateRecords(rdd, rows)
+        CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
+            RETURN FALSE
+        END TRY
+
+    // Publish only a complete trial. A failed trial must leave every accumulator empty.
+    INTERNAL STATIC METHOD CorrelationRecords(scan AS SqlCorrelationPlan, innerRdd AS IRdd, records AS LONG, bitmap AS RecordBitmap) AS List<LONG>
+        IF !SqlBitmapAccess.SupportsCdxProbes(innerRdd, records)
+            RETURN NULL
+        ENDIF
+        VAR outerField := SqlFieldBinding.ResolveSelectField(scan:OuterField, scan:Scope:AliasScope, OUT VAR outerRdd, TRUE)
+        IF !SqlKeySemantics.SupportsOrderedKey(outerField) .OR. !SqlCorrelationBinding.StableCorrelationSources(outerRdd, innerRdd)
+            RETURN NULL
+        ENDIF
+        VAR field := innerRdd:GetField(scan:Keys:Positions[scan:Keys:Positions:Length])
+        IF field:FieldType != outerField:FieldType .OR. field:Flags:HasFlag(DBFFieldFlags.Nullable)
+            RETURN NULL
+        ENDIF
+        VAR population := bitmap?:CountMatches() ?? records
+        IF population < SqlBitmapAccess.MinCdxProbeRows
+            RETURN NULL
+        ENDIF
+        VAR outerCount := (LONG)outerRdd:RecCount
+        VAR filtered := !SqlKeyProbe.IsSparse(population, outerCount)
+        IF filtered .AND. (!scan:UseOuterFilter .OR. (scan:Scope:OuterPredicate == NULL .AND. scan:Scope:OuterRecords == NULL))
+            RETURN NULL
+        ENDIF
+        VAR bounds := SqlRangeBounds{}{TableName := innerRdd:Alias, FieldName := field:Name, RangeField := field}
+        IF !SqlSelectIndexTerms.BindSelectRange(bounds)
+            RETURN NULL
+        ENDIF
+        LOCAL selected := NULL AS List<LONG>
+        IF filtered
+            selected := CorrelationOuterRecords(scan:Scope, outerRdd, outerCount)
+            IF selected == NULL .OR. !SqlKeyProbe.IsSparse(population, selected:Count)
+                RETURN NULL
+            ENDIF
+        ENDIF
+        VAR order := bounds:OrderNumber
+        VAR cached := scan:Scope:LastLookup
+        IF cached != NULL .AND. Object.ReferenceEquals(cached:Parent, outerRdd) .AND. Object.ReferenceEquals(cached:Child, innerRdd) .AND. ;
+           cached:ParentField == outerField:Ordinal .AND. cached:ChildField == field:Ordinal .AND. cached:Tag == order .AND. ;
+           cached:ParentCount == outerCount .AND. cached:ChildCount == records .AND. Object.ReferenceEquals(cached:Candidates, selected)
+            IF cached:Records:Count > population
+                RETURN NULL
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexReuses)
+            RETURN cached:Records
+        ENDIF
+        LOCAL candidates := NULL AS Func<IList<LONG>>
+        IF selected != NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationOuterSelections)
+            candidates := { => selected }
+        ENDIF
+        USING VAR lookup := SqlHashLookup{scan:Keys:KeyPlans}
+        IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
+           !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
+            RETURN NULL
+        ENDIF
+        VAR rows := List<LONG>{lookup:KeyCount}
+        // Cap speculative work for a few hot keys even on a very large table.
+        VAR limit := Math.Min(population >> 3, Math.Max(2, lookup:KeyCount) * SqlCdxProbe.SmallCandidateLimit)
+        VAR firstOnly := scan:ExistsOnly .AND. scan:Remainder == NULL
+        VAR counts := scan:Counts
+        VAR spans := 0
+        IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(innerRdd, { =>
+            IF counts != NULL
+                RETURN CollectCorrelationCounts(innerRdd, bounds, lookup, records, limit, rows, counts, OUT spans)
+            ENDIF
+            RETURN SqlKeyProbe.Collect(lookup, innerRdd, field, order, limit, rows, ;
+                REF SqlOptimizationDiagnostics.CorrelationIndexProbes, firstOnly)
+        }, order) .OR. innerRdd:RecCount != records)
+            counts?:Clear()
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelationIndexFallbacks)
+            RETURN NULL
+        ENDIF
+        IF firstOnly
+            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelationFirstHits, rows:Count)
+        ELSEIF spans > 0
+            System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelationSpanCounts, spans)
+        ELSE
+            scan:Scope:LastLookup := SqlCorrelationRecords{}{Parent := outerRdd, Child := innerRdd, ;
+                ParentField := outerField:Ordinal, ChildField := field:Ordinal, Tag := order, ;
+                ParentCount := outerCount, ChildCount := records, Candidates := selected, Records := rows}
+        ENDIF
+        SqlOptimizationDiagnostics.RecordCorrelationIndex(rows:Count)
+        RETURN rows
+END CLASS
+
+END NAMESPACE

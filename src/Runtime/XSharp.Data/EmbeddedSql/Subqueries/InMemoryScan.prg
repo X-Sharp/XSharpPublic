@@ -33,36 +33,12 @@ INTERNAL STATIC CLASS SqlInMemoryScan
                 VAR predicate := plan:WherePlan
 
                 VAR candidates := SqlCandidates.Probe(plan:Lookup)
-                IF useDirectBitmap .OR. candidates != NULL
-                    VAR pos := 0
-                    VAR nextRec := IIF(candidates == NULL, firstMatch, IIF(candidates:Count > 0, candidates[0], 0))
-                    DO WHILE nextRec > 0
-                        IF SqlWorkarea.PositionVisibleRecord(innerRdd, nextRec, respectDeleted) .AND. ;
-                           (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                            IF output:Add(plan)
-                                EXIT
-                            ENDIF
-                        ENDIF
-                        IF candidates != NULL
-                            pos++
-                            nextRec := IIF(pos < candidates:Count, candidates[pos], 0)
-                        ELSE
-                            nextRec := bitmap:NextMatch(nextRec + 1)
-                        ENDIF
-                    ENDDO
-                ELSE
-                    SqlWorkarea.GoTopChecked(innerRdd)
-                    DO WHILE !innerRdd:EoF
-                        LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
-                        IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
-                           (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                            IF output:Add(plan)
-                                EXIT
-                            ENDIF
-                        ENDIF
-                        SqlWorkarea.SkipChecked(innerRdd, 1)
-                    ENDDO
-                ENDIF
+                VAR walk := SqlCandidateWalk{innerRdd, candidates, bitmap, useDirectBitmap, respectDeleted}
+                DO WHILE walk:MoveNext()
+                    IF (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True) .AND. output:Add(plan)
+                        EXIT
+                    ENDIF
+                ENDDO
             ENDIF
             output:Complete(plan, result)
             RETURN TRUE

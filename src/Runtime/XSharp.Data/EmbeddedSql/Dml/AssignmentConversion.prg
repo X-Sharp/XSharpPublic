@@ -57,7 +57,7 @@ INTERNAL STATIC CLASS SqlAssignmentConversion
         IF !compatible
             THROW SqlErrors.Create(SqlErrorCode.DataTypeMismatch, "Data type mismatch for " + fieldInfo:Name)
         ENDIF
-        RETURN (OBJECT)SqlEngine.ConvertForField(fieldInfo, value)
+        RETURN (OBJECT)SqlFieldConversion.ConvertForField(fieldInfo, value)
 
     // Check before appending or assigning. The DBT driver also checks the encoded bytes.
     INTERNAL STATIC METHOD CheckMemo(rdd AS IRdd, field AS RddFieldInfo, value AS OBJECT) AS VOID
@@ -106,14 +106,14 @@ INTERNAL STATIC CLASS SqlAssignmentConversion
         CASE DbFieldType.Date
         CASE DbFieldType.DateTime
             IF !value:IsDate .AND. !value:IsDateTime
-                VAR stamp := SqlEngine.ParseSqlDate(BatchText(value, sourceType), target == DbFieldType.DateTime)
+                VAR stamp := SqlDateConversion.ParseSqlDate(BatchText(value, sourceType), target == DbFieldType.DateTime)
                 IF target == DbFieldType.Date
                     RETURN DATE{stamp}
                 ENDIF
                 RETURN stamp
             ENDIF
         END SWITCH
-        RETURN (OBJECT)SqlEngine.ConvertForField(fieldInfo, value)
+        RETURN (OBJECT)SqlFieldConversion.ConvertForField(fieldInfo, value)
 
     PRIVATE STATIC METHOD BatchText(value AS USUAL, sourceType AS DbFieldType) AS STRING
         IF sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar .OR. ;

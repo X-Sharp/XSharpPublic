@@ -188,7 +188,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
         CASE XTokenType.TYPE_VARCHAR
-            VAR text := SqlEngine.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
+            VAR text := SqlCastConversion.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
             VAR width := SELF:CastField:Width
             IF text:Length > width
                 RETURN text:Substring(0, width)
@@ -197,7 +197,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             ENDIF
             RETURN text
         CASE XTokenType.TYPE_MEMO
-            RETURN SqlEngine.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
+            RETURN SqlCastConversion.CastText(rawValue, SELF:CastInput, SELF:ConstantArithmetic)
         CASE XTokenType.TYPE_DATE
         CASE XTokenType.TYPE_DATETIME
             VAR withTime := spec:TargetTypeToken == XTokenType.TYPE_DATETIME
@@ -211,7 +211,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             IF !rawValue:IsDateTime .AND. !IsTextType(UsualType(rawValue))
                 THROW UnsupportedCast()
             ENDIF
-            VAR stamp := IIF(rawValue:IsDateTime, (DateTime)rawValue, SqlEngine.ParseSqlDate(rawValue:ToString(), withTime))
+            VAR stamp := IIF(rawValue:IsDateTime, (DateTime)rawValue, SqlDateConversion.ParseSqlDate(rawValue:ToString(), withTime))
             IF withTime
                 RETURN stamp
             ENDIF
@@ -232,7 +232,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         ENDIF
         VAR money := spec:TargetTypeToken == XTokenType.TYPE_CURRENCY
         IF IsTextType(UsualType(rawValue))
-            rawValue := SqlEngine.CastNumber(rawValue:ToString(), money)
+            rawValue := SqlCastConversion.CastNumber(rawValue:ToString(), money)
         ENDIF
         IF money
             RETURN SqlCurrency.FromNumber(rawValue)

@@ -106,7 +106,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             SqlWorkarea.PutValueChecked(targetRdd, tPos, NULL)
                         ENDIF
                     ELSE
-                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[tPos], SqlValue.FromField(rawObj))
+                        VAR converted := SqlFieldConversion.ConvertForField(targetFieldInfos[tPos], SqlValue.FromField(rawObj))
                         SqlWorkarea.PutValueChecked(targetRdd, tPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 NEXT
@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF raw == NULL .OR. raw == DBNull.Value
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, NULL)
                     ELSE
-                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[targetCount], SqlValue.FromField(raw))
+                        VAR converted := SqlFieldConversion.ConvertForField(targetFieldInfos[targetCount], SqlValue.FromField(raw))
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 ENDIF

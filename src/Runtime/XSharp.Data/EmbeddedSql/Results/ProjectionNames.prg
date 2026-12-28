@@ -66,8 +66,6 @@ INTERNAL STATIC CLASS SqlProjectionNames
         RETURN FALSE
 
     INTERNAL STATIC METHOD Assign(projections AS List<SqlSelectProjection>) AS VOID
-        LOCAL outputNames AS List<STRING>
-        LOCAL longOutputNames AS List<STRING>
         LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
         LOCAL aliases := List<STRING>{projections:Count} AS List<STRING>
         LOCAL longAliases := NULL AS List<STRING>
@@ -84,8 +82,8 @@ INTERNAL STATIC CLASS SqlProjectionNames
             aliases:Add(projection:Alias)
             longAliases?:Add(longAlias)
         NEXT
-        longOutputNames := ResolveSelectProjectionNames(expressions, longAliases ?? aliases, 0)
-        outputNames := longOutputNames
+        VAR longOutputNames := ResolveSelectProjectionNames(expressions, longAliases ?? aliases, 0)
+        VAR outputNames := longOutputNames
         IF longAliases != NULL .OR. longOutputNames:Exists({ name => name:Length > 10 })
             outputNames := ResolveSelectProjectionNames(expressions, aliases)
         ENDIF

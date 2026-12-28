@@ -18,16 +18,15 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlGroupProjection
-    INTERNAL STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
-        VAR context := state:AggregationContext
-        VAR selectCtx := state:SelectContext
-        VAR bounded := state:OutputPlan:Collector:HasTopRows
+    INTERNAL STATIC METHOD ProjectSelectAggregationRows(groupScope AS SqlGroupEvaluationScope, ;
+        havingPlan AS SqlExpressionPlan, outputPlan AS SqlSelectOutputPlan) AS SqlResultRows
+        VAR context := groupScope:AggregationContext
+        VAR selectCtx := groupScope:SelectContext
+        VAR bounded := outputPlan:Collector:HasTopRows
         context:Store:FinishGrouping()
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
-        VAR groupScope := state:GroupScope
-        VAR havingPlan := state:HavingCodeBlock
-        VAR projections := state:OutputPlan:Projections
+        VAR projections := outputPlan:Projections
         // VFP checks the grouped column before HAVING removes the row.
         // Keep callbacks and subqueries on the accepted-row path.
         VAR rejectedChecks := IIF(havingPlan == NULL, NULL, projections:FindAll({ p => ;
@@ -52,8 +51,8 @@ INTERNAL STATIC CLASS SqlGroupProjection
             ENDIF
 
             VAR resultValues := spare?:Values ?? USUAL[]{selectCount}
-            state:OutputPlan:Project(state, NULL, resultValues)
-            VAR sortValues := state:OutputPlan:SortKeys(state, NULL, resultValues, spare)
+            outputPlan:Project(NULL, resultValues)
+            VAR sortValues := outputPlan:SortKeys(NULL, resultValues, spare)
             IF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
@@ -64,7 +63,7 @@ INTERNAL STATIC CLASS SqlGroupProjection
                 projectedRow:Sequence := group:Sequence
             ENDIF
             IF bounded
-                spare := state:OutputPlan:Collector:Collect(projectedRow)
+                spare := outputPlan:Collector:Collect(projectedRow)
             ELSE
                 resultRows:Add(projectedRow)
             ENDIF

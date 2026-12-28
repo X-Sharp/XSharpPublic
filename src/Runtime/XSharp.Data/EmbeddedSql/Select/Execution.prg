@@ -98,14 +98,14 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
                 LOOP
             ENDIF
 
-            IF !collector:TryProject(SELF, indexedOrder, writeRdd != NULL .OR. subquery != NULL, ;
+            IF !collector:TryProject(outputPlan, indexedOrder, writeRdd != NULL .OR. subquery != NULL, ;
                 OUT VAR sourceValues, OUT VAR tieRow)
                 LOOP
             ENDIF
             IF subquery != NULL
                 scan:Subquery:Add(sourceValues[1], recordCount)
             ELSEIF bufferRows
-                collector:Buffer(SELF, indexedOrder, sourceValues, recordCount)
+                collector:Buffer(outputPlan, indexedOrder, sourceValues, recordCount)
             ELSEIF tieRow == NULL
                 outputPlan:Writer:Emit(sourceValues, scan:PrimaryArea, REF writeRdd)
             ENDIF
@@ -118,11 +118,12 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
 
         scan:Release()
         IF indexedOrder != NULL .AND. !bufferRows
-            collector:FlushTies(SELF)
+            collector:FlushTies(outputPlan)
         ELSEIF subquery != NULL
             scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode
-            collector:EmitGroups(outputPlan, SqlGroupProjection.ProjectSelectAggregationRows(SELF))
+            collector:EmitGroups(outputPlan, SqlGroupProjection.ProjectSelectAggregationRows(SELF:GroupScope, ;
+                SELF:HavingCodeBlock, outputPlan))
         ENDIF
         RETURN
 

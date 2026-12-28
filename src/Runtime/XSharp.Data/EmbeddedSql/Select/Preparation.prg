@@ -203,7 +203,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         outputPlan:Projections := projections
         outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         SELF:PrepareSelectInput(aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
-        outputPlan:Prepare(selectCtx, SELF:AggregateMode, expressionEvaluationContext)
+        outputPlan:Prepare(selectCtx, SELF:AggregateMode, childCorrelationScope, expressionEvaluationContext)
         SELF:BindOutputExpressions(expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
            !SqlSubqueryEligibility.CanReadJoinedValue(selectCtx, aliasScope, outputPlan)

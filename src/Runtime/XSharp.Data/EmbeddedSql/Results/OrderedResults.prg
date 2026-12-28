@@ -28,11 +28,11 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         RETURN
 
     // Reuse the same row slots across groups. A null result streams directly.
-    PRIVATE METHOD PrepareTieRow(state AS SqlSelectExecutionState, source AS ISqlOrderedAccess) AS SqlSelectResultRow
+    PRIVATE METHOD PrepareTieRow(outputPlan AS SqlSelectOutputPlan, source AS ISqlOrderedAccess) AS SqlSelectResultRow
         VAR key := source:Key()
         VAR rows := SELF:OrderedRows
         IF SELF:_pending > 0 .AND. !SqlKeySemantics.SameIndexGroup(rows[0]:SortValues[1], key)
-            SELF:FlushTies(state)
+            SELF:FlushTies(outputPlan)
         ENDIF
         // With no original order, CDX need not preserve RecNo order for NULLs or signed zeros.
         IF !source:ReverseTies .AND. !SqlKeySemantics.IsMinimumDate(key) .AND. ;
@@ -40,7 +40,7 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
             RETURN NULL
         ENDIF
         IF SELF:_pending == rows:Count
-            rows:Add(SqlSelectResultRow{USUAL[]{state:OutputPlan:Projections:Count}, USUAL[]{1}, 0})
+            rows:Add(SqlSelectResultRow{USUAL[]{outputPlan:Projections:Count}, USUAL[]{1}, 0})
             source:Buffered(rows:Count, key)
         ENDIF
         VAR row := rows[SELF:_pending]
@@ -49,9 +49,9 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         SELF:_pending++
         RETURN row
 
-    INTERNAL METHOD FlushTies(state AS SqlSelectExecutionState) AS VOID
-        SELF:SortIfNeeded(state:SelectContext:OrderByClause, SELF:_pending)
-        SELF:WriteOrderedRows(state:OutputPlan:Writer, SELF:_pending)
+    INTERNAL METHOD FlushTies(outputPlan AS SqlSelectOutputPlan) AS VOID
+        SELF:SortIfNeeded(outputPlan:OrderBy, SELF:_pending)
+        SELF:WriteOrderedRows(outputPlan:Writer, SELF:_pending)
         SELF:_pending := 0
         RETURN
 END CLASS

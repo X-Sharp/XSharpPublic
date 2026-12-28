@@ -64,10 +64,9 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         RETURN SELF:RowKeys
 
     // Streaming borrows a reusable array. Pending dynamic rows, row keys and buffers take ownership.
-    INTERNAL METHOD TryProject(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, canStream AS LOGIC, ;
+    INTERNAL METHOD TryProject(outputPlan AS SqlSelectOutputPlan, indexedOrder AS ISqlOrderedAccess, canStream AS LOGIC, ;
         sourceValues OUT USUAL[], tieRow OUT SqlSelectResultRow) AS LOGIC
-        VAR outputPlan := state:OutputPlan
-        tieRow := IIF(!SELF:BufferRows .AND. indexedOrder != NULL, SELF:PrepareTieRow(state, indexedOrder), NULL)
+        tieRow := IIF(!SELF:BufferRows .AND. indexedOrder != NULL, SELF:PrepareTieRow(outputPlan, indexedOrder), NULL)
         IF tieRow != NULL
             sourceValues := tieRow:Values
         ELSEIF outputPlan:IsDistinct .OR. (!SELF:BufferRows .AND. canStream)
@@ -76,7 +75,7 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         ELSE
             sourceValues := SELF:_spare?:Values ?? USUAL[]{outputPlan:Projections:Count}
         ENDIF
-        outputPlan:Project(state, indexedOrder, sourceValues)
+        outputPlan:Project(indexedOrder, sourceValues)
 
         IF outputPlan:IsDistinct
             VAR added := IIF(SELF:ScalarKeys != NULL, SELF:ScalarKeys:Add(sourceValues[1]), SELF:RowKeys:Add(sourceValues))
@@ -89,10 +88,9 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         ENDIF
         RETURN TRUE
 
-    INTERNAL METHOD Buffer(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, ;
+    INTERNAL METHOD Buffer(outputPlan AS SqlSelectOutputPlan, indexedOrder AS ISqlOrderedAccess, ;
         sourceValues AS USUAL[], recordCount AS DWORD) AS VOID
-        VAR outputPlan := state:OutputPlan
-        VAR sortValues := outputPlan:SortKeys(state, indexedOrder, sourceValues, SELF:_spare)
+        VAR sortValues := outputPlan:SortKeys(indexedOrder, sourceValues, SELF:_spare)
         IF SELF:_spare == NULL
             SELF:_spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedOrder != NULL, indexedOrder:Sequence, (LONG)recordCount)}
         ELSE

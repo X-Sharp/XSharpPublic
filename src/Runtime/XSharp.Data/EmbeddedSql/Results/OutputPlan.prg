@@ -29,6 +29,9 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
     INTERNAL MaxRecords AS LONG
     INTERNAL TopPercent AS LOGIC
     INTERNAL TopPercentValue AS REAL8
+    PRIVATE _refreshScope AS SqlCorrelationScope
+    PRIVATE _results AS SqlSubqueryResultStore
+    INTERNAL PROPERTY OrderBy AS IList<FoxOrderByItem> AUTO GET PRIVATE SET
     INTERNAL HasOrderBy AS LOGIC
     INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
     INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
@@ -36,13 +39,13 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
     INTERNAL INITONLY Collector := SqlResultCollector{} AS SqlResultCollector
     INTERNAL ShareSortValues AS LOGIC
 
-    INTERNAL METHOD Project(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, sourceValues AS USUAL[]) AS VOID
+    INTERNAL METHOD Project(indexedOrder AS ISqlOrderedAccess, sourceValues AS USUAL[]) AS VOID
         VAR projections := SELF:Projections
         FOR LOCAL i := 1 AS DWORD TO projections:Count
             VAR projection := projections[(INT)i - 1]
-            IF !state:AggregateMode .AND. projection:HasCorrelatedSubquery
+            IF SELF:_refreshScope != NULL .AND. projection:HasCorrelatedSubquery
                 SqlSubqueryPreparation.PrepareExpression(projection:Expression, ;
-                    state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+                    SELF:_refreshScope, SqlSubqueryPreparationMode.RefreshCorrelated, SELF:_results)
             ENDIF
             IF indexedOrder != NULL
                 sourceValues[i] := indexedOrder:ProjectionValue((INT)i)
@@ -52,7 +55,7 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
         NEXT
         RETURN
 
-    INTERNAL METHOD SortKeys(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, ;
+    INTERNAL METHOD SortKeys(indexedOrder AS ISqlOrderedAccess, ;
         sourceValues AS USUAL[], spare AS SqlSelectResultRow) AS USUAL[]
         LOCAL sortValues := NULL AS USUAL[]
         IF SELF:ShareSortValues
@@ -66,9 +69,9 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
                 ELSEIF indexedOrder != NULL
                     sortValues[i] := indexedOrder:Key()
                 ELSE
-                    IF !state:AggregateMode .AND. SELF:OrderNeedsSubqueryRefresh != NULL .AND. SELF:OrderNeedsSubqueryRefresh[(INT)i]
-                        SqlSubqueryPreparation.PrepareExpression(state:SelectContext:OrderByClause[(INT)i - 1]:Expression, ;
-                            state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+                    IF SELF:_refreshScope != NULL .AND. SELF:OrderNeedsSubqueryRefresh != NULL .AND. SELF:OrderNeedsSubqueryRefresh[(INT)i]
+                        SqlSubqueryPreparation.PrepareExpression(SELF:OrderBy[(INT)i - 1]:Expression, ;
+                            SELF:_refreshScope, SqlSubqueryPreparationMode.RefreshCorrelated, SELF:_results)
                     ENDIF
                     sortValues[i] := SELF:OrderCodeBlocks[(INT)i - 1]:Value()
                 ENDIF
@@ -92,10 +95,12 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
         NEXT
         RETURN
 
-    INTERNAL METHOD Prepare(selectCtx AS FoxSelectContext, grouped AS LOGIC, ;
+    INTERNAL METHOD Prepare(selectCtx AS FoxSelectContext, grouped AS LOGIC, scope AS SqlCorrelationScope, ;
         expressionContext AS SqlExpressionEvaluationContext) AS VOID
         VAR projections := SELF:Projections
         IF !grouped
+            SELF:_refreshScope := scope
+            SELF:_results := expressionContext:SubqueryResults
             SELF:CompileProjectionEvaluators(expressionContext)
         ENDIF
         SELF:HasDynamicProjections := SELF:Writer:Schema:Prepare(projections)
@@ -112,7 +117,8 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
     INTERNAL METHOD BindOrder(selectCtx AS FoxSelectContext, aliases AS SqlAliasScope, ;
         expressionContext AS SqlExpressionEvaluationContext) AS VOID
         VAR projections := SELF:Projections
-        SELF:HasOrderBy := selectCtx:OrderByClause:Count > 0
+        SELF:OrderBy := selectCtx:OrderByClause
+        SELF:HasOrderBy := SELF:OrderBy:Count > 0
         SELF:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         SELF:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         IF SELF:HasOrderBy

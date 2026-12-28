@@ -1,33 +1,5 @@
-procedure main()
-    Child():setter(1)
-    ? Child():getter()
-
-    Child():exportedField := 2
-    ? Child():exportedField
-    wait
-return
-
-
-class Child from Parent
-endclass
-
-
-class Parent
-exported:
-    inline class method initClass()
-        ::classField := 0
-        ::exportedField := 0
-    return
-
-    inline class method getter()
-    return ::classField
-
-    inline class method setter(n)
-        ::classField := n
-    return
-
-    class var exportedField
-
-hidden:
-    class var classField
-endclass
+function start as Void
+CREATE CURSOR abs_src (id I, small N(5), n9 N(9), n10 N(10), amount N(9,2), stamp T, memo M(4))
+INSERT INTO abs_src VALUES (2,2,2,2,1.25,{^2024-02-29 12:34:56} ,"")
+wait
+RETURN

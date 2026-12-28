@@ -1,4 +1,4 @@
-﻿// C1001 - /doc and a CLIPPER function without parentheses: XS1569 (Error writing to XML documentation file)
+// H001 - /doc and a CLIPPER function without parentheses: XS1569 (Error writing to XML documentation file)
 
 /// <summary>No parentheses</summary>
 FUNCTION NoParentheses CLIPPER

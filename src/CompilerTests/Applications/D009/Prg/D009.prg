@@ -1,4 +1,4 @@
-﻿// D009 - Error for PCount() and _GetMParam() inside an interpolated string
+// D009 - Error for PCount() and _GetMParam() inside an interpolated string
 // VO dialect
 // Must report error XS9010 for each of the functions, at the location of the function name inside the string.
 // The compiler crashed (exit code 35, no message) because the tokens inside the string had an invalid position.

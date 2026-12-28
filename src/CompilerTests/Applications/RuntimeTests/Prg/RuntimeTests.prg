@@ -37,10 +37,12 @@ FUNCTION Start() AS INT
      "C958", "C960", "C961", "C962", "C963", "C964", "C965", "C969", "C970", "C973", "C974", "C976", "C977", ;
      "C978", "C979", "C980", "C981", "C982", "C984", "C987", "C988", "C992", ;
 ;
-     "D000",  "D002", "D007", "F026", "F027", ;
-     "F023", ;
-     "F024", ;
-     "F001", "F002", "F003", "F004", "F007", "F008", "F009", "F010", "F011", "F012", "F013", "F014", "F015", "F016", "F017", "F018", "F019", ;
+     "D000",  "D002", "D007", ;
+;
+     "F001", "F002", "F003", "F004", "F007", "F008", "F009", "F010", "F011", "F012", "F013", ;
+     "F014", "F015", "F016", "F017", "F018", "F019", "F023", "F024", "F026", "F027", ;
+;
+     "H001", ;
 ;
      "F020", "F021", "F022", "F025", "F028", ;
 	 "R678", "R681", "R690", "R698", "R699", "R700" ,"R701", "R702", "R710",;
@@ -81,15 +83,15 @@ FUNCTION Start() AS INT
 	// TODO Must fail: "C135"
 
 	FOREACH cTest AS STRING IN aTests:ToArray()
-		TRY 
+		TRY
 			LOCAL lTestSuccess := FALSE AS LOGIC
-			
+
 			TRY
 				lTestSuccess := DoTest(cTest)
 			CATCH
 				NOP
 			END TRY
-				
+
 			IF lTestSuccess
 				nSuccess ++
 			ELSE

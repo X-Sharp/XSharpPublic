@@ -34,7 +34,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         VAR rawValues := OBJECT[]{inExpr:Items:Count}
         FOR VAR i := 1 TO rawValues:Length
             VAR unwrapped := SqlExpressionContext.Unwrap(inExpr:Items[i - 1])
-            IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
+            IF !SqlIndexInvariant.TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
                 RETURN NULL
             ENDIF
             IF isNullVal

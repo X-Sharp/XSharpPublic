@@ -29,8 +29,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF !TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT VAR target) .OR. target:IsDeletedExpression
             RETURN NULL
         ENDIF
-        IF !TryEvaluateIndexInvariant(betweenExpr:LowerExpression, tableAliases, OUT VAR lowerValue, OUT VAR lowerIsNull) .OR. lowerIsNull .OR. ;
-           !TryEvaluateIndexInvariant(betweenExpr:UpperExpression, tableAliases, OUT VAR upperValue, OUT VAR upperIsNull) .OR. upperIsNull
+        IF !SqlIndexInvariant.TryEvaluateIndexInvariant(betweenExpr:LowerExpression, tableAliases, OUT VAR lowerValue, OUT VAR lowerIsNull) .OR. lowerIsNull .OR. ;
+           !SqlIndexInvariant.TryEvaluateIndexInvariant(betweenExpr:UpperExpression, tableAliases, OUT VAR upperValue, OUT VAR upperIsNull) .OR. upperIsNull
             RETURN NULL
         ENDIF
 

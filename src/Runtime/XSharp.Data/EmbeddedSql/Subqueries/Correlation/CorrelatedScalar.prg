@@ -144,7 +144,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
             isAggregate := TRUE
             // Without a tag, updating a count in the lookup costs a second key comparison per match.
             countRows := aggExpr:IsStar .OR. (allowProbe .AND. SqlAggregateAnalysis.IsLiteralCount(aggExpr) .AND. ;
-                SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, subquery) .AND. SqlIndexHelper.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
+                SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, subquery) .AND. SqlWorkarea.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
             aggIsDistinct := aggExpr:IsDistinct
             valueExpr := IIF(countRows, NULL, aggExpr:Argument)
         ELSE

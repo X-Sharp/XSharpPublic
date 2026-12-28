@@ -81,7 +81,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         END SWITCH
         // Format invariant value safely using invariant X#/VFP literal syntax.
         LOCAL macroValue := "" AS STRING
-        IF !TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invVal, OUT VAR invIsNull) .OR. invIsNull
+        IF !SqlIndexInvariant.TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invVal, OUT VAR invIsNull) .OR. invIsNull
             RETURN NULL
         ENDIF
         VAR sb := System.Text.StringBuilder{}
@@ -120,7 +120,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        IF !TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invariantValue, OUT VAR isNullValue) .OR. isNullValue
+        IF !SqlIndexInvariant.TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invariantValue, OUT VAR isNullValue) .OR. isNullValue
             RETURN NULL
         ENDIF
 

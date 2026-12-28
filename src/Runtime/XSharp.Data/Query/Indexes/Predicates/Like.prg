@@ -29,7 +29,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        IF !TryEvaluateIndexInvariant(likeExpr:PatternExpression, tableAliases, OUT VAR patternObj, OUT VAR patternIsNull) .OR. ;
+        IF !SqlIndexInvariant.TryEvaluateIndexInvariant(likeExpr:PatternExpression, tableAliases, OUT VAR patternObj, OUT VAR patternIsNull) .OR. ;
            patternIsNull .OR. !(patternObj IS STRING VAR pattern)
             RETURN NULL
         ENDIF

@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
             RETURN FALSE
         ENDIF
         IF field:FieldType == DbFieldType.Integer
-            value := QueryOptimizer.TryEvaluateIndexInvariant(expression)
+            value := SqlIndexInvariant.TryEvaluateIndexInvariant(expression)
             RETURN field:Length == 4 .AND. value IS LONG
         ENDIF
         IF field:FieldType != DbFieldType.Date .AND. field:FieldType != DbFieldType.Number

@@ -46,7 +46,7 @@ INTERNAL STATIC CLASS SqlEqualityBitmap
         area := rdd ASTYPE Workarea
         RETURN RuntimeState.Optimize .AND. SqlSourceStability.IsStableFieldSource(rdd, FALSE) .AND. ;
             !area:BoF .AND. (area:Exclusive .OR. (LOGIC)DbInfo(DBI_ISTEMPORARY)) .AND. ;
-            SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .AND. SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0
+            SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .AND. SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0
 
     INTERNAL STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         aliases AS IDictionary<STRING,STRING>) AS RecordBitmap
@@ -188,7 +188,7 @@ INTERNAL STATIC CLASS SqlEqualityBitmap
         IF !SqlExpressionAnalysis.IsIndexLiteral(info:InvariantExpression)
             RETURN FALSE
         ENDIF
-        VAR value := QueryOptimizer.TryEvaluateIndexInvariant(info:InvariantExpression)
+        VAR value := SqlIndexInvariant.TryEvaluateIndexInvariant(info:InvariantExpression)
         IF value == NULL
             RETURN FALSE
         ENDIF

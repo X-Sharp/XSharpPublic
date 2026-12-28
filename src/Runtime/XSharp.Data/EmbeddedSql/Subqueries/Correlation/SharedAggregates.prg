@@ -54,7 +54,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             ENDIF
             IF inner == NULL
                 IF !SqlSourceStability.HasStableFields(source) .OR. !SqlSourceStability.HasStableFields(outer) .OR. !SqlCorrelationBinding.StableCorrelationSources(outer, source) .OR. ;
-                   SqlIndexHelper.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. SqlSubqueryAnalysis.IsAggregateSelect(query)
+                   SqlWorkarea.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. SqlSubqueryAnalysis.IsAggregateSelect(query)
                     RETURN FALSE
                 ENDIF
                 inner := source

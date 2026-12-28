@@ -21,7 +21,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
             aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableFieldSource(rdd) .AND. ;
-            SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlQueryFacts.HasVolatileOutput(query, plan) .AND. ;
+            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlQueryFacts.HasVolatileOutput(query, plan) .AND. ;
             !SqlQueryFacts.HasVolatileTop(query, plan)
 
     INTERNAL STATIC METHOD Prepare(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
@@ -92,7 +92,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
                 ENDIF
             ENDIF
         ELSEIF points != NULL .OR. (predicate:Kind == SqlExpressionPlanKind.InOp .AND. ;
-               SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0) .OR. ;
+               SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0) .OR. ;
                (predicate:Kind == SqlExpressionPlanKind.Compare .AND. (predicate:Op == XTokenType.EQ .OR. predicate:Op == XTokenType.EEQ))
             VAR negated := predicate:Kind == SqlExpressionPlanKind.InOp .AND. predicate:Negated
             points ??= SqlSelectIndexTerms.SelectPoints(whereClause, predicate, aliases, rdd, negated)
@@ -125,7 +125,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
                 ENDIF
             ENDIF
         ELSEIF (predicate:Kind == SqlExpressionPlanKind.AndOp .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
-               SqlIndexHelper.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
+               SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
             VAR probes := SqlSelectIndexTerms.SelectTerms(whereClause, predicate, aliases, rdd, OUT VAR rangeCount, NULL, TRUE)
             IF probes != NULL
                 bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT coverage)

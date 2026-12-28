@@ -149,7 +149,7 @@ flowchart TB
     Check --> Project["Project and order rows<br/>Results"]
     Group --> Project
     Buffers -.-> Project
-    Project --> Publish["Finish the result<br/>Results/Output.prg"]
+    Project --> Publish["Finish the result<br/>Results/ResultCollector.prg"]
 
     classDef sql fill:#E3F5EF,stroke:#458673,color:#153F36
     classDef optimizer fill:#FFF1D6,stroke:#B47B26,color:#603C09
@@ -248,8 +248,8 @@ Folder names describe responsibilities independently of namespace. For example, 
 | Location | Responsibility | Start here |
 | --- | --- | --- |
 | [Results](Results/) | Define column names, types and widths. Apply projection precision before DISTINCT or ordering by output columns. | [`SqlCursorSchema`](Results/Schema.prg), [`SqlSelectProjection`](Results/Projections.prg), [`SqlSelectOutputPlan`](Results/OutputPlan.prg) |
-| [Results](Results/) | Collect distinct rows, order results, enforce TOP and preserve the original order within ties. | [`SqlResultCollector`](Results/OutputPlan.prg), [Indexed ties](Results/OrderedResults.prg), [Sorting and TOP](Results/Ordering.prg) |
-| [Results](Results/) | Route output, resolve deferred schemas and check cursor identity before publication. Capture raw subquery values when required. | [Destinations](Results/Destinations.prg), [`SqlResultWriter`](Results/ResultWriter.prg), [Finalization](Results/Output.prg) |
+| [Results](Results/) | Collect distinct rows, order results, enforce TOP and preserve the original order within ties. | [`SqlResultCollector`](Results/ResultCollector.prg), [Indexed ties](Results/OrderedResults.prg), [Sorting and TOP](Results/Ordering.prg) |
+| [Results](Results/) | Route output, resolve deferred schemas and check cursor identity before publication. Capture raw subquery values when required. | [Destinations](Results/Destinations.prg), [`SqlResultWriter`](Results/ResultWriter.prg), [Finalization](Select/Select.prg) |
 | [Dml](Dml/) | Resolve targets and plan source access for UPDATE and DELETE. | [`SqlDmlPlan`](Dml/Dml.prg), [`SqlDmlSources`](Dml/Dml.prg), [Source planning](Dml/SourcePlanning.prg), [Predicates](Dml/Predicates.prg), [Joined candidates](Dml/JoinedCandidates.prg) |
 | [Dml](Dml/) | Check visibility, find the first qualifying source and protect each write. UPDATE and DELETE own write timing and position restoration. | [`SqlDmlTargetMatcher`](Dml/TargetMatcher.prg), [`SqlWriteTarget`](Dml/WriteTarget.prg), [UPDATE](Dml/Update.prg), [DELETE](Dml/Delete.prg) |
 | [Dml](Dml/) | Prepare INSERT input, map columns and append rows. | [INSERT](Dml/Insert.prg), [Input forms](Dml/InsertSources.prg), [`SqlInsertWriter`](Dml/InsertWriter.prg) |
@@ -280,7 +280,7 @@ When a result looks wrong, find the last decision that was still correct. A look
 | Who restores state? | [Execution](Execution/) manages statement resources and nested targets. [Select/Execution](Select/Execution/) closes each scan attempt and restores its index order. |
 | Which join pairs survive? | [Planning](Joins/Planning/) binds ON and selects a lookup. [Execution](Joins/Execution/) visits pairs and tracks matches for outer joins. [Positioning](Joins/Positioning/) maintains NULL extension and saved work area positions. |
 | Can a sorted index be reused? | [Access/Temporary](Access/Temporary/) checks the source, record list, count and key prefix. [Temporary](Temporary/) stores keys and row positions in memory or on disk. |
-| Where does ordered TOP stop? | The [index walk](Select/Execution/OrderedRows.prg) finishes the cutoff key group. The [collector](Results/OrderedResults.prg) restores tie order and the [output plan](Results/OutputPlan.prg) applies SQL tie rules. |
+| Where does ordered TOP stop? | The [index walk](Select/Execution/OrderedRows.prg) finishes the cutoff key group. The [collector](Results/ResultCollector.prg) restores [tie order](Results/OrderedResults.prg) and includes ties at the cutoff. |
 | Who publishes a result? | [Results](Results/) defines the schema, checks destination identity and coordinates publication. [Storage](Storage/) manages the underlying cursors and table files. |
 
 #### Three paths to trace
@@ -335,7 +335,7 @@ When adding state, first decide how long it must live and who releases it. A sin
 | Current row or group within a branch | [`SqlExpressionEvaluationContext`](Expressions/EvaluationContext.prg), `SqlCorrelationScope` and [`SqlOuterJoinRuntimeState`](Joins/Positioning/JoinPositioning.prg) | Reuse the contexts across rows. Position sources before reading fields, preserve inherited NULLs and refresh correlated values when the outer row or group changes. |
 | Lookup | The join, DML or subquery consumer | Dispose an owned [hash lookup](Access/Hash/HashLookup.prg) after its last probe. [Adaptive lookup](Access/AdaptiveLookup.prg) owns its replacement hash. Consume borrowed matches before probing again. |
 | Temporary index | [`SqlCorrelationScope`](Subqueries/Correlation/CorrelationScope.prg) and [`SqlTemporaryIndexStore`](Access/Temporary/TemporaryIndexStore.prg) | Child scopes share the parent store. Consumers borrow a sorted index and keep their own bounds and match lists. The statement owns the storage budget and scratch files. |
-| Ordered scan attempt | [`SqlSelectIndexRows`](Select/Execution/OrderedRows.prg) and [`SqlResultCollector`](Results/OrderedResults.prg) | The walker tracks visits and the cutoff key. The collector owns projected rows and reusable tie slots. Discard provisional rows before a retry and restore the order on every exit. |
+| Ordered scan attempt | [`SqlSelectIndexRows`](Select/Execution/OrderedRows.prg) and [`SqlResultCollector`](Results/OrderedResults.prg) | The walker tracks visits and the cutoff key. The collector owns projected rows and reusable tie slots and discards provisional rows before a retry. The scan restores the order on every exit. |
 | Output | `SqlResultCollector`, `SqlResultWriter` and [`SqlOwnedCursor`](Storage/Cursors.prg) | Check the owning session and the actual RDD before closing a temporary cursor. Check target identity again before replacing it. A callback can reuse the same alias. |
 
 [`SqlStatementResources.Release`](Execution/StatementResources.prg) coordinates branch cleanup. [`SqlCleanup`](Runtime/Cleanup.prg) collects failures while independent cleanup actions continue. When the statement and cleanup both fail, report the statement error first and retain the cleanup errors. Consult [record positioning](Runtime/RecordPosition.prg) before changing restoration. For example, unordered `TOP` intentionally stops on the last returned row.
@@ -353,11 +353,11 @@ For index work, choose the scope that owns the state.
 
 ### SELECT
 
-For one branch, follow [`ExecuteSelect`](Select/Select.prg) into `ExecuteSelectCore`. The diagram shows an ordinary row scan. An ordered trial can fill the result buffer early, and an eligible aggregate can complete without visiting individual rows.
+[`SqlEngine.ExecuteSelect`](Select/Select.prg) owns the statement resources and dispatches UNION. Each individual branch gets a fresh `SqlSelectExecutionState`. Its `Execute` method acquires the sources and binds the destination before choosing ordinary or joined execution. The diagram shows an ordinary row scan. An ordered trial can fill the result buffer early, and an eligible aggregate can complete without visiting individual rows.
 
 ```mermaid
 sequenceDiagram
-    participant E as SqlEngine
+    participant E as SqlSelectExecutionState
     participant R as Sources
     participant S as Scan
     participant O as Results
@@ -394,11 +394,11 @@ sequenceDiagram
 ```
 
 1. **Acquire.** Validate subqueries, check expression stability and enter the source scopes. Bind the destination before doing work that could disturb an existing cursor.
-2. **Prepare.** [`PrepareSelectExecution`](Select/Preparation.prg) establishes correlation and projection metadata. `PrepareSelectInput` builds the join, aggregation and access plans. `SqlSelectWherePlan` holds predicate facts, the candidate clause, the executable predicate and any ordered probe. Known field types allow immediate cursor creation. Dynamic projections can defer it.
+2. **Prepare.** [`SqlSelectExecutionState.Prepare`](Select/Preparation.prg) establishes correlation and projection metadata. `PrepareSelectInput` builds the join, aggregation and access plans. `SqlSelectWherePlan` analyzes the predicate before direct field binding. Its `Bind` method then prepares subqueries, the candidate clause and the executable predicate. Known field types allow immediate cursor creation. Dynamic projections can defer it.
 3. **Choose the execution path.** [`ExecuteSelectPlan`](Select/Execution.prg) asks [`SqlOrderedExecution`](Select/Execution/OrderedTrial.prg) to handle ordered trials and select the final source. A successful TOP trial has already buffered its rows. An abandoned trial follows the [retry path](#three-paths-to-trace). Otherwise, `PrepareCandidateScan` handles count-only joins, direct aggregates and access diagnostics.
 4. **Qualify candidates.** [`SqlSelectScan.MoveNext`](Select/Execution/Scan.prg) advances the row source, selects the primary work area and calls `SqlRowQualification.Matches`. It keeps searching until a combination passes the remaining ON, WHERE and row-level HAVING checks. Only SQL TRUE qualifies. Keep FALSE and UNKNOWN distinct when composing expressions.
-5. **Consume rows.** `MaterializeSelectRows` accumulates groups, collects subquery values or projects rows for buffering or immediate output. [`SqlResultCollector.PrepareDistinct`](Results/OutputPlan.prg) chooses single-value or row tracking. `EmitAggregateRows` handles buffered and streaming groups. Each call to `MaterializeWithOrder` closes its scan in a `FINALLY` block, including on early return or read failure.
-6. **Finish the branch.** [`FinalizeSelectExecution`](Results/Output.prg) finishes buffered rows with TOP ties, validates a replacement target and releases branch sources. The writer verifies the cursor, replaces the target if needed, positions the result and sets the tally. On failure, close owned output and unwind the source scopes.
+5. **Consume rows.** `MaterializeSelectRows` accumulates groups, collects subquery values or projects rows for buffering or immediate output. [`SqlResultCollector.PrepareDistinct`](Results/ResultCollector.prg) chooses single-value or row tracking. `SqlResultCollector.EmitGroups` handles buffered and streaming groups. The collector keeps ordered rows across scan completion so the writer can resolve a deferred schema before sorting. Each call to `MaterializeWithOrder` closes its scan in a `FINALLY` block, including on early return or read failure.
+6. **Finish the branch.** [`FinalizeSelectExecution`](Select/Select.prg) finishes buffered rows with TOP ties, validates a replacement target and releases branch sources. The writer verifies the cursor, replaces the target if needed, positions the result and sets the tally. On failure, close owned output and unwind the source scopes.
 
 Direct subqueries bypass cursor publication. [`SqlSubqueryCollector.Complete`](Subqueries/Collector.prg) transfers collected values or checks scalar cardinality. A successful EXISTS can stop at the first qualifying row. [`SqlSubqueryCursorExecution.Complete`](Subqueries/CursorExecution.prg) then marks the result prepared.
 
@@ -406,11 +406,13 @@ Direct subqueries bypass cursor publication. [`SqlSubqueryCollector.Complete`](S
 
 ### Joins and subqueries
 
-[`ExecuteJoinedSelect`](Select/JoinedSelect.prg) handles outer joins, nested join groups and eligible flat hash joins. It calls [`BuildLeftJoinRows`](Joins/Execution/OuterRows.prg), which can prepare materialized rows or a streaming source. A prepared source owns its ON checks. Evaluating them again in the general row loop could repeat user code.
+[`ExecuteJoinedSelect`](Select/JoinedSelect.prg) handles outer joins, nested join groups and eligible flat hash joins. It calls [`SqlJoinExecution.ForSelect`](Joins/Execution/OuterRows.prg), which can prepare materialized rows or a streaming source. A prepared source owns its ON checks. Evaluating them again in the general row loop could repeat user code.
 
 [Predicate binding](Joins/Planning/Predicates.prg) compiles ON once and retains expressions that need correlated refresh. [`SqlJoinStep`](Joins/Execution/JoinStep.prg) records a match as soon as ON succeeds. A later WHERE rejection cannot turn that pair into an unmatched outer row. [Streaming eligibility](Joins/Planning/StreamingEligibility.prg) excludes ON checks that require correlated refresh or [work area snapshots](Joins/Positioning/JoinSnapshot.prg).
 
 [Join tuples](Joins/Execution/JoinTuples.prg) contain one record number per source, with zero for an unmatched source. [`SqlRowPosition`](Sources/RowAccess.prg) restores the relevant inputs before evaluation. A final step can send a tuple directly to a DML consumer. Copy a borrowed tuple before retaining it beyond the callback.
+
+The [join planner](Joins/Planning/JoinPlanning.prg) coordinates [candidate filtering](Joins/Planning/CandidatePlanning.prg), [streaming eligibility](Joins/Planning/StreamingEligibility.prg) and lookup selection. `SqlJoinLookupPlanner` binds shared keys and builds physical or hash lookups. `SqlJoinExecution.ForDml` preserves physical order and can send tuples directly to the write path. `ForSelect` may retry a reordered join once before any row has been emitted.
 
 A flat join can materialize a prefix before streaming later steps. `SqlFlatJoin` keeps the effective source order, bound predicates, first input and null-extension state together after any reordering. `MaterializeJoinStep` tracks unmatched rows and supports a final DML consumer. `DeferredJoinStep` captures its own source index and postpones lookup preparation until a left row is available. Keep [nested join groups](Joins/Execution/GroupedRows.prg) on their tree-based path.
 
@@ -422,7 +424,7 @@ sequenceDiagram
     participant S as Preparation
     participant Q as Inner execution
     participant R as Result store
-    O->>S: PrepareSubqueryExpression
+    O->>S: SqlSubqueryPreparation.PrepareExpression
     alt Reusable independent result
         S->>Q: Evaluate once
     else Correlated expression
@@ -438,6 +440,8 @@ sequenceDiagram
     end
     R-->>O: Supply the expression value
 ```
+
+[`SqlSubqueryPreparation`](Subqueries/Preparation.prg) walks expressions in evaluation order and shares the refresh, validation and deferral decisions for scalar, EXISTS, IN and quantified expressions. [Correlation analysis](Subqueries/SubqueryAnalysis.prg) identifies outer references. A validated scalar memo can answer a repeated key before validation. Only a completed evaluation may populate the memo.
 
 [Eligibility](Subqueries/Eligibility.prg) governs which evaluations may be skipped, shared or moved. Preserve scalar cardinality errors, empty sets, NULL-sensitive membership and the evaluation order of volatile expressions. [Correlation scans](Subqueries/Correlation/CorrelationScan.prg) and specialized probes must respect the enclosing scope. A nested SELECT is a separate query even when it reads the same physical table. [Projection conversions](Results/Projections.prg) apply a scalar's declared scale before it leaves the SELECT. UNION converts each branch before deduplication, then applies the merged field definition. [Subquery output](Metadata/ScalarInference.prg) preserves row-dependent membership precision and variable text length across cursor and in-memory paths.
 
@@ -475,7 +479,7 @@ sequenceDiagram
 
 [`SqlFunctionInference`](Metadata/FunctionInference.prg) uses the caller's aliases, derived tables, subquery results and schema cache. Conditions in IIF and ICASE do not supply result types. SUM and AVG use scalar operand inference for both the output field and the choice of Currency accumulation. Keep the runtime fallback for projections whose metadata cannot be known before reading a value. Test both populated and empty results.
 
-[`SqlCursorSchema`](Results/Schema.prg) supplies typed field metadata to SELECT, subqueries, DDL and storage. [`SqlCursor.AppendResult`](Storage/Cursors.prg) applies the target field conversions and writes the row. The legacy `SqlEngine.AppendSelectResult` overload adapts array schemas at the compatibility boundary.
+[`SqlCursorSchema`](Results/Schema.prg) supplies typed field metadata to SELECT, subqueries, DDL and storage. [`SqlCursor.AppendResult`](Storage/Cursors.prg) applies the target field conversions and writes the row. The [legacy `SqlEngine.AppendSelectResult` overload](Results/Schema.prg) adapts array schemas at the compatibility boundary.
 
 ```mermaid
 sequenceDiagram

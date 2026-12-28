@@ -16,8 +16,8 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
+    INTERNAL STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
         aliasScope AS SqlAliasScope) AS SqlMultiTableWhereCandidates
@@ -118,7 +118,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN leftBitmap != NULL .AND. rightBitmap != NULL
 
-    INTERNAL STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+    PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS IDictionary<STRING,STRING>, plan AS SqlSelectWherePlan, candidates AS SqlMultiTableWhereCandidates, ;
         rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL

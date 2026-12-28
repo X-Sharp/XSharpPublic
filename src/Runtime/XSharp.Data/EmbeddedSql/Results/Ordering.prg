@@ -173,7 +173,7 @@ INTERNAL SEALED CLASS SqlTopRows
         RETURN
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL PARTIAL CLASS SqlSelectOutputPlan
     // The sort comparer reads every slot, including when testing the TOP cutoff.
     PRIVATE STATIC METHOD CanShareSortValues(ordinals AS INT[], columnCount AS INT) AS LOGIC
         IF ordinals:Length != columnCount

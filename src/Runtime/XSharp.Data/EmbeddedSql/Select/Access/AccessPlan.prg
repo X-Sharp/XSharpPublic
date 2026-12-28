@@ -104,7 +104,7 @@ INTERNAL STRUCTURE SqlAccessSelection
         RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
 END STRUCTURE
 
-INTERNAL STATIC CLASS SqlSelectAccessPlanner
+INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
 
     INTERNAL STATIC METHOD Prepare(state AS SqlSelectExecutionState, effectiveAliases AS SqlAliasScope, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, retry := FALSE AS LOGIC) AS SqlSelectAccessPlan
@@ -211,7 +211,7 @@ INTERNAL STATIC CLASS SqlSelectAccessPlanner
         ELSEIF state:JoinPlan:Cursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, state:JoinPlan:Cursor}
         ELSEIF selection:FullCandidate .AND. ;
-               SqlEngine.TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
+               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
             selection:Strategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.

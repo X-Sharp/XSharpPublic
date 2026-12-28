@@ -20,7 +20,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 /// Bound projection and ordering configuration for one SELECT branch.
-INTERNAL CLASS SqlSelectOutputPlan
+INTERNAL PARTIAL CLASS SqlSelectOutputPlan
     INTERNAL INITONLY Writer := SqlResultWriter{} AS SqlResultWriter
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL HasDynamicProjections AS LOGIC
@@ -80,24 +80,27 @@ INTERNAL CLASS SqlSelectOutputPlan
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
         RETURN Math.Min(total, Math.Max(0, count))
 
-END CLASS
-
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD BindSelectTarget(state AS SqlSelectExecutionState) AS VOID
-        VAR writer := state:OutputPlan:Writer
-        writer:ResultTable := SelectResultAlias(state:SelectContext)
+    INTERNAL METHOD BindTarget(query AS FoxSelectContext, tables AS IList<STRING>) AS VOID
+        VAR writer := SELF:Writer
+        writer:ResultTable := SqlEngine.SelectResultAlias(query)
         writer:OriginalCursor := SqlOwnedCursor{SqlWorkarea.TryGetRdd(writer:ResultTable)}
-        writer:SelfReplacing := SqlSourceBinding.ContainsName(state:TableNames, writer:ResultTable)
+        writer:SelfReplacing := SqlSourceBinding.ContainsName(tables, writer:ResultTable)
         writer:WriteAlias := IIF(writer:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), writer:ResultTable)
         RETURN
 
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(state AS SqlSelectExecutionState, ;
+    PRIVATE METHOD CompileProjectionEvaluators(context AS SqlExpressionEvaluationContext) AS VOID
+        FOREACH VAR projection IN SELF:Projections
+            projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
+            projection:Evaluator:ValidateProjection()
+        NEXT
+        RETURN
+
+    INTERNAL METHOD Prepare(state AS SqlSelectExecutionState, ;
         expressionContext AS SqlExpressionEvaluationContext) AS VOID
         VAR selectCtx := state:SelectContext
-        VAR plan := state:OutputPlan
-        VAR projections := plan:Projections
+        VAR projections := SELF:Projections
         IF !state:AggregateMode
-            CompileProjectionEvaluators(projections, expressionContext)
+            SELF:CompileProjectionEvaluators(expressionContext)
         ENDIF
         LOCAL dynamicCount := 0 AS INT
         FOREACH VAR projection IN projections
@@ -105,18 +108,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 dynamicCount++
             ENDIF
         NEXT
-        plan:Writer:UnresolvedDynamicCount := dynamicCount
-        plan:HasDynamicProjections := dynamicCount > 0
-        IF plan:HasDynamicProjections
-            plan:Writer:DynamicProjections := projections
-            plan:Writer:PendingDynamicRows := SqlValueRows{}
+        SELF:Writer:UnresolvedDynamicCount := dynamicCount
+        SELF:HasDynamicProjections := dynamicCount > 0
+        IF SELF:HasDynamicProjections
+            SELF:Writer:DynamicProjections := projections
+            SELF:Writer:PendingDynamicRows := SqlValueRows{}
         ENDIF
         IF selectCtx:IsDistinct
             // Capture collation before evaluating TOP, even when the set is built later.
-            plan:DistinctComparer := SqlEqualityKeyComparer{}
+            SELF:DistinctComparer := SqlEqualityKeyComparer{}
         ENDIF
 
-        EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
+        EvaluateTopSpecification(selectCtx, expressionContext, OUT SELF:MaxRecords, OUT SELF:TopPercent, OUT SELF:TopPercentValue)
 
         // Compile grouped expressions after aggregate input sharing has finalized the slots.
         // TOP belongs to the source scope and must be checked before ORDER BY.
@@ -131,27 +134,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
         ENDIF
         IF state:AggregateMode
-            CompileProjectionEvaluators(projections, expressionContext)
+            SELF:CompileProjectionEvaluators(expressionContext)
         ENDIF
-        plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
-        plan:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
-        plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        plan:Collector:Initialize(plan:IsDistinct .OR. state:AggregateMode)
-        IF plan:HasOrderBy
+        SELF:HasOrderBy := selectCtx:OrderByClause:Count > 0
+        SELF:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
+        SELF:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
+        SELF:Collector:Initialize(SELF:IsDistinct .OR. state:AggregateMode)
+        IF SELF:HasOrderBy
             expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
                 VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections, selectCtx:TableAliases)
-                plan:OrderProjectionIndices[orderIndex + 1] := projIdx
+                SELF:OrderProjectionIndices[orderIndex + 1] := projIdx
                 IF projIdx > 0
-                    plan:OrderCodeBlocks:Add(NULL)
+                    SELF:OrderCodeBlocks:Add(NULL)
                 ELSE
-                    ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
-                    plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
+                    SqlEngine.ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
+                    SELF:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
                         orderItem:Expression, expressionContext))
                 ENDIF
             NEXT
-            plan:ShareSortValues := CanShareSortValues(plan:OrderProjectionIndices, projections:Count)
+            SELF:ShareSortValues := CanShareSortValues(SELF:OrderProjectionIndices, projections:Count)
             expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
         ENDIF
         RETURN

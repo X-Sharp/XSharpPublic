@@ -188,7 +188,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareGroupCorrelations(state AS SqlSelectExecutionState) AS VOID
+    INTERNAL STATIC METHOD PrepareGroupCorrelations(state AS SqlSelectExecutionState) AS VOID
         VAR query := state:SelectContext
         FOREACH VAR expression IN query:SelectList
             RegisterGroupSubqueries(state, expression)

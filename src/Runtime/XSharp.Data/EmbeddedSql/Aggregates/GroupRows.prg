@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
+    INTERNAL STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
         VAR bounded := state:OutputPlan:Collector:HasTopRows

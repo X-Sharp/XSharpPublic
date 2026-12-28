@@ -19,23 +19,23 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ExecuteSelectPlan(state AS SqlSelectExecutionState, aliasScope AS SqlAliasScope, ;
+INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
+    PRIVATE METHOD ExecuteSelectPlan(aliasScope AS SqlAliasScope, ;
         subquery AS SqlSubqueryCursorExecution) AS VOID
-        VAR outcome := SqlOrderedExecution.PrepareSelectOrder(state, aliasScope, subquery)
+        VAR outcome := SqlOrderedExecution.PrepareSelectOrder(SELF, aliasScope, subquery)
         IF outcome == SqlOrderedOutcome.TopBuffered
             RETURN
         ENDIF
-        VAR indexedOrder := state:AccessPlan:RowSource ASTYPE ISqlOrderedAccess
-        MaterializeWithOrder(state, subquery, indexedOrder, outcome == SqlOrderedOutcome.AggregateReady)
+        VAR indexedOrder := SELF:AccessPlan:RowSource ASTYPE ISqlOrderedAccess
+        SELF:MaterializeWithOrder(subquery, indexedOrder, outcome == SqlOrderedOutcome.AggregateReady)
         RETURN
 
-    INTERNAL STATIC METHOD MaterializeWithOrder(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+    INTERNAL METHOD MaterializeWithOrder(subquery AS SqlSubqueryCursorExecution, ;
         indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
-        VAR scan := SqlSelectScan{state:AccessPlan:RowSource}
+        VAR scan := SqlSelectScan{SELF:AccessPlan:RowSource}
         LOCAL readFailure := NULL AS Exception
         TRY
-            MaterializeSelectRows(state, subquery, indexedOrder, aggregateReady, REF scan)
+            SELF:MaterializeSelectRows(subquery, indexedOrder, aggregateReady, REF scan)
         CATCH failure AS Exception
             readFailure := failure
             THROW
@@ -44,45 +44,45 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD PrepareCandidateScan(state AS SqlSelectExecutionState, aggregateReady AS LOGIC, ;
+    PRIVATE METHOD PrepareCandidateScan(aggregateReady AS LOGIC, ;
         countCursor AS SqlTwoTableJoinCursor, indexedOrder AS ISqlOrderedAccess) AS LOGIC
-        VAR aggregationContext := state:AggregationContext
+        VAR aggregationContext := SELF:AggregationContext
         VAR continueProcessing := !aggregateReady
         IF countCursor != NULL
             aggregationContext:Store:Rows[0]:CountRowsOnly := TRUE
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinCountPlans)
         ENDIF
-        IF continueProcessing .AND. state:AggregateMode .AND. aggregationContext:Direct:CanReadDirect .AND. ;
-           !state:ChildCorrelationScope:HasVolatileExpressions
-            IF aggregationContext:Direct:CountOnly .OR. state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
-                aggregationContext:DirectAccess:ExactBitmap := state:AccessPlan:ExactBitmap
+        IF continueProcessing .AND. SELF:AggregateMode .AND. aggregationContext:Direct:CanReadDirect .AND. ;
+           !SELF:ChildCorrelationScope:HasVolatileExpressions
+            IF aggregationContext:Direct:CountOnly .OR. SELF:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
+                aggregationContext:DirectAccess:ExactBitmap := SELF:AccessPlan:ExactBitmap
             ENDIF
-            continueProcessing := !TryReadDirectAggregate(state:SelectContext, aggregationContext, ;
-                aggregationContext:Store:Rows[0], state:WherePlan:Facts)
+            continueProcessing := !SqlEngine.TryReadDirectAggregate(SELF:SelectContext, aggregationContext, ;
+                aggregationContext:Store:Rows[0], SELF:WherePlan:Facts)
         ENDIF
-        IF indexedOrder == NULL .AND. (continueProcessing .OR. state:AccessPlan:ExactBitmap != NULL)
-            SqlOptimizationDiagnostics.RecordSelectAccessPlan(state:AccessPlan)
+        IF indexedOrder == NULL .AND. (continueProcessing .OR. SELF:AccessPlan:ExactBitmap != NULL)
+            SqlOptimizationDiagnostics.RecordSelectAccessPlan(SELF:AccessPlan)
         ENDIF
         RETURN continueProcessing
 
-    PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
+    PRIVATE METHOD MaterializeSelectRows(subquery AS SqlSubqueryCursorExecution, ;
         indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC, scan REF SqlSelectScan) AS VOID
-        LOCAL tableNames := state:TableNames AS IList<STRING>
-        LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
+        LOCAL tableNames := SELF:TableNames AS IList<STRING>
+        LOCAL outputPlan := SELF:OutputPlan AS SqlSelectOutputPlan
         LOCAL writeRdd := outputPlan:Writer:WriteRdd AS IRdd
         VAR collector := outputPlan:Collector
-        VAR bufferRows := outputPlan:Collector:BufferRows
+        VAR bufferRows := collector:BufferRows
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
-        LOCAL aggregationContext := state:AggregationContext AS SqlAggregateExecution
-        LOCAL aggregateMode := state:AggregateMode AS LOGIC
+        LOCAL aggregationContext := SELF:AggregationContext AS SqlAggregateExecution
+        LOCAL aggregateMode := SELF:AggregateMode AS LOGIC
         LOCAL recordCount := 0 AS DWORD
-        scan:Bind(state)
+        scan:Bind(SELF)
         USING VAR distinctKeys := collector:PrepareDistinct(outputPlan, aggregateMode)
         scan:SelectPrimary(tableNames)
         scan:Subquery := SqlSubqueryCollector{subquery}
 
-        VAR countCursor := IIF(state:JoinPlan:Cursor?:CountOnly == TRUE, state:JoinPlan:Cursor, NULL)
-        VAR continueProcessing := PrepareCandidateScan(state, aggregateReady, countCursor, indexedOrder)
+        VAR countCursor := IIF(SELF:JoinPlan:Cursor?:CountOnly == TRUE, SELF:JoinPlan:Cursor, NULL)
+        VAR continueProcessing := SELF:PrepareCandidateScan(aggregateReady, countCursor, indexedOrder)
         DO WHILE continueProcessing .AND. scan:MoveNext()
             IF scan:Subquery:ExistsOnly
                 subquery:Result:HasRows := TRUE
@@ -93,18 +93,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 aggregationContext:Store:Rows[0]:InputCount += countCursor:MatchCount
                 LOOP
             ELSEIF aggregateMode
-                aggregationContext:AccumulateRow(tableNames, state:OuterJoinState)
+                aggregationContext:AccumulateRow(tableNames, SELF:OuterJoinState)
                 LOOP
             ENDIF
 
-            IF !collector:TryProject(state, indexedOrder, writeRdd != NULL .OR. subquery != NULL, ;
+            IF !collector:TryProject(SELF, indexedOrder, writeRdd != NULL .OR. subquery != NULL, ;
                 OUT VAR sourceValues, OUT VAR tieRow)
                 LOOP
             ENDIF
             IF subquery != NULL
                 scan:Subquery:Add(sourceValues[1], recordCount)
             ELSEIF bufferRows
-                collector:Buffer(state, indexedOrder, sourceValues, recordCount)
+                collector:Buffer(SELF, indexedOrder, sourceValues, recordCount)
             ELSEIF tieRow == NULL
                 outputPlan:Writer:Emit(sourceValues, scan:PrimaryArea, REF writeRdd)
             ENDIF
@@ -117,11 +117,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         scan:Release()
         IF indexedOrder != NULL .AND. !bufferRows
-            collector:FlushTies(state)
+            collector:FlushTies(SELF)
         ELSEIF subquery != NULL
             scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode
-            collector:EmitGroups(outputPlan, ProjectSelectAggregationRows(state))
+            collector:EmitGroups(outputPlan, SqlEngine.ProjectSelectAggregationRows(SELF))
         ENDIF
         RETURN
 

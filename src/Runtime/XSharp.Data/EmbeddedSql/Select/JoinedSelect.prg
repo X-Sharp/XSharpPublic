@@ -16,13 +16,12 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ExecuteJoinedSelect(state AS SqlSelectExecutionState, workAreaSnapshot AS Dictionary<STRING,LONG>, ;
-        outerScope AS SqlCorrelationScope, resolvedLongFieldNames AS List<STRING>, ;
-        subquery AS SqlSubqueryCursorExecution, hasVolatileExpressions AS LOGIC) AS VOID
-        VAR source := state:SelectContext
+INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
+    PRIVATE METHOD ExecuteJoinedSelect(workAreaSnapshot AS Dictionary<STRING,LONG>, subquery AS SqlSubqueryCursorExecution) AS VOID
+        VAR outerScope := SELF:_outerScope
+        VAR source := SELF:SelectContext
         VAR inheritedNullTables := outerScope?:BuildInheritedNullExtendedTables(source:TableList)
-        VAR resultAlias := state:OutputPlan:Writer:ResultTable
+        VAR resultAlias := SELF:OutputPlan:Writer:ResultTable
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
             VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}
@@ -33,33 +32,33 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
            !source:HasNestedJoinGroups
             VAR directScope := SqlAliasScope{source:TableAliases}
-            IF SqlOptimizationEligibility.CanBindSelectFields(source, state:TableNames, directScope)
+            IF SqlOptimizationEligibility.CanBindSelectFields(source, SELF:TableNames, directScope)
                 runtimeState:DirectFieldScope := directScope
             ENDIF
         ENDIF
-        VAR rows := SqlJoinExecution.ForSelect(source, runtimeState, outerScope, stream, hasVolatileExpressions)
+        VAR rows := SqlJoinExecution.ForSelect(source, runtimeState, outerScope, stream, SELF:_volatile)
         IF rows != NULL
-            runtimeState:OuterJoinRows := SqlSelectOuterRows{state:TableNames, runtimeState, rows}
+            runtimeState:OuterJoinRows := SqlSelectOuterRows{SELF:TableNames, runtimeState, rows}
         ELSE
             runtimeState:ResetNullState(source:TableList)
         ENDIF
 
         // ON callbacks may change work areas or replace the destination. Rebind
         // after join preparation while the original source owner remains alive.
-        state:SelectContext := source
-        state:OuterJoinState := runtimeState
-        state:HasOuterJoin := HasOuterJoin(source)
-        state:HasStarSelection := ContainsWildcardSelection(source:SelectList)
-        state:SourceSet := SqlSelectSourceSet.OpenAll(source:TableList)
+        SELF:SelectContext := source
+        SELF:OuterJoinState := runtimeState
+        SELF:HasOuterJoin := SqlEngine.HasOuterJoin(source)
+        SELF:HasStarSelection := SqlEngine.ContainsWildcardSelection(source:SelectList)
+        SELF:SourceSet := SqlSelectSourceSet.OpenAll(source:TableList)
         LOCAL executionFailure := NULL AS Exception
         TRY
-            BindSelectTarget(state)
-            ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, FALSE)
+            SELF:OutputPlan:BindTarget(SELF:SelectContext, SELF:TableNames)
+            SELF:ExecutePreparedSelect(subquery, FALSE)
         CATCH failure AS Exception
             executionFailure := failure
             THROW
         FINALLY
-            state:SourceSet:CloseNewlyOpenedSources(executionFailure)
+            SELF:SourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
         IF subquery == NULL .OR. !subquery:Result:Execution:IsPrepared
             DbSelectArea(resultAlias)

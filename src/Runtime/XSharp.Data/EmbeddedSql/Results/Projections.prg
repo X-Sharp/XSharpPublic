@@ -198,7 +198,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN binding
 
-    PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+    INTERNAL STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         fieldList OUT SqlFieldDefinition[], subqueryResults AS SqlSubqueryResultStore, ;
         effectiveAliases AS SqlAliasScope, projectionRefresh AS LOGIC[], ;
         nullExtendedTables AS Dictionary<STRING,LOGIC>, subquery AS SqlSubqueryCursorExecution, ;
@@ -389,14 +389,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         RETURN SqlFieldDefinition{projection:OutputName, "C", 50, 0, outputAlias, defaultFlags}
-
-    PRIVATE STATIC METHOD CompileProjectionEvaluators(projections AS IList<SqlSelectProjection>, ;
-        context AS SqlExpressionEvaluationContext) AS VOID
-        FOREACH VAR projection IN projections
-            projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
-            projection:Evaluator:ValidateProjection()
-        NEXT
-        RETURN
 END CLASS
 
 END NAMESPACE

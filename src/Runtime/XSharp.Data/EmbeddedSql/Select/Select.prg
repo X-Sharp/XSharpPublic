@@ -19,30 +19,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-/// State shared by SELECT row materialization and result finalization.
-INTERNAL CLASS SqlSelectExecutionState
-    INTERNAL SelectContext AS FoxSelectContext
-    INTERNAL HasOuterJoin AS LOGIC
-    INTERNAL HasStarSelection AS LOGIC
-    INTERNAL OuterJoinState AS SqlOuterJoinRuntimeState
-    INTERNAL ChildCorrelationScope AS SqlCorrelationScope
-    INTERNAL SourceSet AS SqlSelectSourceSet
-    INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
-    INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
-    INTERNAL SubqueryResults AS SqlSubqueryResultStore
-    INTERNAL SubqueryOutput AS SqlSubqueryCursorExecution
-    INTERNAL WherePlan AS SqlSelectWherePlan
-    INTERNAL JoinPlan AS SqlSelectJoinPlan
-    INTERNAL AccessPlan AS SqlSelectAccessPlan
-    INTERNAL OutputPlan AS SqlSelectOutputPlan
-    INTERNAL AggregationContext AS SqlAggregateExecution
-    INTERNAL PROPERTY AggregateMode AS LOGIC GET SELF:AggregationContext != NULL
-    INTERNAL GroupScope AS SqlGroupEvaluationScope
-    INTERNAL PROPERTY HasRowHaving AS LOGIC GET !SELF:AggregateMode .AND. SELF:HavingCodeBlock != NULL
-    INTERNAL HavingNeedsSubqueryRefresh AS LOGIC
-    INTERNAL HavingCodeBlock AS SqlExpressionPlan
-END CLASS
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     STATIC METHOD ParseSqlSelect(sCommand AS STRING) AS FoxSelectContext
@@ -84,96 +60,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
             ENDIF
-            VAR state := SqlSelectExecutionState{}{SelectContext := selectCtx, SubqueryOutput := subquery, OutputPlan := options:UnionOutput}
             IF subquery != NULL .AND. !SqlOptimizationEligibility.CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
             ENDIF
             VAR hasVolatileExpressions := outerScope?:HasVolatileExpressions == TRUE .OR. ;
                 !SqlExpressionSafety.HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             resources:Derived:Materialize("DT", TRUE)
-            IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
-                resources:Sources:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
+            IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
+                SqlUnionExecution.Execute(selectCtx, options:Subquery, outerScope, options:LongNames)
+                RETURN
             ENDIF
-            ExecuteSelectCore(state, subquery, resources:Sources, outerScope, ;
-                options:LongNames, hasVolatileExpressions, rootSelect)
+            resources:Sources:OpenDuplicateSources(outerScope?:CollectAllTableNames(), outerScope == NULL .OR. !outerScope:IsDml)
+            VAR branch := SqlSelectExecutionState{selectCtx, options, resources:Sources, hasVolatileExpressions}
+            branch:Execute(subquery, rootSelect)
         CATCH failure AS Exception
             statementFailure := failure
             resources:Area:Restore()
             THROW
         FINALLY
             resources:Release(statementFailure, FALSE)
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD ExecuteSelectCore(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        sourceWorkAreaScope AS SqlSourceWorkAreaScope, outerScope AS SqlCorrelationScope, ;
-        resolvedLongFieldNames AS List<STRING>, hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
-        VAR selectCtx := state:SelectContext
-        IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
-            SqlUnionExecution.Execute(selectCtx, state:SubqueryOutput, outerScope, resolvedLongFieldNames)
-            RETURN
-        ENDIF
-
-        LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
-        LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
-        IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
-           EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
-            workAreaSnapshot := SqlJoinSnapshot.Capture(selectCtx)
-        ENDIF
-
-        IF selectCtx:TableList:Count == 0
-            THROW Error{"No tables specified in SELECT statement"}
-        ENDIF
-
-        state:HasOuterJoin := hasOuterJoin
-        state:HasStarSelection := ContainsWildcardSelection(selectCtx:SelectList)
-        state:SourceWorkAreaScope := sourceWorkAreaScope
-        state:OutputPlan ??= SqlSelectOutputPlan{}
-        VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
-        state:SourceSet := sources
-        LOCAL executionFailure := NULL AS Exception
-        TRY
-            VAR scope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? sourceWorkAreaScope }
-            ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
-            // Plans built with only the inner aliases cannot resolve fixed work-area fields.
-            IF sourceWorkAreaScope:WorkAreaFields != NULL
-                hasVolatileExpressions := TRUE
-            ENDIF
-            BindSelectTarget(state)
-            IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
-               (!hasVolatileExpressions .AND. SqlJoinPlanner.HasPotentialFlatHashJoin(selectCtx, outerScope))
-                ExecuteJoinedSelect(state, workAreaSnapshot, outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
-            ELSE
-                ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, rootSelect)
-            ENDIF
-        CATCH failure AS Exception
-            executionFailure := failure
-            THROW
-        FINALLY
-            sources:CloseNewlyOpenedSources(executionFailure)
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD ExecutePreparedSelect(state AS SqlSelectExecutionState, subquery AS SqlSubqueryCursorExecution, ;
-        outerScope AS SqlCorrelationScope, resolvedLongFieldNames AS List<STRING>, ;
-        hasVolatileExpressions AS LOGIC, rootSelect AS LOGIC) AS VOID
-        VAR outerJoinState := state:OuterJoinState
-        TRY
-            VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{state:SelectContext:TableAliases, outerScope?:AliasScope}
-            IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
-                state:SelectContext := SqlSubqueryEligibility.PrepareExistsSelect(state:SelectContext, aliasScope, REF subquery)
-            ENDIF
-            PrepareSelectExecution(state, aliasScope, REF subquery, outerScope, resolvedLongFieldNames, ;
-                hasVolatileExpressions, rootSelect)
-            ExecuteSelectPlan(state, aliasScope, subquery)
-            IF subquery != NULL
-                subquery:Complete()
-            ELSE
-                FinalizeSelectExecution(state)
-            ENDIF
-        CATCH failure AS Exception
-            state:OutputPlan?:Writer:CloseFailed(failure)
-            THROW
         END TRY
         RETURN
 
@@ -187,7 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD ContainsWildcardSelection(selectList AS IList<SqlExpressionContext>) AS LOGIC
+    INTERNAL STATIC METHOD ContainsWildcardSelection(selectList AS IList<SqlExpressionContext>) AS LOGIC
         FOR LOCAL idx := 0 AS INT TO selectList:Count - 1
             IF selectList[idx] IS SqlWildcardExpressionContext
                 RETURN TRUE
@@ -226,6 +131,116 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN branch
 
+END CLASS
+
+/// Owns the plans, bindings and results of one execution of a SELECT branch.
+INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
+    INTERNAL SelectContext AS FoxSelectContext
+    PRIVATE HasOuterJoin AS LOGIC
+    PRIVATE HasStarSelection AS LOGIC
+    INTERNAL OuterJoinState AS SqlOuterJoinRuntimeState
+    INTERNAL ChildCorrelationScope AS SqlCorrelationScope
+    PRIVATE SourceSet AS SqlSelectSourceSet
+    PRIVATE INITONLY SourceWorkAreaScope AS SqlSourceWorkAreaScope
+    INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
+    INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    PRIVATE INITONLY SubqueryOutput AS SqlSubqueryCursorExecution
+    INTERNAL WherePlan AS SqlSelectWherePlan
+    INTERNAL JoinPlan AS SqlSelectJoinPlan
+    INTERNAL AccessPlan AS SqlSelectAccessPlan
+    INTERNAL INITONLY OutputPlan AS SqlSelectOutputPlan
+    INTERNAL AggregationContext AS SqlAggregateExecution
+    INTERNAL PROPERTY AggregateMode AS LOGIC GET SELF:AggregationContext != NULL
+    INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL PROPERTY HasRowHaving AS LOGIC GET !SELF:AggregateMode .AND. SELF:HavingCodeBlock != NULL
+    INTERNAL HavingNeedsSubqueryRefresh AS LOGIC
+    INTERNAL HavingCodeBlock AS SqlExpressionPlan
+
+    PRIVATE INITONLY _outerScope AS SqlCorrelationScope
+    PRIVATE INITONLY _longNames AS List<STRING>
+    PRIVATE _volatile AS LOGIC
+
+    INTERNAL CONSTRUCTOR(query AS FoxSelectContext, options AS SqlNestedSelectOptions, ;
+        sources AS SqlSourceWorkAreaScope, volatileExpressions AS LOGIC)
+        SELF:SelectContext := query
+        SELF:SourceWorkAreaScope := sources
+        // Keep the requested output even if direct delivery falls back to a cursor.
+        SELF:SubqueryOutput := options:Subquery
+        SELF:OutputPlan := options:UnionOutput ?? SqlSelectOutputPlan{}
+        SELF:_outerScope := options:OuterScope
+        SELF:_longNames := options:LongNames
+        SELF:_volatile := volatileExpressions
+
+    INTERNAL METHOD Execute(subquery AS SqlSubqueryCursorExecution, rootSelect AS LOGIC) AS VOID
+        VAR selectCtx := SELF:SelectContext
+        VAR outerScope := SELF:_outerScope
+        LOCAL hasOuterJoin := SqlEngine.HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
+        IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
+           EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
+            workAreaSnapshot := SqlJoinSnapshot.Capture(selectCtx)
+        ENDIF
+
+        IF selectCtx:TableList:Count == 0
+            THROW Error{"No tables specified in SELECT statement"}
+        ENDIF
+
+        SELF:HasOuterJoin := hasOuterJoin
+        SELF:HasStarSelection := SqlEngine.ContainsWildcardSelection(selectCtx:SelectList)
+        VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
+        SELF:SourceSet := sources
+        LOCAL executionFailure := NULL AS Exception
+        TRY
+            VAR scope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? SELF:SourceWorkAreaScope }
+            SqlEngine.ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
+            // Plans built with only the inner aliases cannot resolve fixed work-area fields.
+            IF SELF:SourceWorkAreaScope:WorkAreaFields != NULL
+                SELF:_volatile := TRUE
+            ENDIF
+            SELF:OutputPlan:BindTarget(SELF:SelectContext, SELF:TableNames)
+            IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
+               (!SELF:_volatile .AND. SqlJoinPlanner.HasPotentialFlatHashJoin(selectCtx, outerScope))
+                SELF:ExecuteJoinedSelect(workAreaSnapshot, subquery)
+            ELSE
+                SELF:ExecutePreparedSelect(subquery, rootSelect)
+            ENDIF
+        CATCH failure AS Exception
+            executionFailure := failure
+            THROW
+        FINALLY
+            sources:CloseNewlyOpenedSources(executionFailure)
+        END TRY
+        RETURN
+
+    PRIVATE METHOD ExecutePreparedSelect(subquery AS SqlSubqueryCursorExecution, rootSelect AS LOGIC) AS VOID
+        VAR outerJoinState := SELF:OuterJoinState
+        TRY
+            VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{SELF:SelectContext:TableAliases, SELF:_outerScope?:AliasScope}
+            IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
+                SELF:SelectContext := SqlSubqueryEligibility.PrepareExistsSelect(SELF:SelectContext, aliasScope, REF subquery)
+            ENDIF
+            SELF:Prepare(aliasScope, REF subquery, rootSelect)
+            SELF:ExecuteSelectPlan(aliasScope, subquery)
+            IF subquery != NULL
+                subquery:Complete()
+            ELSE
+                SELF:FinalizeSelectExecution()
+            ENDIF
+        CATCH failure AS Exception
+            SELF:OutputPlan:Writer:CloseFailed(failure)
+            THROW
+        END TRY
+        RETURN
+
+    PRIVATE METHOD FinalizeSelectExecution() AS VOID
+        VAR outputPlan := SELF:OutputPlan
+        outputPlan:Collector:Finish(outputPlan, SELF:SelectContext:OrderByClause, SELF:AccessPlan:RowSource IS ISqlOrderedAccess)
+        outputPlan:Writer:ValidateReplacement()
+        SELF:SourceSet:CloseNewlyOpenedSources()
+        SELF:SourceWorkAreaScope?:Dispose()
+
+        outputPlan:Writer:Publish()
+        RETURN
 END CLASS
 
 END NAMESPACE

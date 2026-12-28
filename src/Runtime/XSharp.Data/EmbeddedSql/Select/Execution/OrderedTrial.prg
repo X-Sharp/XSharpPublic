@@ -66,7 +66,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         state:OutputPlan:Collector:BeginTrial()
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
-            SqlEngine.MaterializeWithOrder(state, NULL, rows, FALSE)
+            state:MaterializeWithOrder(NULL, rows, FALSE)
             RETURN !rows:Abandoned
         })
         IF !success

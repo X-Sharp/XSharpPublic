@@ -15,7 +15,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Bind names after opening the sources, before an empty scan or a short-circuit
     // can hide a missing column. Do not evaluate the expressions themselves.
-    PRIVATE STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope, ;
         unusedProjection := FALSE AS LOGIC) AS VOID
         FOREACH VAR item IN query:SelectList
             ValidateColumns(item, scope, NULL, TRUE)

@@ -46,6 +46,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReuseGroupedBranch(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR reuse_src (id I, grp I)
+                INSERT INTO reuse_src VALUES (1, 1)
+                INSERT INTO reuse_src VALUES (2, 1)
+                VAR sql := "SELECT TOP 1 grp, COUNT(*) AS hits FROM reuse_src WHERE id > 0 " + ;
+                    "GROUP BY grp HAVING COUNT(*) > 1 ORDER BY hits DESC INTO CURSOR reuse_out"
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                FOR VAR pass := 1 TO 3
+                    DbSelectArea("reuse_src")
+                    DbGoTo(2)
+                    FieldPut(2, IIF(pass == 2, 2, 1))
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(IIF(pass == 2, 0u, 1u), sql, TRUE, IIF(pass == 2, {}, {{1,2}}))
+                    DbSelectArea("reuse_src")
+                    Check.Equal(2, (INT)RecNo())
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ReuseNestedBranches(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR nb_src (id I)

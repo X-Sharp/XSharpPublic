@@ -253,7 +253,7 @@ Folder names describe responsibilities independently of namespace. For example, 
 | [Dml](Dml/) | Resolve targets and plan source access for UPDATE and DELETE. | [`SqlDmlPlan`](Dml/Dml.prg), [`SqlDmlSources`](Dml/Execution/SourceMatches.prg), [Source planning](Dml/Planning/SourcePlanning.prg), [Predicates](Dml/Planning/Predicates.prg), [Joined candidates](Dml/Planning/CandidatePlanning.prg) |
 | [Dml](Dml/) | Check visibility, find the first qualifying source and protect each write. The source planner gives the join its own branch when candidate restrictions differ from WHERE. UPDATE and DELETE own write timing and position restoration. | [`SqlDmlTargetMatcher`](Dml/Execution/TargetMatcher.prg), [`SqlWriteTarget`](Dml/Execution/WriteTarget.prg), [UPDATE](Dml/Execution/Update.prg), [DELETE](Dml/Execution/Delete.prg) |
 | [Dml](Dml/) | Prepare INSERT input, map columns and append rows. | [INSERT](Dml/Insert/Insert.prg), [Input forms](Dml/Insert/InputBinding.prg), [`SqlInsertWriter`](Dml/Insert/Writer.prg) |
-| [Ddl](Ddl/) | Validate keys and constraints and coordinate schema changes. | [CREATE](Ddl/Create.prg), [ALTER](Ddl/Alter.prg), [DROP](Ddl/Drop.prg), [Constraints](Ddl/Constraints.prg) |
+| [Ddl](Ddl/) | Validate keys and constraints and coordinate schema changes. | [CREATE](Ddl/Create.prg), [ALTER](Ddl/Alter.prg), [DROP](Ddl/Drop.prg), [Constraints](Ddl/Constraints.prg), [Rules](Ddl/Rules.prg), [Schema transformation](Ddl/SchemaChange.prg) |
 
 #### Storage and diagnostics
 
@@ -499,7 +499,7 @@ sequenceDiagram
     end
 ```
 
-CREATE, ALTER and [SELECT INTO TABLE](Storage/SelectIntoTable.prg) own their schema, data and catalog changes. [SqlTablePublication](Storage/TablePublication.prg) tracks the stage, suspended areas, installation and commit. It uses [SQL table guards](Storage/TableMutation.prg) and Core's [DbTableFileSwap](../../XSharp.Core/RDD/DbTableFileSwap.prg) for recovery. DROP remains separate. Respect the commit state and retain files needed for [pending recovery](../../XSharp.EmbeddedSQL.Tests/README.md#schema-change-recovery).
+CREATE and SELECT INTO TABLE share [custom table staging](Storage/TableStage.prg). CREATE, ALTER and [SELECT INTO TABLE](Storage/SelectIntoTable.prg) own their schema, data and catalog changes. [SqlTablePublication](Storage/TablePublication.prg) tracks the stage, suspended areas, installation and commit. It uses [SQL table guards](Storage/TableMutation.prg) and Core's [DbTableFileSwap](../../XSharp.Core/RDD/DbTableFileSwap.prg) for recovery. DROP remains separate. Respect the commit state and retain files needed for [pending recovery](../../XSharp.EmbeddedSQL.Tests/README.md#schema-change-recovery).
 
 ## Optimizer decisions
 

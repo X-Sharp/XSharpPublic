@@ -25,7 +25,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF table == NULL
             THROW SqlErrors.Create(SqlErrorCode.SyntaxError, parser:Error + " in command: " + sCommand)
         ENDIF
-        ResolveAutoIncrement(table:ColumnInfo)
+        SqlAutoIncrement.ResolveAutoIncrement(table:ColumnInfo)
         RETURN table
 
     STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC
@@ -60,10 +60,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
             VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
             VAR oldFields := SqlFieldDefinition.CaptureFieldSnapshot(oRdd)
-            VAR newStruct := BuildAlteredTableStructure(table, SqlCursorSchema.Read(oRdd), index)
+            VAR newStruct := SqlSchemaTransformation.BuildAlteredTableStructure(table, SqlCursorSchema.Read(oRdd), index)
             VAR change := SqlSchemaChange{table, newStruct}
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
-                change:Key := PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
+                change:Key := SqlConstraints.PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
             ENDIF
             IF String.IsNullOrEmpty(linkedDbc) .AND. change:Key != NULL .AND. ;
                (change:Key:Primary .OR. change:Key:ParentTable != NULL)
@@ -77,14 +77,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF registration != NULL
                 registration:GetData()
                 IF table:Mode == FoxAlterMode.AlterColumn
-                    ValidateRelationshipFields(registration, oRdd, oldFields[index], newStruct[index - 1])
+                    SqlConstraints.ValidateRelationshipFields(registration, oRdd, oldFields[index], newStruct[index - 1])
                 ENDIF
             ENDIF
             IF table:Mode == FoxAlterMode.RenameColumn
-                ValidateRename(oldFields, index, oRdd)
+                SqlSchemaTransformation.ValidateRename(oldFields, index, oRdd)
             ENDIF
             IF change:Key != NULL
-                PrepareAlterKey(change, registration, oRdd)
+                SqlConstraints.PrepareAlterKey(change, registration, oRdd)
             ENDIF
 
             oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL)
@@ -120,95 +120,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW
         END TRY
 
-    PRIVATE STATIC METHOD ValidateRename(fields AS RddFieldInfo[], index AS INT, rdd AS IRdd) AS VOID
-        VAR field := fields[index]
-        IF IndexReferencesField(field:Name, field:Alias)
-            THROW SqlErrors.Create(SqlErrorCode.FieldReferencedByIndex, "An index depends on " + field:Name)
-        ENDIF
-        FOREACH VAR other IN fields
-            IF ExpressionReferencesField(other:RuleExpression, field:Name, field:Alias) .OR. ;
-               ExpressionReferencesField(other:DefaultValue, field:Name, field:Alias)
-                THROW Error{"A column expression depends on " + field:Name}
-            ENDIF
-        NEXT
-        IF rdd IS IDbWriteRules VAR rules .AND. ;
-           ExpressionReferencesField(rules:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression), field:Name, field:Alias)
-            THROW Error{"A table rule depends on " + field:Name}
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD BuildAlteredTableStructure(table AS FoxAlterTableContext, ;
-        oldStruct AS SqlFieldDefinition[], index AS LONG) AS List<SqlFieldDefinition>
-        LOCAL column := table:ColumnInfo AS FoxColumnContext
-        VAR newStruct := List<SqlFieldDefinition>{oldStruct}
-        SWITCH table:Mode
-        CASE FoxAlterMode.AlterTable
-        CASE FoxAlterMode.AddKey
-        CASE FoxAlterMode.DropKey
-            RETURN newStruct
-        CASE FoxAlterMode.ModifyColumn
-        CASE FoxAlterMode.RenameColumn
-            IF index <= 0
-                THROW Error{"Column " + column:Name + " does not exist"}
-            ENDIF
-            VAR original := oldStruct[index]
-            VAR flags := original:Flags
-            VAR physical := original:Name
-            VAR logicalName := original:Alias
-            IF table:ChangeNull
-                flags &= _NOT(DBFFieldFlags.Nullable)
-                IF column:IsNullable
-                    IF flags:HasFlag(DBFFieldFlags.AutoIncrement)
-                        THROW Error{"AUTOINC cannot be nullable"}
-                    ENDIF
-                    flags |= DBFFieldFlags.Nullable
-                ENDIF
-            ENDIF
-            IF table:NewName != NULL
-                logicalName := table:NewName
-                physical := logicalName:Substring(0, Math.Min(10, logicalName:Length))
-                FOREACH VAR other IN oldStruct
-                    IF other != original .AND. (String.Equals(other:Name, physical, StringComparison.OrdinalIgnoreCase) .OR. ;
-                       String.Equals(other:Alias, logicalName, StringComparison.OrdinalIgnoreCase))
-                        THROW Error{"Duplicate column name: " + logicalName}
-                    ENDIF
-                NEXT
-            ENDIF
-            newStruct[index - 1] := SqlFieldDefinition{physical, original:Descriptor, original:Width, original:Decimals, logicalName, (LONG)flags}
-        CASE FoxAlterMode.AddColumn
-            IF index > 0
-                THROW Error{"Column " + column:Name + " already exists"}
-            ENDIF
-            LOCAL suffix := 0 AS INT
-            DO WHILE newStruct:Exists({ field => String.Equals(field:Name, column:Name, StringComparison.OrdinalIgnoreCase) })
-                VAR digits := suffix:ToString()
-                column:Name := column:Alias:Substring(0, Math.Min(column:Alias:Length, 10 - digits:Length)) + digits
-                suffix++
-            ENDDO
-            newStruct:Add(SqlFieldDefinition{column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, (LONG)column:Flags})
-        CASE FoxAlterMode.DropColumn
-            IF index == 0
-                THROW Error{"Column " + column:Name + " does not exist"}
-            ENDIF
-            IF SqlEngine.IndexReferencesField(oldStruct[index]:Name, oldStruct[index]:Alias)
-                THROW Error{"The table changes cannot be performed because an index or filter expression uses column " + column:Name}
-            ENDIF
-            newStruct:RemoveAt((INT)index - 1)
-        CASE FoxAlterMode.AlterColumn
-            IF index == 0
-                THROW Error{"Column " + column:Name + " does not exist"}
-            ENDIF
-            column:Name := oldStruct[index]:Name
-            column:Alias := oldStruct[index]:Alias
-            IF String.IsNullOrEmpty(column:Alias)
-                column:Alias := column:Name
-            ENDIF
-            newStruct[(INT)index - 1] := SqlFieldDefinition{column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, (LONG)column:Flags}
-        OTHERWISE
-            THROW Error{"Unsupported ALTER TABLE operation"}
-        END SWITCH
-        RETURN newStruct
-
     PRIVATE STATIC METHOD ValidateAlterTableLinkedDbc(oRdd AS IRdd) AS STRING
         LOCAL linkedDbc := SqlTableCatalog.GetLinkedCatalogPath(oRdd) AS STRING
         IF !String.IsNullOrEmpty(linkedDbc)
@@ -233,7 +144,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !SqlTableFiles.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE, codePage)
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
-        CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
+        SqlSchemaCopy.CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
 
         // Record numbers are preserved identically, so an unaffected structural CDX
         // remains valid when copied beside the staged DBF and rebuilt.
@@ -263,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     THROW Error{"Could not rebuild indexes for altered table: " + table:Name}
                 ENDIF
                 IF key != NULL .AND. table:Mode != FoxAlterMode.DropKey .AND. !String.IsNullOrEmpty(key:Expression)
-                    CreateSqlTags(staged, fileSwap:NewFile, List<FoxKeyContext>{} { key })
+                    SqlConstraints.CreateSqlTags(staged, fileSwap:NewFile, List<FoxKeyContext>{} { key })
                 ENDIF
             FINALLY
                 SqlTableMutation.CloseMutationArea(tempAlias, fileSwap:NewFile)
@@ -347,38 +258,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD IndexReferencesField(cFieldName AS STRING, cFieldAlias AS STRING) AS LOGIC
-        LOCAL count := (LONG)OrdCount() AS LONG
-        FOR LOCAL orderIndex := 1 AS LONG TO count
-            LOCAL keyExpression := OrdKey(orderIndex):ToString() AS STRING
-            LOCAL filterExpression := OrdFor(orderIndex):ToString() AS STRING
-            IF SqlEngine.ExpressionReferencesField(keyExpression, cFieldName, cFieldAlias) .OR. ;
-               SqlEngine.ExpressionReferencesField(filterExpression, cFieldName, cFieldAlias)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD ExpressionReferencesField(expression AS STRING, cFieldName AS STRING, cFieldAlias AS STRING) AS LOGIC
-        IF String.IsNullOrWhiteSpace(expression)
-            RETURN FALSE
-        ENDIF
-        LOCAL checkAlias := !String.IsNullOrEmpty(cFieldAlias) .AND. ;
-            !String.Equals(cFieldAlias, cFieldName, StringComparison.OrdinalIgnoreCase) AS LOGIC
-        VAR tokens := XSqlLexer{expression}:AllTokens()
-        FOREACH VAR token IN tokens
-            IF token:Type == XTokenType.ID .OR. token:Type:IsSqlKeyword()
-                IF !String.IsNullOrEmpty(cFieldName) .AND. ;
-                   String.Equals(token:Text, cFieldName, StringComparison.OrdinalIgnoreCase)
-                    RETURN TRUE
-                ENDIF
-                IF checkAlias .AND. ;
-                   String.Equals(token:Text, cFieldAlias, StringComparison.OrdinalIgnoreCase)
-                    RETURN TRUE
-                ENDIF
-            ENDIF
-        NEXT
-        RETURN FALSE
 END CLASS
 
 END NAMESPACE

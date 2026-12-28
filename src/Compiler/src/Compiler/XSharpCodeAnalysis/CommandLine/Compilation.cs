@@ -31,7 +31,12 @@ namespace Microsoft.CodeAnalysis
                     token = tok;
                 if (token != null)
                 {
-                    location = new XSharpSourceLocation(token, tree);
+                    // When the file has only directives then the first token comes from an include file,
+                    // such as the standard header, or it has no position.
+                    if (token.StartIndex >= 0 && token.InputStream?.SourceName == tree.FilePath)
+                        location = new XSharpSourceLocation(token, tree);
+                    else
+                        location = new XSharpSourceLocation(tree);
                 }
             }
             return location;

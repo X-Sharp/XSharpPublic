@@ -16,7 +16,7 @@ INTERNAL STATIC CLASS SqlCandidateBitmaps
     INTERNAL STATIC METHOD Prepare(candidate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         counts AS Dictionary<STRING,LONG>, allowOr AS LOGIC, predicate AS SqlExpressionPlan, ;
         query := NULL AS FoxSelectContext) AS Dictionary<STRING, RecordBitmap>
-        VAR plan := QueryOptimizer.OptimizeMultiTableQuery(candidate, aliases, counts, TRUE, allowOr, predicate, query)
+        VAR plan := QueryOptimizer.OptimizeMultiTableQuery(candidate, aliases, counts, TRUE, allowOr, SqlIndexBinding{predicate}, query)
         VAR bitmaps := plan:CandidateBitmaps
         FOREACH VAR entry IN counts
             IF bitmaps:TryGetValue(entry:Key, OUT VAR bitmap) .AND. bitmap:IsAllMatch()

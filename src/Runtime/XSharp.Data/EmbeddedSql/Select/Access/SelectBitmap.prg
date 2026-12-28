@@ -64,15 +64,16 @@ INTERNAL STATIC CLASS SqlSelectBitmap
         rdd AS IRdd, records AS LONG, predicate AS SqlExpressionPlan, direct AS SqlDirectAggregatePlan, ;
         probe AS SqlOrderedProbe, points AS SqlSelectIndexTerm) AS SqlSelectBitmapResult
         LOCAL bitmap := NULL AS RecordBitmap
+        VAR binding := SqlIndexBinding{predicate}
         VAR coverage := SqlPredicateCoverage{}
         VAR complete := TRUE
         VAR aggregateAccess := SqlAggregateAccess{}{RangeCount := -1}
         // Scalar subqueries enter here without the outer SELECT's OR seed check.
         IF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. direct:CountOnly
-            points ??= SqlSelectIndexTerms.SelectPoints(whereClause, predicate, aliases, rdd)
+            points ??= SqlSelectIndexTerms.SelectPoints(whereClause, binding, aliases, rdd)
         ENDIF
         VAR bounds := IIF(probe != NULL, probe:Range, ;
-            SqlSelectIndexTerms.SelectRange(whereClause, predicate, aliases, rdd, NULL, FALSE, OUT VAR _))
+            SqlSelectIndexTerms.SelectRange(whereClause, binding, aliases, rdd, NULL, FALSE, OUT VAR _))
         IF probe?:Terms != NULL
             // Every point lookup already exceeded its limit before the ordered trial.
             IF probe:Terms:Count == 1
@@ -95,7 +96,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
                SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0) .OR. ;
                (predicate:Kind == SqlExpressionPlanKind.Compare .AND. (predicate:Op == XTokenType.EQ .OR. predicate:Op == XTokenType.EEQ))
             VAR negated := predicate:Kind == SqlExpressionPlanKind.InOp .AND. predicate:Negated
-            points ??= SqlSelectIndexTerms.SelectPoints(whereClause, predicate, aliases, rdd, negated)
+            points ??= SqlSelectIndexTerms.SelectPoints(whereClause, binding, aliases, rdd, negated)
             IF points != NULL
                 bitmap := SqlBitmapAccess.PointBitmap(rdd, points, records, TRUE, OUT VAR _, ;
                     direct:CountOnly, OUT VAR pointCount, TRUE)
@@ -113,7 +114,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
                 ENDIF
             ENDIF
         ELSEIF predicate:Kind == SqlExpressionPlanKind.OrOp .AND. direct:CountOnly
-            VAR intervals := SqlSelectIndexTerms.SelectIntervals(whereClause, predicate, aliases, rdd, OUT VAR merged)
+            VAR intervals := SqlSelectIndexTerms.SelectIntervals(whereClause, binding, aliases, rdd, OUT VAR merged)
             IF intervals != NULL .AND. SqlSelectIndexTerms.BindSelectRange(intervals[0])
                 VAR count := SqlBitmapAccess.IndexedRangeCount(rdd, intervals, records)
                 IF count >= 0
@@ -126,7 +127,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
             ENDIF
         ELSEIF (predicate:Kind == SqlExpressionPlanKind.AndOp .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
                SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
-            VAR probes := SqlSelectIndexTerms.SelectTerms(whereClause, predicate, aliases, rdd, OUT VAR rangeCount, NULL, TRUE)
+            VAR probes := SqlSelectIndexTerms.SelectTerms(whereClause, binding, aliases, rdd, OUT VAR rangeCount, NULL, TRUE)
             IF probes != NULL
                 bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT coverage)
             ENDIF

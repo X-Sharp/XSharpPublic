@@ -73,7 +73,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
             RETURN NULL
         ENDIF
         allowProbe := allowProbe .AND. rdd:RecCount >= Math.Max(1024, topLimit * 8)
-        VAR direct := SqlSelectIndexTerms.SelectRange(query:WhereClause, predicate, aliases, rdd, field, allowProbe, OUT VAR bounds)
+        VAR direct := SqlSelectIndexTerms.SelectRange(query:WhereClause, SqlIndexBinding{predicate}, aliases, rdd, field, allowProbe, OUT VAR bounds)
         IF bounds != NULL
             probe := SqlOrderedProbe{}{Range := bounds}
         ELSEIF direct == NULL .AND. allowProbe .AND. !SetDeleted() .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. ;
@@ -84,7 +84,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
 
     PRIVATE STATIC METHOD OrderedPointProbe(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         predicate AS SqlExpressionPlan, rdd AS IRdd) AS SqlOrderedProbe
-        VAR terms := SqlSelectIndexTerms.SelectTerms(query:WhereClause, predicate, aliases, rdd, OUT VAR ranges)
+        VAR terms := SqlSelectIndexTerms.SelectTerms(query:WhereClause, SqlIndexBinding{predicate}, aliases, rdd, OUT VAR ranges)
         IF terms == NULL .OR. !terms:Exists({ slot => slot:Probe:IsPoint }) .OR. !SqlBitmapAccess.BindCandidateTerms(terms)
             RETURN NULL
         ENDIF

@@ -92,7 +92,7 @@ INTERNAL STATIC CLASS SqlIndexInvariant
         TRY
             // Compute seek bounds with the same function semantics as the row predicate.
             VAR evaluated := IIF(useSql, ;
-                SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{tableAliases}):Value(), ;
+                SqlIndexBinding.EvaluateInvariant(expression, tableAliases), ;
                 Evaluate(expression:ToResolvedString(tableAliases)))
             IF IsNil(evaluated) .OR. ((USUAL)evaluated):IsNull .OR. (OBJECT)evaluated == NULL
                 isNullValue := TRUE

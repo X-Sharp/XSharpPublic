@@ -19,13 +19,11 @@ BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
     // Only a complete literal range may replace WHERE. Another tag can still supply a bounded probe.
-    INTERNAL STATIC METHOD SelectRange(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD SelectRange(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, ;
         probe OUT SqlRangeBounds) AS SqlRangeBounds
         probe := NULL
-        IF field == NULL .AND. predicate:Kind != SqlExpressionPlanKind.BetweenOp .AND. ;
-           predicate:Kind != SqlExpressionPlanKind.AndOp .AND. ;
-           !(predicate:Kind == SqlExpressionPlanKind.Compare .AND. QueryOptimizer.IsRangeOperator(predicate:Op))
+        IF field == NULL .AND. !predicate:CanBindRange()
             RETURN NULL
         ENDIF
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := IIF(allowProbe, NULL, field?:Name), ;
@@ -91,28 +89,28 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         RETURN String.Equals(bounds:FieldName, fieldName, StringComparison.OrdinalIgnoreCase)
 
     PRIVATE STATIC METHOD AddSelectBounds(bounds AS SqlRangeBounds, expression AS SqlExpressionContext, ;
-        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, keys := NULL AS HashSet<OBJECT>) AS LOGIC
+        predicate AS SqlIndexBinding, aliases AS IDictionary<STRING,STRING>, keys := NULL AS HashSet<OBJECT>) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
-            RETURN predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-                AddSelectBounds(bounds, pair:Left, predicate:Left, aliases) .AND. ;
-                AddSelectBounds(bounds, pair:Right, predicate:Right, aliases)
+            RETURN predicate:TrySplit(pair, OUT VAR lhs, OUT VAR rhs) .AND. ;
+                AddSelectBounds(bounds, pair:Left, lhs, aliases) .AND. ;
+                AddSelectBounds(bounds, pair:Right, rhs, aliases)
         ENDIF
         IF expression IS SqlBetweenExpressionContext VAR between .AND. !between:IsNegated
-            RETURN (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.BetweenOp) .AND. ;
+            RETURN predicate:MatchesBetween(between) .AND. ;
                 QueryOptimizer.TryExtractSingleTableField(between:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .AND. ;
                 MatchesRangeField(bounds, tableName, fieldName) .AND. ;
-                AddSelectBound(bounds, XTokenType.GTE, between:LowerExpression, IIF(predicate != NULL, predicate:Items[0], NULL)) .AND. ;
-                AddSelectBound(bounds, XTokenType.LTE, between:UpperExpression, IIF(predicate != NULL, predicate:Items[1], NULL))
+                AddSelectBound(bounds, XTokenType.GTE, between:LowerExpression, predicate:Item(0)) .AND. ;
+                AddSelectBound(bounds, XTokenType.LTE, between:UpperExpression, predicate:Item(1))
         ENDIF
         RETURN expression IS SqlCompareExpressionContext VAR cmp .AND. ;
-            (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.Compare) .AND. ;
             QueryOptimizer.TryExtractSimpleComparison(cmp, aliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsSimpleField .AND. ;
+            predicate:TryComparison(cmp, info:FieldOnRight, OUT VAR operand) .AND. ;
             MatchesRangeField(bounds, info:TableName, info:FieldName) .AND. ;
-            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, IIF(info:FieldOnRight, predicate?:Left, predicate?:Right), keys)
+            AddSelectBound(bounds, info:NormalizedOperator, info:InvariantExpression, operand, keys)
 
     PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
-        operand AS SqlExpressionPlan, keys := NULL AS HashSet<OBJECT>) AS LOGIC
+        operand AS SqlIndexBinding, keys := NULL AS HashSet<OBJECT>) AS LOGIC
         VAR equality := op == XTokenType.EQ .OR. op == XTokenType.EEQ
         IF (!equality .AND. !QueryOptimizer.IsRangeOperator(op)) .OR. !SelectBoundValue(bounds:RangeField, expression, operand, OUT VAR value)
             RETURN FALSE
@@ -127,7 +125,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         RETURN QueryOptimizer.MergeRangeBound(bounds, op, value)
 
     PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
-        operand AS SqlExpressionPlan, value OUT OBJECT) AS LOGIC
+        operand AS SqlIndexBinding, value OUT OBJECT) AS LOGIC
         value := NULL
         IF !SqlKeySemantics.IsBoundLiteral(field, expression)
             RETURN FALSE
@@ -139,9 +137,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         IF field:FieldType != DbFieldType.Date .AND. field:FieldType != DbFieldType.Number
             RETURN FALSE
         ENDIF
-        // An early join probe only needs the SQL value of the literal, never a row expression.
-        operand ??= SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{NULL})
-        RETURN SelectKeyValue(field, operand:Value(), OUT value)
+        RETURN SelectKeyValue(field, operand:LiteralValue(expression), OUT value)
 
     PRIVATE STATIC METHOD SelectKeyValue(field AS RddFieldInfo, raw AS USUAL, value OUT OBJECT) AS LOGIC
         value := NULL

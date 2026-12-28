@@ -37,6 +37,47 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BoundOperandsAndPreparedKeys(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithRows(disabled, { =>
+                VAR sql := "SELECT Id FROM broad_rows WHERE "
+                VAR span := "(4 <= Id AND 9 > Id)"
+                VAR mixed := "((Id BETWEEN 2 AND 5) OR (8 == Id))"
+                BroadRangeTests.VerifyRows(sql + span + " AND " + mixed, {{8},{5},{4}})
+                BroadRangeTests.VerifyRows(sql + "((2.25 < Qty AND Qty <= 5.00) OR (Qty BETWEEN 5 AND 6))", ;
+                    {{6},{5},{4},{3}})
+                CREATE CURSOR bound_keys (k I NULL)
+                INSERT INTO bound_keys VALUES (4)
+                INSERT INTO bound_keys VALUES (4)
+                INSERT INTO bound_keys VALUES (8)
+                INSERT INTO bound_keys VALUES (.NULL.)
+                DbSelectArea("broad_rows")
+                VAR keys := "(SELECT k FROM bound_keys)"
+                BroadRangeTests.VerifyRows(sql + span + " AND Id IN " + keys, {{8},{4}})
+                BroadRangeTests.VerifyRows(sql + span + " AND Id NOT IN " + keys, {})
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD IndexBindingRejectsDifferentSource() AS VOID
+            VAR assembly := TYPEOF(SqlExpressionContext):Assembly
+            VAR planType := assembly:GetType("XSharp.Data.Sql.SqlExpressionPlan", TRUE)
+            VAR bindingType := assembly:GetType("XSharp.Data.Sql.SqlIndexBinding", TRUE)
+            VAR flags := BindingFlags.Instance | BindingFlags.NonPublic
+            VAR plan := Activator.CreateInstance(planType, TRUE)
+            VAR kind := planType:GetField("Kind", flags)
+            kind:SetValue(plan, Enum.Parse(kind:FieldType, "Compare"))
+            VAR sql := "id > 4"
+            VAR original := ParseSqlExpressionForTest(sql)
+            planType:GetField("Source", flags):SetValue(plan, original)
+            planType:GetField("Right", flags):SetValue(plan, Activator.CreateInstance(planType, TRUE))
+            VAR binding := bindingType:GetConstructors(flags)[1]:Invoke(<OBJECT>{plan})
+            VAR compare := bindingType:GetMethod("TryComparison", flags)
+            Check.True((LOGIC)compare:Invoke(binding, <OBJECT>{original, FALSE, NULL}))
+            Check.False((LOGIC)compare:Invoke(binding, <OBJECT>{ParseSqlExpressionForTest(sql), FALSE, NULL}))
+            Check.False((LOGIC)compare:Invoke(binding, <OBJECT>{original, TRUE, NULL}))
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD OverlappingRangesAndResiduals(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithRows(disabled, { =>
                 VAR ranges := "((Id>=4 AND Id<=7) OR (Id>=6 AND Id<10))"

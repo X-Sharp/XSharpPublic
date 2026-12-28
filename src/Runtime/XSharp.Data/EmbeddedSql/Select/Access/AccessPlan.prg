@@ -157,7 +157,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
                    selection:FullCandidate .AND. SqlSelectBitmap.CanUseExactBitmap(selectCtx, effectiveAliases, rdd, state:QueryFacts)
-                    points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, wherePlan:Filter:Predicate, effectiveAliases, rdd)
+                    points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, SqlIndexBinding{wherePlan:Filter:Predicate}, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
                     selection:OrSeed := SqlEqualityBitmap.TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)

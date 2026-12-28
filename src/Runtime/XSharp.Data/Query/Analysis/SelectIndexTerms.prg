@@ -42,7 +42,7 @@ INTERNAL CLASS SqlSelectIndexTerm
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
-    INTERNAL STATIC METHOD SelectPoints(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD SelectPoints(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, negated := FALSE AS LOGIC) AS SqlSelectIndexTerm
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
         VAR term := SqlSelectIndexTerm{}{Bounds := bounds, IsPoint := TRUE}
@@ -52,15 +52,13 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         ENDIF
         // Prepared values belong to this execution and are never folded into an OR.
         IF expression IS SqlSubqueryExpressionContext VAR subquery
-            IF predicate == NULL .OR. predicate:Kind != SqlExpressionPlanKind.InOp .OR. ;
-               subquery:IsNegated != negated .OR. predicate:SubqueryResults == NULL .OR. ;
-               !predicate:SubqueryResults:TryGetStaticValues(subquery, OUT VAR values) .OR. ;
+            IF subquery:IsNegated != negated .OR. !predicate:TryStaticValues(subquery, OUT VAR values) .OR. ;
                !QueryOptimizer.TryExtractSingleTableField(subquery:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
                !MatchesRangeField(bounds, tableName, fieldName) .OR. !BindSelectRange(bounds)
                 RETURN NULL
             ENDIF
             FOREACH VAR item IN values
-                IF SqlExpressionPlan.IsUnknown(item)
+                IF SqlValue.IsUnknown(item)
                     IF negated
                         RETURN NULL
                     ENDIF
@@ -80,18 +78,18 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
     // A positive WHERE disjunction can share one set only when every leaf
     // binds to the same field and contributes exact literal keys.
     PRIVATE STATIC METHOD AddPointKeys(term AS SqlSelectIndexTerm, expression AS SqlExpressionContext, ;
-        predicate AS SqlExpressionPlan, aliases AS IDictionary<STRING,STRING>, negated := FALSE AS LOGIC) AS LOGIC
+        predicate AS SqlIndexBinding, aliases AS IDictionary<STRING,STRING>, negated := FALSE AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         VAR bounds := term:Bounds
         IF expression IS SqlLogicExpressionContext VAR pair
-            RETURN pair:Op:Type == XTokenType.OR .AND. (predicate == NULL .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
-                AddPointKeys(term, pair:Left, predicate?:Left, aliases) .AND. AddPointKeys(term, pair:Right, predicate?:Right, aliases)
+            RETURN pair:Op:Type == XTokenType.OR .AND. predicate:TrySplit(pair, OUT VAR lhs, OUT VAR rhs) .AND. ;
+                AddPointKeys(term, pair:Left, lhs, aliases) .AND. AddPointKeys(term, pair:Right, rhs, aliases)
         ELSEIF expression IS SqlCompareExpressionContext VAR cmp
             RETURN (cmp:Op:Type == XTokenType.EQ .OR. cmp:Op:Type == XTokenType.EEQ) .AND. ;
                 AddSelectBounds(bounds, cmp, predicate, aliases, term:Keys)
         ENDIF
         IF !(expression IS SqlInListExpressionContext VAR list) .OR. list:IsNegated != negated .OR. ;
-           (predicate != NULL .AND. predicate:Kind != SqlExpressionPlanKind.InOp) .OR. ;
+           !predicate:MatchesList(list) .OR. ;
            !QueryOptimizer.TryExtractSingleTableField(list:ValueExpression, aliases, OUT VAR tableName, OUT VAR fieldName) .OR. ;
            !MatchesRangeField(bounds, tableName, fieldName)
             RETURN FALSE
@@ -104,26 +102,26 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
                 ENDIF
                 LOOP
             ENDIF
-            IF !SelectBoundValue(bounds:RangeField, item, IIF(predicate != NULL, predicate:Items[i], NULL), OUT VAR value)
+            IF !SelectBoundValue(bounds:RangeField, item, predicate:Item(i), OUT VAR value)
                 RETURN FALSE
             ENDIF
             term:Keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))
         NEXT
         RETURN TRUE
 
-    INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD SelectTerms(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, rangeCount OUT INT, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>, allowPrepared := FALSE AS LOGIC) AS List<SqlSelectIndexSlot>
         rangeCount := 0
         VAR terms := List<SqlSelectIndexSlot>{}
         VAR ranges := Dictionary<INT,SqlSelectIndexTerm>{}
-        IF predicate != NULL .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
+        IF predicate:IsBound .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
             RETURN NULL
         ENDIF
         // WHERE leaves precede ON leaves. Multi-way joins collect candidates before WHERE is compiled.
         IF sourceTerms != NULL
             FOR VAR i := terms:Count TO sourceTerms:Count - 1
-                IF !AddSelectTerms(sourceTerms[i], NULL, aliases, rdd, terms, ranges, sourceTerms)
+                IF !AddSelectTerms(sourceTerms[i], SqlIndexBinding{}, aliases, rdd, terms, ranges, sourceTerms)
                     RETURN NULL
                 ENDIF
             NEXT
@@ -136,19 +134,19 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         rangeCount := ranges:Count
         RETURN terms
 
-    PRIVATE STATIC METHOD AddSelectTerms(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    PRIVATE STATIC METHOD AddSelectTerms(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, terms AS List<SqlSelectIndexSlot>, ;
         ranges AS Dictionary<INT,SqlSelectIndexTerm>, sourceTerms AS IList<SqlExpressionContext>, ;
         allowPrepared := FALSE AS LOGIC) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         // The compiled operand supplies bound values. Never probe a different syntax node.
-        IF predicate != NULL .AND. !Object.ReferenceEquals(predicate:Source, expression)
+        IF !predicate:Matches(expression)
             RETURN FALSE
         ENDIF
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.AND
-            RETURN predicate != NULL .AND. predicate:Kind == SqlExpressionPlanKind.AndOp .AND. ;
-                AddSelectTerms(pair:Left, predicate:Left, aliases, rdd, terms, ranges, sourceTerms, allowPrepared) .AND. ;
-                AddSelectTerms(pair:Right, predicate:Right, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
+            RETURN predicate:TrySplit(pair, OUT VAR lhs, OUT VAR rhs) .AND. ;
+                AddSelectTerms(pair:Left, lhs, aliases, rdd, terms, ranges, sourceTerms, allowPrepared) .AND. ;
+                AddSelectTerms(pair:Right, rhs, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
         ENDIF
         // CollectTableConjuncts keeps the original leaves in order, even when aliases interleave.
         IF sourceTerms != NULL .AND. (terms:Count == sourceTerms:Count .OR. ;
@@ -194,13 +192,13 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         terms:Add(SqlSelectIndexSlot{expression, term})
         RETURN TRUE
 
-    PRIVATE STATIC METHOD AddIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    PRIVATE STATIC METHOD AddIntervals(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, intervals AS List<SqlRangeBounds>) AS LOGIC
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair .AND. pair:Op:Type == XTokenType.OR
-            RETURN predicate:Kind == SqlExpressionPlanKind.OrOp .AND. ;
-                AddIntervals(pair:Left, predicate:Left, aliases, rdd, intervals) .AND. ;
-                AddIntervals(pair:Right, predicate:Right, aliases, rdd, intervals)
+            RETURN predicate:IsBound .AND. predicate:TrySplit(pair, OUT VAR lhs, OUT VAR rhs) .AND. ;
+                AddIntervals(pair:Left, lhs, aliases, rdd, intervals) .AND. ;
+                AddIntervals(pair:Right, rhs, aliases, rdd, intervals)
         ENDIF
         VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias}
         IF !AddSelectBounds(bounds, expression, predicate, aliases) .OR. !HasRangeSpan(bounds) .OR. ;
@@ -218,7 +216,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         // A closed interval can bridge two intervals open at the same endpoint.
         RETURN IIF(cmp == 0, right:LowerInclusive:CompareTo(left:LowerInclusive), cmp)
 
-    INTERNAL STATIC METHOD SelectIntervals(expression AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD SelectIntervals(expression AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, merged OUT LOGIC) AS List<SqlRangeBounds>
         merged := FALSE
         VAR intervals := List<SqlRangeBounds>{}

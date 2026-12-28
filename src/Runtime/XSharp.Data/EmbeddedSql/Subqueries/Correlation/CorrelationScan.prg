@@ -40,7 +40,7 @@ INTERNAL STATIC CLASS SqlCorrelationScan
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases}{DirectFieldScope := scan:DirectScope})
                 VAR candidate := SqlExpressionSafety.CandidatePredicate(remainder, scan:DirectScope ?? SqlAliasScope{innerAliases}, NULL, TRUE)
-                VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, IIF(candidate == remainder, predicate, NULL), ;
+                VAR candidateBitmap := SqlBitmapAccess.SingleTableCandidates(candidate, SqlIndexBinding{IIF(candidate == remainder, predicate, NULL)}, ;
                     innerAliases, innerRdd, recordCount, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     bitmap := candidateBitmap

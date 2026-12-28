@@ -15,15 +15,15 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
-    INTERNAL STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
         IF candidate == NULL
             RETURN NULL
         ENDIF
-        RETURN IIF(predicate != NULL, AdaptiveCandidates(candidate, predicate, aliases, rdd, records), NULL) ?? ;
+        RETURN IIF(predicate:IsBound, AdaptiveCandidates(candidate, predicate, aliases, rdd, records), NULL) ?? ;
             QueryOptimizer.OptimizeQuery(candidate, records, aliases, TRUE, table)
 
-    INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlExpressionPlan, ;
+    INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
         IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;

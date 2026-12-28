@@ -27,11 +27,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         tableRecordCounts AS Dictionary<STRING, LONG>, ;
         indexOnly := FALSE AS LOGIC) AS QueryOptimizationPlan
 
-        RETURN OptimizeMultiTableQuery(query, tableAliases, tableRecordCounts, indexOnly, FALSE)
+        RETURN OptimizeMultiTableQuery(query, tableAliases, tableRecordCounts, indexOnly, FALSE, SqlIndexBinding{})
 
     INTERNAL STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
-        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC, predicate := NULL AS SqlExpressionPlan, ;
+        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC, predicate AS SqlIndexBinding, ;
         joinQuery := NULL AS FoxSelectContext) AS QueryOptimizationPlan
 
         VAR plan := QueryOptimizationPlan{}
@@ -56,7 +56,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     LOOP
                 ENDIF
                 LOCAL candidateBitmap := NULL AS RecordBitmap
-                IF predicate != NULL .OR. joinQuery != NULL
+                IF predicate:IsBound .OR. joinQuery != NULL
                     candidateBitmap := SqlBitmapAccess.AdaptiveCandidates(query, predicate, tableAliases, ;
                         SqlWorkarea.TryGetRdd(entry:Key), recordCount, entry:Value)
                 ENDIF

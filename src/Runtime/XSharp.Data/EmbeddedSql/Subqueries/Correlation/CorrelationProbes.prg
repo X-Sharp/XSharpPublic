@@ -86,7 +86,7 @@ INTERNAL STATIC CLASS SqlCorrelationProbes
         IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlExpressionSafety.CanSkipPredicate(leading, scope:AliasScope, SqlPredicateUse.Prefix)
             RETURN NULL
         ENDIF
-        VAR term := SqlSelectIndexTerms.SelectPoints(leading, NULL, scope:AliasScope, rdd)
+        VAR term := SqlSelectIndexTerms.SelectPoints(leading, SqlIndexBinding{}, scope:AliasScope, rdd)
         IF term == NULL
             VAR leaves := List<SqlExpressionContext>{2}
             leaves:Add(leading)
@@ -94,7 +94,7 @@ INTERNAL STATIC CLASS SqlCorrelationProbes
                SqlExpressionSafety.CanSkipPredicate(adjacent, scope:AliasScope, SqlPredicateUse.Prefix)
                 leaves:Add(adjacent)
             ENDIF
-            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, NULL, scope:AliasScope, rdd, OUT VAR _, leaves)
+            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, SqlIndexBinding{}, scope:AliasScope, rdd, OUT VAR _, leaves)
             IF terms == NULL .OR. terms:Count == 0
                 RETURN NULL
             ENDIF

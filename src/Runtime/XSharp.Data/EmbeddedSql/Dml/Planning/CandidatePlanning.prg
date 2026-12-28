@@ -32,7 +32,7 @@ INTERNAL STATIC CLASS SqlDmlCandidates
                 // Collect physical candidates. The target matcher applies SET DELETED after positioning.
                 SetDeleted(FALSE)
                 IF joinedTarget == NULL
-                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
+                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, SqlIndexBinding{predicate}, aliases, targetRdd, recordCount)
                 ELSE
                     VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
                     counts[joinedTarget:TargetArea] := recordCount

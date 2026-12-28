@@ -2003,6 +2003,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     if (token.IsIdentifier() || token.IsKeyword())
                     {
+                        // a macro can also be read as an identifier, for example after a dot
                         var id = token.Text;
                         if (_symbolDefines.ContainsKey(id))
                         {
@@ -2010,11 +2011,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         }
                         else if (_macroDefines.ContainsKey(id))
                         {
-                            var tokens = _symbolDefines[id];
-                            foreach (var t in tokens)
-                            {
-                                expandedTokens.Add(new XSharpPPToken(t, t, true));
-                            }
+                            expandedTokens.Add(getIfMacroValue(token));
                         }
                         else
                         {
@@ -2028,9 +2025,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                         if (token.Type == XSharpLexer.MACRO)
                         {
-                            var newtoken = getMacroValue(token);
-                            expandedTokens.Add(newtoken);
-
+                            expandedTokens.Add(getIfMacroValue(token));
                         }
                         else
                         {
@@ -2061,12 +2056,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     expandIfDefine(t.Text, expandedTokens, active);
                 }
+                else if (t.Type == XSharpLexer.MACRO)
+                {
+                    expandedTokens.Add(getIfMacroValue(t));
+                }
                 else
                 {
                     expandedTokens.Add(new XSharpPPToken(t, t, true));
                 }
             }
             active.Remove(id);
+        }
+
+        /// <summary>
+        /// The value of a macro such as __VO1__ in an #if expression. The value must be on the default channel, because the parser
+        /// does not see the tokens on the channel of the directive. A macro that is not defined has the value FALSE.
+        /// </summary>
+        private XSharpToken getIfMacroValue(XSharpToken token)
+        {
+            if (_macroDefines.ContainsKey(token.Text))
+            {
+                return new XSharpPPToken(getMacroValue(token), token, true);
+            }
+            return new XSharpPPToken(XSharpLexer.FALSE_CONST, token.Text, token, true);
         }
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)

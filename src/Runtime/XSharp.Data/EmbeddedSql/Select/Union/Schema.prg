@@ -25,7 +25,7 @@ INTERNAL STATIC CLASS SqlUnionSchema
         VAR a := first:TypeCode
         VAR b := nextField:TypeCode
         IF !SqlKeySemantics.IsNumeric(a) .OR. !SqlKeySemantics.IsNumeric(b)
-            IF !SqlCursorSchema.TryWidenFieldDefinitions(first, nextField, OUT merged)
+            IF !SqlFieldWidening.TryWiden(first, nextField, OUT merged)
                 RETURN FALSE
             ENDIF
             IF nextField:Flags:HasFlag(DBFFieldFlags.Binary) .AND. !merged:Flags:HasFlag(DBFFieldFlags.Binary)
@@ -81,7 +81,7 @@ INTERNAL STATIC CLASS SqlUnionSchema
                     RETURN FALSE
                 ENDIF
                 TRY
-                    VAR tableStruct := SqlCursorSchema.Read(rdd)
+                    VAR tableStruct := SqlSchemaReader.Read(rdd)
                     FOR LOCAL col := 1 AS INT TO tableStruct:Length
                         defs:Add(tableStruct[col])
                     NEXT

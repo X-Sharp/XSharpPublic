@@ -125,7 +125,7 @@ INTERNAL STATIC CLASS SqlTableMutation
         LOCAL restoreNames := NULL AS Action<IRdd>
         LOCAL recordRules := NULL AS DatabasePropertyCollection
         IF temporary
-            VAR originalSchema := SqlCursorSchema.Read(rdd)
+            VAR originalSchema := SqlSchemaReader.Read(rdd)
             candidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
             LOCAL hasCustomTags := FALSE AS LOGIC
             VAR count := Convert.ToInt32(rdd:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))

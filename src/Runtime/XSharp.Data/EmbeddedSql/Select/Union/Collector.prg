@@ -33,7 +33,7 @@ INTERNAL STRUCTURE SqlUnionCollector
     INTERNAL METHOD Collect(branch REF SqlUnionBranch, index AS INT) AS VOID
         VAR source := branch:Cursor:Rdd
         SqlWorkarea.SelectAreaFast(source:Area)
-        VAR sourceFields := SqlCursorSchema.Read(source)
+        VAR sourceFields := SqlSchemaReader.Read(source)
         VAR deduplicate := index > 0 .AND. !SELF:_plan:Query:UnionAll[index - 1]
         IF index == 0
             SELF:Fields := sourceFields

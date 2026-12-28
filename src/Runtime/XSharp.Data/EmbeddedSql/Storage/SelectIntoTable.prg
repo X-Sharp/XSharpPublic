@@ -29,7 +29,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         resolvedLongFieldNames AS List<STRING>, driver AS SqlTableDriver) AS VOID
         IF driver:Factory != NULL
             VAR source := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
-            SqlTableStage.PublishCustomTable(driver, selectCtx:TargetTable, SqlCursorSchema.Read(source), source)
+            SqlTableStage.PublishCustomTable(driver, selectCtx:TargetTable, SqlSchemaReader.Read(source), source)
             SetSqlTally((LONG)source:RecCount)
             RETURN
         ENDIF
@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := SqlCursorSchema.Read(cursorRdd)
+            VAR fieldList := SqlSchemaReader.Read(cursorRdd)
             LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
             LOCAL colCount := fieldList:Length AS INT
 

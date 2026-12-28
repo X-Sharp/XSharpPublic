@@ -45,7 +45,7 @@ INTERNAL STATIC CLASS SqlProjectionExpansion
                 ENDIF
                 FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
                     LOCAL currentTable := tableNames[(INT)sourceIndex - 1] AS STRING
-                    VAR sourceStruct := SqlCursorSchema.GetCachedTableStruct(currentTable, schemaCache)
+                    VAR sourceStruct := SqlSchemaReader.GetCachedTableStruct(currentTable, schemaCache)
                     VAR qualifier := SqlSourceBinding.SourceAlias(selectCtx, (INT)sourceIndex - 1)
                     FOR LOCAL fieldIndex := 1 AS DWORD TO sourceStruct:Length
                         LOCAL fieldInfo := sourceStruct[fieldIndex] AS SqlFieldDefinition

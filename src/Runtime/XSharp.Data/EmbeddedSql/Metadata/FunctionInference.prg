@@ -197,7 +197,7 @@ INTERNAL STRUCTURE SqlFunctionInference
             ENDIF
             IF merged == NULL
                 merged := Definition(branch:TypeCode, branch:Width, branch:Decimals)
-            ELSEIF !SqlCursorSchema.TryWidenFieldDefinitions(merged, branch, OUT merged)
+            ELSEIF !SqlFieldWidening.TryWiden(merged, branch, OUT merged)
                 incompatible := TRUE
                 RETURN NULL
             ENDIF

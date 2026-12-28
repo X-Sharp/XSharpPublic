@@ -103,7 +103,7 @@ INTERNAL STATIC CLASS SqlFieldInference
                 IF derivedRdd != NULL
                     VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
                     IF derivedFieldPosition > 0
-                        RETURN SqlCursorSchema.GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
+                        RETURN SqlSchemaReader.GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
                     ENDIF
                 ENDIF
                 RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, inference:SubqueryResults, inference:SchemaCache)
@@ -118,7 +118,7 @@ INTERNAL STATIC CLASS SqlFieldInference
             IF sourceRdd != NULL
                 VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
                 IF fieldPosition > 0
-                    RETURN SqlCursorSchema.GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
+                    RETURN SqlSchemaReader.GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
                 ENDIF
             ELSEIF String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                    nameExpression:TryResolveVariableOrConstant(OUT VAR value, OUT VAR _)
@@ -219,7 +219,7 @@ INTERNAL STATIC CLASS SqlFieldInference
                 IF negated != NULL
                     RETURN negated
                 ENDIF
-                VAR innerType := SqlCursorSchema.FieldTypeCode(innerDef)
+                VAR innerType := SqlFieldDefinition.FieldTypeCode(innerDef)
                 IF innerType == "N"
                     LOCAL w := Math.Min(20, (INT)innerDef:Width + 1) AS INT
                     RETURN SqlFieldDefinition{NULL, "N", w, innerDef:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -363,9 +363,9 @@ INTERNAL STATIC CLASS SqlFieldInference
         VAR leftDefinition := lhs:Field
         VAR rightDefinition := rhs:Field
         IF leftIsNull .AND. rightDefinition != NULL
-            RETURN SqlFieldDefinition{NULL, SqlCursorSchema.FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, SqlFieldDefinition.FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL
-            RETURN SqlFieldDefinition{NULL, SqlCursorSchema.FieldTypeCode(leftDefinition), leftDefinition:Width, leftDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, SqlFieldDefinition.FieldTypeCode(leftDefinition), leftDefinition:Width, leftDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
@@ -377,8 +377,8 @@ INTERNAL STATIC CLASS SqlFieldInference
         IF dialectField != NULL
             RETURN dialectField
         ENDIF
-        VAR leftType := SqlCursorSchema.FieldTypeCode(leftDefinition)
-        VAR rightType := SqlCursorSchema.FieldTypeCode(rightDefinition)
+        VAR leftType := SqlFieldDefinition.FieldTypeCode(leftDefinition)
+        VAR rightType := SqlFieldDefinition.FieldTypeCode(rightDefinition)
         LOCAL leftNumeric := SqlKeySemantics.IsNumeric(leftType) AS LOGIC
         LOCAL rightNumeric := SqlKeySemantics.IsNumeric(rightType) AS LOGIC
         IF leftNumeric .AND. rightNumeric

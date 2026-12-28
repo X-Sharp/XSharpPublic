@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
             VAR pos := IIF(rdd != NULL, rdd:FieldIndex(targetName:Name), 0)
             IF pos > 0
                 table := resolved
-                RETURN SqlCursorSchema.GetTableStructField(resolved, pos, schemaCache)
+                RETURN SqlSchemaReader.GetTableStructField(resolved, pos, schemaCache)
             ENDIF
         ENDIF
         RETURN NULL

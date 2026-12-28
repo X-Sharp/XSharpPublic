@@ -102,7 +102,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             THROW SqlErrors.SingleColumnRequired("Scalar")
         ENDIF
         SqlWorkarea.SelectAreaFast(cursor:Area)
-        VAR field := SqlCursorSchema.ReadField(cursor, 1)
+        VAR field := SqlSchemaReader.ReadField(cursor, 1)
         SqlWorkarea.GoTopChecked(cursor)
         LOCAL scalar := NULL AS USUAL
         IF !cursor:EoF

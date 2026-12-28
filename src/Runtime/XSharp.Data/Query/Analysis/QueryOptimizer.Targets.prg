@@ -267,14 +267,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         LOCAL flags := (LONG)DbFieldInfo(DBS_FLAGS, fieldPos) AS LONG
         LOCAL fieldLength := (INT)DbFieldInfo(DBS_LEN, fieldPos) AS INT
-        meta := SqlIndexFieldMetadata{}
+        meta := SqlIndexFieldMetadata.FromField(fieldPos, baseType, fieldLength, flags)
         meta:FieldName := fieldName
-        meta:FieldPosition := fieldPos
-        meta:FieldType := baseType
-        meta:FieldLength := fieldLength
-        meta:Flags := flags
-        meta:NullableField := (flags & (LONG)DBFFieldFlags.Nullable) != 0
-        meta:BinaryField := (flags & (LONG)DBFFieldFlags.Binary) != 0
         RETURN TRUE
 
 END CLASS

@@ -22,6 +22,11 @@ INTERNAL CLASS SqlIndexFieldMetadata
     INTERNAL Flags AS LONG
     INTERNAL NullableField AS LOGIC
     INTERNAL BinaryField AS LOGIC
+
+    INTERNAL STATIC METHOD FromField(position AS INT, code AS STRING, width AS INT, flags AS LONG) AS SqlIndexFieldMetadata
+        RETURN SqlIndexFieldMetadata{}{FieldPosition := position, FieldType := code, FieldLength := width, ;
+            Flags := flags, NullableField := (flags & (LONG)DBFFieldFlags.Nullable) != 0, ;
+            BinaryField := (flags & (LONG)DBFFieldFlags.Binary) != 0}
 END CLASS
 
 INTERNAL CLASS SqlRangeBounds

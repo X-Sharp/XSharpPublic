@@ -508,6 +508,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XSharpLexer.DEC:
                     if (_evalStack.Count > 0)
                     {
+                        if (_evalStack.Peek() is double d && (context.Op.Type == XSharpLexer.PLUS || context.Op.Type == XSharpLexer.MINUS))
+                        {
+                            _evalStack.Pop();
+                            _evalStack.Push(context.Op.Type == XSharpLexer.MINUS ? -d : d);
+                            break;
+                        }
                         var i = AsInt();
                         switch (context.Op.Type)
                         {
@@ -515,7 +521,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 _evalStack.Push(i);
                                 break;
                             case XSharpLexer.MINUS:
-                                _evalStack.Push(i);
+                                _evalStack.Push(-i);
                                 break;
                             case XSharpLexer.INC:
                                 _evalStack.Push(++i);
@@ -560,7 +566,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitLiteralValue([NotNull] XSharpParser.LiteralValueContext context)
         {
-            _evalStack.Push(TokenExtensions.GetValue(context));
+            _evalStack.Push(Normalize(TokenExtensions.GetValue(context)));
+        }
+
+        /// <summary>
+        /// The evaluator calculates with long and double. Convert the other numeric types, such as the UINT in 4U.
+        /// </summary>
+        private static object Normalize(object value)
+        {
+            switch (value)
+            {
+                case uint ui:
+                    return (long)ui;
+                case ulong ul:
+                    if (ul <= long.MaxValue)
+                        return (long)ul;
+                    return (double)ul;
+                case float f:
+                    return (double)f;
+                case decimal dec:
+                    return (double)dec;
+            }
+            return value;
         }
         public override void ExitParenExpression([NotNull] XSharpParser.ParenExpressionContext context)
         {

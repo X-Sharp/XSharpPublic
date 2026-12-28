@@ -274,7 +274,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
         // Inject an impossible plan directly. A compiler rewrite must never remove an unrelated term.
         [Theory, InlineData("swapped"), InlineData("compiled"), InlineData("short"), InlineData("long")];
-        [InlineData("single"), InlineData("valid"), InlineData("missing")];
+        [InlineData("single"), InlineData("nested"), InlineData("valid"), InlineData("missing")];
         [InlineData("cdx"), InlineData("cdx-swapped"), InlineData("cdx-merged-swapped")];
         PUBLIC METHOD ValidateCoverage(change AS STRING) AS VOID
             VAR sqlAssembly := TYPEOF(SqlExpressionContext):Assembly
@@ -327,6 +327,30 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             VAR reduce := sqlAssembly:GetType("XSharp.Data.Sql.SqlResidualPredicate", TRUE):GetMethod( ;
                 "TryReduce", BindingFlags.Static | BindingFlags.NonPublic)
+            IF change == "nested"
+                VAR tree := (SqlLogicExpressionContext)ParseSqlExpressionForTest("A >= 1 AND A <= 2 AND B = 3")
+                VAR pair := (SqlLogicExpressionContext)tree:Left
+                VAR parent := Activator.CreateInstance(planType, TRUE)
+                VAR tail := Activator.CreateInstance(planType, TRUE)
+                source:SetValue(parent, tree)
+                kind:SetValue(parent, kind:GetValue(root))
+                leftField:SetValue(parent, root)
+                rightField:SetValue(parent, tail)
+                source:SetValue(tail, tree:Right)
+                source:SetValue(root, pair)
+                source:SetValue(first, pair:Left)
+                source:SetValue(last, pair:Right)
+                coverageType:GetField("Conjuncts", flags):SetValue(proof, ;
+                    List<SqlExpressionContext>{} {pair:Left, pair:Right})
+                FOR VAR pass := 1 TO 2
+                    VAR nestedArgs := <OBJECT>{parent, tree, proof, pair, NULL}
+                    Check.True((LOGIC)reduce:Invoke(NULL, nestedArgs))
+                    Check.Same(last, leftField:GetValue(nestedArgs[5]))
+                    Check.Same(tail, rightField:GetValue(nestedArgs[5]))
+                    Check.Same(root, leftField:GetValue(parent))
+                NEXT
+                RETURN
+            ENDIF
             VAR args := <OBJECT>{root, expression, proof, IIF(change == "single", expression:Left, NULL), NULL}
             VAR accepted := (LOGIC)reduce:Invoke(NULL, args)
             Check.Equal(change == "valid" .OR. change == "single" .OR. change == "cdx", accepted)

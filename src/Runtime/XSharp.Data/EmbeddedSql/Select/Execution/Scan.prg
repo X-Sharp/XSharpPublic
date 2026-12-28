@@ -24,12 +24,13 @@ INTERNAL STRUCTURE SqlRowQualification
     PRIVATE _state AS SqlSelectExecutionState
     PRIVATE _on AS List<SqlJoinPredicate>
     PRIVATE _prefix AS SqlSelectScanRows
-    PRIVATE _checkWhere AS LOGIC
+    PRIVATE _filter AS SqlBoundWhere
     PRIVATE _having AS SqlExpressionPlan
 
     INTERNAL CONSTRUCTOR(state AS SqlSelectExecutionState)
         SELF:_state := state
-        SELF:_checkWhere := state:AccessPlan:RequiresWhereEvaluation .AND. state:WherePlan:Filter:Predicate != NULL
+        SELF:_filter := state:WherePlan:Filter
+        SELF:_filter:Predicate := IIF(state:AccessPlan:RequiresWhereEvaluation, state:AccessPlan:Residual, NULL)
         SELF:_having := IIF(state:HasRowHaving, state:HavingCodeBlock, NULL)
         SELF:_prefix := NULL
         SELF:_on := NULL
@@ -57,7 +58,7 @@ INTERNAL STRUCTURE SqlRowQualification
                 ENDIF
             NEXT
         ENDIF
-        IF SELF:_checkWhere .AND. !state:WherePlan:Filter:Matches(state:SelectContext:WhereClause, state:ChildCorrelationScope, state:SubqueryResults)
+        IF SELF:_filter:Predicate != NULL .AND. !SELF:_filter:Matches(state:SelectContext:WhereClause, state:ChildCorrelationScope, state:SubqueryResults)
             RETURN FALSE
         ENDIF
         IF SELF:_having == NULL

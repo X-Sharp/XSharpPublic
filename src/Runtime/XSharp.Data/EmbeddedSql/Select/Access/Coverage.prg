@@ -118,9 +118,11 @@ INTERNAL STATIC CLASS SqlResidualPredicate
         IF left == NULL .OR. right == NULL
             RETURN left ?? right
         ENDIF
-        plan:Left := left
-        plan:Right := right
-        RETURN plan
+        IF Object.ReferenceEquals(left, plan:Left) .AND. Object.ReferenceEquals(right, plan:Right)
+            RETURN plan
+        ENDIF
+        // The compiled tree remains available to other access attempts.
+        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Source := plan:Source, Left := left, Right := right}
 END CLASS
 
 END NAMESPACE

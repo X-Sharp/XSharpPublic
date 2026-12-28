@@ -37,6 +37,7 @@ END ENUM
 
 INTERNAL STRUCTURE SqlSelectAccessPlan
     INTERNAL INITONLY RowSource AS ISqlSelectRowSource
+    INTERNAL INITONLY Residual AS SqlExpressionPlan
     INTERNAL INITONLY RequiresWhereEvaluation AS LOGIC
     INTERNAL INITONLY ExactBitmap AS RecordBitmap
     INTERNAL INITONLY CandidateStrategy AS SqlSelectCandidateStrategy
@@ -44,7 +45,9 @@ INTERNAL STRUCTURE SqlSelectAccessPlan
 
     INTERNAL CONSTRUCTOR(rowSource AS ISqlSelectRowSource, requiresWhereEvaluation AS LOGIC, ;
         candidateStrategy AS SqlSelectCandidateStrategy, ;
-        fallbackReason AS SqlSelectAccessFallbackReason, exactBitmap := NULL AS RecordBitmap)
+        fallbackReason AS SqlSelectAccessFallbackReason, exactBitmap := NULL AS RecordBitmap, ;
+        residual := NULL AS SqlExpressionPlan)
+        SELF:Residual := residual
         SELF:ExactBitmap := exactBitmap
         SELF:RowSource := rowSource
         SELF:RequiresWhereEvaluation := requiresWhereEvaluation
@@ -54,11 +57,12 @@ INTERNAL STRUCTURE SqlSelectAccessPlan
 
     INTERNAL METHOD WithRows(rows AS ISqlSelectRowSource, covered := FALSE AS LOGIC) AS SqlSelectAccessPlan
         RETURN SqlSelectAccessPlan{rows, SELF:RequiresWhereEvaluation .AND. !covered, ;
-            SELF:CandidateStrategy, SELF:FallbackReason, SELF:ExactBitmap}
+            SELF:CandidateStrategy, SELF:FallbackReason, SELF:ExactBitmap, SELF:Residual}
 END STRUCTURE
 
 /// A trial owns candidate data until the row source and residual predicate are committed together.
 INTERNAL STRUCTURE SqlAccessSelection
+    INTERNAL Residual AS SqlExpressionPlan
     INTERNAL Bitmap AS RecordBitmap
     INTERNAL Exact AS LOGIC
     INTERNAL OrSeed AS RecordBitmap
@@ -74,6 +78,7 @@ INTERNAL STRUCTURE SqlAccessSelection
     INTERNAL CONSTRUCTOR(state AS SqlSelectExecutionState)
         SELF:Strategy := SqlSelectCandidateStrategy.Unfiltered
         VAR plan := state:WherePlan
+        SELF:Residual := plan:Filter:Predicate
         SELF:Enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
         SELF:VolatilePredicate := state:ChildCorrelationScope:HasVolatileExpressions
         SELF:Decorrelated := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
@@ -87,7 +92,7 @@ INTERNAL STRUCTURE SqlAccessSelection
         // Ordinary bitmaps prune candidates. Only exact coverage or an OR source can remove WHERE.
         VAR requiresWhere := state:WherePlan:HasWhereClause .AND. !SELF:Exact .AND. SELF:OrSeed == NULL
         RETURN SqlSelectAccessPlan{rows, requiresWhere, SELF:Strategy, SELF:Fallback(state), ;
-            IIF(SELF:Exact, SELF:Bitmap, NULL) }
+            IIF(SELF:Exact, SELF:Bitmap, NULL), SELF:Residual}
 
     PRIVATE METHOD Fallback(state AS SqlSelectExecutionState) AS SqlSelectAccessFallbackReason
         IF SELF:Exact .OR. SELF:Strategy != SqlSelectCandidateStrategy.Unfiltered
@@ -169,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
                     IF result:Kind == SqlSelectBitmapKind.DirectCount
                         aggregation:DirectAccess := result:Aggregate
                     ENDIF
-                    wherePlan:Filter:Predicate := result:Residual
+                    selection:Residual := result:Residual
                     IF result:IsExact .OR. (result:Bitmap != NULL .AND. !result:Bitmap:IsAllMatch())
                         selection:Bitmap := result:Bitmap
                         selection:Exact := result:IsExact

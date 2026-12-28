@@ -99,65 +99,173 @@ DBFNTX and opted-in drivers can use simple ascending, complete, unscoped, nonuni
 
 ## Source map
 
-Start in [XSharp.Data](../). The internal static `SqlEngine` in `XSharp.Data.Sql` and the public `QueryOptimizer` in `XSharp.Data.Query` are both partial classes. Use the directory map to find the part that owns a decision. Folder names describe responsibilities independently of namespace. For example, [`SqlAliasScope`](Expressions/AliasScope.prg) resolves names in nested queries. Its file lives under `Expressions` and its namespace is `XSharp.Parsers`.
+Start with the statement you are tracing. The first map shows which parts of [XSharp.Data](../) handle the command. The second follows one SELECT branch. **Solid arrows** show the main paths. **Dotted arrows** connect supporting services to the code that uses them. A query can skip an optional step, such as grouping or an index lookup.
 
-This diagram follows SELECT from syntax to physical reads and writes. Other statements reuse the same expression and index services.
+### From command to work area
 
 ```mermaid
-flowchart TD
-    Syntax["Parser/Sql<br/>Statement and expression contexts"] --> Prep["Select<br/>Statement preparation"]
-    Sources["Sources<br/>Aliases and work areas"] --> Prep
-    Prep --> Expr["Expressions and Values<br/>Bindings and predicates"]
-    Prep --> Access["Select/Access<br/>Row source and residual checks"]
-    Expr --> Access
-    Query["Query<br/>Index probes and candidates"] --> Access
-    Access --> Run["Execution<br/>Position, join, filter and group"]
-    Run --> Results["Results<br/>Project, order and finalize"]
-    Results --> Storage["Storage<br/>Cursors and table files"]
-    Run --> RDD["Core and RT contracts<br/>Concrete RDD operations"]
-    Storage --> RDD
+flowchart TB
+    Parse["Parse SQL text<br/>Parser/Sql"] --> Run["Run the statement<br/>SqlEngine"]
+    Scope["Policy and cleanup<br/>Runtime and Execution"] -.-> Run
+    Bind["Bind names and values<br/>Expressions and Values"] -.-> Run
+    Run --> Read["Read rows<br/>Select"]
+    Run --> Write["Change rows<br/>Dml"]
+    Run --> Schema["Change schema<br/>Ddl"]
+    Keys["Find candidate rows<br/>Query and Access"] -.-> Read
+    Keys -.-> Write
+    Read --> Output["Build the result<br/>Results"]
+    Output --> Files["Manage cursors and tables<br/>Storage"]
+    Schema --> Files
+    Write --> Areas["Work area operations<br/>Runtime and RDD contracts"]
+    Files --> Areas
+
+    classDef sql fill:#E3F5EF,stroke:#458673,color:#153F36
+    classDef optimizer fill:#FFF1D6,stroke:#B47B26,color:#603C09
+    classDef database fill:#EDF0F4,stroke:#78879C,color:#243449
+    class Parse,Bind,Run,Read,Write,Schema,Output sql
+    class Keys optimizer
+    class Scope,Files,Areas database
 ```
+
+SELECT and joined UPDATE can use the same lookup to find matching records. SELECT projects values into a result. UPDATE chooses the first qualifying source for each target and writes through the target work area. DDL uses the storage layer to stage and install schema changes.
+
+### Inside a SELECT branch
+
+```mermaid
+flowchart TB
+    Bind["Bind sources and names<br/>Sources and Expressions"] --> Prep["Prepare one branch<br/>Select/Preparation.prg"]
+    Facts["Predicate analysis<br/>Query and Optimization"] -.-> Plan
+    Prep --> Plan["Choose a row source<br/>Select/Access"]
+    Join["Plan and traverse joins<br/>Joins"] -.-> Plan
+    Plan --> Walk["Scan or try index order<br/>Select/Execution"]
+    Lookup["Candidate lookups<br/>Access"] -.-> Join
+    Lookup -.-> Plan
+    Nested["Correlated values<br/>Subqueries/Correlation"] -.-> Check
+    Walk --> Check["Check remaining predicates<br/>Select/Execution/Scan.prg"]
+    Buffers["Buffers and spill files<br/>Temporary"] -.-> Group
+    Check --> Group["Accumulate groups<br/>Aggregates"]
+    Check --> Project["Project and order rows<br/>Results"]
+    Group --> Project
+    Buffers -.-> Project
+    Project --> Publish["Finish the result<br/>Results/Output.prg"]
+
+    classDef sql fill:#E3F5EF,stroke:#458673,color:#153F36
+    classDef optimizer fill:#FFF1D6,stroke:#B47B26,color:#603C09
+    classDef database fill:#EDF0F4,stroke:#78879C,color:#243449
+    class Bind,Prep,Walk,Join,Check,Group,Project,Publish sql
+    class Facts,Plan,Lookup optimizer
+    class Buffers,Nested database
+```
+
+The map groups responsibilities. A [prepared join](Select/JoinedSelect.prg) can build rows before ordinary branch preparation. A [direct aggregate](Aggregates/DirectAggregates.prg) can bypass the row loop. Correlated expressions can also run during projection or group evaluation. See the [SELECT sequence](#select) for execution order.
+
+**Find a component**
+
+- [Parser and query optimizer](#parsing-and-reusable-query-infrastructure) / [Statement infrastructure](#statement-infrastructure) / [Expressions and values](#expressions-and-sql-semantics)
+- [Optimization and shared access](#optimization-and-shared-access) / [SELECT and relational operators](#select-and-relational-operators)
+- [Results and data modification](#results-and-data-modification) / [Storage and diagnostics](#storage-and-diagnostics)
 
 ### Parsing and reusable query infrastructure
 
-| Directory | Main types and responsibilities |
-| --- | --- |
-| [Parser](../Parser/) | [`XTokenType`](../Parser/TokenType.prg) and [`XTokenList`](../Parser/XTokenList.prg) provide shared token identities and promotion. |
-| [Parser/Sql](../Parser/Sql/) | [`XSqlLexer`](../Parser/Sql/XSqlLexer.prg) recognizes tokens. `SQLParser` handles grammar across statement-specific files. [`SqlFunctionMetadata`](../Parser/Sql/FunctionMetadata.prg) defines the argument counts and ownership of SQL scalar functions. The parser and expression compiler consult the same registry. |
-| [Parser/Sql/Syntax](../Parser/Sql/Syntax/) | [`FoxSelectContext` and related statement contexts](../Parser/Sql/Syntax/Context.prg) describe clauses and sources. [`SqlExpressionContext`](../Parser/Sql/Syntax/Context.Expression.prg) and its subclasses describe expression structure. The literal node decodes quoted string content for evaluation, width inference and grouping. |
-| [Query](../Query/) | [`QueryOptimizer`](../Query/QueryOptimizer.prg) analyzes predicates and produces candidates. [`QueryOptimizationPlan`](../Query/QueryOptimizationPlan.prg) carries per-table candidate bitmaps. [`SqlFunctionClassification`](../Query/SqlFunctionClassification.prg) keeps the public classification API over `SqlFunctionMetadata`. |
-| [Query/Analysis](../Query/Analysis/) | These methods decompose [logical expressions](../Query/Analysis/QueryOptimizer.Logical.prg), match [targets](../Query/Analysis/QueryOptimizer.Targets.prg) and determine which terms indexes can cover. SqlSelectIndexTerms binds [bounds](../Query/Analysis/SelectBounds.prg), points and intervals for bitmap and ordered access. |
-| [Query/Indexes](../Query/Indexes/) | [`SqlIndexHelper`](../Query/Indexes/SqlIndexHelper.prg) matches tags and supports traversal. [`SqlRangeBounds`](../Query/Indexes/IndexBounds.prg) describes ranges. [`SqlCdxProbe`](../Query/Indexes/SqlCdxProbe.prg) probes CDX spans. |
-| [Query/Candidates](../Query/Candidates/) | [`SqlBitmapAccess`](../Query/Candidates/BitmapAccess.prg) coordinates adaptive index reads. [`RecordBitmap`](../Query/Candidates/RecordBitmap.prg) tracks matches. [Multi-table planning](../Query/Candidates/QueryOptimizer.MultiTable.prg) builds safe prefilters. |
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Parser](../Parser/) | Recognize tokens and promote identifiers to keywords according to context. | [`XTokenType`](../Parser/TokenType.prg), [`XTokenList`](../Parser/XTokenList.prg) |
+| [Parser/Sql](../Parser/Sql/) | Turn command text into tokens and parse the statement. Share function arity and ownership with the expression compiler. | [`XSqlLexer`](../Parser/Sql/XSqlLexer.prg), [`SQLParser`](../Parser/Sql/SQLParser.prg), [`SqlFunctionMetadata`](../Parser/Sql/FunctionMetadata.prg) |
+| [Parser/Sql/Syntax](../Parser/Sql/Syntax/) | Represent statements, clauses and expressions. Literal nodes decode quoted strings for evaluation, sizing and grouping. | [`FoxSelectContext`](../Parser/Sql/Syntax/Context.prg), [`SqlExpressionContext`](../Parser/Sql/Syntax/Context.Expression.prg) |
+| [Query](../Query/) | Analyze predicates and return candidate bitmaps for each table. Expose function classification through the public API. | [`QueryOptimizer`](../Query/QueryOptimizer.prg), [`QueryOptimizationPlan`](../Query/QueryOptimizationPlan.prg), [`SqlFunctionClassification`](../Query/SqlFunctionClassification.prg) |
+| [Query/Analysis](../Query/Analysis/) | Split logical terms, match index targets and bind points, ranges and intervals. Track which predicates an index proves. | [Logical terms](../Query/Analysis/QueryOptimizer.Logical.prg), [Targets](../Query/Analysis/QueryOptimizer.Targets.prg), [`SqlSelectIndexTerms`](../Query/Analysis/SelectIndexTerms.prg), [Bounds](../Query/Analysis/SelectBounds.prg) |
+| [Query/Indexes](../Query/Indexes/) | Match tags, describe ranges and probe CDX spans. | [`SqlIndexHelper`](../Query/Indexes/SqlIndexHelper.prg), [`SqlRangeBounds`](../Query/Indexes/IndexBounds.prg), [`SqlCdxProbe`](../Query/Indexes/SqlCdxProbe.prg) |
+| [Query/Candidates](../Query/Candidates/) | Choose adaptive index reads and combine safe restrictions for multiple tables. | [`SqlBitmapAccess`](../Query/Candidates/BitmapAccess.prg), [`RecordBitmap`](../Query/Candidates/RecordBitmap.prg), [Multi-table planning](../Query/Candidates/QueryOptimizer.MultiTable.prg) |
 
 ### Inside EmbeddedSql
 
-| Directory | Main types and responsibilities |
-| --- | --- |
-| [Runtime](Runtime/) | `SqlCommandPolicy` applies dialect rules. [`EmbeddedSqlRuntimeOptions`](Runtime/Options.prg) reads switches. [`SqlWorkarea` and `SqlWorkAreaScope`](Runtime/SqlWorkarea.prg) handle checked navigation and selection. `SqlOrderScope` restores temporary orders. [Cleanup](Runtime/Cleanup.prg) and [exception classification](Runtime/Errors.prg) are shared with the optimizer. |
-| [Execution](Execution/) | [Statement resources](Execution/StatementResources.prg) release acquired scopes. [Nested SELECT](Execution/NestedSelect.prg) binds temporary destinations and transfers cursor ownership to its caller. |
-| [Sources](Sources/) | [`SqlSelectSourceSet`](Sources/SourceSet.prg) acquires tables. [`SqlSourceBinding`](Sources/SourceBinding.prg) makes name changes reversible. This directory also handles duplicate sources, derived tables, views and [stability checks](Sources/SourceStability.prg). |
-| [Expressions](Expressions/) | [`SqlExpressionAnalysis`](Expressions/Analysis.prg) recognizes literal shapes and collects facts about volatility, subqueries and NULL sensitivity. `SqlAliasScope` resolves names. [`SqlFieldBinding`](Expressions/FieldBinding.prg) resolves fields. [`SqlExpressionExecutor`](Expressions/Compiler.prg) compiles expressions into [`SqlExpressionPlan`](Expressions/Evaluation.prg) nodes that evaluate values and predicates. [Comparison](Expressions/Comparison.prg), [membership](Expressions/MembershipEvaluation.prg), [functions](Expressions/FunctionEvaluation.prg) and [macro operations](Expressions/MacroEvaluation.prg) share the compiled node. Argument and membership caches belong to the execution. | [Branch facts](Expressions/QueryFacts.prg) cache structural checks for one execution. `SqlExpressionSafety` distinguishes reuse, probing, skipping and early exit. [Eligibility](Optimization/Eligibility.prg) checks current settings and source stability.
-| [Values](Values/) | [`SqlValue`](Values/SqlValue.prg) converts field values to SQL values. [Conversions](Values/Conversion.prg) coerce values for target fields. [`SqlKeySemantics`](Values/KeySemantics.prg) and [equality comparers](Values/EqualityComparers.prg) keep lookup and grouping keys consistent. |
-| [Select](Select/) | [Execution state](Select/Select.prg) connects a branch's sources, [preparation](Select/Preparation.prg), [execution](Select/Execution.prg) and output. [Bound columns and row positions](Sources/RowAccess.prg) borrow the current RDD and null-extension state. A saved tuple uses one-based record slots with zero for unmatched sources. |
-| [Select/Execution](Select/Execution/) | The [scan](Select/Execution/Scan.prg) qualifies [source rows](Select/Execution/RowSources.prg), releases resources and restores order on every exit. [Ordered trials](Select/Execution/OrderedTrial.prg) may replace the scan with an [index walk](Select/Execution/OrderedRows.prg). The [subquery collector](Subqueries/Collector.prg) transfers only complete value lists. |
-| [Diagnostics](Diagnostics/) | Execution plans report selection, fallback and completed work. Temporary storage reports bytes transferred and peak reservations. Keep counters independent of strategy selection. |
-| [Optimization](Optimization/) | [Temporary index costing](Optimization/TemporaryIndexPlan.prg) chooses capacity and spill eligibility after reuse checks and before reserving storage. |
-| [Access](Access/) | [Multi-table bitmaps](Access/CandidateBitmaps.prg) restrict each input. [Record collection](Access/CandidateRecords.prg) materializes those restrictions in the requested traversal order. [Bound candidate lookups](Access/Candidates.prg) expose matching identifiers to joins, DML and subqueries. [`SqlHashLookup`](Access/Hash/HashLookup.prg) and [`SqlIndexLookup`](Access/Physical/IndexLookup.prg) find matches. [Adaptive lookup](Access/AdaptiveLookup.prg) owns the physical-to-hash switch. [Key probes](Access/Physical/KeyProbe.prg) use [distinct keys](Access/KeySource.prg) to restrict other sources. |
-| [Select/Union](Select/Union/) | The plan identifies DISTINCT boundaries. Branches own cursors and raw values. The collector reconciles schemas, invalidates duplicate keys after conversions and retains intermediate conversions for streaming. |
-| [Select/Access](Select/Access/) | [`SqlSelectAccessPlan`](Select/Access/AccessPlan.prg) records the row source, remaining predicate work and fallback reason. [Bitmap](Select/Access/SelectBitmap.prg) and [ordered access](Select/Access/OrderedAccess.prg) specialize SELECT. |
-| [Joins/Planning](Joins/Planning/) | [Join plans](Joins/Planning/JoinPlanning.prg) bind [ON predicates](Joins/Planning/Predicates.prg). [Step planning](Joins/Planning/StepPlanning.prg) chooses a lookup for each input. [Tree analysis](Joins/Planning/JoinTreeAnalysis.prg) supplies leaf membership, operand visibility and inherited nullability to SELECT and UPDATE. |
-| [Joins/Execution](Joins/Execution/) | [Flat](Joins/Execution/OuterRows.prg) and [grouped](Joins/Execution/GroupedRows.prg) joins share [tuple construction](Joins/Execution/JoinTuples.prg) and [steps](Joins/Execution/JoinStep.prg) that record ON matches before WHERE. [Streaming](Joins/Execution/StreamingRows.prg), [two-table](Joins/Execution/TwoTableRows.prg) and [buffered](Joins/Execution/BufferedRows.prg) row sources handle traversal. |
-| [Joins/Positioning](Joins/Positioning/) | [Outer join state](Joins/Positioning/JoinPositioning.prg) tracks null extension. [Snapshots](Joins/Positioning/JoinSnapshot.prg) preserve out-of-scope work area positions. |
-| [Aggregates](Aggregates/) | [`SqlAggregateExecution`](Aggregates/Execution.prg) coordinates grouping. [`SqlAggregateGroup` and `SqlAggregateState`](Aggregates/AggregateState.prg) hold accumulated values. [Direct aggregates](Aggregates/DirectAggregates.prg) handle eligible shortcuts. | [Plans](Aggregates/Plans.prg) describe input slots, grouping expressions and direct access requirements. `SqlGroupStore` owns the group lookup and rows. Bitmap preparation returns a count and its source bounds through `SqlAggregateAccess`.
-| [Subqueries](Subqueries/) | [Preparation](Subqueries/Preparation.prg) determines when values are needed. [`SqlSubqueryResultStore`](Subqueries/Results.prg) holds results. Each result owns its values, a strategy for correlated and in-memory lookups, and execution state for statement and group refresh. Quantified lookup support is bound during preparation. [`SqlSubqueryCursorExecution`](Subqueries/CursorExecution.prg) manages nested SELECT output. |
-| [Subqueries/Correlation](Subqueries/Correlation/) | [`SqlCorrelationScope`](Subqueries/Correlation/CorrelationScope.prg) connects outer aliases, rows and null extensions to [correlated evaluators](Subqueries/Correlation/CorrelatedEvaluators.prg). | The [planner](Subqueries/Correlation/Planning.prg) chooses a complete evaluator or memoization. [Binding](Subqueries/Correlation/CorrelationBinding.prg) records ordered key pairs and the residual for a [shared scan](Subqueries/Correlation/CorrelationScan.prg). Only matching keys and stable sources permit [aggregate reuse](Subqueries/Correlation/SharedAggregates.prg).
-| [Metadata](Metadata/) | [Field inference](Metadata/FieldInference.prg), nullability and [argument validation](Metadata/Validation.prg) describe result types. Only the [sampler](Metadata/Sampler.prg) temporarily positions records for metadata evaluation. |
-| [Results](Results/) | [`SqlSelectProjection`](Results/Projections.prg) applies the projected width and precision before DISTINCT and ordering by output columns. Predicates and group keys retain their original expression values. Scalar scans and correlated lookups use the same projection rules and fall back to cursor storage for conversions they cannot safely reproduce. [`SqlSelectOutputPlan`](Results/OutputPlan.prg) binds projection and ordering expressions. Its collector owns sorting, [ordered ties](Results/OrderedResults.prg), TOP and DISTINCT decisions. Only evicted rows without retained keys can be reused. The [writer](Results/ResultWriter.prg) owns deferred schema resolution, cursor identity, raw subquery capture and publication for SELECT and UNION. [`SqlFunctionInference`](Metadata/FunctionInference.prg) derives function metadata. [`SqlCursorSchema`](Results/Schema.prg) reads field definitions and applies names. [Ordering](Results/Ordering.prg) and [destinations](Results/Destinations.prg) handle final output. |
-| [Dml](Dml/) | [`SqlDmlPlan` and `SqlDmlSources`](Dml/Dml.prg) coordinate target and source selection. The [target matcher](Dml/TargetMatcher.prg) prepares candidates, checks visibility, positions the first matching source and retains the last examined row. UPDATE and DELETE control when to write and restore position. [`SqlWriteTarget`](Dml/WriteTarget.prg) protects record changes. [INSERT](Dml/Insert.prg) has its own append path. |
-| [Ddl](Ddl/) | [CREATE](Ddl/Create.prg), [ALTER](Ddl/Alter.prg) and [DROP](Ddl/Drop.prg) apply schema rules and orchestrate changes. [Constraint handling](Ddl/Constraints.prg) covers keys and checks. |
-| [Temporary](Temporary/) | Statement budgets, scratch files, typed buffers, hash lookups and sorted indexes. SQL execution owns binding, eligibility and predicate rechecks. |
-| [Storage](Storage/) | [`SqlDatabaseAdapter`](Storage/DatabaseAdapter.prg), [`SqlCursor`](Storage/Cursors.prg), [`SqlTableCatalog`](Storage/Catalog.prg) and [`SqlTableFiles`](Storage/TableFiles.prg) manage physical resources. [`SqlTableFileSwap`](Storage/TableMutation.prg) supports staged changes and recovery. |
+Folder names describe responsibilities independently of namespace. For example, [`SqlAliasScope`](Expressions/AliasScope.prg) belongs to `XSharp.Parsers`. The internal `SqlEngine` in `XSharp.Data.Sql` and the public `QueryOptimizer` in `XSharp.Data.Query` are partial classes. Follow the links to the part that owns the decision.
+
+#### Statement infrastructure
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [EmbeddedSql](./) | Route shared commands to the engine under the caller's dialect policy. | [Command wrappers](EmbeddedSql.prg) |
+| [Runtime](Runtime/) | Apply dialect and driver rules. Read runtime settings. | [`SqlCommandPolicy`](Runtime/CommandPolicy.prg), [`SqlRddDrivers`](Runtime/RddCapabilities.prg), [`EmbeddedSqlRuntimeOptions`](Runtime/Options.prg) |
+| [Runtime](Runtime/) | Select work areas, navigate records and restore positions and index orders. | [`SqlWorkarea`](Runtime/SqlWorkarea.prg), [`SqlOrderScope`](Runtime/SqlWorkarea.prg), [`SqlRecordPosition`](Runtime/RecordPosition.prg) |
+| [Runtime](Runtime/) | Classify errors and retain failures while releasing independent resources. The optimizer shares these rules. | [`SqlErrors`](Runtime/Errors.prg), [`SqlCleanup`](Runtime/Cleanup.prg) |
+| [Execution](Execution/) | Release statement resources. Bind nested SELECT targets and transfer cursor ownership to the caller. | [`SqlStatementResources`](Execution/StatementResources.prg), [`SqlNestedSelectExecution`](Execution/NestedSelect.prg) |
+| [Sources](Sources/) | Open or borrow tables and undo temporary name changes. | [`SqlSelectSourceSet`](Sources/SourceSet.prg), [`SqlSourceBinding`](Sources/SourceBinding.prg) |
+| [Sources](Sources/) | Give repeated references independent readers, materialize derived tables and expand views. | [Duplicate readers](Sources/DuplicateSources.prg), [Derived tables](Sources/DerivedTables.prg), [Views](Sources/Views.prg) |
+| [Sources](Sources/) | Position records or tuples and determine when field reads and probes are stable. | [`SqlRowPosition`](Sources/RowAccess.prg), [`SqlSourceStability`](Sources/SourceStability.prg) |
+
+#### Expressions and SQL semantics
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Expressions](Expressions/) | Resolve aliases across nested scopes and bind field references. | [`SqlAliasScope`](Expressions/AliasScope.prg), [`SqlFieldBinding`](Expressions/FieldBinding.prg) |
+| [Expressions](Expressions/) | Identify literals, volatility, subqueries and NULL sensitivity. Cache branch facts and decide which evaluations can be skipped or reused. | [`SqlExpressionAnalysis`](Expressions/Analysis.prg), [`SqlQueryFacts`](Expressions/QueryFacts.prg), [`SqlExpressionSafety`](Expressions/ExpressionSafety.prg) |
+| [Expressions](Expressions/) | Compile values and predicates. Evaluate the resulting nodes with the current row, subqueries and dialect rules. | [`SqlExpressionExecutor`](Expressions/Compiler.prg), [`SqlExpressionPlan`](Expressions/Evaluation.prg), [`SqlDialectEvaluator`](Expressions/DialectEvaluator.prg) |
+| [Expressions](Expressions/) | Evaluate compiled operations. Keep argument and membership caches local to each execution. | [Comparison](Expressions/Comparison.prg), [Membership](Expressions/MembershipEvaluation.prg), [Functions](Expressions/FunctionEvaluation.prg), [Macros](Expressions/MacroEvaluation.prg) |
+| [Values](Values/) | Convert RDD values to SQL values and coerce them for target fields. | [`SqlValue`](Values/SqlValue.prg), [Conversions](Values/Conversion.prg) |
+| [Values](Values/) | Define compatible keys, equality and ordering for lookups, groups and results. | [`SqlKeySemantics`](Values/KeySemantics.prg), [Equality comparers](Values/EqualityComparers.prg) |
+| [Metadata](Metadata/) | Validate arguments and infer field types, dimensions and nullability. Only the sampler temporarily positions records for inference. | [`SqlProjectionValidation`](Metadata/Validation.prg), [`SqlFieldInference`](Metadata/FieldInference.prg), [`SqlFunctionInference`](Metadata/FunctionInference.prg), [`SqlMetadataSampler`](Metadata/Sampler.prg) |
+
+#### Optimization and shared access
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Optimization](Optimization/) | Check execution eligibility and estimate the cost of building a temporary index. | [`SqlOptimizationEligibility`](Optimization/Eligibility.prg), [`SqlTemporaryIndexPlan`](Optimization/TemporaryIndexPlan.prg) |
+| [Access](Access/) | Combine restrictions and collect records in the order required by each consumer. | [`SqlCandidateBitmaps`](Access/CandidateBitmaps.prg), [`SqlCandidateRecords`](Access/CandidateRecords.prg) |
+| [Access](Access/) | Return candidate identifiers in input order. Switch from an index to a hash lookup when the replacement succeeds. | [`SqlCandidates`](Access/Candidates.prg), [`SqlAdaptiveLookup`](Access/AdaptiveLookup.prg) |
+| [Access](Access/) | Identify equality operands and expose keys for filtering or intersection when available. | [`SqlEqualityKeyFieldPair`](Access/EqualityKeys.prg), [`ISqlKeySource`](Access/KeySource.prg) |
+| [Access/Physical](Access/Physical/) | Seek matching records in an existing order or probe a sparse set of distinct keys. | [`SqlIndexLookup`](Access/Physical/IndexLookup.prg), [`SqlKeyProbe`](Access/Physical/KeyProbe.prg) |
+| [Access/Hash](Access/Hash/) | Build ordered match lists or counts for equality keys. Support first-match writes and key intersection. | [`SqlHashLookup`](Access/Hash/HashLookup.prg) |
+| [Access/Temporary](Access/Temporary/) | Bind equality and range terms. Build or reuse a sorted index over records or materialized tuples. | [`SqlTemporaryBinding`](Access/Temporary/TemporaryBinding.prg), [`SqlTemporaryIndexStore`](Access/Temporary/TemporaryIndexStore.prg), [`SqlTemporaryIndex`](Access/Temporary/TemporaryIndex.prg) |
+| [Access/Temporary](Access/Temporary/) | Probe each consumer's bounds or combine repeated literal probes into a filter bitmap. | [`SqlTemporaryLookup`](Access/Temporary/TemporaryLookup.prg), [`SqlTemporaryFilter`](Access/Temporary/TemporaryFilter.prg) |
+
+#### SELECT and relational operators
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Select](Select/) | Acquire sources, prepare one branch and coordinate ordinary or joined execution. | [`SqlSelectExecutionState`](Select/Select.prg), [Joined SELECT](Select/JoinedSelect.prg), [Preparation](Select/Preparation.prg), [Execution](Select/Execution.prg) |
+| [Select/Access](Select/Access/) | Choose a row source and record fallback reasons. Keep any WHERE terms that still need evaluation. | [`SqlSelectAccessPlan`](Select/Access/AccessPlan.prg), [Bitmap selection](Select/Access/SelectBitmap.prg), [Predicate coverage](Select/Access/Coverage.prg) |
+| [Select/Access](Select/Access/) | Check index order, ranges and TOP eligibility. A temporary index can restrict the input to a prefix with ties. | [`SqlOrderedAccess`](Select/Access/OrderedAccess.prg), [`SqlTemporaryOrder`](Select/Access/TemporaryOrder.prg) |
+| [Select/Execution](Select/Execution/) | Position each row combination and apply outstanding ON, WHERE and row-level HAVING checks. | [`ISqlSelectRowSource`](Select/Execution/RowSources.prg), [`SqlSelectScan`](Select/Execution/Scan.prg), [`SqlRowQualification`](Select/Execution/Scan.prg) |
+| [Select/Execution](Select/Execution/) | Try ordered access, track visits and stop after the cutoff group. Discard provisional rows if a trial fails its cost test. | [`SqlOrderedExecution`](Select/Execution/OrderedTrial.prg), [`SqlSelectIndexRows`](Select/Execution/OrderedRows.prg) |
+| [Select/Union](Select/Union/) | Run branches with separate targets, reconcile schemas and apply ordering and duplicate rules at UNION boundaries. | [`SqlUnionPlan`](Select/Union/Branch.prg), [`SqlUnionExecution`](Select/Union/Execution.prg), [`SqlUnionSchema`](Select/Union/Schema.prg), [`SqlUnionCollector`](Select/Union/Collector.prg) |
+| [Joins/Planning](Joins/Planning/) | Determine which sources each operand can see and where NULL extension is possible. Bind ON predicates and choose a join order. | [`SqlJoinTreeAnalysis`](Joins/Planning/JoinTreeAnalysis.prg), [`SqlJoinPredicate`](Joins/Planning/Predicates.prg), [`SqlJoinOrder`](Joins/Planning/JoinOrder.prg) |
+| [Joins/Planning](Joins/Planning/) | Choose a lookup for each step and check whether the join can stream. | [`SqlSelectJoinPlan`](Joins/Planning/JoinPlanning.prg), [Step planning](Joins/Planning/StepPlanning.prg), [Index selection](Joins/Planning/IndexSelection.prg), [Hash planning](Joins/Planning/HashPlanning.prg), [Streaming rules](Joins/Planning/StreamingEligibility.prg) |
+| [Joins/Execution](Joins/Execution/) | Traverse flat and grouped joins, combine tuples and record ON matches before WHERE can reject them. | [`SqlFlatJoin`](Joins/Execution/OuterRows.prg), [Grouped traversal](Joins/Execution/GroupedRows.prg), [`SqlJoinTuples`](Joins/Execution/JoinTuples.prg), [`SqlJoinStep`](Joins/Execution/JoinStep.prg) |
+| [Joins/Execution](Joins/Execution/) | Supply the next combination from a two-table cursor, a streaming step or a materialized set of rows. | [Two-table](Joins/Execution/TwoTableRows.prg), [Streaming](Joins/Execution/StreamingRows.prg), [Buffered](Joins/Execution/BufferedRows.prg) |
+| [Joins/Positioning](Joins/Positioning/) | Track NULL-extended tables and restore the records visible to out-of-scope references in ON. | [`SqlOuterJoinRuntimeState`](Joins/Positioning/JoinPositioning.prg), [`SqlJoinSnapshot`](Joins/Positioning/JoinSnapshot.prg) |
+| [Aggregates](Aggregates/) | Plan grouping and aggregate slots. Use direct counts or endpoints when the plan proves they are safe. | [Planning](Aggregates/AggregatePlanning.prg), [`SqlAggregatePlan`](Aggregates/Plans.prg), [Direct reads](Aggregates/DirectAggregates.prg) |
+| [Aggregates](Aggregates/) | Accumulate values in each `SqlAggregateGroup`. Pass bitmap counts and source bounds to direct aggregate readers. | [`SqlAggregateExecution`](Aggregates/Execution.prg), [`SqlAggregateAccess`](Aggregates/Execution.prg), [`SqlAggregateState`](Aggregates/AggregateState.prg), [`SqlGroupStore`](Aggregates/StoredGroups.prg) |
+| [Subqueries](Subqueries/) | Prepare results, bind quantified lookups and choose in-memory evaluation or nested SELECT. Refresh values at the required row or group. | [Preparation](Subqueries/Preparation.prg), [`SqlSubqueryResultStore`](Subqueries/Results.prg), [In-memory plans](Subqueries/InMemorySubqueries.prg) |
+| [Subqueries](Subqueries/) | Collect direct results or manage a nested cursor, temporary files and work area restoration. | [`SqlSubqueryCollector`](Subqueries/Collector.prg), [`SqlSubqueryCursorExecution`](Subqueries/CursorExecution.prg) |
+| [Subqueries/Correlation](Subqueries/Correlation/) | Carry outer bindings and NULL extensions into nested queries. Choose an evaluator or memoize results by key. | [`SqlCorrelationScope`](Subqueries/Correlation/CorrelationScope.prg), [`SqlCorrelationPlanner`](Subqueries/Correlation/Planning.prg), [Evaluators](Subqueries/Correlation/CorrelatedEvaluators.prg), [Memoization](Subqueries/Correlation/Memoization.prg) |
+| [Subqueries/Correlation](Subqueries/Correlation/) | Bind ordered key pairs and the residual predicate. Share scans and aggregates only for compatible keys and stable sources. | [`SqlCorrelationBinding`](Subqueries/Correlation/CorrelationBinding.prg), [`SqlCorrelationScan`](Subqueries/Correlation/CorrelationScan.prg), [Shared aggregates](Subqueries/Correlation/SharedAggregates.prg) |
+
+#### Results and data modification
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Results](Results/) | Define column names, types and widths. Apply projection precision before DISTINCT or ordering by output columns. | [`SqlCursorSchema`](Results/Schema.prg), [`SqlSelectProjection`](Results/Projections.prg), [`SqlSelectOutputPlan`](Results/OutputPlan.prg) |
+| [Results](Results/) | Collect distinct rows, order results, enforce TOP and preserve the original order within ties. | [`SqlResultCollector`](Results/OutputPlan.prg), [Indexed ties](Results/OrderedResults.prg), [Sorting and TOP](Results/Ordering.prg) |
+| [Results](Results/) | Route output, resolve deferred schemas and check cursor identity before publication. Capture raw subquery values when required. | [Destinations](Results/Destinations.prg), [`SqlResultWriter`](Results/ResultWriter.prg), [Finalization](Results/Output.prg) |
+| [Dml](Dml/) | Resolve targets and plan source access for UPDATE and DELETE. | [`SqlDmlPlan`](Dml/Dml.prg), [`SqlDmlSources`](Dml/Dml.prg), [Source planning](Dml/SourcePlanning.prg), [Predicates](Dml/Predicates.prg), [Joined candidates](Dml/JoinedCandidates.prg) |
+| [Dml](Dml/) | Check visibility, find the first qualifying source and protect each write. UPDATE and DELETE own write timing and position restoration. | [`SqlDmlTargetMatcher`](Dml/TargetMatcher.prg), [`SqlWriteTarget`](Dml/WriteTarget.prg), [UPDATE](Dml/Update.prg), [DELETE](Dml/Delete.prg) |
+| [Dml](Dml/) | Prepare INSERT input, map columns and append rows. | [INSERT](Dml/Insert.prg), [Input forms](Dml/InsertSources.prg), [`SqlInsertWriter`](Dml/InsertWriter.prg) |
+| [Ddl](Ddl/) | Validate keys and constraints and coordinate schema changes. | [CREATE](Ddl/Create.prg), [ALTER](Ddl/Alter.prg), [DROP](Ddl/Drop.prg), [Constraints](Ddl/Constraints.prg) |
+
+#### Storage and diagnostics
+
+[Temporary](Temporary/) holds intermediate data for one statement. [Storage](Storage/) manages cursors and table files.
+
+| Location | Responsibility | Start here |
+| --- | --- | --- |
+| [Temporary/Storage](Temporary/Storage/) | Share the statement memory budget, own scratch files and encode spilled records. | [`SqlTemporaryStorage`](Temporary/Storage/TemporaryStorage.prg), [`SqlSpillFile`](Temporary/Storage/SpillFile.prg), [`SqlTemporaryRecordCodec`](Temporary/Storage/TemporaryRecordCodec.prg) |
+| [Temporary/Buffers](Temporary/Buffers/) | Retain typed rows and tuples at stable positions for later access. | [`SqlStoredRows`](Temporary/Buffers/StoredRows.prg), [`SqlTupleRows`](Temporary/Buffers/ValueRows.prg) |
+| [Temporary/Hash](Temporary/Hash/) | Store key buckets, match chains, sets and spill partitions. | [`SqlHashIndex`](Temporary/Hash/HashIndex.prg), [`SqlHashEntry`](Temporary/Hash/HashMatches.prg), [`SqlKeySet`](Temporary/Hash/HashSet.prg), [`SqlDiskHash`](Temporary/Hash/DiskHash.prg) |
+| [Temporary/Ordering](Temporary/Ordering/) | Sort in memory or merge external runs and expose ordered slots. | [`SqlSortedIndex`](Temporary/Ordering/SortedIndex.prg), [`SqlExternalSorter`](Temporary/Ordering/ExternalSorter.prg), [`SqlDiskSortedIndex`](Temporary/Ordering/DiskSortedIndex.prg) |
+| [Storage](Storage/) | Manage cursors, database access and table catalog entries. | [`SqlCursor`](Storage/Cursors.prg), [`SqlDatabaseAdapter`](Storage/DatabaseAdapter.prg), [`SqlTableCatalog`](Storage/Catalog.prg) |
+| [Storage](Storage/) | Stage table files, publish them and recover interrupted replacements. | [`SqlTableFiles`](Storage/TableFiles.prg), [`SqlTablePublication`](Storage/TablePublication.prg), [`SqlTableFileSwap`](Storage/TableMutation.prg) |
+| [Diagnostics](Diagnostics/) | Report optimizer work, selected strategies, fallback and resource use. Counters observe decisions without influencing them. | [`QueryOptimizerDiagnostics`](Diagnostics/QueryOptimizerDiagnostics.prg), [`SqlOptimizationDiagnostics`](Diagnostics/OptimizationDiagnostics.prg) |
 
 ### From syntax to a bound expression
 

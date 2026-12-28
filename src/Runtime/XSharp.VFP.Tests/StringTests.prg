@@ -187,6 +187,38 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, TRUE)
             RETURN
 
+        [Theory, Trait("Category", "String")];
+        [InlineData("aAa", "a", "b", 1, 9, 1, "bbb")];
+        [InlineData("aAaA", "a", "b", 2, 1, 1, "abaA")];
+        [InlineData("aaaa", "a", "b", 2, 1, 0, "abaa")];
+        [InlineData("aAaAa", "aa", "b", 2, 1, 1, "aAba")];
+        [InlineData("aaa", "a", "", 1, 1, 3, "aa")];
+        [InlineData("aaa", "", "b", 1, 1, 1, "aaa")];
+        [InlineData("abc ABC Abc aBc", "abc", "xyz", -1, -1, 0, "xyz ABC Abc aBc")];
+        [InlineData("abc ABC Abc aBc", "abc", "xyz", -1, -1, 1, "xyz xyz xyz xyz")];
+        [InlineData("abc ABC Abc aBc", "abc", "xYz", -1, -1, 3, "xyz XYZ Xyz xyz")];
+        [InlineData("abc ABC Abc", "ABC", "xYz", -1, -1, 2, "abc XYZ Abc")];
+        [InlineData("ABc 1Ab", "ab", "xYz", -1, -1, 3, "XYZc 1Xyz")];
+        [InlineData("ABc", "abc", "xYz", -1, -1, 3, "xYz")];
+        [InlineData("1ab 1AB 1Ab", "1ab", "xYz", -1, -1, 3, "xyz XYZ xYz")];
+        [InlineData("1aB -Ab", "1ab", "xYz", -1, -1, 3, "xyz -Ab")];
+        [InlineData("123", "123", "xYz", -1, -1, 3, "xYz")];
+        METHOD StrTranFlags(cSearched AS STRING, cSought AS STRING, cReplacement AS STRING, ;
+            nStart AS INT, nCount AS INT, nFlags AS INT, cExpected AS STRING) AS VOID
+            Assert.Equal(cExpected, StrTran(cSearched, cSought, cReplacement, nStart, nCount, nFlags))
+            VAR block := MCompile("{|c,s,r,n,m,f| STRTRAN(c,s,r,n,m,f)}")
+            Assert.Equal(cExpected, (STRING)Eval(block, cSearched, cSought, cReplacement, nStart, nCount, nFlags))
+            RETURN
+
+        [Fact, Trait("Category", "String")];
+        METHOD StrTranInvalidFlags() AS VOID
+            FOREACH VAR flags IN <OBJECT>{-1, 4, "1", TRUE}
+                Assert.Equal(11u, Assert.ThrowsAny<Error>({ => StrTran("abc", "a", "x", 1, 1, flags) }):SubCode)
+            NEXT
+            Assert.Equal(11u, Assert.ThrowsAny<Error>({ => StrTran("abc", "a", "x", 0, 1, 1) }):SubCode)
+            Assert.Equal(11u, Assert.ThrowsAny<Error>({ => StrTran("abc", 1, "x", 1, 1, 1) }):SubCode)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE), Trait("Category", "String")];
         METHOD NullableStr(fox2 AS LOGIC) AS VOID
             RunWithFoxParenArrayAccess({ =>

@@ -146,26 +146,118 @@ FUNCTION Occurs(uSearch AS STRING, cTarget AS STRING) AS DWORD
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/strtran/*" />
 [FoxProFunction("STRTRAN", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION StrTran(uTarget, uSearch, uReplace, uStart, uCount) AS STRING CLIPPER
-    IF uStart:IsNumeric
-        IF (INT)uStart == -1
-            uStart := 1
-        ELSEIF (INT)uStart < 1
-            THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(uStart), 4)
+FUNCTION StrTran(cSearched, cExpressionSought, cReplacement, nStartOccurrence, nNumberOfOccurrences, nFlags) AS STRING CLIPPER
+    IF nStartOccurrence:IsNumeric
+        IF (INT)nStartOccurrence == -1
+            nStartOccurrence := 1
+        ELSEIF (INT)nStartOccurrence < 1
+            THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nStartOccurrence), 4)
         ENDIF
     ENDIF
-    IF uCount:IsNumeric .AND. ((INT)uCount == 0 .OR. (INT)uCount < -1)
-        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(uCount), 5)
+    IF nNumberOfOccurrences:IsNumeric .AND. ((INT)nNumberOfOccurrences == 0 .OR. (INT)nNumberOfOccurrences < -1)
+        THROW VfpStringArguments.Failure(__FUNCTION__, NAMEOF(nNumberOfOccurrences), 5)
+    ENDIF
+    VAR flags := VfpStrTran.CheckFlags(nFlags)
+    IF flags != 0
+        RETURN VfpStrTran.Replace(cSearched, cExpressionSought, cReplacement, nStartOccurrence, nNumberOfOccurrences, flags)
     ENDIF
     switch PCount()
     case 3
-        RETURN XSharp.RT.Functions.StrTran(uTarget, uSearch, uReplace)
+        RETURN XSharp.RT.Functions.StrTran(cSearched, cExpressionSought, cReplacement)
     case 4
-        RETURN XSharp.RT.Functions.StrTran(uTarget, uSearch, uReplace, uStart)
+        RETURN XSharp.RT.Functions.StrTran(cSearched, cExpressionSought, cReplacement, nStartOccurrence)
     case 5
-        RETURN XSharp.RT.Functions.StrTran(uTarget, uSearch, uReplace, uStart, uCount)
+    case 6
+        RETURN XSharp.RT.Functions.StrTran(cSearched, cExpressionSought, cReplacement, nStartOccurrence, nNumberOfOccurrences)
     end switch
-    RETURN XSharp.RT.Functions.StrTran(uTarget, uSearch, uReplace)
+    RETURN XSharp.RT.Functions.StrTran(cSearched, cExpressionSought, cReplacement)
+
+// STRTRAN() with nFlags 1, 2 or 3. Without flags the function in XSharp.RT does the work.
+INTERNAL STATIC CLASS VfpStrTran
+    INTERNAL CONST IgnoreCase := 1 AS INT
+    INTERNAL CONST MatchCase := 2 AS INT
+
+    // The help says that -1 is the same as 0, but VFP 9 gives error 11 for it.
+    INTERNAL STATIC METHOD CheckFlags(nFlags IN USUAL) AS INT
+        IF nFlags:IsNil
+            RETURN 0
+        ENDIF
+        IF !nFlags:IsNumeric .OR. (INT)nFlags < 0 .OR. (INT)nFlags > (IgnoreCase | MatchCase)
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(nFlags), 6)
+        ENDIF
+        RETURN (INT)nFlags
+
+    INTERNAL STATIC METHOD Replace(cSearched IN USUAL, cExpressionSought IN USUAL, cReplacement IN USUAL, ;
+        nStartOccurrence IN USUAL, nNumberOfOccurrences IN USUAL, flags AS INT) AS STRING
+        IF !cSearched:IsString
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(cSearched), 1)
+        ENDIF
+        IF !cExpressionSought:IsString
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(cExpressionSought), 2)
+        ENDIF
+        IF !cReplacement:IsString .AND. !cReplacement:IsNil
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(cReplacement), 3)
+        ENDIF
+        IF !nStartOccurrence:IsNumeric .AND. !nStartOccurrence:IsNil
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(nStartOccurrence), 4)
+        ENDIF
+        IF !nNumberOfOccurrences:IsNumeric .AND. !nNumberOfOccurrences:IsNil
+            THROW VfpStringArguments.Failure("StrTran", NAMEOF(nNumberOfOccurrences), 5)
+        ENDIF
+        VAR source := (STRING)cSearched
+        VAR search := (STRING)cExpressionSought
+        VAR replacement := IIF(cReplacement:IsNil, "", (STRING)cReplacement)
+        VAR first := IIF(nStartOccurrence:IsNil, 1, (INT)nStartOccurrence)
+        // -1 never gets to zero in the loop, so it replaces all the occurrences.
+        VAR remaining := IIF(nNumberOfOccurrences:IsNil, -1, (INT)nNumberOfOccurrences)
+        IF search:Length == 0
+            RETURN source
+        ENDIF
+        VAR comparison := IIF((flags & IgnoreCase) != 0, StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal)
+        VAR result := System.Text.StringBuilder{source:Length}
+        VAR copied := 0
+        VAR occurrence := 0
+        VAR position := source:IndexOf(search, comparison)
+        DO WHILE position >= 0 .AND. remaining != 0
+            occurrence += 1
+            IF occurrence >= first
+                result:Append(source, copied, position - copied)
+                IF (flags & MatchCase) != 0
+                    result:Append(ApplyCase(source:Substring(position, search:Length), replacement))
+                ELSE
+                    result:Append(replacement)
+                ENDIF
+                copied := position + search:Length
+                remaining -= 1
+            ENDIF
+            position := source:IndexOf(search, position + search:Length, comparison)
+        ENDDO
+        result:Append(source, copied, source:Length - copied)
+        RETURN result:ToString()
+
+    // The first letter decides: lowercase gives a lowercase replacement, also for mixed case like "aBc".
+    // Other mixed case text, and text without letters, leaves the replacement as it is.
+    PRIVATE STATIC METHOD ApplyCase(found AS STRING, replacement AS STRING) AS STRING
+        VAR upper := 0
+        VAR lower := 0
+        FOREACH VAR letter IN found
+            IF Char.IsUpper(letter)
+                upper += 1
+            ELSEIF Char.IsLower(letter)
+                IF upper == 0
+                    RETURN replacement:ToLowerInvariant()
+                ENDIF
+                lower += 1
+            ENDIF
+        NEXT
+        IF upper > 0 .AND. lower == 0
+            RETURN replacement:ToUpperInvariant()
+        ENDIF
+        IF upper == 1 .AND. Char.IsUpper(found[0]) .AND. replacement:Length > 0
+            RETURN replacement:Substring(0, 1):ToUpperInvariant() + replacement:Substring(1):ToLowerInvariant()
+        ENDIF
+        RETURN replacement
+END CLASS
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/val/*" />
 [FoxProFunction("VAL", FoxFunctionCategory.MathAndNumeric, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];

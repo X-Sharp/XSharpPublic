@@ -12,11 +12,6 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlSourceWorkAreaEntry
-    INTERNAL Binding AS SqlSourceBinding
-    INTERNAL Clone AS SqlOwnedCursor
-END CLASS
-
 /// <summary>
 /// Opens separate read-only workareas (USE ... AGAIN semantics) for duplicate
 /// source occurrences in self-joins and for inner sources that collide with
@@ -26,7 +21,7 @@ END CLASS
 /// </summary>
 INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
-    PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
+    PRIVATE _entries AS List<SqlBoundReader>
     PRIVATE _originalAliases AS Dictionary<STRING,STRING>
     INTERNAL DmlTarget AS STRING
     INTERNAL WorkAreaFields AS Dictionary<SqlNameExpressionContext,STRING>
@@ -42,7 +37,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
 
     INTERNAL CONSTRUCTOR(owner AS FoxSelectContext, preservePositions := FALSE AS LOGIC)
         SELF:_owner := owner
-        SELF:_entries := List<SqlSourceWorkAreaEntry>{}
+        SELF:_entries := List<SqlBoundReader>{}
         IF preservePositions .AND. owner != NULL
             SELF:_positions := List<SqlRecordPosition>{}
         ENDIF
@@ -118,19 +113,19 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
-        OpenAgainWorkArea(tableName, existingRdd, cloneAlias, snapshot, allowReaders, sequential)
+        SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, snapshot, allowReaders, sequential)
 
-        VAR entry := SqlSourceWorkAreaEntry{}
+        VAR entry := SqlBoundReader{}
         VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
             currentTarget, tableName)
         entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, target}
-        entry:Clone := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
+        entry:Cursor := SqlOwnedCursor{SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")}
         SELF:_entries:Add(entry)
 
         SELF:BindAliases()
         entry:Binding:Apply(SELF:_owner, cloneAlias)
         claimedNames:Add(cloneAlias)
-        claimedAreas:Add(entry:Clone:Rdd:Area)
+        claimedAreas:Add(entry:Cursor:Rdd:Area)
         RETURN
 
     PRIVATE METHOD BindAliases() AS VOID
@@ -166,73 +161,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         SELF:WorkAreaFields[field] := fixedArea:Rdd:Alias
         RETURN
 
-    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
-        snapshot AS LOGIC, allowReaders AS LOGIC, sequential AS LOGIC) AS VOID
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        TRY
-            IF baseRdd != NULL
-                IF !sequential .AND. allowReaders .AND. !snapshot .AND. baseRdd IS Workarea VAR cursor .AND. SqlCursor.GetStorage(cursor) != NULL .AND. ;
-                   SqlCursor.TryOpenCursorReader(cursor, cloneAlias)
-                    RETURN
-                ENDIF
-                VAR reopen := !sequential .AND. !snapshot .AND. baseRdd:Shared .AND. ;
-                    SqlRddDrivers.Capabilities(baseRdd):HasFlag(SqlRddCapabilities.IndependentReaders)
-                LOCAL cloneRdd := NULL AS IRdd
-                VAR fullPath := IIF(reopen, baseRdd:Info(DBI_FULLPATH, NULL) ASTYPE STRING, NULL)
-                IF !String.IsNullOrEmpty(fullPath)
-                    IF !baseRdd:Flush()
-                        SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
-                    ENDIF
-                    TRY
-                        IF DbUseArea(TRUE, baseRdd:Driver, fullPath, cloneAlias, TRUE, TRUE)
-                            cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
-                        ENDIF
-                    CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
-                        cloneRdd := NULL
-                    END TRY
-                ENDIF
-                VAR copyRows := cloneRdd == NULL
-                IF copyRows
-                    SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(baseRdd), TRUE, cloneAlias)
-                ENDIF
-                VAR clone := SqlOwnedCursor{cloneRdd}
-                TRY
-                    SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
-                    IF sequential
-                        SqlSourceSnapshot.CopySequentialRows(baseRdd, cloneRdd)
-                    ELSEIF copyRows
-                        SqlSourceSnapshot.CopySnapshotRows(baseRdd, cloneRdd, snapshot)
-                    ENDIF
-                CATCH failure AS Exception
-                    clone:Close(failure)
-                    THROW
-                END TRY
-                RETURN
-            ENDIF
-
-            IF !SqlCommandPolicy.CanOpen(TRUE)
-                THROW Error{"SELECT source is not open: " + tableName}
-            ENDIF
-            VAR sourceDriver := SqlDatabaseAdapter.SourceDriver(tableName, SqlRddCapabilities.None)
-            SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
-            IF !DbUseArea(TRUE, sourceDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
-               SqlWorkarea.TryGetRdd(cloneAlias) == NULL
-                THROW Error{"Could not open table: " + tableName}
-            ENDIF
-        FINALLY
-            areaScope:Restore()
-        END TRY
-        RETURN
-
     INTERNAL METHOD Dispose() AS VOID
         LOCAL failures := NULL AS List<Exception>
-        FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
-            VAR entry := SELF:_entries[entryIndex]
-            entry:Binding:Restore(SELF:_owner)
-            entry:Clone:TryClose(REF failures)
-        NEXT
-        SELF:_entries:Clear()
+        SqlBoundReader.Release(SELF:_owner, SELF:_entries, REF failures)
         IF SELF:_fixedAreas != NULL
             FOREACH VAR fixedArea IN SELF:_fixedAreas:Values
                 fixedArea:TryClose(REF failures)

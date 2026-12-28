@@ -11,11 +11,6 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlDerivedTableMaterialization
-    INTERNAL Binding AS SqlSourceBinding
-    INTERNAL Cursor AS SqlOwnedCursor
-END CLASS
-
 /// <summary>
 /// Materializes derived-table subqueries into temporary cursors, patches the
 /// owning FoxSelectContext for execution, and restores original source metadata
@@ -23,11 +18,11 @@ END CLASS
 /// </summary>
 INTERNAL CLASS SqlDerivedTableScope
     PRIVATE _owner AS FoxSelectContext
-    PRIVATE _entries AS List<SqlDerivedTableMaterialization>
+    PRIVATE _entries AS List<SqlBoundReader>
 
     INTERNAL CONSTRUCTOR(owner AS FoxSelectContext)
         SELF:_owner := owner
-        SELF:_entries := List<SqlDerivedTableMaterialization>{}
+        SELF:_entries := List<SqlBoundReader>{}
         RETURN
 
     INTERNAL METHOD Materialize(aliasPrefix AS STRING, ;
@@ -47,7 +42,7 @@ INTERNAL CLASS SqlDerivedTableScope
                 LOOP
             ENDIF
 
-            VAR entry := SqlDerivedTableMaterialization{}
+            VAR entry := SqlBoundReader{}
             VAR cursorName := SqlTemporaryNames.NewAlias(aliasPrefix)
             entry:Binding := SqlSourceBinding{SELF:_owner, sourceIndex, sourceAlias, SELF:_owner:TableAliases[sourceAlias]}
             SELF:_entries:Add(entry)
@@ -69,12 +64,7 @@ INTERNAL CLASS SqlDerivedTableScope
 
     INTERNAL METHOD Dispose() AS VOID
         LOCAL failures := NULL AS List<Exception>
-        FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
-            VAR entry := SELF:_entries[entryIndex]
-            entry:Binding:Restore(SELF:_owner)
-            entry:Cursor:TryClose(REF failures)
-        NEXT
-        SELF:_entries:Clear()
+        SqlBoundReader.Release(SELF:_owner, SELF:_entries, REF failures)
         SqlCleanup.ThrowFailures(failures)
         RETURN
 END CLASS

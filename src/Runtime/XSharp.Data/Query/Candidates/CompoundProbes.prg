@@ -22,6 +22,9 @@ INTERNAL STRUCTURE SqlBitmapSchedule
     PRIVATE _deferred AS List<SqlSelectIndexTerm>
     PRIVATE _next AS INT
 
+    INTERNAL METHOD CanDefer(rangeCount AS INT) AS LOGIC
+        RETURN rangeCount > 0 .OR. SELF:_deferred != NULL
+
     INTERNAL METHOD ShouldResume(atEnd AS LOGIC) AS LOGIC
         RETURN SELF:Pending != NULL .AND. (atEnd .OR. (SELF:CheckSize .AND. SELF:_deferred == NULL))
 
@@ -132,7 +135,7 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
                             LOOP
                         ENDIF
                     ENDIF
-                    VAR defer := term:Intervals == NULL .AND. (rangeCount > 0 .OR. schedule:Pending != NULL)
+                    VAR defer := term:Intervals == NULL .AND. schedule:CanDefer(rangeCount)
                     bitmap := TermRangeBitmap(rdd, term, records, defer .OR. resume)
                     IF bitmap == NULL
                         IF !resume .AND. term:Span:First > 0 .AND. rdd:RecCount == records

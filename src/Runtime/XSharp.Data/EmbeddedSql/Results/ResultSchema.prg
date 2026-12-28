@@ -6,15 +6,10 @@
 
 USING System
 USING System.Collections.Generic
-USING System.IO
-USING System.Linq
-USING System.Text
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
-USING XSharp.Parsers
 USING XSharp.RDD
-USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql

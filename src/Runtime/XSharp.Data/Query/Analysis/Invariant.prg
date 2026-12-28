@@ -6,13 +6,11 @@
 
 USING System
 USING System.Collections.Generic
-USING System.Linq
 USING XSharp.Parsers
 USING XSharp.Data
 USING XSharp.Data.Sql
 USING XSharp
 USING XSharp.RDD
-USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query

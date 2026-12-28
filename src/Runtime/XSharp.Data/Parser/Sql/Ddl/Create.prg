@@ -5,10 +5,7 @@
 //
 
 USING System
-USING System.Linq
 USING System.Collections.Generic
-USING System.Text
-using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 

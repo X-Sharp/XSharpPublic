@@ -10,7 +10,6 @@ USING System.Linq
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
-USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support

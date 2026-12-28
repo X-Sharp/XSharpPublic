@@ -6,23 +6,19 @@
 
 USING System
 USING System.Collections.Generic
-USING System.IO
 USING System.Linq
-USING System.Text
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
-USING XSharp.Parsers
 USING XSharp.RDD
-USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STRUCTURE SqlResultDestination
-    INTERNAL ResultTable AS STRING
+    INTERNAL PROPERTY ResultTable AS STRING AUTO GET PRIVATE SET
     PRIVATE WriteAlias AS STRING
-    INTERNAL WriteCursor AS SqlOwnedCursor
+    INTERNAL PROPERTY WriteCursor AS SqlOwnedCursor AUTO GET PRIVATE SET
     INTERNAL PROPERTY WriteRdd AS IRdd GET SELF:WriteCursor:Rdd
     PRIVATE SelfReplacing AS LOGIC
     PRIVATE OriginalCursor AS SqlOwnedCursor

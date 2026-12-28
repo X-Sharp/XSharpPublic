@@ -169,7 +169,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             SELF:Prepare(aliasScope, REF subquery, rootSelect)
             SELF:ExecuteSelectPlan(aliasScope, subquery)
             IF subquery != NULL
-                subquery:Complete()
+                subquery:RecordDirectOutput()
             ELSE
                 SELF:FinalizeSelectExecution()
             ENDIF

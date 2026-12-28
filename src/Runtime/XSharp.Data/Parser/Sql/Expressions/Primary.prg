@@ -8,10 +8,8 @@ USING System
 USING System.Collections.Generic
 USING System.Globalization
 USING System.Linq
-USING System.Text
 USING XSharp.Data.Query
 USING XSharp.Data.Sql
-using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 

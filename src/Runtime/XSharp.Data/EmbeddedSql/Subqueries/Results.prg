@@ -43,33 +43,21 @@ END STRUCTURE
 
 /// Runtime result values for one expression in this statement.
 INTERNAL CLASS SqlSubqueryResult
-    INTERNAL HasRows AS LOGIC
-    INTERNAL Value AS USUAL
-    INTERNAL ResultFieldDefinition AS SqlFieldDefinition
+    INTERNAL PROPERTY HasRows AS LOGIC AUTO GET PRIVATE SET
+    INTERNAL PROPERTY Value AS USUAL AUTO GET PRIVATE SET
+    INTERNAL PROPERTY ResultFieldDefinition AS SqlFieldDefinition AUTO GET PRIVATE SET
     INTERNAL SampledBinding AS System.Nullable<SqlProjectionBinding>
     INTERNAL SampledNullable AS LOGIC
     INTERNAL MembershipType AS STRING
-    PRIVATE _values AS IList<USUAL>
-    INTERNAL PROPERTY Values AS IList<USUAL>
-        GET
-            RETURN SELF:_values
-        END GET
-        SET
-            IF SELF:_values IS SqlScalarRows VAR previous .AND. !Object.ReferenceEquals(previous, value)
-                previous:Dispose()
-            ENDIF
-            SELF:_values := value
-        END SET
-    END PROPERTY
-    INTERNAL StaticValues AS LOGIC
+    INTERNAL PROPERTY Values AS IList<USUAL> AUTO GET PRIVATE SET
+    INTERNAL PROPERTY StaticValues AS LOGIC AUTO GET PRIVATE SET
     INTERNAL Strategy AS SqlSubqueryStrategy
     INTERNAL Execution AS SqlSubqueryExecution
 
-    PRIVATE _prepared AS LOGIC
-    INTERNAL PROPERTY IsPrepared AS LOGIC GET SELF:_prepared
+    INTERNAL PROPERTY IsPrepared AS LOGIC AUTO GET PRIVATE SET
 
     INTERNAL METHOD BeginExecution(stableList AS LOGIC) AS VOID
-        SELF:_prepared := FALSE
+        SELF:IsPrepared := FALSE
         SELF:StaticValues := stableList
         RETURN
 
@@ -84,16 +72,16 @@ INTERNAL CLASS SqlSubqueryResult
         CASE SqlInMemorySubqueryKind.Exists
             SELF:HasRows := FALSE
         CASE SqlInMemorySubqueryKind.ValueList
-            SELF:Values := List<USUAL>{}
+            SELF:ReplaceValues(List<USUAL>{})
         END SWITCH
         SqlCorrelationPlanner.Prepare(expression, outerScope, SELF)
-        SELF:_prepared := TRUE
+        SELF:IsPrepared := TRUE
         RETURN !SELF:Strategy:HasDecorrelatedEvaluator .OR. ;
             (SELF:Strategy:ScalarEvaluator != NULL .AND. !SELF:Strategy:ScalarEvaluator:IsCardinalitySafe)
 
     INTERNAL METHOD CompleteExists(found AS LOGIC) AS VOID
         SELF:HasRows := found
-        SELF:_prepared := TRUE
+        SELF:IsPrepared := TRUE
         RETURN
 
     INTERNAL METHOD CompleteScalar(value AS USUAL, field AS SqlFieldDefinition) AS VOID
@@ -101,15 +89,22 @@ INTERNAL CLASS SqlSubqueryResult
         SELF:RestoreScalar(value)
         RETURN
 
-    INTERNAL METHOD TakeValues(rows REF SqlScalarRows) AS VOID
+    PRIVATE METHOD ReplaceValues(rows AS IList<USUAL>) AS VOID
+        IF SELF:Values IS SqlScalarRows VAR previous .AND. !Object.ReferenceEquals(previous, rows)
+            previous:Dispose()
+        ENDIF
         SELF:Values := rows
+        RETURN
+
+    INTERNAL METHOD TakeValues(rows REF SqlScalarRows) AS VOID
+        SELF:ReplaceValues(rows)
         rows := NULL
-        SELF:_prepared := TRUE
+        SELF:IsPrepared := TRUE
         RETURN
 
     INTERNAL METHOD RestoreScalar(value AS USUAL, prepared := TRUE AS LOGIC) AS VOID
         SELF:Value := value
-        SELF:_prepared := prepared
+        SELF:IsPrepared := prepared
         RETURN
 
     INTERNAL METHOD RememberBinding(binding AS SqlProjectionBinding, nullable AS LOGIC) AS VOID

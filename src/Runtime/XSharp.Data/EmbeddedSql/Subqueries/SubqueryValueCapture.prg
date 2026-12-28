@@ -6,9 +6,6 @@
 
 USING System
 USING System.Collections.Generic
-USING System.IO
-USING System.Linq
-USING System.Text
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal

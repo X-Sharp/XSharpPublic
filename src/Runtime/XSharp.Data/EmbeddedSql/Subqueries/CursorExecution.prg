@@ -43,7 +43,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             SqlNestedSelectOptions{}{ Subquery := SELF, OuterScope := SELF:_outerScope })
         RETURN SELF:_cursor:Rdd
 
-    INTERNAL METHOD Complete() AS VOID
+    INTERNAL METHOD RecordDirectOutput() AS VOID
         SqlOptimizationDiagnostics.RecordSubquery(SELF:Kind, TRUE)
         RETURN
 

@@ -5,7 +5,6 @@
 //
 
 USING System
-USING System.Collections.Generic
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD

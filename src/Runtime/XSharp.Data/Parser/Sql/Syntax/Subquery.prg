@@ -9,7 +9,6 @@ USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
 USING XSharp.RDD.Support
-USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 

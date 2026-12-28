@@ -8,7 +8,6 @@ USING System
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
-USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 

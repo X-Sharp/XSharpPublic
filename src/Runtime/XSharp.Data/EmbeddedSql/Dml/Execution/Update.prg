@@ -109,7 +109,7 @@ INTERNAL STATIC CLASS SqlUpdateExecution
 
     PRIVATE STATIC METHOD PrepareUpdateScalar(plan AS SqlUpdatePlan) AS VOID
         IF plan:SetEvaluator != NULL
-            plan:SetResult:Value := plan:SetEvaluator:Evaluate()
+            plan:SetResult:RestoreScalar(plan:SetEvaluator:Evaluate())
         ELSEIF plan:SetScalar != NULL
             SqlSubqueryPreparation.PrepareSubquery(plan:SetScalar, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
         ENDIF

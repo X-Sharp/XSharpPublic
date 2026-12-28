@@ -7,7 +7,6 @@
 USING System
 USING XSharp.Data.Sql
 USING System.Collections.Generic
-USING System.Linq
 USING XSharp.Parsers
 USING XSharp.Data
 USING XSharp

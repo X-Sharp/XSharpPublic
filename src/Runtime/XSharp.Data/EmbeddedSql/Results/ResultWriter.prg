@@ -25,7 +25,7 @@ INTERNAL SEALED CLASS SqlResultWriter
     INTERNAL Capture AS SqlSubqueryValueCapture
     INTERNAL PROPERTY WriteRdd AS IRdd GET SELF:Destination:WriteRdd
     INTERNAL PROPERTY CursorCreated AS LOGIC GET SELF:WriteRdd != NULL
-    INTERNAL WrittenRowCount AS LONG
+    INTERNAL PROPERTY WrittenRowCount AS LONG AUTO GET PRIVATE SET
 
     INTERNAL METHOD Create() AS VOID
         SELF:Destination:Create(SELF:Schema:FieldList)

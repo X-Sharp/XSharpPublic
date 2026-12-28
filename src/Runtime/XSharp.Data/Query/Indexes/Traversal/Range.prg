@@ -9,7 +9,6 @@ USING System.Collections.Generic
 USING XSharp
 USING XSharp.Parsers
 USING XSharp.RDD
-USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query

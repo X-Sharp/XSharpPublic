@@ -12,7 +12,7 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlColumnValidation
     // Bind names after opening the sources, before an empty scan or a short-circuit
     // can hide a missing column. Do not evaluate the expressions themselves.
     INTERNAL STATIC METHOD ValidateSelectColumns(query AS FoxSelectContext, scope AS SqlAliasScope, ;
@@ -124,18 +124,17 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF SqlCorrelationBinding.AreAllAliasesOpen(query:TableAliases)
                 ValidateSelectColumns(query, scope, exists)
             ELSE
-                VAR area := SqlWorkAreaScope.Capture()
-                VAR opened := List<SqlOwnedCursor>{}
+                VAR sources := SqlSchemaSources.Capture()
                 LOCAL statementFailure := NULL AS Exception
                 TRY
-                    IF OpenInferenceTables(query, opened) .AND. SqlCorrelationBinding.AreAllAliasesOpen(query:TableAliases)
+                    IF sources:TryOpen(query) .AND. SqlCorrelationBinding.AreAllAliasesOpen(query:TableAliases)
                         ValidateSelectColumns(query, scope, exists)
                     ENDIF
                 CATCH failure AS Exception
                     statementFailure := failure
                     THROW
                 FINALLY
-                    CloseInferenceTables(opened, area, statementFailure)
+                    sources:Close(statementFailure)
                 END TRY
             ENDIF
         ENDIF
@@ -328,7 +327,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope) AS VOID
         IF outerScope == NULL
             ValidateSpecialFunctionArithmetic(query)

@@ -23,7 +23,7 @@ INTERNAL STATIC CLASS SqlSubqueryAnalysis
                 RETURN TRUE
             ENDIF
             IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
-                SqlEngine.ValidateSubqueryReferences(subqueryExpression:Subquery, outerScope)
+                SqlColumnValidation.ValidateSubqueryReferences(subqueryExpression:Subquery, outerScope)
                 RETURN TRUE
             ENDIF
             RETURN FALSE

@@ -152,7 +152,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 SELF:_fixedAreas:Add(field:Table, fixedArea)
                 SqlCursorSchema.CopyFieldNames(original, copy)
                 IF !original:EoF
-                    CopyRow(original, copy)
+                    SqlSourceSnapshot.CopyRow(original, copy)
                     SqlWorkarea.GoTopChecked(copy)
                 ENDIF
             FINALLY
@@ -164,14 +164,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
         SELF:WorkAreaFields ??= Dictionary<SqlNameExpressionContext,STRING>{}
         SELF:WorkAreaFields[field] := fixedArea:Rdd:Alias
-        RETURN
-
-    PRIVATE STATIC METHOD CopyRow(source AS IRdd, target AS IRdd) AS VOID
-        SqlWorkarea.AppendChecked(target, TRUE)
-        FOR LOCAL col := 1 AS INT TO source:FieldCount
-            VAR val := source:GetValue(col)
-            SqlWorkarea.PutValueChecked(target, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
-        NEXT
         RETURN
 
     PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
@@ -208,9 +200,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 TRY
                     SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
                     IF sequential
-                        CopySequentialRows(baseRdd, cloneRdd)
+                        SqlSourceSnapshot.CopySequentialRows(baseRdd, cloneRdd)
                     ELSEIF copyRows
-                        CopySnapshotRows(baseRdd, cloneRdd, snapshot)
+                        SqlSourceSnapshot.CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF
                 CATCH failure AS Exception
                     clone:Close(failure)
@@ -230,66 +222,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             ENDIF
         FINALLY
             areaScope:Restore()
-        END TRY
-        RETURN
-
-    // These sources expose an exact row count and can restart, but cannot GoTo.
-    // Avoid skipping beyond the last row. Some text RDDs cannot clear EOF.
-    PRIVATE STATIC METHOD CopySequentialRows(source AS IRdd, target AS IRdd) AS VOID
-        VAR saved := source:RecNo
-        VAR count := source:RecCount
-        IF count == 0
-            RETURN
-        ENDIF
-        IF source:EoF .OR. saved < 1 .OR. saved > count
-            THROW Error{"Cannot restore sequential SQL source: " + source:Alias}
-        ENDIF
-        TRY
-            SqlWorkarea.GoTopChecked(source)
-            FOR VAR row := 1u TO count
-                IF row > 1
-                    SqlWorkarea.SkipChecked(source, 1)
-                ENDIF
-                IF source:EoF .OR. source:RecNo != row
-                    SqlWorkarea.ThrowRddError("Read sequential SQL source", source:Alias)
-                ENDIF
-                CopyRow(source, target)
-            NEXT
-            SqlWorkarea.GoTopChecked(target)
-        FINALLY
-            SqlWorkarea.GoTopChecked(source)
-            FOR VAR row := 2u TO saved
-                // A lazy reader consumes the current record on its first field read.
-                source:GetValue(1)
-                SqlWorkarea.SkipChecked(source, 1)
-            NEXT
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD CopySnapshotRows(baseRdd AS IRdd, cloneRdd AS IRdd, physical AS LOGIC) AS VOID
-        VAR saved := SqlRecordPosition{baseRdd}
-        TRY
-            IF physical
-                // UPDATE FROM needs the original physical record numbers and deletion flags.
-                SqlWorkarea.GoToChecked(baseRdd, 1)
-            ELSE
-                SqlWorkarea.GoTopChecked(baseRdd)
-            ENDIF
-            DO WHILE !baseRdd:EoF
-                CopyRow(baseRdd, cloneRdd)
-                IF physical
-                    IF baseRdd:Deleted .AND. !cloneRdd:Delete()
-                        SqlWorkarea.ThrowRddError("Copy deleted row", cloneRdd:Alias)
-                    ENDIF
-                    SqlWorkarea.GoToChecked(baseRdd, baseRdd:RecNo + 1u)
-                ELSE
-                    SqlWorkarea.SkipChecked(baseRdd, 1)
-                ENDIF
-            ENDDO
-            SqlWorkarea.GoTopChecked(cloneRdd)
-        FINALLY
-            saved:Restore()
-            baseRdd:Found := saved:Found
         END TRY
         RETURN
 

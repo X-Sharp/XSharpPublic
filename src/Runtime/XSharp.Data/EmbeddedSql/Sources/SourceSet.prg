@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Parsers
 USING XSharp.Data.Query
 
 BEGIN NAMESPACE XSharp.Data.Sql
@@ -61,5 +62,37 @@ INTERNAL CLASS SqlSelectSourceSet
             THROW
         END TRY
 END CLASS
+
+// Only tables opened for schema discovery belong to this scope.
+INTERNAL STRUCTURE SqlSchemaSources
+    PRIVATE _area AS SqlWorkAreaScope
+    PRIVATE _opened AS List<SqlOwnedCursor>
+
+    INTERNAL STATIC METHOD Capture() AS SqlSchemaSources
+        RETURN SqlSchemaSources{}{_area := SqlWorkAreaScope.Capture(), _opened := List<SqlOwnedCursor>{}}
+
+    INTERNAL METHOD Close(failure AS Exception) AS VOID
+        TRY
+            SqlTableFiles.CloseSources(SELF:_opened, failure)
+        FINALLY
+            SELF:_area:Restore()
+        END TRY
+        RETURN
+
+    INTERNAL METHOD TryOpen(query AS FoxSelectContext) AS LOGIC
+        IF query == NULL
+            RETURN TRUE
+        ENDIF
+        FOREACH VAR tableName IN query:TableList
+            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
+                IF !SELF:TryOpen(derivedQuery)
+                    RETURN FALSE
+                ENDIF
+            ELSEIF !SqlSelectSourceSet.TryAcquire(tableName, SELF:_opened, "SQL column binding", OUT VAR _)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+END STRUCTURE
 
 END NAMESPACE

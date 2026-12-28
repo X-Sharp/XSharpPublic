@@ -170,7 +170,7 @@ INTERNAL STRUCTURE SqlUnionCollector
                 RETURN fieldIndex
             ENDIF
         NEXT
-        THROW SqlEngine.MissingColumn(requestedName)
+        THROW SqlColumnValidation.MissingColumn(requestedName)
 END STRUCTURE
 
 END NAMESPACE

@@ -140,11 +140,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:Expression := expression
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
-                THROW MissingColumn(assignment:ColumnName)
+                THROW SqlColumnValidation.MissingColumn(assignment:ColumnName)
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF analysis:ContainsSubquery
-                SqlEngine.ValidateNestedSubqueries(expression, plan:OuterScope)
+                SqlColumnValidation.ValidateNestedSubqueries(expression, plan:OuterScope)
                 assignment:NeedsSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(expression, plan:OuterScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
                 IF analysis:ScalarSubquery != NULL

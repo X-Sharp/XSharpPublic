@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF hasSetSubquery
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
             ENDIF
-            SqlEngine.ValidateNestedSubqueries(whereClause, plan:OuterScope)
+            SqlColumnValidation.ValidateNestedSubqueries(whereClause, plan:OuterScope)
             plan:HasCorrelatedSubquery := SqlSubqueryAnalysis.HasCorrelatedInSubquery(whereClause, plan:OuterScope)
             VAR mode := IIF(plan:HasCorrelatedSubquery .OR. plan IS SqlUpdatePlan, ;
                 SqlSubqueryPreparationMode.DeferCorrelated, SqlSubqueryPreparationMode.ExecuteImmediately)

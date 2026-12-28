@@ -133,7 +133,7 @@ INTERNAL STATIC CLASS SqlSubqueryEligibility
                !String.IsNullOrEmpty(wildcard:Table) .AND. !query:TableAliases:ContainsKey(wildcard:Table)
                 THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
             ENDIF
-            SqlEngine.ValidateColumns(item, scope, NULL, TRUE)
+            SqlColumnValidation.ValidateColumns(item, scope, NULL, TRUE)
         NEXT
         RETURN
 

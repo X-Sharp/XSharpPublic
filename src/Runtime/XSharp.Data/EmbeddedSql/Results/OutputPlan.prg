@@ -149,7 +149,7 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
                 IF projIdx > 0
                     SELF:OrderCodeBlocks:Add(NULL)
                 ELSE
-                    SqlEngine.ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
+                    SqlColumnValidation.ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
                     SELF:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
                         orderItem:Expression, expressionContext))
                 ENDIF

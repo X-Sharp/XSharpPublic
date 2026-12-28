@@ -78,7 +78,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             ENDIF
             // A later invalid projection belongs to normal preparation, in source order.
             TRY
-                SqlEngine.ValidateSubqueryReferences(branch, scope)
+                SqlColumnValidation.ValidateSubqueryReferences(branch, scope)
                 item:Definition := SqlEngine.InferCorrelatedScalarResultFieldDefinition(branch, scope)
                 IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
                     EXIT

@@ -86,15 +86,15 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR scope := SqlAliasScope{aliases}
         IF source != NULL
             FOREACH VAR joinContext IN source:Joins
-                ValidateColumns(joinContext:OnClause, scope)
+                SqlColumnValidation.ValidateColumns(joinContext:OnClause, scope)
             NEXT
         ENDIF
         IF update != NULL
             FOREACH VAR value IN update:ValueList
-                ValidateColumns(value, scope)
+                SqlColumnValidation.ValidateColumns(value, scope)
             NEXT
         ENDIF
-        ValidateColumns(whereClause, scope)
+        SqlColumnValidation.ValidateColumns(whereClause, scope)
         IF aliases:Count > 1
             CheckInitialPredicate(whereClause, scope)
         ENDIF

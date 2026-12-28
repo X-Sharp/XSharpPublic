@@ -78,7 +78,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
             RETURN FALSE
         ENDIF
         IF correlated
-            SqlEngine.ValidateSubqueryReferences(query, outerScope)
+            SqlColumnValidation.ValidateSubqueryReferences(query, outerScope)
         ENDIF
         IF shortKind != NULL .AND. query:SelectList:Count != 1
             THROW SqlErrors.SingleColumnRequired(shortKind)

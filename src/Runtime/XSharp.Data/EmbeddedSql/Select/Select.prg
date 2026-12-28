@@ -54,7 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             resources:Reads := DbStatementReads.BeginSelect()
             resources:Storage := SqlTemporaryStorage.BeginStatement(options:Nested .OR. subquery != NULL)
             IF outerScope == NULL
-                ValidateSelectSubqueries(selectCtx)
+                SqlColumnValidation.ValidateSelectSubqueries(selectCtx)
             ENDIF
             IF subquery != NULL .AND. !SqlOptimizationEligibility.CanUseSubqueryOutput(selectCtx, subquery:Kind)
                 subquery := NULL
@@ -139,7 +139,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         LOCAL executionFailure := NULL AS Exception
         TRY
             VAR scope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope} { Sources := outerScope?:AliasScope:Sources ?? SELF:SourceWorkAreaScope }
-            SqlEngine.ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
+            SqlColumnValidation.ValidateSelectColumns(selectCtx, scope, outerScope != NULL .AND. subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             // Plans built with only the inner aliases cannot resolve fixed work-area fields.
             IF SELF:SourceWorkAreaScope:WorkAreaFields != NULL
                 SELF:_volatile := TRUE

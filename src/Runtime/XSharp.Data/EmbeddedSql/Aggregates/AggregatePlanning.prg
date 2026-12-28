@@ -153,7 +153,7 @@ INTERNAL STATIC CLASS SqlAggregatePlanner
                 VAR query := state:SelectContext
                 IF (query:GroupByItems:Count > 0 .OR. node:IsScalar()) .AND. ;
                    SqlSubqueryAnalysis.HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
-                    THROW SqlEngine.UngroupedCorrelationError()
+                    THROW SqlColumnValidation.UngroupedCorrelationError()
                 ENDIF
                 state:AggregationContext:Grouping:NeedsSourcePositions := TRUE
             ENDIF

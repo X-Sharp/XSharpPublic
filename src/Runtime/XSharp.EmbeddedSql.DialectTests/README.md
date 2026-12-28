@@ -73,7 +73,7 @@ The parser also recognizes the following scalar calls. Their availability and be
 
 ## Reading other drivers
 
-A custom driver can supply SELECT from an open work area without a physical file. SQL can snapshot the rows for a self-join. See [RDD capabilities](../XSharp.Data/EmbeddedSql/README.md#rdd-capabilities) for registration, writes, custom output and index access.
+A custom driver can supply SELECT from an open work area without a physical file. SQL can snapshot the rows for a self-join. See [RDD capabilities](../XSharp.Data/EmbeddedSql/Architecture.md#rdd-capabilities) for registration, writes, custom output and index access.
 
 Open SDF, DELIM, CSV and TSV readers with a field layout before querying them. CSV and TSV consume the header. SQL snapshots these sequential readers from the first record and restores the original position. A nonempty reader must be positioned on a row. See [TextSource](SelectTests.prg) for the `CoreDb.Create` open-only call.
 

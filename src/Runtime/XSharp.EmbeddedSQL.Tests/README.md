@@ -1,6 +1,6 @@
 # Embedded SQL compatibility notes
 
-For engine internals, source layout and contributor guidance, see the [embedded SQL architecture guide](../XSharp.Data/EmbeddedSql/README.md).
+For engine internals, source layout and contributor guidance, see the [embedded SQL architecture guide](../XSharp.Data/EmbeddedSql/Architecture.md).
 
 For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work-area requirements](../XSharp.EmbeddedSql.DialectTests/README.md).
 
@@ -117,7 +117,7 @@ VFP can return an overflow marker in a cursor cell. X# raises `OverflowException
 
 ## SQL targets and failed result replacement
 
-SQL uses open aliases first. Closed free tables use the default RDD at statement entry. Choose the driver that matches the table's memo and index formats, or open the table explicitly. Database members and FoxPro SQL output continue to use DBFVFP. See [RDD capabilities](../XSharp.Data/EmbeddedSql/README.md#rdd-capabilities) for driver registration and index eligibility, and [shared commands](../XSharp.EmbeddedSql.DialectTests/README.md) for the other dialects.
+SQL uses open aliases first. Closed free tables use the default RDD at statement entry. Choose the driver that matches the table's memo and index formats, or open the table explicitly. Database members and FoxPro SQL output continue to use DBFVFP. See [RDD capabilities](../XSharp.Data/EmbeddedSql/Architecture.md#rdd-capabilities) for driver registration and index eligibility, and [shared commands](../XSharp.EmbeddedSql.DialectTests/README.md) for the other dialects.
 
 Explicit file paths identify physical files. If another DBF already uses the requested alias, SQL opens the requested DBF under an unused alias. Use ALIAS() to obtain the selected result name. VFP 9 can open two databases with the same filename in different directories. X# rejects the second explicit path if the database manager cannot open it independently. Close the conflicting database first.
 

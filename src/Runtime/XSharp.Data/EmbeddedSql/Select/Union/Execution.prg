@@ -39,9 +39,7 @@ INTERNAL STATIC CLASS SqlUnionExecution
                 writer:Capture:Bind(collector:Fields, subquery)
             ENDIF
             collector:WriteRows(writer, branches, longNames)
-            SqlWorkarea.SelectAreaFast(rdd:Area)
-            SqlWorkarea.GoTopChecked(rdd)
-            SqlEngine.SetSqlTally(writer:WrittenRowCount)
+            writer:Destination:PositionResult(writer:WrittenRowCount)
         CATCH failure AS Exception
             statementFailure := failure
             result:TryClose(REF failures)

@@ -55,7 +55,7 @@ INTERNAL STRUCTURE SqlUnionCollector
         SqlWorkarea.GoTopChecked(source)
         DO WHILE !source:EoF
             VAR values := USUAL[]{sourceFields:Length}
-            SqlUnionSchema.ReadNextUnionRow(source, values, SELF:Fields, branch:Raw)
+            ReadNextUnionRow(source, values, SELF:Fields, branch:Raw)
             SELF:_rows:Add(values)
         ENDDO
         branch:ReleaseValues()
@@ -102,13 +102,13 @@ INTERNAL STRUCTURE SqlUnionCollector
                 VAR source := branches[i]:Cursor:GetRddRequired()
                 SqlWorkarea.GoTopChecked(source)
                 DO WHILE !source:EoF
-                    SqlUnionSchema.ReadNextUnionRow(source, values, SELF:Fields, branches[i]:Raw, SELF:_intermediate, i - 1)
+                    ReadNextUnionRow(source, values, SELF:Fields, branches[i]:Raw, SELF:_intermediate, i - 1)
                     writer:AppendRow(rdd, values)
                 ENDDO
                 branches[i]:ReleaseValues()
             NEXT
         ELSEIF SELF:_plan:Query:OrderByClause:Count > 0
-            WriteOrderedUnionRows(rdd, writer, SELF:_rows, SELF:_plan:Query:OrderByClause, longNames)
+            SqlUnionOrdering.WriteRows(rdd, writer, SELF:_rows, SELF:_plan:Query:OrderByClause, longNames)
         ELSE
             FOREACH VAR row IN SELF:_rows
                 writer:AppendRow(rdd, row)
@@ -116,61 +116,23 @@ INTERNAL STRUCTURE SqlUnionCollector
         ENDIF
         RETURN
 
-    // Blank padding is insignificant for ordering, but remains part of the value.
-    PRIVATE STATIC METHOD UnionOrderKey(value AS USUAL, column AS SqlFieldDefinition) AS USUAL
-        IF column:FieldType == DbFieldType.VarChar .AND. value:IsString
-            RETURN ((STRING)value):TrimEnd(c' ')
-        ENDIF
-        RETURN value
-
-    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, plan AS SqlResultWriter, ;
-        unionRows AS SqlValueRows, orderByClause AS IList<FoxOrderByItem>, ;
-        longFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL orderCount := orderByClause:Count AS INT
-        LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
-        FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            VAR fieldIndex := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, plan:Schema:FieldList, longFieldNames)
-            orderFieldIndices[orderIndex + 1] := fieldIndex
+    PRIVATE STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
+        raw AS SqlScalarRows, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
+        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
+            VAR fieldValue := IIF(raw == NULL, SqlValue.FromField(branchRdd:GetValue(fieldIndex)), raw[(INT)branchRdd:RecNo - 1])
+            IF IsNil(fieldValue) .OR. fieldValue:IsNull
+                values[fieldIndex] := NULL
+                LOOP
+            ENDIF
+            IF intermediate != NULL
+                FOR VAR stepIndex := Math.Max(0, branchIndex - 1) TO intermediate:Count - 1
+                    fieldValue := SqlSelectProjection.UnionValue(fieldValue, intermediate[stepIndex][fieldIndex])
+                NEXT
+            ENDIF
+            values[fieldIndex] := SqlSelectProjection.UnionValue(fieldValue, schema[fieldIndex])
         NEXT
-
-        LOCAL compare := { a, b =>
-            FOR VAR i := 1 TO orderCount
-                VAR field := orderFieldIndices[i]
-                VAR column := plan:Schema:FieldList[field]
-                VAR difference := SqlKeySemantics.CompareKeyValues(UnionOrderKey(a[field], column), UnionOrderKey(b[field], column))
-                IF difference != 0
-                    RETURN IIF(orderByClause[i - 1]:Descending, -difference, difference)
-                ENDIF
-            NEXT
-            RETURN 0
-        } AS Comparison<USUAL[]>
-        unionRows:VisitOrdered(compare, { row => plan:AppendRow(resultRdd, row) })
+        SqlWorkarea.SkipChecked(branchRdd, 1)
         RETURN
-
-    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS SqlFieldDefinition[], ;
-        longFieldNames := NULL AS List<STRING>) AS INT
-        IF SqlExpressionAnalysis.TryOrdinal(expression, OUT VAR ordinal)
-            IF ordinal >= 1 .AND. ordinal <= schema:Length
-                RETURN ordinal
-            ENDIF
-            THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, "UNION ORDER BY ordinal is outside the result column range")
-        ENDIF
-        IF !(SqlExpressionContext.Unwrap(expression) IS SqlNameExpressionContext VAR nameExpression) .OR. ;
-            !String.IsNullOrEmpty(nameExpression:Table)
-            THROW SqlErrors.Create(SqlErrorCode.InvalidOrderByClause, ;
-                "UNION ORDER BY must refer to a result column or ordinal: " + expression:ToString())
-        ENDIF
-        VAR requestedName := nameExpression:Name
-        FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
-            LOCAL field := schema[fieldIndex] AS SqlFieldDefinition
-            IF String.Equals(field:Name, requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;
-               (String.Equals(field:Alias, requestedName, StringComparison.OrdinalIgnoreCase)) .OR. ;
-               (longFieldNames != NULL .AND. fieldIndex <= longFieldNames:Count .AND. ;
-                String.Equals(longFieldNames[fieldIndex - 1], requestedName, StringComparison.OrdinalIgnoreCase))
-                RETURN fieldIndex
-            ENDIF
-        NEXT
-        THROW SqlColumnValidation.MissingColumn(requestedName)
 END STRUCTURE
 
 END NAMESPACE

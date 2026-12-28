@@ -96,6 +96,11 @@ INTERNAL STRUCTURE SqlResultDestination
 
         // Set the result table as the current work area, positioned at record 1.
         SqlCursorSchema.ApplyFieldNames(resultRdd, fields)
+        SELF:PositionResult(count)
+        RETURN
+
+    INTERNAL METHOD PositionResult(count AS LONG) AS VOID
+        VAR resultRdd := SELF:WriteRdd
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         SqlWorkarea.GoTopChecked(resultRdd)
         SqlEngine.SetSqlTally(count)

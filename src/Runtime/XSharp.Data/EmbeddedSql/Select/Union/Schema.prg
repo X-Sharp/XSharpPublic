@@ -136,24 +136,6 @@ INTERNAL STATIC CLASS SqlUnionSchema
         ENDIF
         RETURN TRUE
 
-    INTERNAL STATIC METHOD ReadNextUnionRow(branchRdd AS IRdd, values AS USUAL[], schema AS SqlFieldDefinition[], ;
-        raw AS SqlScalarRows, intermediate := NULL AS List<SqlFieldDefinition[]>, branchIndex := 0 AS INT) AS VOID
-        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
-            VAR fieldValue := IIF(raw == NULL, SqlValue.FromField(branchRdd:GetValue(fieldIndex)), raw[(INT)branchRdd:RecNo - 1])
-            IF IsNil(fieldValue) .OR. fieldValue:IsNull
-                values[fieldIndex] := NULL
-                LOOP
-            ENDIF
-            IF intermediate != NULL
-                FOR VAR stepIndex := Math.Max(0, branchIndex - 1) TO intermediate:Count - 1
-                    fieldValue := SqlSelectProjection.UnionValue(fieldValue, intermediate[stepIndex][fieldIndex])
-                NEXT
-            ENDIF
-            values[fieldIndex] := SqlSelectProjection.UnionValue(fieldValue, schema[fieldIndex])
-        NEXT
-        SqlWorkarea.SkipChecked(branchRdd, 1)
-        RETURN
-
     INTERNAL STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[], ;
         rows AS SqlValueRows) AS LOGIC
         LOCAL changed := FALSE AS LOGIC

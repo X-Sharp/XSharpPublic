@@ -16,206 +16,205 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL STATIC CLASS SqlGroupedJoin
+INTERNAL SEALED PARTIAL CLASS SqlGroupedJoin
     INTERNAL STATIC METHOD Build(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
         emit AS Action<LONG[]>) AS SqlJoinResult
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
+        VAR tree := SqlGroupedJoin{}{Query := selectCtx, State := runtimeState, Rdds := tableRdds, ;
+            Records := sourceRecords, Bundle := joinBundle, Physical := physicalRecordOrder}
         IF allowStreaming .AND. SqlJoinEligibility.CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
-            VAR source := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
-                joinBundle, runtimeState)
+            VAR source := tree:Stream(selectCtx:FromRoot)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingGroupedJoins)
             RETURN SqlJoinResult{}{Source := source}
         ENDIF
-        VAR rows := BuildGroupedJoinNodeRows(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
-            joinBundle, physicalRecordOrder, runtimeState, emit)
+        VAR rows := tree:Materialize(selectCtx:FromRoot, emit)
         runtimeState?:ResetNullState(selectCtx:TableList)
         RETURN SqlJoinResult{}{Tuples := rows}
 
-    PRIVATE STATIC METHOD StreamGroupedJoin(node AS FoxSelectFromNode, query AS FoxSelectContext, ;
-        rdds AS IRdd[], records AS List<LONG>[], bundle AS SqlJoinPredicateBundle, ;
-        state AS SqlOuterJoinRuntimeState) AS ISqlSelectRowSource
+    PRIVATE METHOD Stream(node AS FoxSelectFromNode) AS ISqlSelectRowSource
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
-        SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, query, rightLeaves, rightTables)
+        SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, SELF:Query, rightLeaves, rightTables)
         VAR rightIndex := rightLeaves[0]
-        VAR leftTables := query:TableList:GetRange(0, rightIndex)
+        VAR leftTables := SELF:Query:TableList:GetRange(0, rightIndex)
         VAR rightTable := rightTables[0]
-        VAR canSeek := node:RightNode:Kind == FoxSelectFromNodeKind.Source .AND. ;
-            (node:JoinKind == FoxSelectJoinKind.Inner .OR. node:JoinKind == FoxSelectJoinKind.Left)
+        VAR canSeek := CanSeekLeaf(node)
         LOCAL left AS ISqlSelectRowSource
         LOCAL leftCount := -1 AS INT
         IF node:LeftNode:Kind == FoxSelectFromNodeKind.Source
-            VAR first := SqlJoinTuples.SourceRecords(records, 0, leftTables[0], NULL, FALSE)
-            left := SqlSelectOuterRows{rdds[1], first}
+            VAR first := SqlJoinTuples.SourceRecords(SELF:Records, 0, leftTables[0], NULL, FALSE)
+            left := SqlSelectOuterRows{SELF:Rdds[1], first}
             leftCount := first:Count
-        ELSEIF canSeek .AND. SqlJoinEligibility.MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
-            VAR rows := BuildGroupedJoinNodeRows(node:LeftNode, query, rdds, records, bundle, FALSE, state)
-            left := SqlSelectOuterRows{query:TableList, state, rows, rightIndex}
+        ELSEIF canSeek .AND. SqlJoinEligibility.MayUseJoinIndex(SELF:Query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
+            VAR rows := SELF:Materialize(node:LeftNode)
+            left := SqlSelectOuterRows{SELF:Query:TableList, SELF:State, rows, rightIndex}
             leftCount := rows:Count
         ELSE
-            left := StreamGroupedJoin(node:LeftNode, query, rdds, records, bundle, state)
+            left := SELF:Stream(node:LeftNode)
         ENDIF
 
-        VAR step := SqlSelectStreamingJoinRows{left, query, rdds, rightIndex, ;
-            SqlJoinStep{node:JoinKind, bundle, node:JoinIndex}, state, IIF(rightLeaves:Count > 1, rightLeaves, NULL)}
+        VAR step := SqlSelectStreamingJoinRows{left, SELF:Query, SELF:Rdds, rightIndex, ;
+            SqlJoinStep{node:JoinKind, SELF:Bundle, node:JoinIndex}, SELF:State, IIF(rightLeaves:Count > 1, rightLeaves, NULL)}
         // As in the eager tree, skip the right operand for an empty left input
         // unless this join must return unmatched right rows.
         IF node:RightNode:Kind == FoxSelectFromNodeKind.Source
             step:PrepareRight := { current, hasLeft =>
-                IF canSeek .AND. leftCount > 0 .AND. leftCount <= (LONG)rdds[rightIndex + 1]:RecCount
-                    VAR input := SqlJoinLookupInput{node:OnClause, NULL, query:TableAliases, ;
-                        leftTables, rightTable, state:NullExtendedTables}
-                    current:Lookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, NULL, NULL)
+                IF canSeek .AND. leftCount > 0
+                    current:Lookup := SELF:LeafIndex(node:OnClause, SELF:Query:TableAliases, leftTables, rightIndex, leftCount)
                 ENDIF
                 IF current:Lookup != NULL
-                    SqlJoinPlanner.RegisterJoinLookup(current:Lookup, query)
+                    SqlJoinPlanner.RegisterJoinLookup(current:Lookup, SELF:Query)
                 ELSE
-                    current:RightRecords := SqlJoinTuples.SourceRecords(records, rightIndex, rightTable, NULL, FALSE)
+                    current:RightRecords := SqlJoinTuples.SourceRecords(SELF:Records, rightIndex, rightTable, NULL, FALSE)
                     IF hasLeft .AND. node:OnClause != NULL
-                        current:Lookup := SqlJoinPlanner.BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
-                            rightTable, current:RightRecords, state)
+                        current:Lookup := SqlJoinPlanner.BuildStreamingHash(SELF:Query, node:OnClause, NULL, leftTables, ;
+                            rightTable, current:RightRecords, SELF:State)
                         IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                            current:Lookup := SqlTemporaryBinding.Records(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
-                                leftCount, current:RightRecords, state:NullExtendedTables)
+                            current:Lookup := SqlTemporaryBinding.Records(SELF:Bundle:ChildScope, SELF:Query, node:OnClause, leftTables, rightTables, ;
+                                leftCount, current:RightRecords, SELF:State:NullExtendedTables)
                         ENDIF
                     ENDIF
                 ENDIF
             }
         ELSE
             step:PrepareRight := { current, hasLeft =>
-                current:RightRows := BuildGroupedJoinNodeRows(node:RightNode, query, rdds, records, bundle, FALSE, state)
+                current:RightRows := SELF:Materialize(node:RightNode)
                 IF hasLeft .AND. current:RightRows:Count > 0 .AND. node:OnClause != NULL
-                    current:Lookup := SqlJoinLookupPlanner.TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
-                        rdds, leftTables, rightTables, rightLeaves, current:RightRows, state)
-                    IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
-                        current:Lookup := SqlTemporaryBinding.Tuples(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
-                            leftCount, current:RightRows, state:NullExtendedTables, ;
-                            { slot => SqlRowPosition.RestoreLeaves(query:TableList, rdds, rightLeaves, current:RightRows[slot - 1], state) })
-                    ENDIF
+                    current:Lookup := SELF:TupleLookup(node:OnClause, SELF:Query:TableAliases, leftTables, rightTables, ;
+                        rightLeaves, leftCount, current:RightRows)
                 ENDIF
             }
         ENDIF
         RETURN step
 
-    PRIVATE STATIC METHOD BuildGroupedJoinNodeRows(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
-        tableRdds AS IRdd[], sourceRecords AS List<LONG>[], joinBundle AS SqlJoinPredicateBundle, physicalRecordOrder AS LOGIC, ;
-        runtimeState AS SqlOuterJoinRuntimeState, emit := NULL AS Action<LONG[]>) AS SqlTupleRows
+    PRIVATE METHOD Materialize(node AS FoxSelectFromNode, emit := NULL AS Action<LONG[]>) AS SqlTupleRows
         VAR rows := SqlTupleRows{}
-        IF node == NULL
-            RETURN rows
-        ENDIF
-        IF node:Kind == FoxSelectFromNodeKind.Source
-            VAR tableName := (STRING)selectCtx:TableList[node:LeafIndex]
-            VAR leafRecords := SqlJoinTuples.SourceRecords(sourceRecords, node:LeafIndex, tableName, NULL, physicalRecordOrder)
-            FOREACH VAR recordNumber IN leafRecords
-                VAR row := LONG[]{selectCtx:TableList:Count}
-                row[node:LeafIndex + 1] := recordNumber
-                rows:Add(row)
-            NEXT
-            RETURN rows
-        ENDIF
+        LOCAL leftRows := NULL AS SqlTupleRows
+        LOCAL rightRows := NULL AS SqlTupleRows
+        TRY
+            IF node == NULL
+                RETURN rows
+            ENDIF
+            IF node:Kind == FoxSelectFromNodeKind.Source
+                SELF:ReadLeaf(node, rows)
+                RETURN rows
+            ENDIF
 
-        // Rows are immutable and already contain zero for all sources outside their subtree.
-        VAR step := SqlJoinStep{node:JoinKind, joinBundle, node:JoinIndex}
-        VAR leftRows := BuildGroupedJoinNodeRows(node:LeftNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
-        IF leftRows:Count == 0 .AND. !step:PreserveRight
-            RETURN rows
-        ENDIF
+            VAR step := SqlJoinStep{node:JoinKind, SELF:Bundle, node:JoinIndex}
+            leftRows := SELF:Materialize(node:LeftNode)
+            IF leftRows:Count == 0 .AND. !step:PreserveRight
+                RETURN rows
+            ENDIF
+            VAR leftLeaves := List<INT>{}
+            VAR leftTables := List<STRING>{}
+            VAR leftNullable := SqlJoinTreeAnalysis.CollectLeaves(node:LeftNode, SELF:Query, leftLeaves, leftTables)
+            VAR rightLeaves := List<INT>{}
+            VAR rightTables := List<STRING>{}
+            VAR rightNullable := SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, SELF:Query, rightLeaves, rightTables)
+            VAR outOfScopeTargets := SqlJoinSnapshot.ForNode(node, SELF:Query, leftLeaves, rightLeaves, SELF:State)
+            LOCAL onKeys := NULL AS SqlExpressionContext
+            IF !SELF:Physical .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !SELF:Bundle:ChildScope:HasVolatileExpressions .AND. ;
+               node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
+                onKeys := SqlJoinCandidates.JoinCandidate(node:OnClause, SELF:Bundle:ChildScope, leftNullable .OR. rightNullable)
+            ENDIF
 
-        VAR leftLeaves := List<INT>{}
-        VAR leftTables := List<STRING>{}
-        VAR leftNullable := SqlJoinTreeAnalysis.CollectLeaves(node:LeftNode, selectCtx, leftLeaves, leftTables)
-        VAR rightLeaves := List<INT>{}
-        VAR rightTables := List<STRING>{}
-        VAR rightNullable := SqlJoinTreeAnalysis.CollectLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
-        VAR outOfScopeTargets := SqlJoinSnapshot.ForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
-        LOCAL onKeys := NULL AS SqlExpressionContext
-        IF !physicalRecordOrder .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
-           node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
-            onKeys := SqlJoinCandidates.JoinCandidate(node:OnClause, joinBundle:ChildScope, leftNullable .OR. rightNullable)
-        ENDIF
-
-        // Zero-prescan IndexJoin for an indexed leaf right operand on Inner/Left joins.
-        IF onKeys != NULL .AND. node:RightNode:Kind == FoxSelectFromNodeKind.Source .AND. ;
-           (node:JoinKind == FoxSelectJoinKind.Inner .OR. node:JoinKind == FoxSelectJoinKind.Left)
-            LOCAL rightLeafIndex := node:RightNode:LeafIndex AS INT
-            VAR rightTableName := (STRING)selectCtx:TableList[rightLeafIndex]
-            VAR rightRdd := tableRdds[rightLeafIndex + 1]
-            LOCAL rightEstCount := (LONG)rightRdd:RecCount AS LONG
-            IF leftRows:Count <= rightEstCount
-                VAR input := SqlJoinLookupInput{onKeys, NULL, joinBundle:ChildScope:AliasScope, ;
-                    leftTables, rightTableName, runtimeState?:NullExtendedTables}
-                VAR indexLookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, NULL, NULL)
-                IF indexLookup != NULL
-                    SqlJoinPlanner.RegisterIndexJoin(indexLookup, selectCtx)
-                    FOREACH VAR leftRow IN leftRows
-                        SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
-                        VAR matches := step:BeginLeft(indexLookup)
-                        FOR LOCAL i := 0 AS INT TO matches:Count - 1
-                            VAR rightRecNo := matches:At(i)
-                            runtimeState?:SetNullExtended(rightTableName, FALSE)
-                            SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
-                            IF step:Matches(rightRecNo)
-                                VAR joinedRow := (LONG[])leftRow:Clone()
-                                joinedRow[rightLeafIndex + 1] := rightRecNo
-                                SqlJoinTuples.Emit(rows, joinedRow, emit)
-                            ENDIF
-                        NEXT
-                        IF step:UnmatchedLeft
-                            SqlJoinTuples.Emit(rows, leftRow, emit)
-                        ENDIF
-                    NEXT
-                    leftRows:Dispose()
+            IF onKeys != NULL .AND. CanSeekLeaf(node)
+                VAR index := SELF:LeafIndex(onKeys, SELF:Bundle:ChildScope:AliasScope, leftTables, ;
+                    node:RightNode:LeafIndex, leftRows:Count)
+                IF index != NULL
+                    SqlJoinPlanner.RegisterIndexJoin(index, SELF:Query)
+                    SELF:JoinIndexed(step, index, leftLeaves, node:RightNode:LeafIndex, leftRows, rows, emit)
                     RETURN rows
                 ENDIF
             ENDIF
-        ENDIF
 
-        VAR rightRows := BuildGroupedJoinNodeRows(node:RightNode, selectCtx, tableRdds, sourceRecords, joinBundle, physicalRecordOrder, runtimeState)
-        IF rightRows:Count == 0 .OR. leftRows:Count == 0
-            VAR preserved := IIF(rightRows:Count != 0, rightRows, IIF(step:PreserveLeft, leftRows, rows))
-            IF preserved != leftRows
-                leftRows:Dispose()
+            rightRows := SELF:Materialize(node:RightNode)
+            IF rightRows:Count == 0 .OR. leftRows:Count == 0
+                VAR preserved := IIF(rightRows:Count != 0, rightRows, IIF(step:PreserveLeft, leftRows, rows))
+                IF emit == NULL
+                    IF preserved == leftRows
+                        leftRows := NULL
+                    ELSEIF preserved == rightRows
+                        rightRows := NULL
+                    ENDIF
+                    IF preserved != rows
+                        rows:Dispose()
+                    ENDIF
+                    RETURN preserved
+                ENDIF
+                FOREACH VAR row IN preserved
+                    emit(row)
+                NEXT
+                RETURN rows
             ENDIF
-            IF preserved != rightRows
-                rightRows:Dispose()
-            ENDIF
-            IF emit == NULL
-                RETURN preserved
-            ENDIF
-            FOREACH VAR row IN preserved
-                emit(row)
-            NEXT
-            preserved:Dispose()
+
+            VAR lookup := SELF:TupleLookup(onKeys, SELF:Bundle:ChildScope:AliasScope, leftTables, rightTables, ;
+                rightLeaves, leftRows:Count, rightRows)
+            USING VAR owner := lookup ASTYPE IDisposable
+            SELF:JoinTuples(step, lookup, leftLeaves, rightLeaves, outOfScopeTargets, leftRows, rightRows, rows, emit)
             RETURN rows
-        ENDIF
+        CATCH
+            rows:Dispose()
+            THROW
+        FINALLY
+            leftRows?:Dispose()
+            rightRows?:Dispose()
+        END TRY
 
-        USING VAR hash := IIF(onKeys != NULL, SqlJoinLookupPlanner.TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
-            selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
-        LOCAL lookup := hash AS ISqlCandidateLookup
-        IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled
-            lookup := SqlTemporaryBinding.Tuples(joinBundle:ChildScope, selectCtx, onKeys, leftTables, rightTables, ;
-                leftRows:Count, rightRows, runtimeState:NullExtendedTables, ;
-                { slot => SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRows[slot - 1], runtimeState) })
-        ENDIF
+    PRIVATE METHOD ReadLeaf(node AS FoxSelectFromNode, rows AS SqlTupleRows) AS VOID
+        VAR tableName := (STRING)SELF:Query:TableList[node:LeafIndex]
+        VAR leafRecords := SqlJoinTuples.SourceRecords(SELF:Records, node:LeafIndex, tableName, NULL, SELF:Physical)
+        FOREACH VAR recordNumber IN leafRecords
+            VAR row := LONG[]{SELF:Query:TableList:Count}
+            row[node:LeafIndex + 1] := recordNumber
+            rows:Add(row)
+        NEXT
+        RETURN
+
+    PRIVATE METHOD JoinIndexed(step AS SqlJoinStep, indexLookup AS SqlIndexLookup, leftLeaves AS List<INT>, ;
+        rightLeafIndex AS INT, leftRows AS SqlTupleRows, rows AS SqlTupleRows, emit AS Action<LONG[]>) AS VOID
+        VAR rightTableName := SELF:Query:TableList[rightLeafIndex]
+        VAR rightRdd := SELF:Rdds[rightLeafIndex + 1]
+        FOREACH VAR leftRow IN leftRows
+            SqlRowPosition.RestoreLeaves(SELF:Query:TableList, SELF:Rdds, leftLeaves, leftRow, SELF:State)
+            VAR matches := step:BeginLeft(indexLookup)
+            FOR LOCAL i := 0 AS INT TO matches:Count - 1
+                VAR rightRecNo := matches:At(i)
+                SELF:State?:SetNullExtended(rightTableName, FALSE)
+                SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
+                IF step:Matches(rightRecNo)
+                    VAR joinedRow := (LONG[])leftRow:Clone()
+                    joinedRow[rightLeafIndex + 1] := rightRecNo
+                    SqlJoinTuples.Emit(rows, joinedRow, emit)
+                ENDIF
+            NEXT
+            IF step:UnmatchedLeft
+                SqlJoinTuples.Emit(rows, leftRow, emit)
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE METHOD JoinTuples(step AS SqlJoinStep, lookup AS ISqlCandidateLookup, ;
+        leftLeaves AS List<INT>, rightLeaves AS List<INT>, outOfScopeTargets AS List<KeyValuePair<STRING,LONG>>, ;
+        leftRows AS SqlTupleRows, rightRows AS SqlTupleRows, rows AS SqlTupleRows, emit AS Action<LONG[]>) AS VOID
         USING VAR matchedRightRows := step:TrackRight(rightRows:Count)
         FOREACH VAR leftRow IN leftRows
             IF lookup != NULL
-                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
+                SqlRowPosition.RestoreLeaves(SELF:Query:TableList, SELF:Rdds, leftLeaves, leftRow, SELF:State)
             ENDIF
             VAR candidates := step:BeginLeft(lookup, NULL, rightRows:Count)
             FOR LOCAL i := 0 AS INT TO candidates:Count - 1
                 VAR rightIndex := candidates:At(i)
                 // A declined probe follows the same positioning rules as an unindexed scan.
                 IF !candidates:Probed
-                    SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
+                    SqlRowPosition.RestoreLeaves(SELF:Query:TableList, SELF:Rdds, leftLeaves, leftRow, SELF:State)
                 ENDIF
                 VAR rightRow := rightRows[rightIndex]
-                SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, rightLeaves, rightRow, runtimeState)
-                IF step:Matches(rightIndex, outOfScopeTargets, runtimeState)
+                SqlRowPosition.RestoreLeaves(SELF:Query:TableList, SELF:Rdds, rightLeaves, rightRow, SELF:State)
+                IF step:Matches(rightIndex, outOfScopeTargets, SELF:State)
                     SqlJoinTuples.Emit(rows, SqlJoinTuples.Combine(leftRow, rightRow), emit)
                 ENDIF
             NEXT
@@ -232,9 +231,7 @@ INTERNAL STATIC CLASS SqlGroupedJoin
                 ENDIF
             NEXT
         ENDIF
-        leftRows:Dispose()
-        rightRows:Dispose()
-        RETURN rows
+        RETURN
 END CLASS
 
 END NAMESPACE

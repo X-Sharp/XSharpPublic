@@ -95,6 +95,31 @@ PUBLIC CLASS LocalAccessTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD MarkedCallInExpressionLambda() AS VOID
+        LOCAL callerValue := 17 AS INT
+        LOCAL readBack AS Func<USUAL>
+        readBack := { => MemVarGet("callerValue") }
+        Assert.Equal(callerValue, (INT)readBack())
+        callerValue := 23
+        Assert.Equal(callerValue, (INT)readBack())
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD SharedLayoutKeepsInvocationsIndependent() AS VOID
+        System.Threading.Tasks.Parallel.For(0, 32, { n AS INT => CheckInvocation(n, 2) })
+        RETURN
+
+    PRIVATE STATIC METHOD CheckInvocation(seed AS INT, depth AS INT) AS VOID
+        LOCAL callerValue := seed AS INT
+        MemVarPut("callerValue", seed + depth)
+        IF depth > 0
+            CheckInvocation(seed + 10, depth - 1)
+        ENDIF
+        Assert.Equal(seed + depth, (INT)MemVarGet("CALLERVALUE"))
+        Assert.Equal(seed + depth, callerValue)
+        RETURN
+
+    [Fact];
     PUBLIC METHOD LiveLoopAndReceiver() AS VOID
         LOCAL callerValue := 1 AS INT
         FOR VAR indexValue := 1 TO 3

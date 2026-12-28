@@ -178,7 +178,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal readonly bool WriteAccess;
             internal readonly List<Symbol> Symbols;
             internal MCA.Symbols.LocalSymbol Accessor;
-            internal string Names;
+            internal MCA.Symbols.LocalSymbol Layout;
 
             internal CallerLocals(bool writeAccess, List<Symbol> symbols)
             {

@@ -20,32 +20,37 @@ namespace Microsoft.CodeAnalysis.CSharp
     {
         private readonly CompilationUnitSyntax _root;
         private readonly SyntheticBoundNodeFactory _factory;
-        private readonly NamedTypeSymbol _delegateType;
+        private readonly MethodSymbol _enter;
+        private readonly int _methodOrdinal;
+        private int _layoutOrdinal;
         private readonly Stack<(BoundNode Node, ImmutableArray<LocalSymbol> Locals)> _scopes = new();
         private readonly Dictionary<BoundNode, List<CallerLocals>> _calls = new();
 
-        private CallerLocalRewriter(CompilationUnitSyntax root, SyntheticBoundNodeFactory factory, NamedTypeSymbol delegateType)
+        private CallerLocalRewriter(CompilationUnitSyntax root, SyntheticBoundNodeFactory factory, MethodSymbol enter, int methodOrdinal)
         {
             _root = root;
             _factory = factory;
-            _delegateType = delegateType;
+            _enter = enter;
+            _methodOrdinal = methodOrdinal;
         }
 
-        internal static BoundStatement Rewrite(MethodSymbol method, BoundStatement body, TypeCompilationState state, BindingDiagnosticBag diagnostics)
+        internal static BoundStatement Rewrite(MethodSymbol method, BoundStatement body, int methodOrdinal, TypeCompilationState state, BindingDiagnosticBag diagnostics)
         {
             if (method.IsAsync || method.IsIterator || method.ContainingType.IsValueType && !method.IsStatic ||
                 body.SyntaxTree?.GetRoot() is not CompilationUnitSyntax { HasCallerLocals: true } root)
                 return body;
 
             var rt = state.Compilation.RuntimeFunctionsType();
-            if (rt?.GetMembers(ReservedNames.LocalsEnter).FirstOrDefault() is not MethodSymbol { ParameterCount: 3 } enter ||
-                rt.GetMembers(ReservedNames.LocalsExit).IsEmpty)
+            if (rt?.GetMembers(ReservedNames.LocalsEnterLayout).FirstOrDefault() is not MethodSymbol { ParameterCount: 3 } enter ||
+                rt.GetMembers(ReservedNames.InitLocalsLayout).IsEmpty || rt.GetMembers(ReservedNames.LocalsExit).IsEmpty)
                 return body;
 
             var factory = new SyntheticBoundNodeFactory(method, body.Syntax, state, diagnostics);
-            var rewriter = new CallerLocalRewriter(root, factory, (NamedTypeSymbol)enter.Parameters[1].Type);
+            var rewriter = new CallerLocalRewriter(root, factory, enter, methodOrdinal);
             return (BoundStatement)rewriter.Visit(body);
         }
+
+        private NamedTypeSymbol DelegateType => (NamedTypeSymbol)_enter.Parameters[1].Type;
 
         public override BoundNode VisitBlock(BoundBlock node)
         {
@@ -87,7 +92,19 @@ namespace Microsoft.CodeAnalysis.CSharp
             while (calls.Count != 0)
             {
                 var first = calls[0];
-                var accessor = _factory.SynthesizedLocal(_delegateType);
+                var names = first.Symbols.Where(s => s.Name.IndexOf('$') < 0).Select(s => s.Name).ToList();
+                if (IncludeReceiver)
+                    names.Insert(0, "_THIS");
+                if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
+                {
+                    calls.RemoveAt(0);
+                    continue;
+                }
+
+                var layout = _factory.SynthesizedLocal(_enter.Parameters[0].Type);
+                locals.Add(layout);
+                initializers.Add(_factory.Assignment(_factory.Local(layout), CachedLayout(names)));
+                var accessor = _factory.SynthesizedLocal(DelegateType);
                 locals.Add(accessor);
                 bool writable = false;
                 for (int i = calls.Count - 1; i >= 0; i--)
@@ -95,6 +112,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     var call = calls[i];
                     if (!call.Symbols.SequenceEqual(first.Symbols))
                         continue;
+                    call.Layout = layout;
                     call.Accessor = accessor;
                     writable |= call.WriteAccess;
                     calls.RemoveAt(i);
@@ -103,6 +121,21 @@ namespace Microsoft.CodeAnalysis.CSharp
                 initializers.Add(_factory.Assignment(_factory.Local(accessor), lambda));
             }
             return initializers;
+        }
+
+        // Only the name-to-slot map is shared across invocations. The array of
+        // names is constructed on a cache miss, outside the repeated calls.
+        private BoundExpression CachedLayout(List<string> names)
+        {
+            var f = _factory;
+            var owner = f.TopLevelMethod!.ContainingType;
+            var field = new SynthesizedFieldSymbol(owner, _enter.Parameters[0].Type,
+                $"<>locals__{_methodOrdinal}_{_layoutOrdinal++}", isStatic: true);
+            f.AddField(owner, field);
+            var array = f.Array(f.SpecialType(SpecialType.System_String),
+                names.Select(name => (BoundExpression)f.Literal(name)).ToImmutableArray());
+            var init = f.StaticCall(_enter.ContainingType, ReservedNames.InitLocalsLayout, f.Field(null, field), array);
+            return f.Coalesce(f.Field(null, field), init);
         }
 
         public override BoundNode VisitCall(BoundCall node)
@@ -122,12 +155,6 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (symbols.Length == 0 && !IncludeReceiver || !symbols.All(CanCapture))
                 return;
 
-            var names = symbols.Select(s => s.Name).ToList();
-            if (IncludeReceiver)
-                names.Insert(0, "_THIS");
-            if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
-                return;
-
             // Use the innermost declaring scope. A foreach/catch variable or a
             // nested lambda needs its own activation in the current block.
             var scope = _scopes.FirstOrDefault(b => b.Locals.Any(l => symbols.Contains(l))).Node ?? _scopes.Last().Node;
@@ -135,7 +162,6 @@ namespace Microsoft.CodeAnalysis.CSharp
                 scope = _scopes.Peek().Node;
             if (!_calls.TryGetValue(scope, out var calls))
                 _calls.Add(scope, calls = new List<CallerLocals>());
-            call.Names = string.Join("|", names);
             calls.Add(call);
         }
 
@@ -174,7 +200,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             var unbound = UnboundLambda.Create(syntax, binder, false, RefKind.None, default,
                 default, default, default, default, default, default, null, default, false, false);
             unbound.WasCompilerGenerated = true;
-            var lambda = unbound.Data.CreateLambdaSymbol(_delegateType, owner);
+            var lambda = unbound.Data.CreateLambdaSymbol(DelegateType, owner);
             var usual = f.Compilation.UsualType();
             bool receiverNeeded = IncludeReceiver;
             f.CurrentFunction = lambda;
@@ -208,8 +234,8 @@ namespace Microsoft.CodeAnalysis.CSharp
             var body = f.Block(f.Switch(slot, cases.ToImmutable()), f.Return(value));
             f.CurrentFunction = owner;
             var bound = new BoundLambda(syntax, unbound, lambda, body, ReadOnlyBindingDiagnostic<AssemblySymbol>.Empty,
-                binder, _delegateType) { WasCompilerGenerated = true };
-            return new BoundDelegateCreationExpression(parent, bound, null, false, false, _delegateType) { WasCompilerGenerated = true };
+                binder, DelegateType) { WasCompilerGenerated = true };
+            return new BoundDelegateCreationExpression(parent, bound, null, false, false, DelegateType) { WasCompilerGenerated = true };
         }
     }
 }

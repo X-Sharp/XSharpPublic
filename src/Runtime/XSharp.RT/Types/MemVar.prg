@@ -13,6 +13,18 @@ USING System.Text
 USING System.Threading
 USING XSharp.Internal
 
+/// <exclude />
+SEALED CLASS XSharp.Internal.LocalLayout
+    INTERNAL PROPERTY Slots AS Dictionary<STRING, INT> AUTO GET PRIVATE SET
+
+    INTERNAL CONSTRUCTOR(names AS STRING[])
+        Slots := Dictionary<STRING, INT>{names:Length, StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR name IN names
+            Slots:Add(name, Slots:Count)
+        NEXT
+        RETURN
+END CLASS
+
 // A frame belongs to one marked call. Only names and slot numbers are shared.
 INTERNAL STRUCTURE XSharp.LocalFrame
     INTERNAL Accessor AS Func<INT, LOGIC, USUAL, USUAL>
@@ -38,7 +50,6 @@ INTERNAL CLASS XSharp.MemVarLevel
     PRIVATE _localsUpdated AS LOGIC
     PRIVATE _frame AS XSharp.LocalFrame
     PRIVATE _frames AS Stack<XSharp.LocalFrame>
-    PRIVATE STATIC layouts := ConcurrentDictionary<STRING, Dictionary<STRING, INT>>{StringComparer.Ordinal} AS ConcurrentDictionary<STRING, Dictionary<STRING, INT>>
         // We mark MemvarLevels declared in the runtime with TRUE
     INTERNAL CONSTRUCTOR (nDepth AS INT, lSystem AS LOGIC)
         Variables   := ConcurrentDictionary<STRING, XSharp.MemVar>{StringComparer.OrdinalIgnoreCase}
@@ -94,14 +105,7 @@ INTERNAL CLASS XSharp.MemVarLevel
         RETURN
 
 #region Locals support
-    INTERNAL METHOD EnterLocals(names AS STRING, accessor AS Func<INT, LOGIC, USUAL, USUAL>, writable AS LOGIC) AS VOID
-        IF !layouts:TryGetValue(names, OUT VAR slots)
-            slots := Dictionary<STRING, INT>{StringComparer.OrdinalIgnoreCase}
-            FOREACH VAR key IN names:Split(c'|')
-                slots:Add(key, slots:Count)
-            NEXT
-            slots := layouts:GetOrAdd(names, slots)
-        ENDIF
+    INTERNAL METHOD EnterLocals(layout AS LocalLayout, accessor AS Func<INT, LOGIC, USUAL, USUAL>, writable AS LOGIC) AS VOID
         // A single call on an empty level needs no saved frame.
         IF _frame:Accessor != NULL .OR. Locals != NULL
             IF _frames == NULL
@@ -113,7 +117,7 @@ INTERNAL CLASS XSharp.MemVarLevel
             SELF:ClearLocals()
             _frame := XSharp.LocalFrame{}
         ENDIF
-        _frame:Slots := slots
+        _frame:Slots := layout:Slots
         _frame:Accessor := accessor
         _frame:Writable := writable
         RETURN

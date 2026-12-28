@@ -42,6 +42,11 @@ namespace Microsoft.CodeAnalysis.CSharp
 
             if (expression is BoundCall bc)
             {
+                // In expression lambdas the initializer can share the marked call's syntax.
+                // Leave the binder registration for the original invocation.
+                if (bc.WasCompilerGenerated && bc.Method?.Name == ReservedNames.InitLocalsLayout)
+                    return expression;
+
                 if (bc.Method?.Name == ReservedNames.MemVarInit && _compilation.Options.HasOption(CompilerOption.Fox3, expression.Syntax))
                 {
                     if (!isStatic)
@@ -134,8 +139,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                 BoundExpression cleanup;
                 if (call.Accessor != null)
                 {
-                    exprs.Add(_factory.StaticCall(rtType, ReservedNames.LocalsEnter,
-                        _factory.Literal(call.Names), _factory.Local(call.Accessor), _factory.Literal(writeAccess)));
+                    exprs.Add(_factory.StaticCall(rtType, ReservedNames.LocalsEnterLayout,
+                        _factory.Local(call.Layout), _factory.Local(call.Accessor), _factory.Literal(writeAccess)));
                     cleanup = _factory.StaticCall(rtType, ReservedNames.LocalsExit);
                 }
                 else

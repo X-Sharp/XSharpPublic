@@ -75,7 +75,7 @@ STATIC FUNCTION LongNames() AS VOID
 STATIC FUNCTION ReadLocal() AS VOID
     LOCAL counter := 42 AS INT
     FOR VAR n := 1 TO 1000
-        IF (INT)MemVarGet("counter") != 42
+        IF (INT)MemVarGet("counter") != counter
             THROW Exception{"Unexpected counter"}
         ENDIF
     NEXT
@@ -90,6 +90,7 @@ STATIC FUNCTION WriteLocal() AS VOID
         THROW Exception{"Unexpected counter"}
     ENDIF
     RETURN
+
 STATIC FUNCTION Arithmetic() AS VOID
     LOCAL counter := 0 AS INT
     MemVarPut("counter", 1)

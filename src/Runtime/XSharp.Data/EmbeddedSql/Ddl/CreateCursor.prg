@@ -11,11 +11,6 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 USING XSharp.Data.Query
-USING System.Collections.Generic
-USING System.Globalization
-USING System.IO
-USING System.Linq
-USING System.Text
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
@@ -81,9 +76,7 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
         RETURN
 
     PRIVATE METHOD InitializeCursor(cAlias AS STRING, cFullPath AS STRING) AS VOID
-        FOR VAR nI := 1 TO table:Columns:Count
-            DbFieldInfo(DBS_CAPTION, nI, table:Columns[nI - 1]:Caption)
-        NEXT
+        SELF:ApplyCaptions()
         VAR rdd := SqlWorkarea.GetRddRequired(cAlias, "created cursor")
         FOR LOCAL index := 1 AS INT TO fields:Count
             IF fieldProperties[index] != NULL

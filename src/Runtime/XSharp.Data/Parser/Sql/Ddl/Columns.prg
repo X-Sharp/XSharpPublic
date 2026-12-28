@@ -241,7 +241,7 @@ PARTIAL CLASS SQLParser
             IF String.IsNullOrEmpty(sqlField:RuleText)
                 RETURN FALSE
             ENDIF
-        endif
+        ENDIF
         RETURN TRUE
 
     PRIVATE METHOD ParseColumnReference(sqlField AS FoxColumnContext) AS LOGIC

@@ -4,8 +4,6 @@
 // See License.txt in the project root for license information.
 //
 USING System
-USING System.Collections.Generic
-USING System.Text
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD

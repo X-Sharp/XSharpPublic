@@ -5,7 +5,6 @@
 //
 
 USING System
-USING System.Collections.Generic
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
@@ -21,7 +20,6 @@ INTERNAL ENUM SqlReuseScope
     MEMBER Correlated
     MEMBER Nested
 END ENUM
-
 
 INTERNAL STATIC CLASS SqlExpressionReuse
     INTERNAL STATIC METHOD HasStableDmlExpressions(source AS FoxSelectContext, whereClause AS SqlExpressionContext, ;

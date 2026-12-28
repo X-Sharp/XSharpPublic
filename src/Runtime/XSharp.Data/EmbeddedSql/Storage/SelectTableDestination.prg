@@ -7,8 +7,6 @@
 USING System
 USING System.Collections.Generic
 USING System.IO
-USING System.Linq
-USING System.Text
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
@@ -165,35 +163,39 @@ INTERNAL SEALED CLASS SqlSelectTableDestination
             THROW Error{"Could not position SELECT INTO TABLE target: " + openAlias}
         ENDIF
         IF !String.IsNullOrEmpty(alternatePath) .AND. File.Exists(alternatePath)
-            VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
-            VAR scope := SqlWorkAreaScope.Capture()
-            TRY
-                IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, alternatePath, alternateAlias, FALSE, FALSE)
-                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
-                ENDIF
-                VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")
-                IF !(alternate IS IDbCatalogLink VAR linked)
-                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
-                ENDIF
-                VAR previousLink := linked:CatalogName
-                TRY
-                    SqlTableCatalog.ClearBacklink(alternate)
-                CATCH failure AS Exception
-                    TRY
-                        SqlTableCatalog.WriteRelativeBacklink(alternate, previousLink)
-                    CATCH recovery AS Exception
-                        THROW AggregateException{failure, recovery}
-                    END TRY
-                    THROW
-                END TRY
-            FINALLY
-                TRY
-                    SqlTableMutation.CloseMutationArea(alternateAlias, alternatePath)
-                FINALLY
-                    scope:Restore()
-                END TRY
-            END TRY
+            SELF:DetachPreviousTable()
         ENDIF
+        RETURN
+
+    PRIVATE METHOD DetachPreviousTable() AS VOID
+        VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
+        VAR scope := SqlWorkAreaScope.Capture()
+        TRY
+            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, alternatePath, alternateAlias, FALSE, FALSE)
+                THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
+            ENDIF
+            VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")
+            IF !(alternate IS IDbCatalogLink VAR linked)
+                THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
+            ENDIF
+            VAR previousLink := linked:CatalogName
+            TRY
+                SqlTableCatalog.ClearBacklink(alternate)
+            CATCH failure AS Exception
+                TRY
+                    SqlTableCatalog.WriteRelativeBacklink(alternate, previousLink)
+                CATCH recovery AS Exception
+                    THROW AggregateException{failure, recovery}
+                END TRY
+                THROW
+            END TRY
+        FINALLY
+            TRY
+                SqlTableMutation.CloseMutationArea(alternateAlias, alternatePath)
+            FINALLY
+                scope:Restore()
+            END TRY
+        END TRY
         RETURN
 END CLASS
 

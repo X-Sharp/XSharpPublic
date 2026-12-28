@@ -11,11 +11,8 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 USING XSharp.Data.Query
-USING System.Collections.Generic
-USING System.Globalization
 USING System.IO
 USING System.Linq
-USING System.Text
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
@@ -85,7 +82,7 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
             publication:SuspendPrevious(aliasName)
             publication:Install(IIF(table:Free, NULL, database), aliasName)
             LOCAL openResult := { =>
-                OpenCreatedTable(table, path, aliasName, driver)
+                SELF:OpenCreatedTable(path, aliasName, driver)
                 SqlTableFileSwap.Check("create.open", path)
                 IF !swap:Durable .AND. keys:Count != 0
                     // The opened work area resolves DBC or physical field names in key expressions.
@@ -105,13 +102,11 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD OpenCreatedTable(table AS FoxCreateTableContext, path AS STRING, aliasName AS STRING, driver AS SqlTableDriver) AS VOID
+    PRIVATE METHOD OpenCreatedTable(path AS STRING, aliasName AS STRING, driver AS SqlTableDriver) AS VOID
         IF !DbUseArea(TRUE, driver:Name, path, aliasName, FALSE, FALSE)
             THROW Error{"Could not reopen " + table:Name}
         ENDIF
-        FOR VAR index := 1 TO table:Columns:Count
-            DbFieldInfo(DBS_CAPTION, index, table:Columns[index - 1]:Caption)
-        NEXT
+        SELF:ApplyCaptions()
         RETURN
 END CLASS
 

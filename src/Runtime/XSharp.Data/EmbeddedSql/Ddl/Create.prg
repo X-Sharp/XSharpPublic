@@ -98,6 +98,12 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
             SELF:CreatePersistentTable(driver)
         ENDIF
         RETURN
+
+    PRIVATE METHOD ApplyCaptions() AS VOID
+        FOR VAR index := 1 TO table:Columns:Count
+            DbFieldInfo(DBS_CAPTION, index, table:Columns[index - 1]:Caption)
+        NEXT
+        RETURN
 END CLASS
 
 END NAMESPACE

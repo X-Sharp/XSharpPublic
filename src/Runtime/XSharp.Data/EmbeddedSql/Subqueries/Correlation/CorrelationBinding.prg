@@ -151,7 +151,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
            combinedScope:TryResolveField(leftField, OUT VAR leftTable, OUT VAR leftDepth, FALSE) .AND. ;
            combinedScope:TryResolveField(rightField, OUT VAR rightTable, OUT VAR rightDepth, FALSE) .AND. ;
            (leftDepth == 0) != (rightDepth == 0)
-            IF extended .AND. (!SqlJoinLookupPlanner.StableJoinKeySource(leftTable) .OR. !SqlJoinLookupPlanner.StableJoinKeySource(rightTable))
+            IF extended .AND. (!SqlKeyBinding.IsStableSource(leftTable) .OR. !SqlKeyBinding.IsStableSource(rightTable))
                 RETURN expression
             ENDIF
             IF leftDepth == 0

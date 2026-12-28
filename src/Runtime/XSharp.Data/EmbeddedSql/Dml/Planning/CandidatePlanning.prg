@@ -91,7 +91,7 @@ INTERNAL STATIC CLASS SqlDmlCandidates
         lookup AS ISqlKeySource, pair AS SqlEqualityKeyFieldPair, sourceCount AS LONG) AS IList<LONG>
         VAR bitmap := sources:SourceBitmap
         IF pair != NULL
-            VAR rows := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
+            VAR rows := SqlKeyProbe.TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
                 SqlEqualityKeyFieldPair{pair:InnerField, pair:OuterField})
             IF rows != NULL
                 RETURN rows
@@ -162,7 +162,7 @@ INTERNAL STATIC CLASS SqlDmlCandidates
             ENDIF
         ENDIF
         IF sources:Adaptive .AND. sources:Lookup IS ISqlKeySource VAR keySource .AND. keySource:SingleKey != NULL
-            VAR matches := SqlJoinLookupPlanner.TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;
+            VAR matches := SqlKeyProbe.TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;
                 candidates?:CountMatches() ?? records)
             IF matches != NULL
                 RETURN LimitDmlTargets(records, candidates, matches)

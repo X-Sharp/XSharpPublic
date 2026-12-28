@@ -16,6 +16,8 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlKeyProbe
+    INTERNAL CONST DuplicateLimit := 16 AS INT
+
     // Bound both the number of seeks and the records visited before bitmap filtering.
     INTERNAL STATIC METHOD IsSparse(records AS LONG, keys AS INT) AS LOGIC
         RETURN records >= SqlBitmapAccess.MinCdxProbeRows .AND. keys <= Math.Min(64, records >> 5)
@@ -82,6 +84,46 @@ INTERNAL STATIC CLASS SqlKeyProbe
             previous := recNo
         NEXT
         RETURN previous <= rdd:RecCount
+
+    INTERNAL STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
+        lookup AS ISqlKeySource, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
+        bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
+        VAR reverse := pair != NULL
+        pair ??= lookup:SingleKey
+        IF pair == NULL .OR. !lookup:CanEnumerate .OR. !CanProbe(outerRdd, outerEst, lookup:KeyCount) .OR. ;
+           DbTransactionManager.CurrentLevel > 0 .OR. ;
+           !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
+           !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+            RETURN NULL
+        ENDIF
+        VAR field := SqlFieldBinding.EarlyExitField(pair:OuterField, scope, TRUE)
+        IF !SqlKeySemantics.SupportsOrderedKey(field) .OR. field:FieldType != SqlFieldBinding.EarlyExitField(pair:InnerField, scope, TRUE)?:FieldType
+            RETURN NULL
+        ENDIF
+        VAR order := SqlSelectIndexTerms.FindExactFieldOrder(outerRdd:Alias, field:Name, field)
+        IF order == 0
+            RETURN NULL
+        ENDIF
+
+        VAR records := outerRdd:RecCount
+        VAR limit := Math.Min(4096, outerEst >> 3)
+        IF reverse
+            // A restricted source scan is cheaper than traversing a broad duplicate run.
+            limit := Math.Min(limit, lookup:KeyCount * DuplicateLimit)
+        ENDIF
+        VAR rows := List<LONG>{lookup:KeyCount}
+        IF lookup:KeyCount > 0 .AND. (!SqlWorkarea.RunIndexProbe(outerRdd, ;
+           { => Collect(lookup, outerRdd, field, order, limit, rows, ;
+               REF SqlOptimizationDiagnostics.JoinKeyProbes) }, order) .OR. outerRdd:RecCount != records)
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFallbacks)
+            RETURN NULL
+        ENDIF
+        IF bitmap != NULL
+            rows:RemoveAll({ recNo => bitmap:GetMatchState(recNo) != RecordBitmap.RecordMatchState.Match })
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinKeyFilters)
+        System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.JoinKeyCandidates, rows:Count)
+        RETURN rows
 END CLASS
 
 END NAMESPACE

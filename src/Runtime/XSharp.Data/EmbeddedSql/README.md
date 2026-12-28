@@ -129,7 +129,7 @@ flowchart TB
     class Scope,Files,Areas database
 ```
 
-SELECT and joined UPDATE can use the same lookup to find matching records. SELECT projects values into a result. UPDATE chooses the first qualifying source for each target and writes through the target work area. DDL uses the storage layer to stage and install schema changes.
+SELECT and joined UPDATE share [key binding](Access/KeyBinding.prg) and can use the same lookup to find matching records. SELECT projects values into a result. UPDATE chooses the first qualifying source for each target and writes through the target work area. DDL uses the storage layer to stage and install schema changes.
 
 ### Inside a SELECT branch
 

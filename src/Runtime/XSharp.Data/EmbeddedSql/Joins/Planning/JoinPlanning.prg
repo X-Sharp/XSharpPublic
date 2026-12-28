@@ -70,7 +70,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
         IF outerEstCount <= innerEstCount
             VAR threshold := 0
             IF query != NULL .AND. outerEstCount >= 64 .AND. innerEstCount <= 16384 .AND. ;
-               (SqlJoinIndexProbe.DuplicateLimit + 1) * outerEstCount >= 4 * innerEstCount
+               (SqlKeyProbe.DuplicateLimit + 1) * outerEstCount >= 4 * innerEstCount
                 threshold := (INT)Math.Ceiling((REAL8)(4 * SqlJoinIndexProbe.SampleCount * innerEstCount) / outerEstCount)
             ENDIF
             indexLookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, ;
@@ -244,14 +244,14 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                     LOCAL outerCandidates := NULL AS List<LONG>
                     IF lookup IS ISqlKeySource VAR keySource .AND. outerEst > innerEst .AND. scope != NULL .AND. ;
                        SqlJoinCandidates.CanFilterJoinSources(selectCtx)
-                        outerCandidates := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, ;
+                        outerCandidates := SqlKeyProbe.TryFilterJoinKeys(scope, ;
                             keySource, outerRdd, innerRdd, outerEst, outerBitmap)
                     ENDIF
                     outerCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     RegisterJoinLookup(lookup, selectCtx, stable)
                     VAR indexLookup := lookup ASTYPE SqlIndexLookup
                     IF countOnly .AND. indexLookup != NULL
-                        VAR field := IIF(keys:Count == 1, SqlJoinLookupPlanner.JoinProbeField(keys[0], scope, innerRdd, ;
+                        VAR field := IIF(keys:Count == 1, SqlJoinIndexEligibility.JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
                         countOnly := field != NULL
                         IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlDirectAggregatePlanner.CanBoundEndpoint(field)

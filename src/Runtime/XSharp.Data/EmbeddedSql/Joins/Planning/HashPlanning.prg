@@ -28,7 +28,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinLookupPlanner
         VAR complete := FALSE
         keyPairs ??= CollectJoinEquiKeys(input, OUT complete)
         VAR original := keyPairs
-        IF !PrepareHashJoinKeys(REF keyPairs)
+        IF !SqlKeyBinding.PrepareHashKeys(REF keyPairs)
             RETURN NULL
         ENDIF
 
@@ -117,8 +117,8 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinLookupPlanner
         compiledRight := NULL
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
         VAR scope := IIF(aliases IS SqlAliasScope VAR scoped, scoped, SqlAliasScope{aliases})
-        VAR complete := FindHashJoinKeys(predicate, scope, leftTables, rightTables, keyPairs)
-        IF (requireComplete .AND. !complete) .OR. !PrepareHashJoinKeys(REF keyPairs, requireComplete)
+        VAR complete := SqlKeyBinding.Collect(predicate, scope, leftTables, rightTables, keyPairs)
+        IF (requireComplete .AND. !complete) .OR. !SqlKeyBinding.PrepareHashKeys(REF keyPairs, requireComplete)
             RETURN NULL
         ENDIF
 

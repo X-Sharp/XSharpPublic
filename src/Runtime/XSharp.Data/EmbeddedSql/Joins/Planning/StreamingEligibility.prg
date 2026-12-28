@@ -51,14 +51,14 @@ INTERNAL STATIC CLASS SqlJoinEligibility
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable}
         VAR keys := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
         FOREACH VAR pair IN keys
-            VAR order := SqlJoinLookupPlanner.FindJoinOrder(pair)
+            VAR order := SqlJoinIndexEligibility.FindJoinOrder(pair)
             IF order <= 0
                 LOOP
             ENDIF
             // Switching to physical-order buckets is safe only for ascending exact keys.
             VAR rdd := IIF(scope == NULL, NULL, SqlWorkarea.TryGetRdd(rightTable))
             IF rdd == NULL .OR. ;
-               SqlJoinLookupPlanner.JoinProbeField(pair, scope, rdd, rdd:FieldIndex(pair:InnerField:Name), order, NULL) == NULL
+               SqlJoinIndexEligibility.JoinProbeField(pair, scope, rdd, rdd:FieldIndex(pair:InnerField:Name), order, NULL) == NULL
                 streamable := FALSE
                 RETURN TRUE
             ENDIF

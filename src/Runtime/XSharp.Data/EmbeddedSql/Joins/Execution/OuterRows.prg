@@ -227,7 +227,7 @@ INTERNAL STATIC CLASS SqlFlatJoin
                     IF outerRdd != NULL .AND. !current:TryFilterKeys(source, outerTable)
                         VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
                             SqlCandidateBitmaps.ForTable(plan:Bitmaps, outerTable)?:CountMatches() ?? (LONG)outerRdd:RecCount)
-                        VAR matches := SqlJoinLookupPlanner.TryFilterJoinKeys(plan:Predicates:ChildScope:AliasScope, current:Keys, ;
+                        VAR matches := SqlKeyProbe.TryFilterJoinKeys(plan:Predicates:ChildScope:AliasScope, current:Keys, ;
                             outerRdd, tableRdds[rightSourceIndex + 1], estimate)
                         current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. plan:FirstRecords:Count > 1)
                     ENDIF

@@ -44,7 +44,7 @@ INTERNAL STATIC CLASS SqlGroupProjection
             VAR group := context:Store:Rows:Take(index)
             groupScope:CurrentGroup := group
 
-            IF havingPlan != NULL .AND. !SqlRowQualification.MatchesPredicate(havingPlan)
+            IF havingPlan != NULL .AND. !havingPlan:Matches()
                 FOREACH VAR projection IN rejectedChecks
                     projection:Value()
                 NEXT

@@ -253,6 +253,9 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         ENDIF
         RETURN SqlErrors.Create(code, message)
 
+    INTERNAL METHOD Matches() AS LOGIC
+        RETURN SELF:Evaluate() == SqlTriState.True
+
     INTERNAL METHOD Evaluate(invalidCode := SqlErrorCode.InvalidWhereClause AS SqlErrorCode) AS SqlTriState
         SWITCH SELF:Kind
         CASE SqlExpressionPlanKind.NotOp

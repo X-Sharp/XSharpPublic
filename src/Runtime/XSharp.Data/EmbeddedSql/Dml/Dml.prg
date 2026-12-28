@@ -22,9 +22,7 @@ INTERNAL CLASS SqlDmlTargetInfo
 END CLASS
 
 INTERNAL CLASS SqlDmlPlan
-    INTERNAL WherePlan AS SqlExpressionPlan
-    INTERNAL Qualification AS SqlExpressionPlan
-    INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
+    INTERNAL Filter AS SqlBoundWhere
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL INITONLY SubqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore

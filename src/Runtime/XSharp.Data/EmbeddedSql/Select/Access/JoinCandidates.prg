@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
             RETURN NULL
         ENDIF
         VAR bitmaps := SqlCandidateBitmaps.Prepare(wherePlan:CandidateClause, aliasScope, SqlWorkarea.CollectTableRecordCounts(tableNames), ;
-            stable, IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
+            stable, IIF(adaptive, wherePlan:Filter:Predicate, NULL), IIF(includeOn, selectCtx, NULL))
         // An independent OR can still supply restrictions when this map is empty.
         RETURN SqlMultiTableWhereCandidates{bitmaps}
 

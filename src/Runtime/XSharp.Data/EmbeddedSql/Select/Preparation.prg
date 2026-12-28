@@ -26,10 +26,9 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL Facts AS SqlExpressionFacts
     INTERNAL QueryFacts AS SqlQueryFacts
     INTERNAL HasCorrelatedWhere AS LOGIC
-    INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
-    INTERNAL Qualification AS SqlExpressionPlan
+    INTERNAL Filter AS SqlBoundWhere
+    INTERNAL PROPERTY NeedsPerRowSubqueryRefresh AS LOGIC GET SELF:Filter:NeedsRefresh
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
 
@@ -46,21 +45,14 @@ INTERNAL CLASS SqlSelectWherePlan
             RETURN
         ENDIF
 
-        SELF:HasCorrelatedWhere := SqlSubqueryAnalysis.HasCorrelatedInSubquery(selectCtx:WhereClause, childCorrelationScope)
-        LOCAL preparationMode := IIF(SELF:HasCorrelatedWhere, ;
-            SqlSubqueryPreparationMode.DeferCorrelated, ;
-            SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
-        SELF:NeedsPerRowSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(selectCtx:WhereClause, childCorrelationScope, ;
-            preparationMode, expressionContext:SubqueryResults)
+        SELF:HasCorrelatedWhere := SELF:Filter:PrepareSubqueries(selectCtx:WhereClause, childCorrelationScope, expressionContext:SubqueryResults)
         IF !childCorrelationScope:HasVolatileExpressions .AND. !SELF:NeedsPerRowSubqueryRefresh .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             SELF:CandidateClause := SqlExpressionSafety.CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
-        SELF:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
-        IF SELF:NeedsPerRowSubqueryRefresh
-            SELF:Qualification := SqlExpressionSafety.ScalarQualification(selectCtx:WhereClause, REF SELF:ThreeValueWhere, whereFacts, childCorrelationScope)
-        ENDIF
+        SELF:Filter:Predicate := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
+        SELF:Filter:BindQualification(selectCtx:WhereClause, whereFacts, childCorrelationScope)
         RETURN
 END CLASS
 
@@ -133,7 +125,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         IF SELF:AggregateMode
             SqlAggregatePlanner.PrepareGroupCorrelations(SELF)
         ENDIF
-        IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
+        IF wherePlan:HasWhereClause .AND. wherePlan:Filter:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
             SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         SELF:AccessPlan := SqlSelectAccessPlanner.Prepare(SELF, aliasScope, multiTableWhereCandidates)

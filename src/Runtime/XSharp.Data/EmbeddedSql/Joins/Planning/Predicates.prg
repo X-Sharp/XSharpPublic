@@ -24,7 +24,7 @@ INTERNAL SEALED CLASS SqlJoinPredicate
             SqlSubqueryPreparation.PrepareExpression(SELF:RefreshExpression, scope, ;
                 SqlSubqueryPreparationMode.RefreshCorrelated, results)
         ENDIF
-        RETURN SELF:Plan:Evaluate() == SqlTriState.True
+        RETURN SELF:Plan:Matches()
 
     INTERNAL STATIC METHOD Bind(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
         context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate

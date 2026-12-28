@@ -50,7 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         predicate := NULL AS SqlExpressionPlan) AS VOID
         IF !SqlExpressionSafety.CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
             predicate ??= SqlExpressionExecutor.CompilePredicate(expression, SqlExpressionEvaluationContext{scope, NULL, NULL, NULL})
-            SqlRowQualification.MatchesPredicate(predicate)
+            predicate:Matches()
         ENDIF
         RETURN
 
@@ -64,26 +64,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
             ENDIF
             SqlColumnValidation.ValidateNestedSubqueries(whereClause, plan:OuterScope)
-            plan:HasCorrelatedSubquery := SqlSubqueryAnalysis.HasCorrelatedInSubquery(whereClause, plan:OuterScope)
-            VAR mode := IIF(plan:HasCorrelatedSubquery .OR. plan IS SqlUpdatePlan, ;
-                SqlSubqueryPreparationMode.DeferCorrelated, SqlSubqueryPreparationMode.ExecuteImmediately)
-            plan:WhereNeedsSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(whereClause, plan:OuterScope, ;
-                mode, plan:SubqueryResults)
+            plan:HasCorrelatedSubquery := plan:Filter:PrepareSubqueries(whereClause, plan:OuterScope, plan:SubqueryResults, plan IS SqlUpdatePlan)
         ENDIF
-        IF !hasSetSubquery .AND. !plan:WhereNeedsSubqueryRefresh .AND. SqlOptimizationEligibility.CanOptimize(plan:OuterScope)
+        IF !hasSetSubquery .AND. !plan:Filter:NeedsRefresh .AND. SqlOptimizationEligibility.CanOptimize(plan:OuterScope)
             VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
                 plan:OuterScope:AliasScope:Count == 1)
             IF evaluationContext:NullExtendedTables == NULL .OR. candidate == whereClause
                 plan:CandidateClause := candidate
             ENDIF
         ENDIF
-        plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext, plan:WhereFacts)
+        plan:Filter:Predicate := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext, plan:WhereFacts)
         IF plan:OuterScope:OwnAliases:Count == 1
-            CheckInitialPredicate(whereClause, plan:OuterScope:AliasScope, plan:WherePlan)
+            CheckInitialPredicate(whereClause, plan:OuterScope:AliasScope, plan:Filter:Predicate)
         ENDIF
-        IF plan:WhereNeedsSubqueryRefresh
-            plan:Qualification := SqlExpressionSafety.ScalarQualification(whereClause, REF plan:WherePlan, plan:WhereFacts, plan:OuterScope)
-        ENDIF
+        plan:Filter:BindQualification(whereClause, plan:WhereFacts, plan:OuterScope)
         RETURN
 
     PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
@@ -91,7 +85,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
         VAR candidate := plan:CandidateClause
         IF candidate != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
-            VAR predicate := IIF(whereClause == candidate, plan:WherePlan, NULL)
+            VAR predicate := IIF(whereClause == candidate, plan:Filter:Predicate, NULL)
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF
             VAR savedRecord := (LONG)targetRdd:RecNo
@@ -146,9 +140,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN TRUE
         ENDIF
         SqlWriteTarget.Position(targetRdd, targetRecord)
-        VAR matches := IIF(plan:WhereNeedsSubqueryRefresh, ;
-            SqlRowQualification.MatchesCorrelatedWhere(whereClause, plan:OuterScope, plan:SubqueryResults, plan:Qualification, plan:WherePlan), ;
-            SqlRowQualification.MatchesPredicate(plan:WherePlan))
+        VAR matches := plan:Filter:Matches(whereClause, plan:OuterScope, plan:SubqueryResults)
         SqlWriteTarget.Check(targetRdd)
         RETURN matches
 END CLASS

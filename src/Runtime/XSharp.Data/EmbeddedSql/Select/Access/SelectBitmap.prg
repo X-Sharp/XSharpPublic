@@ -21,8 +21,8 @@ INTERNAL STATIC CLASS SqlSelectBitmap
         rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
             aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableFieldSource(rdd) .AND. ;
-            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlQueryFacts.HasVolatileOutput(query, plan) .AND. ;
-            !SqlQueryFacts.HasVolatileTop(query, plan)
+            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlSelectWherePlan.HasVolatileOutput(query, plan) .AND. ;
+            !SqlSelectWherePlan.HasVolatileTop(query, plan)
 
     INTERNAL STATIC METHOD Prepare(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;

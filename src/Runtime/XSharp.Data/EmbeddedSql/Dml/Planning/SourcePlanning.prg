@@ -60,7 +60,7 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
         hasVolatileExpressions OUT LOGIC, update AS FoxUpdateContext) AS SqlDmlSources
         aliases := SqlBoundSourceAliases{sourceWorkAreaScope}
-        hasVolatileExpressions := !SqlExpressionSafety.HasStableDmlExpressions(sourceContext, whereClause, update)
+        hasVolatileExpressions := !SqlExpressionReuse.HasStableDmlExpressions(sourceContext, whereClause, update)
 
         targetInfo:Target := SqlWriteTarget.Open(targetInfo:TargetArea, commandName)
         IF targetInfo:Target == NULL
@@ -73,7 +73,7 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
 
         IF sourceContext == NULL
             IF hasVolatileExpressions .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
-               SqlExpressionSafety.HasStableDmlExpressions(NULL, NULL, update) .AND. SqlExpressionSafety.CanProbeExpression(whereClause, SqlAliasScope{aliases})
+               SqlExpressionReuse.HasStableDmlExpressions(NULL, NULL, update) .AND. SqlExpressionSafety.CanProbeExpression(whereClause, SqlAliasScope{aliases})
                 hasVolatileExpressions := FALSE
             ENDIF
             ValidateDmlColumns(aliases, update, whereClause, NULL)

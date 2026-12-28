@@ -31,7 +31,7 @@ INTERNAL STATIC CLASS SqlJoinCandidates
     INTERNAL STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
         plan := NULL AS SqlSelectWherePlan) AS LOGIC
         RETURN !selectCtx:HasNestedJoinGroups .AND. !SqlQueryFacts.HasOuterJoin(selectCtx) .AND. ;
-            SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan)
+            SqlSelectWherePlan.HasStableJoinExpressions(selectCtx, plan)
 
     // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
     // subqueries are refreshed before short-circuit evaluation of the predicate.

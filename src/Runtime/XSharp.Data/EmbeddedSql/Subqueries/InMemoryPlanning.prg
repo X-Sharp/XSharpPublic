@@ -83,7 +83,7 @@ INTERNAL STATIC CLASS SqlInMemoryPlanner
         ENDIF
 
         // A projection can change which records qualify on the next scan.
-        VAR stable := !volatileOwner .AND. SqlExpressionSafety.HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
+        VAR stable := !volatileOwner .AND. SqlExpressionReuse.HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
             kind == SqlInMemorySubqueryKind.Exists)
         VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, inheritedNulls, TRUE}
         IF stable .AND. SqlSubqueryEligibility.CanBindSubqueryFields(owner, query)

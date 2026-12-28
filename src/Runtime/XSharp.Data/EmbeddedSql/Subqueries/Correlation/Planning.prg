@@ -56,7 +56,7 @@ INTERNAL STATIC CLASS SqlCorrelationPlanner
         outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult) AS VOID
         VAR query := expression:Subquery
         IF result:Strategy:HasDecorrelatedEvaluator .OR. result:Strategy:ScalarMemo != NULL .OR. !SqlOptimizationEligibility.CanOptimize(outerScope) .OR. ;
-           !SqlExpressionSafety.HasStableQueryExpressions(query, SqlReuseScope.Correlated, expression:IsExists())
+           !SqlExpressionReuse.HasStableQueryExpressions(query, SqlReuseScope.Correlated, expression:IsExists())
             RETURN
         ENDIF
         // Building all keys (including independent UNION branches) can evaluate

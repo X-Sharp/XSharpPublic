@@ -32,6 +32,28 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
 
+    INTERNAL STATIC METHOD HasVolatileOutput(query AS FoxSelectContext, plan := NULL AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN SqlQueryFacts.HasVolatileOutput(query)
+        ENDIF
+        plan:QueryFacts:VolatileOutput ??= SqlQueryFacts.HasVolatileOutput(query)
+        RETURN plan:QueryFacts:VolatileOutput:Value
+
+    INTERNAL STATIC METHOD HasVolatileTop(query AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+        ENDIF
+        plan:QueryFacts:VolatileTop ??= SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+        RETURN plan:QueryFacts:VolatileTop:Value
+
+    INTERNAL STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, ;
+        plan := NULL AS SqlSelectWherePlan) AS LOGIC
+        IF plan == NULL
+            RETURN SqlQueryFacts.HasStableJoinExpressions(selectCtx)
+        ENDIF
+        plan:QueryFacts:StableExpressions ??= SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan:Facts, plan:QueryFacts:VolatileOutput)
+        RETURN plan:QueryFacts:StableExpressions:Value
+
     INTERNAL CONSTRUCTOR(predicate AS SqlExpressionContext)
         IF predicate != NULL
             SELF:Facts := SqlExpressionAnalysis.Analyze(predicate)

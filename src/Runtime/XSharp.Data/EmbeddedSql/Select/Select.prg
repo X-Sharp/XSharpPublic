@@ -60,7 +60,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 subquery := NULL
             ENDIF
             VAR hasVolatileExpressions := outerScope?:HasVolatileExpressions == TRUE .OR. ;
-                !SqlExpressionSafety.HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
+                !SqlExpressionReuse.HasStableQueryExpressions(selectCtx, SqlReuseScope.Statement, subquery?:Kind == SqlInMemorySubqueryKind.Exists)
             resources:Derived:Materialize("DT", TRUE)
             IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
                 SqlUnionExecution.Execute(selectCtx, options:Subquery, outerScope, options:LongNames)

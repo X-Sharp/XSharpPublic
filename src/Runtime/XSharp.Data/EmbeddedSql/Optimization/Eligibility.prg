@@ -19,7 +19,7 @@ INTERNAL STATIC CLASS SqlOptimizationEligibility
     INTERNAL STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS SqlAliasScope, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         IF !CanOptimize() .OR. ;
-           !SqlQueryFacts.HasStableJoinExpressions(query, plan) .OR. SqlQueryFacts.HasVolatileTop(query, plan)
+           !SqlSelectWherePlan.HasStableJoinExpressions(query, plan) .OR. SqlSelectWherePlan.HasVolatileTop(query, plan)
             RETURN FALSE
         ENDIF
         // A comma group can read the original position of an out-of-scope source.
@@ -36,11 +36,11 @@ INTERNAL STATIC CLASS SqlOptimizationEligibility
         RETURN TRUE
 
     INTERNAL STATIC METHOD CanUseSubqueryOutput(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind) AS LOGIC
+        IF kind == SqlInMemorySubqueryKind.Exists
+            RETURN SqlQueryFacts.CanSkipExistsOutput(query)
+        ENDIF
         IF !SqlQueryFacts.HasSimpleSubqueryOutput(query)
             RETURN FALSE
-        ENDIF
-        IF kind == SqlInMemorySubqueryKind.Exists
-            RETURN !query:IsDistinct .AND. !SqlQueryFacts.HasNestedProjection(query)
         ENDIF
         RETURN query:TableList:Count > 1 .AND. CanOptimize() .AND. ;
             SqlExpressionContext.Unwrap(query:SelectList[0]) IS SqlNameExpressionContext .AND. SqlQueryFacts.HasStableJoinExpressions(query)

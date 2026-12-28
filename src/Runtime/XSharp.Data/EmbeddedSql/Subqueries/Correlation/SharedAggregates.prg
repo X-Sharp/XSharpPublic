@@ -61,7 +61,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             ELSEIF !Object.ReferenceEquals(source, inner)
                 EXIT
             ENDIF
-            IF !SqlExpressionSafety.HasStableQueryExpressions(branch) .OR. !SqlSubqueryAnalysis.HasExternalSubqueryReference(branch, scope) .OR. ;
+            IF !SqlExpressionReuse.HasStableQueryExpressions(branch) .OR. !SqlSubqueryAnalysis.HasExternalSubqueryReference(branch, scope) .OR. ;
                SqlSubqueryAnalysis.HasExternalSubqueryDependency(aggregate, branch:TableAliases, scope, NULL, FALSE, branch) .OR. ;
                !SqlCorrelationBinding.TryBind(branch, scope, FALSE, OUT VAR bound) .OR. bound:Remainder != NULL .OR. ;
                bound:DirectScope == NULL .OR. !SqlCorrelationKeys.SameCorrelationKeys(scan:Keys, bound:Keys, outer)

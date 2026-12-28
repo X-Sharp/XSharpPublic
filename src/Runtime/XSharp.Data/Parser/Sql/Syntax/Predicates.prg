@@ -63,20 +63,7 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
             sb:Append(")")
         ENDIF
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
-        VAR result := List<STRING>{}
-        FOREACH VAR dep IN ValueExpression:GetTableDependencies(tableAliases)
-            IF !result:Contains(dep)
-                result:Add(dep)
-            ENDIF
-        NEXT
-        FOREACH VAR item IN Items
-            FOREACH VAR dep IN item:GetTableDependencies(tableAliases)
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-        NEXT
-        RETURN result
+        RETURN SELF:ChildDependencies(tableAliases)
 END CLASS
 
 CLASS SqlIsNullExpressionContext INHERIT SqlExpressionContext
@@ -154,15 +141,7 @@ CLASS SqlLikeExpressionContext INHERIT SqlExpressionContext
             EscapeExpression:RenderStringWithFieldResolution(sb, tableAliases)
         ENDIF
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
-        VAR result := List<STRING>{}
-        SELF:ForEachChild({ child =>
-            FOREACH VAR dep IN child:GetTableDependencies(tableAliases)
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-        })
-        RETURN result
+        RETURN SELF:ChildDependencies(tableAliases)
 END CLASS
 
 CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
@@ -207,16 +186,6 @@ CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
         ENDIF
         RETURN
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
-        VAR result := List<STRING>{}
-        FOREACH VAR child IN <SqlExpressionContext>{ValueExpression, LowerExpression, UpperExpression}
-            IF child != NULL
-                FOREACH VAR dep IN child:GetTableDependencies(tableAliases)
-                    IF !result:Contains(dep)
-                        result:Add(dep)
-                    ENDIF
-                NEXT
-            ENDIF
-        NEXT
-        RETURN result
+        RETURN SELF:ChildDependencies(tableAliases)
 END CLASS
 END NAMESPACE

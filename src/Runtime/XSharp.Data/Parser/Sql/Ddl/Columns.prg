@@ -87,7 +87,6 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     METHOD ParseColumn(oColumns as List<FoxColumnContext>, lTable as LOGIC) AS LOGIC
-        local lOk := FALSE as logic
         var sqlField := FoxColumnContext{}
         oColumns:Add(sqlField)
         IF !SELF:ExpectColumnName(OUT VAR name)
@@ -112,6 +111,13 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected column type", oType)
             RETURN FALSE
         ENDIF
+        IF !SELF:ParseColumnDimensions(sqlField) .OR. !SELF:ParseColumnAttributes(sqlField, lTable)
+            RETURN FALSE
+        ENDIF
+        sqlField:Validate()
+        RETURN TRUE
+
+    PRIVATE METHOD ParseColumnDimensions(sqlField AS FoxColumnContext) AS LOGIC
         VAR isDouble := sqlField:FieldType == DbFieldType.Double
         IF SELF:Expect(XTokenType.LPAREN)
             IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR len) .AND. Int32.TryParse(len:Text, OUT VAR nLen)
@@ -144,10 +150,11 @@ PARTIAL CLASS SQLParser
         ELSEIF isDouble
             sqlField:Decimals := (INT)RuntimeState.Decimals
         ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD ParseColumnAttributes(sqlField AS FoxColumnContext, lTable AS LOGIC) AS LOGIC
         VAR declared := HashSet<XTokenType>{}
-        LOCAL done := FALSE AS LOGIC
-        lOk := TRUE
-        DO WHILE !done .and. ! SELF:Eoi() .and. SELF:La1 != XTokenType.RPAREN .and. SELF:La1 != XTokenType.COMMA
+        DO WHILE !SELF:Eoi() .AND. SELF:La1 != XTokenType.RPAREN .AND. SELF:La1 != XTokenType.COMMA
             IF SELF:IdentifierTokenType(1, XTokenType.NOVALIDATE) == XTokenType.NOVALIDATE
                 EXIT
             ENDIF
@@ -179,18 +186,9 @@ PARTIAL CLASS SQLParser
                 SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.Nullable
             CASE XTokenType.CHECK
-                SELF:Consume()
-                sqlField:RuleExpression := SELF:ParseDdlExpression()?:ToString()
-                IF String.IsNullOrEmpty(sqlField:RuleExpression)
+                IF !SELF:ParseColumnCheck(sqlField)
                     RETURN FALSE
                 ENDIF
-                IF SELF:Expect(XTokenType.ERROR)
-                    sqlField:RuleText := SELF:ParseDdlExpression()?:ToString()
-                    IF String.IsNullOrEmpty(sqlField:RuleText)
-                        RETURN FALSE
-                    ENDIF
-                endif
-                LOOP
             CASE XTokenType.AUTOINC
                 SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.AutoIncrement
@@ -219,36 +217,47 @@ PARTIAL CLASS SQLParser
                 ENDIF
                 sqlField:KeyCollation := uniqueCollation
             CASE XTokenType.REFERENCES WHEN lTable
-                SELF:Consume()
-                if SELF:ExpectAndGet(XTokenType.ID, out var foreignTable)
-                    sqlField:Foreign := foreignTable:Text
-                    IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                        if SELF:ExpectAndGet(XTokenType.ID, out var foreignTag)
-                            sqlField:ForeignTag := foreignTag:Text
-                        else
-                            SELF:SetError("Expected TagName")
-                            return false
-                        endif
-                    ENDIF
-                else
-                    SELF:SetError("Expected Foreign TableName")
-                    return false
-                endif
+                IF !SELF:ParseColumnReference(sqlField)
+                    RETURN FALSE
+                ENDIF
             CASE XTokenType.NOCPTRANS
                 SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.Binary
             OTHERWISE
                 SELF:SetError("Unexpected token ", SELF:Lt1)
-                lOk := FALSE
-                done := TRUE
+                RETURN FALSE
             END SWITCH
         ENDDO
-        if lOk
-            IF !SELF:ValidColumnAttributes(sqlField)
+        RETURN SELF:ValidColumnAttributes(sqlField)
+
+    PRIVATE METHOD ParseColumnCheck(sqlField AS FoxColumnContext) AS LOGIC
+        SELF:Consume()
+        sqlField:RuleExpression := SELF:ParseDdlExpression()?:ToString()
+        IF String.IsNullOrEmpty(sqlField:RuleExpression)
+            RETURN FALSE
+        ENDIF
+        IF SELF:Expect(XTokenType.ERROR)
+            sqlField:RuleText := SELF:ParseDdlExpression()?:ToString()
+            IF String.IsNullOrEmpty(sqlField:RuleText)
                 RETURN FALSE
             ENDIF
-            sqlField:Validate()
         endif
-        return lOk
+        RETURN TRUE
+
+    PRIVATE METHOD ParseColumnReference(sqlField AS FoxColumnContext) AS LOGIC
+        SELF:Consume()
+        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR foreignTable)
+            SELF:SetError("Expected Foreign TableName")
+            RETURN FALSE
+        ENDIF
+        sqlField:Foreign := foreignTable:Text
+        IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+            IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR foreignTag)
+                SELF:SetError("Expected TagName")
+                RETURN FALSE
+            ENDIF
+            sqlField:ForeignTag := foreignTag:Text
+        ENDIF
+        RETURN TRUE
 END CLASS
 END NAMESPACE

@@ -82,16 +82,7 @@ CLASS SqlCompositeExpressionContext INHERIT SqlExpressionContext
         NEXT
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
-        VAR result := List<STRING>{}
-        FOREACH VAR e IN Exprs
-            VAR deps := e:GetTableDependencies(tableAliases)
-            FOREACH VAR dep IN deps
-                IF !result:Contains(dep)
-                    result:Add(dep)
-                ENDIF
-            NEXT
-        NEXT
-        RETURN result
+        RETURN SELF:ChildDependencies(tableAliases)
 END CLASS
 
 /// Scalar function call whose inherited expression list contains its arguments.

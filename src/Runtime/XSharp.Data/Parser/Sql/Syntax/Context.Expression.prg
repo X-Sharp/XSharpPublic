@@ -14,6 +14,17 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Parsers
 
 ABSTRACT CLASS SqlExpressionContext
+    INTERNAL METHOD ChildDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
+        VAR result := List<STRING>{}
+        SELF:ForEachChild({ child =>
+            FOREACH VAR dep IN child:GetTableDependencies(tableAliases)
+                IF !result:Contains(dep)
+                    result:Add(dep)
+                ENDIF
+            NEXT
+        })
+        RETURN result
+
     INTERNAL STATIC METHOD Unwrap(expression AS SqlExpressionContext) AS SqlExpressionContext
         DO WHILE expression IS SqlParenExpressionContext VAR paren
             expression := paren:Expr

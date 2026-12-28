@@ -14,6 +14,14 @@ USING XSharp.VFP
 #include "FoxProSql.xh"
 
 FUNCTION TestParserPromotedSqlWords() AS VOID
+    VAR lexer := XSqlLexer{e"N'it''s' /* hidden */ \"a\"\"b\" -- hidden\n.T. .null. .5e+2 **= 'x''y'"}
+    FOREACH VAR expected IN <XTokenType>{XTokenType.STRING_CONST, XTokenType.ID, XTokenType.TRUE_CONST, ;
+        XTokenType.NULL, XTokenType.NUMERIC_CONST, XTokenType.ASSIGN_EXP, XTokenType.STRING_CONST}
+        XunitAssert.Equal(expected, lexer:NextToken():Type)
+    NEXT
+    XunitAssert.Null(lexer:NextToken())
+    XunitAssert.Equal(XTokenType.INVALID_STRING_CONST, XSqlLexer{"'open"}:NextToken():Type)
+    XunitAssert.Equal(XTokenType.INCOMPLETE_ID, XSqlLexer{e"\"open"}:NextToken():Type)
 
     VAR call := SQLParser.FromCommand("iIf(a.id > 0, ROUND(a.qty * 2, 1), CAST(0 AS N(6,1)))"):ParseExpressionContext()
     VAR conditional := call ASTYPE SqlFunctionCallExpressionContext

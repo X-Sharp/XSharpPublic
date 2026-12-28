@@ -54,16 +54,7 @@ INTERNAL STRUCTURE SqlExpressionDefinition
         RETURN field
 END STRUCTURE
 
-INTERNAL STATIC CLASS SqlFieldInference
-    INTERNAL STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
-        aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
-        IF !SqlAggregateState.IsTotal(functionType)
-            RETURN FALSE
-        ENDIF
-        VAR definition := InferScalarProjectionFieldDefinition(argument, aliases, derivedTables, subqueryResults)
-        RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
-
+INTERNAL PARTIAL STATIC CLASS SqlFieldInference
     INTERNAL STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
@@ -94,109 +85,11 @@ INTERNAL STATIC CLASS SqlFieldInference
             ENDIF
             RETURN SqlFieldDefinition.FromLegacy(scalarExpression:ResultFieldDefinition)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
-            IF inference:DerivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-               inference:DerivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
-                // During parent SELECT execution the materialized derived
-                // source is open and carries the authoritative expanded schema.
-                LOCAL derivedSource := SqlFieldBinding.ResolveSourceTable(nameExpression:Table, inference:Aliases) AS STRING
-                VAR derivedRdd := SqlWorkarea.TryGetRdd(derivedSource)
-                IF derivedRdd != NULL
-                    VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
-                    IF derivedFieldPosition > 0
-                        RETURN SqlSchemaReader.GetTableStructField(derivedSource, derivedFieldPosition, inference:SchemaCache)
-                    ENDIF
-                ENDIF
-                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, inference:SubqueryResults, inference:SchemaCache)
-            ENDIF
-            IF nameExpression:IsMemoryVariable(inference:Aliases)
-                IF XSharp.MemVar.TryGet(nameExpression:Name, OUT VAR memVal)
-                    RETURN InferFieldDefinitionFromRuntimeValue(memVal)
-                ENDIF
-                RETURN NULL
-            ENDIF
-            VAR sourceRdd := SqlFieldBinding.ResolveFieldSource(nameExpression, inference:Aliases, OUT VAR sourceTable)
-            IF sourceRdd != NULL
-                VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
-                IF fieldPosition > 0
-                    RETURN SqlSchemaReader.GetTableStructField(sourceTable, fieldPosition, inference:SchemaCache)
-                ENDIF
-            ELSEIF String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-                   nameExpression:TryResolveVariableOrConstant(OUT VAR value, OUT VAR _)
-                RETURN InferFieldDefinitionFromRuntimeValue(value)
-            ENDIF
-            RETURN NULL
+            RETURN NameField(nameExpression, inference)
         ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
-            VAR token := literalExpression:Token
-            SWITCH token:Type
-            CASE XTokenType.DOLLAR
-                RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.NUMERIC_CONST
-                VAR numberText := token:Text:Trim()
-                IF numberText:IndexOf("e", StringComparison.OrdinalIgnoreCase) >= 0
-                    RETURN SqlFieldDefinition{NULL, "B", 8, 8, NULL, (LONG)DBFFieldFlags.Nullable}
-                ENDIF
-                VAR decimalPoint := numberText:IndexOf(".")
-                // DBF Numeric width includes the decimal point character.
-                LOCAL numericWidth := numberText:Length AS INT
-                LOCAL numericDecimals := 0 AS INT
-                IF decimalPoint >= 0
-                    numericDecimals := numberText:Length - decimalPoint - 1
-                ENDIF
-                RETURN SqlFieldDefinition{NULL, "N", Math.Min(20, Math.Max(1, numericWidth)), numericDecimals, NULL, ;
-                    (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.STRING_CONST
-                VAR stringText := literalExpression:DecodeString() ?? token:Text
-                VAR width := IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, stringText:Length, Math.Min(254, Math.Max(1, stringText:Length)))
-                RETURN SqlFieldDefinition{NULL, "C", width, 0, NULL, ;
-                    (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.TRUE_CONST
-            CASE XTokenType.FALSE_CONST
-                RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.DATE_CONST
-                RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.DATETIME_CONST
-                RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE XTokenType.NULL
-                RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            OTHERWISE
-                RETURN NULL
-            END SWITCH
+            RETURN LiteralField(literalExpression)
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            VAR kind := aggregateExpression:FunctionToken:Type
-            IF SqlAggregateState.IsCount(kind)
-                RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            ENDIF
-            VAR arg := inference:Argument(aggregateExpression:Argument, asOperand)
-            IF asOperand
-                VAR nested := SqlDialectMetadata.Current:AggregateOperand(arg)
-                IF nested != NULL
-                    RETURN nested
-                ENDIF
-            ENDIF
-            IF kind == XTokenType.MIN .OR. kind == XTokenType.MAX .OR. ;
-               (arg != NULL .AND. !SqlKeySemantics.IsNumeric(arg:TypeCode))
-                RETURN arg
-            ENDIF
-            IF arg != NULL
-                SWITCH arg:FieldType
-                CASE DbFieldType.Currency
-                    RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
-                CASE DbFieldType.Integer
-                    // A direct Integer or CAST keeps its storage type. Negation and
-                    // function results are numeric expressions, including for AVG.
-                    VAR operand := SqlExpressionContext.Unwrap(aggregateExpression:Argument)
-                    IF operand IS SqlFunctionCallExpressionContext .OR. ;
-                       (operand IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS)
-                        RETURN SqlFunctionInference.NumericAggregate(kind, "N", 16, 0)
-                    ENDIF
-                    RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-                CASE DbFieldType.Double
-                CASE DbFieldType.Number
-                CASE DbFieldType.Float
-                    RETURN SqlFunctionInference.NumericAggregate(kind, arg:TypeCode, arg:Width, arg:Decimals)
-                END SWITCH
-            ENDIF
-            RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN AggregateField(aggregateExpression, inference, asOperand)
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
                expression IS SqlBetweenExpressionContext
@@ -234,59 +127,6 @@ INTERNAL STATIC CLASS SqlFieldInference
             // Chained comparison syntax is retained as a composite node.
             RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
-        RETURN NULL
-
-    INTERNAL STATIC METHOD InferFieldDefinitionFromRuntimeValue(val AS USUAL, ;
-        flags := (LONG)DBFFieldFlags.Nullable AS LONG) AS SqlFieldDefinition
-        IF IsNil(val) .OR. val:IsNull
-            RETURN NULL
-        ENDIF
-        SWITCH UsualType(val)
-        CASE __UsualType.Byte
-        CASE __UsualType.ShortInt
-        CASE __UsualType.Word
-        CASE __UsualType.Long
-            RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, flags}
-        CASE __UsualType.DWord
-            RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, flags}
-        CASE __UsualType.Int64
-        CASE __UsualType.UInt64
-            RETURN SqlFieldDefinition{NULL, "N", 20, 0, NULL, flags}
-        CASE __UsualType.Float
-        CASE __UsualType.Real4
-        CASE __UsualType.Real8
-            RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, flags}
-        CASE __UsualType.Decimal
-            VAR bits := System.Decimal.GetBits((System.Decimal)val)
-            LOCAL scale := (bits[4] >> 16) & 0xFF AS INT
-            LOCAL decimals := Math.Min(10, Math.Max(4, scale)) AS INT
-            RETURN SqlFieldDefinition{NULL, "N", 20, decimals, NULL, flags}
-        CASE __UsualType.Currency
-            RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, flags}
-        CASE __UsualType.Logic
-            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, flags}
-        CASE __UsualType.Date
-            RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, flags}
-        CASE __UsualType.DateTime
-            RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, flags}
-        CASE __UsualType.String
-        CASE __UsualType.Memo
-            LOCAL textLen := val:ToString():Length AS INT
-            IF textLen > 254
-                IF RuntimeState.Dialect != XSharpDialect.FoxPro .OR. UsualType(val) == __UsualType.Memo
-                    RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, flags}
-                ENDIF
-                textLen := 254
-            ENDIF
-            RETURN SqlFieldDefinition{NULL, "C", Math.Max(1, textLen), 0, NULL, flags}
-        CASE __UsualType.Binary
-            VAR binVal := (BINARY)val
-            LOCAL binLen := IIF(binVal:Value != NULL, binVal:Value:Length, 0) AS INT
-            IF binLen > 254
-                RETURN SqlFieldDefinition{NULL, "W", 4, 0, NULL, flags}
-            ENDIF
-            RETURN SqlFieldDefinition{NULL, "Q", Math.Max(1, binLen), 0, NULL, flags}
-        END SWITCH
         RETURN NULL
 
     INTERNAL STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
@@ -334,38 +174,6 @@ INTERNAL STATIC CLASS SqlFieldInference
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG
         RETURN SqlFieldDefinition{NULL, castExpr:TargetType, width, precision, NULL, flags}
 
-    // A divisor below one can require more integer digits than the dividend.
-    INTERNAL STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
-        IF query == NULL .OR. query:SelectList == NULL .OR. query:SelectList:Count == 0
-            RETURN NULL
-        ENDIF
-        FOREACH VAR projection IN query:SelectList
-            IF projection IS SqlWildcardExpressionContext
-                // The actual derived cursor has the expanded schema. Without
-                // that source context, a wildcard cannot be inferred here.
-                RETURN NULL
-            ENDIF
-        NEXT
-        LOCAL projectionAliases := List<STRING>{} AS List<STRING>
-        FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
-            IF query:FieldSelectionList != NULL .AND. i < query:FieldSelectionList:Count .AND. ;
-               !String.IsNullOrWhiteSpace(query:FieldSelectionList[i]:Alias)
-                projectionAliases:Add(query:FieldSelectionList[i]:Alias)
-            ELSE
-                projectionAliases:Add(NULL)
-            ENDIF
-        NEXT
-        VAR outputNames := SqlProjectionNames.ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
-        FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
-            VAR outputName := outputNames[i]
-            IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)
-                RETURN InferScalarProjectionFieldDefinition(query:SelectList[i], ;
-                    query:TableAliases, query:DerivedTables, subqueryResults, schemaCache)
-            ENDIF
-        NEXT
-        RETURN NULL
 END CLASS
 
 END NAMESPACE

@@ -493,6 +493,14 @@ FUNCTION __MemVarDecl(name AS STRING, _priv AS LOGIC) AS VOID  STRICT
 
 
 /// <exclude />
+FUNCTION __LocalsEnter(names AS STRING, accessor AS Func<INT, LOGIC, USUAL, USUAL>, writable AS LOGIC) AS VOID STRICT
+    XSharp.MemVar.CheckCurrent():EnterLocals(names, accessor, writable)
+
+/// <exclude />
+FUNCTION __LocalsExit() AS VOID STRICT
+    XSharp.MemVar.CheckCurrent():ExitLocals()
+
+/// <exclude />
 FUNCTION __LocalPut(name AS STRING, uValue IN USUAL) AS VOID STRICT
     XSharp.MemVar.LocalPut(name, uValue)
 

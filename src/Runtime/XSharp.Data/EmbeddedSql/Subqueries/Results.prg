@@ -22,6 +22,7 @@ END ENUM
 /// Cached compiled plan for evaluating a simple single-table subquery in memory
 /// without creating a temporary DBF cursor on each outer row.
 INTERNAL CLASS SqlInMemorySubqueryPlan
+    INTERNAL ProbeAliases AS SqlAliasScope
     INTERNAL InnerTable AS STRING
     INTERNAL BoundSource AS IRdd
     INTERNAL WherePlan AS SqlExpressionPlan

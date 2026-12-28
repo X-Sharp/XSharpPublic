@@ -199,7 +199,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
             ENDIF
             VAR aggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(bufferingExpr, aggregates)
+            SqlAggregateAnalysis.CollectAggregates(bufferingExpr, aggregates)
             IF aggregates:Count > 0
                 THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
             ENDIF
@@ -275,7 +275,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD UngroupedCorrelationError() AS Error
+    INTERNAL STATIC METHOD UngroupedCorrelationError() AS Error
         RETURN SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, ;
             "Correlated subquery references must appear in GROUP BY")
 

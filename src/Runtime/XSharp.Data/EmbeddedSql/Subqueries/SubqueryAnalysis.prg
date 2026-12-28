@@ -36,7 +36,7 @@ INTERNAL STATIC CLASS SqlSubqueryAnalysis
         RETURN outerScope != NULL .AND. outerScope:AliasScope:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _)
 
     INTERNAL STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
-        RETURN query:GroupByItems:Count > 0 .OR. SqlEngine.CollectSelectAggregates(query):Count > 0
+        RETURN query:GroupByItems:Count > 0 .OR. SqlAggregateAnalysis.CollectSelectAggregates(query):Count > 0
 
     INTERNAL STATIC METHOD HasUngroupedOuterReferenceInQuery(subquery AS FoxSelectContext, ;
         owner AS FoxSelectContext, parentScope AS SqlAliasScope, ownerDepth := 1 AS INT) AS LOGIC
@@ -89,7 +89,7 @@ INTERNAL STATIC CLASS SqlSubqueryAnalysis
         ENDIF
         // Match a whole group key only when no inner name shadows one of its operands.
         FOREACH VAR item IN owner:GroupByItems
-            IF SqlGroupExpression.Matches(expression, SqlEngine.ResolveGroupItem(item, owner), owner:TableAliases)
+            IF SqlGroupExpression.Matches(expression, SqlAggregateAnalysis.ResolveGroupItem(item, owner), owner:TableAliases)
                 RETURN FALSE
             ENDIF
         NEXT

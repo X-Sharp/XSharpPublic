@@ -3,7 +3,6 @@
 [P2][COMPILER] Decide whether strongly typed FoxPro INT arithmetic should widen at signed limits like USUAL and macros. Compiled INT32 locals currently wrap on +1, -1 and multiplication by -1.
 [P2][VFP] Correct runtime CHRTRAN replacement order, BINTOC B/F bytes and flag validation, and one-argument TRANSFORM NULL rendering. Verify through SQL.
 [P2][VFP] Support the sixth STRTRAN() argument for case handling. Verify direct calls, macros and projected widths.
-[P2][SQL] Separate shared aggregate planning and direct reads from SqlEngine so SELECT, joins and subqueries can use them independently.
 [P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P2][RDD] Investigate DBFVFP Numeric and Float decoding against SQL literals, including cent boundaries, indexed qualification and writes. See README.

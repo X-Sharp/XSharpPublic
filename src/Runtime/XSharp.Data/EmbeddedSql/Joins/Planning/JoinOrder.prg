@@ -144,9 +144,9 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                !SqlAggregateState.IsCount(item:FunctionToken:Type)
                 RETURN FALSE
             ENDIF
-            IF !item:IsStar .AND. !(requireNonNullable .AND. SqlEngine.IsLiteralCount(item))
+            IF !item:IsStar .AND. !(requireNonNullable .AND. SqlAggregateAnalysis.IsLiteralCount(item))
                 VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
-                IF field == NULL .OR. (requireNonNullable .AND. !SqlEngine.CanCountField(field))
+                IF field == NULL .OR. (requireNonNullable .AND. !SqlDirectAggregatePlanner.CanCountField(field))
                     RETURN FALSE
                 ENDIF
             ENDIF

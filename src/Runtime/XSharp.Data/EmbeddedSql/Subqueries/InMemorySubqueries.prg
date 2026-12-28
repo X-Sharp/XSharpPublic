@@ -104,7 +104,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
             ENDIF
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
-            SqlEngine.CollectAggregates(projExpr, aggregates)
+            SqlAggregateAnalysis.CollectAggregates(projExpr, aggregates)
             IF aggregates:Count > 0 .AND. (membership .OR. ;
                HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd))
                 RETURN FALSE
@@ -117,7 +117,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
                     RETURN FALSE
                 ENDIF
                 IF aggregates:Count > 0
-                    aggContext := SqlEngine.PrepareSelectAggregation(query, evalContext, FALSE)
+                    aggContext := SqlAggregatePlanner.PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
                     projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
@@ -130,6 +130,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
         ENDIF
 
         LOCAL wherePlan := NULL AS SqlExpressionPlan
+        LOCAL probeAliases := NULL AS SqlAliasScope
         LOCAL innerBitmap := NULL AS RecordBitmap
         IF query:WhereClause != NULL
             TRY
@@ -144,12 +145,12 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
                 aggContext:DirectAccess:IndexRange := SqlOrderedAccess.TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
                     aggContext:Direct:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
                 IF aggContext:OrderedProbe?:IsTrial == TRUE
-                    aggContext:ProbeAliases := aliasScope
+                    probeAliases := aliasScope
                 ENDIF
             ENDIF
             LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
-               aggContext?:DirectAccess:IndexRange == NULL .AND. aggContext?:ProbeAliases == NULL
+               aggContext?:DirectAccess:IndexRange == NULL .AND. probeAliases == NULL
                 VAR candidate := SqlExpressionSafety.CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
                 VAR selection := SqlSelectBitmap.Prepare(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
                     IIF(aggContext == NULL, SqlDirectAggregatePlan{}, aggContext:Direct), aggContext?:OrderedProbe)
@@ -167,6 +168,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
         ENDIF
 
         plan := SqlInMemorySubqueryPlan{} { ;
+            ProbeAliases := probeAliases, ;
             InnerTable := innerTable, ;
             BoundSource := IIF(evalContext:DirectFieldScope != NULL, innerRdd, NULL), ;
             WherePlan := wherePlan, ;
@@ -207,7 +209,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
                         RETURN FALSE
                     ENDIF
                     IF correlated .AND. cachedPlan:BoundSource != NULL .AND. cachedPlan:InnerBitmap == NULL .AND. ;
-                       cachedPlan:AggregationContext?:DirectAccess:IndexRange == NULL .AND. cachedPlan:AggregationContext?:ProbeAliases == NULL
+                       cachedPlan:AggregationContext?:DirectAccess:IndexRange == NULL .AND. cachedPlan:ProbeAliases == NULL
                         cachedPlan:Lookup := SqlCorrelationBinding.BindTemporary(query, outerScope, aliasScope)
                     ENDIF
                     result:Strategy:InMemoryPlan := cachedPlan
@@ -281,12 +283,17 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
         IF aggGroup != NULL
             VAR context := plan:AggregationContext
             VAR query := plan:GroupScope:SelectContext
-            VAR aliases := context:ProbeAliases
+            VAR aliases := plan:ProbeAliases
             IF aliases == NULL
-                direct := SqlEngine.TryReadDirectAggregate(query, context, aggGroup)
+                direct := SqlDirectAggregateReader.TryReadDirectAggregate(query, context, aggGroup)
             ELSE
-                direct := SqlEngine.TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
+                direct := SqlDirectAggregateReader.TryReadIndexMinMax(context, aggGroup, context:OrderedProbe, OUT VAR retryField)
                 IF !direct
+                    IF retryField != NULL
+                        // A scalar retry reads the field in its own expression context.
+                        context:Plan:AggregateEvaluators[1] := SqlExpressionPlan.ForField(innerRdd, (DWORD)retryField:Ordinal)
+                        plan:ProbeAliases := NULL
+                    ENDIF
                     VAR selection := SqlSelectBitmap.Prepare(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
                         plan:WherePlan, context:Direct, context:OrderedProbe)
                     IF selection:Kind == SqlSelectBitmapKind.DirectCount
@@ -296,7 +303,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
                     plan:InnerBitmap := selection:Bitmap
                     IF selection:IsExact
                         context:DirectAccess:ExactBitmap := plan:InnerBitmap
-                        direct := SqlEngine.TryReadDirectAggregate(query, context, aggGroup)
+                        direct := SqlDirectAggregateReader.TryReadDirectAggregate(query, context, aggGroup)
                     ENDIF
                 ENDIF
             ENDIF

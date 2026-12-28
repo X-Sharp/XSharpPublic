@@ -254,7 +254,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                         VAR field := IIF(keys:Count == 1, SqlJoinLookupPlanner.JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
                         countOnly := field != NULL
-                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlEngine.CanBoundEndpoint(field)
+                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlDirectAggregatePlanner.CanBoundEndpoint(field)
                             indexLookup:CountBounds := SqlRangeBounds{}{RangeField := field, OrderNumber := indexLookup:TagOrder}
                         ENDIF
                     ENDIF

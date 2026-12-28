@@ -147,7 +147,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN fn == XTokenType.SUM .OR. fn == XTokenType.AVG .OR. fn == XTokenType.MIN .OR. fn == XTokenType.MAX
         ENDIF
         VAR aggregates := List<SqlAggregateExpressionContext>{}
-        SqlEngine.CollectAggregates(projection, aggregates)
+        SqlAggregateAnalysis.CollectAggregates(projection, aggregates)
         RETURN aggregates:Count == 0
 END CLASS
 

@@ -109,9 +109,9 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
         SELF:WherePlan := wherePlan
         SELF:JoinPlan := joinPlan
-        SELF:AggregationContext := SqlEngine.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
+        SELF:AggregationContext := SqlAggregatePlanner.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
         IF SELF:AggregateMode
-            SqlEngine.PrepareGroupCorrelations(SELF)
+            SqlAggregatePlanner.PrepareGroupCorrelations(SELF)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
             SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)

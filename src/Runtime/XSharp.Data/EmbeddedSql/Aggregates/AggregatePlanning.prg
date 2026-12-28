@@ -17,69 +17,10 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-
-    INTERNAL STATIC METHOD CollectAggregates(expression AS SqlExpressionContext, ;
-        aggregates AS List<SqlAggregateExpressionContext>, insideAggregate := FALSE AS LOGIC) AS VOID
-        IF expression == NULL
-            RETURN
-        ENDIF
-        LOCAL childInsideAggregate := insideAggregate AS LOGIC
-        IF expression IS SqlAggregateExpressionContext VAR aggregate
-            IF insideAggregate
-                THROW Error{"Nested aggregate functions are not supported"}
-            ENDIF
-            IF !aggregates:Contains(aggregate)
-                aggregates:Add(aggregate)
-            ENDIF
-            childInsideAggregate := TRUE
-        ENDIF
-        expression:ForEachChild({ child => CollectAggregates(child, aggregates, childInsideAggregate) })
-        RETURN
-
-    INTERNAL STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
-        IF SqlExpressionAnalysis.TryOrdinal(groupItem, OUT VAR ordinal)
-            IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
-                THROW SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, "GROUP BY ordinal is outside the SELECT list")
-            ENDIF
-            RETURN selectCtx:SelectList[ordinal - 1]
-        ENDIF
-        IF SqlExpressionContext.Unwrap(groupItem) IS SqlNameExpressionContext VAR nameExpr .AND. ;
-           SqlExpressionAnalysis.TrySelectAlias(nameExpr, selectCtx, OUT VAR aliasedExpr)
-            RETURN aliasedExpr
-        ENDIF
-        RETURN groupItem
-
-    // Keep the original argument for result names and metadata.
-    INTERNAL STATIC METHOD IsLiteralCount(item AS SqlAggregateExpressionContext, sources := NULL AS IRdd[]) AS LOGIC
-        IF item:IsDistinct .OR. !SqlAggregateState.IsCount(item:FunctionToken:Type) .OR. ;
-           !SqlExpressionAnalysis.TryExtractIntLiteral(item:Argument, OUT VAR _) .OR. !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
-            RETURN FALSE
-        ENDIF
-        // Folding a literal can enable shared field reads or skip an entire scan.
-        IF sources != NULL
-            FOREACH VAR source IN sources
-                IF !SqlSourceStability.HasStableFields(source)
-                    RETURN FALSE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN TRUE
-
-    INTERNAL STATIC METHOD CollectSelectAggregates(selectCtx AS FoxSelectContext) AS List<SqlAggregateExpressionContext>
-        VAR aggregates := List<SqlAggregateExpressionContext>{}
-        FOREACH VAR expression IN selectCtx:SelectList
-            CollectAggregates(expression, aggregates)
-        NEXT
-        CollectAggregates(selectCtx:HavingClause, aggregates)
-        FOREACH VAR orderItem IN selectCtx:OrderByClause
-            CollectAggregates(orderItem:Expression, aggregates)
-        NEXT
-        RETURN aggregates
-
+INTERNAL STATIC CLASS SqlAggregatePlanner
     INTERNAL STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlAggregateExecution
-        VAR aggregates := CollectSelectAggregates(selectCtx)
+        VAR aggregates := SqlAggregateAnalysis.CollectSelectAggregates(selectCtx)
         IF aggregates:Count == 0 .AND. selectCtx:GroupByItems:Count == 0
             RETURN NULL
         ENDIF
@@ -90,9 +31,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR context := SqlAggregateExecution{aggregates}
         context:SourceRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         FOREACH VAR groupItem IN selectCtx:GroupByItems
-            VAR resolvedGroupItem := ResolveGroupItem(groupItem, selectCtx)
+            VAR resolvedGroupItem := SqlAggregateAnalysis.ResolveGroupItem(groupItem, selectCtx)
             VAR groupAggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(resolvedGroupItem, groupAggregates)
+            SqlAggregateAnalysis.CollectAggregates(resolvedGroupItem, groupAggregates)
             IF groupAggregates:Count > 0
                 VAR code := IIF(resolvedGroupItem == groupItem, SqlErrorCode.InvalidGroupByClause, SqlErrorCode.GroupByAggregate)
                 THROW SqlErrors.Create(code, "Aggregate functions are not allowed in GROUP BY")
@@ -116,7 +57,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             context:Plan:CurrencyAggregates[i + 1] := SqlFieldInference.IsCurrencyAggregate(functionType, aggregate:Argument, ;
                 evaluationContext:TableAliases, selectCtx:DerivedTables, evaluationContext:SubqueryResults)
-            IF !aggregate:IsStar .AND. !IsLiteralCount(aggregate, context:SourceRdds)
+            IF !aggregate:IsStar .AND. !SqlAggregateAnalysis.IsLiteralCount(aggregate, context:SourceRdds)
                 VAR evaluator := SqlExpressionExecutor.CompileValue(aggregate:Argument, evaluationContext)
                 context:Plan:SetInput(i + 1, evaluator)
                 shareInputs := shareInputs .AND. evaluator:Kind == SqlExpressionPlanKind.FieldRef
@@ -131,7 +72,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF context:Grouping:GroupExpressions:Count == 0
             VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Plan:Aggregates, context:Plan:CurrencyAggregates, 0}
             context:Store:Rows:AddGlobal(emptyGroup)
-            PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
+            SqlDirectAggregatePlanner.PrepareDirectAggregate(selectCtx, context, evaluationContext:TableAliases)
         ELSE
             context:Store:LookupKey := USUAL[]{context:Grouping:GroupExpressions:Count}
             PrepareGroupedCounts(context, IIF(evaluationContext:DirectFieldScope != NULL .AND. ;
@@ -158,7 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN
             ENDIF
             VAR field := plan:Column:Field
-            IF field == NULL .OR. !CanCountField(field) .OR. !((field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
+            IF field == NULL .OR. !SqlDirectAggregatePlanner.CanCountField(field) .OR. !((field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
                (field:FieldType == DbFieldType.Logic .AND. field:Length == 1))
                 RETURN
             ENDIF
@@ -212,7 +153,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR query := state:SelectContext
                 IF (query:GroupByItems:Count > 0 .OR. node:IsScalar()) .AND. ;
                    SqlSubqueryAnalysis.HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
-                    THROW UngroupedCorrelationError()
+                    THROW SqlEngine.UngroupedCorrelationError()
                 ENDIF
                 state:AggregationContext:Grouping:NeedsSourcePositions := TRUE
             ENDIF

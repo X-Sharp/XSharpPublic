@@ -25,7 +25,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
             RETURN FALSE
         ENDIF
         VAR aggregates := List<SqlAggregateExpressionContext>{}
-        SqlEngine.CollectAggregates(branch:SelectList[0], aggregates)
+        SqlAggregateAnalysis.CollectAggregates(branch:SelectList[0], aggregates)
         VAR tempResult := SqlSubqueryResult{}
         IF aggregates:Count > 0
             IF !SqlInMemorySubquery.TryExecute(branch, SqlInMemorySubqueryKind.Scalar, NULL, FALSE, tempResult, TRUE)
@@ -144,13 +144,13 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
             ENDIF
             isAggregate := TRUE
             // Without a tag, updating a count in the lookup costs a second key comparison per match.
-            countRows := aggExpr:IsStar .OR. (allowProbe .AND. SqlEngine.IsLiteralCount(aggExpr) .AND. ;
+            countRows := aggExpr:IsStar .OR. (allowProbe .AND. SqlAggregateAnalysis.IsLiteralCount(aggExpr) .AND. ;
                 SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, subquery) .AND. SqlIndexHelper.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
             aggIsDistinct := aggExpr:IsDistinct
             valueExpr := IIF(countRows, NULL, aggExpr:Argument)
         ELSE
             VAR nestedAggregates := List<SqlAggregateExpressionContext>{}
-            SqlEngine.CollectAggregates(projExpr, nestedAggregates)
+            SqlAggregateAnalysis.CollectAggregates(projExpr, nestedAggregates)
             IF nestedAggregates:Count > 0
                 // Compound expressions like COUNT(*) + 1 stay on memoization / in-memory.
                 RETURN NULL
@@ -165,7 +165,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         IF allowProbe .AND. valueExpr != NULL
             VAR field := SqlFieldBinding.EarlyExitField(valueExpr, SqlAliasScope{subquery:TableAliases}, TRUE)
             allowProbe := field != NULL
-            countField := allowProbe .AND. isAggregate .AND. SqlAggregateState.IsCount(aggFunction) .AND. SqlEngine.CanCountField(field)
+            countField := allowProbe .AND. isAggregate .AND. SqlAggregateState.IsCount(aggFunction) .AND. SqlDirectAggregatePlanner.CanCountField(field)
         ENDIF
         IF !SqlCorrelationBinding.TryBind(subquery, outerScope, allowProbe, OUT VAR scan)
             RETURN NULL

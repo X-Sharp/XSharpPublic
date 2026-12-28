@@ -140,7 +140,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
         FOR VAR i := 0 TO existsQuery:UnionBranches:Count
             VAR branch := SqlUnionPlan.UnionBranchAt(existsQuery, i)
             FOREACH VAR selectedExpression IN branch:SelectList
-                SqlEngine.CollectAggregates(selectedExpression, existsAggregates)
+                SqlAggregateAnalysis.CollectAggregates(selectedExpression, existsAggregates)
             NEXT
         NEXT
         IF existsAggregates:Count > 0

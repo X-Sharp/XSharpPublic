@@ -68,13 +68,13 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
         VAR memo := result:Strategy:ScalarMemo
         LOCAL key := NULL AS USUAL[]
         VAR probeFirst := memo != NULL .AND. mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. ;
-            result:Execution:IsPrepared .AND. outerScope != NULL .AND. memo:ValidatedScope == outerScope
+            result:IsPrepared .AND. outerScope != NULL .AND. memo:ValidatedScope == outerScope
         IF probeFirst .AND. memo:TryGetValue(OUT key, OUT VAR cachedValue)
-            result:Value := cachedValue
+            result:RestoreScalar(cachedValue)
             RETURN TRUE
         ENDIF
         VAR correlated := SqlSubqueryAnalysis.HasExternalSubqueryReference(query, outerScope)
-        IF !correlated .AND. mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:Execution:IsPrepared
+        IF !correlated .AND. mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:IsPrepared
             RETURN FALSE
         ENDIF
         IF correlated
@@ -84,7 +84,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
             THROW SqlErrors.SingleColumnRequired(shortKind)
         ENDIF
         IF correlated .AND. mode == SqlSubqueryPreparationMode.DeferCorrelated
-            RETURN DeferCorrelatedSubquery(expression, outerScope, result, kind)
+            RETURN result:Defer(expression, outerScope, kind)
         ENDIF
 
         // A miss already captured the key to store after successful execution.
@@ -92,35 +92,15 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
             result:RestoreScalar(memoValue)
             RETURN TRUE
         ENDIF
-        result:Execution:IsPrepared := FALSE
+        result:BeginExecution(kind == SqlInMemorySubqueryKind.ValueList .AND. !correlated .AND. subqueryResults:StableSelect)
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Scalar
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
         CASE SqlInMemorySubqueryKind.Exists
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
-        CASE SqlInMemorySubqueryKind.ValueList
-            result:StaticValues := !correlated .AND. subqueryResults:StableSelect
         END SWITCH
         SqlSubqueryCursorExecution.ExecuteSubquery(query, kind, outerScope, correlated, result, key, shortKind)
         RETURN correlated
-
-    PRIVATE STATIC METHOD DeferCorrelatedSubquery(expression AS SqlSubqueryExpressionContext, ;
-        outerScope AS SqlCorrelationScope, result AS SqlSubqueryResult, kind AS SqlInMemorySubqueryKind) AS LOGIC
-        SWITCH kind
-        CASE SqlInMemorySubqueryKind.Scalar
-            result:Value := NULL
-            IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := SqlScalarInference.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
-            ENDIF
-        CASE SqlInMemorySubqueryKind.Exists
-            result:HasRows := FALSE
-        CASE SqlInMemorySubqueryKind.ValueList
-            result:Values := List<USUAL>{}
-        END SWITCH
-        SqlCorrelationPlanner.Prepare(expression, outerScope, result)
-        result:Execution:IsPrepared := TRUE
-        RETURN !result:Strategy:HasDecorrelatedEvaluator .OR. ;
-            (result:Strategy:ScalarEvaluator != NULL .AND. !result:Strategy:ScalarEvaluator:IsCardinalitySafe)
 
     INTERNAL STATIC METHOD IsSubqueryCalculationError(failure AS Exception) AS LOGIC
         IF failure IS Error VAR err .AND. !SqlErrors.IsFatalOrStorageException(err)

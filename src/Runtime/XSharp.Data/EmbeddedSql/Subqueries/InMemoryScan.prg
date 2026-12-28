@@ -113,28 +113,24 @@ INTERNAL STATIC CLASS SqlInMemoryScan
 
         SWITCH kind
         CASE SqlInMemorySubqueryKind.Exists
-            result:HasRows := matches != 0
+            result:CompleteExists(matches != 0)
         CASE SqlInMemorySubqueryKind.Scalar
             IF plan:AggregationContext != NULL
                 plan:GroupScope:CurrentGroup := aggGroup
-                result:Value := SqlSubqueryCollector.Normalize(plan:Binding:Project(plan:ValuePlan:Value()))
+                scalarValue := SqlSubqueryCollector.Normalize(plan:Binding:Project(plan:ValuePlan:Value()))
             ELSE
                 // The ordinary cursor reports cardinality after all row expressions have run.
                 IF matches > 1
                     THROW SqlErrors.MultipleScalarRows()
                 ENDIF
-                result:Value := scalarValue
             ENDIF
-            IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := plan:Binding:Column
-            ENDIF
+            result:CompleteScalar(scalarValue, result:ResultFieldDefinition ?? plan:Binding:Column)
         CASE SqlInMemorySubqueryKind.ValueList
         CASE SqlInMemorySubqueryKind.ScalarBranch
             result:MembershipType := plan:Binding:MembershipType
-            result:Values := values
+            result:TakeValues(REF values)
         END SWITCH
         SqlOptimizationDiagnostics.RecordSubquery(kind, FALSE)
-        result:Execution:IsPrepared := TRUE
         RETURN TRUE
 
     PRIVATE STATIC METHOD AccumulateInMemorySubqueryRow(plan AS SqlInMemorySubqueryPlan, ;

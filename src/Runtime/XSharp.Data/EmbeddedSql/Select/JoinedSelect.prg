@@ -50,7 +50,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             SELF:PreparedJoin:Tuples?:Dispose()
             SqlJoinResult.Release(REF SELF:PreparedJoin:Source, executionFailure)
         END TRY
-        IF subquery == NULL .OR. !subquery:Result:Execution:IsPrepared
+        IF subquery == NULL .OR. !subquery:Result:IsPrepared
             DbSelectArea(resultAlias)
         ENDIF
         RETURN

@@ -134,9 +134,8 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
 
         FOREACH VAR item IN items
             VAR result := results:GetOrCreate(item:Expression)
-            result:ResultFieldDefinition := item:Definition
             result:Strategy:ScalarEvaluator := item:Evaluator
-            result:Execution:IsPrepared := TRUE
+            result:CompleteScalar(result:Value, item:Definition)
         NEXT
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.SharedCorrelationScans)
         System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.CorrelatedScalarPlans, items:Count)

@@ -86,7 +86,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR continueProcessing := SELF:PrepareCandidateScan(aggregateReady, countCursor, indexedOrder)
         DO WHILE continueProcessing .AND. scan:MoveNext()
             IF scan:Subquery:ExistsOnly
-                subquery:Result:HasRows := TRUE
+                subquery:Result:CompleteExists(TRUE)
                 RETURN
             ENDIF
 

@@ -40,7 +40,7 @@ INTERNAL STATIC CLASS SqlNestedSelectExecution
     INTERNAL STATIC METHOD Execute(query AS FoxSelectContext, target AS STRING, options AS SqlNestedSelectOptions, ;
         missingCursorError := NULL AS STRING) AS SqlOwnedCursor
         SqlEngine.ExecuteSelect(query, options)
-        IF options:Subquery != NULL .AND. options:Subquery:Result:Execution:IsPrepared
+        IF options:Subquery != NULL .AND. options:Subquery:Result:IsPrepared
             RETURN SqlOwnedCursor{}
         ENDIF
         IF options:Subquery == NULL .AND. missingCursorError == NULL

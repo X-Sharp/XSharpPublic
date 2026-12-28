@@ -172,7 +172,7 @@ INTERNAL STATIC CLASS SqlExpressionSafety
         ELSEIF expression IS SqlSubqueryExpressionContext VAR subquery
             // A failed speculative plan may still need to execute for each row.
             RETURN purpose == SqlPredicateUse.Candidate .AND. results != NULL .AND. results:TryGet(subquery, OUT VAR result) .AND. ;
-                result:Execution:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
+                result:IsPrepared .AND. (subquery:IsExists() .OR. (subquery:IsIn() .AND. ;
                 CanSkipMembership(SafeOperandType(subquery:ValueExpression, aliases), result)))
         ELSEIF expression IS SqlInListExpressionContext VAR list
             VAR field := SqlFieldBinding.EarlyExitField(list:ValueExpression, aliases)
@@ -274,7 +274,7 @@ INTERNAL STATIC CLASS SqlExpressionSafety
             ENDIF
             RETURN NULL
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar() .AND. ;
-               results != NULL .AND. results:TryGet(scalar, OUT VAR result) .AND. result:Execution:IsPrepared
+               results != NULL .AND. results:TryGet(scalar, OUT VAR result) .AND. result:IsPrepared
             IF result:Strategy:ScalarEvaluator != NULL .AND. !result:Strategy:ScalarEvaluator:IsCardinalitySafe
                 RETURN NULL
             ENDIF

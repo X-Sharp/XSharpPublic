@@ -43,16 +43,14 @@ INTERNAL STRUCTURE SqlSubqueryCollector
     INTERNAL METHOD Complete(execution AS SqlSubqueryCursorExecution, output AS SqlSelectOutputPlan, count AS DWORD) AS VOID
         VAR result := execution:Result
         IF SELF:ExistsOnly
-            result:HasRows := FALSE
+            result:CompleteExists(FALSE)
         ELSEIF SELF:_values != NULL
-            result:Values := SELF:_values
-            SELF:_values := NULL
+            result:TakeValues(REF SELF:_values)
         ELSE
             IF count > 1
                 THROW SqlErrors.MultipleScalarRows()
             ENDIF
-            result:Value := SELF:_first
-            result:ResultFieldDefinition := output:Writer:Schema:FieldList[1]
+            result:CompleteScalar(SELF:_first, output:Writer:Schema:FieldList[1])
         ENDIF
         RETURN
 

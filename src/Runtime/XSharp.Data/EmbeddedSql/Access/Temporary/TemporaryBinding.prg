@@ -130,7 +130,7 @@ INTERNAL STATIC CLASS SqlTemporaryBinding
         outerTables AS IList<STRING>, innerTables AS IList<STRING>, probes AS LONG, ;
         nulls AS Dictionary<STRING,LOGIC>, aliases AS SqlAliasScope) AS List<SqlTemporaryBound>
         IF !SqlTemporaryIndexStore.Enabled .OR. clause == NULL .OR. probes < SqlTemporaryIndexPlan.MinimumProbes .OR. ;
-           SetDeleted() .OR. !SqlEngine.StableJoinSources(query) .OR. SqlQueryFacts.HasVolatileOutput(query, NULL) .OR. SqlEngine.HasUnorderedTop(query)
+           SetDeleted() .OR. !SqlJoinCandidates.StableJoinSources(query) .OR. SqlQueryFacts.HasVolatileOutput(query, NULL) .OR. SqlEngine.HasUnorderedTop(query)
             RETURN NULL
         ENDIF
         FOREACH VAR table IN query:TableList

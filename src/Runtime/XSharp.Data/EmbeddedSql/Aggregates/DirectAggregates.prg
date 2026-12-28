@@ -96,7 +96,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN !field:Flags:HasFlag(DBFFieldFlags.Nullable) .AND. !field:Flags:HasFlag(DBFFieldFlags.System) .AND. ;
             field:FieldType != DbFieldType.NullFlags .AND. field:FieldType != DbFieldType.VOObject
 
-    PRIVATE STATIC METHOD CanBoundEndpoint(field AS RddFieldInfo) AS LOGIC
+    INTERNAL STATIC METHOD CanBoundEndpoint(field AS RddFieldInfo) AS LOGIC
         RETURN !SetDeleted() .AND. !field:Flags:HasFlag(DBFFieldFlags.Nullable)
 
     PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlAggregateExecution, ;

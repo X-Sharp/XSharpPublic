@@ -28,18 +28,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         IF (wherePlan:HasWhereClause .AND. wherePlan:CandidateClause == NULL) .OR. ;
-           !HasSafeJoinPredicates(selectCtx, aliasScope, FALSE, SqlPredicateUse.Candidate)
+           !SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, aliasScope, FALSE, SqlPredicateUse.Candidate)
             RETURN NULL
         ENDIF
         VAR hasOn := tableNames:Count == 2 .AND. QueryOptimizer.HasJoinRestriction(selectCtx)
         IF !wherePlan:HasWhereClause .AND. !hasOn
             RETURN NULL
         ENDIF
-        VAR stable := CanPruneCrossTableOr(selectCtx, wherePlan)
+        VAR stable := SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan)
         VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
-            tableNames:Count == 2 .AND. CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
-        VAR includeOn := hasOn .AND. adaptive .AND. StableJoinSources(selectCtx) .AND. ;
-            HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
+            tableNames:Count == 2 .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
+        VAR includeOn := hasOn .AND. adaptive .AND. SqlJoinCandidates.StableJoinSources(selectCtx) .AND. ;
+            SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
         IF !wherePlan:HasWhereClause .AND. !includeOn
             RETURN NULL
         ENDIF
@@ -127,7 +127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         VAR disjunction := IndependentOr(selectCtx:WhereClause, scope)
-        IF disjunction == NULL .OR. !CanPruneCrossTableOr(selectCtx, plan)
+        IF disjunction == NULL .OR. !SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, plan)
             RETURN FALSE
         ENDIF
         VAR leftName := tableNames[0]

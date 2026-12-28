@@ -72,7 +72,7 @@ INTERNAL CLASS SqlJoinIndexProbe
         RETURN TRUE
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL PARTIAL STATIC CLASS SqlJoinLookupPlanner
     PRIVATE STATIC METHOD IsIndexJoinSeekFieldPair(outerFieldType AS STRING, innerFieldType AS STRING) AS LOGIC
         IF String.IsNullOrEmpty(outerFieldType) .OR. String.IsNullOrEmpty(innerFieldType)
             RETURN FALSE
@@ -111,7 +111,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             focus:Restore(readFailure)
         END TRY
 
-    PRIVATE STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair, inner := NULL AS IRdd) AS LONG
+    INTERNAL STATIC METHOD FindJoinOrder(pair AS SqlEqualityKeyFieldPair, inner := NULL AS IRdd) AS LONG
         IF !pair:Compatible .OR. !IsIndexJoinSeekFieldPair(SqlKeySemantics.FieldType(pair:OuterTable, pair:OuterField:Name), ;
                 SqlKeySemantics.FieldType(pair:InnerTable, pair:InnerField:Name))
             RETURN 0
@@ -130,7 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN SqlIndexHelper.FindSimpleFieldOrder(pair:InnerTable, pair:InnerField:Name, TRUE)
 
-    PRIVATE STATIC METHOD JoinProbeField(pair AS SqlEqualityKeyFieldPair, scope AS SqlAliasScope, innerRdd AS IRdd, ;
+    INTERNAL STATIC METHOD JoinProbeField(pair AS SqlEqualityKeyFieldPair, scope AS SqlAliasScope, innerRdd AS IRdd, ;
         fieldPos AS INT, order AS LONG, probes AS List<SqlJoinIndexProbe>) AS RddFieldInfo
         IF fieldPos == 0 .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(innerRdd) .OR. ;
             (probes != NULL .AND. probes:Exists({ p => p:Order == order }))
@@ -236,7 +236,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN best:Lookup
 
-    PRIVATE STATIC METHOD TryCreateJoinIndexLookup(input AS SqlJoinLookupInput, innerRecords AS IList<LONG>, ;
+    INTERNAL STATIC METHOD TryCreateJoinIndexLookup(input AS SqlJoinLookupInput, innerRecords AS IList<LONG>, ;
         innerCandidateBitmap AS RecordBitmap, ;
         keyPairs := NULL AS List<SqlEqualityKeyFieldPair>, query := NULL AS FoxSelectContext, ;
         getOuterRecords := NULL AS Func<IList<LONG>>, hashThreshold := 0 AS INT, prefix := NULL AS SqlSelectOuterRows) AS SqlIndexLookup
@@ -295,7 +295,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 outerKeyPlan, innerFieldPos, innerKeyCodeBlock, innerRecordNumbers, innerCandidateBitmap}
             lookup:HasOtherKeys := keyPairs:Count > 1
             IF probes == NULL .AND. (keyPairs:Count < 2 .OR. query == NULL .OR. input:DirectScope == NULL .OR. ;
-               !CanFilterStableJoinSources(query) .OR. ;
+               !SqlJoinCandidates.CanFilterStableJoinSources(query) .OR. ;
                !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:OnClause, input:DirectScope) .OR. ;
                !SqlExpressionSafety.IsSafeEarlyExitPredicate(input:WhereClause, input:DirectScope))
                 RETURN lookup

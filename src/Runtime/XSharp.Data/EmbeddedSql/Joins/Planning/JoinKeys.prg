@@ -16,7 +16,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL PARTIAL STATIC CLASS SqlJoinLookupPlanner
     INTERNAL STATIC METHOD StableJoinKeySource(table AS STRING) AS LOGIC
         VAR rdd := SqlWorkarea.TryGetRdd(table)
         RETURN SqlSourceStability.HasStableFields(rdd) .AND. SqlSourceStability.IsStableFieldSource(rdd, FALSE)
@@ -72,7 +72,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD CollectJoinEquiKeys(input AS SqlJoinLookupInput, complete OUT LOGIC) AS List<SqlEqualityKeyFieldPair>
+    INTERNAL STATIC METHOD CollectJoinEquiKeys(input AS SqlJoinLookupInput, complete OUT LOGIC) AS List<SqlEqualityKeyFieldPair>
         VAR rawKeys := List<SqlEqualityKeyFieldPair>{}
         VAR inner := <STRING>{input:InnerTable}
         VAR scope := IIF(input:TableAliases IS SqlAliasScope VAR aliases, aliases, SqlAliasScope{input:TableAliases})
@@ -103,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDDO
         RETURN keys
 
-    PRIVATE STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD TryFilterJoinKeys(scope AS SqlAliasScope, ;
         lookup AS ISqlKeySource, outerRdd AS IRdd, innerRdd AS IRdd, outerEst AS LONG, ;
         bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
         VAR reverse := pair != NULL

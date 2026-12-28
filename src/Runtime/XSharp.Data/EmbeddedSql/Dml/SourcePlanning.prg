@@ -67,7 +67,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
         IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
            !SqlSourceStability.IsStableProbeSource(target) .OR. ;
-           !StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
+           !SqlJoinCandidates.StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
             RETURN FALSE
         ENDIF
         IF update != NULL
@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         ENDIF
         // DELETE has only comma sources. Its parser does not build an ON expression tree.
-        RETURN update == NULL .OR. HasSafeJoinPredicates(query, SqlAliasScope{aliases}, query:TableList:Count > 2)
+        RETURN update == NULL .OR. SqlJoinEligibility.HasSafeJoinPredicates(query, SqlAliasScope{aliases}, query:TableList:Count > 2)
 
     // Bind before a join moves any source off its starting record.
     PRIVATE STATIC METHOD ValidateDmlColumns(aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext, ;
@@ -189,11 +189,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR table := sourceContext:TableList[0]
                 VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
                 scope:HasVolatileExpressions := hasVolatileExpressions
-                VAR bitmaps := CollectJoinWhereBitmaps(sourceContext, TRUE, scope, OUT VAR _)
+                VAR bitmaps := SqlJoinCandidates.CollectJoinWhereBitmaps(sourceContext, TRUE, scope, OUT VAR _)
                 sources:Records := SqlCandidateRecords.Collect(table, SqlCandidateBitmaps.ForTable(bitmaps, table), TRUE)
             ELSEIF sources:TargetIndex >= 0
                 // Keep FROM order. A right-only UPDATE target may have to be skipped.
-                VAR firstOnly := whereClause == NULL .AND. !HasRightOrFullJoin(sourceContext)
+                VAR firstOnly := whereClause == NULL .AND. !SqlJoinCandidates.HasRightOrFullJoin(sourceContext)
                 IF sources:Adaptive .AND. whereClause != NULL
                     // A target-only predicate gives the same answer for every matching source.
                     VAR tables := whereClause:GetTableDependencies(aliases)
@@ -211,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 LOCAL emit := NULL AS System.Action<LONG[]>
                 IF sources:Adaptive
                     // Without residuals the first tuple for a key wins for every target sharing it.
-                    sources:Lookup := TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
+                    sources:Lookup := SqlJoinLookupPlanner.TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
                         sourceContext:TableList, NULL, OUT VAR keys, TRUE)
                     IF whereClause == NULL .OR. sources:Lookup != NULL
                         sources:Rows := SqlTupleRows{}

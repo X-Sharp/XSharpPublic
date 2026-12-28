@@ -134,7 +134,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             ENDIF
         NEXT
         VAR aliases := SqlAliasScope{query:TableAliases, outerScope:AliasScope}
-        IF !SqlExpressionSafety.CanSkipPredicate(remainder, aliases) .OR. !SqlEngine.HasSafeJoinPredicates(query, aliases, query:TableList:Count > 2)
+        IF !SqlExpressionSafety.CanSkipPredicate(remainder, aliases) .OR. !SqlJoinEligibility.HasSafeJoinPredicates(query, aliases, query:TableList:Count > 2)
             RETURN FALSE
         ENDIF
         VAR projection := SqlExpressionContext.Unwrap(query:SelectList[0])

@@ -90,7 +90,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD HasStableSubquerySources(query AS FoxSelectContext, vfpOnly := FALSE AS LOGIC) AS LOGIC
         FOREACH VAR tableName IN query:TableList
             VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !IsStableJoinSource(rdd) .OR. ;
+            IF !SqlJoinEligibility.IsStableJoinSource(rdd) .OR. ;
                (vfpOnly .AND. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase))
                 RETURN FALSE
             ENDIF
@@ -116,7 +116,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN FALSE
         ENDIF
         // Simple two-table joins also support lexical references in ON.
-        RETURN HasSafeJoinPredicates(query, aliases, ;
+        RETURN SqlJoinEligibility.HasSafeJoinPredicates(query, aliases, ;
             query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
 
     // DISTINCT, GROUP BY and UNION evaluate projections. Even a pure cast can fail.

@@ -16,14 +16,14 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD IsStableJoinSource(rdd AS IRdd) AS LOGIC
+INTERNAL STATIC CLASS SqlJoinEligibility
+    INTERNAL STATIC METHOD IsStableJoinSource(rdd AS IRdd) AS LOGIC
         RETURN rdd IS Workarea VAR area .AND. !area:HasRelations .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)
 
-    PRIVATE STATIC METHOD CanStreamJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
+    INTERNAL STATIC METHOD CanStreamJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
         // Finish ON checks before replacing an existing target or applying unordered TOP.
-        IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. HasUnorderedTop(query) .OR. scope == NULL .OR. ;
-           SqlWorkarea.TryGetRdd(SelectResultAlias(query)) != NULL .OR. ;
+        IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlEngine.HasUnorderedTop(query) .OR. scope == NULL .OR. ;
+           SqlWorkarea.TryGetRdd(SqlEngine.SelectResultAlias(query)) != NULL .OR. ;
            !SqlQueryFacts.HasStableJoinExpressions(query) .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN FALSE
         ENDIF
@@ -44,21 +44,21 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN !checkOperands .OR. (query:FromRoot != NULL .AND. ;
             SqlJoinTreeAnalysis.OperandsInScope(query:FromRoot, query, aliases, OUT VAR _, OUT VAR _))
 
-    PRIVATE STATIC METHOD MayUseJoinIndex(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD MayUseJoinIndex(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
         leftTables AS IList<STRING>, rightTable AS STRING, whereKeys AS SqlExpressionContext, ;
         streamable OUT LOGIC, scope := NULL AS SqlAliasScope) AS LOGIC
         streamable := FALSE
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable}
-        VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
+        VAR keys := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
         FOREACH VAR pair IN keys
-            VAR order := FindJoinOrder(pair)
+            VAR order := SqlJoinLookupPlanner.FindJoinOrder(pair)
             IF order <= 0
                 LOOP
             ENDIF
             // Switching to physical-order buckets is safe only for ascending exact keys.
             VAR rdd := IIF(scope == NULL, NULL, SqlWorkarea.TryGetRdd(rightTable))
             IF rdd == NULL .OR. ;
-               JoinProbeField(pair, scope, rdd, rdd:FieldIndex(pair:InnerField:Name), order, NULL) == NULL
+               SqlJoinLookupPlanner.JoinProbeField(pair, scope, rdd, rdd:FieldIndex(pair:InnerField:Name), order, NULL) == NULL
                 streamable := FALSE
                 RETURN TRUE
             ENDIF
@@ -66,7 +66,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN streamable
 
-    PRIVATE STATIC METHOD FirstStreamingStep(query AS FoxSelectContext, whereKeys AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD FirstStreamingStep(query AS FoxSelectContext, whereKeys AS SqlExpressionContext, ;
         scope AS SqlAliasScope, indexed OUT LOGIC[]) AS INT
         indexed := NULL
         FOR LOCAL i := query:Joins:Count - 1 AS INT DOWNTO 1

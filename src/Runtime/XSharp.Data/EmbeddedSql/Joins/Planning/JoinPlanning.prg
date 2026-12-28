@@ -48,8 +48,8 @@ INTERNAL CLASS SqlSelectJoinPlan
     INTERNAL Cursor AS SqlTwoTableJoinCursor
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE CONST MaxNestedLoopPairs := 16 AS LONG
+INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
+    INTERNAL CONST MaxNestedLoopPairs := 16 AS LONG
 
     PRIVATE STATIC METHOD TrySelectJoinLookup(input AS SqlJoinLookupInput, outerEstCount AS LONG, innerEstCount AS LONG, ;
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
@@ -59,7 +59,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF outerEstCount <= 0 .OR. innerEstCount <= 0 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             RETURN NULL
         ENDIF
-        keys ??= CollectJoinEquiKeys(input, OUT VAR _)
+        keys ??= SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
         IF keys:Count == 0
             RETURN NULL
         ENDIF
@@ -73,7 +73,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                (SqlJoinIndexProbe.DuplicateLimit + 1) * outerEstCount >= 4 * innerEstCount
                 threshold := (INT)Math.Ceiling((REAL8)(4 * SqlJoinIndexProbe.SampleCount * innerEstCount) / outerEstCount)
             ENDIF
-            indexLookup := TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, ;
+            indexLookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, ;
                 keys, query, getOuterRecords, threshold, prefix)
             IF indexLookup != NULL
                 IF !indexLookup:PreferHash
@@ -84,7 +84,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         VAR hashInner := innerRecords ?? getHashInnerRecords?:Invoke()
-        VAR hashLookup := TryCreateJoinHashLookup(input, hashInner, buildLeft, getOuterRecords, NULL, keys, countOnly)
+        VAR hashLookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, hashInner, buildLeft, getOuterRecords, NULL, keys, countOnly)
         IF hashLookup != NULL
             IF indexLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashJoins)
@@ -94,7 +94,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF indexLookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveHashFallbacks)
         ELSEIF outerEstCount > innerEstCount
-            indexLookup := TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, keys)
+            indexLookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, innerRecords, innerCandidateBitmap, keys)
         ENDIF
         RETURN indexLookup
 
@@ -107,16 +107,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Materializing a prefix can execute ON even when a later input is empty.
         VAR scope := SqlCorrelationScope.Create(selectCtx:TableAliases, NULL, outerScope)
-        IF !HasSafeJoinPredicates(selectCtx, scope:AliasScope, FALSE, SqlPredicateUse.Candidate)
+        IF !SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, scope:AliasScope, FALSE, SqlPredicateUse.Candidate)
             RETURN FALSE
         ENDIF
-        VAR whereKeys := JoinCandidate(selectCtx:WhereClause, scope, FALSE)
+        VAR whereKeys := SqlJoinCandidates.JoinCandidate(selectCtx:WhereClause, scope, FALSE)
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR joinContext := selectCtx:Joins[joinIndex]
             VAR incoming := (STRING)selectCtx:TableList[joinIndex + 1]
             VAR input := SqlJoinLookupInput{joinContext:OnClause, whereKeys, scope:AliasScope, ;
                 selectCtx:TableList:GetRange(0, joinIndex + 1), incoming}
-            VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
+            VAR keys := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
             // Avoid materializing a cross product for an unusable equality.
             IF keys:Exists({ pair => pair:Compatible })
                 RETURN TRUE
@@ -124,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD RegisterJoinLookup(lookup AS ISqlCandidateLookup, selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD RegisterJoinLookup(lookup AS ISqlCandidateLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         IF lookup IS SqlIndexLookup VAR physical
             RegisterIndexJoin(physical, selectCtx, knownStable)
@@ -133,12 +133,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD RegisterIndexJoin(lookup AS SqlIndexLookup, selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD RegisterIndexJoin(lookup AS SqlIndexLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
         IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
             // A skipped miss can change the final source position of unordered TOP.
-            lookup:EnableCache(selectCtx:TableList, !HasUnorderedTop(selectCtx))
+            lookup:EnableCache(selectCtx:TableList, !SqlEngine.HasUnorderedTop(selectCtx))
         ENDIF
         RETURN
 
@@ -147,7 +147,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerRdd AS IRdd, innerRdd AS IRdd, keys AS List<SqlEqualityKeyFieldPair>) AS LOGIC
         IF scope == NULL .OR. scope:Parent != NULL .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
            query:IsDistinct .OR. query:OrderByClause:Count != 0 .OR. query:DerivedTables:Count != 0 .OR. ;
-           !JoinCountsOnly(query, scope, TRUE) .OR. !CanFilterStableJoinSources(query) .OR. ;
+           !JoinCountsOnly(query, scope, TRUE) .OR. !SqlJoinCandidates.CanFilterStableJoinSources(query) .OR. ;
            !SqlSourceStability.HasStableFields(outerRdd) .OR. !SqlSourceStability.HasStableFields(innerRdd) .OR. ;
            (INT64)outerRdd:RecCount * (INT64)innerRdd:RecCount > Int32.MaxValue
             RETURN FALSE
@@ -162,7 +162,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN keys:Count > 0
 
-    PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+    INTERNAL STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
         multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
@@ -188,7 +188,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR innerTable := tableNames[1]
 
             VAR onClause := selectCtx:Joins[0]:OnClause
-            VAR onKeys := IIF(opaque, NULL, JoinCandidate(onClause, effectiveScope, FALSE))
+            VAR onKeys := IIF(opaque, NULL, SqlJoinCandidates.JoinCandidate(onClause, effectiveScope, FALSE))
             LOCAL whereKeys := NULL AS SqlExpressionContext
             IF onKeys == onClause .AND. wherePlan != NULL .AND. !wherePlan:NeedsPerRowSubqueryRefresh
                 whereKeys := wherePlan:CandidateClause
@@ -215,7 +215,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
-                VAR stable := outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan) .AND. ;
+                VAR stable := outerEst < innerEst .AND. SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan) .AND. ;
                     !SqlQueryFacts.HasVolatileTop(selectCtx, wherePlan)
                 VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                     SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
@@ -227,14 +227,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 VAR scope := evaluationContext:DirectFieldScope
                 VAR input := SqlJoinLookupInput{onKeys, whereKeys, effectiveScope:AliasScope, ;
                     <STRING>{outerTable}, innerTable, NULL, scope}
-                VAR keys := CollectJoinEquiKeys(input, OUT VAR complete)
+                VAR keys := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR complete)
                 VAR countOnly := allowCounts .AND. complete .AND. onKeys == onClause .AND. whereKeys == selectCtx:WhereClause .AND. ;
                     CanCountJoinMatches(selectCtx, scope, outerRdd, innerRdd, keys)
                 VAR lookup := TrySelectJoinLookup(input, outerEst, innerEst, NULL, innerBitmap, ;
                     { => multiTableWhereCandidates?:GetOrMaterializeRows(innerTable) }, keys, ;
                     selectCtx, getOuterRecords, buildLeft, NULL, countOnly)
 
-                IF lookup == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. CanFilterJoinSources(selectCtx) .AND. ;
+                IF lookup == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. ;
                    wherePlan?:NeedsPerRowSubqueryRefresh != TRUE
                     lookup := SqlTemporaryBinding.Records(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
                         input:OuterTables, <STRING>{innerTable}, outerEst, multiTableWhereCandidates?:GetOrMaterializeRows(innerTable), NULL)
@@ -243,18 +243,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF lookup != NULL
                     LOCAL outerCandidates := NULL AS List<LONG>
                     IF lookup IS ISqlKeySource VAR keySource .AND. outerEst > innerEst .AND. scope != NULL .AND. ;
-                       CanFilterJoinSources(selectCtx)
-                        outerCandidates := TryFilterJoinKeys(scope, ;
+                       SqlJoinCandidates.CanFilterJoinSources(selectCtx)
+                        outerCandidates := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, ;
                             keySource, outerRdd, innerRdd, outerEst, outerBitmap)
                     ENDIF
                     outerCandidates ??= multiTableWhereCandidates?:GetOrMaterializeRows(outerTable)
                     RegisterJoinLookup(lookup, selectCtx, stable)
                     VAR indexLookup := lookup ASTYPE SqlIndexLookup
                     IF countOnly .AND. indexLookup != NULL
-                        VAR field := IIF(keys:Count == 1, JoinProbeField(keys[0], scope, innerRdd, ;
+                        VAR field := IIF(keys:Count == 1, SqlJoinLookupPlanner.JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
                         countOnly := field != NULL
-                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. CanBoundEndpoint(field)
+                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlEngine.CanBoundEndpoint(field)
                             indexLookup:CountBounds := SqlRangeBounds{}{RangeField := field, OrderNumber := indexLookup:TagOrder}
                         ENDIF
                     ENDIF

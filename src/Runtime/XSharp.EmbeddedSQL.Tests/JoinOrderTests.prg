@@ -84,6 +84,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 BroadRangeTests.VerifyRows(sql + "FORCE " + Chain + " ORDER BY b.Id DESC", ties)
                 BroadRangeTests.VerifyRows(sql + "FORCE " + unqualified + " ORDER BY b.Id DESC", ties)
                 Check.Equal(plans, SqlOptimizationCount("JoinReorders"))
+                // Replan after the forced order with a predicate that rejects every duplicate.
+                BroadRangeTests.VerifyRows(sql + Chain + " WHERE a.Aid < d.Seq AND d.Seq < 2", {})
+                Verify(sql + Chain + " ORDER BY b.Id DESC", ties, TRUE)
                 DbSelectArea("order_left")
                 Check.Equal(2, (INT)RecNo())
                 DbSelectArea("order_keys")

@@ -23,7 +23,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
-        IF allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
+        IF allowStreaming .AND. SqlJoinEligibility.CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
             runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingGroupedJoins)
@@ -51,7 +51,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR first := SqlJoinTuples.SourceRecords(records, 0, leftTables[0], NULL, FALSE)
             left := SqlSelectOuterRows{rdds[1], first}
             leftCount := first:Count
-        ELSEIF canSeek .AND. MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
+        ELSEIF canSeek .AND. SqlJoinEligibility.MayUseJoinIndex(query, node:OnClause, leftTables, rightTable, NULL, OUT VAR _)
             VAR rows := BuildGroupedJoinNodeRows(node:LeftNode, query, rdds, records, bundle, FALSE, state)
             left := SqlSelectOuterRows{query:TableList, state, rows, rightIndex}
             leftCount := rows:Count
@@ -68,14 +68,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 IF canSeek .AND. leftCount > 0 .AND. leftCount <= (LONG)rdds[rightIndex + 1]:RecCount
                     VAR input := SqlJoinLookupInput{node:OnClause, NULL, query:TableAliases, ;
                         leftTables, rightTable, state:NullExtendedTables}
-                    current:Lookup := TryCreateJoinIndexLookup(input, NULL, NULL)
+                    current:Lookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, NULL, NULL)
                 ENDIF
                 IF current:Lookup != NULL
-                    RegisterJoinLookup(current:Lookup, query)
+                    SqlJoinPlanner.RegisterJoinLookup(current:Lookup, query)
                 ELSE
                     current:RightRecords := SqlJoinTuples.SourceRecords(records, rightIndex, rightTable, NULL, FALSE)
                     IF hasLeft .AND. node:OnClause != NULL
-                        current:Lookup := BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
+                        current:Lookup := SqlJoinPlanner.BuildStreamingHash(query, node:OnClause, NULL, leftTables, ;
                             rightTable, current:RightRecords, state)
                         IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
                             current:Lookup := SqlTemporaryBinding.Records(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
@@ -88,7 +88,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             step:PrepareRight := { current, hasLeft =>
                 current:RightRows := BuildGroupedJoinNodeRows(node:RightNode, query, rdds, records, bundle, FALSE, state)
                 IF hasLeft .AND. current:RightRows:Count > 0 .AND. node:OnClause != NULL
-                    current:Lookup := TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
+                    current:Lookup := SqlJoinLookupPlanner.TryCreateGroupedJoinHashLookup(node:OnClause, query:TableAliases, query, ;
                         rdds, leftTables, rightTables, rightLeaves, current:RightRows, state)
                     IF current:Lookup == NULL .AND. SqlTemporaryIndexStore.Enabled
                         current:Lookup := SqlTemporaryBinding.Tuples(bundle:ChildScope, query, node:OnClause, leftTables, rightTables, ;
@@ -135,7 +135,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL onKeys := NULL AS SqlExpressionContext
         IF !physicalRecordOrder .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. !joinBundle:ChildScope:HasVolatileExpressions .AND. ;
            node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL
-            onKeys := JoinCandidate(node:OnClause, joinBundle:ChildScope, leftNullable .OR. rightNullable)
+            onKeys := SqlJoinCandidates.JoinCandidate(node:OnClause, joinBundle:ChildScope, leftNullable .OR. rightNullable)
         ENDIF
 
         // Zero-prescan IndexJoin for an indexed leaf right operand on Inner/Left joins.
@@ -148,9 +148,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF leftRows:Count <= rightEstCount
                 VAR input := SqlJoinLookupInput{onKeys, NULL, joinBundle:ChildScope:AliasScope, ;
                     leftTables, rightTableName, runtimeState?:NullExtendedTables}
-                VAR indexLookup := TryCreateJoinIndexLookup(input, NULL, NULL)
+                VAR indexLookup := SqlJoinLookupPlanner.TryCreateJoinIndexLookup(input, NULL, NULL)
                 IF indexLookup != NULL
-                    RegisterIndexJoin(indexLookup, selectCtx)
+                    SqlJoinPlanner.RegisterIndexJoin(indexLookup, selectCtx)
                     FOREACH VAR leftRow IN leftRows
                         SqlRowPosition.RestoreLeaves(selectCtx:TableList, tableRdds, leftLeaves, leftRow, runtimeState)
                         VAR matches := step:BeginLeft(indexLookup)
@@ -193,7 +193,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN rows
         ENDIF
 
-        USING VAR hash := IIF(onKeys != NULL, TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
+        USING VAR hash := IIF(onKeys != NULL, SqlJoinLookupPlanner.TryCreateGroupedJoinHashLookup(onKeys, joinBundle:ChildScope:AliasScope, ;
             selectCtx, tableRdds, leftTables, rightTables, rightLeaves, rightRows, runtimeState), NULL)
         LOCAL lookup := hash AS ISqlCandidateLookup
         IF lookup == NULL .AND. onKeys != NULL .AND. SqlTemporaryIndexStore.Enabled

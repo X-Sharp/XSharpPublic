@@ -13,8 +13,8 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareStreamingIndex(step AS SqlSelectStreamingJoinRows, query AS FoxSelectContext, ;
+INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
+    INTERNAL STATIC METHOD PrepareStreamingIndex(step AS SqlSelectStreamingJoinRows, query AS FoxSelectContext, ;
         onClause AS SqlExpressionContext, whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, firstRecords AS List<LONG>, ;
         rightTable AS STRING, rightRdd AS IRdd, bitmap AS RecordBitmap, state AS SqlOuterJoinRuntimeState) AS VOID
         VAR count := IIF(bitmap != NULL, bitmap:CountMatches(), (LONG)rightRdd:RecCount)
@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR prefix := step:BufferLeft(count, firstRecords, OUT VAR estimate)
         LOCAL getRecords := { => IIF(bitmap == NULL, NULL, SqlCandidateRecords.Collect(rightTable, bitmap)) } AS Func<IList<LONG>>
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, NULL, state:DirectFieldScope}
-        VAR keys := CollectJoinEquiKeys(input, OUT VAR _)
+        VAR keys := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
         VAR lookup := TrySelectJoinLookup(input, estimate, count, NULL, bitmap, getRecords, keys, query, NULL, FALSE, prefix)
         RegisterJoinLookup(lookup, query, TRUE)
         step:Lookup := lookup
@@ -34,13 +34,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             step:RightRecords := SqlCandidateRecords.Collect(rightTable, bitmap)
         ELSEIF lookup IS SqlIndexLookup VAR physical .AND. prefix:HasContinuation .AND. estimate <= count .AND. !physical:PreferHash
             step:Lookup := SqlAdaptiveLookup{physical, count, ;
-                { => TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}
+                { => SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, getRecords(), FALSE, NULL, NULL, keys) }}
         ENDIF
         // MoveNext already obtained the first tuple before calling PrepareRight.
         prefix:MoveNext()
         RETURN
 
-    PRIVATE STATIC METHOD BuildStreamingHash(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD BuildStreamingHash(query AS FoxSelectContext, onClause AS SqlExpressionContext, ;
         whereKeys AS SqlExpressionContext, leftTables AS IList<STRING>, rightTable AS STRING, records AS List<LONG>, ;
         state AS SqlOuterJoinRuntimeState) AS SqlHashLookup
         IF records:Count == 0
@@ -48,13 +48,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR input := SqlJoinLookupInput{onClause, whereKeys, query:TableAliases, leftTables, rightTable, ;
             state:NullExtendedTables, state:DirectFieldScope}
-        VAR lookup := TryCreateJoinHashLookup(input, records)
-        IF lookup != NULL
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-        ENDIF
+        VAR lookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, records)
+        RegisterJoinLookup(lookup, query)
         RETURN lookup
 
-    PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, nullableInputs AS LOGIC, ;
+    INTERNAL STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, nullableInputs AS LOGIC, ;
         joinIndex AS INT, physicalRecordOrder AS LOGIC, whereKeys AS SqlExpressionContext, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getOuterRecords AS Func<IList<LONG>>, getHashInnerRecords AS Func<IList<LONG>>, ;
@@ -65,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF physicalRecordOrder .AND. !RuntimeState.Optimize
             RETURN NULL
         ENDIF
-        VAR onKeys := JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
+        VAR onKeys := SqlJoinCandidates.JoinCandidate(selectCtx:Joins[joinIndex]:OnClause, childScope, nullableInputs)
         IF onKeys == NULL .AND. whereKeys == NULL
             RETURN NULL
         ENDIF
@@ -76,7 +74,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR hashInner := rightRecords ?? getHashInnerRecords?:Invoke()
             VAR physical := SqlJoinLookupInput{onKeys, whereKeys, selectCtx:TableAliases, ;
                 outerTables, rightTableName, state?:NullExtendedTables}
-            RETURN TryCreateJoinHashLookup(physical, hashInner)
+            RETURN SqlJoinLookupPlanner.TryCreateJoinHashLookup(physical, hashInner)
         ENDIF
 
         VAR input := SqlJoinLookupInput{onKeys, whereKeys, childScope:AliasScope, outerTables, rightTableName, ;

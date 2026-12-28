@@ -32,8 +32,8 @@ INTERNAL SEALED CLASS SqlJoinOrder
     INTERNAL Cost AS REAL8
 END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ChooseJoinOrder(query AS FoxSelectContext, rdds AS IRdd[], ;
+INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
+    INTERNAL STATIC METHOD ChooseJoinOrder(query AS FoxSelectContext, rdds AS IRdd[], ;
         bitmaps AS Dictionary<STRING, RecordBitmap>, scope AS SqlAliasScope) AS SqlJoinOrder
         VAR count := rdds:Length
         IF count < 3 .OR. query:IsDistinct .OR. query:GroupByClause != NULL .OR. query:HavingClause != NULL .OR. ;
@@ -61,7 +61,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR table := query:TableList[i - 1]
             VAR input := SqlJoinLookupInput{clause:OnClause, query:WhereClause, query:TableAliases, ;
                 query:TableList:GetRange(0, i - 1), table}
-            VAR pairs := CollectJoinEquiKeys(input, OUT VAR _)
+            VAR pairs := SqlJoinLookupPlanner.CollectJoinEquiKeys(input, OUT VAR _)
             IF pairs:Count != 1
                 RETURN NULL
             ENDIF
@@ -86,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF link:ChildField?:FieldType != DbFieldType.Integer .OR. link:ParentField?:FieldType != DbFieldType.Integer
                 RETURN NULL
             ENDIF
-            VAR tag := FindJoinOrder(pair)
+            VAR tag := SqlJoinLookupPlanner.FindJoinOrder(pair)
             IF tag > 0
                 IF !CanReorderIndex(rdds[i], tag, link:ChildField)
                     RETURN NULL
@@ -144,9 +144,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                !SqlAggregateState.IsCount(item:FunctionToken:Type)
                 RETURN FALSE
             ENDIF
-            IF !item:IsStar .AND. !(requireNonNullable .AND. IsLiteralCount(item))
+            IF !item:IsStar .AND. !(requireNonNullable .AND. SqlEngine.IsLiteralCount(item))
                 VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
-                IF field == NULL .OR. (requireNonNullable .AND. !CanCountField(field))
+                IF field == NULL .OR. (requireNonNullable .AND. !SqlEngine.CanCountField(field))
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -241,9 +241,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN plan
 
     // Only the execution copy follows the physical order. Keep bindings and projections logical.
-    PRIVATE STATIC METHOD ApplyJoinOrder(query AS FoxSelectContext, order AS SqlJoinOrder, ;
+    INTERNAL STATIC METHOD ApplyJoinOrder(query AS FoxSelectContext, order AS SqlJoinOrder, ;
         bundle AS SqlJoinPredicateBundle) AS FoxSelectContext
-        VAR result := CopySelectBranch(query, query:TargetCursor, TRUE)
+        VAR result := SqlEngine.CopySelectBranch(query, query:TargetCursor, TRUE)
         result:FromRoot := NULL
         result:TableList := List<STRING>{order:Sources:Length}
         result:SourceAliases := List<STRING>{order:Sources:Length}
@@ -265,7 +265,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         bundle:Plans := plans
         RETURN result
 
-    PRIVATE STATIC METHOD RestoreJoinOrder(input AS ISqlSelectRowSource, tables AS IList<STRING>, rows AS SqlTupleRows, ;
+    INTERNAL STATIC METHOD RestoreJoinOrder(input AS ISqlSelectRowSource, tables AS IList<STRING>, rows AS SqlTupleRows, ;
         driver AS IRdd, records AS List<LONG>) AS LOGIC
         VAR rdds := SqlWorkarea.ResolveRdds(tables)
         VAR limit := JoinRestoreLimit(rdds:Length)

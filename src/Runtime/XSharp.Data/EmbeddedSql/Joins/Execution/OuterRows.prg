@@ -71,13 +71,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
         VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
-        VAR canStream := allowStreaming .AND. CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
+        VAR canStream := allowStreaming .AND. SqlJoinEligibility.CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         LOCAL input := NULL AS ISqlSelectRowSource
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
-            !childScope:HasVolatileExpressions .AND. CanFilterStableJoinSources(selectCtx) .AND. ;
+            !childScope:HasVolatileExpressions .AND. SqlJoinCandidates.CanFilterStableJoinSources(selectCtx) .AND. ;
             (canStream .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. ;
-                HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
-        VAR whereBitmaps := CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, ;
+                SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, joinBundle:ChildScope:AliasScope, TRUE)))
+        VAR whereBitmaps := SqlJoinCandidates.CollectJoinWhereBitmaps(selectCtx, physicalRecordOrder, joinBundle:ChildScope, ;
             OUT VAR whereKeys, adaptive .OR. dmlCandidates)
         LOCAL indexed := NULL AS LOGIC[]
         VAR firstStream := tableCount
@@ -87,16 +87,16 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF !adaptive .OR. scope == NULL .OR. !SqlExpressionSafety.IsSafeEarlyExitPredicate(selectCtx:WhereClause, scope)
                 scope := NULL
             ENDIF
-            firstStream := FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed)
+            firstStream := SqlJoinEligibility.FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed)
         ENDIF
         VAR written := selectCtx
         LOCAL order := NULL AS SqlJoinOrder
         IF allowReorder .AND. firstStream == 0 .AND. scope != NULL .AND. !selectCtx:IsForce
-            order := ChooseJoinOrder(selectCtx, tableRdds, whereBitmaps, scope)
+            order := SqlJoinPlanner.ChooseJoinOrder(selectCtx, tableRdds, whereBitmaps, scope)
             IF order != NULL
-                selectCtx := ApplyJoinOrder(written, order, joinBundle)
+                selectCtx := SqlJoinPlanner.ApplyJoinOrder(written, order, joinBundle)
                 // A reversed edge can expose an index that requires a materialized prefix.
-                IF FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed) != 0
+                IF SqlJoinEligibility.FirstStreamingStep(selectCtx, whereKeys, scope, OUT indexed) != 0
                     RETURN BuildLeftJoinRows(written, FALSE, runtimeState, NULL, TRUE, NULL, FALSE)
                 ENDIF
                 tableNames := selectCtx:TableList:ToArray()
@@ -107,7 +107,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR firstBitmap := SqlCandidateBitmaps.ForTable(whereBitmaps, tableNames[1])
         LOCAL hasPrefilteredSource := firstBitmap != NULL AS LOGIC
         IF dmlCandidates
-            ProbePhysicalJoinSources(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
+            SqlJoinCandidates.ProbePhysicalJoinSources(selectCtx, tableRdds, joinBundle:ChildScope:AliasScope, whereBitmaps, sourceRecords)
         ENDIF
         sourceRecords[1] ??= SqlCandidateRecords.Collect(tableNames[1], firstBitmap, physicalRecordOrder)
 
@@ -154,12 +154,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF adaptive .AND. joinIndex == 0 .AND. runtimeState?:DirectFieldScope != NULL
                 getOuterRecords := { => sourceRecords[1] }
             ENDIF
-            VAR lookup := TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
+            VAR lookup := SqlJoinPlanner.TryCreateStepJoinLookup(selectCtx, nullableInputs, joinIndex, physicalRecordOrder, ;
                 IIF(outOfScopeTargets == NULL, whereKeys, NULL), IIF(joinIndex == 0, sourceRecords[1]:Count, rows:Count), rightEstCount, ;
                 rightRecords, rightBitmap, getOuterRecords, ;
                 { => SqlJoinTuples.SourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState, joinBundle:ChildScope)
-            RegisterJoinLookup(lookup, selectCtx)
+            SqlJoinPlanner.RegisterJoinLookup(lookup, selectCtx)
             nullableInputs := nullableInputs .OR. step:PreserveLeft .OR. step:PreserveRight
             sources:RecordPrefilter(hasPrefilteredSource, lookup != NULL)
 
@@ -186,7 +186,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF order != NULL
                 IF order:Restore
                     VAR stream := input ASTYPE IDisposable
-                    IF !RestoreJoinOrder(input, written:TableList, rows, tableRdds[1], sourceRecords[1])
+                    IF !SqlJoinPlanner.RestoreJoinOrder(input, written:TableList, rows, tableRdds[1], sourceRecords[1])
                         rows:Dispose()
                         stream?:Dispose()
                         // Nothing was emitted. Retry the original stream once, without speculation.
@@ -222,10 +222,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF hasLeft
                 VAR leftTables := selectCtx:TableList:GetRange(0, rightSourceIndex)
                 IF canSeek
-                    PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, sources:WhereKeys, leftTables, ;
+                    SqlJoinPlanner.PrepareStreamingIndex(current, selectCtx, joinContext:OnClause, sources:WhereKeys, leftTables, ;
                         sources:FirstRecords, rightTableName, tableRdds[rightSourceIndex + 1], rightBitmap, runtimeState)
                 ELSE
-                    current:Lookup := BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
+                    current:Lookup := SqlJoinPlanner.BuildStreamingHash(selectCtx, joinContext:OnClause, sources:WhereKeys, ;
                         leftTables, rightTableName, current:RightRecords, runtimeState)
                 ENDIF
                 VAR prefilterLookup := current:Lookup != NULL
@@ -239,7 +239,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF outerRdd != NULL .AND. !current:TryFilterKeys(source, outerTable)
                         VAR estimate := IIF(source IS SqlSelectOuterRows VAR first, first:FilterRecordCount, ;
                             SqlCandidateBitmaps.ForTable(sources:Bitmaps, outerTable)?:CountMatches() ?? (LONG)outerRdd:RecCount)
-                        VAR matches := TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:Keys, ;
+                        VAR matches := SqlJoinLookupPlanner.TryFilterJoinKeys(sources:Predicates:ChildScope:AliasScope, current:Keys, ;
                             outerRdd, tableRdds[rightSourceIndex + 1], estimate)
                         current:FilterSourceRecords(source, matches, rightSourceIndex > 2 .OR. sources:FirstRecords:Count > 1)
                     ENDIF

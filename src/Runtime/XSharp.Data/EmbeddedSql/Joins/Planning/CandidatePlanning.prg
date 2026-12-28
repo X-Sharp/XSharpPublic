@@ -13,7 +13,7 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlJoinCandidates
     INTERNAL STATIC METHOD CanFilterJoinSources(query AS FoxSelectContext) AS LOGIC
         IF !RuntimeState.Optimize .OR. SetDeleted() .OR. query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
             RETURN FALSE
@@ -40,23 +40,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD CanFilterStableJoinSources(query AS FoxSelectContext) AS LOGIC
         RETURN CanFilterJoinSources(query) .AND. StableJoinSources(query)
 
-    PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
         plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        RETURN !selectCtx:HasNestedJoinGroups .AND. !HasOuterJoin(selectCtx) .AND. ;
+        RETURN !selectCtx:HasNestedJoinGroups .AND. !SqlEngine.HasOuterJoin(selectCtx) .AND. ;
             SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan)
 
     // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
     // subqueries are refreshed before short-circuit evaluation of the predicate.
-    PRIVATE STATIC METHOD JoinCandidate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+    INTERNAL STATIC METHOD JoinCandidate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
         nullableInputs AS LOGIC) AS SqlExpressionContext
         VAR candidate := SqlExpressionSafety.CandidatePredicate(expression, scope:AliasScope)
         IF candidate != NULL .AND. candidate != expression .AND. ;
-           (nullableInputs .OR. HasCorrelatedInSubquery(expression, scope))
+           (nullableInputs .OR. SqlEngine.HasCorrelatedInSubquery(expression, scope))
             RETURN NULL
         ENDIF
         RETURN candidate
 
-    PRIVATE STATIC METHOD HasRightOrFullJoin(selectCtx AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD HasRightOrFullJoin(selectCtx AS FoxSelectContext) AS LOGIC
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
                 RETURN TRUE
@@ -64,7 +64,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD CollectJoinWhereBitmaps(selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD CollectJoinWhereBitmaps(selectCtx AS FoxSelectContext, ;
         physicalRecordOrder AS LOGIC, childScope AS SqlCorrelationScope, whereKeys OUT SqlExpressionContext, ;
         adaptive := FALSE AS LOGIC) AS Dictionary<STRING, RecordBitmap>
         whereKeys := NULL
@@ -72,10 +72,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
            (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
            (selectCtx:WhereClause == NULL .AND. !(adaptive .AND. QueryOptimizer.HasJoinRestriction(selectCtx))) .OR. ;
            selectCtx:HasNestedJoinGroups .OR. HasRightOrFullJoin(selectCtx) .OR. ;
-           !HasSafeJoinPredicates(selectCtx, childScope:AliasScope, FALSE, SqlPredicateUse.Candidate)
+           !SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, childScope:AliasScope, FALSE, SqlPredicateUse.Candidate)
             RETURN NULL
         ENDIF
-        VAR hasOuter := HasOuterJoin(selectCtx)
+        VAR hasOuter := SqlEngine.HasOuterJoin(selectCtx)
         VAR candidate := IIF(physicalRecordOrder, selectCtx:WhereClause, ;
             JoinCandidate(selectCtx:WhereClause, childScope, hasOuter))
         IF !hasOuter
@@ -105,7 +105,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN IIF(bitmaps:Count > 0, bitmaps, NULL)
 
     // Probe the larger input before the first physical join expands either side into tuples.
-    PRIVATE STATIC METHOD ProbePhysicalJoinSources(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD ProbePhysicalJoinSources(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlAliasScope, ;
         bitmaps AS Dictionary<STRING, RecordBitmap>, records AS List<LONG>[]) AS VOID
         VAR left := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[0])
         VAR right := SqlCandidateBitmaps.ForTable(bitmaps, query:TableList[1])
@@ -121,9 +121,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         records[small] := SqlCandidateRecords.Collect(table, IIF(small == 1, left, right), TRUE)
         VAR input := SqlJoinLookupInput{query:Joins[0]:OnClause, query:WhereClause, query:TableAliases, ;
             <STRING>{query:TableList[large - 1]}, table}
-        USING VAR lookup := TryCreateJoinHashLookup(input, records[small])
+        USING VAR lookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, records[small])
         IF lookup?:SingleKey != NULL
-            records[large] := TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
+            records[large] := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, lookup, rdds[large], rdds[small], count, IIF(large == 1, left, right))
         ENDIF
         RETURN
 END CLASS

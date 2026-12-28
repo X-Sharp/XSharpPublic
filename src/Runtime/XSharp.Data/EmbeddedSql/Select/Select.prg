@@ -141,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             BindSelectTarget(state)
             IF hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. ;
-               (!hasVolatileExpressions .AND. HasPotentialFlatHashJoin(selectCtx, outerScope))
+               (!hasVolatileExpressions .AND. SqlJoinPlanner.HasPotentialFlatHashJoin(selectCtx, outerScope))
                 ExecuteJoinedSelect(state, workAreaSnapshot, outerScope, resolvedLongFieldNames, subquery, hasVolatileExpressions)
             ELSE
                 ExecutePreparedSelect(state, subquery, outerScope, resolvedLongFieldNames, hasVolatileExpressions, rootSelect)

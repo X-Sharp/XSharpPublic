@@ -78,7 +78,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             state:HasOuterJoin, outerJoinState, aliasScope)
         // The prepared join source already owns and evaluates its ON predicates.
         VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
-            PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
+            SqlJoinPlanner.PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
         state:WherePlan := wherePlan
         state:JoinPlan := joinPlan

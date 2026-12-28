@@ -13,11 +13,11 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL PARTIAL STATIC CLASS SqlJoinLookupPlanner
     // Build a lookup for an incoming source against one or more sources on
     // the left side of the current join step. Any failure leaves execution on
     // the ordinary nested-loop path.
-    PRIVATE STATIC METHOD TryCreateJoinHashLookup(input AS SqlJoinLookupInput, innerRecords AS IList<LONG>, ;
+    INTERNAL STATIC METHOD TryCreateJoinHashLookup(input AS SqlJoinLookupInput, innerRecords AS IList<LONG>, ;
         buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>, ;
         filterInner := NULL AS Func<ISqlKeySource, SqlEqualityKeyFieldPair, IList<LONG>>, ;
         keyPairs := NULL AS List<SqlEqualityKeyFieldPair>, countOnly := FALSE AS LOGIC) AS SqlHashLookup
@@ -111,7 +111,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN NULL
         END TRY
 
-    PRIVATE STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+    INTERNAL STATIC METHOD TryBindGroupedJoinKeys(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         leftTables AS IList<STRING>, rightTables AS IList<STRING>, runtimeState AS SqlOuterJoinRuntimeState, ;
         compiledRight OUT List<SqlExpressionPlan>, requireComplete := FALSE AS LOGIC) AS SqlHashLookup
         compiledRight := NULL
@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         RETURN SqlHashLookup{compiledLeft}
 
-    PRIVATE STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+    INTERNAL STATIC METHOD TryCreateGroupedJoinHashLookup(predicate AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
         selectCtx AS FoxSelectContext, tableRdds AS IRdd[], leftTables AS IList<STRING>, rightTables AS IList<STRING>, rightLeaves AS IList<INT>, ;
         rightRows AS SqlTupleRows, runtimeState AS SqlOuterJoinRuntimeState) AS SqlHashLookup
         VAR lookup := TryBindGroupedJoinKeys(predicate, aliases, leftTables, rightTables, runtimeState, OUT VAR compiledRight)

@@ -75,7 +75,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         lookup AS ISqlKeySource, pair AS SqlEqualityKeyFieldPair, sourceCount AS LONG) AS IList<LONG>
         VAR bitmap := sources:SourceBitmap
         IF pair != NULL
-            VAR rows := TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
+            VAR rows := SqlJoinLookupPlanner.TryFilterJoinKeys(scope, lookup, sources:Rdds[1], target, sourceCount, bitmap, ;
                 SqlEqualityKeyFieldPair{pair:InnerField, pair:OuterField})
             IF rows != NULL
                 RETURN rows
@@ -109,7 +109,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // Finish all reads of the small target key set and source probes before any writes.
                 VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, <STRING>{target:TargetArea}, table}
                 input:FirstOnly := firstOnly
-                VAR lookup := TryCreateJoinHashLookup(input, NULL, TRUE, ;
+                VAR lookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, NULL, TRUE, ;
                     { => SqlCandidateRecords.Collect(target:TargetArea, candidates, TRUE) }, ;
                     { keys, pair => DmlSourceRecords(sources, rdd, plan:OuterScope:AliasScope, keys, pair, sourceCount) })
                 IF lookup != NULL
@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ENDIF
             ENDIF
             sources:Records := SqlCandidateRecords.Collect(table, sources:SourceBitmap, TRUE)
-            IF sources:Records:Count == 0 .OR. targetCount <= MaxNestedLoopPairs / sources:Records:Count
+            IF sources:Records:Count == 0 .OR. targetCount <= SqlJoinPlanner.MaxNestedLoopPairs / sources:Records:Count
                 RETURN candidates
             ENDIF
         ENDIF
@@ -146,7 +146,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         IF sources:Adaptive .AND. sources:Lookup IS ISqlKeySource VAR keySource .AND. keySource:SingleKey != NULL
-            VAR matches := TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;
+            VAR matches := SqlJoinLookupPlanner.TryFilterJoinKeys(plan:OuterScope:AliasScope, keySource, rdd, sources:Rdds[1], ;
                 candidates?:CountMatches() ?? records)
             IF matches != NULL
                 RETURN LimitDmlTargets(records, candidates, matches)
@@ -168,7 +168,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR input := SqlJoinLookupInput{NULL, whereClause, aliases, outerTables, sources:Context:TableList[0]}
             input:FirstOnly := firstOnly
-            VAR lookup := TryCreateJoinHashLookup(input, sources:Records)
+            VAR lookup := SqlJoinLookupPlanner.TryCreateJoinHashLookup(input, sources:Records)
             IF lookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
             ENDIF
@@ -182,7 +182,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Index the combinations by ordinal, preserving duplicates and first-match order.
         VAR targetCount := IIF(candidates != NULL, candidates:CountMatches(), (LONG)target:Target:RecCount)
-        IF targetCount <= 1 .OR. targetCount <= MaxNestedLoopPairs / sources:Count .OR. ;
+        IF targetCount <= 1 .OR. targetCount <= SqlJoinPlanner.MaxNestedLoopPairs / sources:Count .OR. ;
            !SqlExpressionSafety.IsSafeEarlyExitPredicate(whereClause, plan:OuterScope:AliasScope) .OR. ;
            !(target:Target IS Workarea VAR targetArea) .OR. targetArea:HasRelations
             RETURN NULL
@@ -192,7 +192,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN NULL
             ENDIF
         NEXT
-        VAR joined := TryCreateGroupedJoinHashLookup(whereClause, aliases, sources:Context, sources:Rdds, ;
+        VAR joined := SqlJoinLookupPlanner.TryCreateGroupedJoinHashLookup(whereClause, aliases, sources:Context, sources:Rdds, ;
             outerTables, sources:Context:TableList, NULL, sources:Rows, sources:OuterState)
         IF joined != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinedDmlHashLookups)

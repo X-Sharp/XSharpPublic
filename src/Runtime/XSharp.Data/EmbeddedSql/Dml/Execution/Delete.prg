@@ -42,54 +42,25 @@ INTERNAL STATIC CLASS SqlDeleteExecution
         VAR targetRdd := matcher:Target
         // Self-joins and correlated subqueries must see the rows as they were before deletion.
         VAR defer := sources != NULL .OR. plan:HasCorrelatedSubquery
-        USING VAR pending := IIF(defer .AND. SqlTemporaryStorage.SpillEnabled, SqlDeleteMatches{}, NULL)
-        VAR matches := IIF(defer .AND. pending == NULL, List<LONG>{}, NULL)
-        LOCAL dense := NULL AS RecordBitmap
-        // At one match per word, a bitmap fits in the space already used by the list.
-        VAR threshold := IIF(defer .AND. RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled(), ;
-            System.Math.Max(256, ((matcher:Count - 1) >> 5) + 1), System.Int32.MaxValue)
+        VAR pending := IIF(defer, SqlDeleteBuffer{matcher:Count}, SqlDeleteBuffer{})
         LOCAL deletedCount := 0 AS LONG
-        DO WHILE matcher:MoveNext()
-            VAR recordNumber := matcher:Record
-            deletedCount++
-            IF !defer
-                DeleteSqlRecord(targetRdd, recordNumber)
-                LOOP
-            ENDIF
-            IF pending != NULL
-                pending:Add(recordNumber)
-                LOOP
-            ENDIF
-            IF matches != NULL .AND. matches:Count == matches:Capacity .AND. matches:Count >= threshold
-                dense := RecordBitmap{}{Length := matcher:Count}
-                FOREACH VAR rec IN matches
-                    dense:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
+        TRY
+            DO WHILE matcher:MoveNext()
+                deletedCount++
+                IF defer
+                    pending:Add(matcher:Record)
+                ELSE
+                    DeleteSqlRecord(targetRdd, matcher:Record)
+                ENDIF
+            ENDDO
+            IF defer
+                FOR VAR index := 0 TO deletedCount - 1
+                    DeleteSqlRecord(targetRdd, pending:At(index))
                 NEXT
-                matches := NULL
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DeferredDeleteBitmaps)
             ENDIF
-            IF dense != NULL
-                dense:SetMatchState(recordNumber, RecordBitmap.RecordMatchState.Match)
-            ELSE
-                matches:Add(recordNumber)
-            ENDIF
-        ENDDO
-
-        IF dense != NULL
-            LOCAL rec := 0 AS LONG
-            FOR VAR i := 1 TO deletedCount
-                rec := dense:NextMatch(rec + 1)
-                DeleteSqlRecord(targetRdd, rec)
-            NEXT
-        ELSEIF pending != NULL
-            FOREACH VAR rec IN pending
-                DeleteSqlRecord(targetRdd, rec)
-            NEXT
-        ELSEIF matches != NULL
-            FOREACH VAR rec IN matches
-                DeleteSqlRecord(targetRdd, rec)
-            NEXT
-        ENDIF
+        FINALLY
+            pending:Dispose()
+        END TRY
         matcher:Finish()
         RETURN deletedCount
 

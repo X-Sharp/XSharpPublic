@@ -16,71 +16,13 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlDmlSources IMPLEMENTS IDisposable
+INTERNAL PARTIAL CLASS SqlDmlSources
     INTERNAL Context AS FoxSelectContext
     INTERNAL TargetIndex AS INT
     INTERNAL Adaptive AS LOGIC
-    INTERNAL SourceBitmap AS RecordBitmap
-    INTERNAL Records AS List<LONG>
-    INTERNAL Rows AS SqlTupleRows
     PRIVATE MatchedRow AS LONG[]
-    INTERNAL ByTarget AS Dictionary<LONG, SqlTupleRows>
-    INTERNAL Compacted AS LOGIC
     INTERNAL Rdds AS IRdd[]
-    INTERNAL Lookup AS ISqlCandidateLookup
-    PRIVATE TargetRecord AS LONG
     INTERNAL OuterState AS SqlOuterJoinRuntimeState
-
-    INTERNAL PROPERTY Count AS INT GET IIF(SELF:Records != NULL, SELF:Records:Count, ;
-        IIF(SELF:ByTarget != NULL, SELF:ByTarget:Count, SELF:Rows?:Count ?? ((ISqlKeySource)SELF:Lookup):KeyCount))
-
-    PUBLIC METHOD Dispose() AS VOID
-        (SELF:Lookup ASTYPE IDisposable)?:Dispose()
-        SELF:Rows?:Dispose()
-        IF SELF:ByTarget != NULL
-            FOREACH VAR rows IN SELF:ByTarget:Values
-                rows:Dispose()
-            NEXT
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD AddRow(row AS LONG[], firstOnly AS LOGIC, keys := NULL AS List<SqlExpressionPlan>) AS VOID
-        VAR rows := SELF:Rows
-        IF SELF:ByTarget != NULL
-            VAR record := row[SELF:TargetIndex + 1]
-            IF !SELF:ByTarget:TryGetValue(record, OUT rows)
-                rows := SqlTupleRows{}
-                SELF:ByTarget:Add(record, rows)
-            ENDIF
-        ENDIF
-        VAR keep := !firstOnly .OR. rows:Count == 0
-        IF SELF:ByTarget == NULL .AND. (SELF:TargetIndex >= 0 .OR. keys != NULL)
-            // Earlier compacted tuples already contain the first qualifying
-            // match. Continue collecting in source order if the index fails.
-            keep := TRUE
-            IF SELF:Lookup IS SqlHashLookup VAR builder
-                VAR byRecord := SELF:TargetIndex >= 0
-                IF !builder:TryAddTuple(rows:Count, IIF(byRecord, NULL, keys), !byRecord .OR. firstOnly, ;
-                    OUT keep, IIF(byRecord, row[SELF:TargetIndex + 1], 0))
-                    SELF:Lookup := NULL
-                ENDIF
-            ENDIF
-        ENDIF
-        IF keep
-            rows:Add(IIF(SELF:Adaptive, (LONG[])row:Clone(), row))
-        ELSE
-            SELF:Compacted := TRUE
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD GroupByTarget() AS VOID
-        IF SqlTemporaryStorage.SpillEnabled
-            SELF:Lookup := SqlHashLookup{NULL}{TargetRecord := { => SELF:TargetRecord }}
-            SELF:Rows := SqlTupleRows{}
-        ELSE
-            SELF:ByTarget := Dictionary<LONG, SqlTupleRows>{}
-        ENDIF
-        RETURN
 
     INTERNAL METHOD CaptureMatch() AS LONG[]
         RETURN SELF:MatchedRow ?? <LONG>{(LONG)SELF:Rdds[1]:RecNo}

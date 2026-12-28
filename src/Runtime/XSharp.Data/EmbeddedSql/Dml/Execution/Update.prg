@@ -154,20 +154,7 @@ INTERNAL STATIC CLASS SqlUpdateExecution
                 IF matches == NULL
                     ApplyUpdateAssignments(targetRdd, plan, FALSE)
                 ELSE
-                    VAR match := SqlUpdateMatch{}{Record := targetRecord}
-                    IF plan:SetResult != NULL
-                        TRY
-                            PrepareUpdateScalar(plan)
-                            match:Scalar := plan:SetResult:Value
-                        CATCH failure AS Exception WHEN !(failure IS SqlProjectionError) .AND. SqlSubqueryPreparation.IsSubqueryCalculationError(failure)
-                            // Assignment errors belong to WriteRecord. Keep earlier writes and
-                            // the original exception without evaluating the scalar twice.
-                            match:Failure := ExceptionDispatchInfo.Capture(failure)
-                        END TRY
-                    ENDIF
-                    IF sources != NULL
-                        match:SourceRow := sources:CaptureMatch()
-                    ENDIF
+                    VAR match := CaptureUpdate(plan, sources, targetRecord)
                     matches:Add(match)
                     IF match:Failure != NULL
                         EXIT
@@ -177,16 +164,7 @@ INTERNAL STATIC CLASS SqlUpdateExecution
             ENDDO
             IF matches != NULL
                 saved := SqlRecordPosition{}
-                FOREACH VAR pending IN matches
-                    IF sources != NULL
-                        SqlRowPosition.Restore(sources:Context:TableList, sources:Rdds, pending:SourceRow, sources:OuterState)
-                    ENDIF
-                    SqlWriteTarget.Position(targetRdd, pending:Record)
-                    IF plan:SetResult != NULL
-                        plan:SetResult:RestoreScalar(pending:Scalar, pending:Failure == NULL)
-                    ENDIF
-                    ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
-                NEXT
+                ReplayUpdates(matches, sources, targetRdd, plan)
             ENDIF
             IF sources == NULL .OR. matches != NULL
                 matcher:Finish()
@@ -198,6 +176,37 @@ INTERNAL STATIC CLASS SqlUpdateExecution
             ENDIF
         END TRY
         RETURN updatedCount
+
+    PRIVATE STATIC METHOD CaptureUpdate(plan AS SqlUpdatePlan, sources AS SqlDmlSources, targetRecord AS LONG) AS SqlUpdateMatch
+        VAR match := SqlUpdateMatch{}{Record := targetRecord}
+        IF plan:SetResult != NULL
+            TRY
+                PrepareUpdateScalar(plan)
+                match:Scalar := plan:SetResult:Value
+            CATCH failure AS Exception WHEN !(failure IS SqlProjectionError) .AND. SqlSubqueryPreparation.IsSubqueryCalculationError(failure)
+                // Assignment errors belong to WriteRecord. Keep earlier writes and
+                // the original exception without evaluating the scalar twice.
+                match:Failure := ExceptionDispatchInfo.Capture(failure)
+            END TRY
+        ENDIF
+        IF sources != NULL
+            match:SourceRow := sources:CaptureMatch()
+        ENDIF
+        RETURN match
+
+    PRIVATE STATIC METHOD ReplayUpdates(matches AS SqlUpdateMatches, sources AS SqlDmlSources, ;
+        targetRdd AS IRdd, plan AS SqlUpdatePlan) AS VOID
+        FOREACH VAR pending IN matches
+            IF sources != NULL
+                SqlRowPosition.Restore(sources:Context:TableList, sources:Rdds, pending:SourceRow, sources:OuterState)
+            ENDIF
+            SqlWriteTarget.Position(targetRdd, pending:Record)
+            IF plan:SetResult != NULL
+                plan:SetResult:RestoreScalar(pending:Scalar, pending:Failure == NULL)
+            ENDIF
+            ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
+        NEXT
+        RETURN
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan, ;
         prepared AS LOGIC, failure := NULL AS ExceptionDispatchInfo) AS VOID

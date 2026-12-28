@@ -189,6 +189,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     "RIGHT JOIN je_other r ON o.id=r.id INTO CURSOR je_result"
                 __SqlSelect(sql)
                 VerifyTable(2, sql, TRUE, {{NULL, 1}, {NULL, 1}})
+                // Rejecting both matches in WHERE must not synthesize an unmatched row for id 1.
+                sql := "SELECT o.id FROM je_one o LEFT JOIN (je_rows r JOIN je_other t ON r.id=t.id) " + ;
+                    "ON o.id=r.id WHERE t.id IS NULL INTO CURSOR je_result"
+                __SqlSelect(sql)
+                VerifyTable(1, sql, TRUE, {{3}})
             })
             RETURN
 

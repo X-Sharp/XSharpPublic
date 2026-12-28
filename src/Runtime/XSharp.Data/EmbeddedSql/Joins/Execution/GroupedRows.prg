@@ -16,8 +16,8 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
+INTERNAL STATIC CLASS SqlGroupedJoin
+    INTERNAL STATIC METHOD Build(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
         emit AS Action<LONG[]>) AS SqlTupleRows
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]

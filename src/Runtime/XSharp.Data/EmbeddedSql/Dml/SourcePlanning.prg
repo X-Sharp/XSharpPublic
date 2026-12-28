@@ -166,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         sources:TargetIndex := targetInfo:TargetSourceIndex
         sources:Rdds := SqlWorkarea.ResolveRdds(sourceContext:TableList)
         IF HasOuterJoin(sourceContext)
-            sources:OuterState := CreateOuterJoinRuntimeState(sourceContext, sources:TargetIndex, NULL)
+            sources:OuterState := SqlOuterJoinRuntimeState.Create(sourceContext, sources:TargetIndex, NULL)
         ENDIF
 
         VAR previousWhere := sourceContext:WhereClause
@@ -205,8 +205,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 ELSE
                     sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
                 ENDIF
-                BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, ;
-                    { row => sources:AddRow(row, firstOnly) }, TRUE, sources:Adaptive, hasVolatileExpressions)
+                SqlJoinExecution.ForDml(sourceContext, sources:OuterState, ;
+                    { row => sources:AddRow(row, firstOnly) }, sources:Adaptive, hasVolatileExpressions)
             ELSE
                 LOCAL emit := NULL AS System.Action<LONG[]>
                 IF sources:Adaptive
@@ -218,8 +218,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         emit := { row => sources:AddRow(row, TRUE, keys) }
                     ENDIF
                 ENDIF
-                VAR rows := BuildLeftJoinRows(sourceContext, TRUE, sources:OuterState, NULL, FALSE, emit, ;
-                    TRUE, sources:Adaptive, hasVolatileExpressions)
+                VAR rows := SqlJoinExecution.ForDml(sourceContext, sources:OuterState, emit, ;
+                    sources:Adaptive, hasVolatileExpressions)
                 sources:Rows ??= rows
             ENDIF
             IF sources:Adaptive .AND. sources:Compacted

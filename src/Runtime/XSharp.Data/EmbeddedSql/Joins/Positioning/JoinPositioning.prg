@@ -46,10 +46,8 @@ INTERNAL CLASS SqlOuterJoinRuntimeState
             SELF:SetNullExtended(tableName, FALSE)
         NEXT
         RETURN
-END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    INTERNAL STATIC METHOD CreateOuterJoinRuntimeState(source AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD Create(source AS FoxSelectContext, ;
         preservedSourceIndex AS INT, workAreaSnapshot AS Dictionary<STRING,LONG>, ;
         inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlOuterJoinRuntimeState
         IF source:Joins:Count != source:TableList:Count - 1

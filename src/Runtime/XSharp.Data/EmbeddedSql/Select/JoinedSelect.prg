@@ -29,7 +29,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             source := PrepareExistsSelect(source, aliases, REF subquery)
             stream := subquery != NULL
         ENDIF
-        VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
+        VAR runtimeState := SqlOuterJoinRuntimeState.Create(source, -1, workAreaSnapshot, inheritedNullTables)
         IF outerScope == NULL .AND. subquery == NULL .AND. runtimeState:NullExtendedTables == NULL .AND. ;
            !source:HasNestedJoinGroups
             VAR directScope := SqlAliasScope{source:TableAliases}
@@ -37,8 +37,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 runtimeState:DirectFieldScope := directScope
             ENDIF
         ENDIF
-        VAR rows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope, stream, ;
-            NULL, TRUE, FALSE, hasVolatileExpressions)
+        VAR rows := SqlJoinExecution.ForSelect(source, runtimeState, outerScope, stream, hasVolatileExpressions)
         IF rows != NULL
             runtimeState:OuterJoinRows := SqlSelectOuterRows{state:TableNames, runtimeState, rows}
         ELSE

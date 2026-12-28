@@ -92,6 +92,8 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
     INTERNAL PROPERTY TableNames AS IList<STRING> GET SELF:SourceSet:TableNames
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     PRIVATE INITONLY SubqueryOutput AS SqlSubqueryCursorExecution
+    INTERNAL QueryFacts AS SqlQueryFacts
+    INTERNAL OrderedPlan AS SqlOrderedPlan
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan

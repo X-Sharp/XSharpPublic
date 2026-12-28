@@ -24,7 +24,7 @@ INTERNAL STATIC CLASS SqlJoinEligibility
         // Finish ON checks before replacing an existing target or applying unordered TOP.
         IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlQueryFacts.HasUnorderedTop(query) .OR. scope == NULL .OR. ;
            SqlWorkarea.TryGetRdd(SqlEngine.SelectResultAlias(query)) != NULL .OR. ;
-           !SqlQueryFacts.HasStableJoinExpressions(query) .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !SqlQueryFacts.HasStableJoinExpressions(query) .OR. SqlQueryFacts.HasVolatileTop(query)
             RETURN FALSE
         ENDIF
         FOREACH VAR rdd IN rdds

@@ -20,44 +20,14 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 /// Prepared WHERE execution state for a single SELECT.
-INTERNAL CLASS SqlSelectWherePlan
+INTERNAL STRUCTURE SqlSelectWherePlan
     INTERNAL PROPERTY HasWhereClause AS LOGIC GET SELF:Facts != NULL
     // Structural facts belong to this SELECT branch and are discarded with its execution plan.
     INTERNAL Facts AS SqlExpressionFacts
-    INTERNAL QueryFacts AS SqlQueryFacts
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL Filter AS SqlBoundWhere
     INTERNAL PROPERTY NeedsPerRowSubqueryRefresh AS LOGIC GET SELF:Filter:NeedsRefresh
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL IndexRange AS SqlRangeBounds
-    INTERNAL OrderedProbe AS SqlOrderedProbe
-
-    INTERNAL STATIC METHOD HasVolatileOutput(query AS FoxSelectContext, plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        IF plan == NULL
-            RETURN SqlQueryFacts.HasVolatileOutput(query)
-        ENDIF
-        plan:QueryFacts:VolatileOutput ??= SqlQueryFacts.HasVolatileOutput(query)
-        RETURN plan:QueryFacts:VolatileOutput:Value
-
-    INTERNAL STATIC METHOD HasVolatileTop(query AS FoxSelectContext, plan AS SqlSelectWherePlan) AS LOGIC
-        IF plan == NULL
-            RETURN SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
-        ENDIF
-        plan:QueryFacts:VolatileTop ??= SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
-        RETURN plan:QueryFacts:VolatileTop:Value
-
-    INTERNAL STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, ;
-        plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        IF plan == NULL
-            RETURN SqlQueryFacts.HasStableJoinExpressions(selectCtx)
-        ENDIF
-        plan:QueryFacts:StableExpressions ??= SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan:Facts, plan:QueryFacts:VolatileOutput)
-        RETURN plan:QueryFacts:StableExpressions:Value
-
-    INTERNAL CONSTRUCTOR(predicate AS SqlExpressionContext)
-        IF predicate != NULL
-            SELF:Facts := SqlExpressionAnalysis.Analyze(predicate)
-        ENDIF
 
     INTERNAL METHOD Bind(selectCtx AS FoxSelectContext, ;
         expressionContext AS SqlExpressionEvaluationContext, ;
@@ -76,7 +46,7 @@ INTERNAL CLASS SqlSelectWherePlan
         SELF:Filter:Predicate := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
         SELF:Filter:BindQualification(selectCtx:WhereClause, whereFacts, childCorrelationScope)
         RETURN
-END CLASS
+END STRUCTURE
 
 INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
     PRIVATE STATIC METHOD PrepareProjectionSubqueries(selectCtx AS FoxSelectContext, ;
@@ -126,20 +96,22 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR tableNames := SELF:TableNames
         VAR outerJoinState := SELF:OuterJoinState
         VAR childCorrelationScope := SELF:ChildCorrelationScope
-        VAR wherePlan := SqlSelectWherePlan{selectCtx:WhereClause}
+        VAR facts := SqlQueryFacts{selectCtx:WhereClause}
+        SELF:QueryFacts := facts
+        VAR wherePlan := SqlSelectWherePlan{}{Facts := facts:WhereFacts}
         IF outerJoinState != NULL
             expressionEvaluationContext:DirectFieldScope := outerJoinState:DirectFieldScope
-        ELSEIF topLevel .AND. cursorOutput .AND. SqlOptimizationEligibility.CanBindSelectFields(selectCtx, tableNames, aliasScope, wherePlan)
+        ELSEIF topLevel .AND. cursorOutput .AND. SqlOptimizationEligibility.CanBindSelectFields(selectCtx, tableNames, aliasScope, facts)
             expressionEvaluationContext:DirectFieldScope := aliasScope
         ENDIF
         childCorrelationScope:OutputQuery := NULL
         wherePlan:Bind(selectCtx, expressionEvaluationContext, childCorrelationScope)
-        VAR multiTableWhereCandidates := SqlSelectAccessPlanner.PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
+        VAR multiTableWhereCandidates := SqlSelectAccessPlanner.PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, facts, ;
             SELF:HasOuterJoin, outerJoinState, aliasScope)
         // The prepared join source already owns and evaluates its ON predicates.
         VAR joinPlan := IIF(outerJoinState != NULL, SqlSelectJoinPlan{}, ;
             SqlJoinPlanner.PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
-                wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
+                wherePlan, facts, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
         SELF:WherePlan := wherePlan
         SELF:JoinPlan := joinPlan
         SELF:AggregationContext := SqlAggregatePlanner.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
@@ -148,7 +120,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             SELF:GroupScope:BindCorrelations(childCorrelationScope, SELF:SubqueryResults, tableNames, outerJoinState)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Filter:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
-            SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:Destination:OriginalTarget == NULL .AND. cursorOutput)
+            SELF:OrderedPlan := SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Writer:Destination:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         SELF:AccessPlan := SqlSelectAccessPlanner.Prepare(SELF, aliasScope, multiTableWhereCandidates)
         RETURN

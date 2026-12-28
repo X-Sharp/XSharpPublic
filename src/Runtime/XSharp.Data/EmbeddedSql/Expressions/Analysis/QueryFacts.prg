@@ -14,10 +14,23 @@ USING XSharp.Parsers
 BEGIN NAMESPACE XSharp.Data.Sql
 
 // Only structural checks are retained, and only for the current branch.
-INTERNAL STRUCTURE SqlQueryFacts
-    INTERNAL StableExpressions AS Nullable<LOGIC>
-    INTERNAL VolatileOutput AS Nullable<LOGIC>
-    INTERNAL VolatileTop AS Nullable<LOGIC>
+INTERNAL SEALED CLASS SqlQueryFacts
+    INTERNAL INITONLY WhereFacts AS SqlExpressionFacts
+    PRIVATE _stableExpressions AS Nullable<LOGIC>
+    PRIVATE _volatileOutput AS Nullable<LOGIC>
+    PRIVATE _volatileTop AS Nullable<LOGIC>
+
+    INTERNAL CONSTRUCTOR(predicate AS SqlExpressionContext)
+        IF predicate != NULL
+            SELF:WhereFacts := SqlExpressionAnalysis.Analyze(predicate)
+        ENDIF
+
+    INTERNAL STATIC METHOD HasVolatileTop(query AS FoxSelectContext, cache := NULL AS SqlQueryFacts) AS LOGIC
+        IF cache == NULL
+            RETURN SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+        ENDIF
+        cache:_volatileTop ??= SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+        RETURN cache:_volatileTop:Value
 
     INTERNAL STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
         RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
@@ -41,7 +54,14 @@ INTERNAL STRUCTURE SqlQueryFacts
         NEXT
         RETURN FALSE
 
-    INTERNAL STATIC METHOD HasVolatileOutput(selectCtx AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD HasVolatileOutput(selectCtx AS FoxSelectContext, cache := NULL AS SqlQueryFacts) AS LOGIC
+        IF cache == NULL
+            RETURN CheckOutput(selectCtx)
+        ENDIF
+        cache:_volatileOutput ??= CheckOutput(selectCtx)
+        RETURN cache:_volatileOutput:Value
+
+    PRIVATE STATIC METHOD CheckOutput(selectCtx AS FoxSelectContext) AS LOGIC
         // Expressions executed between rows can invalidate future bitmap entries.
         IF SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:HavingClause)
             RETURN TRUE
@@ -63,9 +83,15 @@ INTERNAL STRUCTURE SqlQueryFacts
         NEXT
         RETURN FALSE
 
-    INTERNAL STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, ;
-        facts := NULL AS SqlExpressionFacts, volatileOutput := NULL AS Nullable<LOGIC>) AS LOGIC
-        VAR whereAnalysis := facts ?? SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+    INTERNAL STATIC METHOD HasStableJoinExpressions(selectCtx AS FoxSelectContext, cache := NULL AS SqlQueryFacts) AS LOGIC
+        IF cache == NULL
+            RETURN CheckJoinExpressions(selectCtx, NULL)
+        ENDIF
+        cache:_stableExpressions ??= CheckJoinExpressions(selectCtx, cache)
+        RETURN cache:_stableExpressions:Value
+
+    PRIVATE STATIC METHOD CheckJoinExpressions(selectCtx AS FoxSelectContext, cache AS SqlQueryFacts) AS LOGIC
+        VAR whereAnalysis := cache?:WhereFacts ?? SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
         IF !whereAnalysis:StableForJoin
             RETURN FALSE
         ENDIF
@@ -75,7 +101,7 @@ INTERNAL STRUCTURE SqlQueryFacts
                 RETURN FALSE
             ENDIF
         NEXT
-        RETURN !(volatileOutput ?? HasVolatileOutput(selectCtx))
+        RETURN !HasVolatileOutput(selectCtx, cache)
 
     INTERNAL STATIC METHOD CanSkipExistsOutput(query AS FoxSelectContext) AS LOGIC
         RETURN HasSimpleSubqueryOutput(query) .AND. !query:IsDistinct .AND. !HasNestedProjection(query)
@@ -88,6 +114,6 @@ INTERNAL STRUCTURE SqlQueryFacts
 
     INTERNAL STATIC METHOD HasNestedProjection(query AS FoxSelectContext) AS LOGIC
         RETURN query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
-END STRUCTURE
+END CLASS
 
 END NAMESPACE

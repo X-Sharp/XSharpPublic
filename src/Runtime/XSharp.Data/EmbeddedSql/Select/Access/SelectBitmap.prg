@@ -18,22 +18,22 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlSelectBitmap
     INTERNAL STATIC METHOD CanUseExactBitmap(query AS FoxSelectContext, aliases AS IDictionary<STRING,STRING>, ;
-        rdd AS IRdd, plan := NULL AS SqlSelectWherePlan) AS LOGIC
+        rdd AS IRdd, facts := NULL AS SqlQueryFacts) AS LOGIC
         RETURN RuntimeState.Optimize .AND. ;
             aliases IS SqlAliasScope VAR scope .AND. scope:Parent == NULL .AND. SqlSourceStability.IsStableFieldSource(rdd) .AND. ;
-            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlSelectWherePlan.HasVolatileOutput(query, plan) .AND. ;
-            !SqlSelectWherePlan.HasVolatileTop(query, plan)
+            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0 .AND. !SqlQueryFacts.HasVolatileOutput(query, facts) .AND. ;
+            !SqlQueryFacts.HasVolatileTop(query, facts)
 
     INTERNAL STATIC METHOD Prepare(query AS FoxSelectContext, candidate AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, tableName AS STRING, rdd AS IRdd, predicate AS SqlExpressionPlan, ;
         direct AS SqlDirectAggregatePlan, probe := NULL AS SqlOrderedProbe, ;
-        points := NULL AS SqlSelectIndexTerm, plan := NULL AS SqlSelectWherePlan) AS SqlSelectBitmapResult
+        points := NULL AS SqlSelectIndexTerm, facts := NULL AS SqlQueryFacts) AS SqlSelectBitmapResult
         IF candidate == NULL .OR. !RuntimeState.Optimize .OR. SqlSourceStability.IsMemoryVariableAlias(rdd)
             RETURN SqlSelectBitmapResult{SqlSelectBitmapKind.None, predicate}
         ENDIF
         VAR fullPredicate := candidate == query:WhereClause
         VAR records := (LONG)rdd:RecCount
-        VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd, plan)
+        VAR canUseExact := points != NULL .OR. CanUseExactBitmap(query, aliases, rdd, facts)
         VAR bitmap := probe?:Candidates
         IF bitmap != NULL
             RETURN SqlSelectBitmapResult.Resolve(bitmap, predicate, canUseExact, SqlPredicateCoverage{}, query:WhereClause)
@@ -54,7 +54,7 @@ INTERNAL STATIC CLASS SqlSelectBitmap
         ENDIF
         // Only bound index terms already prove the stability of prepared subqueries.
         IF !canUseExact .OR. (!complete .AND. coverage:Terms != NULL .AND. ;
-           (plan?:Facts ?? SqlExpressionAnalysis.Analyze(query:WhereClause)):ContainsPotentiallyVolatileOperation)
+           (facts?:WhereFacts ?? SqlExpressionAnalysis.Analyze(query:WhereClause)):ContainsPotentiallyVolatileOperation)
             coverage := SqlPredicateCoverage{}
         ENDIF
         RETURN SqlSelectBitmapResult.Resolve(bitmap, predicate, canUseExact .AND. complete, coverage, ;

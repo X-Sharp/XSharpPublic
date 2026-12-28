@@ -127,6 +127,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ReuseScalarAfterOrderedRetry(disabled AS LOGIC) AS VOID
+            BroadRangeTests.WithPointRows(disabled, { =>
+                VAR sql := "SELECT (SELECT MAX(Rev) FROM broad_rows WHERE Twin = 1 AND Id BETWEEN 73 AND 78) AS Hi " + ;
+                    "FROM broad_rows b WHERE b.Id = 7 INTO CURSOR broad_out"
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                FOR VAR pass := 1 TO 3
+                    DbSelectArea("broad_rows")
+                    OrdSetFocus(IIF(pass == 2, 1, 0))
+                    DbGoTo(949)
+                    FieldPut(3, IIF(pass == 2, 2, 1))
+                    VAR retries := SqlOptimizationCount("AdaptiveMinMaxFallbacks")
+                    FoxEmbeddedSQL.ExecuteSelect(query)
+                    VerifyTable(1u, sql, TRUE, {{IIF(pass == 2, 948, 949)}})
+                    DbSelectArea("broad_rows")
+                    Check.Equal(IIF(pass == 2, 1, 0), (INT)OrdNumber())
+                    Check.Equal(949, (INT)RecNo())
+                    Check.Equal(IIF(disabled .OR. pass == 2, 0, 1), SqlOptimizationCount("AdaptiveMinMaxFallbacks") - retries)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD PointProbes(disabled AS LOGIC) AS VOID
             BroadRangeTests.WithPointRows(disabled, { =>
                 VAR topSql := "SELECT TOP 2 Id FROM broad_rows WHERE "

@@ -17,9 +17,9 @@ INTERNAL STATIC CLASS SqlOptimizationEligibility
             (outerScope == NULL .OR. !outerScope:HasVolatileExpressions)
 
     INTERNAL STATIC METHOD CanBindSelectFields(query AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        aliases AS SqlAliasScope, plan := NULL AS SqlSelectWherePlan) AS LOGIC
+        aliases AS SqlAliasScope, facts := NULL AS SqlQueryFacts) AS LOGIC
         IF !CanOptimize() .OR. ;
-           !SqlSelectWherePlan.HasStableJoinExpressions(query, plan) .OR. SqlSelectWherePlan.HasVolatileTop(query, plan)
+           !SqlQueryFacts.HasStableJoinExpressions(query, facts) .OR. SqlQueryFacts.HasVolatileTop(query, facts)
             RETURN FALSE
         ENDIF
         // A comma group can read the original position of an out-of-scope source.

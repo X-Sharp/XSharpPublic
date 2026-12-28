@@ -30,7 +30,7 @@ INTERNAL STATIC CLASS SqlInMemoryScan
             IF !direct .AND. recordCount > 0 .AND. (bitmap == NULL .OR. firstMatch > 0)
                 LOCAL respectDeleted := SetDeleted() AS LOGIC
                 LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
-                VAR predicate := plan:WherePlan
+                VAR predicate := plan:Residual
 
                 VAR candidates := SqlCandidates.Probe(plan:Lookup)
                 VAR walk := SqlCandidateWalk{innerRdd, candidates, bitmap, useDirectBitmap, respectDeleted}

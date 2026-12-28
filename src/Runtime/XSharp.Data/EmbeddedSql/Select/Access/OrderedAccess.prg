@@ -38,24 +38,35 @@ INTERNAL SEALED CLASS SqlOrderedProbe
         RETURN TRUE
 END CLASS
 
-INTERNAL STATIC CLASS SqlOrderedAccess
-    INTERNAL STATIC METHOD PrepareOrderedRange(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, ;
-        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC) AS VOID
-        VAR plan := state:WherePlan
-        VAR aggregation := state:AggregationContext
-        IF aggregation == NULL
-            plan:IndexRange := OrderedRange(state:SelectContext, aliases, plan:Filter:Predicate, ;
-                projections, allowProbe, OUT plan:OrderedProbe)
-        ELSEIF !aggregation:Direct:HasCount .AND. aggregation:Direct:MinMaxField != NULL
-            plan:IndexRange := TrySelectRange(state:SelectContext, aliases, plan:Filter:Predicate, ;
-                aggregation:SourceRdds[1], aggregation:Direct:MinMaxField, allowProbe, OUT plan:OrderedProbe)
-            aggregation:DirectAccess:IndexRange := plan:IndexRange
-            aggregation:OrderedProbe := plan:OrderedProbe
-        ENDIF
-        RETURN
+INTERNAL STRUCTURE SqlOrderedPlan
+    INTERNAL IndexRange AS SqlRangeBounds
+    INTERNAL Probe AS SqlOrderedProbe
+END STRUCTURE
 
-    INTERNAL STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
-        rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
+INTERNAL STATIC CLASS SqlOrderedAccess
+    INTERNAL STATIC METHOD PrepareOrderedRange(state AS SqlSelectExecutionState, aliases AS SqlAliasScope, allowProbe AS LOGIC) AS SqlOrderedPlan
+        VAR predicate := state:WherePlan:Filter:Predicate
+        IF state:AggregationContext != NULL
+            RETURN PrepareAggregateRange(state:SelectContext, aliases, predicate, state:AggregationContext, allowProbe, state:QueryFacts)
+        ENDIF
+        VAR plan := SqlOrderedPlan{}
+        plan:IndexRange := OrderedRange(state:SelectContext, aliases, predicate, ;
+            state:OutputPlan:Projections, allowProbe, state:QueryFacts, OUT plan:Probe)
+        RETURN plan
+
+    INTERNAL STATIC METHOD PrepareAggregateRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
+        aggregation AS SqlAggregateExecution, allowProbe AS LOGIC, facts := NULL AS SqlQueryFacts) AS SqlOrderedPlan
+        VAR plan := SqlOrderedPlan{}
+        IF !aggregation:Direct:HasCount .AND. aggregation:Direct:MinMaxField != NULL
+            plan:IndexRange := TrySelectRange(query, aliases, predicate, aggregation:SourceRdds[1], ;
+                aggregation:Direct:MinMaxField, allowProbe, facts, OUT plan:Probe)
+            aggregation:DirectAccess:IndexRange := plan:IndexRange
+            aggregation:OrderedProbe := plan:Probe
+        ENDIF
+        RETURN plan
+
+    PRIVATE STATIC METHOD TrySelectRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
+        rdd AS IRdd, field AS RddFieldInfo, allowProbe AS LOGIC, facts AS SqlQueryFacts, probe OUT SqlOrderedProbe, topLimit := 0 AS INT) AS SqlRangeBounds
         probe := NULL
         IF predicate == NULL .OR. !SqlKeySemantics.SupportsOrderedKey(field) .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
@@ -66,7 +77,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         IF bounds != NULL
             probe := SqlOrderedProbe{}{Range := bounds}
         ELSEIF direct == NULL .AND. allowProbe .AND. !SetDeleted() .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. ;
-               SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd)
+               SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd, facts)
             probe := OrderedPointProbe(query, aliases, predicate, rdd)
         ENDIF
         RETURN direct
@@ -98,11 +109,11 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         RETURN SqlOrderedProbe{}{Terms := terms, RangeCount := ranges}
 
     PRIVATE STATIC METHOD OrderedRange(query AS FoxSelectContext, aliases AS SqlAliasScope, predicate AS SqlExpressionPlan, ;
-        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC, probe OUT SqlOrderedProbe) AS SqlRangeBounds
+        projections AS List<SqlSelectProjection>, allowProbe AS LOGIC, facts AS SqlQueryFacts, probe OUT SqlOrderedProbe) AS SqlRangeBounds
         probe := NULL
         IF query:OrderByClause:Count != 1 .OR. query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. ;
            query:IsDistinct .OR. query:TopPercent .OR. query:HavingClause != NULL .OR. aliases:Parent != NULL .OR. ;
-           !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
+           !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlQueryFacts.HasVolatileTop(query, facts)
             RETURN NULL
         ENDIF
         VAR expression := query:OrderByClause[0]:Expression
@@ -115,7 +126,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
             SqlExpressionContext.Unwrap(query:TopExpression) IS SqlLiteralExpressionContext VAR literal .AND. ;
             literal:Token:Type == XTokenType.NUMERIC_CONST .AND. Int32.TryParse(literal:Token:Text, OUT VAR limit), limit, 0)
         RETURN TrySelectRange(query, aliases, predicate, SqlWorkarea.TryGetRdd(query:TableList[0]), field, ;
-            topLimit > 0 .AND. topLimit <= 256, OUT probe, topLimit)
+            topLimit > 0 .AND. topLimit <= 256, facts, OUT probe, topLimit)
 
     // Zero selects the candidate scan. A full ORDER BY must decide before streaming its first row.
     INTERNAL STATIC METHOD OrderedVisitLimit(bitmap AS RecordBitmap, rdd AS IRdd, requested AS INT, ;
@@ -188,7 +199,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         VAR bitmap := state:AccessPlan:ExactBitmap
         IF query:DerivedTables:Count != 0 .OR. SetDeleted() .OR. state:AccessPlan:RequiresWhereEvaluation .OR. ;
            (query:WhereClause != NULL .AND. bitmap == NULL) .OR. ;
-           !SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd, state:WherePlan)
+           !SqlSelectBitmap.CanUseExactBitmap(query, aliases, rdd, state:QueryFacts)
             RETURN FALSE
         ENDIF
         VAR records := rdd:RecCount
@@ -236,7 +247,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         IF query:OrderByClause:Count != 1
             RETURN NULL
         ENDIF
-        VAR bounds := state:WherePlan:IndexRange
+        VAR bounds := state:OrderedPlan:IndexRange
         VAR bitmap := IIF(state:AccessPlan:CandidateStrategy == SqlSelectCandidateStrategy.SingleTableBitmap, ;
             state:AccessPlan:ExactBitmap, NULL)
         IF !(rdd IS Workarea VAR area) .OR. area:HasRelations .OR. ;
@@ -253,7 +264,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
                 RETURN NULL
             ENDIF
             // A failed predicate probe already sampled this order. Retry only a guaranteed walk.
-            IF limit != Int32.MaxValue .AND. state:WherePlan:OrderedProbe?:IsTrial == TRUE
+            IF limit != Int32.MaxValue .AND. state:OrderedPlan:Probe?:IsTrial == TRUE
                 RETURN NULL
             ENDIF
         ENDIF

@@ -22,6 +22,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL InnerTable AS STRING
     INTERNAL BoundSource AS IRdd
     INTERNAL WherePlan AS SqlExpressionPlan
+    INTERNAL Residual AS SqlExpressionPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL AggregationContext AS SqlAggregateExecution
     INTERNAL GroupScope AS SqlGroupEvaluationScope
@@ -33,10 +34,10 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
 
     INTERNAL METHOD PrepareAccess(query AS FoxSelectContext, aliasScope AS SqlAliasScope, innerRdd AS IRdd, stable AS LOGIC) AS VOID
         VAR aggContext := SELF:AggregationContext
-        IF stable .AND. aggContext?:Direct:MinMaxField != NULL .AND. !aggContext:Direct:HasCount
-            aggContext:DirectAccess:IndexRange := SqlOrderedAccess.TrySelectRange(query, aliasScope, SELF:WherePlan, innerRdd, ;
-                aggContext:Direct:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
-            IF aggContext:OrderedProbe?:IsTrial == TRUE
+        SELF:Residual := SELF:WherePlan
+        IF stable .AND. aggContext != NULL
+            VAR ordered := SqlOrderedAccess.PrepareAggregateRange(query, aliasScope, SELF:WherePlan, aggContext, TRUE)
+            IF ordered:Probe?:IsTrial == TRUE
                 SELF:ProbeAliases := aliasScope
             ENDIF
         ENDIF
@@ -56,7 +57,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
         IF selection:Kind == SqlSelectBitmapKind.DirectCount
             context:DirectAccess := selection:Aggregate
         ENDIF
-        SELF:WherePlan := selection:Residual
+        SELF:Residual := selection:Residual
         IF selection:IsExact .AND. context != NULL
             context:DirectAccess:ExactBitmap := selection:Bitmap
         ENDIF

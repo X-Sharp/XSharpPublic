@@ -136,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
     INTERNAL STATIC METHOD RegisterIndexJoin(lookup AS SqlIndexLookup, selectCtx AS FoxSelectContext, ;
         knownStable := FALSE AS LOGIC) AS VOID
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
-        IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
+        IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlQueryFacts.HasVolatileTop(selectCtx))
             // A skipped miss can change the final source position of unordered TOP.
             lookup:EnableCache(selectCtx:TableList, !SqlQueryFacts.HasUnorderedTop(selectCtx))
         ENDIF
@@ -164,7 +164,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
 
     INTERNAL STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
-        wherePlan := NULL AS SqlSelectWherePlan, ;
+        wherePlan AS SqlSelectWherePlan, facts AS SqlQueryFacts, ;
         multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
         childCorrelationScope := NULL AS SqlCorrelationScope, allowCounts := FALSE AS LOGIC) AS SqlSelectJoinPlan
         VAR plan := SqlSelectJoinPlan{}
@@ -190,7 +190,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
             VAR onClause := selectCtx:Joins[0]:OnClause
             VAR onKeys := IIF(opaque, NULL, SqlJoinCandidates.JoinCandidate(onClause, effectiveScope, FALSE))
             LOCAL whereKeys := NULL AS SqlExpressionContext
-            IF onKeys == onClause .AND. wherePlan != NULL .AND. !wherePlan:NeedsPerRowSubqueryRefresh
+            IF onKeys == onClause .AND. !wherePlan:NeedsPerRowSubqueryRefresh
                 whereKeys := wherePlan:CandidateClause
             ENDIF
             IF onKeys == NULL .AND. whereKeys == NULL .AND. !SqlTemporaryIndexStore.Enabled
@@ -208,15 +208,15 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
             IF outerEst > 0 .AND. innerEst > 0 .AND. outerEst <= MaxNestedLoopPairs / innerEst .AND. ;
                SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
-               (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:CandidateClause != NULL .AND. ;
+               (selectCtx:WhereClause == NULL .OR. (wherePlan:CandidateClause != NULL .AND. ;
                 !wherePlan:Facts:ContainsSubquery)) .AND. ;
-               !SqlSelectWherePlan.HasVolatileOutput(selectCtx, wherePlan)
+               !SqlQueryFacts.HasVolatileOutput(selectCtx, facts)
                 RETURN plan
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
-                VAR stable := outerEst < innerEst .AND. SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan) .AND. ;
-                    !SqlSelectWherePlan.HasVolatileTop(selectCtx, wherePlan)
+                VAR stable := outerEst < innerEst .AND. SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, facts) .AND. ;
+                    !SqlQueryFacts.HasVolatileTop(selectCtx, facts)
                 VAR buildLeft := stable .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
                     SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
                 VAR filteredOuter := outerBitmap != NULL
@@ -235,7 +235,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                     selectCtx, getOuterRecords, buildLeft, NULL, countOnly)
 
                 IF lookup == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. ;
-                   wherePlan?:NeedsPerRowSubqueryRefresh != TRUE
+                   !wherePlan:NeedsPerRowSubqueryRefresh
                     lookup := SqlTemporaryBinding.Records(effectiveScope, selectCtx, onClause ?? selectCtx:WhereClause, ;
                         input:OuterTables, <STRING>{innerTable}, outerEst, multiTableWhereCandidates?:GetOrMaterializeRows(innerTable), NULL)
                     countOnly := FALSE

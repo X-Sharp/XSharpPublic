@@ -77,7 +77,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         RETURN TRUE
 
     PRIVATE STATIC METHOD RunOrderedTrial(state AS SqlSelectExecutionState, aliases AS SqlAliasScope) AS SqlOrderedOutcome
-        VAR probe := state:WherePlan:OrderedProbe
+        VAR probe := state:OrderedPlan:Probe
         IF probe == NULL .OR. !probe:IsTrial
             RETURN SqlOrderedOutcome.Scan
         ENDIF

@@ -18,7 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
     INTERNAL STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
+        wherePlan AS SqlSelectWherePlan, facts AS SqlQueryFacts, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
         aliasScope AS SqlAliasScope) AS SqlMultiTableWhereCandidates
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
@@ -35,7 +35,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         IF !wherePlan:HasWhereClause .AND. !hasOn
             RETURN NULL
         ENDIF
-        VAR stable := SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan)
+        VAR stable := SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, facts)
         VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
             tableNames:Count == 2 .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
         VAR includeOn := hasOn .AND. adaptive .AND. SqlSourceStability.AreStableProbeSources(selectCtx:TableList) .AND. ;
@@ -119,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         RETURN leftBitmap != NULL .AND. rightBitmap != NULL
 
     PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
-        aliases AS IDictionary<STRING,STRING>, plan AS SqlSelectWherePlan, candidates AS SqlMultiTableWhereCandidates, ;
+        aliases AS IDictionary<STRING,STRING>, facts AS SqlQueryFacts, candidates AS SqlMultiTableWhereCandidates, ;
         rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL
         IF tableNames:Count != 2 .OR. selectCtx:Joins:Count != 1 .OR. !selectCtx:Joins[0]:IsCommaSource .OR. ;
@@ -127,7 +127,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
             RETURN FALSE
         ENDIF
         VAR disjunction := IndependentOr(selectCtx:WhereClause, scope)
-        IF disjunction == NULL .OR. !SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, plan)
+        IF disjunction == NULL .OR. !SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, facts)
             RETURN FALSE
         ENDIF
         VAR leftName := tableNames[0]

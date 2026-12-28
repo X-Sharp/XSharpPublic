@@ -120,7 +120,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, retry := FALSE AS LOGIC) AS SqlSelectAccessPlan
         VAR wherePlan := state:WherePlan
         // The probe supplies its own row source. Only a retry needs a scan plan.
-        IF !retry .AND. wherePlan:OrderedProbe?:IsTrial == TRUE
+        IF !retry .AND. state:OrderedPlan:Probe?:IsTrial == TRUE
             RETURN SqlSelectAccessPlan{NULL, FALSE, SqlSelectCandidateStrategy.Unfiltered, SqlSelectAccessFallbackReason.NoFallback}
         ENDIF
         VAR selection := SqlAccessSelection{state}
@@ -138,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         VAR correlation := IIF(retry, NULL, state:ChildCorrelationScope)
         // The leading predicate only prunes rows. Evaluate the original WHERE on every candidate.
         IF correlation?:OuterRecords != NULL .AND. aggregation?:Grouping:NeedsSourcePositions != TRUE .AND. ;
-           wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL .AND. ;
+           state:OrderedPlan:Probe == NULL .AND. state:OrderedPlan:IndexRange == NULL .AND. ;
            (selection:Decorrelated .OR. !selection:FullCandidate) .AND. ;
            SqlCorrelationProbes.CanReuseOuterRecords(correlation, SqlWorkarea.TryGetRdd(tableNames[0]))
             selection:Rows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
@@ -151,12 +151,12 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         ELSE
             LOCAL points := NULL AS SqlSelectIndexTerm
             IF tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               wherePlan:OrderedProbe == NULL .AND. wherePlan:Filter:Predicate != NULL .AND. ;
+               state:OrderedPlan:Probe == NULL .AND. wherePlan:Filter:Predicate != NULL .AND. ;
                wherePlan:Filter:Predicate:Kind == SqlExpressionPlanKind.OrOp
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
-                   selection:FullCandidate .AND. SqlSelectBitmap.CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
+                   selection:FullCandidate .AND. SqlSelectBitmap.CanUseExactBitmap(selectCtx, effectiveAliases, rdd, state:QueryFacts)
                     points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, wherePlan:Filter:Predicate, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
@@ -165,12 +165,12 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
             ENDIF
             IF selection:OrSeed != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.IndexedOr
-            ELSEIF wherePlan:IndexRange == NULL .AND. !selection:OuterRows
+            ELSEIF state:OrderedPlan:IndexRange == NULL .AND. !selection:OuterRows
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
                     VAR result := SqlSelectBitmap.Prepare(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
                         wherePlan:Filter:Predicate, IIF(aggregation == NULL, SqlDirectAggregatePlan{}, aggregation:Direct), ;
-                        wherePlan:OrderedProbe, points, wherePlan)
+                        state:OrderedPlan:Probe, points, state:QueryFacts)
                     IF result:Kind == SqlSelectBitmapKind.DirectCount
                         aggregation:DirectAccess := result:Aggregate
                     ENDIF
@@ -191,7 +191,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         ENDIF
 
         IF correlation?:Parent != NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
-           !selection:Exact .AND. wherePlan:OrderedProbe == NULL .AND. wherePlan:IndexRange == NULL
+           !selection:Exact .AND. state:OrderedPlan:Probe == NULL .AND. state:OrderedPlan:IndexRange == NULL
             selection:Correlated := SqlCandidates.Probe(SqlCorrelationBinding.BindTemporary(selectCtx, correlation:Parent, effectiveAliases))
             IF selection:Correlated != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.CorrelationCandidates
@@ -201,7 +201,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         IF SqlTemporaryIndexStore.Enabled .AND. selection:FullCandidate .AND. correlation != NULL .AND. ;
            correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
-           wherePlan:IndexRange == NULL .AND. !SqlQueryFacts.HasUnorderedTop(selectCtx)
+           state:OrderedPlan:IndexRange == NULL .AND. !SqlQueryFacts.HasUnorderedTop(selectCtx)
             selection:Bitmap := SqlTemporaryFilter.Prepare(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF selection:Bitmap != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
@@ -221,7 +221,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         ELSEIF state:JoinPlan:Cursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, state:JoinPlan:Cursor}
         ELSEIF selection:FullCandidate .AND. ;
-               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, wherePlan, multiTableWhereCandidates, OUT rowSource)
+               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, state:QueryFacts, multiTableWhereCandidates, OUT rowSource)
             selection:Strategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             // An all-match bitmap proves WHERE for COUNT and projections without restricting traversal.

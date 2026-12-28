@@ -117,7 +117,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
     INTERNAL STATIC METHOD ValidateNoAggregatesInExistsQuery(existsQuery AS FoxSelectContext) AS VOID
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
         FOR VAR i := 0 TO existsQuery:UnionBranches:Count
-            VAR branch := SqlUnionPlan.UnionBranchAt(existsQuery, i)
+            VAR branch := SqlSelectBranch.UnionBranchAt(existsQuery, i)
             FOREACH VAR selectedExpression IN branch:SelectList
                 SqlAggregateAnalysis.CollectAggregates(selectedExpression, existsAggregates)
             NEXT

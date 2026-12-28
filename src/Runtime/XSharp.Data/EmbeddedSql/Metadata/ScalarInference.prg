@@ -84,7 +84,7 @@ INTERNAL STATIC CLASS SqlScalarInference
     INTERNAL STATIC METHOD BranchInference(branch AS FoxSelectContext, outerScope AS SqlCorrelationScope) AS SqlFunctionInference
         VAR aliases := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
         RETURN SqlFunctionInference{aliases, branch:DerivedTables, NULL, NULL, ;
-            outerScope != NULL .AND. SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
+            outerScope != NULL .AND. SqlSubqueryAnalysis.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)}
 
     INTERNAL STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlFieldDefinition

@@ -34,10 +34,6 @@ INTERNAL STRUCTURE SqlUnionPlan
             SELF:LastDistinct == 0 .AND. SELF:Optimize
         SELF:Capture := subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
             RuntimeState.Dialect == XSharpDialect.FoxPro
-
-    // The root SELECT is branch zero. Subsequent branches use the same order as UnionAll.
-    INTERNAL STATIC METHOD UnionBranchAt(query AS FoxSelectContext, index AS INT) AS FoxSelectContext
-        RETURN IIF(index == 0, query, query:UnionBranches[index - 1])
 END STRUCTURE
 
 INTERNAL STRUCTURE SqlUnionBranch
@@ -48,7 +44,7 @@ INTERNAL STRUCTURE SqlUnionBranch
         longNames AS List<STRING>) AS VOID
         VAR name := SqlTemporaryNames.NewAlias("UNION")
         // The outer SELECT already materialized the first branch's derived tables.
-        VAR query := SqlSelectBranch.CopySelectBranch(SqlUnionPlan.UnionBranchAt(plan:Query, index), name, FALSE, index > 0)
+        VAR query := SqlSelectBranch.CopySelectBranch(SqlSelectBranch.UnionBranchAt(plan:Query, index), name, FALSE, index > 0)
         IF index == 0
             query:TargetDatabase := plan:Query:TargetDatabase
         ENDIF

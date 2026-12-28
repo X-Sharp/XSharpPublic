@@ -56,7 +56,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
 
         VAR membership := subquery?:Kind == SqlInMemorySubqueryKind.ValueList
         VAR sampleBlank := !membership .AND. outerScope != NULL .AND. ;
-            (subquery != NULL .OR. SqlCorrelationBinding.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
+            (subquery != NULL .OR. SqlSubqueryAnalysis.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause))
         VAR inference := SqlFunctionInference{effectiveAliases, selectCtx:DerivedTables, subqueryResults, schemaCache, sampleBlank}
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]

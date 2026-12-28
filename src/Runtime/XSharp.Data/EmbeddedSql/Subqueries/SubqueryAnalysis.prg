@@ -95,12 +95,22 @@ INTERNAL STATIC CLASS SqlSubqueryAnalysis
         NEXT
         RETURN TRUE
 
+    INTERNAL STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
+        RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
+            HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
+
+    INTERNAL STATIC METHOD IsCorrelatedBranch(query AS FoxSelectContext, index AS INT, outerScope AS SqlCorrelationScope, ;
+        branch OUT FoxSelectContext) AS LOGIC
+        branch := SqlSelectBranch.UnionBranchAt(query, index)
+        RETURN HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
+
     INTERNAL STATIC METHOD HasExternalSubqueryReference(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope, localShadow := NULL AS SqlAliasScope) AS LOGIC
         IF selectCtx == NULL
             RETURN FALSE
         ENDIF
-        IF SqlCorrelationBinding.HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause, localShadow)
+        IF HasSingleBranchExternalReference(selectCtx, outerScope, selectCtx:WhereClause, localShadow)
             RETURN TRUE
         ENDIF
         FOREACH VAR branch IN selectCtx:UnionBranches

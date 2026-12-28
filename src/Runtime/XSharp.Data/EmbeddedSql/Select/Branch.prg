@@ -20,6 +20,10 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlSelectBranch
+    // The root SELECT is branch zero. Subsequent branches use the same order as UnionAll.
+    INTERNAL STATIC METHOD UnionBranchAt(query AS FoxSelectContext, index AS INT) AS FoxSelectContext
+        RETURN IIF(index == 0, query, query:UnionBranches[index - 1])
+
     INTERNAL STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
         includeOrderBy := FALSE AS LOGIC, includeDerivedTables := TRUE AS LOGIC) AS FoxSelectContext
         LOCAL branch := FoxSelectContext{} AS FoxSelectContext

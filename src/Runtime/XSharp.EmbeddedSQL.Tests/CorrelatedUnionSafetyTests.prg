@@ -31,6 +31,35 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ReuseMixedMembership(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cu_parent (id I)
+                INSERT INTO cu_parent VALUES (1)
+                INSERT INTO cu_parent VALUES (2)
+                CREATE CURSOR cu_child (id I)
+                INSERT INTO cu_child VALUES (1)
+                CREATE CURSOR cu_fixed (id I NULL)
+                INSERT INTO cu_fixed VALUES (2)
+                VAR branches := "SELECT c.id FROM cu_child c WHERE c.id=p.id UNION ALL SELECT f.id FROM cu_fixed f"
+                FOREACH VAR op IN <STRING>{" IN ", " NOT IN "}
+                    VAR sql := "SELECT p.id FROM cu_parent p WHERE p.id" + op + "(" + branches + ") ORDER BY p.id INTO CURSOR cu_out"
+                    VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                    FOR VAR pass := 1 TO 3
+                        DbSelectArea("cu_fixed")
+                        DbGoTop()
+                        FieldPut(1, IIF(pass == 2, NULL, IIF(pass == 1, 2, 3)))
+                        FoxEmbeddedSQL.ExecuteSelect(query)
+                        IF op == " IN "
+                            VerifyTable(IIF(pass == 1, 2u, 1u), sql, TRUE, IIF(pass == 1, {{1},{2}}, {{1}}))
+                        ELSE
+                            VerifyTable(IIF(pass == 3, 1u, 0u), sql, TRUE, IIF(pass == 3, {{2}}, {}))
+                        ENDIF
+                    NEXT
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD VolatileBranches(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR saved := RuntimeState.Optimize

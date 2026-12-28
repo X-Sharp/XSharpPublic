@@ -94,8 +94,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
 
         VAR evaluators := List<SqlCorrelatedScalarEvaluator>{subquery:UnionBranches:Count + 1}
         FOR VAR branchIndex := 0 TO subquery:UnionBranches:Count
-            VAR branch := SqlUnionPlan.UnionBranchAt(subquery, branchIndex)
-            IF SqlCorrelationBinding.HasSingleBranchExternalReference(branch, outerScope, branch:WhereClause)
+            IF SqlSubqueryAnalysis.IsCorrelatedBranch(subquery, branchIndex, outerScope, OUT VAR branch)
                 VAR branchEval := TryCreateScalarBranch( ;
                     branch, outerScope, deduplicateValues .OR. branch:IsDistinct)
                 IF branchEval == NULL

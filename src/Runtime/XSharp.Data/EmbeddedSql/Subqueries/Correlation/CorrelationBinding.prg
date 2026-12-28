@@ -101,11 +101,6 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
         VAR storage := SqlCursor.GetStorage(outerRdd)
         RETURN storage == NULL .OR. !Object.ReferenceEquals(storage, SqlCursor.GetStorage(innerRdd))
 
-    INTERNAL STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
-        RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
-            SqlSubqueryAnalysis.HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
-
     INTERNAL STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF aliases == NULL
             RETURN FALSE

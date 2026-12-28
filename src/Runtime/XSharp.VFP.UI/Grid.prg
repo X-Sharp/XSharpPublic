@@ -400,9 +400,12 @@ BEGIN NAMESPACE XSharp.VFP.UI
             TRY
                 DbSelectArea( SELF:_nameOfTable )
                 RETURN IIF( nField <= (INT) FCount(), FieldName( (DWORD) nField ), "" )
+            CATCH
+                RETURN ""
             FINALLY
                 DbSelectArea( nOld )
             END TRY
+
 
         PRIVATE METHOD _AutoGenerateColumns() AS VOID
             VAR nOld := DbGetSelect()
@@ -1205,10 +1208,13 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     RETURN NIL
                 ENDIF
                 RETURN Eval( oBlock )
+            CATCH
+                RETURN NIL
             FINALLY
                 DbSelectArea( nOldArea )
                 SELF:_currentSource:RestorePosition( nSavedRecno, lSavedEof, lSavedBof )
             END TRY
+
 
         /// <summary>Deletes or recalls the record of a (zero based) row.</summary>
         INTERNAL METHOD _ToggleDeleted( nRow AS INT ) AS VOID

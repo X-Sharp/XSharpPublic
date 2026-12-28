@@ -138,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
         IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
             // A skipped miss can change the final source position of unordered TOP.
-            lookup:EnableCache(selectCtx:TableList, !SqlEngine.HasUnorderedTop(selectCtx))
+            lookup:EnableCache(selectCtx:TableList, !SqlQueryFacts.HasUnorderedTop(selectCtx))
         ENDIF
         RETURN
 

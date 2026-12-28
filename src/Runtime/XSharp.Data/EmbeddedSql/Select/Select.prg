@@ -43,15 +43,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
-        RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
-            selectCtx:OrderByClause:Count == 0
-
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, options AS SqlNestedSelectOptions) AS VOID
         VAR subquery := options:Subquery
         VAR outerScope := options:OuterScope
         // Unordered TOP stops on the last returned row.
-        VAR resources := SqlStatementResources{selectCtx, !HasUnorderedTop(selectCtx)}
+        VAR resources := SqlStatementResources{selectCtx, !SqlQueryFacts.HasUnorderedTop(selectCtx)}
         VAR rootSelect := !DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
         LOCAL statementFailure := NULL AS Exception
         TRY
@@ -81,55 +77,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             resources:Release(statementFailure, FALSE)
         END TRY
         RETURN
-
-    INTERNAL STATIC METHOD HasOuterJoin(selectCtx AS FoxSelectContext) AS LOGIC
-        FOREACH VAR joinContext IN selectCtx:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Full
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    INTERNAL STATIC METHOD ContainsWildcardSelection(selectList AS IList<SqlExpressionContext>) AS LOGIC
-        FOR LOCAL idx := 0 AS INT TO selectList:Count - 1
-            IF selectList[idx] IS SqlWildcardExpressionContext
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    INTERNAL STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
-        includeOrderBy := FALSE AS LOGIC, includeDerivedTables := TRUE AS LOGIC) AS FoxSelectContext
-        LOCAL branch := FoxSelectContext{} AS FoxSelectContext
-        branch:TopCount := source:TopCount
-        branch:TopExpression := source:TopExpression
-        branch:TopPercent := source:TopPercent
-        branch:IsDistinct := source:IsDistinct
-        branch:IsForce := source:IsForce
-        branch:SelectList := source:SelectList
-        branch:FieldSelectionList := source:FieldSelectionList
-        branch:TableList := source:TableList
-        branch:SourceAliases := source:SourceAliases
-        branch:SourceBufferingExpressions := source:SourceBufferingExpressions
-        branch:TableAliases := source:TableAliases
-        IF includeDerivedTables
-            branch:DerivedTables := source:DerivedTables
-        ENDIF
-        branch:JoinList := source:JoinList
-        branch:Joins := source:Joins
-        branch:FromRoot := source:FromRoot
-        branch:HasNestedJoinGroups := source:HasNestedJoinGroups
-        branch:TargetCursor := targetCursor
-        branch:WhereClause := source:WhereClause
-        branch:GroupByClause := source:GroupByClause
-        branch:GroupByItems := source:GroupByItems
-        branch:HavingClause := source:HavingClause
-        IF includeOrderBy
-            branch:OrderByClause := source:OrderByClause
-        ENDIF
-        RETURN branch
 
 END CLASS
 
@@ -174,7 +121,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
     INTERNAL METHOD Execute(subquery AS SqlSubqueryCursorExecution, rootSelect AS LOGIC) AS VOID
         VAR selectCtx := SELF:SelectContext
         VAR outerScope := SELF:_outerScope
-        LOCAL hasOuterJoin := SqlEngine.HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL hasOuterJoin := SqlQueryFacts.HasOuterJoin(selectCtx) AS LOGIC
         LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
         IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count > 2) .AND. ;
            EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
@@ -186,7 +133,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         ENDIF
 
         SELF:HasOuterJoin := hasOuterJoin
-        SELF:HasStarSelection := SqlEngine.ContainsWildcardSelection(selectCtx:SelectList)
+        SELF:HasStarSelection := SqlQueryFacts.ContainsWildcardSelection(selectCtx:SelectList)
         VAR sources := SqlSelectSourceSet.OpenAll(selectCtx:TableList)
         SELF:SourceSet := sources
         LOCAL executionFailure := NULL AS Exception

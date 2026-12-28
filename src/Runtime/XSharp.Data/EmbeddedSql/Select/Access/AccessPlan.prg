@@ -191,7 +191,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         IF SqlTemporaryIndexStore.Enabled .AND. selection:FullCandidate .AND. correlation != NULL .AND. ;
            correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
-           wherePlan:IndexRange == NULL .AND. !SqlEngine.HasUnorderedTop(selectCtx)
+           wherePlan:IndexRange == NULL .AND. !SqlQueryFacts.HasUnorderedTop(selectCtx)
             selection:Bitmap := SqlTemporaryFilter.Prepare(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF selection:Bitmap != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap

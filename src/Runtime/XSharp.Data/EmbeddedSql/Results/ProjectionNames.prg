@@ -170,7 +170,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF context == NULL
             RETURN fields
         ENDIF
-        IF !ContainsWildcardSelection(context:SelectList)
+        IF !SqlQueryFacts.ContainsWildcardSelection(context:SelectList)
             IF context:FieldSelectionList != NULL
                 VAR expressions := List<SqlExpressionContext>{context:FieldSelectionList:Count}
                 VAR aliases := List<STRING>{context:FieldSelectionList:Count}

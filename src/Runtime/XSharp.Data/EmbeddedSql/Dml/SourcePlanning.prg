@@ -65,9 +65,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeDmlSources(query AS FoxSelectContext, target AS IRdd, ;
         aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
-        IF !RuntimeState.Optimize .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query) .OR. ;
+        IF !SqlOptimizationEligibility.CanOptimize() .OR. query:HasNestedJoinGroups .OR. SqlQueryFacts.HasOuterJoin(query) .OR. ;
            !SqlSourceStability.IsStableProbeSource(target) .OR. ;
-           !SqlJoinCandidates.StableJoinSources(query) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
+           !SqlSourceStability.AreStableProbeSources(query:TableList) .OR. (target IS IDbWriteRules VAR rules .AND. rules:HasWriteRules)
             RETURN FALSE
         ENDIF
         IF update != NULL
@@ -165,7 +165,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         sources:Context := sourceContext
         sources:TargetIndex := targetInfo:TargetSourceIndex
         sources:Rdds := SqlWorkarea.ResolveRdds(sourceContext:TableList)
-        IF HasOuterJoin(sourceContext)
+        IF SqlQueryFacts.HasOuterJoin(sourceContext)
             sources:OuterState := SqlOuterJoinRuntimeState.Create(sourceContext, sources:TargetIndex, NULL)
         ENDIF
 

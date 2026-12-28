@@ -22,7 +22,7 @@ INTERNAL STATIC CLASS SqlJoinEligibility
 
     INTERNAL STATIC METHOD CanStreamJoin(query AS FoxSelectContext, rdds AS IRdd[], scope AS SqlCorrelationScope) AS LOGIC
         // Finish ON checks before replacing an existing target or applying unordered TOP.
-        IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlEngine.HasUnorderedTop(query) .OR. scope == NULL .OR. ;
+        IF rdds:Length < 2 .OR. !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. SqlQueryFacts.HasUnorderedTop(query) .OR. scope == NULL .OR. ;
            SqlWorkarea.TryGetRdd(SqlEngine.SelectResultAlias(query)) != NULL .OR. ;
            !SqlQueryFacts.HasStableJoinExpressions(query) .OR. SqlExpressionSafety.ContainsPotentiallyVolatileExpression(query:TopExpression)
             RETURN FALSE

@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING XSharp.Data.Sql
 USING XSharp.Internal
 USING XSharp.RDD
@@ -24,6 +25,18 @@ INTERNAL STATIC CLASS SqlSourceStability
 
     INTERNAL STATIC METHOD CanIndexFields(rdd AS IRdd) AS LOGIC
         RETURN HasStableFields(rdd) .AND. IsStableProbeSource(rdd)
+
+    INTERNAL STATIC METHOD AreStableProbeSources(tables AS IList<STRING>) AS LOGIC
+        IF DbTransactionManager.CurrentLevel > 0
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN tables
+            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+            IF !IsStableProbeSource(rdd)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
 
     INTERNAL STATIC METHOD IsStableProbeSource(rdd AS IRdd) AS LOGIC
         RETURN IsStableFieldSource(rdd) .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(rdd)

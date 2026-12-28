@@ -243,7 +243,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
     // Only the execution copy follows the physical order. Keep bindings and projections logical.
     INTERNAL STATIC METHOD ApplyJoinOrder(query AS FoxSelectContext, order AS SqlJoinOrder, ;
         bundle AS SqlJoinPredicateBundle) AS FoxSelectContext
-        VAR result := SqlEngine.CopySelectBranch(query, query:TargetCursor, TRUE)
+        VAR result := SqlSelectBranch.CopySelectBranch(query, query:TargetCursor, TRUE)
         result:FromRoot := NULL
         result:TableList := List<STRING>{order:Sources:Length}
         result:SourceAliases := List<STRING>{order:Sources:Length}

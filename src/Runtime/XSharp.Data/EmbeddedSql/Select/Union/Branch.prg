@@ -48,7 +48,7 @@ INTERNAL STRUCTURE SqlUnionBranch
         longNames AS List<STRING>) AS VOID
         VAR name := SqlTemporaryNames.NewAlias("UNION")
         // The outer SELECT already materialized the first branch's derived tables.
-        VAR query := SqlEngine.CopySelectBranch(SqlUnionPlan.UnionBranchAt(plan:Query, index), name, FALSE, index > 0)
+        VAR query := SqlSelectBranch.CopySelectBranch(SqlUnionPlan.UnionBranchAt(plan:Query, index), name, FALSE, index > 0)
         IF index == 0
             query:TargetDatabase := plan:Query:TargetDatabase
         ENDIF

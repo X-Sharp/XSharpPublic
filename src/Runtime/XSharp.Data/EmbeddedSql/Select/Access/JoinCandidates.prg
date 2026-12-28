@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         VAR stable := SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan)
         VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
             tableNames:Count == 2 .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
-        VAR includeOn := hasOn .AND. adaptive .AND. SqlJoinCandidates.StableJoinSources(selectCtx) .AND. ;
+        VAR includeOn := hasOn .AND. adaptive .AND. SqlSourceStability.AreStableProbeSources(selectCtx:TableList) .AND. ;
             SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
         IF !wherePlan:HasWhereClause .AND. !includeOn
             RETURN NULL

@@ -64,7 +64,7 @@ INTERNAL STRUCTURE SqlJoinExecution
             tableNames[i + 1] := tableName
             tableRdds[i + 1] := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         NEXT
-        LOCAL hasOuter := SqlEngine.HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL hasOuter := SqlQueryFacts.HasOuterJoin(selectCtx) AS LOGIC
         VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         VAR canStream := allowStreaming .AND. SqlJoinEligibility.CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
         VAR adaptive := !physicalRecordOrder .AND. outerScope == NULL .AND. !hasOuter .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;

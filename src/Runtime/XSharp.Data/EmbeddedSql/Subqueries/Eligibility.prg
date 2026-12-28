@@ -104,7 +104,7 @@ INTERNAL STATIC CLASS SqlSubqueryEligibility
         IF !CanStopJoinedExists(query, aliases)
             subquery := NULL
         ENDIF
-        VAR branch := SqlEngine.CopySelectBranch(query, query:TargetCursor)
+        VAR branch := SqlSelectBranch.CopySelectBranch(query, query:TargetCursor)
         branch:SelectList := List<SqlExpressionContext>{}
         branch:SelectList:Add(SqlLiteralExpressionContext{} { Token := XSqlLexer{"1"}:NextToken() })
         branch:FieldSelectionList := NULL
@@ -117,7 +117,7 @@ INTERNAL STATIC CLASS SqlSubqueryEligibility
         ENDIF
         // Simple two-table joins also support lexical references in ON.
         RETURN SqlJoinEligibility.HasSafeJoinPredicates(query, aliases, ;
-            query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. SqlEngine.HasOuterJoin(query))
+            query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. SqlQueryFacts.HasOuterJoin(query))
 
     // DISTINCT, GROUP BY and UNION evaluate projections. Even a pure cast can fail.
     INTERNAL STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC

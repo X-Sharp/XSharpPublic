@@ -10,9 +10,13 @@ FUNCTION LocalAccessBenchmark(warmups AS INT, iterations AS INT) AS VOID
     MeasureLocals("read", { => ReadLocal() }, warmups, iterations)
     MeasureLocals("write", { => WriteLocal() }, warmups, iterations)
     MeasureLocals("arithmetic", { => Arithmetic() }, warmups, iterations)
+    // Each invocation enters and leaves a new memory-variable scope.
+    MeasureLocals("unused scope", { => PrivateScope(FALSE) }, warmups, iterations, 1000)
+    MeasureLocals("short read", { => ReadOnce() }, warmups, iterations, 1000)
+    MeasureLocals("private", { => PrivateScope(TRUE) }, warmups, iterations, 1000)
     RETURN
 
-STATIC FUNCTION MeasureLocals(label AS STRING, workload AS Action, warmups AS INT, iterations AS INT) AS VOID
+STATIC FUNCTION MeasureLocals(label AS STRING, workload AS Action, warmups AS INT, iterations AS INT, repetitions := 1 AS INT) AS VOID
     VAR allocated := AllocationCounter()
     VAR times := List<REAL8>{}
     VAR watch := Stopwatch{}
@@ -20,7 +24,9 @@ STATIC FUNCTION MeasureLocals(label AS STRING, workload AS Action, warmups AS IN
     FOR VAR n := 1 - warmups TO iterations
         VAR before := IIF(allocated == NULL, 0, allocated())
         watch:Restart()
-        workload()
+        FOR VAR run := 1 TO repetitions
+            workload()
+        NEXT
         watch:Stop()
         IF n > 0
             IF allocated != NULL
@@ -31,6 +37,19 @@ STATIC FUNCTION MeasureLocals(label AS STRING, workload AS Action, warmups AS IN
     NEXT
     times:Sort()
     Console.WriteLine(i"{label}: {times[(INT)(iterations / 2)]:F3} ms, {bytes / iterations} bytes per run")
+    RETURN
+
+STATIC FUNCTION ReadOnce() AS VOID
+    LOCAL counter := 42 AS INT
+    IF (INT)MemVarGet("counter") != counter
+        THROW Exception{"Unexpected counter"}
+    ENDIF
+    RETURN
+
+STATIC FUNCTION PrivateScope(createVariable AS LOGIC) AS VOID
+    IF createVariable
+        PRIVATE privateCounter
+    ENDIF
     RETURN
 
 STATIC FUNCTION OneLocal() AS VOID

@@ -36,6 +36,25 @@ PUBLIC CLASS LocalAccessTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD EmptyLevelInheritsOuterPrivate() AS VOID
+        PRIVATE outerPrivate := 17
+        VAR level := __MemVarInit()
+        TRY
+            Assert.False(XSharp.MemVar.PrivatesEnum(TRUE):MoveNext())
+            Assert.Equal(0, XSharp.MemVar.PrivatesCount(TRUE))
+            Assert.Equal(17, (INT)XSharp.MemVar.Get("outerPrivate"))
+            XSharp.MemVar.Add("outerPrivate", TRUE)
+            XSharp.MemVar.Put("outerPrivate", 42)
+            Assert.Equal(1, XSharp.MemVar.PrivatesCount(TRUE))
+            Assert.Equal(42, (INT)XSharp.MemVar.Get("OUTERPRIVATE"))
+            XSharp.MemVar.Release("outerPrivate")
+            Assert.Equal(17, (INT)XSharp.MemVar.Get("outerPrivate"))
+        FINALLY
+            __MemVarRelease(level)
+        END TRY
+        RETURN
+
+    [Fact];
     PUBLIC METHOD FailingCallClearsLocals() AS VOID
         LOCAL callerValue := 17 AS INT
         TRY

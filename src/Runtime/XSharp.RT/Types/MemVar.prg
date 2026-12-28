@@ -52,7 +52,10 @@ INTERNAL CLASS XSharp.MemVarLevel
     PRIVATE _frames AS Stack<XSharp.LocalFrame>
         // We mark MemvarLevels declared in the runtime with TRUE
     INTERNAL CONSTRUCTOR (nDepth AS INT, lSystem AS LOGIC)
-        Variables   := ConcurrentDictionary<STRING, XSharp.MemVar>{StringComparer.OrdinalIgnoreCase}
+        // Only the shared public level needs storage before its first insertion.
+        IF nDepth == -1
+            SELF:EnsureVariables()
+        ENDIF
         Depth       := nDepth
         SystemLevel := lSystem
 #ifdef DEBUG
@@ -61,35 +64,41 @@ INTERNAL CLASS XSharp.MemVarLevel
         DataSession := NULL
         RETURN
 
+    PRIVATE METHOD EnsureVariables() AS VOID
+        IF Variables == NULL
+            Variables := ConcurrentDictionary<STRING, XSharp.MemVar>{StringComparer.OrdinalIgnoreCase}
+        ENDIF
+        RETURN
+
     INTERNAL METHOD Add(variable AS XSharp.MemVar) AS VOID
+        SELF:EnsureVariables()
         variable:Level := SELF
         Variables:TryAdd(variable:Name, variable)
         RETURN
 
     INTERNAL METHOD ContainsKey(cName AS STRING) AS LOGIC
-        RETURN Variables:ContainsKey(cName)
+        RETURN SELF:TryGetValue(cName, OUT VAR _)
 
     INTERNAL METHOD TryGetValue(cName AS STRING, oMemVar OUT XSharp.MemVar) AS LOGIC
-        RETURN Variables:TryGetValue(cName, OUT oMemVar )
+        oMemVar := NULL
+        RETURN Variables != NULL .AND. Variables:TryGetValue(cName, OUT oMemVar)
 
     INTERNAL METHOD Remove(cName AS STRING) AS LOGIC
-        RETURN Variables:TryRemove(cName, out var _)
+        RETURN Variables != NULL .AND. Variables:TryRemove(cName, OUT VAR _)
 
     INTERNAL PROPERTY SELF[Name AS STRING] AS XSharp.MemVar
     GET
-        IF Variables:TryGetValue(Name, OUT VAR oMemVar)
-            RETURN oMemVar
-        ENDIF
-        RETURN NULL
+        SELF:TryGetValue(Name, OUT VAR oMemVar)
+        RETURN oMemVar
     END GET
     END PROPERTY
 
-    INTERNAL PROPERTY Keys AS ICollection<STRING> GET Variables:Keys
+    INTERNAL PROPERTY Keys AS ICollection<STRING> GET Variables?:Keys ?? System.Array.Empty<STRING>()
 
     INTERNAL METHOD Clear() AS VOID STRICT
-        Variables:Clear()
+        Variables?:Clear()
 
-    INTERNAL PROPERTY Count AS INT GET Variables:Count
+    INTERNAL PROPERTY Count AS INT GET Variables?:Count ?? 0
 
     INTERNAL METHOD SetDataSession(oNewSession as XSharp.RDD.DataSession) AS VOID
         IF oNewSession != NULL

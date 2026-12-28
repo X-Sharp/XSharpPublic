@@ -83,7 +83,6 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         // Compile grouped expressions after aggregate input sharing has finalized the slots.
         // TOP belongs to the source scope and must be checked before ORDER BY.
         IF SELF:AggregateMode
-            SELF:GroupScope := SqlGroupEvaluationScope{selectCtx, SELF:AggregationContext}
             expressionContext := SqlExpressionEvaluationContext{SELF:ChildCorrelationScope:AliasScope, ;
                 SELF:SubqueryResults, SELF:GroupScope, expressionContext:NullExtendedTables, TRUE}
         ENDIF
@@ -123,7 +122,8 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         SELF:JoinPlan := joinPlan
         SELF:AggregationContext := SqlAggregatePlanner.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
         IF SELF:AggregateMode
-            SqlAggregatePlanner.PrepareGroupCorrelations(SELF)
+            SELF:GroupScope := SqlGroupEvaluationScope{selectCtx, SELF:AggregationContext}
+            SELF:GroupScope:BindCorrelations(childCorrelationScope, SELF:SubqueryResults, tableNames, outerJoinState)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Filter:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
             SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)

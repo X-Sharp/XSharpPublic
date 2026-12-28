@@ -129,37 +129,6 @@ INTERNAL STATIC CLASS SqlAggregatePlanner
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD PrepareGroupCorrelations(state AS SqlSelectExecutionState) AS VOID
-        VAR query := state:SelectContext
-        FOREACH VAR expression IN query:SelectList
-            RegisterGroupSubqueries(state, expression)
-        NEXT
-        RegisterGroupSubqueries(state, query:HavingClause)
-        FOREACH VAR item IN query:OrderByClause
-            RegisterGroupSubqueries(state, item:Expression)
-        NEXT
-        RETURN
-
-    PRIVATE STATIC METHOD RegisterGroupSubqueries(state AS SqlSelectExecutionState, expression AS SqlExpressionContext, ;
-        inputRow := FALSE AS LOGIC) AS VOID
-        IF expression == NULL
-            RETURN
-        ENDIF
-        VAR rowScope := inputRow .OR. expression IS SqlAggregateExpressionContext
-        expression:ForEachChild({ child => RegisterGroupSubqueries(state, child, rowScope) })
-        IF expression IS SqlSubqueryExpressionContext VAR node .AND. SqlSubqueryAnalysis.HasExternalSubqueryReference(node:Subquery, state:ChildCorrelationScope)
-            IF !rowScope
-                // Duplicate and derived sources have distinct work areas only after binding.
-                VAR query := state:SelectContext
-                IF (query:GroupByItems:Count > 0 .OR. node:IsScalar()) .AND. ;
-                   SqlSubqueryAnalysis.HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
-                    THROW SqlColumnValidation.UngroupedCorrelationError()
-                ENDIF
-                state:AggregationContext:Grouping:NeedsSourcePositions := TRUE
-            ENDIF
-            state:SubqueryResults:GetOrCreate(node):Execution:GroupState := state
-        ENDIF
-        RETURN
 END CLASS
 
 END NAMESPACE

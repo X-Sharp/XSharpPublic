@@ -47,6 +47,12 @@ INTERNAL STRUCTURE SqlSubqueryStrategy
 
     INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
 
+    // UPDATE evaluates this scalar against the original key before applying SET.
+    INTERNAL METHOD TakeScalarEvaluator() AS SqlCorrelatedScalarEvaluator
+        VAR evaluator := SELF:ScalarEvaluator
+        SELF:ScalarEvaluator := NULL
+        RETURN evaluator
+
     // A decorrelated scalar may still need a cardinality check for the current outer key.
     INTERNAL METHOD HandlesRefresh(mode AS SqlSubqueryPreparationMode) AS LOGIC
         IF mode != SqlSubqueryPreparationMode.RefreshCorrelated .OR. !SELF:HasDecorrelatedEvaluator
@@ -70,14 +76,14 @@ END STRUCTURE
 
 INTERNAL STRUCTURE SqlSubqueryExecution
     INTERNAL IsPrepared AS LOGIC
-    INTERNAL GroupState AS SqlSelectExecutionState
+    INTERNAL GroupState AS SqlGroupEvaluationScope
     PRIVATE LastGroup AS SqlAggregateGroup
 
     // Aliases compile to their original expression. Refresh that node on its first
     // read in a group, or on every input row when evaluating an aggregate argument.
     INTERNAL METHOD RefreshGroup(expression AS SqlSubqueryExpressionContext) AS VOID
         VAR state := SELF:GroupState
-        VAR group := state:GroupScope:CurrentGroup
+        VAR group := state:CurrentGroup
         IF group != NULL
             IF group == SELF:LastGroup
                 RETURN
@@ -114,6 +120,16 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL StaticValues AS LOGIC
     INTERNAL Strategy AS SqlSubqueryStrategy
     INTERNAL Execution AS SqlSubqueryExecution
+
+    INTERNAL METHOD RestoreScalar(value AS USUAL, prepared := TRUE AS LOGIC) AS VOID
+        SELF:Value := value
+        SELF:Execution:IsPrepared := prepared
+        RETURN
+
+    INTERNAL METHOD RememberBinding(binding AS SqlProjectionBinding, nullable AS LOGIC) AS VOID
+        SELF:SampledBinding := binding
+        SELF:SampledNullable := nullable
+        RETURN
 END CLASS
 
 /// Per-execution storage mapping parsed subquery AST nodes to their prepared runtime results,

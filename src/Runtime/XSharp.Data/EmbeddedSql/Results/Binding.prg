@@ -96,8 +96,7 @@ INTERNAL STATIC CLASS SqlProjectionBinder
                 ENDIF
                 projection:Binding:RejectNull := !projectionNullable
                 IF result != NULL .AND. projections:Count == 1 .AND. fieldInfo != NULL
-                    result:SampledBinding := projection:Binding
-                    result:SampledNullable := projectionNullable
+                    result:RememberBinding(projection:Binding, projectionNullable)
                 ENDIF
             ELSE
                 projectionNullable := SqlNullability.IsSelectProjectionNullable(expression, effectiveAliases, nullExtendedTables)

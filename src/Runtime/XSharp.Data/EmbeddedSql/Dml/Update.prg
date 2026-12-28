@@ -154,8 +154,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         // remaining SET expression still reads fields in assignment order.
                         plan:SetScalar := analysis:ScalarSubquery
                         plan:SetResult := result
-                        plan:SetEvaluator := result:Strategy:ScalarEvaluator
-                        result:Strategy:ScalarEvaluator := NULL
+                        plan:SetEvaluator := result:Strategy:TakeScalarEvaluator()
                         assignment:NeedsSubqueryRefresh := FALSE
                     ENDIF
                 ENDIF
@@ -246,8 +245,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     SqlWriteTarget.Position(targetRdd, pending:Record)
                     IF plan:SetResult != NULL
-                        plan:SetResult:Value := pending:Scalar
-                        plan:SetResult:Execution:IsPrepared := pending:Failure == NULL
+                        plan:SetResult:RestoreScalar(pending:Scalar, pending:Failure == NULL)
                     ENDIF
                     ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
                 NEXT

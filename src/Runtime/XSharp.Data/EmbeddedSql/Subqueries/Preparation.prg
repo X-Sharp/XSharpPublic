@@ -89,8 +89,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
 
         // A miss already captured the key to store after successful execution.
         IF memo != NULL .AND. !probeFirst .AND. memo:TryGetValue(OUT key, OUT VAR memoValue)
-            result:Value := memoValue
-            result:Execution:IsPrepared := TRUE
+            result:RestoreScalar(memoValue)
             RETURN TRUE
         ENDIF
         result:Execution:IsPrepared := FALSE

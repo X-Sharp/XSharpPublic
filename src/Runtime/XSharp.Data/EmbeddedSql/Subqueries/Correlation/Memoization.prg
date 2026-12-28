@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN FALSE
         ENDIF
         FOREACH VAR derived IN query:DerivedTables:Values
-            IF !SqlInMemorySubquery.IsSimple(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
+            IF !SqlInMemoryPlanner.IsSimple(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
                !SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(derived) .OR. !SqlExpressionSafety.CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
                derived:SourceBufferingExpressions:Any({ expr => expr != NULL })
                 RETURN FALSE

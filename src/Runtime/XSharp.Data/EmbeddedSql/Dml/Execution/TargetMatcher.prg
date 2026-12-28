@@ -51,7 +51,7 @@ INTERNAL STRUCTURE SqlDmlTargetMatcher
             SELF:Record := nextRecord
             IF SqlWorkarea.PositionVisibleRecord(SELF:Target, nextRecord, SELF:_respectDeleted) .AND. ;
                IIF(SELF:_sources == NULL, SqlDmlPredicate.EvaluateDmlWhere(SELF:Target, nextRecord, SELF:_where, SELF:_plan), ;
-                   SqlDmlSourceMatches.MatchDmlSource(SELF:_sources, SELF:Target, nextRecord, SELF:_where, SELF:_plan))
+                   SELF:_sources:Match(SELF:Target, nextRecord, SELF:_where, SELF:_plan))
                 RETURN TRUE
             ENDIF
         ENDDO
@@ -62,10 +62,8 @@ INTERNAL STRUCTURE SqlDmlTargetMatcher
             SqlWriteTarget.Position(SELF:Target, SELF:Record)
         ENDIF
         RETURN
-END STRUCTURE
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD PrepareDmlTargets(clause AS SqlExpressionContext, info AS SqlDmlTargetInfo, ;
+    INTERNAL STATIC METHOD Prepare(clause AS SqlExpressionContext, info AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS SqlDmlTargetMatcher
         VAR deleting := !(plan IS SqlUpdatePlan)
         VAR target := SqlWorkarea.GetRddRequired(info:TargetArea, IIF(deleting, "DELETE target", "UPDATE target"))
@@ -89,6 +87,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             respectDeleted := SetDeleted()
         ENDIF
         RETURN SqlDmlTargetMatcher{target, count, sources, clause, plan, candidates, respectDeleted}
-END CLASS
+END STRUCTURE
 
 END NAMESPACE

@@ -167,12 +167,7 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
                 VAR tables := whereClause:GetTableDependencies(aliases)
                 firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
             ENDIF
-            IF SqlTemporaryStorage.SpillEnabled
-                sources:Lookup := SqlHashLookup{NULL}{TargetRecord := { => sources:TargetRecord }}
-                sources:Rows := SqlTupleRows{}
-            ELSE
-                sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
-            ENDIF
+            sources:GroupByTarget()
             SqlJoinExecution.ForDml(sourceContext, sources:OuterState, ;
                 { row => sources:AddRow(row, firstOnly) }, sources:Adaptive, hasVolatileExpressions)
         ELSE

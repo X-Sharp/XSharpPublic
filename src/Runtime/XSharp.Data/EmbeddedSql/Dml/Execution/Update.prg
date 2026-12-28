@@ -34,46 +34,6 @@ INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
         RETURN
 END CLASS
 
-INTERNAL STRUCTURE SqlUpdateMatch
-    INTERNAL Record AS LONG
-    INTERNAL SourceRow AS LONG[]
-    INTERNAL Scalar AS USUAL
-    INTERNAL Failure AS ExceptionDispatchInfo
-END STRUCTURE
-
-INTERNAL SEALED CLASS SqlUpdateMatches INHERIT SqlStoredRows<SqlUpdateMatch>
-    // Preparation stops at the first assignment failure. Keep that exception
-    // intact, including its stack, until the corresponding write is reached.
-    PRIVATE _failure AS ExceptionDispatchInfo
-
-    PROTECTED OVERRIDE METHOD Encode(item AS SqlUpdateMatch) AS USUAL[]
-        VAR count := item:SourceRow?:Length ?? 0
-        VAR values := USUAL[]{3 + count}
-        values[1] := item:Record
-        values[2] := item:Scalar
-        values[3] := item:Failure != NULL
-        IF item:Failure != NULL
-            SELF:_failure := item:Failure
-        ENDIF
-        FOR VAR i := 1 TO count
-            values[i + 3] := item:SourceRow[i]
-        NEXT
-        RETURN values
-
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS SqlUpdateMatch
-        VAR item := SqlUpdateMatch{}{Record := (LONG)values[1], Scalar := values[2]}
-        IF (LOGIC)values[3]
-            item:Failure := SELF:_failure
-        ENDIF
-        IF values:Length > 3
-            item:SourceRow := LONG[]{values:Length - 3}
-            FOR VAR i := 1 TO item:SourceRow:Length
-                item:SourceRow[i] := (LONG)values[i + 3]
-            NEXT
-        ENDIF
-        RETURN item
-END CLASS
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteUpdate(sCommand AS STRING) AS LOGIC
@@ -81,9 +41,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !parser:ParseUpdateStatement(OUT VAR updateContext)
             THROW SqlErrors.Create(SqlErrorCode.SyntaxError, "Could not parse UPDATE command: " + parser:Error)
         ENDIF
-        RETURN ExecuteDml(updateContext, NULL)
+        RETURN SqlDmlExecution.Execute(updateContext, NULL)
 
-    PRIVATE STATIC METHOD ExecuteUpdatePlan(updateContext AS FoxUpdateContext, targetInfo AS SqlDmlTargetInfo, ;
+END CLASS
+
+INTERNAL STATIC CLASS SqlUpdateExecution
+    INTERNAL STATIC METHOD ExecuteUpdatePlan(updateContext AS FoxUpdateContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
         VAR plan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
         SqlWriteTarget.Check(targetInfo:Target)
@@ -176,7 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ApplyUpdateRows(whereClause AS SqlExpressionContext, ;
         targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
-        VAR matcher := PrepareDmlTargets(whereClause, targetInfo, sources, aliases, plan)
+        VAR matcher := SqlDmlTargetMatcher.Prepare(whereClause, targetInfo, sources, aliases, plan)
         IF matcher:Count == 0
             RETURN 0
         ENDIF
@@ -203,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         END TRY
                     ENDIF
                     IF sources != NULL
-                        match:SourceRow := sources:MatchedRow ?? <LONG>{(LONG)sources:Rdds[1]:RecNo}
+                        match:SourceRow := sources:CaptureMatch()
                     ENDIF
                     matches:Add(match)
                     IF match:Failure != NULL

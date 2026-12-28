@@ -14,13 +14,6 @@ USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL SEALED CLASS SqlDeleteMatches INHERIT SqlStoredRows<LONG>
-    PROTECTED OVERRIDE METHOD Encode(item AS LONG) AS USUAL[]
-        RETURN <USUAL>{item}
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS LONG
-        RETURN (LONG)values[1]
-END CLASS
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteDelete(sCommand AS STRING) AS LOGIC
@@ -28,9 +21,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
             THROW Error{"Could not parse DELETE command: " + parser:Error}
         ENDIF
-        RETURN ExecuteDml(NULL, deleteContext)
+        RETURN SqlDmlExecution.Execute(NULL, deleteContext)
 
-    PRIVATE STATIC METHOD ExecuteDeletePlan(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
+END CLASS
+
+INTERNAL STATIC CLASS SqlDeleteExecution
+    INTERNAL STATIC METHOD ExecuteDeletePlan(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
         VAR plan := SqlDmlPlan{aliases, hasVolatileExpressions, whereClause}
         SqlDmlPredicate.PrepareDmlWhere(whereClause, plan, SqlDmlPredicate.DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL)))
@@ -39,7 +35,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ApplyDeleteRows(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
-        VAR matcher := PrepareDmlTargets(whereClause, targetInfo, sources, aliases, plan)
+        VAR matcher := SqlDmlTargetMatcher.Prepare(whereClause, targetInfo, sources, aliases, plan)
         IF matcher:Count == 0
             RETURN 0
         ENDIF

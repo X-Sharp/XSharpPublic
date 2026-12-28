@@ -242,6 +242,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string NIL = "_NIL";
         internal const string WrapRawExceptionVn = "._WrapRawException";
         internal const string WrapRawExceptionXs = ".WrapRawException";
+        internal const string LocalsEnter = "__LocalsEnter";
+        internal const string LocalsExit = "__LocalsExit";
         internal const string LocalPut = "__LocalPut";
         internal const string LocalGet = "__LocalGet";
         internal const string LocalsUpdated = "__LocalsUpdated";

@@ -113,7 +113,11 @@ When using a compiler built from this repository alongside an older X# installat
 
 Enable `/memvar+` to reference locals and parameters inside SQL text, including parenthesized aliases. For Vulcan projects set `<CommandLineOption>/memvar+</CommandLineOption>` because the MSBuild task skips the MemVar property for this dialect.
 
-With `/memvar+`, any method marked with `NeedsAccessToLocals` can read caller locals and parameters by name. This includes `MemVarGet()` and `MemVarPut()`. Only `NeedsAccessToLocals(TRUE)` writes changes back to the caller. A local takes precedence over a memory variable of the same name. With `/memvar-`, SELECT INTO ARRAY cannot see a same-named local and can create a memory variable instead.
+With `/memvar+`, any method marked with `NeedsAccessToLocals` can read caller locals and parameters by name. This includes `MemVarGet()` and `MemVarPut()`. A local takes precedence over a memory variable of the same name. With `/memvar-`, SELECT INTO ARRAY cannot see a same-named local and can create a memory variable instead.
+
+With a matching compiler and runtime, marked calls normally see live values. Writes through `NeedsAccessToLocals(TRUE)` are visible immediately, including to callbacks, and survive a later exception. With `NeedsAccessToLocals(FALSE)`, assignments by name are visible only within that call. Mutating a referenced object still affects the object.
+
+The compiler keeps the previous snapshot behavior for older runtimes and calls where it cannot safely capture all variables, including calls with a `REF` parameter in scope. In that case writable calls copy changes back only on normal return.
 
 User `#translate` and `#xtranslate` rules run before SQL commands capture their text. Existing `#include "EmbeddedSql.xh"` directives remain valid. Procedural database commands take precedence over the shared SQL rules. Use `CustomDefs.xh` or later UDCs to override them. Projects using `/nostddefs` can include the SQL header explicitly.
 

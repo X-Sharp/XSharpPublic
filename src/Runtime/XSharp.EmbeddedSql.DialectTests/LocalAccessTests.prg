@@ -59,6 +59,86 @@ PUBLIC CLASS LocalAccessTests
     PRIVATE STATIC METHOD HasCallerValue(unused AS INT) AS LOGIC
         RETURN XSharp.MemVar.TryGet("callerValue", OUT VAR _)
 
+    [Fact];
+    PUBLIC METHOD LiveWriteSurvivesFailure() AS VOID
+        VAR callerValue := 17
+        TRY
+            WriteAndFail({ => callerValue })
+            Assert.Fail("Expected the helper to throw")
+        CATCH ex AS InvalidOperationException
+            Assert.Equal("42", ex:Message)
+        END TRY
+        Assert.Equal(42, callerValue)
+        Assert.False(XSharp.MemVar.TryGet("callerValue", OUT VAR _))
+        RETURN
+
+    [NeedsAccessToLocals(TRUE)];
+    PRIVATE STATIC METHOD WriteAndFail(readBack AS Func<INT>) AS VOID
+        XSharp.MemVar.Put("CALLERVALUE", 42)
+        THROW InvalidOperationException{readBack():ToString()}
+
+    [Fact];
+    PUBLIC METHOD NestedCallerRestoresOuterScope() AS VOID
+        LOCAL callerValue := 5 AS INT
+        CheckNested()
+        Assert.Equal(7, callerValue)
+        RETURN
+
+    [NeedsAccessToLocals(TRUE)];
+    PRIVATE STATIC METHOD CheckNested() AS VOID
+        LOCAL callerValue := 99 AS INT
+        Assert.Equal(5, (INT)XSharp.MemVar.Get("callerValue"))
+        Assert.Equal(99, ReadAndChangeLocal("callerValue"))
+        Assert.Equal(99, callerValue)
+        Assert.Equal(5, (INT)XSharp.MemVar.Get("callerValue"))
+        XSharp.MemVar.Put("callerValue", 7)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD LiveLoopAndReceiver() AS VOID
+        LOCAL callerValue := 1 AS INT
+        FOR VAR indexValue := 1 TO 3
+            Assert.Equal(indexValue, (INT)MemVarGet("indexValue"))
+            MemVarPut("callerValue", callerValue + indexValue)
+        NEXT
+        Assert.Equal(7, callerValue)
+        Assert.Same(SELF, (OBJECT)MemVarGet("THIS"))
+        Assert.Same(SELF, (OBJECT)MemVarGet("SELF"))
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD RefParameterUsesSnapshot() AS VOID
+        LOCAL inputValue := 1 AS INT
+        WithReference(REF inputValue)
+        Assert.Equal(42, inputValue)
+        RETURN
+
+    PRIVATE STATIC METHOD WithReference(inputValue REF INT) AS VOID
+        LOCAL callerValue := 17 AS INT
+        TRY
+            WriteAndFail({ => callerValue })
+            Assert.Fail("Expected the helper to throw")
+        CATCH ex AS InvalidOperationException
+            Assert.Equal("17", ex:Message)
+        END TRY
+        Assert.Equal(17, callerValue)
+        MemVarPut("inputValue", 42)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CallbackChangesAreVisibleByName() AS VOID
+        LOCAL callerValue := 17 AS INT
+        ChangeDuringRead({ => callerValue := 23 })
+        Assert.Equal(23, callerValue)
+        RETURN
+
+    [NeedsAccessToLocals(FALSE)];
+    PRIVATE STATIC METHOD ChangeDuringRead(change AS Action) AS VOID
+        Assert.Equal(17, (INT)XSharp.MemVar.Get("callerValue"))
+        change()
+        Assert.Equal(23, (INT)XSharp.MemVar.Get("callerValue"))
+        RETURN
+
     PRIVATE STATIC METHOD UpdateShadowingLocal() AS INT
         LOCAL callerValue := 17 AS INT
         Assert.Equal(17, (INT)MemVarGet("callerValue"))

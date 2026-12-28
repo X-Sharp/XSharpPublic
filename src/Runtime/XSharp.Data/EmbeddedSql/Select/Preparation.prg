@@ -126,7 +126,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             SELF:GroupScope:BindCorrelations(childCorrelationScope, SELF:SubqueryResults, tableNames, outerJoinState)
         ENDIF
         IF wherePlan:HasWhereClause .AND. wherePlan:Filter:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
-            SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
+            SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:Destination:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         SELF:AccessPlan := SqlSelectAccessPlanner.Prepare(SELF, aliasScope, multiTableWhereCandidates)
         RETURN
@@ -177,7 +177,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         SELF:SubqueryResults := subqueryResults
         SELF:HavingNeedsSubqueryRefresh := havingNeedsRefresh
         VAR outputPlan := SELF:OutputPlan
-        outputPlan:Writer:FieldList := fieldList
+        outputPlan:Writer:Schema := SqlResultSchema{fieldList}
         outputPlan:Projections := projections
         outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         SELF:PrepareSelectInput(aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
@@ -188,7 +188,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             subquery := NULL
         ENDIF
         IF subquery == NULL
-            outputPlan:Writer:CaptureSubquery(SELF:SubqueryOutput, projections)
+            outputPlan:Writer:Capture:Bind(fieldList, SELF:SubqueryOutput, projections)
         ENDIF
         IF subquery == NULL .AND. !outputPlan:HasDynamicProjections
             outputPlan:Writer:Create()

@@ -140,7 +140,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
             // Charge the row and its arrays once, then each projected value. Small sorts can
             // afford wide rows, but retaining several MiB can outweigh extra index visits.
             VAR width := 64
-            FOREACH VAR field IN output:Writer:FieldList
+            FOREACH VAR field IN output:Writer:Schema:FieldList
                 width += 16 + field:Width
             NEXT
             VAR retained := (INT64)width * matches

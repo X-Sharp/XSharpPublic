@@ -34,7 +34,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
            !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
             indexedOrder := SqlOrderedAccess.PrepareOrderedAccess(state, aliasScope)
             IF indexedOrder != NULL .AND. indexedOrder:VisitLimit > 0
-                IF subquery == NULL .AND. outputPlan:Writer:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
+                IF subquery == NULL .AND. outputPlan:Writer:Destination:OriginalTarget == NULL .AND. TryAdaptiveTop(state, indexedOrder)
                     RETURN SqlOrderedOutcome.TopBuffered
                 ENDIF
                 indexedOrder := NULL

@@ -52,7 +52,7 @@ INTERNAL STRUCTURE SqlSubqueryCollector
                 THROW SqlErrors.MultipleScalarRows()
             ENDIF
             result:Value := SELF:_first
-            result:ResultFieldDefinition := output:Writer:FieldList[1]
+            result:ResultFieldDefinition := output:Writer:Schema:FieldList[1]
         ENDIF
         RETURN
 

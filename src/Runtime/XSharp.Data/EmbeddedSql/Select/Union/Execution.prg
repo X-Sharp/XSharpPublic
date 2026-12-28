@@ -28,14 +28,15 @@ INTERNAL STATIC CLASS SqlUnionExecution
                 branches[index + 1]:Execute(plan, index, outerScope, longNames)
                 collector:Collect(REF branches[index + 1], index)
             NEXT
-            VAR writer := SqlResultWriter{}{FieldList := collector:Fields, ResultTable := plan:ResultAlias, ;
-                WriteAlias := plan:ResultAlias, OriginalCursor := plan:Original}
+            VAR writer := SqlResultWriter{}
+            writer:Schema := SqlResultSchema{collector:Fields}
+            writer:Destination:Bind(plan:ResultAlias, plan:Original, FALSE)
             writer:Create()
-            result := writer:WriteCursor
+            result := writer:Destination:WriteCursor
             VAR rdd := writer:WriteRdd
             SqlCursorSchema.ApplyFieldNames(rdd, collector:Fields)
             IF plan:Capture
-                writer:CaptureSubquery(subquery)
+                writer:Capture:Bind(collector:Fields, subquery)
             ENDIF
             collector:WriteRows(writer, branches, longNames)
             SqlWorkarea.SelectAreaFast(rdd:Area)

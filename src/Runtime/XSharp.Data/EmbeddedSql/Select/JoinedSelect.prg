@@ -23,7 +23,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR outerScope := SELF:_outerScope
         VAR source := SELF:SelectContext
         VAR inheritedNullTables := outerScope?:BuildInheritedNullExtendedTables(source:TableList)
-        VAR resultAlias := SELF:OutputPlan:Writer:ResultTable
+        VAR resultAlias := SELF:OutputPlan:Writer:Destination:ResultTable
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
             VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}

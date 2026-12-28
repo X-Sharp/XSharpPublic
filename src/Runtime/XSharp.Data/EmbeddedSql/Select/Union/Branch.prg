@@ -54,14 +54,14 @@ INTERNAL STRUCTURE SqlUnionBranch
         ENDIF
         VAR output := IIF(plan:Capture, SqlSelectOutputPlan{}, NULL)
         IF output != NULL
-            output:Writer:UnionBranch := TRUE
+            output:Writer:Capture := SqlSubqueryValueCapture{TRUE}
         ENDIF
         VAR options := SqlNestedSelectOptions{}{ OuterScope := outerScope, Nested := TRUE, ;
             LongNames := IIF(index == 0, longNames, NULL), UnionOutput := output }
         TRY
             SELF:Cursor := SqlNestedSelectExecution.Execute(query, name, options)
         FINALLY
-            SELF:Raw := output?:Writer:RawValues
+            SELF:Raw := output?:Writer:Capture:RawValues
         END TRY
         RETURN
 

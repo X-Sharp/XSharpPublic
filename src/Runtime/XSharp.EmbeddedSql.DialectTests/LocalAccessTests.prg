@@ -55,6 +55,25 @@ PUBLIC CLASS LocalAccessTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD UnusedScopePreservesParentSession() AS VOID
+        VAR original := RuntimeState.DataSession
+        VAR owner := SessionOwner{}
+        TRY
+            VAR parent := __MemVarInit(owner)
+            TRY
+                VAR child := __MemVarInit()
+                __MemVarRelease(child)
+                Assert.Same(owner:DataSession, RuntimeState.DataSession)
+            FINALLY
+                __MemVarRelease(parent)
+            END TRY
+            Assert.Same(original, RuntimeState.DataSession)
+        FINALLY
+            XSharp.RDD.DataSession.Close(owner:DataSession)
+        END TRY
+        RETURN
+
+    [Fact];
     PUBLIC METHOD FailingCallClearsLocals() AS VOID
         LOCAL callerValue := 17 AS INT
         TRY
@@ -204,5 +223,9 @@ PUBLIC CLASS LocalAccessTests
     PRIVATE STATIC METHOD FailWithLocal() AS VOID
         Assert.True(XSharp.MemVar.TryGet("callerValue", OUT VAR value))
         THROW InvalidOperationException{value:ToString()}
+END CLASS
+
+INTERNAL SEALED CLASS SessionOwner IMPLEMENTS XSharp.IDataSession
+    PUBLIC PROPERTY DataSession AS XSharp.RDD.DataSession AUTO := XSharp.RDD.DataSession{"Local access test"}
 END CLASS
 END NAMESPACE

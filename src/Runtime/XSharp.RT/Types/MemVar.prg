@@ -369,12 +369,13 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
 
     /// <include file="XSharp.RT.Docs.xml" path="doc/MemVar.ReleasePrivates/*" />
     STATIC METHOD ReleasePrivates(nLevel AS INT) AS LOGIC
-        var current := CheckCurrent()
-        current:RestoreDataSession()
-        DO WHILE MemVarLevels:Count > 0 .AND. MemVarLevels:Peek():Depth >= nLevel
-            MemVarLevels:Pop()
+        // An unused scope has no level. Leave any enclosing session in place.
+        VAR state := Info
+        VAR levels := state:Levels
+        DO WHILE levels:Count > 0 .AND. levels:Peek():Depth >= nLevel
+            levels:Pop():RestoreDataSession()
         ENDDO
-        Depth --
+        state:Depth--
         RETURN TRUE
 
 

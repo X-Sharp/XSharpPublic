@@ -130,8 +130,6 @@ INTERNAL STATIC CLASS SqlInMemoryPlanner
         ENDIF
 
         LOCAL wherePlan := NULL AS SqlExpressionPlan
-        LOCAL probeAliases := NULL AS SqlAliasScope
-        LOCAL innerBitmap := NULL AS RecordBitmap
         IF query:WhereClause != NULL
             TRY
                 wherePlan := SqlExpressionExecutor.CompilePredicate(query:WhereClause, evalContext)
@@ -141,34 +139,9 @@ INTERNAL STATIC CLASS SqlInMemoryPlanner
                 ENDIF
                 RETURN FALSE
             END TRY
-            IF stable .AND. aggContext?:Direct:MinMaxField != NULL .AND. !aggContext:Direct:HasCount
-                aggContext:DirectAccess:IndexRange := SqlOrderedAccess.TrySelectRange(query, aliasScope, wherePlan, innerRdd, ;
-                    aggContext:Direct:MinMaxField, TRUE, OUT aggContext:OrderedProbe)
-                IF aggContext:OrderedProbe?:IsTrial == TRUE
-                    probeAliases := aliasScope
-                ENDIF
-            ENDIF
-            LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
-            IF stable .AND. recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
-               aggContext?:DirectAccess:IndexRange == NULL .AND. probeAliases == NULL
-                VAR candidate := SqlExpressionSafety.CandidatePredicate(query:WhereClause, aliasScope, NULL, TRUE)
-                VAR selection := SqlSelectBitmap.Prepare(query, candidate, aliasScope, innerTable, innerRdd, wherePlan, ;
-                    IIF(aggContext == NULL, SqlDirectAggregatePlan{}, aggContext:Direct), aggContext?:OrderedProbe)
-                IF selection:Kind == SqlSelectBitmapKind.DirectCount
-                    aggContext:DirectAccess := selection:Aggregate
-                ENDIF
-                wherePlan := selection:Residual
-                IF selection:IsExact .AND. aggContext != NULL
-                    aggContext:DirectAccess:ExactBitmap := selection:Bitmap
-                ENDIF
-                IF selection:Bitmap != NULL .AND. !selection:Bitmap:IsAllMatch()
-                    innerBitmap := selection:Bitmap
-                ENDIF
-            ENDIF
         ENDIF
 
         plan := SqlInMemorySubqueryPlan{} { ;
-            ProbeAliases := probeAliases, ;
             InnerTable := innerTable, ;
             BoundSource := IIF(evalContext:DirectFieldScope != NULL, innerRdd, NULL), ;
             WherePlan := wherePlan, ;
@@ -180,8 +153,10 @@ INTERNAL STATIC CLASS SqlInMemoryPlanner
             CanStopEarly := (kind == SqlInMemorySubqueryKind.Exists .OR. ;
                 (kind == SqlInMemorySubqueryKind.Scalar .AND. aggContext == NULL .AND. ;
                  SqlExpressionSafety.SafeOperandType(query:SelectList[0], aliasScope) != NULL)) .AND. ;
-                SqlExpressionSafety.IsSafeEarlyExitPredicate(query:WhereClause, aliasScope), ;
-            InnerBitmap := innerBitmap }
+                SqlExpressionSafety.IsSafeEarlyExitPredicate(query:WhereClause, aliasScope) }
+        IF query:WhereClause != NULL
+            plan:PrepareAccess(query, aliasScope, innerRdd, stable)
+        ENDIF
         RETURN TRUE
 END CLASS
 

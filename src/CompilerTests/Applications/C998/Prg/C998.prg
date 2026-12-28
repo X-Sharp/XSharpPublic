@@ -1,6 +1,6 @@
-﻿// 998. FoxPro CALCULATE: SUM, AVG, CNT, MAX, MIN, STD, VAR and NPV, with FOR, WHILE, NEXT, TO ARRAY and IN.
+// 998. FoxPro CALCULATE: SUM, AVG, CNT, MAX, MIN, STD, VAR and NPV, with FOR, WHILE, NEXT, TO ARRAY and IN.
 // Expected values from VFP 9.
-
+#pragma warnings(9073, off)
 #pragma options("allowdot", enable)
 #pragma options("lb", enable)
 #pragma options("memvar", enable)
@@ -21,18 +21,18 @@ FUNCTION Start() AS VOID
     APPEND BLANK
     REPLACE N WITH 40, D WITH 2023.12.31, C WITH "cc", Y WITH $3
 
-    CALCULATE SUM(n), AVG(n), CNT(), MAX(n), MIN(n), STD(n), VAR(n) TO nSum, nAvg, nCnt, nMax, nMin, nStd, nVar
+    CALCULATE SUM(n), AVG(n), CNT(), Max(n), Min(n), STD(n), VAR(n) TO nSum, nAvg, nCnt, nMax, nMin, nStd, nVar
     xAssert( nSum == 70 .AND. nCnt == 3 .AND. nMax == 40 .AND. nMin == 10 )
     xAssert( Abs(nAvg - 23.3333333333) < 0.000001 )
     xAssert( Abs(nStd - 12.4721912892) < 0.000001 .AND. Abs(nVar - 155.5555555556) < 0.000001 )
     xAssert( _TALLY == 3 .AND. EOF() )
 
-    CALCULATE MAX(d), MAX(c), MIN(c), SUM(y), AVG(y) TO dMax, cMax, cMin, ySum, yAvg
+    CALCULATE Max(d), Max(c), Min(c), SUM(y), AVG(y) TO dMax, cMax, cMin, ySum, yAvg
     xAssert( dMax == 2024.03.01 .AND. AllTrim(cMax) == "cc" .AND. AllTrim(cMin) == "aa" )
     xAssert( ValType(ySum) == "Y" .AND. ySum == $7 .AND. ValType(yAvg) == "Y" )
 
     // empty scope: blank value of the type, _TALLY 0
-    CALCULATE SUM(n), AVG(n), CNT(), MAX(d), SUM(y) FOR n > 100 TO nSum, nAvg, nCnt, dMax, ySum
+    CALCULATE SUM(n), AVG(n), CNT(), Max(d), SUM(y) FOR n > 100 TO nSum, nAvg, nCnt, dMax, ySum
     xAssert( nSum == 0 .AND. nAvg == 0 .AND. nCnt == 0 .AND. _TALLY == 0 )
     xAssert( ValType(dMax) == "D" .AND. Empty(dMax) .AND. ValType(ySum) == "Y" )
 
@@ -48,7 +48,7 @@ FUNCTION Start() AS VOID
     xAssert( nCnt == 2 .AND. RecNo() == 3 .AND. _TALLY == 2 )
 
     // NULL values are ignored, CNT() counts the records; MAX() of NULL values only is .NULL.
-    CALCULATE SUM(IIF(n > 15, .NULL., n)), AVG(IIF(n > 15, .NULL., n)), MAX(IIF(n > 0, .NULL., n)), CNT() TO nSum, nAvg, uNull, nCnt
+    CALCULATE SUM(IIF(n > 15, .NULL., n)), AVG(IIF(n > 15, .NULL., n)), Max(IIF(n > 0, .NULL., n)), CNT() TO nSum, nAvg, uNull, nCnt
     xAssert( nSum == 10 .AND. nAvg == 10 .AND. IsNull(uNull) .AND. nCnt == 3 )
 
     // TO ARRAY: the array is enlarged when needed, other elements are kept

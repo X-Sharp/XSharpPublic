@@ -35,22 +35,27 @@ INTERNAL ENUM SqlSelectAccessFallbackReason
     MEMBER NoSelectiveCandidates := 6
 END ENUM
 
-INTERNAL CLASS SqlSelectAccessPlan
-    INTERNAL RowSource AS ISqlSelectRowSource
-    INTERNAL RequiresWhereEvaluation AS LOGIC
-    INTERNAL ExactBitmap AS RecordBitmap
-    INTERNAL CandidateStrategy AS SqlSelectCandidateStrategy
-    INTERNAL FallbackReason AS SqlSelectAccessFallbackReason
+INTERNAL STRUCTURE SqlSelectAccessPlan
+    INTERNAL INITONLY RowSource AS ISqlSelectRowSource
+    INTERNAL INITONLY RequiresWhereEvaluation AS LOGIC
+    INTERNAL INITONLY ExactBitmap AS RecordBitmap
+    INTERNAL INITONLY CandidateStrategy AS SqlSelectCandidateStrategy
+    INTERNAL INITONLY FallbackReason AS SqlSelectAccessFallbackReason
 
     INTERNAL CONSTRUCTOR(rowSource AS ISqlSelectRowSource, requiresWhereEvaluation AS LOGIC, ;
         candidateStrategy AS SqlSelectCandidateStrategy, ;
-        fallbackReason AS SqlSelectAccessFallbackReason)
+        fallbackReason AS SqlSelectAccessFallbackReason, exactBitmap := NULL AS RecordBitmap)
+        SELF:ExactBitmap := exactBitmap
         SELF:RowSource := rowSource
         SELF:RequiresWhereEvaluation := requiresWhereEvaluation
         SELF:CandidateStrategy := candidateStrategy
         SELF:FallbackReason := fallbackReason
         RETURN
-END CLASS
+
+    INTERNAL METHOD WithRows(rows AS ISqlSelectRowSource, covered := FALSE AS LOGIC) AS SqlSelectAccessPlan
+        RETURN SqlSelectAccessPlan{rows, SELF:RequiresWhereEvaluation .AND. !covered, ;
+            SELF:CandidateStrategy, SELF:FallbackReason, SELF:ExactBitmap}
+END STRUCTURE
 
 /// A trial owns candidate data until the row source and residual predicate are committed together.
 INTERNAL STRUCTURE SqlAccessSelection
@@ -81,8 +86,8 @@ INTERNAL STRUCTURE SqlAccessSelection
     INTERNAL METHOD Finish(rows AS ISqlSelectRowSource, state AS SqlSelectExecutionState) AS SqlSelectAccessPlan
         // Ordinary bitmaps prune candidates. Only exact coverage or an OR source can remove WHERE.
         VAR requiresWhere := state:WherePlan:HasWhereClause .AND. !SELF:Exact .AND. SELF:OrSeed == NULL
-        RETURN SqlSelectAccessPlan{rows, requiresWhere, SELF:Strategy, SELF:Fallback(state)} { ;
-            ExactBitmap := IIF(SELF:Exact, SELF:Bitmap, NULL) }
+        RETURN SqlSelectAccessPlan{rows, requiresWhere, SELF:Strategy, SELF:Fallback(state), ;
+            IIF(SELF:Exact, SELF:Bitmap, NULL) }
 
     PRIVATE METHOD Fallback(state AS SqlSelectExecutionState) AS SqlSelectAccessFallbackReason
         IF SELF:Exact .OR. SELF:Strategy != SqlSelectCandidateStrategy.Unfiltered

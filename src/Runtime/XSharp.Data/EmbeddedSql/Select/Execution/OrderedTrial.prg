@@ -40,7 +40,10 @@ INTERNAL STATIC CLASS SqlOrderedExecution
                 indexedOrder := NULL
             ENDIF
             IF indexedOrder == NULL .AND. SqlTemporaryIndexStore.Enabled .AND. subquery == NULL
-                accessPlan:RowSource := SqlTemporaryOrder.Prepare(state, aliasScope) ?? accessPlan:RowSource
+                VAR temporary := SqlTemporaryOrder.Prepare(state, aliasScope)
+                IF temporary != NULL
+                    state:AccessPlan := accessPlan:WithRows(temporary)
+                ENDIF
             ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
                 bounded := TRUE
@@ -48,10 +51,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         ENDIF
         outputPlan:Collector:Configure(outputPlan, state:SelectContext:OrderByClause, indexedOrder != NULL, bounded)
         IF indexedOrder != NULL
-            accessPlan:RowSource := indexedOrder
-            IF indexedOrder:Bounds != NULL
-                accessPlan:RequiresWhereEvaluation := FALSE
-            ENDIF
+            state:AccessPlan := accessPlan:WithRows(indexedOrder, indexedOrder:Bounds != NULL)
             SqlOptimizationDiagnostics.RecordOrderedPlan(indexedOrder, outputPlan:Collector:BufferRows, FALSE)
         ENDIF
         RETURN outcome
@@ -61,8 +61,6 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         IF rows == NULL .OR. state:OutputPlan:HasDynamicProjections
             RETURN FALSE
         ENDIF
-        VAR scan := state:AccessPlan:RowSource
-        state:AccessPlan:RowSource := rows
         state:OutputPlan:Collector:BeginTrial()
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
@@ -70,11 +68,11 @@ INTERNAL STATIC CLASS SqlOrderedExecution
             RETURN !rows:Abandoned
         })
         IF !success
-            state:AccessPlan:RowSource := scan
             state:OutputPlan:Collector:DiscardTrial()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF
+        state:AccessPlan := state:AccessPlan:WithRows(rows)
         SqlOptimizationDiagnostics.RecordOrderedPlan(rows, TRUE, TRUE)
         RETURN TRUE
 

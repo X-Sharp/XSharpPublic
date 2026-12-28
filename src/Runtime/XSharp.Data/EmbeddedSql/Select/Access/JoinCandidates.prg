@@ -23,7 +23,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         aliasScope AS SqlAliasScope) AS SqlMultiTableWhereCandidates
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
            wherePlan:NeedsPerRowSubqueryRefresh .OR. hasOuterJoin .OR. ;
-           (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
+           outerJoinState != NULL
             RETURN NULL
         ENDIF
 

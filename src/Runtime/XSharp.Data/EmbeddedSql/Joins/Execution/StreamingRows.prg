@@ -86,6 +86,9 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         ENDIF
         VAR prefix := SqlSelectOuterRows{SELF:_query:TableList, SELF:_state, rows, SELF:_rightIndex, ;
             IIF(rows:Count == limit, SELF:_left, NULL)}
+        IF rows:Count < limit
+            SqlJoinResult.Release(REF SELF:_left)
+        ENDIF
         SELF:_left := prefix
         RETURN prefix
 

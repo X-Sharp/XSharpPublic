@@ -408,7 +408,7 @@ Direct subqueries bypass cursor publication. [`SqlSubqueryCollector.Complete`](S
 
 ### Joins and subqueries
 
-[`ExecuteJoinedSelect`](Select/JoinedSelect.prg) handles outer joins, nested join groups and eligible flat hash joins. It calls [`SqlJoinExecution.ForSelect`](Joins/Execution/OuterRows.prg), which can prepare materialized rows or a streaming source. A prepared source owns its ON checks. Evaluating them again in the general row loop could repeat user code.
+[`ExecuteJoinedSelect`](Select/JoinedSelect.prg) handles outer joins, nested join groups and eligible flat hash joins. It calls [`SqlJoinExecution.ForSelect`](Joins/Execution/OuterRows.prg), which can prepare materialized rows or a streaming source. [The join result](Joins/Execution/JoinResult.prg) owns the source until the scan takes it. A prepared source owns its ON checks. Evaluating them again in the general row loop could repeat user code.
 
 [Predicate binding](Joins/Planning/Predicates.prg) compiles ON once and retains expressions that need correlated refresh. [`SqlJoinStep`](Joins/Execution/JoinStep.prg) records a match as soon as ON succeeds. A later WHERE rejection cannot turn that pair into an unmatched outer row. [Streaming eligibility](Joins/Planning/StreamingEligibility.prg) excludes ON checks that require correlated refresh or [work area snapshots](Joins/Positioning/JoinSnapshot.prg).
 

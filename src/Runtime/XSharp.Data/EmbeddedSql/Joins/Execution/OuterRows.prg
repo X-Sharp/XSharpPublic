@@ -23,25 +23,24 @@ INTERNAL STRUCTURE SqlJoinExecution
     INTERNAL Emit AS Action<LONG[]>
 
     INTERNAL STATIC METHOD ForSelect(query AS FoxSelectContext, state AS SqlOuterJoinRuntimeState, ;
-        outerScope AS SqlCorrelationScope, stream AS LOGIC, volatileExpressions AS LOGIC) AS SqlTupleRows
+        outerScope AS SqlCorrelationScope, stream AS LOGIC, volatileExpressions AS LOGIC) AS SqlJoinResult
         VAR execution := SqlJoinExecution{}
         RETURN execution:Build(query, state, outerScope, stream, volatileExpressions, TRUE)
 
     INTERNAL STATIC METHOD ForDml(query AS FoxSelectContext, state AS SqlOuterJoinRuntimeState, ;
         consume AS Action<LONG[]>, adaptive AS LOGIC, volatileExpressions AS LOGIC) AS SqlTupleRows
         VAR execution := SqlJoinExecution{}{PhysicalRecordOrder := TRUE, DmlCandidates := adaptive, Emit := consume}
-        RETURN execution:Build(query, state, NULL, FALSE, volatileExpressions, FALSE)
+        RETURN execution:Build(query, state, NULL, FALSE, volatileExpressions, FALSE):Tuples
 
-    PRIVATE METHOD Retry(written AS FoxSelectContext, state AS SqlOuterJoinRuntimeState) AS SqlTupleRows
+    PRIVATE METHOD Retry(written AS FoxSelectContext, state AS SqlOuterJoinRuntimeState) AS SqlJoinResult
         // No rows have escaped. Rebind the original order once without speculation.
         RETURN SELF:Build(written, state, NULL, TRUE, FALSE, FALSE)
 
     PRIVATE METHOD Build(selectCtx AS FoxSelectContext, runtimeState AS SqlOuterJoinRuntimeState, ;
-        outerScope AS SqlCorrelationScope, allowStreaming AS LOGIC, hasVolatileExpressions AS LOGIC, allowReorder AS LOGIC) AS SqlTupleRows
+        outerScope AS SqlCorrelationScope, allowStreaming AS LOGIC, hasVolatileExpressions AS LOGIC, allowReorder AS LOGIC) AS SqlJoinResult
         VAR physicalRecordOrder := SELF:PhysicalRecordOrder
-        LOCAL rows := SqlTupleRows{} AS SqlTupleRows
         IF selectCtx:TableList:Count == 0
-            RETURN rows
+            RETURN SqlJoinResult{}{Tuples := SqlTupleRows{}}
         ENDIF
         IF selectCtx:Joins:Count != selectCtx:TableList:Count - 1
             THROW Error{"JOIN execution requires an ordered FROM source list"}
@@ -60,35 +59,45 @@ INTERNAL STRUCTURE SqlJoinExecution
         IF plan == NULL
             RETURN SELF:Retry(selectCtx, runtimeState)
         ENDIF
-        RETURN SELF:RunFlat(plan, selectCtx, REF rows)
+        RETURN SELF:RunFlat(plan, selectCtx)
 
-    PRIVATE METHOD RunFlat(plan AS SqlFlatJoinPlan, written AS FoxSelectContext, rows REF SqlTupleRows) AS SqlTupleRows
+    PRIVATE METHOD RunFlat(plan AS SqlFlatJoinPlan, written AS FoxSelectContext) AS SqlJoinResult
         VAR runtimeState := plan:State
         VAR order := plan:Order
-        VAR input := SqlFlatJoin.Traverse(plan, REF rows, SELF)
-        IF input != NULL
-            IF order != NULL
-                IF order:Restore
-                    VAR stream := input ASTYPE IDisposable
-                    IF !SqlJoinPlanner.RestoreJoinOrder(input, written:TableList, rows, plan:Rdds[1], plan:FirstRecords)
-                        rows:Dispose()
-                        stream?:Dispose()
-                        // Nothing was emitted. Retry the original stream once, without speculation.
-                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderFallbacks)
-                        RETURN SELF:Retry(written, runtimeState)
+        VAR rows := SqlTupleRows{}
+        LOCAL input := NULL AS ISqlSelectRowSource
+        TRY
+            SqlFlatJoin.Traverse(plan, REF rows, SELF, REF input)
+            IF input != NULL
+                IF order != NULL
+                    IF order:Restore
+                        IF !SqlJoinPlanner.RestoreJoinOrder(input, written:TableList, rows, plan:Rdds[1], plan:FirstRecords)
+                            rows:Dispose()
+                            rows := NULL
+                            SqlJoinResult.Release(REF input)
+                            // Nothing was emitted. Retry the original stream once, without speculation.
+                            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderFallbacks)
+                            RETURN SELF:Retry(written, runtimeState)
+                        ENDIF
+                        SqlJoinResult.Release(REF input)
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderRestores)
+                        input := SqlSelectOuterRows{written:TableList, runtimeState, rows}
                     ENDIF
-                    stream?:Dispose()
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinOrderRestores)
-                    input := SqlSelectOuterRows{written:TableList, runtimeState, rows}
+                    SqlOptimizationDiagnostics.RecordReorder(order:Sources[1] != 1)
                 ENDIF
-                SqlOptimizationDiagnostics.RecordReorder(order:Sources[1] != 1)
+                SqlOptimizationDiagnostics.RecordStreamingJoin(plan:Names:Length)
+                RETURN SqlJoinResult{}{Source := input}
             ENDIF
-            runtimeState:OuterJoinRows := input
-            SqlOptimizationDiagnostics.RecordStreamingJoin(plan:Names:Length)
-            RETURN NULL
-        ENDIF
-        runtimeState?:ResetNullState(plan:Query:TableList)
-        RETURN rows
+            runtimeState?:ResetNullState(plan:Query:TableList)
+            RETURN SqlJoinResult{}{Tuples := rows}
+        CATCH failure AS Exception
+            // Streaming after a buffered prefix transfers the rows to the stream.
+            IF input == NULL .OR. plan:FirstStream == 0
+                rows?:Dispose()
+            ENDIF
+            SqlJoinResult.Release(REF input, failure)
+            THROW
+        END TRY
 END STRUCTURE
 
 // The flat join may start streaming after a materialized prefix. Both paths use
@@ -101,7 +110,8 @@ INTERNAL STATIC CLASS SqlFlatJoin
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD Traverse(plan AS SqlFlatJoinPlan, rows REF SqlTupleRows, execution AS SqlJoinExecution) AS ISqlSelectRowSource
+    INTERNAL STATIC METHOD Traverse(plan AS SqlFlatJoinPlan, rows REF SqlTupleRows, execution AS SqlJoinExecution, ;
+        input REF ISqlSelectRowSource) AS VOID
         VAR sourceRecords := plan:Records
         VAR firstStream := plan:FirstStream
         VAR indexed := plan:Indexed
@@ -114,7 +124,6 @@ INTERNAL STATIC CLASS SqlFlatJoin
         VAR joinBundle := plan:Predicates
         VAR runtimeState := plan:State
         VAR physicalRecordOrder := execution:PhysicalRecordOrder
-        LOCAL input := NULL AS ISqlSelectRowSource
         VAR nullableInputs := FALSE
 
         IF firstStream > 0
@@ -183,7 +192,7 @@ INTERNAL STATIC CLASS SqlFlatJoin
             rows := MaterializeJoinStep(plan, rows, joinIndex, step, lookup, rightRecords, outOfScopeTargets, ;
                 output, execution:DmlCandidates)
         NEXT
-        RETURN input
+        RETURN
 
     PRIVATE STATIC METHOD DeferredJoinStep(plan AS SqlFlatJoinPlan, input AS ISqlSelectRowSource, ;
         rightSourceIndex AS INT, rightBitmap AS RecordBitmap, canSeek AS LOGIC, prefiltered AS LOGIC) AS SqlSelectStreamingJoinRows

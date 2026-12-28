@@ -17,6 +17,8 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
+    INTERNAL PreparedJoin AS SqlJoinResult
+
     PRIVATE METHOD ExecuteJoinedSelect(workAreaSnapshot AS Dictionary<STRING,LONG>, subquery AS SqlSubqueryCursorExecution) AS VOID
         VAR outerScope := SELF:_outerScope
         VAR source := SELF:SelectContext
@@ -36,13 +38,25 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
                 runtimeState:DirectFieldScope := directScope
             ENDIF
         ENDIF
-        VAR rows := SqlJoinExecution.ForSelect(source, runtimeState, outerScope, stream, SELF:_volatile)
-        IF rows != NULL
-            runtimeState:OuterJoinRows := SqlSelectOuterRows{SELF:TableNames, runtimeState, rows}
-        ELSE
-            runtimeState:ResetNullState(source:TableList)
+        SELF:PreparedJoin := SqlJoinExecution.ForSelect(source, runtimeState, outerScope, stream, SELF:_volatile)
+        LOCAL executionFailure := NULL AS Exception
+        TRY
+            SELF:PreparedJoin:Bind(SELF:TableNames, runtimeState)
+            SELF:RunJoinedSource(source, runtimeState, subquery)
+        CATCH failure AS Exception
+            executionFailure := failure
+            THROW
+        FINALLY
+            SELF:PreparedJoin:Tuples?:Dispose()
+            SqlJoinResult.Release(REF SELF:PreparedJoin:Source, executionFailure)
+        END TRY
+        IF subquery == NULL .OR. !subquery:Result:Execution:IsPrepared
+            DbSelectArea(resultAlias)
         ENDIF
+        RETURN
 
+    PRIVATE METHOD RunJoinedSource(source AS FoxSelectContext, runtimeState AS SqlOuterJoinRuntimeState, ;
+        subquery AS SqlSubqueryCursorExecution) AS VOID
         // ON callbacks may change work areas or replace the destination. Rebind
         // after join preparation while the original source owner remains alive.
         SELF:SelectContext := source
@@ -60,9 +74,6 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         FINALLY
             SELF:SourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
-        IF subquery == NULL .OR. !subquery:Result:Execution:IsPrepared
-            DbSelectArea(resultAlias)
-        ENDIF
         RETURN
 END CLASS
 

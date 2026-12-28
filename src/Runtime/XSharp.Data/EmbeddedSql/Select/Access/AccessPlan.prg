@@ -73,7 +73,7 @@ INTERNAL STRUCTURE SqlAccessSelection
         SELF:VolatilePredicate := state:ChildCorrelationScope:HasVolatileExpressions
         SELF:Decorrelated := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
         SELF:FullCandidate := plan:HasWhereClause .AND. plan:CandidateClause == state:SelectContext:WhereClause
-        SELF:OuterRows := state:OuterJoinState?:OuterJoinRows != NULL
+        SELF:OuterRows := state:OuterJoinState != NULL
 
     INTERNAL METHOD CanPrune(plan AS SqlSelectWherePlan) AS LOGIC
         RETURN SELF:Enabled .AND. !SELF:VolatilePredicate .AND. !plan:NeedsPerRowSubqueryRefresh
@@ -207,7 +207,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         VAR wherePlan := state:WherePlan
         LOCAL rowSource AS ISqlSelectRowSource
         IF selection:OuterRows
-            rowSource := state:OuterJoinState:OuterJoinRows
+            rowSource := state:PreparedJoin:Source
         ELSEIF state:JoinPlan:Cursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, state:JoinPlan:Cursor}
         ELSEIF selection:FullCandidate .AND. ;

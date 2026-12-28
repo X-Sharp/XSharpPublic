@@ -32,7 +32,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
 
     INTERNAL METHOD MaterializeWithOrder(subquery AS SqlSubqueryCursorExecution, ;
         indexedOrder AS ISqlOrderedAccess, aggregateReady AS LOGIC) AS VOID
-        VAR scan := SqlSelectScan{SELF:AccessPlan:RowSource}
+        VAR scan := SqlSelectScan{SELF:PreparedJoin:TakeSource() ?? SELF:AccessPlan:RowSource}
         LOCAL readFailure := NULL AS Exception
         TRY
             SELF:MaterializeSelectRows(subquery, indexedOrder, aggregateReady, REF scan)

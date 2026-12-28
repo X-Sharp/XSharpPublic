@@ -115,7 +115,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR multiTableWhereCandidates := SqlSelectAccessPlanner.PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
             SELF:HasOuterJoin, outerJoinState, aliasScope)
         // The prepared join source already owns and evaluates its ON predicates.
-        VAR joinPlan := IIF(outerJoinState?:OuterJoinRows != NULL, SqlSelectJoinPlan{}, ;
+        VAR joinPlan := IIF(outerJoinState != NULL, SqlSelectJoinPlan{}, ;
             SqlJoinPlanner.PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
         SELF:WherePlan := wherePlan

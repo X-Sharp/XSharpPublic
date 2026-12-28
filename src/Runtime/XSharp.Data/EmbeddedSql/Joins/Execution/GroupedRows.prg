@@ -19,20 +19,20 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STATIC CLASS SqlGroupedJoin
     INTERNAL STATIC METHOD Build(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState, childScope AS SqlCorrelationScope, allowStreaming AS LOGIC, ;
-        emit AS Action<LONG[]>) AS SqlTupleRows
+        emit AS Action<LONG[]>) AS SqlJoinResult
         LOCAL sourceRecords := List<LONG>[]{selectCtx:TableList:Count} AS List<LONG>[]
         VAR tableRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         VAR joinBundle := SqlJoinPredicateBundle.Bind(selectCtx, runtimeState, childScope, !physicalRecordOrder)
         IF allowStreaming .AND. SqlJoinEligibility.CanStreamJoin(selectCtx, tableRdds, joinBundle:ChildScope)
-            runtimeState:OuterJoinRows := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
+            VAR source := StreamGroupedJoin(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
                 joinBundle, runtimeState)
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.StreamingGroupedJoins)
-            RETURN NULL
+            RETURN SqlJoinResult{}{Source := source}
         ENDIF
         VAR rows := BuildGroupedJoinNodeRows(selectCtx:FromRoot, selectCtx, tableRdds, sourceRecords, ;
             joinBundle, physicalRecordOrder, runtimeState, emit)
         runtimeState?:ResetNullState(selectCtx:TableList)
-        RETURN rows
+        RETURN SqlJoinResult{}{Tuples := rows}
 
     PRIVATE STATIC METHOD StreamGroupedJoin(node AS FoxSelectFromNode, query AS FoxSelectContext, ;
         rdds AS IRdd[], records AS List<LONG>[], bundle AS SqlJoinPredicateBundle, ;

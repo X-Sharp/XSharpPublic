@@ -21,7 +21,6 @@ BEGIN NAMESPACE XSharp.Data.Sql
 /// FoxSelectContext ASTs so parsed query trees remain immutable across runs.
 /// </summary>
 INTERNAL CLASS SqlOuterJoinRuntimeState
-    INTERNAL OuterJoinRows AS ISqlSelectRowSource
     INTERNAL DirectFieldScope AS SqlAliasScope
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     INTERNAL WorkAreaRecordSnapshot AS Dictionary<STRING,LONG>

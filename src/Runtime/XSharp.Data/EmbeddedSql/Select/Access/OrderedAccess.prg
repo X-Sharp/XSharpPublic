@@ -248,7 +248,7 @@ INTERNAL STATIC CLASS SqlOrderedAccess
             limit := OrderedVisitLimit(bitmap, rdd, output:MaxRecords, REF matches, output)
             IF limit == 0
                 IF output:MaxRecords <= 0 .AND. matches > 0
-                    output:Collector:OrderedRows:Capacity := matches
+                    output:Collector:Reserve(matches)
                 ENDIF
                 RETURN NULL
             ENDIF

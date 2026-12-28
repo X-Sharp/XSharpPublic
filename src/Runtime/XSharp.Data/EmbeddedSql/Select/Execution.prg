@@ -77,9 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL recordCount := 0 AS DWORD
         scan:Bind(state)
-        collector:PrepareDistinct(outputPlan, aggregateMode)
-        USING VAR rowKeys := collector:RowKeys
-        USING VAR scalarKeys := collector:ScalarKeys
+        USING VAR distinctKeys := collector:PrepareDistinct(outputPlan, aggregateMode)
         scan:SelectPrimary(tableNames)
         scan:Subquery := SqlSubqueryCollector{subquery}
 
@@ -123,35 +121,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ELSEIF subquery != NULL
             scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode
-            EmitAggregateRows(state, rowKeys)
+            collector:EmitGroups(outputPlan, ProjectSelectAggregationRows(state))
         ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD EmitAggregateRows(state AS SqlSelectExecutionState, distinctRows AS SqlKeySet) AS VOID
-        VAR outputPlan := state:OutputPlan
-        VAR writeRdd := outputPlan:Writer:WriteRdd
-        LOCAL recordCount := 0 AS DWORD
-        VAR aggregateRows := ProjectSelectAggregationRows(state)
-        IF outputPlan:Collector:BufferRows
-            IF outputPlan:Collector:TopRows == NULL
-                IF distinctRows != NULL
-                    // Compact in projection order so the first row retains its sort keys.
-                    distinctRows:Deduplicate(aggregateRows, { row => row:Values })
-                ENDIF
-                outputPlan:Collector:OrderedRows := aggregateRows
-            ENDIF
-            RETURN
-        ENDIF
-        USING VAR projected := aggregateRows
-        FOREACH VAR aggregateRow IN projected
-            IF distinctRows != NULL .AND. !distinctRows:Add(aggregateRow:Values)
-                LOOP
-            ENDIF
-            IF outputPlan:MaxRecords <= 0 .OR. recordCount < outputPlan:MaxRecords
-                outputPlan:Writer:Emit(aggregateRow:Values, 0, REF writeRdd)
-            ENDIF
-            recordCount++
-        NEXT
         RETURN
 
 END CLASS

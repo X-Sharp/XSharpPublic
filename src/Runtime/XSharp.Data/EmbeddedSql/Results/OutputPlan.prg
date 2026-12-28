@@ -19,102 +19,6 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-/// Per-execution buffers. Only a rejected or evicted row can return to the producer.
-INTERNAL SEALED PARTIAL CLASS SqlResultCollector
-    INTERNAL BufferRows AS LOGIC
-    INTERNAL OrderedRows AS SqlResultRows
-    INTERNAL TopRows AS SqlTopRows
-
-    INTERNAL RowKeys AS SqlKeySet
-    INTERNAL ScalarKeys AS SqlDistinctValues
-    PRIVATE _streamingValues AS USUAL[]
-    PRIVATE _spare AS SqlSelectResultRow
-
-    INTERNAL METHOD PrepareDistinct(plan AS SqlSelectOutputPlan, aggregateMode AS LOGIC) AS VOID
-        SELF:_streamingValues := NULL
-        SELF:_spare := NULL
-        SELF:RowKeys := NULL
-        SELF:ScalarKeys := NULL
-        IF plan:IsDistinct
-            IF !aggregateMode .AND. plan:Projections:Count == 1 .AND. !plan:HasDynamicProjections .AND. ;
-               (!SELF:BufferRows .OR. SELF:TopRows != NULL)
-                SELF:ScalarKeys := SqlDistinctValues{plan:DistinctComparer:ElementComparer}
-            ELSE
-                SELF:RowKeys := SqlKeySet{plan:DistinctComparer}
-            ENDIF
-        ENDIF
-        RETURN
-
-    // Streaming borrows a reusable array. Pending dynamic rows, row keys and buffers take ownership.
-    INTERNAL METHOD TryProject(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, canStream AS LOGIC, ;
-        sourceValues OUT USUAL[], tieRow OUT SqlSelectResultRow) AS LOGIC
-        VAR outputPlan := state:OutputPlan
-        tieRow := IIF(!SELF:BufferRows .AND. indexedOrder != NULL, SELF:PrepareTieRow(state, indexedOrder), NULL)
-        IF tieRow != NULL
-            sourceValues := tieRow:Values
-        ELSEIF outputPlan:IsDistinct .OR. (!SELF:BufferRows .AND. canStream)
-            SELF:_streamingValues ??= SELF:_spare?:Values ?? USUAL[]{outputPlan:Projections:Count}
-            sourceValues := SELF:_streamingValues
-        ELSE
-            sourceValues := SELF:_spare?:Values ?? USUAL[]{outputPlan:Projections:Count}
-        ENDIF
-        outputPlan:Project(state, indexedOrder, sourceValues)
-
-        IF outputPlan:IsDistinct
-            VAR added := IIF(SELF:ScalarKeys != NULL, SELF:ScalarKeys:Add(sourceValues[1]), SELF:RowKeys:Add(sourceValues))
-            IF !added
-                RETURN FALSE
-            ENDIF
-            IF SELF:BufferRows .OR. SELF:RowKeys != NULL
-                SELF:_streamingValues := NULL
-            ENDIF
-        ENDIF
-        RETURN TRUE
-
-    INTERNAL METHOD Buffer(state AS SqlSelectExecutionState, indexedOrder AS ISqlOrderedAccess, ;
-        sourceValues AS USUAL[], recordCount AS DWORD) AS VOID
-        VAR outputPlan := state:OutputPlan
-        VAR sortValues := outputPlan:SortKeys(state, indexedOrder, sourceValues, SELF:_spare)
-        IF SELF:_spare == NULL
-            SELF:_spare := SqlSelectResultRow{sourceValues, sortValues, IIF(indexedOrder != NULL, indexedOrder:Sequence, (LONG)recordCount)}
-        ELSE
-            SELF:_spare:Sequence := (LONG)recordCount
-        ENDIF
-        SELF:_spare := SELF:Collect(SELF:_spare, SELF:RowKeys != NULL)
-        IF indexedOrder != NULL
-            indexedOrder:Buffered(SELF:OrderedRows:Count, sortValues[1])
-        ENDIF
-        RETURN
-
-    // A row retained as a DISTINCT key cannot be recycled after TOP evicts it.
-    INTERNAL METHOD Collect(row AS SqlSelectResultRow, retained := FALSE AS LOGIC) AS SqlSelectResultRow
-        IF SELF:TopRows != NULL
-            VAR spare := SELF:TopRows:Add(row)
-            RETURN IIF(retained, NULL, spare)
-        ENDIF
-        SELF:OrderedRows:Add(row)
-        RETURN NULL
-
-    INTERNAL METHOD RowsToWrite(plan AS SqlSelectOutputPlan) AS LONG
-        LOCAL totalRows := SELF:OrderedRows:Count AS LONG
-        LOCAL rowsToWrite := totalRows AS LONG
-        IF plan:TopPercent
-            rowsToWrite := plan:PercentLimit(totalRows)
-        ELSEIF plan:MaxRecords > 0
-            rowsToWrite := Math.Min(totalRows, plan:MaxRecords)
-        ENDIF
-        // VFP 9 TOP with ORDER BY includes all rows tying with the Nth sort key.
-        IF plan:HasOrderBy .AND. (plan:MaxRecords > 0 .OR. plan:TopPercent) .AND. ;
-           rowsToWrite > 0 .AND. rowsToWrite < totalRows
-            VAR boundaryRow := SELF:OrderedRows[(INT)rowsToWrite - 1]
-            DO WHILE rowsToWrite < totalRows .AND. ;
-                     SqlSelectResultRowComparer.AreSortKeysEqual(boundaryRow, SELF:OrderedRows[(INT)rowsToWrite])
-                rowsToWrite++
-            ENDDO
-        ENDIF
-        RETURN rowsToWrite
-END CLASS
-
 /// Bound projection and ordering configuration for one SELECT branch.
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL INITONLY Writer := SqlResultWriter{} AS SqlResultWriter
@@ -176,11 +80,6 @@ INTERNAL CLASS SqlSelectOutputPlan
         VAR count := (LONG)Math.Ceiling(total * SELF:TopPercentValue / 100.0)
         RETURN Math.Min(total, Math.Max(0, count))
 
-    INTERNAL METHOD WriteOrderedRows(count AS INT) AS VOID
-        FOR VAR i := 0 TO count - 1
-            SELF:Writer:AppendRow(SELF:Writer:WriteRdd, SELF:Collector:OrderedRows[i]:Values)
-        NEXT
-        RETURN
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
@@ -237,7 +136,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
         plan:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        plan:Collector:OrderedRows := SqlResultRows{plan:IsDistinct .OR. state:AggregateMode}
+        plan:Collector:Initialize(plan:IsDistinct .OR. state:AggregateMode)
         IF plan:HasOrderBy
             expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1

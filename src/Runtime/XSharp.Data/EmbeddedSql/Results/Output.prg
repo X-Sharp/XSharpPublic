@@ -20,35 +20,9 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD FinishSelectRows(state AS SqlSelectExecutionState, outputPlan AS SqlSelectOutputPlan) AS VOID
-        VAR collector := outputPlan:Collector
-        VAR writer := outputPlan:Writer
-        collector:TopRows?:Finish()
-        collector:TopRows := NULL
-        IF collector:BufferRows
-            IF !writer:CursorCreated
-                FOREACH VAR row IN collector:OrderedRows
-                    IF writer:Resolve(row:Values)
-                        EXIT
-                    ENDIF
-                NEXT
-                writer:Create()
-            ENDIF
-            IF state:AccessPlan:RowSource IS ISqlOrderedAccess
-                collector:SortIfNeeded(state, collector:OrderedRows:Count)
-            ELSEIF outputPlan:HasOrderBy
-                collector:OrderedRows:Order(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
-            ENDIF
-            outputPlan:WriteOrderedRows(collector:RowsToWrite(outputPlan))
-            collector:OrderedRows:Dispose()
-        ELSEIF !writer:CursorCreated
-            writer:FlushPending()
-        ENDIF
-        RETURN
-
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
-        FinishSelectRows(state, outputPlan)
+        outputPlan:Collector:Finish(outputPlan, state:SelectContext:OrderByClause, state:AccessPlan:RowSource IS ISqlOrderedAccess)
         outputPlan:Writer:ValidateReplacement()
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()

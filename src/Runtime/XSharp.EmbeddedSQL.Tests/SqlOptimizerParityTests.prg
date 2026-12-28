@@ -293,6 +293,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 USE IN hs_union
                 VerifyRows("SELECT Id FROM ti_large UNION SELECT Num FROM ti_large", 64)
                 VerifyRows("SELECT DISTINCT TOP 5 Id FROM ti_large ORDER BY Id", 5)
+                // Every distinct pair ties. Retain the first occurrence in input order across spills.
+                rows := SqlOptimizationCount("HashRowSpills")
+                __SqlSelect("SELECT DISTINCT TOP 2 Id, Code FROM ti_large ORDER BY Id - Id INTO CURSOR hs_ties")
+                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                Check.Equal(64, (INT)RecCount())
+                FOR VAR i := 64 DOWNTO 1
+                    Check.Equal(i, (INT)FieldGet(1))
+                    Check.Equal(i:ToString("D4"), ((STRING)FieldGet(2)):TrimEnd())
+                    DbSkip()
+                NEXT
+                USE IN hs_ties
             })
             RETURN
 

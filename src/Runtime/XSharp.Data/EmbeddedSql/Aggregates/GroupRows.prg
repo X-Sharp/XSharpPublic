@@ -21,7 +21,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
-        VAR topRows := state:OutputPlan:Collector:TopRows
+        VAR bounded := state:OutputPlan:Collector:HasTopRows
         context:Store:FinishGrouping()
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
@@ -38,7 +38,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := SqlResultRows{context:Store:Rows:Count > 1, IIF(topRows == NULL .AND. havingPlan == NULL, context:Store:Rows:Count, 0)}
+        VAR resultRows := SqlResultRows{context:Store:Rows:Count > 1, IIF(!bounded .AND. havingPlan == NULL, context:Store:Rows:Count, 0)}
         LOCAL spare := NULL AS SqlSelectResultRow
         FOR VAR index := 0 TO context:Store:Rows:Count - 1
             VAR group := context:Store:Rows:Take(index)
@@ -63,7 +63,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ELSE
                 projectedRow:Sequence := group:Sequence
             ENDIF
-            IF topRows != NULL
+            IF bounded
                 spare := state:OutputPlan:Collector:Collect(projectedRow)
             ELSE
                 resultRows:Add(projectedRow)

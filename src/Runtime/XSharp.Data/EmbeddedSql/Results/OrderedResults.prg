@@ -4,17 +4,20 @@
 // See License.txt in the project root for license information.
 //
 
+USING System.Collections.Generic
+USING XSharp.Parsers
+
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED PARTIAL CLASS SqlResultCollector
     PRIVATE _pending AS INT
     PRIVATE _comparer AS SqlSelectResultRowComparer
 
-    INTERNAL METHOD SortIfNeeded(state AS SqlSelectExecutionState, count AS INT) AS VOID
+    PRIVATE METHOD SortIfNeeded(orderBy AS IList<FoxOrderByItem>, count AS INT) AS VOID
         IF count < 2
             RETURN
         ENDIF
-        SELF:_comparer ??= SqlSelectResultRowComparer{state:SelectContext:OrderByClause}
+        SELF:_comparer ??= SqlSelectResultRowComparer{orderBy}
         VAR rows := SELF:OrderedRows
         FOR VAR i := 1 TO count - 1
             IF SELF:_comparer:Compare(rows[i - 1], rows[i]) > 0
@@ -47,8 +50,8 @@ INTERNAL SEALED PARTIAL CLASS SqlResultCollector
         RETURN row
 
     INTERNAL METHOD FlushTies(state AS SqlSelectExecutionState) AS VOID
-        SELF:SortIfNeeded(state, SELF:_pending)
-        state:OutputPlan:WriteOrderedRows(SELF:_pending)
+        SELF:SortIfNeeded(state:SelectContext:OrderByClause, SELF:_pending)
+        SELF:WriteOrderedRows(state:OutputPlan:Writer, SELF:_pending)
         SELF:_pending := 0
         RETURN
 END CLASS

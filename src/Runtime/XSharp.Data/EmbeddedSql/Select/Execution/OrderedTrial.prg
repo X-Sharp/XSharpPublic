@@ -28,6 +28,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         ENDIF
         VAR outputPlan := state:OutputPlan
         VAR accessPlan := state:AccessPlan
+        VAR bounded := FALSE
         LOCAL indexedOrder := NULL AS SqlSelectIndexRows
         IF outputPlan:HasOrderBy .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. ;
            !outputPlan:HasDynamicProjections .AND. !(state:AggregateMode .AND. outputPlan:IsDistinct)
@@ -42,11 +43,10 @@ INTERNAL STATIC CLASS SqlOrderedExecution
                 accessPlan:RowSource := SqlTemporaryOrder.Prepare(state, aliasScope) ?? accessPlan:RowSource
             ENDIF
             IF indexedOrder == NULL .AND. outputPlan:MaxRecords > 0
-                outputPlan:Collector:TopRows := SqlTopRows{outputPlan, state:SelectContext:OrderByClause}
+                bounded := TRUE
             ENDIF
         ENDIF
-        outputPlan:Collector:BufferRows := outputPlan:TopPercent .OR. ;
-            (outputPlan:HasOrderBy .AND. (indexedOrder == NULL .OR. outputPlan:MaxRecords > 0))
+        outputPlan:Collector:Configure(outputPlan, state:SelectContext:OrderByClause, indexedOrder != NULL, bounded)
         IF indexedOrder != NULL
             accessPlan:RowSource := indexedOrder
             IF indexedOrder:Bounds != NULL
@@ -63,7 +63,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         ENDIF
         VAR scan := state:AccessPlan:RowSource
         state:AccessPlan:RowSource := rows
-        state:OutputPlan:Collector:BufferRows := TRUE
+        state:OutputPlan:Collector:BeginTrial()
         VAR rdd := SqlWorkarea.TryGetRdd(state:TableNames[0])
         VAR success := SqlWorkarea.RunIndexProbe(rdd, { =>
             SqlEngine.MaterializeWithOrder(state, NULL, rows, FALSE)
@@ -71,7 +71,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         })
         IF !success
             state:AccessPlan:RowSource := scan
-            state:OutputPlan:Collector:OrderedRows:Clear()
+            state:OutputPlan:Collector:DiscardTrial()
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.AdaptiveTopFallbacks)
             RETURN FALSE
         ENDIF

@@ -47,6 +47,18 @@ PUBLIC CLASS LocalAccessTests
         Assert.False(XSharp.MemVar.TryGet("callerValue", OUT VAR _))
         RETURN
 
+    [Fact];
+    PUBLIC METHOD OnlyMarkedOverloadSeesLocals() AS VOID
+        VAR callerValue := 23
+        Assert.False(HasCallerValue(1))
+        Assert.True(HasCallerValue())
+        Assert.False(HasCallerValue(2))
+        Assert.Equal(23, callerValue)
+        RETURN
+
+    PRIVATE STATIC METHOD HasCallerValue(unused AS INT) AS LOGIC
+        RETURN XSharp.MemVar.TryGet("callerValue", OUT VAR _)
+
     PRIVATE STATIC METHOD UpdateShadowingLocal() AS INT
         LOCAL callerValue := 17 AS INT
         Assert.Equal(17, (INT)MemVarGet("callerValue"))
@@ -61,6 +73,7 @@ PUBLIC CLASS LocalAccessTests
     PRIVATE STATIC METHOD ReadAndChangeLocal(variableName AS STRING) AS INT
         Assert.True(XSharp.MemVar.TryGet(variableName, OUT VAR original))
         XSharp.MemVar.Put(variableName, -1)
+        Assert.Equal(-1, (INT)XSharp.MemVar.Get(variableName))
         RETURN (INT)original
 
     [NeedsAccessToLocals(FALSE)];

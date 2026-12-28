@@ -20,6 +20,17 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlTableStage
+    INTERNAL STATIC METHOD CreateFile(publication AS SqlTablePublication, columns AS RddFieldInfo[], ;
+        driver AS SqlTableDriver, context AS STRING, codePage := -1 AS INT) AS IRdd
+        VAR path := publication:Swap:NewFile
+        VAR stageAlias := publication:StageAlias
+        IF !SqlTableFiles.CreateTableFile(path, columns, driver, TRUE, stageAlias, TRUE, codePage)
+            RETURN NULL
+        ENDIF
+        VAR staged := SqlWorkarea.GetRddRequired(stageAlias, context)
+        driver:CheckStagedMemo(staged, path)
+        RETURN staged
+
     INTERNAL STATIC METHOD PublishCustomTable(driver AS SqlTableDriver, name AS STRING, fields AS SqlFieldDefinition[], source AS IRdd) AS VOID
         VAR aliasName := Path.GetFileNameWithoutExtension(name)
         IF String.IsNullOrEmpty(aliasName) .OR. Used(aliasName) .OR. name:Contains("!") .OR. DbSchemaChange.Enabled

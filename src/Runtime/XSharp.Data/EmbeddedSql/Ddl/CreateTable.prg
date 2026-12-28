@@ -69,11 +69,10 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
         TRY
             VAR swap := publication:Stage(path, driver:SwapMemoExtension, "SQLCREATE")
             VAR stageAlias := publication:StageAlias
-            IF !SqlTableFiles.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
+            VAR staged := SqlTableStage.CreateFile(publication, columns, driver, "staged table", IIF(table:HasCodePage, table:CodePage, -1))
+            IF staged == NULL
                 SqlWorkarea.ThrowRddError("CREATE TABLE", table:Name)
             ENDIF
-            VAR staged := SqlWorkarea.GetRddRequired(stageAlias, "staged table")
-            driver:CheckStagedMemo(staged, swap:NewFile)
             SqlTableFileSwap.Check("create.stage", path)
             SqlAutoIncrement.InitializeAutoIncrementColumns(table, stageAlias)
             SqlCursorSchema.ApplyFieldNames(staged, fields)

@@ -73,7 +73,7 @@ INTERNAL STATIC CLASS SqlCorrelationPlanner
                 result:Strategy:BindMembership(SqlCorrelationMembership.TryCreateMembership(expression, outerScope), expression:IsQuantified())
             ENDIF
             SqlOptimizationDiagnostics.RecordCorrelationPlan(result:Strategy)
-        CATCH failure AS Exception WHEN SqlEngine.IsSubqueryCalculationError(failure)
+        CATCH failure AS Exception WHEN SqlSubqueryPreparation.IsSubqueryCalculationError(failure)
             // Ordinary per-row execution reports the error if and when it is reached.
             RETURN
         END TRY

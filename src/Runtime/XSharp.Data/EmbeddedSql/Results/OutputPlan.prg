@@ -41,7 +41,7 @@ INTERNAL CLASS SqlSelectOutputPlan
         FOR LOCAL i := 1 AS DWORD TO projections:Count
             VAR projection := projections[(INT)i - 1]
             IF !state:AggregateMode .AND. projection:HasCorrelatedSubquery
-                SqlEngine.PrepareSubqueryExpression(projection:Expression, ;
+                SqlSubqueryPreparation.PrepareExpression(projection:Expression, ;
                     state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
             ENDIF
             IF indexedOrder != NULL
@@ -67,7 +67,7 @@ INTERNAL CLASS SqlSelectOutputPlan
                     sortValues[i] := indexedOrder:Key()
                 ELSE
                     IF !state:AggregateMode .AND. SELF:OrderNeedsSubqueryRefresh != NULL .AND. SELF:OrderNeedsSubqueryRefresh[(INT)i]
-                        SqlEngine.PrepareSubqueryExpression(state:SelectContext:OrderByClause[(INT)i - 1]:Expression, ;
+                        SqlSubqueryPreparation.PrepareExpression(state:SelectContext:OrderByClause[(INT)i - 1]:Expression, ;
                             state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
                     ENDIF
                     sortValues[i] := SELF:OrderCodeBlocks[(INT)i - 1]:Value()

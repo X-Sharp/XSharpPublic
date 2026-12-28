@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlInMemorySubquery
     PRIVATE STATIC METHOD HasUngroupedInnerColumnOutsideAggregate(expression AS SqlExpressionContext, ;
         innerAliases AS IDictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd, ;
         insideAggregate := FALSE AS LOGIC) AS LOGIC
@@ -42,7 +42,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             found := found .OR. HasUngroupedInnerColumnOutsideAggregate(child, innerAliases, innerTable, innerRdd, FALSE) })
         RETURN found
 
-    INTERNAL STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+    INTERNAL STATIC METHOD IsSimple(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
         IF !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .OR. query == NULL .OR. ;
            query:TableList:Count != 1 .OR. query:Joins:Count != 0 .OR. !SqlQueryFacts.HasSimpleSubqueryOutput(query, ignoreUnionBranches)
@@ -71,10 +71,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         plan OUT SqlInMemorySubqueryPlan, owner AS SqlCorrelationScope, volatileOwner := FALSE AS LOGIC) AS LOGIC
         plan := NULL
         IF kind == SqlInMemorySubqueryKind.Exists
-            IF query:IsDistinct .AND. !CanSkipMaterializedExistsProjection(query)
+            IF query:IsDistinct .AND. !SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(query)
                 RETURN FALSE
             ENDIF
-            ValidateExistsProjection(query, aliasScope)
+            SqlSubqueryEligibility.ValidateExistsProjection(query, aliasScope)
             IF aliasScope:Parent == NULL
                 FOREACH VAR item IN query:SelectList
                     SqlProjectionValidation.ValidateProjectionType(item, aliasScope, query)
@@ -86,7 +86,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR stable := !volatileOwner .AND. SqlExpressionSafety.HasStableQueryExpressions(query, SqlReuseScope.Correlated, ;
             kind == SqlInMemorySubqueryKind.Exists)
         VAR evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, inheritedNulls, TRUE}
-        IF stable .AND. CanBindSubqueryFields(owner, query)
+        IF stable .AND. SqlSubqueryEligibility.CanBindSubqueryFields(owner, query)
             evalContext:DirectFieldScope := aliasScope
         ENDIF
         LOCAL valuePlan := NULL AS SqlExpressionPlan
@@ -104,25 +104,25 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             VAR projectionContext := evalContext
             VAR aggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(projExpr, aggregates)
+            SqlEngine.CollectAggregates(projExpr, aggregates)
             IF aggregates:Count > 0 .AND. (membership .OR. ;
                HasUngroupedInnerColumnOutsideAggregate(projExpr, aliasScope, innerTable, innerRdd))
                 RETURN FALSE
             ENDIF
             // A scalar UNION collects projected values before deciding cardinality.
             // A result field cached by the outer query cannot replace the binding.
-            binding := BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
+            binding := SqlEngine.BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
             IF !membership
                 IF binding:Column == NULL
                     RETURN FALSE
                 ENDIF
                 IF aggregates:Count > 0
-                    aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
+                    aggContext := SqlEngine.PrepareSelectAggregation(query, evalContext, FALSE)
                     groupScope := SqlGroupEvaluationScope{query, aggContext}
                     projectionContext := SqlExpressionEvaluationContext{aliasScope, NULL, groupScope, inheritedNulls, TRUE}
                 ENDIF
             ENDIF
-            IF !CanBypassSubqueryStorage(projExpr, binding:Column, aliasScope) .OR. ;
+            IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(projExpr, binding:Column, aliasScope) .OR. ;
                !SqlExpressionExecutor.TryCompileValue(projExpr, projectionContext, OUT valuePlan)
                 RETURN FALSE
             ENDIF
@@ -182,10 +182,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             InnerBitmap := innerBitmap }
         RETURN TRUE
 
-    INTERNAL STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+    INTERNAL STATIC METHOD TryExecute(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
-        IF result:Strategy:InMemoryPlanUnavailable .OR. !IsSimpleInMemorySubquery(query, kind, ignoreUnionBranches)
+        IF result:Strategy:InMemoryPlanUnavailable .OR. !IsSimple(query, kind, ignoreUnionBranches)
             RETURN FALSE
         ENDIF
 
@@ -283,9 +283,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR query := plan:GroupScope:SelectContext
             VAR aliases := context:ProbeAliases
             IF aliases == NULL
-                direct := TryReadDirectAggregate(query, context, aggGroup)
+                direct := SqlEngine.TryReadDirectAggregate(query, context, aggGroup)
             ELSE
-                direct := TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
+                direct := SqlEngine.TryReadIndexMinMax(context, aggGroup, context:OrderedProbe)
                 IF !direct
                     VAR selection := SqlSelectBitmap.Prepare(query, query:WhereClause, aliases, plan:InnerTable, innerRdd, ;
                         plan:WherePlan, context:Direct, context:OrderedProbe)
@@ -296,7 +296,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     plan:InnerBitmap := selection:Bitmap
                     IF selection:IsExact
                         context:DirectAccess:ExactBitmap := plan:InnerBitmap
-                        direct := TryReadDirectAggregate(query, context, aggGroup)
+                        direct := SqlEngine.TryReadDirectAggregate(query, context, aggGroup)
                     ENDIF
                 ENDIF
             ENDIF

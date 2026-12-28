@@ -37,7 +37,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         expression:ForEachChild({ child => CollectAggregates(child, aggregates, childInsideAggregate) })
         RETURN
 
-    PRIVATE STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
+    INTERNAL STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
         IF SqlExpressionAnalysis.TryOrdinal(groupItem, OUT VAR ordinal)
             IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
                 THROW SqlErrors.Create(SqlErrorCode.InvalidGroupByClause, "GROUP BY ordinal is outside the SELECT list")
@@ -66,7 +66,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD CollectSelectAggregates(selectCtx AS FoxSelectContext) AS List<SqlAggregateExpressionContext>
+    INTERNAL STATIC METHOD CollectSelectAggregates(selectCtx AS FoxSelectContext) AS List<SqlAggregateExpressionContext>
         VAR aggregates := List<SqlAggregateExpressionContext>{}
         FOREACH VAR expression IN selectCtx:SelectList
             CollectAggregates(expression, aggregates)
@@ -77,7 +77,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN aggregates
 
-    PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlAggregateExecution
         VAR aggregates := CollectSelectAggregates(selectCtx)
         IF aggregates:Count == 0 .AND. selectCtx:GroupByItems:Count == 0
@@ -206,12 +206,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR rowScope := inputRow .OR. expression IS SqlAggregateExpressionContext
         expression:ForEachChild({ child => RegisterGroupSubqueries(state, child, rowScope) })
-        IF expression IS SqlSubqueryExpressionContext VAR node .AND. HasExternalSubqueryReference(node:Subquery, state:ChildCorrelationScope)
+        IF expression IS SqlSubqueryExpressionContext VAR node .AND. SqlSubqueryAnalysis.HasExternalSubqueryReference(node:Subquery, state:ChildCorrelationScope)
             IF !rowScope
                 // Duplicate and derived sources have distinct work areas only after binding.
                 VAR query := state:SelectContext
                 IF (query:GroupByItems:Count > 0 .OR. node:IsScalar()) .AND. ;
-                   HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
+                   SqlSubqueryAnalysis.HasUngroupedOuterReferenceInQuery(node:Subquery, query, state:ChildCorrelationScope:AliasScope)
                     THROW UngroupedCorrelationError()
                 ENDIF
                 state:AggregationContext:Grouping:NeedsSourcePositions := TRUE

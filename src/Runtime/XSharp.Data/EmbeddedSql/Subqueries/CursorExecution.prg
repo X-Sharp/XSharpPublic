@@ -57,15 +57,13 @@ INTERNAL CLASS SqlSubqueryCursorExecution
             SELF:_areaScope:Restore()
         END TRY
         RETURN
-END CLASS
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ExecuteSubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+    INTERNAL STATIC METHOD ExecuteSubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
         memoKey := NULL AS USUAL[], shortKind := NULL AS STRING) AS VOID
         LOCAL execution := NULL AS SqlSubqueryCursorExecution
         LOCAL statementFailure := NULL AS Exception
-        IF !TryExecuteSimpleSubqueryInMemory(query, kind, outerScope, correlated, result)
+        IF !SqlInMemorySubquery.TryExecute(query, kind, outerScope, correlated, result)
             execution := SqlSubqueryCursorExecution{query, outerScope, correlated}
         ENDIF
         TRY

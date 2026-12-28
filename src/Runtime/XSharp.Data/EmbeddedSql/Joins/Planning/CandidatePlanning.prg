@@ -51,7 +51,7 @@ INTERNAL STATIC CLASS SqlJoinCandidates
         nullableInputs AS LOGIC) AS SqlExpressionContext
         VAR candidate := SqlExpressionSafety.CandidatePredicate(expression, scope:AliasScope)
         IF candidate != NULL .AND. candidate != expression .AND. ;
-           (nullableInputs .OR. SqlEngine.HasCorrelatedInSubquery(expression, scope))
+           (nullableInputs .OR. SqlSubqueryAnalysis.HasCorrelatedInSubquery(expression, scope))
             RETURN NULL
         ENDIF
         RETURN candidate

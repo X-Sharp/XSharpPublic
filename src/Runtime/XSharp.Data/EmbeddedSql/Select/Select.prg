@@ -161,7 +161,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         TRY
             VAR aliasScope := outerJoinState?:DirectFieldScope ?? SqlAliasScope{state:SelectContext:TableAliases, outerScope?:AliasScope}
             IF outerJoinState == NULL .AND. subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
-                state:SelectContext := PrepareExistsSelect(state:SelectContext, aliasScope, REF subquery)
+                state:SelectContext := SqlSubqueryEligibility.PrepareExistsSelect(state:SelectContext, aliasScope, REF subquery)
             ENDIF
             PrepareSelectExecution(state, aliasScope, REF subquery, outerScope, resolvedLongFieldNames, ;
                 hasVolatileExpressions, rootSelect)

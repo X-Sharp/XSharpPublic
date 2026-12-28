@@ -43,7 +43,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD ValidateColumns(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD ValidateColumns(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         output := NULL AS FoxSelectContext, projection := FALSE AS LOGIC) AS VOID
         IF expression == NULL
             RETURN
@@ -97,12 +97,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                SqlExpressionContext.Unwrap(prefix:Expr) IS SqlSubqueryExpressionContext VAR excluded .AND. excluded:IsExists() .AND. ;
                HasFalseConjunct(excluded:Subquery:WhereClause)
             // VFP prepares the projection when NOT EXISTS folds to true.
-            ValidateNoAggregatesInExistsQuery(excluded:Subquery)
+            SqlSubqueryPreparation.ValidateNoAggregatesInExistsQuery(excluded:Subquery)
             ValidateNestedColumns(excluded:Subquery, scope, FALSE)
             RETURN
         ELSEIF expression IS SqlSubqueryExpressionContext VAR nested
             IF nested:IsExists()
-                ValidateNoAggregatesInExistsQuery(nested:Subquery)
+                SqlSubqueryPreparation.ValidateNoAggregatesInExistsQuery(nested:Subquery)
             ENDIF
             ValidateNestedColumns(nested:Subquery, scope, nested:IsExists())
         ENDIF
@@ -242,8 +242,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             IF !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-               !IsLocalSubqueryQualifier(nameExpression:Table, innerAliases, NULL, outerScope) .AND. ;
-               !IsOuterScopeQualifier(nameExpression:Table, outerScope) .AND. ;
+               !SqlSubqueryAnalysis.IsLocalSubqueryQualifier(nameExpression:Table, innerAliases, NULL, outerScope) .AND. ;
+               !SqlSubqueryAnalysis.IsOuterScopeQualifier(nameExpression:Table, outerScope) .AND. ;
                (SqlAliasScope.IsMemoryVariable(nameExpression:Table, innerAliases) .OR. ;
                 (!Used(nameExpression:Table) .AND. !XSharp.MemVar.TryGet(nameExpression:Table, OUT VAR _)))
                 THROW SqlErrors.Create(SqlErrorCode.AliasNotFound, "Unknown table alias in subquery: " + nameExpression:Table)
@@ -267,8 +267,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ValidateSubqueryReferences(child, parentScope)
             // A global aggregate retains the existing scalar projection restriction.
             IF outputQuery != NULL .AND. (outputQuery:GroupByItems:Count > 0 .OR. ;
-               (subqueryExpression:IsScalar() .AND. HasExternalSubqueryReference(child, parentScope) .AND. IsAggregateSelect(outputQuery))) .AND. ;
-               HasUngroupedOuterReferenceInQuery(child, outputQuery, parentScope:AliasScope)
+               (subqueryExpression:IsScalar() .AND. SqlSubqueryAnalysis.HasExternalSubqueryReference(child, parentScope) .AND. SqlSubqueryAnalysis.IsAggregateSelect(outputQuery))) .AND. ;
+               SqlSubqueryAnalysis.HasUngroupedOuterReferenceInQuery(child, outputQuery, parentScope:AliasScope)
                 THROW UngroupedCorrelationError()
             ENDIF
             ValidateSelectSubqueries(child, parentScope)
@@ -336,7 +336,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ValidateSelectTableBuffering(query)
         VAR nextScope := SqlCorrelationScope.Create(query:TableAliases, NULL, outerScope)
         FOREACH VAR derivedEntry IN query:DerivedTables
-            IF HasExternalSubqueryReference(derivedEntry:Value, nextScope)
+            IF SqlSubqueryAnalysis.HasExternalSubqueryReference(derivedEntry:Value, nextScope)
                 THROW Error{"Derived table subqueries cannot be correlated"}
             ENDIF
             ValidateSelectSubqueries(derivedEntry:Value, NULL)

@@ -54,15 +54,15 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             ENDIF
             IF inner == NULL
                 IF !SqlSourceStability.HasStableFields(source) .OR. !SqlSourceStability.HasStableFields(outer) .OR. !SqlCorrelationBinding.StableCorrelationSources(outer, source) .OR. ;
-                   SqlIndexHelper.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. SqlEngine.IsAggregateSelect(query)
+                   SqlIndexHelper.GetOrderIntDirect(source, DBOI_ORDERCOUNT) != 0 .OR. SqlSubqueryAnalysis.IsAggregateSelect(query)
                     RETURN FALSE
                 ENDIF
                 inner := source
             ELSEIF !Object.ReferenceEquals(source, inner)
                 EXIT
             ENDIF
-            IF !SqlExpressionSafety.HasStableQueryExpressions(branch) .OR. !SqlEngine.HasExternalSubqueryReference(branch, scope) .OR. ;
-               SqlEngine.HasExternalSubqueryDependency(aggregate, branch:TableAliases, scope, NULL, FALSE, branch) .OR. ;
+            IF !SqlExpressionSafety.HasStableQueryExpressions(branch) .OR. !SqlSubqueryAnalysis.HasExternalSubqueryReference(branch, scope) .OR. ;
+               SqlSubqueryAnalysis.HasExternalSubqueryDependency(aggregate, branch:TableAliases, scope, NULL, FALSE, branch) .OR. ;
                !SqlCorrelationBinding.TryBind(branch, scope, FALSE, OUT VAR bound) .OR. bound:Remainder != NULL .OR. ;
                bound:DirectScope == NULL .OR. !SqlCorrelationKeys.SameCorrelationKeys(scan:Keys, bound:Keys, outer)
                 EXIT
@@ -80,7 +80,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             TRY
                 SqlEngine.ValidateSubqueryReferences(branch, scope)
                 item:Definition := SqlEngine.InferCorrelatedScalarResultFieldDefinition(branch, scope)
-                IF !SqlEngine.CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
+                IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
                     EXIT
                 ENDIF
             CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)
@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
                 LOCAL missing := IIF(SqlAggregateState.IsCount(kind), (USUAL)0, SqlValue.NullValue) AS USUAL
                 item:Evaluator := SqlCorrelatedScalarEvaluator{scan:Keys:CreateProbe(), values, NULL, missing, TRUE, TRUE}
             NEXT
-        CATCH failure AS Exception WHEN SqlEngine.IsSubqueryCalculationError(failure)
+        CATCH failure AS Exception WHEN SqlSubqueryPreparation.IsSubqueryCalculationError(failure)
             // Individual preparation delays errors for keys the outer query never visits.
             RETURN FALSE
         END TRY

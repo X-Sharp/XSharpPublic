@@ -68,7 +68,7 @@ INTERNAL STRUCTURE SqlRowQualification
             RETURN TRUE
         ENDIF
         IF state:HavingNeedsSubqueryRefresh
-            SqlEngine.PrepareSubqueryExpression(state:SelectContext:HavingClause, state:ChildCorrelationScope, ;
+            SqlSubqueryPreparation.PrepareExpression(state:SelectContext:HavingClause, state:ChildCorrelationScope, ;
                 SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
         ENDIF
         RETURN MatchesPredicate(SELF:_having)
@@ -83,7 +83,7 @@ INTERNAL STRUCTURE SqlRowQualification
         IF state == SqlTriState.False
             RETURN FALSE
         ENDIF
-        SqlEngine.PrepareSubqueryExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
+        SqlSubqueryPreparation.PrepareExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
         RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
 END STRUCTURE
 

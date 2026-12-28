@@ -21,14 +21,14 @@ INTERNAL SEALED CLASS SqlJoinPredicate
 
     INTERNAL METHOD Matches(scope AS SqlCorrelationScope, results AS SqlSubqueryResultStore) AS LOGIC
         IF SELF:RefreshExpression != NULL
-            SqlEngine.PrepareSubqueryExpression(SELF:RefreshExpression, scope, ;
+            SqlSubqueryPreparation.PrepareExpression(SELF:RefreshExpression, scope, ;
                 SqlSubqueryPreparationMode.RefreshCorrelated, results)
         ENDIF
         RETURN SELF:Plan:Evaluate() == SqlTriState.True
 
     INTERNAL STATIC METHOD Bind(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
         context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate
-        VAR refresh := SqlEngine.PrepareSubqueryExpression(expression, scope, ;
+        VAR refresh := SqlSubqueryPreparation.PrepareExpression(expression, scope, ;
             SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
         RETURN SqlJoinPredicate{SqlExpressionExecutor.CompilePredicate(expression, context), IIF(refresh, expression, NULL)}
 END CLASS

@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlSubqueryEligibility
 
     // Extrema retain the storage constraints of their argument.
     INTERNAL STATIC METHOD SubqueryStorageOperand(expression AS SqlExpressionContext) AS SqlExpressionContext
@@ -62,7 +62,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR required := source:Width - IIF(source:Decimals > 0, source:Decimals + 1, 0)
         RETURN required + IIF(source:Decimals > column:Decimals, 1, 0) <= available
 
-    PRIVATE STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD CanReadJoinedValue(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         plan AS SqlSelectOutputPlan) AS LOGIC
         IF plan:HasDynamicProjections
             RETURN FALSE
@@ -97,14 +97,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN TRUE
 
-    PRIVATE STATIC METHOD PrepareExistsSelect(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD PrepareExistsSelect(query AS FoxSelectContext, aliases AS SqlAliasScope, ;
         subquery REF SqlSubqueryCursorExecution) AS FoxSelectContext
         ValidateExistsProjection(query, aliases)
         // A full scan may still be necessary, but its projection is never used.
         IF !CanStopJoinedExists(query, aliases)
             subquery := NULL
         ENDIF
-        VAR branch := CopySelectBranch(query, query:TargetCursor)
+        VAR branch := SqlEngine.CopySelectBranch(query, query:TargetCursor)
         branch:SelectList := List<SqlExpressionContext>{}
         branch:SelectList:Add(SqlLiteralExpressionContext{} { Token := XSqlLexer{"1"}:NextToken() })
         branch:FieldSelectionList := NULL
@@ -117,7 +117,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Simple two-table joins also support lexical references in ON.
         RETURN SqlJoinEligibility.HasSafeJoinPredicates(query, aliases, ;
-            query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. HasOuterJoin(query))
+            query:TableList:Count > 2 .OR. query:HasNestedJoinGroups .OR. SqlEngine.HasOuterJoin(query))
 
     // DISTINCT, GROUP BY and UNION evaluate projections. Even a pure cast can fail.
     INTERNAL STATIC METHOD CanSkipMaterializedExistsProjection(query AS FoxSelectContext) AS LOGIC
@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                !String.IsNullOrEmpty(wildcard:Table) .AND. !query:TableAliases:ContainsKey(wildcard:Table)
                 THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
             ENDIF
-            ValidateColumns(item, scope, NULL, TRUE)
+            SqlEngine.ValidateColumns(item, scope, NULL, TRUE)
         NEXT
         RETURN
 

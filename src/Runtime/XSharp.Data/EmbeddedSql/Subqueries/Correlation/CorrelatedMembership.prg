@@ -22,11 +22,11 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
         innerTable AS STRING, columns OUT HashSet<STRING>) AS LOGIC
         columns := NULL
         FOREACH VAR groupItem IN query:GroupByItems
-            IF SqlEngine.HasExternalSubqueryDependency(groupItem, query:TableAliases, outerScope, NULL, TRUE, query)
+            IF SqlSubqueryAnalysis.HasExternalSubqueryDependency(groupItem, query:TableAliases, outerScope, NULL, TRUE, query)
                 RETURN FALSE
             ENDIF
         NEXT
-        RETURN SqlEngine.TryCollectSimpleGroupColumns(query, innerTable, OUT columns)
+        RETURN SqlSubqueryEligibility.TryCollectSimpleGroupColumns(query, innerTable, OUT columns)
 
     INTERNAL STATIC METHOD TryCreateExists(query AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope) AS SqlCorrelatedExistsEvaluator
@@ -34,8 +34,8 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
             RETURN NULL
         ENDIF
         IF (query:IsDistinct .OR. query:GroupByItems:Count > 0 .OR. query:UnionBranches:Count > 0) .AND. ;
-           (!SqlEngine.CanSkipMaterializedExistsProjection(query) .OR. ;
-            query:UnionBranches:Any({ branch => !SqlEngine.CanSkipMaterializedExistsProjection(branch) }))
+           (!SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(query) .OR. ;
+            query:UnionBranches:Any({ branch => !SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(branch) }))
             RETURN NULL
         ENDIF
         IF query:UnionBranches:Count == 0
@@ -58,7 +58,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
                 evaluators:Add(branchEval)
             ELSE
                 VAR tempResult := SqlSubqueryResult{}
-                IF !SqlEngine.TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.Exists, NULL, FALSE, tempResult, TRUE)
+                IF !SqlInMemorySubquery.TryExecute(branch, SqlInMemorySubqueryKind.Exists, NULL, FALSE, tempResult, TRUE)
                     RETURN NULL
                 ENDIF
                 IF tempResult:HasRows
@@ -79,7 +79,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
         outerScope AS SqlCorrelationScope, allowProbe := FALSE AS LOGIC) AS SqlCorrelatedExistsEvaluator
         IF outerScope == NULL .OR. !SqlCorrelationBinding.SupportsBranch(query) .OR. ;
            query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery .OR. ;
-               SqlEngine.HasExternalSubqueryDependency(item, query:TableAliases, outerScope, NULL, FALSE, query) })
+               SqlSubqueryAnalysis.HasExternalSubqueryDependency(item, query:TableAliases, outerScope, NULL, FALSE, query) })
             RETURN NULL
         ENDIF
         VAR innerTable := (STRING)query:TableList[0]
@@ -101,7 +101,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
             RETURN NULL
         ENDIF
         scan:ExistsOnly := TRUE
-        SqlEngine.ValidateExistsProjection(query)
+        SqlSubqueryEligibility.ValidateExistsProjection(query)
         VAR keys := SqlKeySet{SqlEqualityKeyComparer{}}
         SqlCorrelationScan.Run(scan, { key =>
             IF !keys:Contains(key)
@@ -157,7 +157,7 @@ INTERNAL STATIC CLASS SqlCorrelationMembership
                     RETURN NULL
                 ENDIF
                 VAR tempResult := SqlSubqueryResult{}
-                IF !SqlEngine.TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
+                IF !SqlInMemorySubquery.TryExecute(branch, SqlInMemorySubqueryKind.ValueList, NULL, FALSE, tempResult, TRUE)
                     RETURN NULL
                 ENDIF
                 USING VAR captured := tempResult:Values ASTYPE SqlScalarRows

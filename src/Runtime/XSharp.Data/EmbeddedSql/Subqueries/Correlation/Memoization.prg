@@ -67,7 +67,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN TRUE
         ENDIF
 
-        outerEvalContext:DirectFieldScope := IIF(SqlEngine.CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
+        outerEvalContext:DirectFieldScope := IIF(SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, branch), outerScope:AliasScope, NULL)
         stableReferences := stableReferences .AND. outerEvalContext:DirectFieldScope != NULL .AND. ;
             branch:DerivedTables:Count == 0 .AND. !SqlBranchExpressions.Any(branch, branch:WhereClause, ;
                 { expr, allowAliases => HasDynamicMemoReference(expr, branch, outerScope) })
@@ -127,8 +127,8 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN FALSE
         ENDIF
         FOREACH VAR derived IN query:DerivedTables:Values
-            IF !SqlEngine.IsSimpleInMemorySubquery(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
-               !SqlEngine.CanSkipMaterializedExistsProjection(derived) .OR. !SqlExpressionSafety.CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
+            IF !SqlInMemorySubquery.IsSimple(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
+               !SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(derived) .OR. !SqlExpressionSafety.CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
                derived:SourceBufferingExpressions:Any({ expr => expr != NULL })
                 RETURN FALSE
             ENDIF

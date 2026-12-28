@@ -28,7 +28,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         SqlEngine.CollectAggregates(branch:SelectList[0], aggregates)
         VAR tempResult := SqlSubqueryResult{}
         IF aggregates:Count > 0
-            IF !SqlEngine.TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.Scalar, NULL, FALSE, tempResult, TRUE)
+            IF !SqlInMemorySubquery.TryExecute(branch, SqlInMemorySubqueryKind.Scalar, NULL, FALSE, tempResult, TRUE)
                 RETURN FALSE
             ENDIF
             evaluator := SqlCorrelatedScalarEvaluator{TRUE, tempResult:Value, FALSE}
@@ -36,7 +36,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         ENDIF
 
         // Collect every projected row so the UNION can decide cardinality after duplicate removal.
-        IF !SqlEngine.TryExecuteSimpleSubqueryInMemory(branch, SqlInMemorySubqueryKind.ScalarBranch, NULL, FALSE, tempResult, TRUE)
+        IF !SqlInMemorySubquery.TryExecute(branch, SqlInMemorySubqueryKind.ScalarBranch, NULL, FALSE, tempResult, TRUE)
             RETURN FALSE
         ENDIF
         VAR values := tempResult:Values
@@ -128,7 +128,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         VAR innerTable := (STRING)subquery:TableList[0]
         VAR projExpr := SqlExpressionContext.Unwrap(subquery:SelectList[0])
         IF projExpr == NULL .OR. ;
-           SqlEngine.HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
+           SqlSubqueryAnalysis.HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
         ENDIF
 
@@ -145,7 +145,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
             isAggregate := TRUE
             // Without a tag, updating a count in the lookup costs a second key comparison per match.
             countRows := aggExpr:IsStar .OR. (allowProbe .AND. SqlEngine.IsLiteralCount(aggExpr) .AND. ;
-                SqlEngine.CanBindSubqueryFields(outerScope, subquery) .AND. SqlIndexHelper.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
+                SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, subquery) .AND. SqlIndexHelper.GetOrderIntDirect(innerRdd, DBOI_ORDERCOUNT) > 0)
             aggIsDistinct := aggExpr:IsDistinct
             valueExpr := IIF(countRows, NULL, aggExpr:Argument)
         ELSE
@@ -195,7 +195,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
             VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL, TRUE}
             binding := SqlEngine.BindProjection(projExpr, NULL, inference, TRUE)
-            IF !SqlEngine.CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
+            IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
                 RETURN NULL
             ENDIF
         ENDIF

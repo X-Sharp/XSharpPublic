@@ -11,7 +11,7 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlSubqueryAnalysis
 
     INTERNAL STATIC METHOD HasCorrelatedInSubquery(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope) AS LOGIC
@@ -23,7 +23,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN TRUE
             ENDIF
             IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
-                ValidateSubqueryReferences(subqueryExpression:Subquery, outerScope)
+                SqlEngine.ValidateSubqueryReferences(subqueryExpression:Subquery, outerScope)
                 RETURN TRUE
             ENDIF
             RETURN FALSE
@@ -32,13 +32,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         expression:ForEachChild({ child => found := found .OR. HasCorrelatedInSubquery(child, outerScope) })
         RETURN found
 
-    PRIVATE STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
+    INTERNAL STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
         RETURN outerScope != NULL .AND. outerScope:AliasScope:TryResolveQualifiedTable(qualifier, OUT VAR _, OUT VAR _)
 
     INTERNAL STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
-        RETURN query:GroupByItems:Count > 0 .OR. CollectSelectAggregates(query):Count > 0
+        RETURN query:GroupByItems:Count > 0 .OR. SqlEngine.CollectSelectAggregates(query):Count > 0
 
-    PRIVATE STATIC METHOD HasUngroupedOuterReferenceInQuery(subquery AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD HasUngroupedOuterReferenceInQuery(subquery AS FoxSelectContext, ;
         owner AS FoxSelectContext, parentScope AS SqlAliasScope, ownerDepth := 1 AS INT) AS LOGIC
         IF subquery == NULL
             RETURN FALSE
@@ -89,7 +89,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         // Match a whole group key only when no inner name shadows one of its operands.
         FOREACH VAR item IN owner:GroupByItems
-            IF SqlGroupExpression.Matches(expression, ResolveGroupItem(item, owner), owner:TableAliases)
+            IF SqlGroupExpression.Matches(expression, SqlEngine.ResolveGroupItem(item, owner), owner:TableAliases)
                 RETURN FALSE
             ENDIF
         NEXT
@@ -110,7 +110,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD IsLocalSubqueryQualifier(qualifier AS STRING, ;
+    INTERNAL STATIC METHOD IsLocalSubqueryQualifier(qualifier AS STRING, ;
             innerAliases AS IDictionary<STRING,STRING>, ;
             localShadow AS SqlAliasScope, ;
             outerScope AS SqlCorrelationScope) AS LOGIC

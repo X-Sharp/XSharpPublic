@@ -85,7 +85,7 @@ INTERNAL STRUCTURE SqlSubqueryExecution
                 SqlRowPosition.Restore(state:TableNames, state:AggregationContext:SourceRdds, group:SourceRecordNumbers, state:OuterJoinState)
             ENDIF
         ENDIF
-        SqlEngine.PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
+        SqlSubqueryPreparation.PrepareSubquery(expression, state:ChildCorrelationScope, SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
         SELF:LastGroup := group
         RETURN
 END STRUCTURE

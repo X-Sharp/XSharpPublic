@@ -99,7 +99,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD CanBoundEndpoint(field AS RddFieldInfo) AS LOGIC
         RETURN !SetDeleted() .AND. !field:Flags:HasFlag(DBFFieldFlags.Nullable)
 
-    PRIVATE STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlAggregateExecution, ;
+    INTERNAL STATIC METHOD TryReadDirectAggregate(query AS FoxSelectContext, context AS SqlAggregateExecution, ;
         group AS SqlAggregateGroup, whereFacts := NULL AS SqlExpressionFacts) AS LOGIC
         VAR rdd := context:SourceRdds[1]
         IF !context:Direct:CanReadDirect .OR. !SqlSourceStability.IsStableRowSource(rdd)

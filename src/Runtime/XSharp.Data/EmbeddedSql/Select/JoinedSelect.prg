@@ -26,7 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR stream := outerScope == NULL
         IF subquery != NULL .AND. subquery:Kind == SqlInMemorySubqueryKind.Exists
             VAR aliases := SqlAliasScope{source:TableAliases, outerScope?:AliasScope}
-            source := PrepareExistsSelect(source, aliases, REF subquery)
+            source := SqlSubqueryEligibility.PrepareExistsSelect(source, aliases, REF subquery)
             stream := subquery != NULL
         ENDIF
         VAR runtimeState := SqlOuterJoinRuntimeState.Create(source, -1, workAreaSnapshot, inheritedNullTables)

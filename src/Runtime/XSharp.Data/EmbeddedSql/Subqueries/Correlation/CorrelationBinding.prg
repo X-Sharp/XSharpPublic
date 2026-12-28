@@ -28,7 +28,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
     INTERNAL STATIC METHOD BindTemporary(query AS FoxSelectContext, owner AS SqlCorrelationScope, ;
         aliases AS SqlAliasScope) AS ISqlCandidateLookup
         IF !SqlTemporaryIndexStore.Enabled .OR. owner == NULL .OR. query:WhereClause == NULL .OR. ;
-           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !SqlEngine.CanBindSubqueryFields(owner, query)
+           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. !SqlSubqueryEligibility.CanBindSubqueryFields(owner, query)
             RETURN NULL
         ENDIF
         VAR outer := owner:CollectAllTableNames()
@@ -48,7 +48,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
         scan := SqlCorrelationPlan{}{Query := query}
         VAR pairs := List<SqlEqualityKeyFieldPair>{}
         scan:Remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, pairs)
-        IF pairs:Count == 0 .OR. SqlEngine.HasExternalSubqueryDependency(scan:Remainder, query:TableAliases, outerScope, NULL, FALSE, query)
+        IF pairs:Count == 0 .OR. SqlSubqueryAnalysis.HasExternalSubqueryDependency(scan:Remainder, query:TableAliases, outerScope, NULL, FALSE, query)
             RETURN FALSE
         ENDIF
 
@@ -59,7 +59,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
         ENDIF
         VAR innerScope := SqlAliasScope{query:TableAliases}
         VAR context := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, outerScope:NullExtendedTables}
-        IF SqlEngine.CanBindSubqueryFields(outerScope, query)
+        IF SqlSubqueryEligibility.CanBindSubqueryFields(outerScope, query)
             context:DirectFieldScope := outerScope:AliasScope
             scan:DirectScope := innerScope
         ENDIF
@@ -86,7 +86,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
         // A global aggregate can project or test a group even with no physical input row.
         IF allowProbe .AND. pairs:Count == 1 .AND. query:GroupByItems:Count == 0 .AND. ;
            SqlExpressionSafety.IsSafeEarlyExitPredicate(scan:Remainder, innerScope) .AND. ;
-           (outerScope:OutputQuery == NULL .OR. !SqlEngine.IsAggregateSelect(outerScope:OutputQuery))
+           (outerScope:OutputQuery == NULL .OR. !SqlSubqueryAnalysis.IsAggregateSelect(outerScope:OutputQuery))
             scan:OuterField := pairs[0]:OuterField
             scan:Scope := outerScope
             scan:UseOuterFilter := TRUE
@@ -104,7 +104,7 @@ INTERNAL STATIC CLASS SqlCorrelationBinding
     INTERNAL STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
         outerScope AS SqlCorrelationScope, whereClause AS SqlExpressionContext, localShadow := NULL AS SqlAliasScope) AS LOGIC
         RETURN SqlBranchExpressions.Any(branch, whereClause, { expr, allowAliases => ;
-            SqlEngine.HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
+            SqlSubqueryAnalysis.HasExternalSubqueryDependency(expr, branch:TableAliases, outerScope, localShadow, allowAliases, branch) })
 
     INTERNAL STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
         IF aliases == NULL

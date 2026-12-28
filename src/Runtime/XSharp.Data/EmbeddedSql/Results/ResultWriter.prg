@@ -53,7 +53,7 @@ INTERNAL SEALED CLASS SqlResultWriter
             IF projections == NULL
                 SELF:_numeric := TRUE
             ELSE
-                VAR operand := SqlEngine.SubqueryStorageOperand(projections[0]:Expression)
+                VAR operand := SqlSubqueryEligibility.SubqueryStorageOperand(projections[0]:Expression)
                 SELF:_numeric := !(operand IS SqlNameExpressionContext .OR. operand IS SqlCastExpressionContext)
             ENDIF
         ENDIF

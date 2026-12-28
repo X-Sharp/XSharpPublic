@@ -402,6 +402,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTable(2, "Scalar failures leave the target intact", TRUE, {{1,0,FALSE},{2,0,FALSE}})
                 SELECT id, (SELECT MAX(val) FROM ce_child WHERE pid=id) AS item FROM ce_parent ORDER BY id INTO CURSOR ce_out
                 VerifyTable(2, "Retry with one scalar per key", TRUE, {{1,2},{2,NULL}})
+                // An empty inner input resets each kind independently after the matching key.
+                SELECT id, (SELECT MAX(val) FROM ce_child WHERE pid=id) AS item FROM ce_parent ;
+                    WHERE EXISTS (SELECT * FROM ce_child WHERE pid=id) AND id IN (SELECT val FROM ce_child WHERE pid=id) ;
+                    OR id < ALL (SELECT val FROM ce_child WHERE pid=id) ORDER BY id INTO CURSOR ce_out
+                VerifyTable(2, "Refresh scalar, EXISTS, IN and ALL together", TRUE, {{1,2},{2,NULL}})
             }, disabled)
             RETURN
 

@@ -48,7 +48,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 i := nextShared - 1
                 LOOP
             ENDIF
-            IF PrepareSubqueryExpression(selectCtx:SelectList[i], childCorrelationScope, ;
+            IF SqlSubqueryPreparation.PrepareExpression(selectCtx:SelectList[i], childCorrelationScope, ;
                 SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
                 projectionRefresh ??= LOGIC[]{selectCtx:SelectList:Count}
                 projectionRefresh[i + 1] := TRUE
@@ -124,12 +124,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         LOCAL havingNeedsRefresh := FALSE AS LOGIC
         IF selectCtx:HavingClause != NULL
-            havingNeedsRefresh := PrepareSubqueryExpression(selectCtx:HavingClause, childCorrelationScope, ;
+            havingNeedsRefresh := SqlSubqueryPreparation.PrepareExpression(selectCtx:HavingClause, childCorrelationScope, ;
                 SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
         ENDIF
         LOCAL orderNeedsRefresh := LOGIC[]{selectCtx:OrderByClause:Count} AS LOGIC[]
         FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
-            orderNeedsRefresh[orderIndex + 1] := PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
+            orderNeedsRefresh[orderIndex + 1] := SqlSubqueryPreparation.PrepareExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
                 childCorrelationScope, SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
         NEXT
 
@@ -145,7 +145,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         PrepareSelectInput(state, aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
         PrepareSelectOutputPlan(state, expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
-           !CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
+           !SqlSubqueryEligibility.CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL
         ENDIF
         IF subquery == NULL
@@ -164,11 +164,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN
         ENDIF
 
-        plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, childCorrelationScope)
+        plan:HasCorrelatedWhere := SqlSubqueryAnalysis.HasCorrelatedInSubquery(selectCtx:WhereClause, childCorrelationScope)
         LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
             SqlSubqueryPreparationMode.DeferCorrelated, ;
             SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
-        plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, childCorrelationScope, ;
+        plan:NeedsPerRowSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(selectCtx:WhereClause, childCorrelationScope, ;
             preparationMode, expressionContext:SubqueryResults)
         IF !childCorrelationScope:HasVolatileExpressions .AND. !plan:NeedsPerRowSubqueryRefresh .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             plan:CandidateClause := SqlExpressionSafety.CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;

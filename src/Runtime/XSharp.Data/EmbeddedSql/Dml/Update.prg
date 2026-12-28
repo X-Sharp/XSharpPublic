@@ -145,7 +145,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF analysis:ContainsSubquery
                 SqlEngine.ValidateNestedSubqueries(expression, plan:OuterScope)
-                assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, plan:OuterScope, ;
+                assignment:NeedsSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(expression, plan:OuterScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
                 IF analysis:ScalarSubquery != NULL
                     VAR result := plan:SubqueryResults:GetRequired(analysis:ScalarSubquery, "Scalar")
@@ -174,7 +174,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF plan:SetEvaluator != NULL
             plan:SetResult:Value := plan:SetEvaluator:Evaluate()
         ELSEIF plan:SetScalar != NULL
-            PrepareScalarSubquery(plan:SetScalar, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
+            SqlSubqueryPreparation.PrepareSubquery(plan:SetScalar, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
         ENDIF
         RETURN
 
@@ -222,7 +222,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         TRY
                             PrepareUpdateScalar(plan)
                             match:Scalar := plan:SetResult:Value
-                        CATCH failure AS Exception WHEN !(failure IS SqlProjectionError) .AND. IsSubqueryCalculationError(failure)
+                        CATCH failure AS Exception WHEN !(failure IS SqlProjectionError) .AND. SqlSubqueryPreparation.IsSubqueryCalculationError(failure)
                             // Assignment errors belong to WriteRecord. Keep earlier writes and
                             // the original exception without evaluating the scalar twice.
                             match:Failure := ExceptionDispatchInfo.Capture(failure)
@@ -274,7 +274,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             FOREACH VAR assignment IN plan:Assignments
                 IF assignment:NeedsSubqueryRefresh
-                    SqlEngine.PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;
+                    SqlSubqueryPreparation.PrepareExpression(assignment:Expression, plan:OuterScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
                 ENDIF
                 VAR value := assignment:ValuePlan:Value()

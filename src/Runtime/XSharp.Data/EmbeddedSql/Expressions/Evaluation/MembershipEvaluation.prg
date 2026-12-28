@@ -59,7 +59,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             RETURN FALSE
         ENDIF
         IF (candidate:IsNumeric .AND. SqlKeySemantics.IsNumeric(code)) .OR. ;
-           (IsTextType(UsualType(candidate)) .AND. "CVM":Contains(code)) .OR. ;
+           (SqlValue.IsTextType(UsualType(candidate)) .AND. "CVM":Contains(code)) .OR. ;
            ("DT":Contains(ValType(candidate)) .AND. "DT":Contains(code)) .OR. ValType(candidate) == code
             RETURN TRUE
         ENDIF

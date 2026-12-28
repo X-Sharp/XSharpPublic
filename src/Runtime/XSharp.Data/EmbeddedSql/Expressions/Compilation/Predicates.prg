@@ -41,9 +41,6 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
 
     PRIVATE STATIC METHOD CompilePredicateNode(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
-        VAR node := SqlExpressionPlan{}
-        node:SubqueryResults := context:SubqueryResults
-        node:UseSqlComparison := context:UseSqlComparison
         IF expression IS SqlParenExpressionContext VAR paren
             RETURN CompilePredicateNode(paren:Expr, context)
         ENDIF
@@ -52,6 +49,15 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
                 RETURN groupedNode
             ENDIF
         ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
+            VAR scalarNode := CompileScalar(scalar, context, SqlExpressionPlanKind.Bool)
+            scalarNode:Source := expression
+            scalarNode:UseSqlComparison := context:UseSqlComparison
+            RETURN scalarNode
+        ENDIF
+        VAR node := SqlExpressionPlan{}
+        node:SubqueryResults := context:SubqueryResults
+        node:UseSqlComparison := context:UseSqlComparison
         IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
                SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
             node:Kind := SqlExpressionPlanKind.NotOp
@@ -112,9 +118,6 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
             node:Subquery := quantifiedExpression
             node:Op := SqlExpressionAnalysis.CanonicalOperator(quantifiedExpression:Op:Type)
             node:Left := CompileOperand(quantifiedExpression:ValueExpression, context)
-        ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            node:Kind := SqlExpressionPlanKind.Bool
-            node:Subquery := scalarExpression
         ELSEIF expression IS SqlAggregateExpressionContext VAR rowCall
             // Grouped calls were bound above. Allow a host function of the same name.
             node:Kind := SqlExpressionPlanKind.FunctionCall

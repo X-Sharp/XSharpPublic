@@ -111,6 +111,11 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. NeedsSqlArithmetic(child, context) })
         RETURN found
 
+    PRIVATE STATIC METHOD CompileScalar(scalar AS SqlSubqueryExpressionContext, context AS SqlExpressionEvaluationContext, ;
+        kind AS SqlExpressionPlanKind) AS SqlExpressionPlan
+        RETURN SqlExpressionPlan{}{Kind := kind, Source := scalar, Subquery := scalar, ;
+            SubqueryResults := context:SubqueryResults, UseSqlComparison := context:UseSqlComparison}
+
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;
         logicalOnly := FALSE AS LOGIC) AS SqlExpressionPlan
@@ -137,11 +142,7 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
             END SWITCH
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
-            VAR scalarOperand := SqlExpressionPlan{}
-            scalarOperand:Kind := SqlExpressionPlanKind.Value
-            scalarOperand:Subquery := scalar
-            scalarOperand:SubqueryResults := context:SubqueryResults
-            RETURN scalarOperand
+            RETURN CompileScalar(scalar, context, SqlExpressionPlanKind.Value)
         ENDIF
         IF context:GroupScope != NULL
             IF TryCompileGroupedOperand(expression, context, OUT VAR groupedPlan)

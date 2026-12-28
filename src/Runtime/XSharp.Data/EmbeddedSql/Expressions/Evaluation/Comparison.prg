@@ -44,12 +44,9 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN FALSE
 
-    PRIVATE STATIC METHOD IsTextType(kind AS DWORD) AS LOGIC
-        RETURN kind == __UsualType.String .OR. kind == __UsualType.Memo
-
     PRIVATE METHOD IsTextOperand(value AS USUAL) AS LOGIC
         IF !IsUnknown(value)
-            RETURN IsTextType(UsualType(value))
+            RETURN SqlValue.IsTextType(UsualType(value))
         ENDIF
         // A NULL field or cast still has a declared type.
         RETURN SELF:NullType == NULL .OR. SELF:NullType == "X" .OR. SELF:NullType == "C"
@@ -58,7 +55,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         IF IsUnknown(value) .OR. IsUnknown(bound)
             RETURN SqlTriState.Unknown
         ENDIF
-        IF IsTextType(UsualType(value)) .AND. IsTextType(UsualType(bound)) .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+        IF SqlValue.IsTextType(UsualType(value)) .AND. SqlValue.IsTextType(UsualType(bound)) .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
             VAR text := value:ToString()
             VAR boundText := bound:ToString()
             VAR comparison := String.Compare(text, 0, boundText, 0, boundText:Length, StringComparison.Ordinal)
@@ -81,7 +78,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         ENDIF
         VAR leftType := UsualType(leftValue)
         VAR rightType := UsualType(rightValue)
-        IF useSqlComparison .AND. IsTextType(leftType) .AND. IsTextType(rightType)
+        IF useSqlComparison .AND. SqlValue.IsTextType(leftType) .AND. SqlValue.IsTextType(rightType)
             IF exactMembership
                 RETURN IIF(leftValue = rightValue, SqlTriState.True, SqlTriState.False)
             ENDIF

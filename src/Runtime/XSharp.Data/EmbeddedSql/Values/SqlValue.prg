@@ -2,6 +2,9 @@
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlValue
+    INTERNAL STATIC METHOD IsTextType(kind AS DWORD) AS LOGIC
+        RETURN kind == __UsualType.String .OR. kind == __UsualType.Memo
+
     INTERNAL STATIC METHOD IsUnknown(value AS USUAL) AS LOGIC
         RETURN IsNil(value) .OR. value:IsNull
 

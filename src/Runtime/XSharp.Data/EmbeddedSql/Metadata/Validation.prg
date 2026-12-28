@@ -99,7 +99,7 @@ INTERNAL STATIC CLASS SqlProjectionValidation
                     ValidateProjectionType(castExpr:Expr, scope, query, FALSE)
                 ENDIF
                 VAR input := SqlFieldInference.InferScalarProjectionFieldDefinition(castExpr:Expr, scope, query:DerivedTables)
-                SqlExpressionPlan.ValidateCastTypes(input?:TypeCode, castExpr:TargetType)
+                SqlCastConversion.ValidateCastTypes(input?:TypeCode, castExpr:TargetType)
             ENDIF
         ELSEIF item IS SqlBinaryExpressionContext VAR binary .AND. !(item IS SqlLogicExpressionContext)
             VAR comparison := item IS SqlCompareExpressionContext

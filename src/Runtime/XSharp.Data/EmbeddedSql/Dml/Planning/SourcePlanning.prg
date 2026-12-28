@@ -16,53 +16,7 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ResolveDmlTarget(targetName AS STRING, sourceContext AS FoxSelectContext, ;
-        commandName AS STRING, validateOuterJoinRules AS LOGIC) AS SqlDmlTargetInfo
-        VAR info := SqlDmlTargetInfo{}
-        info:TargetAlias := AllTrim(targetName)
-        info:TargetArea := info:TargetAlias
-        info:TargetSourceIndex := -1
-
-        IF sourceContext == NULL
-            RETURN info
-        ENDIF
-        IF String.IsNullOrEmpty(info:TargetAlias)
-            IF sourceContext:TableList:Count != 1
-                THROW Error{commandName + " without an explicit target requires exactly one source"}
-            ENDIF
-            VAR singleAlias := SqlSourceBinding.SourceAlias(sourceContext, 0)
-            IF sourceContext:DerivedTables:ContainsKey(singleAlias)
-                THROW Error{"VFP " + commandName + " cannot target a derived table result"}
-            ENDIF
-            info:TargetAlias := singleAlias
-            info:TargetArea := (STRING)sourceContext:TableList[0]
-            info:TargetSourceIndex := 0
-            RETURN info
-        ENDIF
-        IF !sourceContext:TableAliases:TryGetValue(info:TargetAlias, OUT VAR targetSourceName)
-            RETURN info
-        ENDIF
-        IF sourceContext:DerivedTables:ContainsKey(info:TargetAlias)
-            THROW Error{"VFP " + commandName + " cannot target a derived table result"}
-        ENDIF
-
-        info:TargetArea := targetSourceName
-        FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
-            IF String.Equals(SqlSourceBinding.SourceAlias(sourceContext, sourceIndex), info:TargetAlias, StringComparison.OrdinalIgnoreCase)
-                info:TargetSourceIndex := sourceIndex
-                EXIT
-            ENDIF
-        NEXT
-        IF info:TargetSourceIndex < 0
-            THROW Error{commandName + " target alias was not found in its FROM source list"}
-        ENDIF
-
-        IF validateOuterJoinRules
-            ValidateUpdateTargetOuterJoinRules(sourceContext, info:TargetSourceIndex)
-        ENDIF
-        RETURN info
-
+INTERNAL STATIC CLASS SqlDmlSourcePlanner
     PRIVATE STATIC METHOD CanOptimizeDmlSources(query AS FoxSelectContext, target AS IRdd, ;
         aliases AS Dictionary<STRING,STRING>, update AS FoxUpdateContext) AS LOGIC
         IF !SqlOptimizationEligibility.CanOptimize() .OR. query:HasNestedJoinGroups .OR. SqlQueryFacts.HasOuterJoin(query) .OR. ;
@@ -96,11 +50,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         SqlColumnValidation.ValidateColumns(whereClause, scope)
         IF aliases:Count > 1
-            CheckInitialPredicate(whereClause, scope)
+            SqlDmlPredicate.CheckInitialPredicate(whereClause, scope)
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD Prepare(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
         whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, aliases OUT Dictionary<STRING,STRING>, ;
@@ -169,66 +123,77 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             sources:OuterState := SqlOuterJoinRuntimeState.Create(sourceContext, sources:TargetIndex, NULL)
         ENDIF
 
-        VAR previousWhere := sourceContext:WhereClause
         TRY
-            // SET expressions can change the rows that qualify for a later target.
-            sourceContext:WhereClause := NULL
-            IF !hasVolatileExpressions .AND. whereClause != NULL .AND. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
-                VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, SqlAliasScope{aliases})
-                IF sources:OuterState == NULL .OR. candidate == whereClause
-                    sourceContext:WhereClause := candidate
-                ENDIF
-            ENDIF
-            sources:Adaptive := !hasVolatileExpressions .AND. sourceContext:WhereClause == whereClause .AND. ;
-                CanOptimizeDmlSources(sourceContext, targetInfo:Target, aliases, update)
-            IF sourceContext:TableList:Count == 1
-                // The target may supply a much smaller set of source keys.
-                IF sources:Adaptive .AND. whereClause != NULL
-                    RETURN sources
-                ENDIF
-                VAR table := sourceContext:TableList[0]
-                VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
-                scope:HasVolatileExpressions := hasVolatileExpressions
-                VAR bitmaps := SqlJoinCandidates.CollectJoinWhereBitmaps(sourceContext, TRUE, scope, OUT VAR _)
-                sources:Records := SqlCandidateRecords.Collect(table, SqlCandidateBitmaps.ForTable(bitmaps, table), TRUE)
-            ELSEIF sources:TargetIndex >= 0
-                // Keep FROM order. A right-only UPDATE target may have to be skipped.
-                VAR firstOnly := whereClause == NULL .AND. !SqlJoinCandidates.HasRightOrFullJoin(sourceContext)
-                IF sources:Adaptive .AND. whereClause != NULL
-                    // A target-only predicate gives the same answer for every matching source.
-                    VAR tables := whereClause:GetTableDependencies(aliases)
-                    firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
-                ENDIF
-                IF SqlTemporaryStorage.SpillEnabled
-                    sources:Lookup := SqlHashLookup{NULL}{TargetRecord := { => sources:TargetRecord }}
-                    sources:Rows := SqlTupleRows{}
-                ELSE
-                    sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
-                ENDIF
-                SqlJoinExecution.ForDml(sourceContext, sources:OuterState, ;
-                    { row => sources:AddRow(row, firstOnly) }, sources:Adaptive, hasVolatileExpressions)
-            ELSE
-                LOCAL emit := NULL AS System.Action<LONG[]>
-                IF sources:Adaptive
-                    // Without residuals the first tuple for a key wins for every target sharing it.
-                    sources:Lookup := SqlJoinLookupPlanner.TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
-                        sourceContext:TableList, NULL, OUT VAR keys, TRUE)
-                    IF whereClause == NULL .OR. sources:Lookup != NULL
-                        sources:Rows := SqlTupleRows{}
-                        emit := { row => sources:AddRow(row, TRUE, keys) }
-                    ENDIF
-                ENDIF
-                VAR rows := SqlJoinExecution.ForDml(sourceContext, sources:OuterState, emit, ;
-                    sources:Adaptive, hasVolatileExpressions)
-                sources:Rows ??= rows
-            ENDIF
-            IF sources:Adaptive .AND. sources:Compacted
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CompactDmlRows)
-            ENDIF
-        FINALLY
-            sourceContext:WhereClause := previousWhere
+            PlanMatches(sources, targetInfo:Target, actualTarget, aliases, update, whereClause, hasVolatileExpressions)
+            RETURN sources
+        CATCH
+            sources:Dispose()
+            THROW
         END TRY
-        RETURN sources
+
+    PRIVATE STATIC METHOD PlanMatches(sources AS SqlDmlSources, target AS IRdd, actualTarget AS STRING, aliases AS Dictionary<STRING,STRING>, ;
+        update AS FoxUpdateContext, whereClause AS SqlExpressionContext, hasVolatileExpressions AS LOGIC) AS VOID
+        // SET expressions can change the rows that qualify for a later target.
+        VAR sourceContext := sources:Context
+        LOCAL restriction := NULL AS SqlExpressionContext
+        IF !hasVolatileExpressions .AND. whereClause != NULL .AND. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
+            VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, SqlAliasScope{aliases})
+            IF sources:OuterState == NULL .OR. candidate == whereClause
+                restriction := candidate
+            ENDIF
+        ENDIF
+        IF restriction != sourceContext:WhereClause
+            // Share the bound inputs. Only the join planner sees this restriction.
+            sourceContext := SqlSelectBranch.CopySelectBranch(sourceContext, sourceContext:TargetCursor, TRUE)
+            sourceContext:WhereClause := restriction
+        ENDIF
+        sources:Adaptive := !hasVolatileExpressions .AND. restriction == whereClause .AND. ;
+            CanOptimizeDmlSources(sourceContext, target, aliases, update)
+        IF sourceContext:TableList:Count == 1
+            // The target may supply a much smaller set of source keys.
+            IF sources:Adaptive .AND. whereClause != NULL
+                RETURN
+            ENDIF
+            VAR table := sourceContext:TableList[0]
+            VAR scope := SqlCorrelationScope.Create(sourceContext:TableAliases)
+            scope:HasVolatileExpressions := hasVolatileExpressions
+            VAR bitmaps := SqlJoinCandidates.CollectJoinWhereBitmaps(sourceContext, TRUE, scope, OUT VAR _)
+            sources:Records := SqlCandidateRecords.Collect(table, SqlCandidateBitmaps.ForTable(bitmaps, table), TRUE)
+        ELSEIF sources:TargetIndex >= 0
+            // Keep FROM order. A right-only UPDATE target may have to be skipped.
+            VAR firstOnly := whereClause == NULL .AND. !SqlJoinCandidates.HasRightOrFullJoin(sourceContext)
+            IF sources:Adaptive .AND. whereClause != NULL
+                // A target-only predicate gives the same answer for every matching source.
+                VAR tables := whereClause:GetTableDependencies(aliases)
+                firstOnly := tables:Count == 1 .AND. String.Equals(tables[0], actualTarget, StringComparison.OrdinalIgnoreCase)
+            ENDIF
+            IF SqlTemporaryStorage.SpillEnabled
+                sources:Lookup := SqlHashLookup{NULL}{TargetRecord := { => sources:TargetRecord }}
+                sources:Rows := SqlTupleRows{}
+            ELSE
+                sources:ByTarget := Dictionary<LONG, SqlTupleRows>{}
+            ENDIF
+            SqlJoinExecution.ForDml(sourceContext, sources:OuterState, ;
+                { row => sources:AddRow(row, firstOnly) }, sources:Adaptive, hasVolatileExpressions)
+        ELSE
+            LOCAL emit := NULL AS System.Action<LONG[]>
+            IF sources:Adaptive
+                // Without residuals the first tuple for a key wins for every target sharing it.
+                sources:Lookup := SqlJoinLookupPlanner.TryBindGroupedJoinKeys(whereClause, aliases, <STRING>{actualTarget}, ;
+                    sourceContext:TableList, NULL, OUT VAR keys, TRUE)
+                IF whereClause == NULL .OR. sources:Lookup != NULL
+                    sources:Rows := SqlTupleRows{}
+                    emit := { row => sources:AddRow(row, TRUE, keys) }
+                ENDIF
+            ENDIF
+            VAR rows := SqlJoinExecution.ForDml(sourceContext, sources:OuterState, emit, ;
+                sources:Adaptive, hasVolatileExpressions)
+            sources:Rows ??= rows
+        ENDIF
+        IF sources:Adaptive .AND. sources:Compacted
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CompactDmlRows)
+        ENDIF
+        RETURN
 END CLASS
 
 END NAMESPACE

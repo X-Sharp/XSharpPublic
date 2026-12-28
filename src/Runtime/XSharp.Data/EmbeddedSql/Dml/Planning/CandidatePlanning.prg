@@ -16,44 +16,60 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    // Leave the first match positioned for UPDATE assignments. DELETE only
-    // needs existence and records its matches before applying deletions.
-    INTERNAL STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
-        targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
-        sources:TargetRecord := targetRecord
-        VAR rows := sources:Rows
-        IF sources:ByTarget != NULL .AND. !sources:ByTarget:TryGetValue(targetRecord, OUT rows)
-            RETURN FALSE
-        ENDIF
-        VAR matches := SqlCandidates{sources:Lookup, sources:Records, rows?:Count ?? 0}
-        VAR singleSource := sources:Rdds:Length == 1
-        VAR scanTarget := !singleSource .AND. sources:TargetIndex >= 0 .AND. sources:ByTarget == NULL .AND. !matches:Probed
-        IF !scanTarget .AND. whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
-            RETURN matches:Count > 0
-        ENDIF
-        FOR LOCAL i := 0 AS INT TO matches:Count - 1
-            VAR record := matches:At(i)
-            LOCAL row := NULL AS LONG[]
-            IF singleSource
-                SqlWorkarea.GoToChecked(sources:Rdds[1], (DWORD)record)
-            ELSE
-                row := rows[record]
-                IF scanTarget .AND. row[sources:TargetIndex + 1] != targetRecord
-                    LOOP
+INTERNAL STATIC CLASS SqlDmlCandidates
+    INTERNAL STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
+        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
+        joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
+        VAR candidate := plan:CandidateClause
+        IF candidate != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
+            VAR predicate := IIF(whereClause == candidate, plan:Filter:Predicate, NULL)
+            VAR wasBof := targetRdd:BoF
+            VAR wasEof := targetRdd:EoF
+            VAR savedRecord := (LONG)targetRdd:RecNo
+            VAR savedDeleted := SetDeleted()
+            LOCAL bitmap AS RecordBitmap
+            TRY
+                // Collect physical candidates. The target matcher applies SET DELETED after positioning.
+                SetDeleted(FALSE)
+                IF joinedTarget == NULL
+                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
+                ELSE
+                    VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+                    counts[joinedTarget:TargetArea] := recordCount
+                    VAR deferred := sources:Rdds:Length == 1 .AND. sources:Records == NULL
+                    IF deferred
+                        counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
+                    ENDIF
+                    VAR candidates := SqlCandidateBitmaps.Prepare(candidate, aliases, counts, FALSE, predicate)
+                    IF deferred
+                        sources:SourceBitmap := SqlCandidateBitmaps.ForTable(candidates, sources:Context:TableList[0])
+                    ENDIF
+                    RETURN SqlCandidateBitmaps.ForTable(candidates, joinedTarget:TargetArea)
                 ENDIF
-                IF sources:TargetIndex >= 0 .AND. plan IS SqlUpdatePlan .AND. ;
-                   IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
-                    LOOP
+            FINALLY
+                SetDeleted(savedDeleted)
+                // BOF can point to a different first record while deleted rows are visible.
+                IF wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF .OR. savedRecord != targetRdd:RecNo
+                    VAR wasFound := targetRdd:Found
+                    SqlWorkarea.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+                    targetRdd:Found := wasFound
                 ENDIF
-                SqlRowPosition.Restore(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
+            END TRY
+            IF !bitmap:IsAllMatch()
+                RETURN bitmap
             ENDIF
-            IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
-                sources:MatchedRow := row
-                RETURN TRUE
+            IF SqlTemporaryIndexStore.Enabled .AND. !savedDeleted .AND. candidate == whereClause .AND. ;
+               !plan:WhereFacts:ContainsSubquery .AND. SqlDmlPredicate.StableDmlTarget(targetRdd)
+                // Finish all target probes before writing. Retain the last scan position
+                // even if the last physical record fails the residual predicate.
+                VAR temporary := SqlTemporaryFilter.Prepare(plan:OuterScope, targetRdd, candidate, plan:OuterScope:AliasScope)
+                IF temporary != NULL
+                    temporary:SetMatchState(recordCount, RecordBitmap.RecordMatchState.Match)
+                    RETURN temporary
+                ENDIF
             ENDIF
-        NEXT
-        RETURN FALSE
+        ENDIF
+        RETURN NULL
 
     // A join can skip unmatched targets, but successful DML stops at the last
     // physical WHERE candidate, even when that record is deleted or unmatched.
@@ -84,7 +100,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         // Without a selective bitmap the hash builder can scan the source once.
         RETURN IIF(bitmap == NULL, NULL, SqlCandidateRecords.Collect(sources:Context:TableList[0], bitmap, TRUE))
 
-    PRIVATE STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
+    INTERNAL STATIC METHOD JoinedDmlCandidates(sources AS SqlDmlSources, target AS SqlDmlTargetInfo, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, records AS LONG) AS RecordBitmap
         VAR rdd := target:Target
         IF sources:TargetIndex >= 0 .AND. sources:Rdds:Length > 1
@@ -126,7 +142,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
         sources:Lookup := TryCreateDmlSourceLookup(sources, target, whereClause, aliases, plan, candidates, firstOnly)
         IF sources:Lookup == NULL .AND. sources:Adaptive .AND. SqlTemporaryIndexStore.Enabled .AND. ;
-           whereClause != NULL .AND. sources:TargetIndex < 0 .AND. sources:Count > 0 .AND. StableDmlTarget(rdd)
+           whereClause != NULL .AND. sources:TargetIndex < 0 .AND. sources:Count > 0 .AND. SqlDmlPredicate.StableDmlTarget(rdd)
             // Build only over independent, read-only inputs. The target key is evaluated
             // anew for each target row and the original predicate selects the first match.
             FOREACH VAR source IN sources:Rdds

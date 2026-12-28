@@ -89,37 +89,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlWriteTarget.Check(targetInfo:Target)
         RETURN ApplyUpdateRows(updateContext:WhereClause, targetInfo, sources, aliases, plan)
 
-    PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
-        targetSourceIndex AS INT) AS VOID
-        IF sourceContext:HasNestedJoinGroups
-            VAR targetNullable := SqlJoinTreeAnalysis.IsSourceNullable(sourceContext:FromRoot, targetSourceIndex, ;
-                FALSE, OUT VAR targetFound, OUT VAR targetInFullJoin)
-            IF targetInFullJoin
-                THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
-            ELSEIF targetFound .AND. targetNullable
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ENDIF
-            RETURN
-        ENDIF
-
-        FOR LOCAL joinIndex := 0 AS INT TO sourceContext:Joins:Count - 1
-            VAR joinKind := sourceContext:Joins[joinIndex]:Kind
-            IF joinKind == FoxSelectJoinKind.Left .AND. joinIndex + 1 == targetSourceIndex
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ELSEIF joinKind == FoxSelectJoinKind.Right .AND. targetSourceIndex <= joinIndex
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ELSEIF joinKind == FoxSelectJoinKind.Full .AND. targetSourceIndex <= joinIndex + 1
-                THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
-            ENDIF
-        NEXT
-        RETURN
-
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
         targetInfo AS SqlDmlTargetInfo, aliases AS Dictionary<STRING,STRING>, ;
         hasVolatileExpressions AS LOGIC, sources AS SqlDmlSources) AS SqlUpdatePlan
         VAR nullExtendedTables := sources?:OuterState?:NullExtendedTables
         VAR plan := SqlUpdatePlan{aliases, hasVolatileExpressions, updateContext:WhereClause, nullExtendedTables}
-        VAR evaluationContext := DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
+        VAR evaluationContext := SqlDmlPredicate.DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
         // A subquery in a later assignment also prevents binding earlier operands.
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
@@ -166,7 +141,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF setSubqueryCount > 1
             THROW Error{"VFP UPDATE supports at most one subquery in the SET list"}
         ENDIF
-        PrepareDmlWhere(updateContext:WhereClause, plan, evaluationContext, setSubqueryCount > 0)
+        SqlDmlPredicate.PrepareDmlWhere(updateContext:WhereClause, plan, evaluationContext, setSubqueryCount > 0)
         RETURN plan
 
     PRIVATE STATIC METHOD PrepareUpdateScalar(plan AS SqlUpdatePlan) AS VOID
@@ -181,7 +156,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // when an intervening callback or source edit can change the next match.
     PRIVATE STATIC METHOD CanPrepareUpdateMatches(plan AS SqlUpdatePlan, target AS IRdd, sources AS SqlDmlSources) AS LOGIC
         VAR scalar := plan:SetScalar ?? IIF(plan:HasCorrelatedSubquery, plan:WhereFacts:ScalarSubquery, NULL)
-        IF scalar == NULL .OR. plan:OuterScope:HasVolatileExpressions .OR. !StableDmlTarget(target)
+        IF scalar == NULL .OR. plan:OuterScope:HasVolatileExpressions .OR. !SqlDmlPredicate.StableDmlTarget(target)
             RETURN FALSE
         ENDIF
         FOREACH VAR table IN scalar:Subquery:TableList
@@ -284,40 +259,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         })
         RETURN
-
-    PRIVATE STATIC METHOD IsUnmatchedRightJoinTarget(source AS FoxSelectContext, targetSourceIndex AS INT, ;
-        sourceRow AS LONG[]) AS LOGIC
-        IF source:HasNestedJoinGroups
-            RETURN IsUnmatchedRightJoinTargetInNode(source:FromRoot, targetSourceIndex, sourceRow)
-        ENDIF
-        FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
-            IF source:Joins[joinIndex]:Kind != FoxSelectJoinKind.Right .OR. ;
-               targetSourceIndex != joinIndex + 1
-                LOOP
-            ENDIF
-            FOR LOCAL leftSourceIndex := 0 AS INT TO joinIndex
-                IF sourceRow[leftSourceIndex + 1] != 0
-                    RETURN FALSE
-                ENDIF
-            NEXT
-            // VFP does not update a target row that was produced only by the
-            // preserved side of a RIGHT JOIN with no matching source row.
-            RETURN TRUE
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD IsUnmatchedRightJoinTargetInNode(node AS FoxSelectFromNode, ;
-        targetSourceIndex AS INT, sourceRow AS LONG[]) AS LOGIC
-        IF node == NULL .OR. node:Kind == FoxSelectFromNodeKind.Source
-            RETURN FALSE
-        ENDIF
-        IF node:JoinKind == FoxSelectJoinKind.Right .AND. ;
-           SqlJoinTreeAnalysis.ContainsSource(node:RightNode, targetSourceIndex) .AND. ;
-           SqlJoinTreeAnalysis.IsNullExtended(node:LeftNode, sourceRow)
-            RETURN TRUE
-        ENDIF
-        RETURN IsUnmatchedRightJoinTargetInNode(node:LeftNode, targetSourceIndex, sourceRow) .OR. ;
-               IsUnmatchedRightJoinTargetInNode(node:RightNode, targetSourceIndex, sourceRow)
 
 END CLASS
 

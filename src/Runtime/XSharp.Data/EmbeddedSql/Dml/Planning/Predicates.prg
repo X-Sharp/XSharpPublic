@@ -16,14 +16,14 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD StableDmlTarget(target AS IRdd) AS LOGIC
+INTERNAL STATIC CLASS SqlDmlPredicate
+    INTERNAL STATIC METHOD StableDmlTarget(target AS IRdd) AS LOGIC
         RETURN DbTransactionManager.CurrentLevel == 0 .AND. SqlSourceStability.CanBindFields(target) .AND. ;
             target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
             target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
 
     // Only the target is checked after write callbacks. A secondary alias may have been reopened.
-    PRIVATE STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
+    INTERNAL STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
         VAR scope := plan:OuterScope
         VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
         IF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
@@ -46,7 +46,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         expression:ForEachChild({ child => safe := safe .AND. CanCheckInitialPredicate(child, scope) })
         RETURN safe
 
-    PRIVATE STATIC METHOD CheckInitialPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
+    INTERNAL STATIC METHOD CheckInitialPredicate(expression AS SqlExpressionContext, scope AS SqlAliasScope, ;
         predicate := NULL AS SqlExpressionPlan) AS VOID
         IF !SqlExpressionSafety.CanSkipPredicate(expression, scope) .AND. CanCheckInitialPredicate(expression, scope)
             predicate ??= SqlExpressionExecutor.CompilePredicate(expression, SqlExpressionEvaluationContext{scope, NULL, NULL, NULL})
@@ -54,7 +54,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
+    INTERNAL STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
         evaluationContext AS SqlExpressionEvaluationContext, hasSetSubquery := FALSE AS LOGIC) AS VOID
         IF whereClause == NULL
             RETURN
@@ -79,60 +79,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         plan:Filter:BindQualification(whereClause, plan:WhereFacts, plan:OuterScope)
         RETURN
-
-    PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
-        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
-        joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
-        VAR candidate := plan:CandidateClause
-        IF candidate != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
-            VAR predicate := IIF(whereClause == candidate, plan:Filter:Predicate, NULL)
-            VAR wasBof := targetRdd:BoF
-            VAR wasEof := targetRdd:EoF
-            VAR savedRecord := (LONG)targetRdd:RecNo
-            VAR savedDeleted := SetDeleted()
-            LOCAL bitmap AS RecordBitmap
-            TRY
-                // Collect physical candidates. The target matcher applies SET DELETED after positioning.
-                SetDeleted(FALSE)
-                IF joinedTarget == NULL
-                    bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, predicate, aliases, targetRdd, recordCount)
-                ELSE
-                    VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-                    counts[joinedTarget:TargetArea] := recordCount
-                    VAR deferred := sources:Rdds:Length == 1 .AND. sources:Records == NULL
-                    IF deferred
-                        counts[sources:Context:TableList[0]] := (LONG)sources:Rdds[1]:RecCount
-                    ENDIF
-                    VAR candidates := SqlCandidateBitmaps.Prepare(candidate, aliases, counts, FALSE, predicate)
-                    IF deferred
-                        sources:SourceBitmap := SqlCandidateBitmaps.ForTable(candidates, sources:Context:TableList[0])
-                    ENDIF
-                    RETURN SqlCandidateBitmaps.ForTable(candidates, joinedTarget:TargetArea)
-                ENDIF
-            FINALLY
-                SetDeleted(savedDeleted)
-                // BOF can point to a different first record while deleted rows are visible.
-                IF wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF .OR. savedRecord != targetRdd:RecNo
-                    VAR wasFound := targetRdd:Found
-                    SqlWorkarea.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
-                    targetRdd:Found := wasFound
-                ENDIF
-            END TRY
-            IF !bitmap:IsAllMatch()
-                RETURN bitmap
-            ENDIF
-            IF SqlTemporaryIndexStore.Enabled .AND. !savedDeleted .AND. candidate == whereClause .AND. ;
-               !plan:WhereFacts:ContainsSubquery .AND. StableDmlTarget(targetRdd)
-                // Finish all target probes before writing. Retain the last scan position
-                // even if the last physical record fails the residual predicate.
-                VAR temporary := SqlTemporaryFilter.Prepare(plan:OuterScope, targetRdd, candidate, plan:OuterScope:AliasScope)
-                IF temporary != NULL
-                    temporary:SetMatchState(recordCount, RecordBitmap.RecordMatchState.Match)
-                    RETURN temporary
-                ENDIF
-            ENDIF
-        ENDIF
-        RETURN NULL
 
     INTERNAL STATIC METHOD EvaluateDmlWhere(targetRdd AS IRdd, targetRecord AS LONG, ;
         whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC

@@ -14,13 +14,6 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL CLASS SqlDmlTargetInfo
-    INTERNAL TargetAlias AS STRING
-    INTERNAL TargetArea AS STRING
-    INTERNAL Target AS IRdd
-    INTERNAL TargetSourceIndex AS INT
-END CLASS
-
 INTERNAL CLASS SqlDmlPlan
     INTERNAL Filter AS SqlBoundWhere
     INTERNAL HasCorrelatedSubquery AS LOGIC
@@ -112,8 +105,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR commandName := IIF(updating, "UPDATE", "DELETE")
             VAR targetName := IIF(updating, updateContext:TableName, deleteContext:TableName)
             VAR whereClause := IIF(updating, updateContext:WhereClause, deleteContext:WhereClause)
-            VAR targetInfo := ResolveDmlTarget(targetName, sourceContext, commandName, updating)
-            USING VAR sources := PrepareDmlSources(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
+            VAR targetInfo := SqlDmlTargetInfo.Resolve(targetName, sourceContext, commandName, updating)
+            USING VAR sources := SqlDmlSourcePlanner.Prepare(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
                 whereClause, resources:Derived, resources:Sources, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
             LOCAL affected AS LONG
             IF updating

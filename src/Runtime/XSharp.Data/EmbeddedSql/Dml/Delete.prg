@@ -33,7 +33,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ExecuteDeletePlan(whereClause AS SqlExpressionContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
         VAR plan := SqlDmlPlan{aliases, hasVolatileExpressions, whereClause}
-        PrepareDmlWhere(whereClause, plan, DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL)))
+        SqlDmlPredicate.PrepareDmlWhere(whereClause, plan, SqlDmlPredicate.DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL)))
         SqlWriteTarget.Check(targetInfo:Target)
         RETURN ApplyDeleteRows(whereClause, targetInfo, sources, aliases, plan)
 

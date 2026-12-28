@@ -50,8 +50,8 @@ INTERNAL STRUCTURE SqlDmlTargetMatcher
             ENDIF
             SELF:Record := nextRecord
             IF SqlWorkarea.PositionVisibleRecord(SELF:Target, nextRecord, SELF:_respectDeleted) .AND. ;
-               IIF(SELF:_sources == NULL, SqlEngine.EvaluateDmlWhere(SELF:Target, nextRecord, SELF:_where, SELF:_plan), ;
-                   SqlEngine.MatchDmlSource(SELF:_sources, SELF:Target, nextRecord, SELF:_where, SELF:_plan))
+               IIF(SELF:_sources == NULL, SqlDmlPredicate.EvaluateDmlWhere(SELF:Target, nextRecord, SELF:_where, SELF:_plan), ;
+                   SqlDmlSourceMatches.MatchDmlSource(SELF:_sources, SELF:Target, nextRecord, SELF:_where, SELF:_plan))
                 RETURN TRUE
             ENDIF
         ENDDO
@@ -79,8 +79,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !deleting
             respectDeleted := SetDeleted()
         ENDIF
-        VAR candidates := IIF(sources == NULL, DmlCandidates(target, clause, count, aliases, plan), ;
-            JoinedDmlCandidates(sources, info, clause, aliases, plan, count))
+        VAR candidates := IIF(sources == NULL, SqlDmlCandidates.DmlCandidates(target, clause, count, aliases, plan), ;
+            SqlDmlCandidates.JoinedDmlCandidates(sources, info, clause, aliases, plan, count))
         IF deleting .AND. sources != NULL
             IF sources:Count == 0 .AND. candidates == NULL
                 SqlWriteTarget.Position(target, count)

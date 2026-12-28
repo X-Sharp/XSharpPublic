@@ -83,6 +83,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                     var ent = xnode as LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser.IMemberContext;
                     if (ent != null && ent.Data.HasClipperCallingConvention)
                     {
+                        if (ent.Params == null)
+                        {
+                            // declared without parentheses: the same as an empty parameter list
+                            builder.Append("()");
+                            return;
+                        }
                         builder.Append('(');
                         bool comma = false;
                         var type = parameters[0].Type as ArrayTypeSymbol;

@@ -45,7 +45,7 @@ INTERNAL STATIC CLASS SqlExpressionSafety
         RETURN qualification
 
     PRIVATE STATIC METHOD AndPlans(left AS SqlExpressionPlan, right AS SqlExpressionPlan) AS SqlExpressionPlan
-        RETURN IIF(left == NULL, right, SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Left := left, Right := right})
+        RETURN IIF(left == NULL, right, SqlExpressionPlan.Conjunction(left, right))
 
     PRIVATE STATIC METHOD CollectQualification(expression AS SqlExpressionContext, plan AS SqlExpressionPlan, ;
         aliases AS SqlAliasScope, qualification REF SqlExpressionPlan, residual REF SqlExpressionPlan) AS LOGIC

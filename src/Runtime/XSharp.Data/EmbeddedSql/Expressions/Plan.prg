@@ -42,14 +42,6 @@ INTERNAL ENUM SqlExpressionPlanKind
     MEMBER NullLiteral := 20
 END ENUM
 
-// Per-execution scratch. Reusing the expression never shares buffers with parsed syntax.
-INTERNAL STRUCTURE SqlExpressionCache
-    INTERNAL ListValues AS USUAL[]
-    INTERNAL LiteralValues AS SqlScalarRows
-    INTERNAL Membership AS SqlMembershipBucket
-    INTERNAL MembershipProbes AS INT
-END STRUCTURE
-
 INTERNAL PARTIAL CLASS SqlExpressionPlan
     PRIVATE _cache AS SqlExpressionCache
     INTERNAL Kind AS SqlExpressionPlanKind
@@ -76,9 +68,14 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
     INTERNAL Column AS SqlBoundColumn
     INTERNAL IsLiteral AS LOGIC
     INTERNAL ConstantArithmetic AS LOGIC
-    INTERNAL ReuseList AS LOGIC
+    INTERNAL ReuseArguments AS LOGIC
     INTERNAL LiteralList AS LOGIC
     PRIVATE _literalValue AS USUAL
+
+    INTERNAL STATIC METHOD Conjunction(left AS SqlExpressionPlan, right AS SqlExpressionPlan, ;
+        source := NULL AS SqlExpressionContext) AS SqlExpressionPlan
+        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Source := source, Left := left, Right := right}
+
     INTERNAL STATIC METHOD ForLiteral(value AS USUAL) AS SqlExpressionPlan
         RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.Value, IsLiteral := TRUE, _literalValue := value}
 

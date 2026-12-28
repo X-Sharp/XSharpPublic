@@ -47,6 +47,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD LargeLiteralLists(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                // The first operand of INLIST is the candidate. Both loops must cross index 255.
+                VAR items := String.Join(",", System.Linq.Enumerable.Range(18, 255)) + ",16"
+                Verify(Source + "p.id IN (" + items + ")", {{3}})
+                Verify(Source + "INLIST(p.id," + items + ")", {{3}}, 0)
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD LiteralLists(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
                 Verify(Source + "p.id IN (" + Fifteen + ")", {{1}}, 0)

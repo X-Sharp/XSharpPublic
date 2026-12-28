@@ -36,15 +36,6 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         ENDIF
         RETURN token == XTokenType.FN_EVL .AND. Empty(value)
 
-    // Keep a reused buffer private until evaluation succeeds, even on reentry.
-    PRIVATE METHOD TakeArguments() AS USUAL[]
-        VAR values := SELF:_cache:ListValues
-        IF values == NULL
-            RETURN USUAL[]{SELF:Items:Count}
-        ENDIF
-        SELF:_cache:ListValues := NULL
-        RETURN values
-
     PRIVATE METHOD EvaluateFunction() AS USUAL
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
@@ -103,7 +94,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             ENDIF
             RETURN Round(number, (INT)places)
         END SWITCH
-        VAR arguments := SELF:TakeArguments()
+        VAR arguments := SELF:_cache:TakeArguments(SELF:Items:Count)
         VAR hasNull := FALSE
         FOR VAR i := 1 TO arguments:Length
             arguments[i] := SELF:Items[i - 1]:Value()
@@ -121,8 +112,8 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         TRY
             IF SELF:ValueEvaluator != NULL
                 VAR result := SELF:ValueEvaluator:Eval(arguments)
-                IF SELF:ReuseList
-                    SELF:_cache:ListValues := arguments
+                IF SELF:ReuseArguments
+                    SELF:_cache:ReturnArguments(arguments)
                 ENDIF
                 RETURN result
             ENDIF

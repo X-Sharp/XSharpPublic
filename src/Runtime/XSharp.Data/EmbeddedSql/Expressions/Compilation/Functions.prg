@@ -15,18 +15,29 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
+    PRIVATE STATIC METHOD InitializeCall(node AS SqlExpressionPlan, token AS XToken, count AS INT) AS VOID
+        node:Kind := SqlExpressionPlanKind.FunctionCall
+        node:FunctionToken := token
+        node:Items := List<SqlExpressionPlan>{count}
+        RETURN
+
+    // A row call can resolve to a host function with the same name as an aggregate.
+    PRIVATE STATIC METHOD CompileRowCall(node AS SqlExpressionPlan, call AS SqlAggregateExpressionContext, ;
+        context AS SqlExpressionEvaluationContext) AS VOID
+        InitializeCall(node, call:FunctionToken, 1)
+        node:Items:Add(CompileOperand(call:Argument, context))
+        node:ValueEvaluator := CompileFunctionEvaluator(node)
+        RETURN
+
     PRIVATE STATIC METHOD CompileFunction(node AS SqlExpressionPlan, functionCall AS SqlFunctionCallExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS VOID
         IF functionCall:FunctionToken:Type == XTokenType.ISNULL
             node:Kind := SqlExpressionPlanKind.IsNull
             node:Left := CompileOperand(functionCall:Exprs[0], context)
         ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
-            node:UseExactMembership := TRUE
-            CompileMembership(node, functionCall:Exprs[0], functionCall:Exprs, context)
+            CompileMembership(node, functionCall:Exprs[0], functionCall:Exprs, context, TRUE, FALSE)
         ELSE
-            node:Kind := SqlExpressionPlanKind.FunctionCall
-            node:FunctionToken := functionCall:FunctionToken
-            node:Items := List<SqlExpressionPlan>{functionCall:Exprs:Count}
+            InitializeCall(node, functionCall:FunctionToken, functionCall:Exprs:Count)
             FOREACH VAR argument IN functionCall:Exprs
                 node:Items:Add(CompileOperand(argument, context))
             NEXT
@@ -44,7 +55,7 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
                     node:NullSourceWidth := source?:Width ?? 1
                 ENDIF
                 node:ValueEvaluator := CompileFunctionEvaluator(node)
-                node:ReuseList := context:ReuseValues .AND. node:NullMode == SqlFunctionNullMode.Runtime
+                node:ReuseArguments := context:ReuseValues .AND. node:NullMode == SqlFunctionNullMode.Runtime
             ENDIF
         ENDIF
         RETURN

@@ -13,6 +13,26 @@ USING XSharp.RDD
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL CLASS SqlExpressionPlan
+    PRIVATE METHOD GetScalarValue() AS USUAL
+        IF SELF:SubqueryResults != NULL
+            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "Scalar")
+            IF result:Strategy:ScalarEvaluator != NULL
+                RETURN result:Strategy:ScalarEvaluator:Evaluate()
+            ENDIF
+            RETURN result:Value
+        ENDIF
+        RETURN SELF:Subquery:Value
+
+    PRIVATE METHOD GetExistsHasRows() AS LOGIC
+        IF SELF:SubqueryResults != NULL
+            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "EXISTS")
+            IF result:Strategy:ExistsEvaluator != NULL
+                RETURN result:Strategy:ExistsEvaluator:HasRows()
+            ENDIF
+            RETURN result:HasRows
+        ENDIF
+        RETURN SELF:Subquery:HasRows
+
     INTERNAL METHOD Value() AS USUAL
         IF SELF:Kind == SqlExpressionPlanKind.FieldRef
             RETURN SELF:Column:Read()

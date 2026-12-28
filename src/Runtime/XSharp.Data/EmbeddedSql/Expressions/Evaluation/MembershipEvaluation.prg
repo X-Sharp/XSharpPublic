@@ -13,46 +13,6 @@ USING XSharp.RDD
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL CLASS SqlExpressionPlan
-    PRIVATE METHOD GetScalarValue() AS USUAL
-        IF SELF:SubqueryResults != NULL
-            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "Scalar")
-            IF result:Strategy:ScalarEvaluator != NULL
-                RETURN result:Strategy:ScalarEvaluator:Evaluate()
-            ENDIF
-            RETURN result:Value
-        ENDIF
-        RETURN SELF:Subquery:Value
-
-    PRIVATE METHOD GetExistsHasRows() AS LOGIC
-        IF SELF:SubqueryResults != NULL
-            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "EXISTS")
-            IF result:Strategy:ExistsEvaluator != NULL
-                RETURN result:Strategy:ExistsEvaluator:HasRows()
-            ENDIF
-            RETURN result:HasRows
-        ENDIF
-        RETURN SELF:Subquery:HasRows
-
-    // Delay allocation until the second probe. One-row and highly selective
-    // queries often consume a prepared list only once.
-    PRIVATE METHOD MembershipLookup(candidate AS USUAL, values AS IList<USUAL>, ;
-        order := XTokenType.EQ AS XTokenType) AS SqlMembershipBucket
-        IF values:Count < 16 .OR. IsUnknown(candidate)
-            RETURN NULL
-        ENDIF
-        IF SELF:_cache:MembershipProbes < 2
-            SELF:_cache:MembershipProbes++
-            IF SELF:_cache:MembershipProbes == 2
-                TRY
-                    SELF:_cache:Membership := SqlMembershipBucket.TryBuild(values, order)
-                CATCH AS SqlSpillException
-                    // The complete operand list is still available for linear comparison.
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashFallbacks)
-                END TRY
-            ENDIF
-        ENDIF
-        RETURN IIF(SELF:_cache:Membership != NULL .AND. SELF:_cache:Membership:Compatible(candidate), SELF:_cache:Membership, NULL)
-
     PRIVATE STATIC METHOD IsMixedMembership(candidate AS USUAL, result AS SqlSubqueryResult) AS LOGIC
         VAR code := result?:MembershipType
         IF code == NULL .OR. IsUnknown(candidate)
@@ -76,7 +36,7 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             RETURN SqlTriState.Unknown
         ENDIF
         IF reusable .AND. !SELF:UseExactMembership
-            VAR bucket := SELF:MembershipLookup(candidate, values)
+            VAR bucket := SELF:_cache:MembershipLookup(candidate, values)
             IF bucket != NULL
                 RETURN bucket:Evaluate(candidate, SELF:Negated)
             ENDIF
@@ -117,27 +77,18 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
         IF !SELF:UseExactMembership .AND. !SELF:LiteralList
             RETURN SELF:MembershipState(candidate, NULL, FALSE)
         ENDIF
-        VAR reusable := SELF:LiteralList .AND. SELF:SubqueryResults?:StableSelect == TRUE
-        IF reusable .AND. SELF:ReuseList .AND. SqlTemporaryStorage.SpillEnabled
-            IF SELF:_cache:LiteralValues == NULL
-                VAR literals := SqlScalarRows{}
-                FOREACH VAR item IN SELF:Items
-                    literals:Add(item:Value())
-                NEXT
-                SELF:_cache:LiteralValues := literals
-            ENDIF
-            RETURN SELF:MembershipState(candidate, SELF:_cache:LiteralValues, TRUE)
+        IF SELF:LiteralList
+            VAR reusable := SELF:SubqueryResults?:StableSelect == TRUE
+            VAR literals := SELF:_cache:LiteralValues(SELF:Items, reusable .AND. SqlTemporaryStorage.SpillEnabled)
+            RETURN SELF:MembershipState(candidate, literals, reusable)
         ENDIF
-        IF SELF:LiteralList .AND. SELF:_cache:ListValues != NULL
-            RETURN SELF:MembershipState(candidate, SELF:_cache:ListValues, reusable)
-        ENDIF
-        VAR values := SELF:TakeArguments()
+        VAR values := SELF:_cache:TakeArguments(SELF:Items:Count)
         FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
             values[i + 1] := SELF:Items[i]:Value()
         NEXT
-        VAR membership := SELF:MembershipState(candidate, values, reusable)
-        IF SELF:ReuseList
-            SELF:_cache:ListValues := values
+        VAR membership := SELF:MembershipState(candidate, values, FALSE)
+        IF SELF:ReuseArguments
+            SELF:_cache:ReturnArguments(values)
         ENDIF
         RETURN membership
 
@@ -164,24 +115,20 @@ INTERNAL PARTIAL CLASS SqlExpressionPlan
             ENDIF
             hasUnknown := bucket:HasNull
         ELSEIF result != NULL .AND. result:StaticValues .AND. membershipOp
-            VAR lookup := SELF:MembershipLookup(leftValue, result:Values)
+            VAR lookup := SELF:_cache:MembershipLookup(leftValue, result:Values)
             IF lookup != NULL
                 RETURN lookup:Evaluate(leftValue, isAll)
             ENDIF
-        ELSEIF result != NULL .AND. result:StaticValues .AND. result:Values:Count >= 16
-            IF SELF:_cache:Membership != NULL .AND. SELF:_cache:Membership:Compatible(leftValue)
-                RETURN SELF:_cache:Membership:Compare(leftValue, SELF:Op, isAll)
-            ENDIF
-            // Early matches can be cheaper than inspecting the entire prepared list.
-            order := SqlMembershipBucket.ExtremumOperator(SELF:Op, isAll)
-            IF SELF:_cache:MembershipProbes < 2 .AND. order != XTokenType.EQ
-                remaining := Math.Max(16, result:Values:Count >> 1)
+        ELSEIF result != NULL .AND. result:StaticValues
+            VAR cached := SELF:_cache:PrepareExtremum(leftValue, result:Values:Count, SELF:Op, isAll, OUT order, OUT remaining)
+            IF cached != NULL
+                RETURN cached:Compare(leftValue, SELF:Op, isAll)
             ENDIF
         ENDIF
         FOREACH VAR rightValue IN operands
             remaining--
             IF remaining == 0
-                VAR summary := SELF:MembershipLookup(leftValue, result:Values, order)
+                VAR summary := SELF:_cache:MembershipLookup(leftValue, result:Values, order)
                 IF summary != NULL
                     RETURN summary:Compare(leftValue, SELF:Op, isAll)
                 ENDIF

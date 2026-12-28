@@ -122,7 +122,7 @@ INTERNAL STATIC CLASS SqlResidualPredicate
             RETURN plan
         ENDIF
         // The compiled tree remains available to other access attempts.
-        RETURN SqlExpressionPlan{}{Kind := SqlExpressionPlanKind.AndOp, Source := plan:Source, Left := left, Right := right}
+        RETURN SqlExpressionPlan.Conjunction(left, right, plan:Source)
 END CLASS
 
 END NAMESPACE

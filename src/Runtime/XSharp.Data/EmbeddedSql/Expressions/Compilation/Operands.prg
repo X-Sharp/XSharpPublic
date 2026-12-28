@@ -113,7 +113,12 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
 
     PRIVATE STATIC METHOD CompileScalar(scalar AS SqlSubqueryExpressionContext, context AS SqlExpressionEvaluationContext, ;
         kind AS SqlExpressionPlanKind) AS SqlExpressionPlan
-        RETURN SqlExpressionPlan{}{Kind := kind, Subquery := scalar, SubqueryResults := context:SubqueryResults}
+        VAR plan := SqlExpressionPlan{}{Kind := kind, Subquery := scalar, SubqueryResults := context:SubqueryResults}
+        IF kind == SqlExpressionPlanKind.Bool
+            plan:Source := scalar
+            plan:UseSqlComparison := context:UseSqlComparison
+        ENDIF
+        RETURN plan
 
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext, facts := NULL AS SqlExpressionFacts, ;

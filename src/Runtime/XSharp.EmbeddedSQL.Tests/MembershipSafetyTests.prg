@@ -31,6 +31,32 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD MembershipArgumentFailureAndReuse(disabled AS LOGIC, optimize AS LOGIC) AS VOID
+            WithRows(disabled, optimize, { =>
+                VAR tail := " FROM guard_rows p INTO CURSOR arg_out"
+                VAR lazy := "SELECT p.id IN (1,5,SqlTopSortProbe(p.id)) AS hit" + tail
+                __SqlSelect(lazy)
+                VerifyTable(3u, lazy, TRUE, {{TRUE}, {TRUE}, {TRUE}})
+
+                VAR eager := "SELECT INLIST(p.id,1,SqlTopSortProbe(p.id)) AS hit, p.id IN (1,5,NULL) AS known" + tail
+                VAR query := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect(eager)
+                FOR VAR pass := 1 TO 3
+                    DbSelectArea("guard_rows")
+                    DbGoTo(2)
+                    FieldPut(1, IIF(pass == 2, 4, 5))
+                    IF pass == 2
+                        XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(query)
+                        VerifyTable(3u, eager, TRUE, {{TRUE,TRUE}, {TRUE,NULL}, {TRUE,TRUE}})
+                    ELSE
+                        VAR failure := Check.ThrowsAny<Error>({ => XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(query) })
+                        Check.Contains("Sort error on row 5", failure:Message)
+                        Check.False(Used("arg_out"))
+                    ENDIF
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, TRUE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD VolatileRemainder(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             WithRows(disabled, optimize, { =>
                 VAR before := SqlOptimizationCount("ExactBitmapPlans")

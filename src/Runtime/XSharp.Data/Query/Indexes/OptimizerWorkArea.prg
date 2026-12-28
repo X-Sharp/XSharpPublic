@@ -17,6 +17,7 @@ BEGIN NAMESPACE XSharp.Data.Query
 INTERNAL CLASS SqlOptimizerWorkAreaScope
     INTERNAL TargetRdd AS IRdd
     INTERNAL SavedOrder AS LONG
+    INTERNAL Failure AS Exception
     PRIVATE _area AS SqlWorkAreaScope
     PRIVATE _opened AS SqlOwnedCursor
     PRIVATE _position AS SqlRecordPosition
@@ -71,7 +72,8 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
             THROW
         FINALLY
             IF scope == NULL
-                captured:Restore(entryFailure)
+                captured:Failure := entryFailure
+                captured:Restore()
             ENDIF
         END TRY
 
@@ -96,7 +98,15 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         SqlWorkarea.SelectAreaFast(rdd:Area)
         RETURN TRUE
 
-    INTERNAL METHOD Restore(readFailure := NULL AS Exception) AS VOID
+    // Unsupported probes may fall back. Keep a read failure ahead of cleanup errors.
+    INTERNAL METHOD CanDecline(error AS Exception) AS LOGIC
+        IF !SqlErrors.IsFatalOrStorageException(error)
+            RETURN TRUE
+        ENDIF
+        SELF:Failure := error
+        RETURN FALSE
+
+    INTERNAL METHOD Restore() AS VOID
         LOCAL failures := NULL AS List<Exception>
         TRY
             IF SELF:_opened:Rdd != NULL
@@ -112,7 +122,7 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         CATCH failure AS Exception
             SqlCleanup.RecordFailure(REF failures, failure)
         END TRY
-        SqlCleanup.ThrowFailures(failures, readFailure, TRUE)
+        SqlCleanup.ThrowFailures(failures, SELF:Failure, TRUE)
         RETURN
 
     PRIVATE METHOD RestoreBorrowed(failures REF List<Exception>) AS VOID

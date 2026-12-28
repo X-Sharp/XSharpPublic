@@ -25,7 +25,7 @@ INTERNAL STATIC CLASS SqlUnionSchema
         VAR a := first:TypeCode
         VAR b := nextField:TypeCode
         IF !SqlKeySemantics.IsNumeric(a) .OR. !SqlKeySemantics.IsNumeric(b)
-            IF !SqlEngine.TryWidenFieldDefinitions(first, nextField, OUT merged)
+            IF !SqlCursorSchema.TryWidenFieldDefinitions(first, nextField, OUT merged)
                 RETURN FALSE
             ENDIF
             IF nextField:Flags:HasFlag(DBFFieldFlags.Binary) .AND. !merged:Flags:HasFlag(DBFFieldFlags.Binary)
@@ -71,7 +71,7 @@ INTERNAL STATIC CLASS SqlUnionSchema
         IF !Used(branchTable)
             RETURN FALSE
         ENDIF
-        VAR inference := SqlEngine.BranchInference(branch, outerScope)
+        VAR inference := SqlScalarInference.BranchInference(branch, outerScope)
         FOREACH VAR item IN branch:SelectList
             IF item IS SqlWildcardExpressionContext VAR wildcard
                 IF !String.IsNullOrEmpty(wildcard:Table) .AND. !branch:TableAliases:ContainsKey(wildcard:Table)

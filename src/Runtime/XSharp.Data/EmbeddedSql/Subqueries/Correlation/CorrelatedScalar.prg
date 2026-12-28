@@ -194,7 +194,7 @@ INTERNAL STATIC CLASS SqlCorrelationScalar
         VAR binding := SqlProjectionBinding{}
         IF !isAggregate .OR. !SqlAggregateState.IsCount(aggFunction)
             VAR inference := SqlFunctionInference{subquery:TableAliases, subquery:DerivedTables, NULL, NULL, TRUE}
-            binding := SqlEngine.BindProjection(projExpr, NULL, inference, TRUE)
+            binding := SqlProjectionBinder.BindProjection(projExpr, NULL, inference, TRUE)
             IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(projExpr, binding:Column, subquery:TableAliases)
                 RETURN NULL
             ENDIF

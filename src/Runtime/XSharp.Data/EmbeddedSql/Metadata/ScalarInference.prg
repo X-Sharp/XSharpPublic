@@ -16,9 +16,9 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlScalarInference
     // A materialized subquery must preserve the same expression value as a direct scan.
-    PRIVATE STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, inference AS SqlFunctionInference, ;
+    INTERNAL STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, inference AS SqlFunctionInference, ;
         kind := SqlInMemorySubqueryKind.Scalar AS SqlInMemorySubqueryKind) AS SqlFieldDefinition
         IF column == NULL
             RETURN NULL

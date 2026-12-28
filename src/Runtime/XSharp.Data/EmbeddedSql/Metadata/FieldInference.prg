@@ -480,7 +480,7 @@ INTERNAL STATIC CLASS SqlFieldInference
                 projectionAliases:Add(NULL)
             ENDIF
         NEXT
-        VAR outputNames := SqlEngine.ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
+        VAR outputNames := SqlProjectionNames.ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
         FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
             VAR outputName := outputNames[i]
             IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)

@@ -134,7 +134,7 @@ INTERNAL SEALED CLASS SqlResultWriter
             ENDIF
             projection:Binding:Column := inferred
             projection:Binding:TypeState := SqlProjectionType.Known
-            SELF:FieldList[i + 1] := SqlEngine.BuildProjectionOutputField(projection, inferred, projection:IsNullable)
+            SELF:FieldList[i + 1] := SqlProjectionBinder.BuildProjectionOutputField(projection, inferred, projection:IsNullable)
             SELF:UnresolvedDynamicCount--
         NEXT
         RETURN SELF:UnresolvedDynamicCount <= 0

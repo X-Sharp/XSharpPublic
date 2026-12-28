@@ -86,6 +86,26 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         NEXT
         RETURN projectionRefresh
 
+    PRIVATE METHOD BindOutputExpressions(expressionContext AS SqlExpressionEvaluationContext) AS VOID
+        VAR selectCtx := SELF:SelectContext
+        // Compile grouped expressions after aggregate input sharing has finalized the slots.
+        // TOP belongs to the source scope and must be checked before ORDER BY.
+        IF SELF:AggregateMode
+            SELF:GroupScope := SqlGroupEvaluationScope{selectCtx, SELF:AggregationContext}
+            expressionContext := SqlExpressionEvaluationContext{SELF:ChildCorrelationScope:AliasScope, ;
+                SELF:SubqueryResults, SELF:GroupScope, expressionContext:NullExtendedTables, TRUE}
+        ENDIF
+        IF selectCtx:HavingClause != NULL
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidHavingClause
+            SELF:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
+        ENDIF
+        IF SELF:AggregateMode
+            SELF:OutputPlan:CompileProjectionEvaluators(expressionContext)
+        ENDIF
+        SELF:OutputPlan:BindOrder(selectCtx, SELF:ChildCorrelationScope:AliasScope, expressionContext)
+        RETURN
+
     PRIVATE METHOD PrepareSelectInput(aliasScope AS SqlAliasScope, ;
         expressionEvaluationContext AS SqlExpressionEvaluationContext, ;
         topLevel AS LOGIC, cursorOutput AS LOGIC) AS VOID
@@ -138,7 +158,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := SqlOptimizationEligibility.CanOptimize(childCorrelationScope)}
 
         VAR projectionRefresh := PrepareProjectionSubqueries(selectCtx, childCorrelationScope, subqueryResults)
-        LOCAL projections := SqlEngine.PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
+        LOCAL projections := SqlProjectionBinder.PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
             subqueryResults, aliasScope, projectionRefresh, nullExtendedTables, SELF:SubqueryOutput, outerScope) AS List<SqlSelectProjection>
         IF SELF:_longNames != NULL
             SELF:_longNames:Clear()
@@ -169,7 +189,8 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         outputPlan:Projections := projections
         outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         SELF:PrepareSelectInput(aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
-        outputPlan:Prepare(SELF, expressionEvaluationContext)
+        outputPlan:Prepare(selectCtx, SELF:AggregateMode, expressionEvaluationContext)
+        SELF:BindOutputExpressions(expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
            !SqlSubqueryEligibility.CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL

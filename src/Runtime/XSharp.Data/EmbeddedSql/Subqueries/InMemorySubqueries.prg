@@ -111,7 +111,7 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
             ENDIF
             // A scalar UNION collects projected values before deciding cardinality.
             // A result field cached by the outer query cannot replace the binding.
-            binding := SqlEngine.BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
+            binding := SqlProjectionBinder.BindProjection(projExpr, NULL, inference, kind != SqlInMemorySubqueryKind.ScalarBranch, membership)
             IF !membership
                 IF binding:Column == NULL
                     RETURN FALSE

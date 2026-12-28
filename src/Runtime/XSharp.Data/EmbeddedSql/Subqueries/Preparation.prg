@@ -111,7 +111,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
         CASE SqlInMemorySubqueryKind.Scalar
             result:Value := NULL
             IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := SqlEngine.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
+                result:ResultFieldDefinition := SqlScalarInference.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
             ENDIF
         CASE SqlInMemorySubqueryKind.Exists
             result:HasRows := FALSE

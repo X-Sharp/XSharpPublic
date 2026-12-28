@@ -18,7 +18,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlProjectionNames
     PRIVATE STATIC METHOD SanitizeProjectionName(rawName AS STRING, maxNameLength AS INT) AS STRING
         LOCAL result := Regex.Replace(rawName, "[^a-zA-Z0-9_]", "_") AS STRING
         IF result:Length > 0 .AND. !Char.IsLetter(result[0]) .AND. result[0] != c'_'
@@ -64,6 +64,36 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
         ENDIF
         RETURN FALSE
+
+    INTERNAL STATIC METHOD Assign(projections AS List<SqlSelectProjection>) AS VOID
+        LOCAL outputNames AS List<STRING>
+        LOCAL longOutputNames AS List<STRING>
+        LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
+        LOCAL aliases := List<STRING>{projections:Count} AS List<STRING>
+        LOCAL longAliases := NULL AS List<STRING>
+        FOREACH VAR projection IN projections
+            expressions:Add(projection:Expression)
+            LOCAL longAlias := projection:Alias AS STRING
+            IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:Binding:Column != NULL .AND. ;
+               !String.IsNullOrWhiteSpace(projection:Binding:Column:Alias) .AND. ;
+               !String.Equals(projection:Binding:Column:Alias, projection:Binding:Column:Alias:Trim(), StringComparison.Ordinal)
+                // Wildcard expressions already use the field alias. Only explicit aliases trim whitespace.
+                longAlias := projection:Binding:Column:Alias
+                longAliases ??= List<STRING>{aliases}
+            ENDIF
+            aliases:Add(projection:Alias)
+            longAliases?:Add(longAlias)
+        NEXT
+        longOutputNames := ResolveSelectProjectionNames(expressions, longAliases ?? aliases, 0)
+        outputNames := longOutputNames
+        IF longAliases != NULL .OR. longOutputNames:Exists({ name => name:Length > 10 })
+            outputNames := ResolveSelectProjectionNames(expressions, aliases)
+        ENDIF
+        FOR VAR index := 0 TO projections:Count - 1
+            projections[index]:OutputName := outputNames[index]
+            projections[index]:LongOutputName := longOutputNames[index]
+        NEXT
+        RETURN
 
     INTERNAL STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
         aliases AS IList<STRING>, maxNameLength := 10 AS INT) AS List<STRING>
@@ -165,6 +195,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR prefixLength := Math.Max(0, maxNameLength - suffix:Length)
         RETURN baseName:Substring(0, Math.Min(baseName:Length, prefixLength)) + suffix
 
+END CLASS
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ResolveCreateViewFieldNames(context AS FoxSelectContext) AS List<STRING>
         LOCAL fields := List<STRING>{} AS List<STRING>
         IF context == NULL
@@ -178,7 +211,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     expressions:Add(selection:Expression)
                     aliases:Add(selection:Alias)
                 NEXT
-                RETURN ResolveSelectProjectionNames(expressions, aliases, 0)
+                RETURN SqlProjectionNames.ResolveSelectProjectionNames(expressions, aliases, 0)
             ENDIF
             RETURN fields
         ENDIF
@@ -198,14 +231,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
 
             VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}
-            VAR projections := ExpandSelectWildcards(context, tableNames, schemaCache)
+            VAR projections := SqlProjectionExpansion.ExpandSelectWildcards(context, tableNames, schemaCache)
             VAR expressions := List<SqlExpressionContext>{projections:Count}
             VAR aliases := List<STRING>{projections:Count}
             FOREACH VAR projection IN projections
                 expressions:Add(projection:Expression)
                 aliases:Add(projection:Alias)
             NEXT
-            RETURN ResolveSelectProjectionNames(expressions, aliases)
+            RETURN SqlProjectionNames.ResolveSelectProjectionNames(expressions, aliases)
         CATCH failure AS Exception
             statementFailure := failure
             THROW

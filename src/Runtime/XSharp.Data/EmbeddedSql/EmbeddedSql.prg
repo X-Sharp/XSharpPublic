@@ -130,24 +130,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF expression == NULL
             THROW Error{"Invalid CHECK expression: " + source}
         ENDIF
-        RETURN CompileCheckPredicate(expression)
-
-    INTERNAL STATIC METHOD CompileCheckPredicate(expression AS SqlExpressionContext) AS Func<OBJECT>
-        VAR rdd := RuntimeState.Workareas:CurrentWorkarea
-        VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases:Add(rdd:Alias, rdd:Alias)
-        VAR context := SqlExpressionEvaluationContext{aliases}
-        context:CheckTarget := rdd
-        context:UseSqlComparison := FALSE
-        VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, context)
-        RETURN { => CheckPredicateValue(predicate) }
-
-    PRIVATE STATIC METHOD CheckPredicateValue(predicate AS SqlExpressionPlan) AS OBJECT
-        VAR result := predicate:Value()
-        IF result:IsNull
-            RETURN DBNull.Value
-        ENDIF
-        RETURN (OBJECT)result
+        RETURN SqlSchemaRules.CompileCheckPredicate(expression)
 
 END CLASS
 END NAMESPACE

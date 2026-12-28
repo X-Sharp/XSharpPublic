@@ -144,9 +144,9 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                !SqlAggregateState.IsCount(item:FunctionToken:Type)
                 RETURN FALSE
             ENDIF
-            IF !item:IsStar .AND. !(requireNonNullable .AND. SqlEngine.IsLiteralCount(item))
+            IF !item:IsStar .AND. !(requireNonNullable .AND. SqlAggregateAnalysis.IsLiteralCount(item))
                 VAR field := SqlFieldBinding.EarlyExitField(item:Argument, scope, TRUE)
-                IF field == NULL .OR. (requireNonNullable .AND. !SqlEngine.CanCountField(field))
+                IF field == NULL .OR. (requireNonNullable .AND. !SqlDirectAggregatePlanner.CanCountField(field))
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -243,7 +243,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
     // Only the execution copy follows the physical order. Keep bindings and projections logical.
     INTERNAL STATIC METHOD ApplyJoinOrder(query AS FoxSelectContext, order AS SqlJoinOrder, ;
         bundle AS SqlJoinPredicateBundle) AS FoxSelectContext
-        VAR result := SqlEngine.CopySelectBranch(query, query:TargetCursor, TRUE)
+        VAR result := SqlSelectBranch.CopySelectBranch(query, query:TargetCursor, TRUE)
         result:FromRoot := NULL
         result:TableList := List<STRING>{order:Sources:Length}
         result:SourceAliases := List<STRING>{order:Sources:Length}

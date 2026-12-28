@@ -78,7 +78,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
             RETURN FALSE
         ENDIF
         IF correlated
-            SqlEngine.ValidateSubqueryReferences(query, outerScope)
+            SqlColumnValidation.ValidateSubqueryReferences(query, outerScope)
         ENDIF
         IF shortKind != NULL .AND. query:SelectList:Count != 1
             THROW SqlErrors.SingleColumnRequired(shortKind)
@@ -89,8 +89,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
 
         // A miss already captured the key to store after successful execution.
         IF memo != NULL .AND. !probeFirst .AND. memo:TryGetValue(OUT key, OUT VAR memoValue)
-            result:Value := memoValue
-            result:Execution:IsPrepared := TRUE
+            result:RestoreScalar(memoValue)
             RETURN TRUE
         ENDIF
         result:Execution:IsPrepared := FALSE
@@ -111,7 +110,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
         CASE SqlInMemorySubqueryKind.Scalar
             result:Value := NULL
             IF result:ResultFieldDefinition == NULL
-                result:ResultFieldDefinition := SqlEngine.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
+                result:ResultFieldDefinition := SqlScalarInference.InferCorrelatedScalarResultFieldDefinition(expression:Subquery, outerScope)
             ENDIF
         CASE SqlInMemorySubqueryKind.Exists
             result:HasRows := FALSE
@@ -140,7 +139,7 @@ INTERNAL STATIC CLASS SqlSubqueryPreparation
         FOR VAR i := 0 TO existsQuery:UnionBranches:Count
             VAR branch := SqlUnionPlan.UnionBranchAt(existsQuery, i)
             FOREACH VAR selectedExpression IN branch:SelectList
-                SqlEngine.CollectAggregates(selectedExpression, existsAggregates)
+                SqlAggregateAnalysis.CollectAggregates(selectedExpression, existsAggregates)
             NEXT
         NEXT
         IF existsAggregates:Count > 0

@@ -76,6 +76,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Verify(sql, 2, {{1}, {3}, {0}, {0}, {0}, {0}})
                 Check.Equal(6, (INT)RecNo())
 
+                // Rebuild the match list after an empty result, then skip the first duplicate.
+                Verify(sql + " AND Delta > 99", 0, {{1}, {3}, {0}, {0}, {0}, {0}}, FALSE)
+                Verify(sql + " AND Qty < Delta", 1, {{9}, {3}, {0}, {0}, {0}, {0}}, FALSE)
+                Check.Equal(6, (INT)RecNo())
+
                 // The integer key alone cannot identify the first qualifying tuple.
                 CREATE CURSOR cd_codes (link I, label C(3), delta I)
                 INSERT INTO cd_codes VALUES (1, "ABC", 1)

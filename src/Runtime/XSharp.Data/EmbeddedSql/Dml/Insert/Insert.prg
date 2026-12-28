@@ -16,8 +16,33 @@ USING System.Collections.Generic
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-
     INTERNAL STATIC METHOD InsertValues(sTable AS STRING, fields AS STRING[], valuesList AS IList<USUAL>) AS LOGIC
+        RETURN SqlInsertExecution.SingleRow(sTable, SqlInsertInput{}{Fields := fields, Values := valuesList})
+
+    INTERNAL STATIC METHOD InsertNamedRow(sTable AS STRING, source AS OBJECT, fromMemvar AS LOGIC, ;
+        readProperties := NULL AS Action<IRdd, Dictionary<INT,USUAL>>) AS LOGIC
+        IF !fromMemvar .AND. source == NULL_OBJECT
+            THROW Error{"INSERT FROM NAME requires a non-null object"}
+        ENDIF
+        RETURN SqlInsertExecution.SingleRow(sTable, SqlInsertInput{}{Source := source, FromMemvar := fromMemvar, ReadProperties := readProperties})
+
+    INTERNAL STATIC METHOD InsertArray(sTable AS STRING, aValues AS ARRAY, tally REF LONG, ;
+        rowCount := 0 AS INT, columnCount := 0 AS INT, readCell := NULL AS Func<INT,INT,USUAL>, ;
+        invalidRow := NULL AS Func<Error>) AS LOGIC
+        RETURN SqlInsertExecution.InsertArray(sTable, aValues, REF tally, rowCount, columnCount, readCell, invalidRow)
+
+    INTERNAL STATIC METHOD InsertSelect(sTable AS STRING, fields AS STRING[], sSelect AS STRING, tally REF LONG) AS LOGIC
+        RETURN SqlInsertExecution.InsertSelect(sTable, fields, sSelect, REF tally)
+
+    STATIC METHOD TryGetInsertMemVar(field AS RddFieldInfo, value OUT USUAL) AS LOGIC
+        IF !String.IsNullOrEmpty(field:Alias) .AND. XSharp.MemVar.TryGet(field:Alias, OUT value)
+            RETURN !IsNil(value)
+        ENDIF
+        RETURN XSharp.MemVar.TryGet(field:Name, OUT value) .AND. !IsNil(value)
+END CLASS
+
+INTERNAL STATIC CLASS SqlInsertExecution
+    INTERNAL STATIC METHOD SingleRow(sTable AS STRING, input AS SqlInsertInput) AS LOGIC
         VAR previous := RuntimeState.Tally
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
@@ -26,23 +51,69 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             IF targetRdd == NULL
                 RETURN FALSE
             ENDIF
-            VAR columns := SqlInsertColumn.Bind(targetRdd, fields, SqlCommandPolicy.GuardWrites)
-            VAR count := columns:Length
-            IF valuesList:Count != count
-                VAR tooFew := valuesList:Count < count
-                THROW SqlErrors.Create(IIF(tooFew, SqlErrorCode.TooFewInsertValues, SqlErrorCode.TooManyArguments), ;
-                    IIF(tooFew, "Not enough", "Too many") + " values specified for INSERT INTO " + sTable)
-            ENDIF
-            // VFP validates only the last assignment to a repeated column.
-            VAR values := Dictionary<INT,USUAL>{count}
-            FOR LOCAL i := 1 AS INT TO count
-                values[columns[i]:Position] := valuesList[i - 1]
-            NEXT
+            VAR values := input:Bind(targetRdd, sTable)
             SqlInsertWriter.AppendSingleRow(targetRdd, values)
             RETURN TRUE
         FINALLY
             RuntimeState.Tally := previous
         END TRY
+
+    INTERNAL STATIC METHOD InsertArray(sTable AS STRING, aValues AS ARRAY, tally REF LONG, ;
+        rowCount AS INT, columnCount AS INT, readCell AS Func<INT,INT,USUAL>, ;
+        invalidRow AS Func<Error>) AS LOGIC
+        IF aValues == NULL_ARRAY
+            THROW Error{"INSERT FROM ARRAY requires a non-null array"}
+        ENDIF
+        USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
+        USING VAR areaScope := SqlWorkAreaScope.Capture()
+        VAR targetRdd := SqlWriteTarget.Open(sTable, "INSERT")
+        IF targetRdd == NULL
+            RETURN FALSE
+        ENDIF
+        LOCAL fieldCount := targetRdd:FieldCount AS LONG
+        LOCAL insertedCount := 0 AS LONG
+
+        TRY
+            VAR rectangular := readCell != NULL
+            VAR length := IIF(rectangular, columnCount, (INT)ALen(aValues))
+            VAR nested := !rectangular .AND. length > 0 .AND. IsArray(aValues[1])
+            VAR converted := OBJECT[]{fieldCount}
+            VAR rows := IIF(rectangular, rowCount, IIF(nested .OR. length == 0, length, 1))
+            FOR LOCAL row := 1 AS INT TO rows
+                LOCAL values := aValues AS ARRAY
+                IF nested
+                    VAR element := aValues[(DWORD)row]
+                    values := IIF(IsArray(element), (ARRAY)element, NULL_ARRAY)
+                    length := IIF(values == NULL_ARRAY, 0, (INT)ALen(values))
+                ENDIF
+                IF length == 0
+                    IF invalidRow != NULL
+                        THROW invalidRow()
+                    ENDIF
+                    THROW Error{"Expected a non-empty array row"}
+                ENDIF
+                VAR count := Math.Min(fieldCount, length)
+                insertedCount++
+                FOR LOCAL col := 1 AS INT TO count
+                    VAR value := IIF(rectangular, readCell(row, col), values[(DWORD)col])
+                    converted[col] := SqlAssignmentConversion.BatchValue(targetRdd:GetField(col), value)
+                NEXT
+                SqlInsertWriter.AppendArrayRow(targetRdd, converted, count)
+            NEXT
+        CATCH ex AS Exception
+            // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
+            IF insertedCount > 0
+                SqlInsertWriter.PositionRejectedInsert(targetRdd, ex)
+                VAR rejectedNull := ex IS Error VAR err .AND. ;
+                    (SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull
+                tally := IIF(rejectedNull, insertedCount - 1, insertedCount)
+                SqlEngine.SetSqlTally(tally)
+            ENDIF
+            THROW
+        END TRY
+        tally := insertedCount
+        SqlEngine.SetSqlTally(tally)
+        RETURN Used()
 
     INTERNAL STATIC METHOD InsertSelect(sTable AS STRING, fields AS STRING[], sSelect AS STRING, tally REF LONG) AS LOGIC
         USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
@@ -53,7 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         tally := -1
         VAR previousTally := RuntimeState.Tally
         TRY
-            VAR selectContext := ParseSqlSelect(sSelect)
+            VAR selectContext := SqlEngine.ParseSqlSelect(sSelect)
             IF selectContext == NULL
                 THROW Error{"Invalid SELECT clause in INSERT command: " + sSelect}
             ENDIF
@@ -95,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW
         FINALLY
             IF tally >= 0
-                SetSqlTally(tally)
+                SqlEngine.SetSqlTally(tally)
             ELSE
                 RuntimeState.Tally := previousTally
             ENDIF
@@ -140,4 +211,5 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN
 END CLASS
+
 END NAMESPACE

@@ -141,13 +141,13 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         ELSE
             LOCAL points := NULL AS SqlSelectIndexTerm
             IF tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               wherePlan:OrderedProbe == NULL .AND. wherePlan:ThreeValueWhere != NULL .AND. ;
-               wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
+               wherePlan:OrderedProbe == NULL .AND. wherePlan:Filter:Predicate != NULL .AND. ;
+               wherePlan:Filter:Predicate:Kind == SqlExpressionPlanKind.OrOp
                 // A seed would walk the first duplicate run before the other keys are known.
                 VAR rdd := SqlWorkarea.TryGetRdd(tableNames[0])
                 IF rdd != NULL .AND. SqlBitmapAccess.SupportsCdxProbes(rdd, (LONG)rdd:RecCount) .AND. !SetDeleted() .AND. ;
                    selection:FullCandidate .AND. SqlSelectBitmap.CanUseExactBitmap(selectCtx, effectiveAliases, rdd, wherePlan)
-                    points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, wherePlan:ThreeValueWhere, effectiveAliases, rdd)
+                    points := SqlSelectIndexTerms.SelectPoints(selectCtx:WhereClause, wherePlan:Filter:Predicate, effectiveAliases, rdd)
                 ENDIF
                 IF points == NULL
                     selection:OrSeed := SqlEqualityBitmap.TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
@@ -159,12 +159,12 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
                 IF tableNames:Count == 1 .AND. wherePlan:CandidateClause != NULL
                     VAR source := SqlWorkarea.GetRddRequired(tableNames[0], "SELECT bitmap source")
                     VAR result := SqlSelectBitmap.Prepare(selectCtx, wherePlan:CandidateClause, effectiveAliases, tableNames[0], source, ;
-                        wherePlan:ThreeValueWhere, IIF(aggregation == NULL, SqlDirectAggregatePlan{}, aggregation:Direct), ;
+                        wherePlan:Filter:Predicate, IIF(aggregation == NULL, SqlDirectAggregatePlan{}, aggregation:Direct), ;
                         wherePlan:OrderedProbe, points, wherePlan)
                     IF result:Kind == SqlSelectBitmapKind.DirectCount
                         aggregation:DirectAccess := result:Aggregate
                     ENDIF
-                    wherePlan:ThreeValueWhere := result:Residual
+                    wherePlan:Filter:Predicate := result:Residual
                     IF result:IsExact .OR. (result:Bitmap != NULL .AND. !result:Bitmap:IsAllMatch())
                         selection:Bitmap := result:Bitmap
                         selection:Exact := result:IsExact
@@ -191,7 +191,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         IF SqlTemporaryIndexStore.Enabled .AND. selection:FullCandidate .AND. correlation != NULL .AND. ;
            correlation:Parent == NULL .AND. selection:Rows == NULL .AND. selection:Bitmap == NULL .AND. ;
            !selection:Exact .AND. selection:OrSeed == NULL .AND. tableNames:Count == 1 .AND. ;
-           wherePlan:IndexRange == NULL .AND. !SqlEngine.HasUnorderedTop(selectCtx)
+           wherePlan:IndexRange == NULL .AND. !SqlQueryFacts.HasUnorderedTop(selectCtx)
             selection:Bitmap := SqlTemporaryFilter.Prepare(correlation, SqlWorkarea.TryGetRdd(tableNames[0]), selectCtx:WhereClause, effectiveAliases)
             IF selection:Bitmap != NULL
                 selection:Strategy := SqlSelectCandidateStrategy.SingleTableBitmap
@@ -224,7 +224,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         ENDIF
 
         IF selection:OrSeed != NULL
-            rowSource := SqlSelectOrRows{rowSource, tableNames[0], selection:OrSeed, wherePlan:ThreeValueWhere:Right}
+            rowSource := SqlSelectOrRows{rowSource, tableNames[0], selection:OrSeed, wherePlan:Filter:Predicate:Right}
         ENDIF
 
         RETURN selection:Finish(rowSource, state)

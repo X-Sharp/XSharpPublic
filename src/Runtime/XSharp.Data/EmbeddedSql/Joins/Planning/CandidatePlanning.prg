@@ -25,24 +25,12 @@ INTERNAL STATIC CLASS SqlJoinCandidates
         NEXT
         RETURN TRUE
 
-    INTERNAL STATIC METHOD StableJoinSources(query AS FoxSelectContext) AS LOGIC
-        IF DbTransactionManager.CurrentLevel > 0
-            RETURN FALSE
-        ENDIF
-        FOREACH VAR tableName IN query:TableList
-            VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-            IF !SqlSourceStability.IsStableProbeSource(rdd)
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
     INTERNAL STATIC METHOD CanFilterStableJoinSources(query AS FoxSelectContext) AS LOGIC
-        RETURN CanFilterJoinSources(query) .AND. StableJoinSources(query)
+        RETURN CanFilterJoinSources(query) .AND. SqlSourceStability.AreStableProbeSources(query:TableList)
 
     INTERNAL STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext, ;
         plan := NULL AS SqlSelectWherePlan) AS LOGIC
-        RETURN !selectCtx:HasNestedJoinGroups .AND. !SqlEngine.HasOuterJoin(selectCtx) .AND. ;
+        RETURN !selectCtx:HasNestedJoinGroups .AND. !SqlQueryFacts.HasOuterJoin(selectCtx) .AND. ;
             SqlQueryFacts.HasStableJoinExpressions(selectCtx, plan)
 
     // A prior outer join can turn even a non-nullable key into UNKNOWN. Correlated
@@ -75,7 +63,7 @@ INTERNAL STATIC CLASS SqlJoinCandidates
            !SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, childScope:AliasScope, FALSE, SqlPredicateUse.Candidate)
             RETURN NULL
         ENDIF
-        VAR hasOuter := SqlEngine.HasOuterJoin(selectCtx)
+        VAR hasOuter := SqlQueryFacts.HasOuterJoin(selectCtx)
         VAR candidate := IIF(physicalRecordOrder, selectCtx:WhereClause, ;
             JoinCandidate(selectCtx:WhereClause, childScope, hasOuter))
         IF !hasOuter

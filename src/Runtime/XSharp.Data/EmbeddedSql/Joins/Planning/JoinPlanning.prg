@@ -138,7 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
         IF knownStable .OR. (SqlQueryFacts.HasStableJoinExpressions(selectCtx) .AND. !SqlExpressionSafety.ContainsPotentiallyVolatileExpression(selectCtx:TopExpression))
             // A skipped miss can change the final source position of unordered TOP.
-            lookup:EnableCache(selectCtx:TableList, !SqlEngine.HasUnorderedTop(selectCtx))
+            lookup:EnableCache(selectCtx:TableList, !SqlQueryFacts.HasUnorderedTop(selectCtx))
         ENDIF
         RETURN
 
@@ -254,7 +254,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
                         VAR field := IIF(keys:Count == 1, SqlJoinLookupPlanner.JoinProbeField(keys[0], scope, innerRdd, ;
                             innerRdd:FieldIndex(keys[0]:InnerField:Name), indexLookup:TagOrder, NULL), NULL)
                         countOnly := field != NULL
-                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlEngine.CanBoundEndpoint(field)
+                        IF countOnly .AND. SqlBitmapAccess.SupportsCdxProbes(innerRdd, (LONG)innerRdd:RecCount) .AND. SqlDirectAggregatePlanner.CanBoundEndpoint(field)
                             indexLookup:CountBounds := SqlRangeBounds{}{RangeField := field, OrderNumber := indexLookup:TagOrder}
                         ENDIF
                     ENDIF

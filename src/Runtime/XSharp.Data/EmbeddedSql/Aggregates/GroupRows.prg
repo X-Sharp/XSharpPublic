@@ -17,7 +17,7 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlGroupProjection
     INTERNAL STATIC METHOD ProjectSelectAggregationRows(state AS SqlSelectExecutionState) AS SqlResultRows
         VAR context := state:AggregationContext
         VAR selectCtx := state:SelectContext
@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR group := context:Store:Rows:Take(index)
             groupScope:CurrentGroup := group
 
-            IF havingPlan != NULL .AND. !SqlRowQualification.MatchesPredicate(havingPlan)
+            IF havingPlan != NULL .AND. !havingPlan:Matches()
                 FOREACH VAR projection IN rejectedChecks
                     projection:Value()
                 NEXT

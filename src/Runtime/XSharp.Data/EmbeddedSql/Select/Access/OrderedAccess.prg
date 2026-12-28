@@ -44,10 +44,10 @@ INTERNAL STATIC CLASS SqlOrderedAccess
         VAR plan := state:WherePlan
         VAR aggregation := state:AggregationContext
         IF aggregation == NULL
-            plan:IndexRange := OrderedRange(state:SelectContext, aliases, plan:ThreeValueWhere, ;
+            plan:IndexRange := OrderedRange(state:SelectContext, aliases, plan:Filter:Predicate, ;
                 projections, allowProbe, OUT plan:OrderedProbe)
         ELSEIF !aggregation:Direct:HasCount .AND. aggregation:Direct:MinMaxField != NULL
-            plan:IndexRange := TrySelectRange(state:SelectContext, aliases, plan:ThreeValueWhere, ;
+            plan:IndexRange := TrySelectRange(state:SelectContext, aliases, plan:Filter:Predicate, ;
                 aggregation:SourceRdds[1], aggregation:Direct:MinMaxField, allowProbe, OUT plan:OrderedProbe)
             aggregation:DirectAccess:IndexRange := plan:IndexRange
             aggregation:OrderedProbe := plan:OrderedProbe

@@ -127,7 +127,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN FALSE
         ENDIF
         FOREACH VAR derived IN query:DerivedTables:Values
-            IF !SqlInMemorySubquery.IsSimple(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
+            IF !SqlInMemoryPlanner.IsSimple(derived, SqlInMemorySubqueryKind.Scalar) .OR. ;
                !SqlSubqueryEligibility.CanSkipMaterializedExistsProjection(derived) .OR. !SqlExpressionSafety.CanSkipPredicate(derived:WhereClause, SqlAliasScope{derived:TableAliases}) .OR. ;
                derived:SourceBufferingExpressions:Any({ expr => expr != NULL })
                 RETURN FALSE
@@ -147,7 +147,7 @@ INTERNAL STATIC CLASS SqlCorrelationMemoization
             RETURN fn == XTokenType.SUM .OR. fn == XTokenType.AVG .OR. fn == XTokenType.MIN .OR. fn == XTokenType.MAX
         ENDIF
         VAR aggregates := List<SqlAggregateExpressionContext>{}
-        SqlEngine.CollectAggregates(projection, aggregates)
+        SqlAggregateAnalysis.CollectAggregates(projection, aggregates)
         RETURN aggregates:Count == 0
 END CLASS
 

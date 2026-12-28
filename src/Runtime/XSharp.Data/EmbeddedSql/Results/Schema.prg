@@ -281,22 +281,6 @@ INTERNAL STATIC CLASS SqlCursorSchema
         ENDIF
         fields[fieldPosition] ??= SqlCursorSchema.ReadField(SqlWorkarea.GetRddRequired(tableName, "schema inspection"), fieldPosition)
         RETURN fields[fieldPosition]
-    INTERNAL STATIC METHOD FieldTypeCode(fieldInfo AS SqlFieldDefinition) AS STRING
-        RETURN IIF(fieldInfo != NULL, fieldInfo:TypeCode, "")
-END CLASS
-
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]
-        VAR fields := SqlFieldDefinition[]{ALen(schema)}
-        FOR LOCAL position := 1 AS INT TO fields:Length
-            fields[position] := SqlFieldDefinition.FromLegacy(schema[position])
-        NEXT
-        RETURN fields
-
-    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
-        VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
-        SqlCursor.AppendResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
-        RETURN
 
     INTERNAL STATIC METHOD TryWidenFieldDefinitions(firstField AS SqlFieldDefinition, secondField AS SqlFieldDefinition, ;
         merged OUT SqlFieldDefinition) AS LOGIC
@@ -388,6 +372,22 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN FALSE
 
+    INTERNAL STATIC METHOD FieldTypeCode(fieldInfo AS SqlFieldDefinition) AS STRING
+        RETURN IIF(fieldInfo != NULL, fieldInfo:TypeCode, "")
+END CLASS
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]
+        VAR fields := SqlFieldDefinition[]{ALen(schema)}
+        FOR LOCAL position := 1 AS INT TO fields:Length
+            fields[position] := SqlFieldDefinition.FromLegacy(schema[position])
+        NEXT
+        RETURN fields
+
+    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
+        VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
+        SqlCursor.AppendResult(resultRdd, ReadLegacySchema(fieldList), sourceValues)
+        RETURN
 END CLASS
 
 END NAMESPACE

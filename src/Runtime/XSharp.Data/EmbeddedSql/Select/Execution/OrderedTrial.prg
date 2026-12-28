@@ -85,7 +85,7 @@ INTERNAL STATIC CLASS SqlOrderedExecution
         ENDIF
         VAR aggregation := state:AggregationContext
         IF aggregation != NULL
-            IF SqlEngine.TryReadIndexMinMax(aggregation, aggregation:Store:Rows[0], probe)
+            IF SqlDirectAggregateReader.TryReadIndexMinMax(aggregation, aggregation:Store:Rows[0], probe, OUT VAR _)
                 RETURN SqlOrderedOutcome.AggregateReady
             ENDIF
         ELSEIF TryAdaptiveTop(state, SqlOrderedAccess.PrepareOrderedAccess(state, aliases, probe))

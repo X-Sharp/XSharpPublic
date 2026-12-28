@@ -18,7 +18,7 @@ USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlSchemaCopy
     /// <summary>
     /// Copies rows between two DBFVFP tables during schema mutation while preserving
     /// soft-deleted record flags, existing AUTOINC values/counters, and type conversions.
@@ -50,9 +50,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "ALTER TABLE stage")
 
             SqlCursorSchema.ApplyFieldNames(targetRdd, targetFields)
-            VAR predicate := SqlEngine.CompileDeclaredCheck(column:RuleExpression)
-            VAR message := CompileRuleValue(targetRdd, column:RuleText)
-            VAR initial := CompileRuleValue(targetRdd, column:DefaultValue)
+            VAR predicate := SqlSchemaRules.CompileDeclaredCheck(column:RuleExpression)
+            VAR message := SqlSchemaRules.CompileRuleValue(targetRdd, column:RuleText)
+            VAR initial := SqlSchemaRules.CompileRuleValue(targetRdd, column:DefaultValue)
             LOCAL targetCount := targetRdd:FieldCount AS INT
             VAR sourcePosMap := INT[]{targetCount}
             VAR targetFieldInfos := RddFieldInfo[]{targetCount}
@@ -106,7 +106,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                             SqlWorkarea.PutValueChecked(targetRdd, tPos, NULL)
                         ENDIF
                     ELSE
-                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[tPos], SqlValue.FromField(rawObj))
+                        VAR converted := SqlFieldConversion.ConvertForField(targetFieldInfos[tPos], SqlValue.FromField(rawObj))
                         SqlWorkarea.PutValueChecked(targetRdd, tPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 NEXT
@@ -133,7 +133,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     IF raw == NULL .OR. raw == DBNull.Value
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, NULL)
                     ELSE
-                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[targetCount], SqlValue.FromField(raw))
+                        VAR converted := SqlFieldConversion.ConvertForField(targetFieldInfos[targetCount], SqlValue.FromField(raw))
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 ENDIF

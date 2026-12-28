@@ -184,6 +184,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(counts, SqlOptimizationCount("BitmapCountPlans"))
                 VAR scalar := Filtered + ") AS Extrema FROM broad_rows b WHERE b.Id = 7"
                 Verify("SELECT (SELECT MAX(Rev)" + scalar, {{1024}}, Endpoints)
+                BroadRangeTests.VerifyRows("SELECT (SELECT MIN(Rev)" + Filtered + ") AS Lo, " + ;
+                    "(SELECT MAX(Rev)" + Filtered + " AND Id > 400) AS Hi FROM broad_rows b WHERE b.Id = 7", {{641,NULL}})
                 VerifyRetry("SELECT (SELECT MIN(Rev)" + scalar, {{641}}, Endpoints)
             }, 1024)
             RETURN

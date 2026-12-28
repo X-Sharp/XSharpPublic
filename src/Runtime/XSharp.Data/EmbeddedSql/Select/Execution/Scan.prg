@@ -24,12 +24,12 @@ INTERNAL STRUCTURE SqlRowQualification
     PRIVATE _state AS SqlSelectExecutionState
     PRIVATE _on AS List<SqlJoinPredicate>
     PRIVATE _prefix AS SqlSelectScanRows
-    PRIVATE _where AS SqlExpressionPlan
+    PRIVATE _checkWhere AS LOGIC
     PRIVATE _having AS SqlExpressionPlan
 
     INTERNAL CONSTRUCTOR(state AS SqlSelectExecutionState)
         SELF:_state := state
-        SELF:_where := IIF(state:AccessPlan:RequiresWhereEvaluation, state:WherePlan:ThreeValueWhere, NULL)
+        SELF:_checkWhere := state:AccessPlan:RequiresWhereEvaluation .AND. state:WherePlan:Filter:Predicate != NULL
         SELF:_having := IIF(state:HasRowHaving, state:HavingCodeBlock, NULL)
         SELF:_prefix := NULL
         SELF:_on := NULL
@@ -57,12 +57,8 @@ INTERNAL STRUCTURE SqlRowQualification
                 ENDIF
             NEXT
         ENDIF
-        IF SELF:_where != NULL
-            IF !IIF(state:WherePlan:NeedsPerRowSubqueryRefresh, ;
-                MatchesCorrelatedWhere(state:SelectContext:WhereClause, state:ChildCorrelationScope, ;
-                    state:SubqueryResults, state:WherePlan:Qualification, SELF:_where), MatchesPredicate(SELF:_where))
-                RETURN FALSE
-            ENDIF
+        IF SELF:_checkWhere .AND. !state:WherePlan:Filter:Matches(state:SelectContext:WhereClause, state:ChildCorrelationScope, state:SubqueryResults)
+            RETURN FALSE
         ENDIF
         IF SELF:_having == NULL
             RETURN TRUE
@@ -71,20 +67,7 @@ INTERNAL STRUCTURE SqlRowQualification
             SqlSubqueryPreparation.PrepareExpression(state:SelectContext:HavingClause, state:ChildCorrelationScope, ;
                 SqlSubqueryPreparationMode.RefreshCorrelated, state:SubqueryResults)
         ENDIF
-        RETURN MatchesPredicate(SELF:_having)
-
-    // VFP 9 propagates evaluation failures consistently across WHERE, HAVING, and JOIN ON.
-    INTERNAL STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
-        RETURN predicate:Evaluate() == SqlTriState.True
-
-    INTERNAL STATIC METHOD MatchesCorrelatedWhere(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
-        results AS SqlSubqueryResultStore, qualification AS SqlExpressionPlan, predicate AS SqlExpressionPlan) AS LOGIC
-        VAR state := IIF(qualification == NULL, SqlTriState.True, qualification:Evaluate())
-        IF state == SqlTriState.False
-            RETURN FALSE
-        ENDIF
-        SqlSubqueryPreparation.PrepareExpression(expression, scope, SqlSubqueryPreparationMode.RefreshCorrelated, results)
-        RETURN MatchesPredicate(predicate) .AND. state == SqlTriState.True
+        RETURN SELF:_having:Matches()
 END STRUCTURE
 
 INTERNAL STRUCTURE SqlSelectScan

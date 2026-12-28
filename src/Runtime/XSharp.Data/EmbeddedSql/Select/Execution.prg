@@ -57,7 +57,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
             IF aggregationContext:Direct:CountOnly .OR. SELF:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.NegatedBitmap
                 aggregationContext:DirectAccess:ExactBitmap := SELF:AccessPlan:ExactBitmap
             ENDIF
-            continueProcessing := !SqlEngine.TryReadDirectAggregate(SELF:SelectContext, aggregationContext, ;
+            continueProcessing := !SqlDirectAggregateReader.TryReadDirectAggregate(SELF:SelectContext, aggregationContext, ;
                 aggregationContext:Store:Rows[0], SELF:WherePlan:Facts)
         ENDIF
         IF indexedOrder == NULL .AND. (continueProcessing .OR. SELF:AccessPlan:ExactBitmap != NULL)
@@ -121,7 +121,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         ELSEIF subquery != NULL
             scan:Subquery:Complete(subquery, outputPlan, recordCount)
         ELSEIF aggregateMode
-            collector:EmitGroups(outputPlan, SqlEngine.ProjectSelectAggregationRows(SELF))
+            collector:EmitGroups(outputPlan, SqlGroupProjection.ProjectSelectAggregationRows(SELF))
         ENDIF
         RETURN
 

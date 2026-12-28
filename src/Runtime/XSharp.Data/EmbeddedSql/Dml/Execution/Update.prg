@@ -34,46 +34,6 @@ INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
         RETURN
 END CLASS
 
-INTERNAL STRUCTURE SqlUpdateMatch
-    INTERNAL Record AS LONG
-    INTERNAL SourceRow AS LONG[]
-    INTERNAL Scalar AS USUAL
-    INTERNAL Failure AS ExceptionDispatchInfo
-END STRUCTURE
-
-INTERNAL SEALED CLASS SqlUpdateMatches INHERIT SqlStoredRows<SqlUpdateMatch>
-    // Preparation stops at the first assignment failure. Keep that exception
-    // intact, including its stack, until the corresponding write is reached.
-    PRIVATE _failure AS ExceptionDispatchInfo
-
-    PROTECTED OVERRIDE METHOD Encode(item AS SqlUpdateMatch) AS USUAL[]
-        VAR count := item:SourceRow?:Length ?? 0
-        VAR values := USUAL[]{3 + count}
-        values[1] := item:Record
-        values[2] := item:Scalar
-        values[3] := item:Failure != NULL
-        IF item:Failure != NULL
-            SELF:_failure := item:Failure
-        ENDIF
-        FOR VAR i := 1 TO count
-            values[i + 3] := item:SourceRow[i]
-        NEXT
-        RETURN values
-
-    PROTECTED OVERRIDE METHOD Decode(values AS USUAL[]) AS SqlUpdateMatch
-        VAR item := SqlUpdateMatch{}{Record := (LONG)values[1], Scalar := values[2]}
-        IF (LOGIC)values[3]
-            item:Failure := SELF:_failure
-        ENDIF
-        IF values:Length > 3
-            item:SourceRow := LONG[]{values:Length - 3}
-            FOR VAR i := 1 TO item:SourceRow:Length
-                item:SourceRow[i] := (LONG)values[i + 3]
-            NEXT
-        ENDIF
-        RETURN item
-END CLASS
-
 INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD ExecuteUpdate(sCommand AS STRING) AS LOGIC
@@ -81,45 +41,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF !parser:ParseUpdateStatement(OUT VAR updateContext)
             THROW SqlErrors.Create(SqlErrorCode.SyntaxError, "Could not parse UPDATE command: " + parser:Error)
         ENDIF
-        RETURN ExecuteDml(updateContext, NULL)
+        RETURN SqlDmlExecution.Execute(updateContext, NULL)
 
-    PRIVATE STATIC METHOD ExecuteUpdatePlan(updateContext AS FoxUpdateContext, targetInfo AS SqlDmlTargetInfo, ;
+END CLASS
+
+INTERNAL STATIC CLASS SqlUpdateExecution
+    INTERNAL STATIC METHOD ExecuteUpdatePlan(updateContext AS FoxUpdateContext, targetInfo AS SqlDmlTargetInfo, ;
         sources AS SqlDmlSources, aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC) AS LONG
         VAR plan := PrepareUpdatePlan(updateContext, targetInfo, aliases, hasVolatileExpressions, sources)
         SqlWriteTarget.Check(targetInfo:Target)
         RETURN ApplyUpdateRows(updateContext:WhereClause, targetInfo, sources, aliases, plan)
-
-    PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
-        targetSourceIndex AS INT) AS VOID
-        IF sourceContext:HasNestedJoinGroups
-            VAR targetNullable := SqlJoinTreeAnalysis.IsSourceNullable(sourceContext:FromRoot, targetSourceIndex, ;
-                FALSE, OUT VAR targetFound, OUT VAR targetInFullJoin)
-            IF targetInFullJoin
-                THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
-            ELSEIF targetFound .AND. targetNullable
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ENDIF
-            RETURN
-        ENDIF
-
-        FOR LOCAL joinIndex := 0 AS INT TO sourceContext:Joins:Count - 1
-            VAR joinKind := sourceContext:Joins[joinIndex]:Kind
-            IF joinKind == FoxSelectJoinKind.Left .AND. joinIndex + 1 == targetSourceIndex
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ELSEIF joinKind == FoxSelectJoinKind.Right .AND. targetSourceIndex <= joinIndex
-                THROW Error{"VFP UPDATE target cannot be the secondary source of an outer join"}
-            ELSEIF joinKind == FoxSelectJoinKind.Full .AND. targetSourceIndex <= joinIndex + 1
-                THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
-            ENDIF
-        NEXT
-        RETURN
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
         targetInfo AS SqlDmlTargetInfo, aliases AS Dictionary<STRING,STRING>, ;
         hasVolatileExpressions AS LOGIC, sources AS SqlDmlSources) AS SqlUpdatePlan
         VAR nullExtendedTables := sources?:OuterState?:NullExtendedTables
         VAR plan := SqlUpdatePlan{aliases, hasVolatileExpressions, updateContext:WhereClause, nullExtendedTables}
-        VAR evaluationContext := DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
+        VAR evaluationContext := SqlDmlPredicate.DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
         // A subquery in a later assignment also prevents binding earlier operands.
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT
@@ -140,11 +78,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             assignment:Expression := expression
             VAR pos := FieldPos(assignment:ColumnName)
             IF pos == 0
-                THROW MissingColumn(assignment:ColumnName)
+                THROW SqlColumnValidation.MissingColumn(assignment:ColumnName)
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF analysis:ContainsSubquery
-                SqlEngine.ValidateNestedSubqueries(expression, plan:OuterScope)
+                SqlColumnValidation.ValidateNestedSubqueries(expression, plan:OuterScope)
                 assignment:NeedsSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(expression, plan:OuterScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, plan:SubqueryResults)
                 IF analysis:ScalarSubquery != NULL
@@ -154,8 +92,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         // remaining SET expression still reads fields in assignment order.
                         plan:SetScalar := analysis:ScalarSubquery
                         plan:SetResult := result
-                        plan:SetEvaluator := result:Strategy:ScalarEvaluator
-                        result:Strategy:ScalarEvaluator := NULL
+                        plan:SetEvaluator := result:Strategy:TakeScalarEvaluator()
                         assignment:NeedsSubqueryRefresh := FALSE
                     ENDIF
                 ENDIF
@@ -167,7 +104,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF setSubqueryCount > 1
             THROW Error{"VFP UPDATE supports at most one subquery in the SET list"}
         ENDIF
-        PrepareDmlWhere(updateContext:WhereClause, plan, evaluationContext, setSubqueryCount > 0)
+        SqlDmlPredicate.PrepareDmlWhere(updateContext:WhereClause, plan, evaluationContext, setSubqueryCount > 0)
         RETURN plan
 
     PRIVATE STATIC METHOD PrepareUpdateScalar(plan AS SqlUpdatePlan) AS VOID
@@ -182,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     // when an intervening callback or source edit can change the next match.
     PRIVATE STATIC METHOD CanPrepareUpdateMatches(plan AS SqlUpdatePlan, target AS IRdd, sources AS SqlDmlSources) AS LOGIC
         VAR scalar := plan:SetScalar ?? IIF(plan:HasCorrelatedSubquery, plan:WhereFacts:ScalarSubquery, NULL)
-        IF scalar == NULL .OR. plan:OuterScope:HasVolatileExpressions .OR. !StableDmlTarget(target)
+        IF scalar == NULL .OR. plan:OuterScope:HasVolatileExpressions .OR. !SqlDmlPredicate.StableDmlTarget(target)
             RETURN FALSE
         ENDIF
         FOREACH VAR table IN scalar:Subquery:TableList
@@ -202,7 +139,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ApplyUpdateRows(whereClause AS SqlExpressionContext, ;
         targetInfo AS SqlDmlTargetInfo, sources AS SqlDmlSources, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
-        VAR matcher := PrepareDmlTargets(whereClause, targetInfo, sources, aliases, plan)
+        VAR matcher := SqlDmlTargetMatcher.Prepare(whereClause, targetInfo, sources, aliases, plan)
         IF matcher:Count == 0
             RETURN 0
         ENDIF
@@ -229,7 +166,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                         END TRY
                     ENDIF
                     IF sources != NULL
-                        match:SourceRow := sources:MatchedRow ?? <LONG>{(LONG)sources:Rdds[1]:RecNo}
+                        match:SourceRow := sources:CaptureMatch()
                     ENDIF
                     matches:Add(match)
                     IF match:Failure != NULL
@@ -246,8 +183,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                     ENDIF
                     SqlWriteTarget.Position(targetRdd, pending:Record)
                     IF plan:SetResult != NULL
-                        plan:SetResult:Value := pending:Scalar
-                        plan:SetResult:Execution:IsPrepared := pending:Failure == NULL
+                        plan:SetResult:RestoreScalar(pending:Scalar, pending:Failure == NULL)
                     ENDIF
                     ApplyUpdateAssignments(targetRdd, plan, TRUE, pending:Failure)
                 NEXT
@@ -286,40 +222,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             NEXT
         })
         RETURN
-
-    PRIVATE STATIC METHOD IsUnmatchedRightJoinTarget(source AS FoxSelectContext, targetSourceIndex AS INT, ;
-        sourceRow AS LONG[]) AS LOGIC
-        IF source:HasNestedJoinGroups
-            RETURN IsUnmatchedRightJoinTargetInNode(source:FromRoot, targetSourceIndex, sourceRow)
-        ENDIF
-        FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
-            IF source:Joins[joinIndex]:Kind != FoxSelectJoinKind.Right .OR. ;
-               targetSourceIndex != joinIndex + 1
-                LOOP
-            ENDIF
-            FOR LOCAL leftSourceIndex := 0 AS INT TO joinIndex
-                IF sourceRow[leftSourceIndex + 1] != 0
-                    RETURN FALSE
-                ENDIF
-            NEXT
-            // VFP does not update a target row that was produced only by the
-            // preserved side of a RIGHT JOIN with no matching source row.
-            RETURN TRUE
-        NEXT
-        RETURN FALSE
-
-    PRIVATE STATIC METHOD IsUnmatchedRightJoinTargetInNode(node AS FoxSelectFromNode, ;
-        targetSourceIndex AS INT, sourceRow AS LONG[]) AS LOGIC
-        IF node == NULL .OR. node:Kind == FoxSelectFromNodeKind.Source
-            RETURN FALSE
-        ENDIF
-        IF node:JoinKind == FoxSelectJoinKind.Right .AND. ;
-           SqlJoinTreeAnalysis.ContainsSource(node:RightNode, targetSourceIndex) .AND. ;
-           SqlJoinTreeAnalysis.IsNullExtended(node:LeftNode, sourceRow)
-            RETURN TRUE
-        ENDIF
-        RETURN IsUnmatchedRightJoinTargetInNode(node:LeftNode, targetSourceIndex, sourceRow) .OR. ;
-               IsUnmatchedRightJoinTargetInNode(node:RightNode, targetSourceIndex, sourceRow)
 
 END CLASS
 

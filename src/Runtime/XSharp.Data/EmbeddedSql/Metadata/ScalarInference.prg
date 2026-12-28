@@ -16,9 +16,9 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL PARTIAL STATIC CLASS SqlEngine
+INTERNAL STATIC CLASS SqlScalarInference
     // A materialized subquery must preserve the same expression value as a direct scan.
-    PRIVATE STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, inference AS SqlFunctionInference, ;
+    INTERNAL STATIC METHOD SubqueryOutputField(expression AS SqlExpressionContext, column AS SqlFieldDefinition, inference AS SqlFunctionInference, ;
         kind := SqlInMemorySubqueryKind.Scalar AS SqlInMemorySubqueryKind) AS SqlFieldDefinition
         IF column == NULL
             RETURN NULL
@@ -91,11 +91,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF query:SelectList:Count != 1
             RETURN NULL
         ENDIF
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        VAR openedTables := List<SqlOwnedCursor>{}
+        VAR sources := SqlSchemaSources.Capture()
         LOCAL statementFailure := NULL AS Exception
         TRY
-            IF !OpenInferenceTables(query, openedTables)
+            IF !sources:TryOpen(query)
                 RETURN NULL
             ENDIF
             VAR inference := BranchInference(query, outerScope)
@@ -104,7 +103,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 RETURN SubqueryOutputField(query:SelectList[0], merged, inference)
             ENDIF
             FOREACH VAR branch IN query:UnionBranches
-                IF branch:SelectList:Count != 1 .OR. !OpenInferenceTables(branch, openedTables)
+                IF branch:SelectList:Count != 1 .OR. !sources:TryOpen(branch)
                     RETURN NULL
                 ENDIF
                 inference := BranchInference(branch, outerScope)
@@ -118,33 +117,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             statementFailure := failure
             THROW
         FINALLY
-            CloseInferenceTables(openedTables, areaScope, statementFailure)
+            sources:Close(statementFailure)
         END TRY
-
-    PRIVATE STATIC METHOD CloseInferenceTables(openedTables AS List<SqlOwnedCursor>, ;
-        areaScope AS SqlWorkAreaScope, statementFailure AS Exception) AS VOID
-        TRY
-            SqlTableFiles.CloseSources(openedTables, statementFailure)
-        FINALLY
-            areaScope:Restore()
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD OpenInferenceTables(query AS FoxSelectContext, ;
-        openedTables AS IList<SqlOwnedCursor>) AS LOGIC
-        IF query == NULL
-            RETURN TRUE
-        ENDIF
-        FOREACH VAR tableName IN query:TableList
-            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
-                IF !OpenInferenceTables(derivedQuery, openedTables)
-                    RETURN FALSE
-                ENDIF
-            ELSEIF !SqlSelectSourceSet.TryAcquire(tableName, openedTables, "SQL column binding", OUT VAR _)
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
 END CLASS
 
 END NAMESPACE

@@ -33,7 +33,6 @@ INTERNAL SEALED CLASS SqlAggregateExecution
     INTERNAL Store AS SqlGroupStore
     INTERNAL SourceRdds AS IRdd[]
     INTERNAL InputValues AS USUAL[]
-    INTERNAL ProbeAliases AS SqlAliasScope
     INTERNAL OrderedProbe AS SqlOrderedProbe
 
     INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)

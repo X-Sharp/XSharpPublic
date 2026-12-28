@@ -18,102 +18,8 @@ USING System.Linq
 USING System.Text
 BEGIN NAMESPACE XSharp.Data.Sql
 
-INTERNAL SEALED CLASS SqlSchemaChange
-    INTERNAL Command AS FoxAlterTableContext
-    INTERNAL Fields AS List<SqlFieldDefinition>
-    INTERNAL Key AS FoxKeyContext
-    INTERNAL ReplaceTag AS LOGIC
-    INTERNAL SaveTag AS LOGIC
-    INTERNAL Candidate AS STRING
-    INTERNAL Relation AS DatabasePropertyCollection
-    INTERNAL Retired AS INT
-    INTERNAL WriteProperties AS DatabasePropertyCollection
-
-    CONSTRUCTOR(command AS FoxAlterTableContext, fields AS List<SqlFieldDefinition>)
-        SELF:Command := command
-        SELF:Fields := fields
-        SELF:Key := command:Key
-        SELF:SaveTag := command:SaveTag
-        VAR column := command:ColumnInfo
-        SELF:WriteProperties := DbcManager.BuildWriteRuleProperties(column:DefaultValue, column:RuleExpression, column:RuleText)
-        RETURN
-
-    INTERNAL METHOD UpdateRules(properties AS DatabasePropertyCollection) AS VOID
-        VAR redefine := SELF:Command:Mode == FoxAlterMode.AlterColumn
-        IF redefine .OR. SELF:Command:ChangeDefault
-            properties:Remove(DatabasePropertyType.DefaultValue)
-        ENDIF
-        IF redefine .OR. SELF:Command:ChangeCheck
-            properties:Remove(DatabasePropertyType.RuleExpression)
-            properties:Remove(DatabasePropertyType.RuleText)
-        ENDIF
-        IF SELF:WriteProperties != NULL
-            FOREACH VAR entry IN SELF:WriteProperties
-                properties:Add(entry:Key, entry:Value)
-            NEXT
-        ENDIF
-        RETURN
-
-    INTERNAL METHOD UpdatedRules(original AS DatabasePropertyCollection) AS DatabasePropertyCollection
-        VAR result := DatabasePropertyCollection{}
-        IF original != NULL
-            FOREACH VAR entry IN original
-                result:Add(entry:Key, entry:Value)
-            NEXT
-        ENDIF
-        SELF:UpdateRules(result)
-        RETURN result
-END CLASS
-
-INTERNAL PARTIAL STATIC CLASS SqlEngine
-    PRIVATE STATIC METHOD CompileRuleValue(rdd AS IRdd, expression AS STRING) AS ICodeblock
-        IF String.IsNullOrWhiteSpace(expression)
-            RETURN NULL
-        ENDIF
-        VAR block := rdd:Compile(expression)
-        IF block == NULL
-            THROW Error{"Invalid DEFAULT or ERROR expression: " + expression}
-        ENDIF
-        RETURN block
-    PRIVATE STATIC METHOD CheckRuleFields(expression AS SqlExpressionContext, rdd AS IRdd) AS VOID
-        IF expression IS SqlNameExpressionContext VAR field .AND. String.IsNullOrEmpty(field:Table) .AND. ;
-           rdd:FieldIndex(field:Name) == 0
-            THROW Error{"Unknown CHECK field " + field:Name}
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext .OR. expression IS SqlAggregateExpressionContext
-            THROW Error{"Invalid CHECK expression"}
-        ENDIF
-        expression:ForEachChild({ child => CheckRuleFields(child, rdd) })
-        RETURN
-
-    INTERNAL STATIC METHOD CompileDeclaredCheck(source AS STRING) AS Func<OBJECT>
-        IF String.IsNullOrWhiteSpace(source)
-            RETURN NULL
-        ENDIF
-        VAR expression := SQLParser.ParseStoredRule(source)
-        IF expression == NULL
-            THROW Error{"Invalid CHECK expression: " + source}
-        ENDIF
-        CheckRuleFields(expression, RuntimeState.Workareas:CurrentWorkarea)
-        VAR predicate := SqlEngine.CompileCheckPredicate(expression)
-        SqlCommandPolicy.EnsureRuleEvaluatorRegistered(TRUE)
-        RETURN predicate
-
-    PRIVATE STATIC METHOD CompileCreateRules(rdd AS IRdd, table AS FoxCreateTableContext) AS VOID
-        FOREACH VAR column IN table:Columns
-            CompileRuleValue(rdd, column:DefaultValue)
-            CompileRuleValue(rdd, column:RuleText)
-            IF !String.IsNullOrEmpty(column:RuleExpression)
-                CompileDeclaredCheck(column:RuleExpression)
-            ENDIF
-        NEXT
-        IF table:RuleExpression != NULL
-            CompileDeclaredCheck(table:RuleExpression:ToString())
-            CompileRuleValue(rdd, table:RuleText)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD PrepareKeys(columns AS IEnumerable<FoxColumnContext>, constraints AS IEnumerable<FoxKeyContext>, ;
+INTERNAL STATIC CLASS SqlConstraints
+    INTERNAL STATIC METHOD PrepareKeys(columns AS IEnumerable<FoxColumnContext>, constraints AS IEnumerable<FoxKeyContext>, ;
         isCursor AS LOGIC) AS List<FoxKeyContext>
         VAR keys := List<FoxKeyContext>{}
         FOREACH VAR column IN columns
@@ -165,11 +71,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         NEXT
         RETURN keys
 
-    // Retain the signature used by the XSharp.VFP CREATE FROM ARRAY wrapper.
-    INTERNAL STATIC METHOD CreateKeyError(code AS DWORD, message AS STRING) AS Error
-        RETURN SqlErrors.Create((SqlErrorCode)code, message)
-
-    PRIVATE STATIC METHOD CreateSqlTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
+    INTERNAL STATIC METHOD CreateSqlTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
         IF keys:Count == 0
             RETURN
         ENDIF
@@ -194,7 +96,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         SqlWorkarea.SetOrderChecked(rdd, 0)
         RETURN
 
-    PRIVATE STATIC METHOD ResolveCreateRelations(database AS DbcDatabase, keys AS List<FoxKeyContext>, creating := NULL AS STRING) AS List<DatabasePropertyCollection>
+    INTERNAL STATIC METHOD ResolveCreateRelations(database AS DbcDatabase, keys AS List<FoxKeyContext>, creating := NULL AS STRING) AS List<DatabasePropertyCollection>
         VAR relations := List<DatabasePropertyCollection>{}
         FOREACH VAR key IN keys
             IF String.IsNullOrEmpty(key:ParentTable)
@@ -270,7 +172,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             END TRY
         END TRY
 
-    PRIVATE STATIC METHOD ValidateRelationshipFields(registered AS DbcTable, rdd AS IRdd, ;
+    INTERNAL STATIC METHOD ValidateRelationshipFields(registered AS DbcTable, rdd AS IRdd, ;
         field AS RddFieldInfo, replacement AS SqlFieldDefinition) AS VOID
         IF field:FieldType == replacement:FieldType .AND. field:Length == replacement:Width .AND. ;
            field:Decimals == replacement:Decimals
@@ -292,14 +194,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR order := DbOrderInfo{}
             order:Order := tag
             order:BagName := Path.ChangeExtension((STRING)rdd:Info(DBI_FULLPATH, NULL), ".cdx")
-            IF ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_EXPRESSION, order), field:Name, field:Alias) .OR. ;
-               ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_CONDITION, order), field:Name, field:Alias)
+            IF SqlSchemaTransformation.ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_EXPRESSION, order), field:Name, field:Alias) .OR. ;
+               SqlSchemaTransformation.ExpressionReferencesField((STRING)rdd:OrderInfo(DBOI_CONDITION, order), field:Name, field:Alias)
                 THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Relationship tag depends on " + field:Name)
             ENDIF
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD PrepareAlterKey(change AS SqlSchemaChange, registered AS DbcTable, rdd AS IRdd) AS VOID
+    INTERNAL STATIC METHOD PrepareAlterKey(change AS SqlSchemaChange, registered AS DbcTable, rdd AS IRdd) AS VOID
         VAR table := change:Command
         VAR key := change:Key
         VAR adding := table:Mode != FoxAlterMode.DropKey

@@ -88,18 +88,17 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
         writer:WriteAlias := IIF(writer:SelfReplacing, SqlTemporaryNames.NewAlias("SELF"), writer:ResultTable)
         RETURN
 
-    PRIVATE METHOD CompileProjectionEvaluators(context AS SqlExpressionEvaluationContext) AS VOID
+    INTERNAL METHOD CompileProjectionEvaluators(context AS SqlExpressionEvaluationContext) AS VOID
         FOREACH VAR projection IN SELF:Projections
             projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
             projection:Evaluator:ValidateProjection()
         NEXT
         RETURN
 
-    INTERNAL METHOD Prepare(state AS SqlSelectExecutionState, ;
+    INTERNAL METHOD Prepare(selectCtx AS FoxSelectContext, grouped AS LOGIC, ;
         expressionContext AS SqlExpressionEvaluationContext) AS VOID
-        VAR selectCtx := state:SelectContext
         VAR projections := SELF:Projections
-        IF !state:AggregateMode
+        IF !grouped
             SELF:CompileProjectionEvaluators(expressionContext)
         ENDIF
         LOCAL dynamicCount := 0 AS INT
@@ -121,25 +120,15 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
 
         EvaluateTopSpecification(selectCtx, expressionContext, OUT SELF:MaxRecords, OUT SELF:TopPercent, OUT SELF:TopPercentValue)
 
-        // Compile grouped expressions after aggregate input sharing has finalized the slots.
-        // TOP belongs to the source scope and must be checked before ORDER BY.
-        IF state:AggregateMode
-            state:GroupScope := SqlGroupEvaluationScope{selectCtx, state:AggregationContext}
-            expressionContext := SqlExpressionEvaluationContext{state:ChildCorrelationScope:AliasScope, ;
-                state:SubqueryResults, state:GroupScope, expressionContext:NullExtendedTables, TRUE}
-        ENDIF
-        IF selectCtx:HavingClause != NULL
-            expressionContext:GroupColumnError := SqlErrorCode.InvalidHavingClause
-            state:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
-            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
-        ENDIF
-        IF state:AggregateMode
-            SELF:CompileProjectionEvaluators(expressionContext)
-        ENDIF
+        SELF:Collector:Initialize(SELF:IsDistinct .OR. grouped)
+        RETURN
+
+    INTERNAL METHOD BindOrder(selectCtx AS FoxSelectContext, aliases AS SqlAliasScope, ;
+        expressionContext AS SqlExpressionEvaluationContext) AS VOID
+        VAR projections := SELF:Projections
         SELF:HasOrderBy := selectCtx:OrderByClause:Count > 0
         SELF:OrderCodeBlocks := List<SqlExpressionPlan>{selectCtx:OrderByClause:Count}
         SELF:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        SELF:Collector:Initialize(SELF:IsDistinct .OR. state:AggregateMode)
         IF SELF:HasOrderBy
             expressionContext:GroupColumnError := SqlErrorCode.InvalidOrderByClause
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
@@ -149,7 +138,7 @@ INTERNAL PARTIAL CLASS SqlSelectOutputPlan
                 IF projIdx > 0
                     SELF:OrderCodeBlocks:Add(NULL)
                 ELSE
-                    SqlEngine.ValidateColumns(orderItem:Expression, state:ChildCorrelationScope:AliasScope, selectCtx)
+                    SqlColumnValidation.ValidateColumns(orderItem:Expression, aliases, selectCtx)
                     SELF:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
                         orderItem:Expression, expressionContext))
                 ENDIF

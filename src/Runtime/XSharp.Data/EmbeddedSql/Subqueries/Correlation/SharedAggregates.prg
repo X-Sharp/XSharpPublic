@@ -68,7 +68,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
                 EXIT
             ENDIF
             VAR item := SqlCorrelationAggregate{}{Aggregate := aggregate}
-            IF !aggregate:IsStar .AND. !SqlEngine.IsLiteralCount(aggregate)
+            IF !aggregate:IsStar .AND. !SqlAggregateAnalysis.IsLiteralCount(aggregate)
                 item:Input := SqlFieldBinding.BindSelectField(aggregate:Argument, bound:DirectScope)
                 IF item:Input == NULL .OR. !Object.ReferenceEquals(item:Input:Column:Source:Rdd, inner) .OR. ;
                    (SqlAggregateState.IsTotal(aggregate:FunctionToken:Type) .AND. ;
@@ -78,8 +78,8 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
             ENDIF
             // A later invalid projection belongs to normal preparation, in source order.
             TRY
-                SqlEngine.ValidateSubqueryReferences(branch, scope)
-                item:Definition := SqlEngine.InferCorrelatedScalarResultFieldDefinition(branch, scope)
+                SqlColumnValidation.ValidateSubqueryReferences(branch, scope)
+                item:Definition := SqlScalarInference.InferCorrelatedScalarResultFieldDefinition(branch, scope)
                 IF !SqlSubqueryEligibility.CanBypassSubqueryStorage(aggregate, item:Definition, branch:TableAliases)
                     EXIT
                 ENDIF
@@ -112,7 +112,7 @@ INTERNAL STATIC CLASS SqlSharedCorrelationAggregates
                 item:Aggregate:Argument, branch:TableAliases, branch:DerivedTables)
         NEXT
         context:InputValues := context:Plan:ShareFieldInputs()
-        SqlEngine.PrepareGroupedCounts(context, inner)
+        SqlAggregatePlanner.PrepareGroupedCounts(context, inner)
         TRY
             SqlCorrelationScan.Run(scan, ;
                 { key => context:Accumulate(key) })

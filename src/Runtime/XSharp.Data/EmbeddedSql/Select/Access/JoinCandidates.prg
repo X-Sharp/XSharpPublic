@@ -38,13 +38,13 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectAccessPlanner
         VAR stable := SqlJoinCandidates.CanPruneCrossTableOr(selectCtx, wherePlan)
         VAR adaptive := stable .AND. wherePlan:CandidateClause == selectCtx:WhereClause .AND. ;
             tableNames:Count == 2 .AND. SqlJoinCandidates.CanFilterJoinSources(selectCtx) .AND. aliasScope:Parent == NULL
-        VAR includeOn := hasOn .AND. adaptive .AND. SqlJoinCandidates.StableJoinSources(selectCtx) .AND. ;
+        VAR includeOn := hasOn .AND. adaptive .AND. SqlSourceStability.AreStableProbeSources(selectCtx:TableList) .AND. ;
             SqlJoinEligibility.HasSafeJoinPredicates(selectCtx, aliasScope, FALSE)
         IF !wherePlan:HasWhereClause .AND. !includeOn
             RETURN NULL
         ENDIF
         VAR bitmaps := SqlCandidateBitmaps.Prepare(wherePlan:CandidateClause, aliasScope, SqlWorkarea.CollectTableRecordCounts(tableNames), ;
-            stable, IIF(adaptive, wherePlan:ThreeValueWhere, NULL), IIF(includeOn, selectCtx, NULL))
+            stable, IIF(adaptive, wherePlan:Filter:Predicate, NULL), IIF(includeOn, selectCtx, NULL))
         // An independent OR can still supply restrictions when this map is empty.
         RETURN SqlMultiTableWhereCandidates{bitmaps}
 

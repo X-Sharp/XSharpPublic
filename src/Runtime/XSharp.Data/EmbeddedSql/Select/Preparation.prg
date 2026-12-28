@@ -26,10 +26,9 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL Facts AS SqlExpressionFacts
     INTERNAL QueryFacts AS SqlQueryFacts
     INTERNAL HasCorrelatedWhere AS LOGIC
-    INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
-    INTERNAL Qualification AS SqlExpressionPlan
+    INTERNAL Filter AS SqlBoundWhere
+    INTERNAL PROPERTY NeedsPerRowSubqueryRefresh AS LOGIC GET SELF:Filter:NeedsRefresh
     INTERNAL CandidateClause AS SqlExpressionContext
-    INTERNAL ThreeValueWhere AS SqlExpressionPlan
     INTERNAL IndexRange AS SqlRangeBounds
     INTERNAL OrderedProbe AS SqlOrderedProbe
 
@@ -46,21 +45,14 @@ INTERNAL CLASS SqlSelectWherePlan
             RETURN
         ENDIF
 
-        SELF:HasCorrelatedWhere := SqlSubqueryAnalysis.HasCorrelatedInSubquery(selectCtx:WhereClause, childCorrelationScope)
-        LOCAL preparationMode := IIF(SELF:HasCorrelatedWhere, ;
-            SqlSubqueryPreparationMode.DeferCorrelated, ;
-            SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
-        SELF:NeedsPerRowSubqueryRefresh := SqlSubqueryPreparation.PrepareExpression(selectCtx:WhereClause, childCorrelationScope, ;
-            preparationMode, expressionContext:SubqueryResults)
+        SELF:HasCorrelatedWhere := SELF:Filter:PrepareSubqueries(selectCtx:WhereClause, childCorrelationScope, expressionContext:SubqueryResults)
         IF !childCorrelationScope:HasVolatileExpressions .AND. !SELF:NeedsPerRowSubqueryRefresh .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
             SELF:CandidateClause := SqlExpressionSafety.CandidatePredicate(selectCtx:WhereClause, childCorrelationScope:AliasScope, ;
                 expressionContext:SubqueryResults, selectCtx:TableList:Count == 1 .AND. !whereFacts:ContainsSubquery)
         ENDIF
 
-        SELF:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
-        IF SELF:NeedsPerRowSubqueryRefresh
-            SELF:Qualification := SqlExpressionSafety.ScalarQualification(selectCtx:WhereClause, REF SELF:ThreeValueWhere, whereFacts, childCorrelationScope)
-        ENDIF
+        SELF:Filter:Predicate := SqlExpressionExecutor.CompilePredicate(selectCtx:WhereClause, expressionContext, whereFacts)
+        SELF:Filter:BindQualification(selectCtx:WhereClause, whereFacts, childCorrelationScope)
         RETURN
 END CLASS
 
@@ -86,6 +78,25 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         NEXT
         RETURN projectionRefresh
 
+    PRIVATE METHOD BindOutputExpressions(expressionContext AS SqlExpressionEvaluationContext) AS VOID
+        VAR selectCtx := SELF:SelectContext
+        // Compile grouped expressions after aggregate input sharing has finalized the slots.
+        // TOP belongs to the source scope and must be checked before ORDER BY.
+        IF SELF:AggregateMode
+            expressionContext := SqlExpressionEvaluationContext{SELF:ChildCorrelationScope:AliasScope, ;
+                SELF:SubqueryResults, SELF:GroupScope, expressionContext:NullExtendedTables, TRUE}
+        ENDIF
+        IF selectCtx:HavingClause != NULL
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidHavingClause
+            SELF:HavingCodeBlock := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, expressionContext)
+            expressionContext:GroupColumnError := SqlErrorCode.InvalidGroupByClause
+        ENDIF
+        IF SELF:AggregateMode
+            SELF:OutputPlan:CompileProjectionEvaluators(expressionContext)
+        ENDIF
+        SELF:OutputPlan:BindOrder(selectCtx, SELF:ChildCorrelationScope:AliasScope, expressionContext)
+        RETURN
+
     PRIVATE METHOD PrepareSelectInput(aliasScope AS SqlAliasScope, ;
         expressionEvaluationContext AS SqlExpressionEvaluationContext, ;
         topLevel AS LOGIC, cursorOutput AS LOGIC) AS VOID
@@ -109,11 +120,12 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
                 wherePlan, multiTableWhereCandidates, childCorrelationScope, cursorOutput))
         SELF:WherePlan := wherePlan
         SELF:JoinPlan := joinPlan
-        SELF:AggregationContext := SqlEngine.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
+        SELF:AggregationContext := SqlAggregatePlanner.PrepareSelectAggregation(selectCtx, expressionEvaluationContext, SELF:HasStarSelection)
         IF SELF:AggregateMode
-            SqlEngine.PrepareGroupCorrelations(SELF)
+            SELF:GroupScope := SqlGroupEvaluationScope{selectCtx, SELF:AggregationContext}
+            SELF:GroupScope:BindCorrelations(childCorrelationScope, SELF:SubqueryResults, tableNames, outerJoinState)
         ENDIF
-        IF wherePlan:HasWhereClause .AND. wherePlan:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
+        IF wherePlan:HasWhereClause .AND. wherePlan:Filter:Qualification == NULL .AND. !childCorrelationScope:HasVolatileExpressions
             SqlOrderedAccess.PrepareOrderedRange(SELF, aliasScope, SELF:OutputPlan:Projections, SELF:OutputPlan:Writer:OriginalTarget == NULL .AND. cursorOutput)
         ENDIF
         SELF:AccessPlan := SqlSelectAccessPlanner.Prepare(SELF, aliasScope, multiTableWhereCandidates)
@@ -138,7 +150,7 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         VAR subqueryResults := SqlSubqueryResultStore{}{StableSelect := SqlOptimizationEligibility.CanOptimize(childCorrelationScope)}
 
         VAR projectionRefresh := PrepareProjectionSubqueries(selectCtx, childCorrelationScope, subqueryResults)
-        LOCAL projections := SqlEngine.PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
+        LOCAL projections := SqlProjectionBinder.PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
             subqueryResults, aliasScope, projectionRefresh, nullExtendedTables, SELF:SubqueryOutput, outerScope) AS List<SqlSelectProjection>
         IF SELF:_longNames != NULL
             SELF:_longNames:Clear()
@@ -169,7 +181,8 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         outputPlan:Projections := projections
         outputPlan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         SELF:PrepareSelectInput(aliasScope, expressionEvaluationContext, outerScope == NULL, subquery == NULL)
-        outputPlan:Prepare(SELF, expressionEvaluationContext)
+        outputPlan:Prepare(selectCtx, SELF:AggregateMode, expressionEvaluationContext)
+        SELF:BindOutputExpressions(expressionEvaluationContext)
         IF subquery != NULL .AND. subquery:Kind != SqlInMemorySubqueryKind.Exists .AND. ;
            !SqlSubqueryEligibility.CanReadJoinedValue(selectCtx, aliasScope, outputPlan)
             subquery := NULL

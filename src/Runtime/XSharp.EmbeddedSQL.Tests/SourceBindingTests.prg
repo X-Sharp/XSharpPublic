@@ -67,6 +67,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ReuseGroupedScalarAfterFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR rg_parent (grp I)
+                INSERT INTO rg_parent VALUES (1)
+                INSERT INTO rg_parent VALUES (1)
+                INSERT INTO rg_parent VALUES (2)
+                CREATE CURSOR rg_child (code I, qty I)
+                INSERT INTO rg_child VALUES (1, 10)
+                INSERT INTO rg_child VALUES (2, 20)
+                VAR sql := "SELECT p.grp, (SELECT c.qty FROM rg_child c WHERE c.code=p.grp) AS amount " + ;
+                    "FROM rg_parent p GROUP BY p.grp HAVING amount>0 ORDER BY amount DESC INTO CURSOR rg_out"
+                VAR query := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                VAR expected := FoxEmbeddedSQL.ParseSqlSelect(sql)
+                FOR VAR pass := 1 TO 3
+                    DbSelectArea("rg_child")
+                    DbGoTo(2)
+                    FieldPut(1, IIF(pass == 2, 1, 2))
+                    FieldPut(2, IIF(pass == 3, 0, 20))
+                    IF pass == 2
+                        VAR failure := Check.ThrowsAny<Error>({ => FoxEmbeddedSQL.ExecuteSelect(query) })
+                        Check.Contains("more than one record", failure:Message)
+                    ELSE
+                        FoxEmbeddedSQL.ExecuteSelect(query)
+                        VerifyTable(IIF(pass == 1, 2u, 1u), sql, TRUE, IIF(pass == 1, {{2,20},{1,10}}, {{1,10}}))
+                    ENDIF
+                    Check.False(Used("rg_out"))
+                    VerifySources(expected, query)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ReuseNestedBranches(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR nb_src (id I)

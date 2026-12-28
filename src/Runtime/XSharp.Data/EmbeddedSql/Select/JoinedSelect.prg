@@ -47,8 +47,8 @@ INTERNAL SEALED PARTIAL CLASS SqlSelectExecutionState
         // after join preparation while the original source owner remains alive.
         SELF:SelectContext := source
         SELF:OuterJoinState := runtimeState
-        SELF:HasOuterJoin := SqlEngine.HasOuterJoin(source)
-        SELF:HasStarSelection := SqlEngine.ContainsWildcardSelection(source:SelectList)
+        SELF:HasOuterJoin := SqlQueryFacts.HasOuterJoin(source)
+        SELF:HasStarSelection := SqlQueryFacts.ContainsWildcardSelection(source:SelectList)
         SELF:SourceSet := SqlSelectSourceSet.OpenAll(source:TableList)
         LOCAL executionFailure := NULL AS Exception
         TRY

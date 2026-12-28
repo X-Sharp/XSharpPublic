@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Data
 USING XSharp.Data.Query
@@ -17,6 +18,28 @@ INTERNAL STRUCTURE SqlQueryFacts
     INTERNAL StableExpressions AS Nullable<LOGIC>
     INTERNAL VolatileOutput AS Nullable<LOGIC>
     INTERNAL VolatileTop AS Nullable<LOGIC>
+
+    INTERNAL STATIC METHOD HasUnorderedTop(selectCtx AS FoxSelectContext) AS LOGIC
+        RETURN (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
+            selectCtx:OrderByClause:Count == 0
+
+    INTERNAL STATIC METHOD HasOuterJoin(selectCtx AS FoxSelectContext) AS LOGIC
+        FOREACH VAR joinContext IN selectCtx:Joins
+            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Full
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    INTERNAL STATIC METHOD ContainsWildcardSelection(selectList AS IList<SqlExpressionContext>) AS LOGIC
+        FOR LOCAL idx := 0 AS INT TO selectList:Count - 1
+            IF selectList[idx] IS SqlWildcardExpressionContext
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     INTERNAL STATIC METHOD HasVolatileOutput(query AS FoxSelectContext, plan := NULL AS SqlSelectWherePlan) AS LOGIC
         IF plan == NULL

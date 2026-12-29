@@ -225,7 +225,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         readonly Dictionary<string, Func<XSharpToken, XSharpToken>> _macroDefines = new(StringComparer.OrdinalIgnoreCase);
 
-        readonly Stack<bool> _defStates = new();
+        sealed class ConditionalState
+        {
+            internal bool ParentActive;
+            internal bool Active;
+            internal bool BranchTaken;
+            internal bool ElseSeen;
+        }
+
+        readonly Stack<ConditionalState> _defStates = new();
         readonly Stack<XSharpToken> _regions = new();
         TextProperties _textProps;
         readonly string _fileName = null;
@@ -696,6 +704,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     doEndifDirective(line);
                     line = null;
                     break;
+                case XSharpLexer.PP_ELIF:
+                    doElifDirective(line);
+                    line = null;
+                    break;
                 case XSharpLexer.PP_ELSE:
                     doElseDirective(line);
                     line = null;
@@ -937,7 +949,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         bool IsActive()
         {
-            return _defStates.Count == 0 || _defStates.Peek();
+            return _defStates.Count == 0 || _defStates.Peek().Active;
         }
 
         bool IsDefinedMacro(XSharpToken t)
@@ -1978,17 +1990,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         private void doIfDirective(IList<XSharpToken> original)
         {
+            writeToPPO(original, true);
+            bool parentActive = IsActive();
+            bool condition = parentActive && evaluateIfExpression(original);
+            _defStates.Push(new ConditionalState { ParentActive = parentActive, Active = condition, BranchTaken = condition });
+        }
+
+        private bool evaluateIfExpression(IList<XSharpToken> original)
+        {
             List<IToken> expandedTokens = new();
             bool startOfExpression = false;
             bool afterIf = false;
             XSharpToken ifToken = null;
-            writeToPPO(original, true);
             foreach (var token in original)
             {
                 bool include = startOfExpression;
                 switch (token.Type)
                 {
                     case XSharpLexer.PP_IF:
+                    case XSharpLexer.PP_ELIF:
                         afterIf = true;
                         ifToken = token;
                         break;
@@ -2035,12 +2055,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             // expanded tokens now contains an expression that we want to evaluate
-            bool condition = false;
-            if (ifToken != null)
-            {
-                condition = EvaluateTokens(expandedTokens, ifToken);
-            }
-            _defStates.Push(condition);
+            return ifToken != null && EvaluateTokens(expandedTokens, ifToken);
         }
 
         /// <summary>
@@ -2119,41 +2134,52 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private void doIfDefDirective(IList<XSharpToken> original, bool isIfDef)
         {
             var line = stripWs(original);
+            bool parentActive = IsActive();
+            bool condition = false;
             if (line.Count < 2)
             {
                 Error(line[0], ErrorCode.ERR_PreProcessorError, "Identifier expected");
-                return;
             }
-            if (IsActive())
+            else if (parentActive)
             {
                 var def = line[1];
                 if (def.IsIdentifier() || def.IsKeyword())
                 {
-                    if (isIfDef)
-                        _defStates.Push(IsDefined(def.Text, def));
-                    else
-                        _defStates.Push(!IsDefined(def.Text, def));
+                    condition = IsDefined(def.Text, def) == isIfDef;
                 }
                 else if (def.Type == XSharpLexer.MACRO)
                 {
-                    if (isIfDef)
-                        _defStates.Push(IsDefinedMacro(def));
-                    else
-                        _defStates.Push(!IsDefinedMacro(def));
+                    condition = IsDefinedMacro(def) == isIfDef;
                 }
                 else
                 {
                     Error(def, ErrorCode.ERR_PreProcessorError, "Identifier expected");
                 }
+            }
+            _defStates.Push(new ConditionalState { ParentActive = parentActive, Active = condition, BranchTaken = condition });
+            if (parentActive)
+            {
                 writeToPPO(original, true);
-
             }
             else
             {
-                _defStates.Push(false);
                 writeToPPO("");
             }
             checkForUnexpectedPPInput(line, 2);
+        }
+
+        private void doElifDirective(IList<XSharpToken> original)
+        {
+            var line = stripWs(original);
+            writeToPPO(original, true);
+            if (_defStates.Count == 0 || _defStates.Peek().ElseSeen)
+            {
+                Error(line[0], ErrorCode.ERR_PreProcessorError, "Unexpected #elif");
+                return;
+            }
+            var state = _defStates.Peek();
+            state.Active = state.ParentActive && !state.BranchTaken && evaluateIfExpression(original);
+            state.BranchTaken |= state.Active;
         }
 
         private void doElseDirective(IList<XSharpToken> original)
@@ -2161,19 +2187,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var line = stripWs(original);
             Debug.Assert(line?.Count > 0);
             writeToPPO(original, true);
-            if (_defStates.Count > 0)
+            if (_defStates.Count > 0 && !_defStates.Peek().ElseSeen)
             {
-                bool a = _defStates.Pop();
-                if (IsActive())
-                {
-                    _defStates.Push(!a);
-                }
-                else
-                    _defStates.Push(false);
+                var state = _defStates.Peek();
+                state.ElseSeen = true;
+                state.Active = state.ParentActive && !state.BranchTaken;
+                state.BranchTaken |= state.Active;
             }
             else
             {
-                Error(Lt(), ErrorCode.ERR_PreProcessorError, "Unexpected #else");
+                Error(line[0], ErrorCode.ERR_PreProcessorError, "Unexpected #else");
             }
             checkForUnexpectedPPInput(line, 1);
         }

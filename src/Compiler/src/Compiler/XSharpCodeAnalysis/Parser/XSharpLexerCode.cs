@@ -1591,8 +1591,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         case PP_TRANSLATE:
                             HasPPUDCs = true;
                             break;
+                        case PP_IF:
                         case PP_IFDEF:
                         case PP_IFNDEF:
+                        case PP_ELIF:
                         case PP_ELSE:
                         case PP_ENDIF:
                             HasPPIfdefs = true;
@@ -2732,6 +2734,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             {
                 {"#COMMAND", PP_COMMAND},		// #command   <matchPattern> => <resultPattern>
                 {"#DEFINE", PP_DEFINE},			// #define <idConstant> [<resultText>] or #define <idFunction>([<arg list>]) [<exp>]
+                {"#ELIF", PP_ELIF},             // #elif <expression>
                 {"#ELSE", PP_ELSE},				// #ifdef <identifier>   <statements>...[#else]   <statements>...#endif
                 {"#ENDIF", PP_ENDIF},			// #ifdef <identifier>   <statements>...[#else]   <statements>...#endif
                 {"#ENDREGION", PP_ENDREGION},	// #region [description]sourceCode#endregion

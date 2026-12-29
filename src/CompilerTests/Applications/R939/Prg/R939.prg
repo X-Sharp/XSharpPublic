@@ -205,8 +205,65 @@ FUNCTION Start() AS VOID
 #else
     nOk += 1
 #endif
+
+#if TRUE
+#elif 1 / 0
+#error A matching #if must suppress later branches
+#else
+#error A matching #if must suppress #else
+#endif
+
+#if FALSE
+#error The first branch must not be selected
+#elif FALSE
+#error A false #elif must not be selected
+#elif MINUSFIVE < 0 .AND. USESMACRO
+#elif 1 / 0
+#error Only the first matching #elif must be selected
+#else
+#error A matching #elif must suppress #else
+#endif
+
+#if FALSE
+#elif FALSE
+#error A false #elif must not be selected
+#else
+    nOk += 1
+#endif
+
+#if FALSE
+#if 1 / 0
+#error An inactive parent must suppress nested branches
+#elif TRUE
+#error An inactive parent must suppress nested #elif
+#else
+#error An inactive parent must suppress nested #else
+#endif
+#elif TRUE
+#if FALSE
+#elif TRUE
+    nOk += 1
+#else
+#error The nested #elif must suppress #else
+#endif
+#else
+#error The outer #elif must suppress #else
+#endif
+
+#ifdef NOTDEFINED
+#error The undefined symbol must not match
+#elif __XSHARP__
+    nOk += 1
+#else
+#error #elif must also work after #ifdef
+#endif
+#ifndef NOTDEFINED
+#elif 1 / 0
+#error A matching #ifndef must suppress #elif
+#endif
+
     xAssert(nWrong == 0)
-    xAssert(nOk == 39)
+    xAssert(nOk == 42)
     RETURN
 
 FUNCTION Wrong(nLine AS INT) AS VOID

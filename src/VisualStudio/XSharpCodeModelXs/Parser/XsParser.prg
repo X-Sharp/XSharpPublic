@@ -494,6 +494,7 @@ CLASS XsParser IMPLEMENTS VsParser.IErrorListener
                 _PPBlockStack:Peek():Children:Add( XBlockChild{XKeyword{SELF:La1}, SELF:Lt1})
                 _PPBlockStack:Pop()
             ENDIF
+        CASE XSharpLexer.PP_ELIF
         CASE XSharpLexer.PP_ELSE
             // middle
             IF _PPBlockStack:Count > 0

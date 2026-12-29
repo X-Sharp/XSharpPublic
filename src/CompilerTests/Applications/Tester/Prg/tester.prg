@@ -1,5 +1,15 @@
+#define FOO 2
+#define BAR 1
 function start as Void
-CREATE CURSOR abs_src (id I, small N(5), n9 N(9), n10 N(10), amount N(9,2), stamp T, memo M(4))
-INSERT INTO abs_src VALUES (2,2,2,2,1.25,{^2024-02-29 12:34:56} ,"")
-wait
+local x as long
+#if FOO == 2
+    x := 42
+#elif FOO == BAR
+    x := 43
+#elif BAR == 1
+    x := 44
+#else
+    x := 46
+#endif
+? x
 RETURN

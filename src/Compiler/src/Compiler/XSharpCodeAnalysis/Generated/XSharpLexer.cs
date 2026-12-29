@@ -8,7 +8,7 @@
 // </auto-generated>
 //------------------------------------------------------------------------------
 
-// Generated from C:\Projects\Xsharp-CS12\src\Compiler\src\Compiler\XSharpCodeAnalysis\Parser\XSharpLexer.g4 by ANTLR 4.6.1-SNAPSHOT
+// Generated from E:\XSharp\Dev\src\Compiler\src\Compiler\XSharpCodeAnalysis\Parser\XSharpLexer.g4 by ANTLR 4.6.1-SNAPSHOT
 
 // Unreachable code detected
 #pragma warning disable 0162
@@ -83,13 +83,13 @@ public partial class XSharpLexer : Lexer {
 		SYMBOL_CONST=319, CHAR_CONST=320, STRING_CONST=321, ESCAPED_STRING_CONST=322, 
 		INTERPOLATED_STRING_CONST=323, INCOMPLETE_STRING_CONST=324, TEXT_STRING_CONST=325, 
 		BRACKETED_STRING_CONST=326, BINARY_CONST=327, LAST_CONSTANT=328, PP_FIRST=329, 
-		PP_COMMAND=330, PP_DEFINE=331, PP_ELSE=332, PP_ENDIF=333, PP_ENDREGION=334, 
-		PP_ERROR=335, PP_IF=336, PP_IFDEF=337, PP_IFNDEF=338, PP_INCLUDE=339, 
-		PP_LINE=340, PP_REGION=341, PP_STDOUT=342, PP_TRANSLATE=343, PP_UNDEF=344, 
-		PP_WARNING=345, PP_PRAGMA=346, PP_TEXT=347, PP_ENDTEXT=348, PP_NULLABLE=349, 
-		PP_LAST=350, MACRO=351, UDCSEP=352, ID=353, DOC_COMMENT=354, SL_COMMENT=355, 
-		ML_COMMENT=356, LINE_CONT=357, LINE_CONT_OLD=358, SEMI=359, WS=360, NL=361, 
-		EOS=362, UNRECOGNIZED=363, LAST=364;
+		PP_COMMAND=330, PP_DEFINE=331, PP_ELIF=332, PP_ELSE=333, PP_ENDIF=334, 
+		PP_ENDREGION=335, PP_ERROR=336, PP_IF=337, PP_IFDEF=338, PP_IFNDEF=339, 
+		PP_INCLUDE=340, PP_LINE=341, PP_REGION=342, PP_STDOUT=343, PP_TRANSLATE=344, 
+		PP_UNDEF=345, PP_WARNING=346, PP_PRAGMA=347, PP_TEXT=348, PP_ENDTEXT=349, 
+		PP_NULLABLE=350, PP_LAST=351, MACRO=352, UDCSEP=353, ID=354, DOC_COMMENT=355, 
+		SL_COMMENT=356, ML_COMMENT=357, LINE_CONT=358, LINE_CONT_OLD=359, SEMI=360, 
+		WS=361, NL=362, EOS=363, UNRECOGNIZED=364, LAST=365;
 	public const int
 		XMLDOCCHANNEL=2, DEFOUTCHANNEL=3, PREPROCESSORCHANNEL=4;
 	public static string[] modeNames = {
@@ -157,12 +157,12 @@ public partial class XSharpLexer : Lexer {
 		"REAL_CONST", "INVALID_NUMBER", "SYMBOL_CONST", "CHAR_CONST", "STRING_CONST", 
 		"ESCAPED_STRING_CONST", "INTERPOLATED_STRING_CONST", "INCOMPLETE_STRING_CONST", 
 		"TEXT_STRING_CONST", "BRACKETED_STRING_CONST", "BINARY_CONST", "LAST_CONSTANT", 
-		"PP_FIRST", "PP_COMMAND", "PP_DEFINE", "PP_ELSE", "PP_ENDIF", "PP_ENDREGION", 
-		"PP_ERROR", "PP_IF", "PP_IFDEF", "PP_IFNDEF", "PP_INCLUDE", "PP_LINE", 
-		"PP_REGION", "PP_STDOUT", "PP_TRANSLATE", "PP_UNDEF", "PP_WARNING", "PP_PRAGMA", 
-		"PP_TEXT", "PP_ENDTEXT", "PP_NULLABLE", "PP_LAST", "MACRO", "UDCSEP", 
-		"ID", "DOC_COMMENT", "SL_COMMENT", "ML_COMMENT", "LINE_CONT", "LINE_CONT_OLD", 
-		"SEMI", "WS", "NL", "EOS", "UNRECOGNIZED", "LAST"
+		"PP_FIRST", "PP_COMMAND", "PP_DEFINE", "PP_ELIF", "PP_ELSE", "PP_ENDIF", 
+		"PP_ENDREGION", "PP_ERROR", "PP_IF", "PP_IFDEF", "PP_IFNDEF", "PP_INCLUDE", 
+		"PP_LINE", "PP_REGION", "PP_STDOUT", "PP_TRANSLATE", "PP_UNDEF", "PP_WARNING", 
+		"PP_PRAGMA", "PP_TEXT", "PP_ENDTEXT", "PP_NULLABLE", "PP_LAST", "MACRO", 
+		"UDCSEP", "ID", "DOC_COMMENT", "SL_COMMENT", "ML_COMMENT", "LINE_CONT", 
+		"LINE_CONT_OLD", "SEMI", "WS", "NL", "EOS", "UNRECOGNIZED", "LAST"
 	};
 	public static readonly IVocabulary DefaultVocabulary = new Vocabulary(_LiteralNames, _SymbolicNames);
 
@@ -212,8 +212,8 @@ public partial class XSharpLexer : Lexer {
 	public override string SerializedAtn { get { return _serializedATN; } }
 
 	public static readonly string _serializedATN =
-		"\x3\xAF6F\x8320\x479D\xB75C\x4880\x1605\x191C\xAB37\x2\x16E\a\b\x1\x4"+
-		"\x2\t\x2\x3\x2\x3\x2\x2\x2\x2\x3\x3\x2\x16D\x3\x2\x2\x6\x2\x3\x3\x2\x2"+
+		"\x3\xAF6F\x8320\x479D\xB75C\x4880\x1605\x191C\xAB37\x2\x16F\a\b\x1\x4"+
+		"\x2\t\x2\x3\x2\x3\x2\x2\x2\x2\x3\x3\x2\x16E\x3\x2\x2\x6\x2\x3\x3\x2\x2"+
 		"\x2\x3\x5\x3\x2\x2\x2\x5\x6\v\x2\x2\x2\x6\x4\x3\x2\x2\x2\x3\x2\x2";
 	public static readonly ATN _ATN =
 		new ATNDeserializer().Deserialize(_serializedATN.ToCharArray());

@@ -194,16 +194,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD HashSpillJoins() AS VOID
+        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 24576), InlineData(TRUE, 1)];
+        PUBLIC METHOD HashSpillJoins(disk AS LOGIC, budget AS INT) AS VOID
             WithDiskIndexes({ =>
                 RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
-                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 VAR before := SqlOptimizationCount("HashPartitionSpills")
                 VAR join := "FROM ti_left a JOIN ti_large b ON a.Id = b.Id"
                 __SqlSelect("SELECT a.Id, b.Seq " + join + " INTO CURSOR hs_out")
                 Check.Equal(2048, (INT)RecCount())
-                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                VAR spilled := SqlOptimizationCount("HashPartitionSpills") - before
+                IF budget == 1
+                    Check.Equal(8, spilled)
+                ELSEIF budget == 24576
+                    Check.InRange(spilled, 1, 7)
+                ELSE
+                    Check.Equal(0, spilled)
+                ENDIF
                 FOR VAR id := 1 TO 64
                     FOR VAR i := 1 TO 32
                         Check.Equal(id, (INT)FieldGet(1))
@@ -220,7 +228,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTemporary("FROM ti_left a JOIN ti_large b ON a.Stamp = b.Stamp", 2048, FALSE)
                 VAR rows := SqlOptimizationCount("HashRowSpills")
                 VerifyTemporary("FROM ti_left a JOIN (ti_right b JOIN ti_large c ON b.Id = c.Id) ON a.Id = b.Id", 4096, FALSE)
-                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                Check.Equal(budget < 1048576, SqlOptimizationCount("HashRowSpills") > rows)
             })
             RETURN
 

@@ -3359,12 +3359,13 @@ FUNCTION HashSpillBenchmark(warmups AS INT, iterations AS INT) AS VOID
         FOR VAR i := 1 TO 4096
             INSERT INTO hs_input VALUES (i, i % 64)
         NEXT
-        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
-            RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
-            RuntimeState.SqlOptimizeTemporaryDiskIndexes := enabled
-            Console.WriteLine(i"  Disk spill = {enabled}")
+        FOREACH VAR budget IN <INT>{0, 16777216, 524288, 65536}
+            RuntimeState.SqlTemporaryIndexMemoryLimit := Math.Max(65536, budget)
+            RuntimeState.SqlOptimizeTemporaryDiskIndexes := budget != 0
+            Console.WriteLine(i"  Spill budget = {budget} (zero disables spilling)")
             LOCAL measure := { query, expected =>
                 VAR before := SqlOptimizationBytes("TemporaryBytesWritten")
+                VAR reads := SqlOptimizationBytes("TemporaryBytesRead")
                 Console.WriteLine("  " + query)
                 ReportBenchmark(query + " INTO CURSOR hs_out", "hs_out", warmups, iterations, { =>
                     IF RecCount() != expected .OR. _TALLY != expected
@@ -3372,14 +3373,19 @@ FUNCTION HashSpillBenchmark(warmups AS INT, iterations AS INT) AS VOID
                     ENDIF
                 }, FALSE)
                 VAR bytes := SqlOptimizationBytes("TemporaryBytesWritten") - before
-                Console.WriteLine(i"  {bytes} scratch bytes written")
+                VAR bytesRead := SqlOptimizationBytes("TemporaryBytesRead") - reads
+                VAR resident := SqlOptimizationBytes("TemporaryPeakMemory")
+                VAR scratch := SqlOptimizationBytes("TemporaryPeakDisk")
+                Console.WriteLine(i"  Peak memory {resident}, disk {scratch}, bytes read {bytesRead}, written {bytes}")
             } AS Action<STRING,INT>
             measure("SELECT Id, COUNT(DISTINCT Grp) AS hits FROM hs_input GROUP BY Id", 4096)
             measure("SELECT Grp, COUNT(DISTINCT Id) AS hits FROM hs_input GROUP BY Grp", 64)
             measure("SELECT DISTINCT Id FROM hs_input", 4096)
             measure("SELECT a.Id FROM hs_input a JOIN hs_input b ON a.Id = b.Id", 4096)
             // Force the small groups and successive UNION sets through the shared budget.
-            RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+            IF budget == 65536
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+            ENDIF
             measure("SELECT Grp, SUM(Id) AS total FROM hs_input GROUP BY Grp ORDER BY total", 64)
             measure("SELECT DISTINCT Grp FROM hs_input UNION SELECT DISTINCT Grp FROM hs_input " + ;
                 "UNION SELECT DISTINCT Grp FROM hs_input ORDER BY Grp", 64)

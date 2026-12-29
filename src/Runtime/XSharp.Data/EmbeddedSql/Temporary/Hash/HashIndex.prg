@@ -34,7 +34,7 @@ INTERNAL SEALED CLASS SqlHashIndex
         ENDIF
         RETURN
 
-    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:_entries != NULL
+    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:CanEnumerate
     INTERNAL PROPERTY CanEnumerate AS LOGIC GET SELF:_parts == NULL .OR. !SELF:_parts:Any({ part => part:Disk != NULL })
     INTERNAL PROPERTY Count AS INT GET SELF:_entries?:Count ?? SELF:_count
 
@@ -100,14 +100,31 @@ INTERNAL SEALED CLASS SqlHashIndex
         IF !SELF:CanIntersect .OR. !later:CanIntersect
             RETURN FALSE
         ENDIF
-        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_entries:Comparer}
-        FOREACH VAR key IN later:_entries:Keys
-            IF SELF:_entries:TryGetValue(key, OUT VAR entry)
+        IF SELF:_entries != NULL .AND. later:_entries != NULL
+            SELF:_entries := Intersect(SELF:_entries, later:_entries)
+        ELSEIF SELF:_parts != NULL .AND. later:_parts != NULL
+            // Compatible join keys use the same partition. Retain the original
+            // reservations until disposal since the surviving buckets are reused.
+            SELF:_count := 0
+            FOR VAR i := 1 TO SELF:_parts:Length
+                VAR part := SELF:_parts[i]
+                part:Entries := Intersect(part:Entries, later:_parts[i]:Entries)
+                SELF:_count += part:Entries:Count
+            NEXT
+        ELSE
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD Intersect(earlier AS Dictionary<USUAL[],SqlHashEntry>, ;
+        later AS Dictionary<USUAL[],SqlHashEntry>) AS Dictionary<USUAL[],SqlHashEntry>
+        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, earlier:Comparer}
+        FOREACH VAR key IN later:Keys
+            IF earlier:TryGetValue(key, OUT VAR entry)
                 common:Add(key, entry)
             ENDIF
         NEXT
-        SELF:_entries := common
-        RETURN TRUE
+        RETURN common
 END CLASS
 
 // Migrate one partition at a time. Publish only after all of its entries

@@ -3338,7 +3338,14 @@ FUNCTION OrdinaryHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 ENDIF
             }, ;
             FALSE, { disabled => CheckOptimizerCounter("HashJoins") })
+        SELECT Id FROM hj_inner WHERE Id <= 32 INTO CURSOR hj_keys READWRITE
+        ReportBenchmark("SELECT COUNT(*) FROM FORCE hj_outer a JOIN hj_inner b ON a.Id = b.Id " + ;
+            "JOIN hj_keys k ON a.Id = k.Id INTO CURSOR hj_out", "hj_out", warmups, iterations, ;
+            { => VerifyResultCount(32) }, FALSE, { disabled => CheckOptimizerCounter("JoinHashIntersections") })
     FINALLY
+        IF Used("hj_keys")
+            USE IN hj_keys
+        ENDIF
         USE IN hj_outer
         USE IN hj_inner
     END TRY

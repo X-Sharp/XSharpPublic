@@ -51,6 +51,7 @@
 [P2][OPTIMIZER] Evaluate spillable candidate bitmaps and dense or sparse record sets.
 [P2][OPTIMIZER] Support disk-backed join order restoration and large reordered join results.
 [P2][OPTIMIZER] Reuse external sorting across temporary indexes and spillable result buffers.
+[P2][OPTIMIZER] Reduce in-memory allocation and sizing overhead for spillable GROUP BY and ordered DISTINCT buffers. Measure with DistinctRows.
 [P2][OPTIMIZER] Reduce repeated payload decoding during disk-backed ordering.
 [P2][OPTIMIZER] Reclaim or reuse disk space from relocated, truncated and discarded temporary rows.
 [P2][OPTIMIZER] Evaluate streaming final merge output where random index access is unnecessary.

@@ -2,6 +2,8 @@
 
 The standard X# headers provide SELECT, INSERT, UPDATE, DELETE, CREATE CURSOR, CREATE TABLE, ALTER TABLE and DROP TABLE. Reference XSharp.Core, XSharp.RT, XSharp.Data, XSharp.Rdd and XSharp.MacroCompiler. Use matching compiler, header and runtime builds. XSharp.VFP is optional.
 
+Embedded SQL enables [temporary indexes and disk spilling](../XSharp.EmbeddedSQL.Tests/README.md#temporary-sql-indexes) by default. Scratch files in the system temporary directory can contain source data. Set `RuntimeState.SqlOptimizeTemporaryDiskIndexes := FALSE` on the executing thread to disable spilling for SQL indexes and hashes.
+
 Open aliases take precedence. SQL opens a closed free source read-only through the default RDD selected at statement entry and closes its reader afterwards. Set the AppContext switch `XSharp.EmbeddedSql.RequireOpenAliases` to restore the previous alias-only behavior. Existing write targets must be open unless `XSharp.EmbeddedSql.OpenWriteTargets` is enabled. An automatically opened write target stays open. The alias-only switch takes precedence. INSERT, UPDATE and DELETE accept writable DBF, DBFDBT, DBFFPT, DBFNTX, DBFCDX, DBFVFP, DBFMEMO and DBFMEMOCDX targets. Custom drivers can opt in per operation.
 
 ```xsharp

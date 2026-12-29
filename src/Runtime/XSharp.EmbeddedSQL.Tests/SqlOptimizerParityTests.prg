@@ -125,6 +125,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD TemporaryIndexDefaults() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                TemporarySources()
+                CREATE TABLE ti_table FREE (Id I)
+                INSERT INTO ti_table SELECT Id FROM ti_right
+                VAR range := " b ON b.Id >= a.Id AND b.Id < a.Hi"
+                VAR written := SqlOptimizationBytes("TemporaryBytesWritten")
+                VerifyTemporary("FROM ti_left a JOIN ti_table" + range, 128)
+                VerifyTemporary("FROM ti_left a JOIN (SELECT Id FROM ti_table)" + range, 128)
+                Check.Equal(written, SqlOptimizationBytes("TemporaryBytesWritten"))
+                Check.False(System.IO.File.Exists("ti_table.cdx"))
+            })
+            RETURN
+
         PRIVATE STATIC METHOD WithDiskIndexes(work AS Action) AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
@@ -133,8 +148,6 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR diskLimit := RuntimeState.SqlTemporaryIndexDiskLimit
                 VAR delta := RuntimeState.FloatDelta
                 TRY
-                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
-                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
                     RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
                     RuntimeState.SqlTemporaryIndexDiskLimit := 1024 * 1024
                     RuntimeState.FloatDelta := 0
@@ -271,7 +284,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
                 VAR before := SqlOptimizationCount("HashPartitionSpills")
                 VerifyRows("SELECT DISTINCT Opt FROM ti_large", 64)
+                Check.Equal(before, SqlOptimizationCount("HashPartitionSpills"))
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 2048
+                VerifyRows("SELECT DISTINCT Opt FROM ti_large", 64)
                 Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
                 VAR rows := SqlOptimizationCount("HashRowSpills")
                 __SqlSelect("SELECT DISTINCT Code, Id, Opt FROM ti_large ORDER BY Id DESC INTO CURSOR hs_dist")
                 Check.True(SqlOptimizationCount("HashRowSpills") > rows)

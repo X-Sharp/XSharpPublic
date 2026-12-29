@@ -82,34 +82,49 @@ END CLASS
 INTERNAL SEALED CLASS SqlDistinctValues IMPLEMENTS IDisposable
     PRIVATE _integers := HashSet<INT>{} AS HashSet<INT>
     PRIVATE INITONLY _values AS HashSet<USUAL>
+    PRIVATE INITONLY _storage := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
     PRIVATE INITONLY _disk AS SqlGroupedSet
 
     INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
-        IF !SqlTemporaryStorage.SpillEnabled
+        IF SELF:_storage == NULL
             SELF:_values := HashSet<USUAL>{comparer}
         ELSE
             SELF:_disk := SqlGroupedSet{comparer}
         ENDIF
 
     PUBLIC METHOD Dispose() AS VOID
+        SELF:_storage?:Dispose()
         SELF:_disk?:Dispose()
         RETURN
 
     INTERNAL METHOD Add(value AS USUAL) AS LOGIC
-        IF SELF:_disk != NULL
-            RETURN SELF:_disk:Add(0, value)
-        ENDIF
         IF SELF:_integers != NULL .AND. !SqlValue.IsUnknown(value)
             IF UsualType(value) == __UsualType.Long
-                RETURN SELF:_integers:Add((INT)value)
+                IF !SELF:_integers:Add((INT)value)
+                    RETURN FALSE
+                ENDIF
+                // Allow for hash buckets, slots and spare capacity per distinct integer.
+                IF SELF:_storage == NULL .OR. SELF:_storage:Reserve(40)
+                    RETURN TRUE
+                ENDIF
+                SELF:Promote()
+                RETURN TRUE
             ENDIF
             // Expressions can change numeric type. Compare all keys in the same set from here on.
-            FOREACH VAR key IN SELF:_integers
-                SELF:_values:Add(key)
-            NEXT
-            SELF:_integers := NULL
+            SELF:Promote()
         ENDIF
-        RETURN SELF:_values:Add(value)
+        RETURN SELF:AddValue(value)
+
+    PRIVATE METHOD Promote() AS VOID
+        SELF:_storage?:Resize(0)
+        FOREACH VAR key IN SELF:_integers
+            SELF:AddValue(key)
+        NEXT
+        SELF:_integers := NULL
+        RETURN
+
+    PRIVATE METHOD AddValue(value AS USUAL) AS LOGIC
+        RETURN IIF(SELF:_disk != NULL, SELF:_disk:Add(0, value), SELF:_values:Add(value))
 END CLASS
 
 // Grouped rows have dense zero-based ordinals. Physical records can be sparse.

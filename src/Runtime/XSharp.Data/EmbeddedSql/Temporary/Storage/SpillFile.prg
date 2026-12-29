@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING System.IO
 USING System.Threading
 
@@ -26,6 +27,7 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
     PRIVATE INITONLY _input AS BinaryReader
     PRIVATE INITONLY _output AS BinaryWriter
     PRIVATE _end := 1L AS INT64
+    PRIVATE _retained AS Dictionary<INT64, USUAL[]>
 
     INTERNAL CONSTRUCTOR(owner AS SqlTemporaryResource)
         SELF:_owner := owner
@@ -55,14 +57,45 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
     INTERNAL METHOD Reader(offset AS INT64, bytes AS INT64) AS BinaryReader
         SqlTemporaryStorage.Fault?:Invoke("hash-read")
         SqlOptimizationDiagnostics.RecordRead(bytes)
-        SELF:_file:Stream:Position := offset
+        IF SELF:_file:Stream:Position != offset
+            SELF:_file:Stream:Position := offset
+        ENDIF
         RETURN SELF:_input
 
     INTERNAL METHOD Writer(offset AS INT64, bytes AS INT64) AS BinaryWriter
         SqlTemporaryStorage.Fault?:Invoke("hash-write")
         SqlOptimizationDiagnostics.RecordWrite(bytes)
-        SELF:_file:Stream:Position := offset
+        IF SELF:_file:Stream:Position != offset
+            SELF:_file:Stream:Position := offset
+        ENDIF
         RETURN SELF:_output
+
+    // A dynamic expression can first produce an opaque value after migration.
+    // Keep that record by offset so directory sorts and hash splits preserve it.
+    INTERNAL METHOD WriteRow(output AS BinaryWriter, values AS USUAL[], length AS INT64) AS VOID
+        IF length < 0
+            SELF:_retained ??= Dictionary<INT64, USUAL[]>{}
+            SELF:_retained[output:BaseStream:Position] := (USUAL[])values:Clone()
+            output:Write(-1)
+        ELSE
+            SqlTemporaryRecordCodec.Write(output, values, values:Length)
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Forget(offset AS INT64) AS VOID
+        SELF:_retained?:Remove(offset)
+        RETURN
+
+    INTERNAL METHOD ReadRow(input AS BinaryReader, scratch := NULL AS USUAL[]) AS USUAL[]
+        VAR width := input:ReadInt32()
+        IF width == -1
+            RETURN (USUAL[])SELF:_retained[input:BaseStream:Position - 4]:Clone()
+        ENDIF
+        IF scratch == NULL .OR. scratch:Length != width
+            scratch := USUAL[]{width}
+        ENDIF
+        SqlTemporaryRecordCodec.ReadValues(input, scratch)
+        RETURN scratch
 
     PUBLIC METHOD Dispose() AS VOID
         SELF:_owner:Release(SELF:_file)

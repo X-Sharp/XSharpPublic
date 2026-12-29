@@ -4269,14 +4269,15 @@
       <seealso cref="CollationMode"/>
     </RuntimeState.OnCollationChanged>
     <RuntimeState.SqlOptimizeTemporaryIndexes>
-        <summary>Allow embedded SQL to build statement-local in-memory indexes on this thread. Defaults to FALSE.</summary>
+        <summary>Allow embedded SQL to build statement-local sorted indexes on this thread. Defaults to TRUE.</summary>
         <remarks>SET OPTIMIZE must be enabled. With SqlOptimizeExpressionIndexes, opaque keys may be evaluated early or more often.</remarks>
     </RuntimeState.SqlOptimizeTemporaryIndexes>
     <RuntimeState.SqlOptimizeTemporaryDiskIndexes>
-        <summary>Allow statement-local disk indexes on this thread when SqlOptimizeTemporaryIndexes is enabled. Defaults to FALSE.</summary>
+        <summary>Allow embedded SQL to spill hashes, associated rows and temporary sorted indexes to disk on this thread. Defaults to TRUE.</summary>
+        <remarks>Only sorted indexes require SqlOptimizeTemporaryIndexes. Private scratch files can contain source data.</remarks>
     </RuntimeState.SqlOptimizeTemporaryDiskIndexes>
     <RuntimeState.SqlTemporaryIndexMemoryLimit>
-        <summary>Estimated temporary index memory budget per statement in bytes. Defaults to 16 MiB. Zero disables temporary indexes.</summary>
+        <summary>Estimated temporary index memory budget per statement in bytes. Defaults to 16 MiB. Zero disables temporary sorted indexes and hash spilling.</summary>
     </RuntimeState.SqlTemporaryIndexMemoryLimit>
     <RuntimeState.SqlTemporaryIndexDiskLimit>
         <summary>Scratch file budget per statement in bytes. Defaults to 1 GiB. Zero disables disk indexes.</summary>

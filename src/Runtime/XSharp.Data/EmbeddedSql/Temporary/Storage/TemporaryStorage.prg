@@ -31,6 +31,7 @@ INTERNAL SEALED CLASS SqlTemporaryStorage IMPLEMENTS IDisposable
 
     INTERNAL STATIC PROPERTY SpillEnabled AS LOGIC GET Current != NULL .AND. ;
         RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. RuntimeState.SqlTemporaryIndexMemoryLimit > 0 .AND. ;
+        Current:_diskLimit > 0 .AND. ;
         RuntimeState.Optimize .AND. EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
 
     INTERNAL STATIC METHOD NewResource() AS SqlTemporaryResource

@@ -16,60 +16,73 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // so only Matches distinguishes an empty bucket from a match at position zero.
 INTERNAL SEALED CLASS SqlHashIndex
     PRIVATE _entries AS Dictionary<USUAL[],SqlHashEntry>
-    PRIVATE INITONLY _parts AS SqlHashPartition[]
+    PRIVATE _parts AS SqlHashPartition[]
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
+    PRIVATE INITONLY _storage AS SqlTemporaryResource
+    PRIVATE INITONLY _optional AS LOGIC
     PRIVATE _count AS INT
     PRIVATE _single AS List<LONG>
 
     INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
         SELF:_comparer := comparer ?? SqlEqualityKeyComparer{}
-        IF SqlTemporaryStorage.SpillEnabled
-            VAR storage := SqlTemporaryStorage.Current
-            SELF:_parts := SqlHashPartition[]{8}
-            FOR VAR i := 1 TO SELF:_parts:Length
-                SELF:_parts[i] := SqlHashPartition{storage, SELF:_comparer, optionalBuild}
-            NEXT
-        ELSE
-            SELF:_entries := Dictionary<USUAL[],SqlHashEntry>{SELF:_comparer}
-        ENDIF
+        SELF:_storage := SqlTemporaryStorage.NewResource()
+        SELF:_optional := optionalBuild
+        SELF:_entries := Dictionary<USUAL[],SqlHashEntry>{SELF:_comparer}
         RETURN
 
-    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:_entries != NULL
-    INTERNAL PROPERTY CanEnumerate AS LOGIC GET SELF:_parts == NULL .OR. !SELF:_parts:Any({ part => part:Disk != NULL })
     INTERNAL PROPERTY Count AS INT GET SELF:_entries?:Count ?? SELF:_count
-
-    INTERNAL METHOD TryGetKeys(keys OUT IEnumerable<USUAL[]>) AS LOGIC
-        keys := NULL
-        IF !SELF:CanEnumerate
-            RETURN FALSE
-        ENDIF
-        keys := IIF(SELF:_entries != NULL, (IEnumerable<USUAL[]>)SELF:_entries:Keys, ;
-            SELF:_parts:SelectMany({ part => (IEnumerable<USUAL[]>)part:Entries:Keys }))
-        RETURN TRUE
+    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:_entries != NULL, ;
+        (IEnumerable<USUAL[]>)SELF:_entries:Keys, SELF:_parts:Where({ part => part != NULL }):SelectMany({ part => part:Keys }))
 
     INTERNAL METHOD Find(key AS USUAL[], append := FALSE AS LOGIC) AS SqlHashEntry
-        IF SELF:_parts != NULL
-            VAR hash := SELF:_comparer:GetHashCode(key)
-            RETURN SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, FALSE, append, OUT VAR _)
+        IF SELF:_entries != NULL .AND. !append
+            SELF:_entries:TryGetValue(key, OUT VAR entry)
+            RETURN entry
         ENDIF
-        SELF:_entries:TryGetValue(key, OUT VAR entry)
-        RETURN entry
+        RETURN SELF:Lookup(key, FALSE, append, OUT VAR _)
 
     INTERNAL METHOD GetOrAdd(key AS USUAL[], added OUT LOGIC, append := FALSE AS LOGIC) AS SqlHashEntry
-        IF SELF:_parts != NULL
-            VAR hash := SELF:_comparer:GetHashCode(key)
-            VAR bucket := SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, TRUE, append, OUT added)
-            IF added
-                SELF:_count++
+        RETURN SELF:Lookup(key, TRUE, append, OUT added)
+
+    PRIVATE METHOD Lookup(key AS USUAL[], create AS LOGIC, append AS LOGIC, added OUT LOGIC) AS SqlHashEntry
+        IF SELF:_entries != NULL
+            SELF:_entries:TryGetValue(key, OUT VAR entry)
+            added := create .AND. entry == NULL
+            IF !added .AND. (!append .OR. entry == NULL .OR. entry:Matches == 0)
+                RETURN entry
             ENDIF
-            RETURN bucket
+            IF SELF:_storage == NULL .OR. SELF:_storage:Reserve(SqlHashPartition.Growth(key, entry))
+                IF added
+                    entry := SqlHashEntry{}
+                    SELF:_entries:Add(key, entry)
+                ENDIF
+                RETURN entry
+            ENDIF
+            SELF:Partition()
         ENDIF
-        added := !SELF:_entries:TryGetValue(key, OUT VAR entry)
+        VAR hash := SqlHashPartition.Hash(SELF:_comparer, key)
+        VAR bucket := SELF:Part(hash):Lookup(key, hash, create, append, OUT added)
         IF added
-            entry := SqlHashEntry{}
-            SELF:_entries:Add(key, entry)
+            SELF:_count++
         ENDIF
-        RETURN entry
+        RETURN bucket
+
+    PRIVATE METHOD Part(hash AS INT) AS SqlHashPartition
+        VAR slot := (hash & 7) + 1
+        SELF:_parts[slot] ??= SqlHashPartition{SELF:_storage:Storage, SELF:_comparer, SELF:_optional}
+        RETURN SELF:_parts[slot]
+
+    // Keep one dictionary until the first reservation failure. Transfer the
+    // existing buckets and their reservations without replaying duplicate rows.
+    PRIVATE METHOD Partition() AS VOID
+        SELF:_parts := SqlHashPartition[]{8}
+        SELF:_storage:Resize(0)
+        FOREACH VAR pair IN SELF:_entries
+            SELF:Part(SqlHashPartition.Hash(SELF:_comparer, pair:Key)):Adopt(pair:Key, pair:Value)
+        NEXT
+        SELF:_count := SELF:_entries:Count
+        SELF:_entries := NULL
+        RETURN
 
     INTERNAL METHOD Add(key AS USUAL[]) AS LOGIC
         SELF:GetOrAdd(key, OUT VAR added)
@@ -79,9 +92,10 @@ INTERNAL SEALED CLASS SqlHashIndex
         RETURN SELF:Find(key) != NULL
 
     INTERNAL METHOD Discard() AS VOID
+        SELF:_storage?:Dispose()
         IF SELF:_parts != NULL
             FOREACH VAR part IN SELF:_parts
-                part:Discard()
+                part?:Discard()
             NEXT
         ENDIF
         RETURN
@@ -96,18 +110,25 @@ INTERNAL SEALED CLASS SqlHashIndex
         ENDIF
         RETURN bucket:GetRows(SELF:_single)
 
-    INTERNAL METHOD TryIntersectKeys(later AS SqlHashIndex) AS LOGIC
-        IF !SELF:CanIntersect .OR. !later:CanIntersect
-            RETURN FALSE
-        ENDIF
-        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_entries:Comparer}
-        FOREACH VAR key IN later:_entries:Keys
-            IF SELF:_entries:TryGetValue(key, OUT VAR entry)
+    INTERNAL METHOD IntersectKeys(later AS SqlHashIndex) AS VOID
+        // The planner limits the later side to 64 keys. Publish the compact
+        // lookup only after all probes succeed. The partitions still own any files.
+        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_comparer}
+        FOREACH VAR key IN later:Keys
+            VAR entry := SELF:Find(key)
+            IF entry != NULL
                 common:Add(key, entry)
             ENDIF
         NEXT
         SELF:_entries := common
-        RETURN TRUE
+        IF SELF:_parts != NULL
+            FOREACH VAR part IN SELF:_parts
+                IF part != NULL
+                    part:Entries := NULL
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN
 END CLASS
 
 // Migrate one partition at a time. Publish only after all of its entries
@@ -115,10 +136,20 @@ END CLASS
 INTERNAL SEALED CLASS SqlHashPartition
     INTERNAL Entries AS Dictionary<USUAL[],SqlHashEntry>
     INTERNAL Disk AS SqlDiskHash
+    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:Disk == NULL, ;
+        (IEnumerable<USUAL[]>)SELF:Entries:Keys, SELF:Disk:Keys())
     PRIVATE INITONLY _storage AS SqlTemporaryResource
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE INITONLY _optional AS LOGIC
     PRIVATE _resident AS LOGIC
+
+    // Framework decimal hashes for small integers differ only in their high bits.
+    // Fold these into the low bits used for both partition and directory selection.
+    INTERNAL STATIC METHOD Hash(comparer AS SqlEqualityKeyComparer, key AS USUAL[]) AS INT
+        VAR hash := comparer:GetHashCode(key)
+        BEGIN UNCHECKED
+            RETURN hash + (hash >> 16)
+        END UNCHECKED
 
     INTERNAL CONSTRUCTOR(storage AS SqlTemporaryStorage, comparer AS SqlEqualityKeyComparer, optionalBuild AS LOGIC)
         SELF:_storage := SqlTemporaryResource{storage}
@@ -133,6 +164,25 @@ INTERNAL SEALED CLASS SqlHashPartition
         SELF:Disk := NULL
         RETURN
 
+    INTERNAL STATIC METHOD Growth(key AS USUAL[], entry AS SqlHashEntry) AS INT64
+        IF entry != NULL
+            RETURN IIF(entry:Matches == 1, 80L, 8L)
+        ENDIF
+        VAR size := SqlTemporaryRecordCodec.ValueBytes(key)
+        RETURN IIF(size < 0, -1L, 140L + size)
+
+    INTERNAL METHOD Adopt(key AS USUAL[], entry AS SqlHashEntry) AS VOID
+        VAR bytes := Growth(key, NULL)
+        IF entry:Rows != NULL
+            bytes += 80L + (INT64)8 * (entry:Rows:Count - 2)
+        ENDIF
+        // These exact charges were released by Partition before redistribution.
+        IF !SELF:_storage:Reserve(bytes)
+            SELF:_resident := TRUE
+        ENDIF
+        SELF:Entries:Add(key, entry)
+        RETURN
+
     INTERNAL METHOD Lookup(key AS USUAL[], hash AS INT, create AS LOGIC, append AS LOGIC, added OUT LOGIC) AS SqlHashEntry
         added := FALSE
         IF SELF:Disk == NULL
@@ -140,10 +190,9 @@ INTERNAL SEALED CLASS SqlHashPartition
             IF (entry == NULL .AND. !create) .OR. (entry != NULL .AND. (!append .OR. entry:Matches == 0))
                 RETURN entry
             ENDIF
-            VAR bytes := IIF(entry == NULL, 136L + 24L * key:Length + SqlTemporaryRecordCodec.Size(key), ;
-                IIF(entry:Matches == 1, 80L, 8L))
             IF !SELF:_resident
-                IF !SqlTemporaryRecordCodec.Supported(key)
+                VAR bytes := Growth(key, entry)
+                IF bytes < 0
                     SELF:_resident := TRUE
                 ELSEIF !SELF:_storage:Reserve(bytes)
                     VAR result := SELF:Spill(key, hash, create, OUT added)
@@ -172,17 +221,8 @@ INTERNAL SEALED CLASS SqlHashPartition
         TRY
             disk := SqlDiskHash{SELF:_storage, SELF:_comparer}
             FOREACH VAR pair IN SELF:Entries
-                VAR target := (SqlDiskHashEntry)disk:Find(pair:Key, SELF:_comparer:GetHashCode(pair:Key), TRUE, OUT VAR _)
-                VAR source := pair:Value
-                IF source:Rows == NULL
-                    target:First := source:First
-                    target:Matches := source:Matches
-                    target:Store()
-                ELSE
-                    FOREACH VAR row IN source:Rows
-                        target:Append(row, FALSE)
-                    NEXT
-                ENDIF
+                VAR target := (SqlDiskHashEntry)disk:Find(pair:Key, Hash(SELF:_comparer, pair:Key), TRUE, OUT VAR _)
+                target:Import(pair:Value)
             NEXT
             result := disk:Find(key, hash, create, OUT added)
         CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException
@@ -197,6 +237,7 @@ INTERNAL SEALED CLASS SqlHashPartition
         SELF:Disk := disk
         SELF:Entries := NULL
         SELF:_storage:Resize(0)
+        disk:CacheDirectory(SELF:_storage)
         Interlocked.Increment(REF SqlOptimizationDiagnostics.HashPartitionSpills)
         RETURN result
 END CLASS

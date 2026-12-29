@@ -118,7 +118,7 @@ INTERNAL SEALED CLASS SqlSelectStreamingJoinRows IMPLEMENTS ISqlSelectRowSource,
         SELF:_missSource := source
         VAR keys := SELF:Keys
         VAR count := keys:KeyCount
-        IF !keys:CanIntersect .OR. count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
+        IF count > 64 .OR. (source IS SqlSelectOuterRows VAR first .AND. first:FilterRecordCount == 0)
             RETURN FALSE
         ENDIF
         // Prefer the earliest matching hash so misses avoid all subsequent joins.

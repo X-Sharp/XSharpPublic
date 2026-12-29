@@ -52,6 +52,24 @@ PUBLIC CLASS SelectTests
         })
         RETURN
 
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD TemporaryIndexDefaults(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path =>
+            Assert.True(RuntimeState.SqlOptimizeTemporaryIndexes)
+            Assert.True(RuntimeState.SqlOptimizeTemporaryDiskIndexes)
+            Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "items"))
+            FOR VAR n := 1 TO 128
+                DbAppend()
+                FieldPut(1, n)
+            NEXT
+            SELECT id FROM items WHERE id <= 64 INTO CURSOR limits READWRITE
+            SELECT COUNT(*) AS total FROM limits a JOIN items b ON b.id >= a.id AND b.id <= a.id INTO CURSOR counts
+            Assert.Equal(64, (INT)FieldGet(1))
+            Assert.Equal(1, RuntimeState.Tally)
+            Assert.Single(System.IO.Directory.GetFiles(SetDefault(), "*.dbf"))
+        })
+        RETURN
+
     [Fact];
     PUBLIC METHOD CustomStorage() AS VOID
         XSharp.RDD.RegisteredRDD.Add(XSharp.RDD.RegisteredRDD{"STAGEROWS", TYPEOF(StageRows)})

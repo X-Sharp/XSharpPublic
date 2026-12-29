@@ -142,6 +142,31 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, rows)
             RETURN
 
+        [Theory, InlineData(FALSE, 4096), InlineData(TRUE, 65536), InlineData(TRUE, 4096), InlineData(TRUE, 1)];
+        PUBLIC METHOD StreamingHashIntersectionStorage(disk AS LOGIC, budget AS INT) AS VOID
+            BroadRangeTests.WithRows(FALSE, { =>
+                VAR saved := RuntimeState.SqlOptimizeTemporaryDiskIndexes
+                VAR memory := RuntimeState.SqlTemporaryIndexMemoryLimit
+                TRY
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                    SELECT Id FROM broad_rows INTO CURSOR wide_keys READWRITE
+                    INSERT INTO wide_keys VALUES (2)
+                    CreateKeys()
+                    VAR intersections := SqlOptimizationCount("JoinHashIntersections")
+                    VAR spills := SqlOptimizationCount("HashPartitionSpills")
+                    BroadRangeTests.VerifyRows("SELECT b.Id, k.Seq FROM FORCE broad_rows b JOIN wide_keys w ON b.Id = w.Id " + ;
+                        "JOIN probe_keys k ON b.Id = k.Id", {{100, 2}, {8, 7}, {7, 4}, {2, 1}, {2, 3}, {2, 1}, {2, 3}})
+                    VAR spilled := disk .AND. budget <= 4096
+                    Check.Equal(spilled, SqlOptimizationCount("HashPartitionSpills") > spills)
+                    Check.Equal(intersections + 1, SqlOptimizationCount("JoinHashIntersections"))
+                FINALLY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := memory
+                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := saved
+                END TRY
+            }, 128)
+            RETURN
+
         [Fact];
         PUBLIC METHOD StreamingHashIntersectionLimits() AS VOID
             BroadRangeTests.WithRows(FALSE, { =>

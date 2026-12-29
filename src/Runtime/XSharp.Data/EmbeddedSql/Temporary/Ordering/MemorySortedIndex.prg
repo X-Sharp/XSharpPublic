@@ -34,6 +34,14 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
         NEXT
         RETURN slot
 
+    // Only measure serialized bytes for runs that actually leave memory.
+    PRIVATE METHOD RunBytes(used AS INT) AS INT64
+        LOCAL bytes := 4L * used AS INT64
+        FOREACH VAR column IN SELF:_values
+            bytes += SqlTemporaryRecordCodec.Size(column, used) - 4
+        NEXT
+        RETURN bytes
+
     INTERNAL METHOD Build(evaluate AS Func<INT, USUAL[], INT64>, total AS INT, ;
         budget AS INT64, sorter AS SqlExternalSorter) AS SqlSortedIndex
         VAR row := USUAL[]{SELF:Rules:Width}
@@ -42,7 +50,6 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
             take := { n, keys => SELF:TakeKeys(n, keys) }
         ENDIF
         VAR used := 0
-        LOCAL encoded := 0 AS INT64
         LOCAL largest := 0 AS INT64
         VAR fixedBytes := SELF:Bytes
         FOR VAR slot := 1 TO total
@@ -55,11 +62,10 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
                     RETURN NULL
                 ENDIF
                 System.Array.Sort<INT>(SELF:Order, 0, used, SELF)
-                IF !sorter:AddRun(take, used, slot - used - 1, encoded, largest)
+                IF !sorter:AddRun(take, used, slot - used - 1, SELF:RunBytes(used), largest)
                     RETURN NULL
                 ENDIF
                 used := 0
-                encoded := 0
                 SELF:Resource:Resize(fixedBytes + sorter:Workspace)
                 SELF:Bytes := fixedBytes
             ENDIF
@@ -73,7 +79,6 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
             NEXT
             SELF:Bytes += extra
             IF sorter != NULL
-                encoded += SqlTemporaryRecordCodec.Size(row)
                 largest := Math.Max(largest, 64 + 40 * SELF:Rules:Width + extra)
             ENDIF
         NEXT
@@ -81,7 +86,7 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
         IF used == total
             RETURN SELF
         ENDIF
-        IF !sorter:AddRun(take, used, total - used, encoded, largest)
+        IF !sorter:AddRun(take, used, total - used, SELF:RunBytes(used), largest)
             RETURN NULL
         ENDIF
         VAR disk := SqlDiskSortedIndex{SELF:Rules, total}
@@ -106,7 +111,7 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
         RETURN 0
 
     INTERNAL OVERRIDE METHOD TopWithTies(limit AS INT) AS INT
-        DO WHILE limit < SELF:Count .AND. SELF:CompareKeys(SELF:Order[limit], SELF:Order[limit + 1]) == 0
+        DO WHILE limit > 0 .AND. limit < SELF:Count .AND. SELF:CompareKeys(SELF:Order[limit], SELF:Order[limit + 1]) == 0
             limit++
         ENDDO
         RETURN limit

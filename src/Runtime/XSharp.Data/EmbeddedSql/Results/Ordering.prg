@@ -41,6 +41,14 @@ INTERNAL SEALED CLASS SqlResultRows INHERIT SqlStoredRows<SqlSelectResultRow>
         SELF:Capacity := capacity
         RETURN
 
+    PROTECTED OVERRIDE METHOD Estimate(item AS SqlSelectResultRow) AS INT64
+        VAR values := SqlTemporaryRecordCodec.ValueBytes(item:Values)
+        VAR keys := IIF(item:SortValues == NULL, 0L, SqlTemporaryRecordCodec.ValueBytes(item:SortValues))
+        IF values < 0 .OR. keys < 0
+            RETURN -1
+        ENDIF
+        RETURN 2 * SqlTemporaryRecordCodec.IntegerBytes + values + keys
+
     PROTECTED OVERRIDE METHOD Encode(item AS SqlSelectResultRow) AS USUAL[]
         VAR count := item:Values:Length
         VAR extra := item:SortValues?:Length ?? 0

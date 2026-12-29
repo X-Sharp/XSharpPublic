@@ -57,6 +57,21 @@ INTERNAL SEALED CLASS SqlGroupRows INHERIT SqlStoredRows<SqlAggregateGroup>
         SELF:Add(group)
         RETURN
 
+    PROTECTED OVERRIDE METHOD Estimate(item AS SqlAggregateGroup) AS INT64
+        VAR bytes := SqlTemporaryRecordCodec.ValueBytes(item:KeyValues)
+        IF bytes < 0
+            RETURN -1
+        ENDIF
+        bytes += (4 + (item:SourceRecordNumbers?:Length ?? 0)) * SqlTemporaryRecordCodec.IntegerBytes
+        // New groups have empty accumulators. Each state has seven slots,
+        // a count, two numeric totals, a flag and an optional DISTINCT id.
+        IF !item:CountRowsOnly
+            FOREACH VAR state IN item:States
+                bytes += 7 * SqlTemporaryRecordCodec.SlotBytes + 4 + 16 + 16 + 1 + IIF(state:IsDistinct, 4, 0)
+            NEXT
+        ENDIF
+        RETURN bytes
+
     PROTECTED OVERRIDE METHOD Encode(item AS SqlAggregateGroup) AS USUAL[]
         VAR keys := item:KeyValues:Length
         VAR positions := item:SourceRecordNumbers?:Length ?? 0

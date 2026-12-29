@@ -200,24 +200,26 @@ record, even when no rows change.
 
 ## Temporary SQL indexes
 
-Set `RuntimeState.SqlOptimizeTemporaryIndexes := TRUE` on the executing thread to let SQL build private, in-memory indexes for repeated lookups on stable tables and intermediate cursors. The flag defaults to `FALSE` on each new thread and applies across data sessions. Save and restore it in a `TRY ... FINALLY` when enabling it for one operation. `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.
+Embedded SQL enables temporary sorted indexes and disk spilling by default in all dialects. Both settings apply to the executing thread across data sessions. Save and restore them in a `TRY ... FINALLY` when overriding them for one operation. `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.
 
-SQL can decline a build when the input is small, already indexed, unstable or exceeds the statement's estimated memory budget. Indexes expire with execution and leave no tags or files behind. With `SqlOptimizeExpressionIndexes` also enabled, SQL may evaluate opaque key expressions earlier or more often. Only enable both when those keys are deterministic, have no side effects and depend only on the identified source. A predicate recheck cannot recover a row excluded by an unstable key.
+SQL can build a private sorted index directly over a stable source table or cursor, a filtered list of records or materialized join rows. It can reuse the index within the statement. The optimizer can decline a build for small or unstable inputs, when an existing index is preferable or when the cost or storage budget rules it out. No tags are attached to the source.
+
+Set `RuntimeState.SqlOptimizeTemporaryIndexes := FALSE` to disable temporary sorted indexes. If you already enable `SqlOptimizeExpressionIndexes`, temporary indexes can now evaluate opaque key expressions earlier or more often. Only enable both when those keys are deterministic, have no side effects and depend only on the identified source. A predicate recheck cannot recover a row excluded by an unstable key.
 
 ### Disk-backed temporary indexes
 
-Set `RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE` on the executing thread to let SQL spill large hash tables and their associated rows to disk. The flag defaults to `FALSE`. Hash spilling works independently of `SqlOptimizeTemporaryIndexes`. Enable both flags to allow disk-backed sorted indexes too. The usual optimizer switches, source stability checks and additional expression-index opt-in still apply.
+Set `RuntimeState.SqlOptimizeTemporaryDiskIndexes := FALSE` to keep temporary indexes, hashes and their associated rows in memory. This does not control result cursor storage. Hash spilling works independently of `SqlOptimizeTemporaryIndexes`. Disk-backed sorted indexes require both flags. Set both to `FALSE` to restore the previous defaults.
 
-SQL can spill joins, IN and NOT IN lists, correlated lookups, DISTINCT, UNION, GROUP BY and prepared UPDATE or DELETE matches. Keys and associated rows share the statement budget and can spill separately. For example, a join with very few distinct keys can still spill a long list of matches. Disk access can cost considerably more than keeping the same data in memory. Use the `HashSpill` benchmark to compare representative workloads.
+SQL can spill joins, IN and NOT IN lists, correlated lookups, DISTINCT, UNION, GROUP BY and prepared UPDATE or DELETE matches. Keys and associated rows share the statement budget and can spill separately. Spilled indexes support the same key filtering, intersections, range probes and TOP ties as resident indexes. Reordered joins can restore input order on disk. Even a join with very few distinct keys can spill a long list of matches. SQL tracks estimated memory while rows are resident. Disk access adds further overhead. Use the `DistinctRows` and `HashSpill` benchmarks to compare representative workloads.
 
 | Thread-local setting | Default | Meaning |
 | --- | --- | --- |
 | `SqlTemporaryIndexMemoryLimit` | 16 MiB | Estimated index memory per statement, including sort buffers and lookup blocks. Zero disables temporary sorted indexes and hash spilling. |
 | `SqlTemporaryIndexDiskLimit` | 1 GiB | Maximum simultaneous scratch file bytes per statement, including merge inputs and outputs. Zero disables disk indexes. |
 
-Limits are nonnegative 64-bit byte counts. The memory setting is an estimate for temporary indexes and their retained rows. Result cursors, source record lists, stream buffers and other query allocations are separate. A stateful operation may keep a complete in-memory partition when a value cannot be serialized or the initial spill fails. Nested queries share the statement budget. Allow at least 64 KiB of available index memory for disk sorting. SQL can still prefer a scan or reject an unprofitable build.
+Limits are nonnegative 64-bit byte counts. The memory setting is an estimate for temporary indexes and their retained rows. Result cursors, source record lists, stream buffers and other query allocations are separate. A stateful operation may keep a complete in-memory partition when a value cannot be serialized or the initial spill fails. If an opaque value first occurs after migration, SQL retains that record in memory. Nested queries share the statement budget. Allow at least 64 KiB of available index memory for disk sorting. SQL can still prefer a scan or reject an unprofitable build.
 
-SQL stores keys and row positions in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. No tags are attached to a work area. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes. If a spill fails after the in-memory state has been released and SQL cannot safely continue, the statement reports the error.
+When spilling, SQL stores keys, row positions and row data in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes. If a spill fails after the in-memory state has been released and SQL cannot safely continue, the statement reports the error.
 
 ## Opting into complex expression indexes
 

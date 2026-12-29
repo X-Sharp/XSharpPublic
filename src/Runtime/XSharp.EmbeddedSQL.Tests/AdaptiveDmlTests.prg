@@ -84,9 +84,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, 1024)
             RETURN
 
-        [Theory, InlineData(256, 256, 0), InlineData(257, 257, 1)];
-        [InlineData(8192, 257, 1), InlineData(8193, 512, 0), InlineData(8193, 513, 1)];
-        PUBLIC METHOD DeferredDeleteBoundary(size AS INT, hits AS INT, promotions AS INT) AS VOID
+        [Theory, InlineData(256, 256, 0, 0), InlineData(257, 257, 1, 0)];
+        [InlineData(257, 257, 0, 512)];
+        [InlineData(8192, 257, 1, 0), InlineData(8193, 512, 0, 0), InlineData(8193, 513, 1, 0)];
+        PUBLIC METHOD DeferredDeleteBoundary(size AS INT, hits AS INT, promotions AS INT, budget AS INT) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR dmlfeed (cutoff I)
                 INSERT INTO dmlfeed VALUES (hits)
@@ -97,7 +98,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 // At 8193 records the first 256 matches are too sparse. Wait for the next resize.
                 VAR before := SqlOptimizationCount("DeferredDeleteBitmaps")
-                DELETE dmlrows FROM dmlfeed f WHERE dmlrows.id <= f.cutoff
+                VAR spills := SqlOptimizationCount("HashRowSpills")
+                VAR saved := RuntimeState.SqlTemporaryIndexMemoryLimit
+                TRY
+                    IF budget > 0
+                        RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                    ENDIF
+                    DELETE dmlrows FROM dmlfeed f WHERE dmlrows.id <= f.cutoff
+                FINALLY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := saved
+                END TRY
+                Check.Equal(budget > 0, SqlOptimizationCount("HashRowSpills") > spills)
                 Check.Equal(promotions, SqlOptimizationCount("DeferredDeleteBitmaps") - before)
                 Check.Equal(hits, (INT)_TALLY)
                 Check.Equal(size, (INT)RecNo())

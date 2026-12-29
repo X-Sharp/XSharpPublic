@@ -12,31 +12,21 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // Private run format. Values are compared after decoding, never by byte order.
 // UTF-16 code units preserve padding and unpaired surrogates exactly.
 INTERNAL STATIC CLASS SqlTemporaryRecordCodec
-    INTERNAL STATIC METHOD Supported(keys AS USUAL[]) AS LOGIC
-        FOREACH VAR val IN keys
-            IF SqlValue.IsUnknown(val)
-                LOOP
-            ENDIF
-            SWITCH val:Type
-            CASE __UsualType.Long
-            CASE __UsualType.Int64
-            CASE __UsualType.DateTime
-            CASE __UsualType.Logic
-            CASE __UsualType.String
-            CASE __UsualType.Binary
-            CASE __UsualType.Date
-            CASE __UsualType.Decimal
-            CASE __UsualType.Currency
-            CASE __UsualType.Float
-                LOOP
-            END SWITCH
-            RETURN FALSE
-        NEXT
-        RETURN TRUE
+    // Each retained USUAL has a slot and one serialized type tag.
+    INTERNAL CONST SlotBytes := 25 AS INT
+    INTERNAL CONST IntegerBytes := SlotBytes + 4 AS INT
 
-    INTERNAL STATIC METHOD Size(keys AS USUAL[]) AS INT64
-        LOCAL bytes := 4 + keys:Length AS INT64
-        FOREACH VAR val IN keys
+    INTERNAL STATIC METHOD ValueBytes(values AS USUAL[]) AS INT64
+        VAR bytes := Size(values)
+        RETURN IIF(bytes < 0, -1L, bytes - 4 + (INT64)(SlotBytes - 1) * values:Length)
+
+    INTERNAL STATIC METHOD Size(keys AS USUAL[], count := -1 AS INT) AS INT64
+        IF count < 0
+            count := keys:Length
+        ENDIF
+        LOCAL bytes := 4 + count AS INT64
+        FOR VAR i := 1 TO count
+            VAR val := keys[i]
             IF SqlValue.IsUnknown(val)
                 LOOP
             ENDIF
@@ -54,8 +44,12 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
                 bytes += 4 + (INT64)2 * ((STRING)val):Length
             CASE __UsualType.Date
                 bytes += 6
-            OTHERWISE
+            CASE __UsualType.Decimal
+            CASE __UsualType.Currency
+            CASE __UsualType.Float
                 bytes += 16
+            OTHERWISE
+                RETURN -1
             END SWITCH
         NEXT
         RETURN bytes
@@ -112,12 +106,7 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
         ReadValues(input, keys)
         RETURN slot
 
-    INTERNAL STATIC METHOD ReadRow(input AS BinaryReader) AS USUAL[]
-        VAR row := USUAL[]{input:ReadInt32()}
-        ReadValues(input, row)
-        RETURN row
-
-    PRIVATE STATIC METHOD ReadValues(input AS BinaryReader, keys AS USUAL[]) AS VOID
+    INTERNAL STATIC METHOD ReadValues(input AS BinaryReader, keys AS USUAL[]) AS VOID
         FOR VAR i := 1 TO keys:Length
             VAR tag := input:ReadByte()
             IF tag == 255

@@ -268,19 +268,19 @@ BEGIN NAMESPACE XSharp.Core.Tests
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes
             VAR temporary := RuntimeState.SqlOptimizeTemporaryIndexes
             VAR session := RuntimeState.DataSession
-            VAR inherited := TRUE
+            VAR defaults := FALSE
             VAR afterSwitch := FALSE
             TRY
                 RuntimeState.SqlOptimizeExpressionIndexes := TRUE
-                RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                 VAR worker := Thread{ThreadStart{ { =>
-                    inherited := RuntimeState.SqlOptimizeExpressionIndexes .OR. RuntimeState.SqlOptimizeTemporaryIndexes
-                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
+                    defaults := !RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
+                    RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                     RuntimeState.SqlOptimizeExpressionIndexes := TRUE
                     VAR previous := RuntimeState.SetDataSession(session)
                     TRY
-                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
-                        RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes .AND. !RuntimeState.SqlOptimizeTemporaryIndexes
+                        RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
                         RuntimeState.SqlOptimizeExpressionIndexes := FALSE
                     FINALLY
                         RuntimeState.SetDataSession(previous)
@@ -288,10 +288,10 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 }}}
                 worker:Start()
                 Assert.True(worker:Join(10000))
-                Assert.False(inherited)
+                Assert.True(defaults)
                 Assert.True(afterSwitch)
                 Assert.True(RuntimeState.SqlOptimizeExpressionIndexes)
-                Assert.True(RuntimeState.SqlOptimizeTemporaryIndexes)
+                Assert.False(RuntimeState.SqlOptimizeTemporaryIndexes)
             FINALLY
                 RuntimeState.SqlOptimizeExpressionIndexes := original
                 RuntimeState.SqlOptimizeTemporaryIndexes := temporary
@@ -305,13 +305,13 @@ BEGIN NAMESPACE XSharp.Core.Tests
             VAR diskLimit := RuntimeState.SqlTemporaryIndexDiskLimit
             VAR defaults := FALSE
             TRY
-                RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := FALSE
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 0
                 RuntimeState.SqlTemporaryIndexDiskLimit := (INT64)4000000 * 1024
                 Assert.Throws<ArgumentOutOfRangeException>({ => RuntimeState.SqlTemporaryIndexDiskLimit := -1 })
                 Assert.Throws<ArgumentOutOfRangeException>({ => RuntimeState.SqlTemporaryIndexMemoryLimit := -1 })
                 VAR worker := Thread{ThreadStart{ { =>
-                    defaults := !RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. ;
+                    defaults := RuntimeState.SqlOptimizeTemporaryDiskIndexes .AND. ;
                         RuntimeState.SqlTemporaryIndexMemoryLimit == 16 * 1024 * 1024 .AND. ;
                         RuntimeState.SqlTemporaryIndexDiskLimit == 1024 * 1024 * 1024
                     RuntimeState.SqlTemporaryIndexDiskLimit := 0
@@ -319,7 +319,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 worker:Start()
                 Assert.True(worker:Join(10000))
                 Assert.True(defaults)
-                Assert.True(RuntimeState.SqlOptimizeTemporaryDiskIndexes)
+                Assert.False(RuntimeState.SqlOptimizeTemporaryDiskIndexes)
                 Assert.True(RuntimeState.SqlTemporaryIndexMemoryLimit == 0)
                 Assert.True(RuntimeState.SqlTemporaryIndexDiskLimit == (INT64)4000000 * 1024)
             FINALLY

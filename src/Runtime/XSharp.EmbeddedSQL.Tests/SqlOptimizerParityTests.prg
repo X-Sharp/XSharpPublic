@@ -125,6 +125,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD TemporaryIndexDefaults() AS VOID
+            WithOptimizer(FALSE, TRUE, { =>
+                TemporarySources()
+                CREATE TABLE ti_table FREE (Id I)
+                INSERT INTO ti_table SELECT Id FROM ti_right
+                VAR range := " b ON b.Id >= a.Id AND b.Id < a.Hi"
+                VAR written := SqlOptimizationBytes("TemporaryBytesWritten")
+                VerifyTemporary("FROM ti_left a JOIN ti_table" + range, 128)
+                VerifyTemporary("FROM ti_left a JOIN (SELECT Id FROM ti_table)" + range, 128)
+                Check.Equal(written, SqlOptimizationBytes("TemporaryBytesWritten"))
+                Check.False(System.IO.File.Exists("ti_table.cdx"))
+            })
+            RETURN
+
         PRIVATE STATIC METHOD WithDiskIndexes(work AS Action) AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
@@ -133,8 +148,6 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR diskLimit := RuntimeState.SqlTemporaryIndexDiskLimit
                 VAR delta := RuntimeState.FloatDelta
                 TRY
-                    RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
-                    RuntimeState.SqlOptimizeTemporaryDiskIndexes := TRUE
                     RuntimeState.SqlTemporaryIndexMemoryLimit := 65536
                     RuntimeState.SqlTemporaryIndexDiskLimit := 1024 * 1024
                     RuntimeState.FloatDelta := 0
@@ -181,16 +194,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD HashSpillJoins() AS VOID
+        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 24576), InlineData(TRUE, 1)];
+        PUBLIC METHOD HashSpillJoins(disk AS LOGIC, budget AS INT) AS VOID
             WithDiskIndexes({ =>
                 RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
-                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 VAR before := SqlOptimizationCount("HashPartitionSpills")
                 VAR join := "FROM ti_left a JOIN ti_large b ON a.Id = b.Id"
                 __SqlSelect("SELECT a.Id, b.Seq " + join + " INTO CURSOR hs_out")
                 Check.Equal(2048, (INT)RecCount())
-                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                VAR spilled := SqlOptimizationCount("HashPartitionSpills") - before
+                IF budget == 1
+                    Check.Equal(8, spilled)
+                ELSEIF budget == 24576
+                    Check.InRange(spilled, 1, 7)
+                ELSE
+                    Check.Equal(0, spilled)
+                ENDIF
                 FOR VAR id := 1 TO 64
                     FOR VAR i := 1 TO 32
                         Check.Equal(id, (INT)FieldGet(1))
@@ -207,7 +228,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VerifyTemporary("FROM ti_left a JOIN ti_large b ON a.Stamp = b.Stamp", 2048, FALSE)
                 VAR rows := SqlOptimizationCount("HashRowSpills")
                 VerifyTemporary("FROM ti_left a JOIN (ti_right b JOIN ti_large c ON b.Id = c.Id) ON a.Id = b.Id", 4096, FALSE)
-                Check.True(SqlOptimizationCount("HashRowSpills") > rows)
+                Check.Equal(budget < 1048576, SqlOptimizationCount("HashRowSpills") > rows)
             })
             RETURN
 
@@ -271,7 +292,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
                 VAR before := SqlOptimizationCount("HashPartitionSpills")
                 VerifyRows("SELECT DISTINCT Opt FROM ti_large", 64)
+                Check.Equal(before, SqlOptimizationCount("HashPartitionSpills"))
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 2048
+                VerifyRows("SELECT DISTINCT Opt FROM ti_large", 64)
                 Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 4096
                 VAR rows := SqlOptimizationCount("HashRowSpills")
                 __SqlSelect("SELECT DISTINCT Code, Id, Opt FROM ti_large ORDER BY Id DESC INTO CURSOR hs_dist")
                 Check.True(SqlOptimizationCount("HashRowSpills") > rows)
@@ -304,6 +329,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbSkip()
                 NEXT
                 USE IN hs_ties
+            })
+            RETURN
+
+        [Theory, InlineData(1048576), InlineData(4096)];
+        PUBLIC METHOD TemporaryGroupedIntegerPromotion(budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                __SqlSelect("SELECT Id, COUNT(DISTINCT -Seq) AS hits, COUNT(DISTINCT Seq - Seq) AS zeros, " + ;
+                    "COUNT(DISTINCT IIF(Seq > 1024, Num, Id)) AS mixed FROM ti_large GROUP BY Id INTO CURSOR hs_counts")
+                Check.Equal(64, (INT)_TALLY)
+                Check.Equal(budget == 4096, SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR i := 1 TO 64
+                    Check.Equal(32, (INT)FieldGet(2))
+                    Check.Equal(1, (INT)FieldGet(3))
+                    Check.Equal(1, (INT)FieldGet(4))
+                    DbSkip()
+                NEXT
             })
             RETURN
 
@@ -460,10 +503,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD HashSpillSkew() AS VOID
+        [Theory, InlineData(1024), InlineData(8192)];
+        PUBLIC METHOD HashSpillSkew(budget AS INT) AS VOID
             WithDiskIndexes({ =>
-                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 CREATE CURSOR hs_skew (Id I, KeyId I)
                 FOR VAR i := 1 TO 256
                     INSERT INTO hs_skew VALUES (1, i * 2048)
@@ -527,7 +570,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
-        PUBLIC METHOD TemporaryIndexTupleFallback() AS VOID
+        PUBLIC METHOD TemporaryIndexBroadTupleProbe() AS VOID
             WithDiskIndexes({ =>
                 // Spill the grouped right input. Its first tuple is at offset zero.
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 98304
@@ -540,9 +583,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD CandidateProbeTransitions() AS VOID
+        [Theory, InlineData(65536), InlineData(106496)];
+        PUBLIC METHOD CandidateProbeTransitions(budget AS INT) AS VOID
             WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 // Alternate a broad span, no matches and narrow duplicate runs on one lookup.
                 UPDATE ti_left SET Hi = 65 WHERE Id = 1
                 UPDATE ti_left SET Hi = 2 WHERE Id = 2
@@ -589,6 +633,28 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbSkip()
                 NEXT
                 Check.True(Eof())
+            })
+            RETURN
+
+        // At 2048 * 52 bytes the index fits exactly. Only the match bitmap spills.
+        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 106496), InlineData(TRUE, 65536)];
+        PUBLIC METHOD TemporaryBroadTopTies(disk AS LOGIC, budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                VAR broad := SqlOptimizationCount("TemporaryBroadProbes")
+                __SqlSelect("SELECT TOP 3 Id, Flag, Seq, Code, Stamp, Num, Amt, Moment, Opt FROM ti_large " + ;
+                    "ORDER BY Flag DESC INTO CURSOR ti_out")
+                Check.Equal(1024, (INT)_TALLY)
+                Check.Equal(1024, (INT)RecCount())
+                Check.Equal(budget == 65536, SqlOptimizationCount("TemporaryDiskBuilds") > before)
+                Check.Equal(broad + 1, SqlOptimizationCount("TemporaryBroadProbes"))
+                Check.Equal(budget <= 106496, SqlOptimizationBytes("TemporaryPeakDisk") > 0)
+                FOR VAR i := 1 TO 1024
+                    Check.Equal(((i - 1) >> 5) * 64 + 33 + ((i - 1) % 32), (INT)FieldGet(3))
+                    DbSkip()
+                NEXT
             })
             RETURN
 
@@ -724,6 +790,62 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.True(SqlOptimizationBytes("TemporaryPeakMemory") <= RuntimeState.SqlTemporaryIndexMemoryLimit)
                     Check.True(SqlOptimizationBytes("TemporaryPeakDisk") <= RuntimeState.SqlTemporaryIndexDiskLimit)
                 NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(1), InlineData(8192)];
+        PUBLIC METHOD TemporarySplitHashKeys(budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR storage := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                USING VAR scope := (IDisposable)storage:GetMethod("BeginStatement", flags):Invoke(NULL, <OBJECT>{FALSE})
+                VAR hash := assembly:GetType("XSharp.Data.Sql.SqlHashIndex", TRUE)
+                VAR instance := System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                VAR index := Activator.CreateInstance(hash, instance, NULL, <OBJECT>{NULL, FALSE}, NULL)
+                VAR add := hash:GetMethod("Add", instance)
+                VAR keys := hash:GetProperty("Keys", instance)
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                // Identical low eleven bits force a split into a child directory.
+                FOR VAR i := 1 TO 128
+                    Check.True((LOGIC)add:Invoke(index, <OBJECT>{<USUAL>{i * 2048}}))
+                NEXT
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR pass := 1 TO 2
+                    VAR seen := System.Collections.Generic.HashSet<INT>{}
+                    FOREACH VAR key IN (System.Collections.Generic.IEnumerable<USUAL[]>)keys:GetValue(index)
+                        Check.True(seen:Add((INT)key[1]))
+                        Check.False((LOGIC)add:Invoke(index, <OBJECT>{key}))
+                    NEXT
+                    FOR VAR i := 1 TO 128
+                        Check.True(seen:Contains(i * 2048))
+                    NEXT
+                NEXT
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryOpaqueRowAfterSpill() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR storage := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                USING VAR scope := (IDisposable)storage:GetMethod("BeginStatement", flags):Invoke(NULL, <OBJECT>{FALSE})
+                VAR rowType := assembly:GetType("XSharp.Data.Sql.SqlValueRows", TRUE)
+                USING VAR buffer := (IDisposable)Activator.CreateInstance(rowType, TRUE)
+                VAR add := rowType:GetMethod("Add")
+                VAR rows := (System.Collections.Generic.IReadOnlyList<USUAL[]>)buffer
+                VAR marker := OBJECT{}
+                VAR before := SqlOptimizationCount("HashRowSpills")
+                add:Invoke(buffer, <OBJECT>{<USUAL>{123}})
+                Check.Equal(before + 1, SqlOptimizationCount("HashRowSpills"))
+                add:Invoke(buffer, <OBJECT>{<USUAL>{marker}})
+                add:Invoke(buffer, <OBJECT>{<USUAL>{456}})
+                Check.Equal(123, (INT)rows[0][1])
+                Check.Same(marker, (OBJECT)rows[1][1])
+                Check.Equal(456, (INT)rows[2][1])
             })
             RETURN
 

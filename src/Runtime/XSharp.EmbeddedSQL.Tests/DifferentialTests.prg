@@ -19,8 +19,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             VAR collector := TYPEOF(XSharp.Parsers.SQLParser):Assembly:GetType("XSharp.Data.Sql.SqlTopRows", TRUE)
             RETURN (INT)collector:GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):GetValue(NULL)
 
-        [Fact];
-        PUBLIC METHOD TopBoundaries() AS VOID
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TopBoundaries(temporary AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE CURSOR top_rows (id I, grp I)
                 FOR VAR n := 1 TO 1000
@@ -28,10 +28,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     FieldPut(1, n)
                     FieldPut(2, IIF(n < 500, 9, n % 5))
                 NEXT
-                SELECT TOP 10 id FROM top_rows ORDER BY id DESC INTO CURSOR best
-                XunitAssert.Equal(1000, Metric("LastCandidates"))
+                VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+                TRY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := temporary
+                    SELECT TOP 10 id FROM top_rows ORDER BY id DESC INTO CURSOR best
+                FINALLY
+                    RuntimeState.SqlOptimizeTemporaryIndexes := saved
+                END TRY
+                XunitAssert.Equal(IIF(temporary, 10, 1000), Metric("LastCandidates"))
                 XunitAssert.Equal(10, Metric("LastPeak"))
-                XunitAssert.Equal(990, Metric("LastDiscarded"))
+                XunitAssert.Equal(IIF(temporary, 0, 990), Metric("LastDiscarded"))
                 FOR VAR n := 1 TO 10
                     DbGoTo(n)
                     XunitAssert.Equal(1001-n, (INT)FieldGet(1))

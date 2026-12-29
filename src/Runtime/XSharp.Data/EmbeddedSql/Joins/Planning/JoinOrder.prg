@@ -270,7 +270,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
         VAR rdds := SqlWorkarea.ResolveRdds(tables)
         VAR limit := JoinRestoreLimit(rdds:Length)
         DO WHILE input:MoveNext()
-            IF !rows:CanSortInMemory .OR. rows:Count == limit
+            IF rows:Count == limit
                 RETURN FALSE
             ENDIF
             // Check the observed fan-out once, before a long run fills the entire buffer.
@@ -282,9 +282,6 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
             ENDIF
             rows:Add(SqlRowPosition.Capture(rdds, rdds:Length))
         ENDDO
-        IF !rows:CanSortInMemory
-            RETURN FALSE
-        ENDIF
         rows:Sort({ left, right =>
             FOR VAR i := 1 TO left:Length
                 IF left[i] != right[i]

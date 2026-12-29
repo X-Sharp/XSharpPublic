@@ -65,6 +65,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.Equal(IIF(active .AND. restore, 1, 0), SqlOptimizationCount("JoinOrderRestores") - restores)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD TemporarySpilledJoinRestoration() AS VOID
+            WithRows(FALSE, { =>
+                VAR memory := RuntimeState.SqlTemporaryIndexMemoryLimit
+                TRY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := 1
+                    VAR before := SqlOptimizationCount("HashRowSpills")
+                    Verify("SELECT a.Aid, b.Id, d.Seq FROM " + Chain, ;
+                        {{2, 2, 2}, {2, 2, 3}, {2, 102, 1}, {102, 2, 2}, {102, 2, 3}, {102, 102, 1}, ;
+                        {202, 2, 2}, {202, 2, 3}, {202, 102, 1}}, TRUE)
+                    Check.True(SqlOptimizationCount("HashRowSpills") > before)
+                FINALLY
+                    RuntimeState.SqlTemporaryIndexMemoryLimit := memory
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD DriverAndReplay(disabled AS LOGIC) AS VOID
             WithRows(disabled, { =>

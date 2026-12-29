@@ -66,13 +66,9 @@ INTERNAL STATIC CLASS SqlTemporaryOrder
             ENDDO
         ENDIF
         limit := index:TopWithTies(limit)
-        IF limit > index:MatchLimit
+        VAR rows := SqlTemporaryMatches{index}
+        IF !rows:Collect(1, limit + 1, bitmap)
             RETURN NULL
-        ENDIF
-        VAR rows := List<LONG>{}
-        index:Collect(1, limit + 1, rows)
-        IF bitmap != NULL
-            rows:RemoveAll({ rec => bitmap:GetMatchState(rec) != RecordBitmap.RecordMatchState.Match })
         ENDIF
         SqlOptimizationDiagnostics.RecordProbe()
         RETURN SqlSelectScanRows{state:TableNames, NULL, NULL, rows}

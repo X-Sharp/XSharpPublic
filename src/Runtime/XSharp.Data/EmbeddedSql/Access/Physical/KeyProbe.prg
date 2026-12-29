@@ -39,10 +39,7 @@ INTERNAL STATIC CLASS SqlKeyProbe
         LOCAL collect := { recNo => rows:Add(recNo) } AS Action<LONG>
         VAR reverse := firstOnly .AND. SqlCdxProbe.IsDescendingOrder(rdd, order)
         TRY
-            IF !source:TryGetKeys(OUT VAR keys)
-                RETURN FALSE
-            ENDIF
-            FOREACH VAR key IN keys
+            FOREACH VAR key IN source:Keys
                 IF !TryNormalize(rdd, field, order, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
@@ -90,7 +87,7 @@ INTERNAL STATIC CLASS SqlKeyProbe
         bitmap := NULL AS RecordBitmap, pair := NULL AS SqlEqualityKeyFieldPair) AS List<LONG>
         VAR reverse := pair != NULL
         pair ??= lookup:SingleKey
-        IF pair == NULL .OR. !lookup:CanEnumerate .OR. !CanProbe(outerRdd, outerEst, lookup:KeyCount) .OR. ;
+        IF pair == NULL .OR. !CanProbe(outerRdd, outerEst, lookup:KeyCount) .OR. ;
            DbTransactionManager.CurrentLevel > 0 .OR. ;
            !outerRdd:Exclusive .OR. !innerRdd:Exclusive .OR. ;
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)

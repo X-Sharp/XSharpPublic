@@ -53,17 +53,50 @@ END CLASS
 INTERNAL SEALED CLASS SqlGroupedSet IMPLEMENTS IDisposable
     PRIVATE INITONLY _index AS SqlHashIndex
     PRIVATE _key := USUAL[]{2} AS USUAL[]
+    PRIVATE _integers AS HashSet<ValueTuple<INT, INT>>
+    PRIVATE INITONLY _storage AS SqlTemporaryResource
     INTERNAL NextId AS INT
 
-    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
+    INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer, integerGroups := FALSE AS LOGIC)
         SELF:_index := SqlHashIndex{SqlEqualityKeyComparer{comparer}}
+        IF integerGroups
+            SELF:_storage := SqlTemporaryStorage.NewResource()
+            SELF:_integers := HashSet<ValueTuple<INT, INT>>{}
+        ENDIF
         RETURN
 
     PUBLIC METHOD Dispose() AS VOID
+        SELF:_storage?:Dispose()
         SELF:_index:Discard()
         RETURN
 
     INTERNAL METHOD Add(id AS INT, item AS USUAL) AS LOGIC
+        IF SELF:_integers != NULL
+            VAR integer := UsualType(item) == __UsualType.Long
+            IF integer
+                IF !SELF:_integers:Add(ValueTuple<INT, INT>{id, (INT)item})
+                    RETURN FALSE
+                ENDIF
+                IF SELF:_storage:Reserve(48)
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+            SELF:Promote()
+            IF integer
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        RETURN SELF:AddKey(id, item)
+
+    PRIVATE METHOD Promote() AS VOID
+        SELF:_storage:Resize(0)
+        FOREACH VAR pair IN SELF:_integers
+            SELF:AddKey(pair:Item1, pair:Item2)
+        NEXT
+        SELF:_integers := NULL
+        RETURN
+
+    PRIVATE METHOD AddKey(id AS INT, item AS USUAL) AS LOGIC
         SELF:_key[1] := id
         SELF:_key[2] := item
         IF !SELF:_index:Add(SELF:_key)
@@ -73,6 +106,12 @@ INTERNAL SEALED CLASS SqlGroupedSet IMPLEMENTS IDisposable
         RETURN TRUE
 
     INTERNAL METHOD Contains(id AS INT, item AS USUAL) AS LOGIC
+        IF SELF:_integers != NULL
+            IF UsualType(item) == __UsualType.Long
+                RETURN SELF:_integers:Contains(ValueTuple<INT, INT>{id, (INT)item})
+            ENDIF
+            SELF:Promote()
+        ENDIF
         SELF:_key[1] := id
         SELF:_key[2] := item
         RETURN SELF:_index:Contains(SELF:_key)
@@ -82,34 +121,49 @@ END CLASS
 INTERNAL SEALED CLASS SqlDistinctValues IMPLEMENTS IDisposable
     PRIVATE _integers := HashSet<INT>{} AS HashSet<INT>
     PRIVATE INITONLY _values AS HashSet<USUAL>
+    PRIVATE INITONLY _storage := SqlTemporaryStorage.NewResource() AS SqlTemporaryResource
     PRIVATE INITONLY _disk AS SqlGroupedSet
 
     INTERNAL CONSTRUCTOR(comparer AS SqlEqualityValueComparer)
-        IF !SqlTemporaryStorage.SpillEnabled
+        IF SELF:_storage == NULL
             SELF:_values := HashSet<USUAL>{comparer}
         ELSE
             SELF:_disk := SqlGroupedSet{comparer}
         ENDIF
 
     PUBLIC METHOD Dispose() AS VOID
+        SELF:_storage?:Dispose()
         SELF:_disk?:Dispose()
         RETURN
 
     INTERNAL METHOD Add(value AS USUAL) AS LOGIC
-        IF SELF:_disk != NULL
-            RETURN SELF:_disk:Add(0, value)
-        ENDIF
         IF SELF:_integers != NULL .AND. !SqlValue.IsUnknown(value)
             IF UsualType(value) == __UsualType.Long
-                RETURN SELF:_integers:Add((INT)value)
+                IF !SELF:_integers:Add((INT)value)
+                    RETURN FALSE
+                ENDIF
+                // Allow for hash buckets, slots and spare capacity per distinct integer.
+                IF SELF:_storage == NULL .OR. SELF:_storage:Reserve(40)
+                    RETURN TRUE
+                ENDIF
+                SELF:Promote()
+                RETURN TRUE
             ENDIF
             // Expressions can change numeric type. Compare all keys in the same set from here on.
-            FOREACH VAR key IN SELF:_integers
-                SELF:_values:Add(key)
-            NEXT
-            SELF:_integers := NULL
+            SELF:Promote()
         ENDIF
-        RETURN SELF:_values:Add(value)
+        RETURN SELF:AddValue(value)
+
+    PRIVATE METHOD Promote() AS VOID
+        SELF:_storage?:Resize(0)
+        FOREACH VAR key IN SELF:_integers
+            SELF:AddValue(key)
+        NEXT
+        SELF:_integers := NULL
+        RETURN
+
+    PRIVATE METHOD AddValue(value AS USUAL) AS LOGIC
+        RETURN IIF(SELF:_disk != NULL, SELF:_disk:Add(0, value), SELF:_values:Add(value))
 END CLASS
 
 // Grouped rows have dense zero-based ordinals. Physical records can be sparse.

@@ -31,7 +31,7 @@ INTERNAL SEALED CLASS SqlAggregateDistinct
             RETURN FALSE
         ENDIF
         IF SqlTemporaryStorage.SpillEnabled
-            groups:Distinct ??= SqlGroupedSet{SELF:_comparer}
+            groups:Distinct ??= SqlGroupedSet{SELF:_comparer, TRUE}
             SELF:Id := ++groups:Distinct:NextId
             groups:Distinct:Add(SELF:Id, SELF:First)
             RETURN groups:Distinct:Add(SELF:Id, item)

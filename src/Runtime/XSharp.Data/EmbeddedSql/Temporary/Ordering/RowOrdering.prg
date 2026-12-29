@@ -33,7 +33,7 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T>
 
     INTERNAL METHOD Order(comparer AS IComparer<T>, count := -1 AS INT) AS VOID
         IF SELF:_rows == NULL
-            SELF:Sort({ a, b => comparer:Compare(a, b) })
+            SELF:Sort({ a, b => comparer:Compare(a, b) }, count)
         ELSE
             SELF:_rows:Sort(0, IIF(count < 0, SELF:Count, count), comparer)
         ENDIF
@@ -41,30 +41,33 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T>
 
     // Stable merge of directory entries. Payloads never move or need to fit
     // in a sort run. Only two decoded rows are live during each comparison.
-    INTERNAL METHOD Sort(compare AS Comparison<T>) AS VOID
+    INTERNAL METHOD Sort(compare AS Comparison<T>, count := -1 AS INT) AS VOID
         IF SELF:_rows != NULL
             SELF:_rows:Sort(compare)
             RETURN
         ENDIF
+        IF count < 0
+            count := SELF:_count
+        ENDIF
         VAR target := SqlSpillFile{SELF:_storage}
         target:Allocate((INT64)SELF:_capacity * 16)
         LOCAL width := 1 AS INT64
-        DO WHILE width < SELF:_count
+        DO WHILE width < count
             VAR start := 0
-            DO WHILE start < SELF:_count
-                VAR middle := (INT)Math.Min(start + width, (INT64)SELF:_count)
-                VAR finish := (INT)Math.Min(middle + width, (INT64)SELF:_count)
+            DO WHILE start < count
+                VAR middle := (INT)Math.Min(start + width, (INT64)count)
+                VAR finish := (INT)Math.Min(middle + width, (INT64)count)
                 VAR left := start
                 VAR right := middle
                 DO WHILE start < finish
                     VAR takeLeft := right == finish .OR. (left < middle .AND. compare(SELF[left], SELF[right]) <= 0)
                     VAR index := IIF(takeLeft, left++, right++)
-                    VAR input := SELF:_directory:Reader(1 + (INT64)index * 16, 16)
-                    VAR output := target:Writer(1 + (INT64)start * 16, 16)
-                    output:Write(input:ReadInt64())
-                    output:Write(input:ReadInt64())
-                    start++
+                    SELF:CopySlot(target, index, start++)
                 ENDDO
+            ENDDO
+            DO WHILE start < SELF:_count
+                SELF:CopySlot(target, start, start)
+                start++
             ENDDO
             VAR previous := SELF:_directory
             SELF:_directory := target
@@ -72,6 +75,13 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T>
             width *= 2
         ENDDO
         target:Dispose()
+        RETURN
+
+    PRIVATE METHOD CopySlot(target AS SqlSpillFile, index AS INT, dest AS INT) AS VOID
+        VAR input := SELF:_directory:Reader(1 + (INT64)index * 16, 16)
+        VAR output := target:Writer(1 + (INT64)dest * 16, 16)
+        output:Write(input:ReadInt64())
+        output:Write(input:ReadInt64())
         RETURN
 END CLASS
 END NAMESPACE

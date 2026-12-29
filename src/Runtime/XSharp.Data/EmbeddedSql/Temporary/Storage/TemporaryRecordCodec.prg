@@ -54,8 +54,12 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
                 bytes += 4 + (INT64)2 * ((STRING)val):Length
             CASE __UsualType.Date
                 bytes += 6
-            OTHERWISE
+            CASE __UsualType.Decimal
+            CASE __UsualType.Currency
+            CASE __UsualType.Float
                 bytes += 16
+            OTHERWISE
+                RETURN -1
             END SWITCH
         NEXT
         RETURN bytes
@@ -112,12 +116,7 @@ INTERNAL STATIC CLASS SqlTemporaryRecordCodec
         ReadValues(input, keys)
         RETURN slot
 
-    INTERNAL STATIC METHOD ReadRow(input AS BinaryReader) AS USUAL[]
-        VAR row := USUAL[]{input:ReadInt32()}
-        ReadValues(input, row)
-        RETURN row
-
-    PRIVATE STATIC METHOD ReadValues(input AS BinaryReader, keys AS USUAL[]) AS VOID
+    INTERNAL STATIC METHOD ReadValues(input AS BinaryReader, keys AS USUAL[]) AS VOID
         FOR VAR i := 1 TO keys:Length
             VAR tag := input:ReadByte()
             IF tag == 255

@@ -46,7 +46,7 @@ INTERNAL SEALED CLASS SqlDiskHash
                     VAR offset := link
                     link := input:ReadInt64()
                     input:ReadInt32()
-                    VAR values := SqlTemporaryRecordCodec.ReadRow(input)
+                    VAR values := SELF:File:ReadRow(input)
                     SqlOptimizationDiagnostics.RecordRead(input:BaseStream:Position - offset - 12)
                     YIELD RETURN values
                 ENDDO
@@ -87,8 +87,7 @@ INTERNAL SEALED CLASS SqlDiskHash
             VAR input := SELF:File:Reader(link, 12)
             VAR following := input:ReadInt64()
             IF input:ReadInt32() == hash
-                scratch ??= USUAL[]{key:Length}
-                SqlTemporaryRecordCodec.Read(input, scratch)
+                scratch := SELF:File:ReadRow(input, scratch)
                 SqlOptimizationDiagnostics.RecordRead(input:BaseStream:Position - link - 12)
                 IF SELF:_comparer:Equals(key, scratch)
                     SqlOptimizationDiagnostics.RecordRead(24)
@@ -110,12 +109,13 @@ INTERNAL SEALED CLASS SqlDiskHash
             SELF:Split(slot, head)
             slot := SELF:Head(hash, OUT head)
         ENDIF
-        VAR bytes := 36L + SqlTemporaryRecordCodec.Size(key)
+        VAR length := SqlTemporaryRecordCodec.Size(key)
+        VAR bytes := 36L + Math.Max((INT64)4, length)
         VAR offset := SELF:File:Allocate(bytes)
         VAR output := SELF:File:Writer(offset, bytes)
         output:Write(head)
         output:Write(hash)
-        SqlTemporaryRecordCodec.Write(output, key, key:Length)
+        SELF:File:WriteRow(output, key, length)
         SELF:File:Writer(slot, 8):Write(offset)
         added := TRUE
         RETURN SqlDiskHashEntry{SELF:File, offset + bytes - 24}

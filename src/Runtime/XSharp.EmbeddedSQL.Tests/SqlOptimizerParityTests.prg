@@ -773,6 +773,30 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD TemporaryOpaqueRowAfterSpill() AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := 1
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR storage := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                USING VAR scope := (IDisposable)storage:GetMethod("BeginStatement", flags):Invoke(NULL, <OBJECT>{FALSE})
+                VAR rowType := assembly:GetType("XSharp.Data.Sql.SqlValueRows", TRUE)
+                USING VAR buffer := (IDisposable)Activator.CreateInstance(rowType, TRUE)
+                VAR add := rowType:GetMethod("Add")
+                VAR rows := (System.Collections.Generic.IReadOnlyList<USUAL[]>)buffer
+                VAR marker := OBJECT{}
+                VAR before := SqlOptimizationCount("HashRowSpills")
+                add:Invoke(buffer, <OBJECT>{<USUAL>{123}})
+                Check.Equal(before + 1, SqlOptimizationCount("HashRowSpills"))
+                add:Invoke(buffer, <OBJECT>{<USUAL>{marker}})
+                add:Invoke(buffer, <OBJECT>{<USUAL>{456}})
+                Check.Equal(123, (INT)rows[0][1])
+                Check.Same(marker, (OBJECT)rows[1][1])
+                Check.Equal(456, (INT)rows[2][1])
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD TemporaryResourceOwnership() AS VOID
             WithDiskIndexes({ =>
                 VAR storage := System.Reflection.Assembly.Load("XSharp.Data"):GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)

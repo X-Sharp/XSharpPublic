@@ -27,7 +27,6 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
     PROTECTED ABSTRACT METHOD Decode(values AS USUAL[]) AS T
 
     PUBLIC PROPERTY Count AS INT GET SELF:_rows?:Count ?? SELF:_count
-    INTERNAL PROPERTY CanSortInMemory AS LOGIC GET SELF:_rows != NULL
 
     PROTECTED METHOD KeepInMemory() AS VOID
         SELF:_storage := NULL
@@ -96,12 +95,14 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
         RETURN
 
     PRIVATE METHOD Write(index AS INT, values AS USUAL[]) AS VOID
-        VAR bytes := SqlTemporaryRecordCodec.Size(values)
+        VAR length := SqlTemporaryRecordCodec.Size(values)
+        VAR bytes := Math.Max((INT64)4, length)
         VAR slot := 1 + (INT64)index * 16
         LOCAL offset := 0 AS INT64
         IF index < SELF:_count
             VAR input := SELF:_directory:Reader(slot, 16)
             VAR previous := input:ReadInt64()
+            SELF:_data:Forget(previous)
             IF input:ReadInt64() >= bytes
                 offset := previous
             ENDIF
@@ -115,7 +116,7 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
             output:Write(offset)
             output:Write(bytes)
         ENDIF
-        SqlTemporaryRecordCodec.Write(SELF:_data:Writer(offset, bytes), values, values:Length)
+        SELF:_data:WriteRow(SELF:_data:Writer(offset, bytes), values, length)
         RETURN
 
     PUBLIC PROPERTY SELF[index AS INT] AS T
@@ -128,7 +129,7 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
             ENDIF
             VAR input := SELF:_directory:Reader(1 + (INT64)index * 16, 16)
             VAR offset := input:ReadInt64()
-            RETURN SELF:Decode(SqlTemporaryRecordCodec.ReadRow(SELF:_data:Reader(offset, input:ReadInt64())))
+            RETURN SELF:Decode(SELF:_data:ReadRow(SELF:_data:Reader(offset, input:ReadInt64())))
         END GET
         SET
             IF SELF:_rows != NULL

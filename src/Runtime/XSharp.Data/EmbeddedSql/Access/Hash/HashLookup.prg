@@ -142,9 +142,10 @@ INTERNAL CLASS SqlHashLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup, IS
         RETURN TRUE
 
     PUBLIC METHOD TryIntersectKeys(later AS ISqlKeySource) AS LOGIC
-        IF !(later IS SqlHashLookup VAR hash) .OR. !SELF:_index:TryIntersectKeys(hash:_index)
+        IF !(later IS SqlHashLookup VAR hash)
             RETURN FALSE
         ENDIF
+        SELF:_index:IntersectKeys(hash:_index)
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.JoinHashIntersections)
         RETURN TRUE
 END CLASS

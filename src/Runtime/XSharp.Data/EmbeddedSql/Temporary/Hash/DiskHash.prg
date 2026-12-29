@@ -19,6 +19,8 @@ INTERNAL SEALED CLASS SqlDiskHash
     INTERNAL INITONLY File AS SqlSpillFile
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE CONST PageBytes := 2048 AS INT
+    PRIVATE _heads AS INT64[]
+    PRIVATE _scratch AS USUAL[]
 
     INTERNAL CONSTRUCTOR(storage AS SqlTemporaryResource, comparer AS SqlEqualityKeyComparer)
         SELF:File := SqlSpillFile{storage}
@@ -31,11 +33,37 @@ INTERNAL SEALED CLASS SqlDiskHash
         END TRY
         RETURN
 
+    // Use part of the released reservation for the root directory. Small
+    // budgets retain the original on-disk directory, as do all split pages.
+    INTERNAL METHOD CacheDirectory(owner AS SqlTemporaryResource) AS VOID
+        IF owner:Storage:Memory >= 2 * PageBytes .AND. owner:Reserve(PageBytes)
+            VAR input := SELF:File:Reader(1, PageBytes)
+            SELF:_heads := INT64[]{256}
+            FOR VAR i := 1 TO 256
+                SELF:_heads[i] := input:ReadInt64()
+            NEXT
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD ReadLink(slot AS INT64) AS INT64
+        IF SELF:_heads != NULL .AND. slot <= PageBytes
+            RETURN SELF:_heads[(INT)(slot >> 3) + 1]
+        ENDIF
+        RETURN SELF:File:Reader(slot, 8):ReadInt64()
+
+    PRIVATE METHOD WriteLink(slot AS INT64, link AS INT64) AS VOID
+        IF SELF:_heads != NULL .AND. slot <= PageBytes
+            SELF:_heads[(INT)(slot >> 3) + 1] := link
+        ELSE
+            SELF:File:Writer(slot, 8):Write(link)
+        ENDIF
+        RETURN
+
     // Only traverse directory entries and key chains. A consumer can retain each key
     // and probe another bucket between reads without disturbing this traversal.
     INTERNAL METHOD Keys(page := 1L AS INT64) AS IEnumerable<USUAL[]>
         FOR VAR slot := page TO page + PageBytes - 8 STEP 8
-            VAR link := SELF:File:Reader(slot, 8):ReadInt64()
+            VAR link := SELF:ReadLink(slot)
             IF link < 0
                 FOREACH VAR key IN SELF:Keys(-link)
                     YIELD RETURN key
@@ -56,10 +84,10 @@ INTERNAL SEALED CLASS SqlDiskHash
 
     PRIVATE METHOD Head(hash AS INT, link OUT INT64) AS INT64
         VAR slot := (INT64)1 + ((hash >> 3) & 255) * 8
-        link := SELF:File:Reader(slot, 8):ReadInt64()
+        link := SELF:ReadLink(slot)
         IF link < 0
             slot := -link + ((hash >> 11) & 255) * 8
-            link := SELF:File:Reader(slot, 8):ReadInt64()
+            link := SELF:ReadLink(slot)
         ENDIF
         RETURN slot
 
@@ -74,7 +102,7 @@ INTERNAL SEALED CLASS SqlDiskHash
             SELF:File:Writer(dest, 8):Write(link)
             link := following
         ENDDO
-        SELF:File:Writer(slot, 8):Write(-page)
+        SELF:WriteLink(slot, -page)
         RETURN
 
     INTERNAL METHOD Find(key AS USUAL[], hash AS INT, create AS LOGIC, added OUT LOGIC) AS SqlHashEntry
@@ -82,14 +110,13 @@ INTERNAL SEALED CLASS SqlDiskHash
         VAR slot := SELF:Head(hash, OUT VAR head)
         VAR link := head
         VAR depth := 0
-        LOCAL scratch := NULL AS USUAL[]
         DO WHILE link != 0
             VAR input := SELF:File:Reader(link, 12)
             VAR following := input:ReadInt64()
             IF input:ReadInt32() == hash
-                scratch := SELF:File:ReadRow(input, scratch)
+                SELF:_scratch := SELF:File:ReadRow(input, SELF:_scratch)
                 SqlOptimizationDiagnostics.RecordRead(input:BaseStream:Position - link - 12)
-                IF SELF:_comparer:Equals(key, scratch)
+                IF SELF:_comparer:Equals(key, SELF:_scratch)
                     SqlOptimizationDiagnostics.RecordRead(24)
                     VAR entry := SqlDiskHashEntry{SELF:File, input:BaseStream:Position}
                     entry:First := input:ReadInt32()
@@ -116,7 +143,7 @@ INTERNAL SEALED CLASS SqlDiskHash
         output:Write(head)
         output:Write(hash)
         SELF:File:WriteRow(output, key, length)
-        SELF:File:Writer(slot, 8):Write(offset)
+        SELF:WriteLink(slot, offset)
         added := TRUE
         RETURN SqlDiskHashEntry{SELF:File, offset + bytes - 24}
 END CLASS
@@ -137,7 +164,24 @@ INTERNAL SEALED CLASS SqlDiskHashEntry INHERIT SqlHashEntry IMPLEMENTS IReadOnly
         SELF:_offset := offset
         RETURN
 
-    INTERNAL METHOD Store() AS VOID
+    // A migrating duplicate list can be written as one contiguous chain.
+    INTERNAL METHOD Import(source AS SqlHashEntry) AS VOID
+        SELF:First := source:First
+        SELF:Matches := source:Matches
+        IF source:Rows != NULL
+            VAR bytes := (INT64)12 * (SELF:Matches - 1)
+            SELF:NextRow := SELF:_file:Allocate(bytes)
+            SELF:Tail := SELF:NextRow + bytes - 12
+            VAR output := SELF:_file:Writer(SELF:NextRow, bytes)
+            FOR VAR i := 1 TO SELF:Matches - 1
+                output:Write(source:Rows[i])
+                output:Write(IIF(i == SELF:Matches - 1, (INT64)0, SELF:NextRow + (INT64)12 * i))
+            NEXT
+        ENDIF
+        SELF:Store()
+        RETURN
+
+    PRIVATE METHOD Store() AS VOID
         VAR output := SELF:_file:Writer(SELF:_offset, 24)
         output:Write(SELF:First)
         output:Write(SELF:Matches)

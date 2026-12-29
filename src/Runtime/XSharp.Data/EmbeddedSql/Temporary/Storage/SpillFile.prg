@@ -57,13 +57,17 @@ INTERNAL SEALED CLASS SqlSpillFile IMPLEMENTS IDisposable
     INTERNAL METHOD Reader(offset AS INT64, bytes AS INT64) AS BinaryReader
         SqlTemporaryStorage.Fault?:Invoke("hash-read")
         SqlOptimizationDiagnostics.RecordRead(bytes)
-        SELF:_file:Stream:Position := offset
+        IF SELF:_file:Stream:Position != offset
+            SELF:_file:Stream:Position := offset
+        ENDIF
         RETURN SELF:_input
 
     INTERNAL METHOD Writer(offset AS INT64, bytes AS INT64) AS BinaryWriter
         SqlTemporaryStorage.Fault?:Invoke("hash-write")
         SqlOptimizationDiagnostics.RecordWrite(bytes)
-        SELF:_file:Stream:Position := offset
+        IF SELF:_file:Stream:Position != offset
+            SELF:_file:Stream:Position := offset
+        ENDIF
         RETURN SELF:_output
 
     // A dynamic expression can first produce an opaque value after migration.

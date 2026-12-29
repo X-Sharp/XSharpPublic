@@ -59,10 +59,30 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T>
                 VAR finish := (INT)Math.Min(middle + width, (INT64)count)
                 VAR left := start
                 VAR right := middle
-                DO WHILE start < finish
-                    VAR takeLeft := right == finish .OR. (left < middle .AND. compare(SELF[left], SELF[right]) <= 0)
-                    VAR index := IIF(takeLeft, left++, right++)
-                    SELF:CopySlot(target, index, start++)
+                IF right < finish
+                    VAR a := SELF[left]
+                    VAR b := SELF[right]
+                    DO WHILE TRUE
+                        IF compare(a, b) <= 0
+                            SELF:CopySlot(target, left++, start++)
+                            IF left == middle
+                                EXIT
+                            ENDIF
+                            a := SELF[left]
+                        ELSE
+                            SELF:CopySlot(target, right++, start++)
+                            IF right == finish
+                                EXIT
+                            ENDIF
+                            b := SELF[right]
+                        ENDIF
+                    ENDDO
+                ENDIF
+                DO WHILE left < middle
+                    SELF:CopySlot(target, left++, start++)
+                ENDDO
+                DO WHILE right < finish
+                    SELF:CopySlot(target, right++, start++)
                 ENDDO
             ENDDO
             DO WHILE start < SELF:_count

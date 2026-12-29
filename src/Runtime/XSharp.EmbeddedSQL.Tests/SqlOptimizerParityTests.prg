@@ -503,10 +503,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD HashSpillSkew() AS VOID
+        [Theory, InlineData(1024), InlineData(8192)];
+        PUBLIC METHOD HashSpillSkew(budget AS INT) AS VOID
             WithDiskIndexes({ =>
-                RuntimeState.SqlTemporaryIndexMemoryLimit := 1024
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 CREATE CURSOR hs_skew (Id I, KeyId I)
                 FOR VAR i := 1 TO 256
                     INSERT INTO hs_skew VALUES (1, i * 2048)
@@ -583,9 +583,10 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD CandidateProbeTransitions() AS VOID
+        [Theory, InlineData(65536), InlineData(106496)];
+        PUBLIC METHOD CandidateProbeTransitions(budget AS INT) AS VOID
             WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
                 // Alternate a broad span, no matches and narrow duplicate runs on one lookup.
                 UPDATE ti_left SET Hi = 65 WHERE Id = 1
                 UPDATE ti_left SET Hi = 2 WHERE Id = 2
@@ -635,7 +636,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
-        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 65536)];
+        // At 2048 * 52 bytes the index fits exactly. Only the match bitmap spills.
+        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 106496), InlineData(TRUE, 65536)];
         PUBLIC METHOD TemporaryBroadTopTies(disk AS LOGIC, budget AS INT) AS VOID
             WithDiskIndexes({ =>
                 RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
@@ -648,6 +650,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 Check.Equal(1024, (INT)RecCount())
                 Check.Equal(budget == 65536, SqlOptimizationCount("TemporaryDiskBuilds") > before)
                 Check.Equal(broad + 1, SqlOptimizationCount("TemporaryBroadProbes"))
+                Check.Equal(budget <= 106496, SqlOptimizationBytes("TemporaryPeakDisk") > 0)
                 FOR VAR i := 1 TO 1024
                     Check.Equal(((i - 1) >> 5) * 64 + 33 + ((i - 1) % 32), (INT)FieldGet(3))
                     DbSkip()
@@ -786,6 +789,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.True(SqlOptimizationCount("HashPartitionSpills") > hashed)
                     Check.True(SqlOptimizationBytes("TemporaryPeakMemory") <= RuntimeState.SqlTemporaryIndexMemoryLimit)
                     Check.True(SqlOptimizationBytes("TemporaryPeakDisk") <= RuntimeState.SqlTemporaryIndexDiskLimit)
+                NEXT
+            })
+            RETURN
+
+        [Theory, InlineData(1), InlineData(8192)];
+        PUBLIC METHOD TemporarySplitHashKeys(budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+                VAR storage := assembly:GetType("XSharp.Data.Sql.SqlTemporaryStorage", TRUE)
+                VAR flags := System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
+                USING VAR scope := (IDisposable)storage:GetMethod("BeginStatement", flags):Invoke(NULL, <OBJECT>{FALSE})
+                VAR hash := assembly:GetType("XSharp.Data.Sql.SqlHashIndex", TRUE)
+                VAR instance := System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                VAR index := Activator.CreateInstance(hash, instance, NULL, <OBJECT>{NULL, FALSE}, NULL)
+                VAR add := hash:GetMethod("Add", instance)
+                VAR keys := hash:GetProperty("Keys", instance)
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                // Identical low eleven bits force a split into a child directory.
+                FOR VAR i := 1 TO 128
+                    Check.True((LOGIC)add:Invoke(index, <OBJECT>{<USUAL>{i * 2048}}))
+                NEXT
+                Check.True(SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR pass := 1 TO 2
+                    VAR seen := System.Collections.Generic.HashSet<INT>{}
+                    FOREACH VAR key IN (System.Collections.Generic.IEnumerable<USUAL[]>)keys:GetValue(index)
+                        Check.True(seen:Add((INT)key[1]))
+                        Check.False((LOGIC)add:Invoke(index, <OBJECT>{key}))
+                    NEXT
+                    FOR VAR i := 1 TO 128
+                        Check.True(seen:Contains(i * 2048))
+                    NEXT
                 NEXT
             })
             RETURN

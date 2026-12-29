@@ -19,6 +19,7 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
     PRIVATE _offsets AS INT64[]
     PRIVATE _first AS USUAL[]
     PRIVATE _slots AS INT[]
+    PRIVATE _order AS INT[]
     PRIVATE _keys AS USUAL[][]
     PRIVATE _block := -1 AS INT
 
@@ -55,6 +56,11 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
                 SELF:_first := USUAL[]{blocks}
                 SELF:Bytes += (INT64)blocks * largest
             ENDIF
+            // A compact permutation avoids decoding keys again to collect a range.
+            IF (INT64)4 * SELF:Count <= workspace - SELF:Bytes
+                SELF:_order := INT[]{SELF:Count}
+                SELF:Bytes += (INT64)4 * SELF:Count
+            ENDIF
             VAR output := BinaryWriter{scratch:Stream}
             VAR written := 0
             sorter:ReadOrdered({ keys, slot =>
@@ -67,6 +73,9 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
                 ENDIF
                 SqlTemporaryRecordCodec.Write(output, keys, slot)
                 written++
+                IF SELF:_order != NULL
+                    SELF:_order[written] := slot
+                ENDIF
             })
             output:Flush()
             SqlOptimizationDiagnostics.RecordWrite(scratch:Bytes)
@@ -99,7 +108,7 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
         RETURN ordinal - block * stride
 
     INTERNAL OVERRIDE METHOD SlotAt(ordinal AS INT) AS INT
-        RETURN SELF:_slots[SELF:Load(ordinal)]
+        RETURN IIF(SELF:_order == NULL, SELF:_slots[SELF:Load(ordinal)], SELF:_order[ordinal])
 
     INTERNAL OVERRIDE METHOD TopWithTies(limit AS INT) AS INT
         IF limit > 0 .AND. limit < SELF:Count

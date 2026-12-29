@@ -55,7 +55,6 @@
 [P2][OPTIMIZER] Reduce repeated payload decoding during disk-backed ordering.
 [P2][OPTIMIZER] Reclaim or reuse disk space from relocated, truncated and discarded temporary rows.
 [P2][OPTIMIZER] Evaluate streaming final merge output where random index access is unnecessary.
-[P2][OPTIMIZER] Support efficient key enumeration and intersections for spilled hash indexes.
 [P2][OPTIMIZER] Evaluate adaptive hash partitioning and skew handling for large disk-backed hashes.
 [P2][OPTIMIZER] Evaluate bounded page caching and sequential I/O improvements for temporary storage.
 [P2][OPTIMIZER] Improve temporary index and spill cost estimates using row widths, cardinality and expected reuse.

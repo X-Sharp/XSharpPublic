@@ -26,12 +26,8 @@ INTERNAL CLASS SqlHashLookup IMPLEMENTS ISqlCandidateLookup, ISqlCountLookup, IS
     INTERNAL TargetRecord AS Func<LONG>
     PRIVATE _key AS USUAL[]
     PUBLIC PROPERTY SingleKey AS SqlEqualityKeyFieldPair AUTO
-    PUBLIC PROPERTY CanIntersect AS LOGIC GET SELF:_index:CanIntersect
-    PUBLIC PROPERTY CanEnumerate AS LOGIC GET SELF:_index:CanEnumerate
+    PUBLIC PROPERTY Keys AS IEnumerable<USUAL[]> GET SELF:_index:Keys
     PUBLIC PROPERTY KeyCount AS INT GET SELF:_index:Count
-
-    PUBLIC METHOD TryGetKeys(keys OUT IEnumerable<USUAL[]>) AS LOGIC
-        RETURN SELF:_index:TryGetKeys(OUT keys)
 
     INTERNAL CONSTRUCTOR(outerKeyPlans AS List<SqlExpressionPlan>, countOnly := FALSE AS LOGIC)
         SELF:_index := SqlHashIndex{NULL, TRUE}

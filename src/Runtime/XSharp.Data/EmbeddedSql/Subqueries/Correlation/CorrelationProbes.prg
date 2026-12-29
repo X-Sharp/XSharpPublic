@@ -123,10 +123,7 @@ INTERNAL STATIC CLASS SqlCorrelationProbes
         TRY
             VAR field := bounds:RangeField
             VAR keys := SortedDictionary<OBJECT, USUAL[]>{}
-            IF !lookup:TryGetKeys(OUT VAR input)
-                RETURN FALSE
-            ENDIF
-            FOREACH VAR key IN input
+            FOREACH VAR key IN lookup:Keys
                 IF !SqlKeyProbe.TryNormalize(rdd, field, bounds:OrderNumber, key[1], OUT VAR normalized)
                     RETURN FALSE
                 ENDIF
@@ -208,7 +205,7 @@ INTERNAL STATIC CLASS SqlCorrelationProbes
         ENDIF
         USING VAR lookup := SqlHashLookup{scan:Keys:KeyPlans}
         IF !SqlWorkarea.RunIndexProbe(outerRdd, { => lookup:CollectLeftKeys(outerRdd, candidates) }) .OR. ;
-           !lookup:CanEnumerate .OR. outerRdd:RecCount != outerCount
+           outerRdd:RecCount != outerCount
             RETURN NULL
         ENDIF
         VAR rows := List<LONG>{lookup:KeyCount}

@@ -34,21 +34,12 @@ INTERNAL SEALED CLASS SqlHashIndex
         ENDIF
         RETURN
 
-    INTERNAL PROPERTY CanIntersect AS LOGIC GET SELF:CanEnumerate
-    INTERNAL PROPERTY CanEnumerate AS LOGIC GET SELF:_parts == NULL .OR. !SELF:_parts:Any({ part => part:Disk != NULL })
     INTERNAL PROPERTY Count AS INT GET SELF:_entries?:Count ?? SELF:_count
-
-    INTERNAL METHOD TryGetKeys(keys OUT IEnumerable<USUAL[]>) AS LOGIC
-        keys := NULL
-        IF !SELF:CanEnumerate
-            RETURN FALSE
-        ENDIF
-        keys := IIF(SELF:_entries != NULL, (IEnumerable<USUAL[]>)SELF:_entries:Keys, ;
-            SELF:_parts:SelectMany({ part => (IEnumerable<USUAL[]>)part:Entries:Keys }))
-        RETURN TRUE
+    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:_entries != NULL, ;
+        (IEnumerable<USUAL[]>)SELF:_entries:Keys, SELF:_parts:SelectMany({ part => part:Keys }))
 
     INTERNAL METHOD Find(key AS USUAL[], append := FALSE AS LOGIC) AS SqlHashEntry
-        IF SELF:_parts != NULL
+        IF SELF:_entries == NULL
             VAR hash := SELF:_comparer:GetHashCode(key)
             RETURN SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, FALSE, append, OUT VAR _)
         ENDIF
@@ -56,7 +47,7 @@ INTERNAL SEALED CLASS SqlHashIndex
         RETURN entry
 
     INTERNAL METHOD GetOrAdd(key AS USUAL[], added OUT LOGIC, append := FALSE AS LOGIC) AS SqlHashEntry
-        IF SELF:_parts != NULL
+        IF SELF:_entries == NULL
             VAR hash := SELF:_comparer:GetHashCode(key)
             VAR bucket := SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, TRUE, append, OUT added)
             IF added
@@ -97,34 +88,22 @@ INTERNAL SEALED CLASS SqlHashIndex
         RETURN bucket:GetRows(SELF:_single)
 
     INTERNAL METHOD TryIntersectKeys(later AS SqlHashIndex) AS LOGIC
-        IF !SELF:CanIntersect .OR. !later:CanIntersect
-            RETURN FALSE
-        ENDIF
-        IF SELF:_entries != NULL .AND. later:_entries != NULL
-            SELF:_entries := Intersect(SELF:_entries, later:_entries)
-        ELSEIF SELF:_parts != NULL .AND. later:_parts != NULL
-            // Compatible join keys use the same partition. Retain the original
-            // reservations until disposal since the surviving buckets are reused.
-            SELF:_count := 0
-            FOR VAR i := 1 TO SELF:_parts:Length
-                VAR part := SELF:_parts[i]
-                part:Entries := Intersect(part:Entries, later:_parts[i]:Entries)
-                SELF:_count += part:Entries:Count
-            NEXT
-        ELSE
-            RETURN FALSE
-        ENDIF
-        RETURN TRUE
-
-    PRIVATE STATIC METHOD Intersect(earlier AS Dictionary<USUAL[],SqlHashEntry>, ;
-        later AS Dictionary<USUAL[],SqlHashEntry>) AS Dictionary<USUAL[],SqlHashEntry>
-        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, earlier:Comparer}
+        // The planner limits the later side to 64 keys. Publish the compact
+        // lookup only after all probes succeed. The partitions still own any files.
+        VAR common := Dictionary<USUAL[],SqlHashEntry>{later:Count, SELF:_comparer}
         FOREACH VAR key IN later:Keys
-            IF earlier:TryGetValue(key, OUT VAR entry)
+            VAR entry := SELF:Find(key)
+            IF entry != NULL
                 common:Add(key, entry)
             ENDIF
         NEXT
-        RETURN common
+        SELF:_entries := common
+        IF SELF:_parts != NULL
+            FOREACH VAR part IN SELF:_parts
+                part:Entries := NULL
+            NEXT
+        ENDIF
+        RETURN TRUE
 END CLASS
 
 // Migrate one partition at a time. Publish only after all of its entries
@@ -132,6 +111,8 @@ END CLASS
 INTERNAL SEALED CLASS SqlHashPartition
     INTERNAL Entries AS Dictionary<USUAL[],SqlHashEntry>
     INTERNAL Disk AS SqlDiskHash
+    INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:Disk == NULL, ;
+        (IEnumerable<USUAL[]>)SELF:Entries:Keys, SELF:Disk:Keys())
     PRIVATE INITONLY _storage AS SqlTemporaryResource
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
     PRIVATE INITONLY _optional AS LOGIC

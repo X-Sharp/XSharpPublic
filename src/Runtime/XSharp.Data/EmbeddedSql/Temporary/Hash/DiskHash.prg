@@ -31,6 +31,29 @@ INTERNAL SEALED CLASS SqlDiskHash
         END TRY
         RETURN
 
+    // Only traverse directory entries and key chains. A consumer can retain each key
+    // and probe another bucket between reads without disturbing this traversal.
+    INTERNAL METHOD Keys(page := 1L AS INT64) AS IEnumerable<USUAL[]>
+        FOR VAR slot := page TO page + PageBytes - 8 STEP 8
+            VAR link := SELF:File:Reader(slot, 8):ReadInt64()
+            IF link < 0
+                FOREACH VAR key IN SELF:Keys(-link)
+                    YIELD RETURN key
+                NEXT
+            ELSE
+                DO WHILE link > 0
+                    VAR input := SELF:File:Reader(link, 12)
+                    VAR offset := link
+                    link := input:ReadInt64()
+                    input:ReadInt32()
+                    VAR values := SqlTemporaryRecordCodec.ReadRow(input)
+                    SqlOptimizationDiagnostics.RecordRead(input:BaseStream:Position - offset - 12)
+                    YIELD RETURN values
+                ENDDO
+            ENDIF
+        NEXT
+        YIELD BREAK
+
     PRIVATE METHOD Head(hash AS INT, link OUT INT64) AS INT64
         VAR slot := (INT64)1 + ((hash >> 3) & 255) * 8
         link := SELF:File:Reader(slot, 8):ReadInt64()
@@ -92,7 +115,7 @@ INTERNAL SEALED CLASS SqlDiskHash
         VAR output := SELF:File:Writer(offset, bytes)
         output:Write(head)
         output:Write(hash)
-        SqlTemporaryRecordCodec.Write(output, key, 0)
+        SqlTemporaryRecordCodec.Write(output, key, key:Length)
         SELF:File:Writer(slot, 8):Write(offset)
         added := TRUE
         RETURN SqlDiskHashEntry{SELF:File, offset + bytes - 24}
@@ -124,6 +147,7 @@ INTERNAL SEALED CLASS SqlDiskHashEntry INHERIT SqlHashEntry IMPLEMENTS IReadOnly
 
     INTERNAL OVERRIDE METHOD GetRows(single AS List<LONG>) AS IReadOnlyList<LONG>
         SqlTemporaryStorage.Fault?:Invoke("hash-probe")
+        SELF:_position := 0
         RETURN SELF
 
     INTERNAL OVERRIDE METHOD Append(row AS LONG, countOnly AS LOGIC) AS VOID

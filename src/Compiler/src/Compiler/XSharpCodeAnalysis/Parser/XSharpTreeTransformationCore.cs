@@ -1096,7 +1096,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         }
         /// <summary>
-        /// An old style assignment statement 'x = <expr>' is parsed as a comparison. Because '=' has the
+        /// An old style assignment statement 'x = {expr}' is parsed as a comparison. Because '=' has the
         /// precedence of the relational operators, 'x = a AND b' is parsed as '(x = a) AND b',
         /// 'x = a > b' as '(x = a) > b', 'x = a $ b' as '(x = a) $ b' and 'x = y = z' as '(x = y) = z'.
         /// Find the '=' at the bottom of the left spine of the expression and rebuild the rest of the spine

@@ -17,6 +17,9 @@ INTERNAL SEALED CLASS SqlValueRows INHERIT SqlStoredRows<USUAL[]>
 END CLASS
 
 INTERNAL SEALED CLASS SqlTupleRows INHERIT SqlStoredRows<LONG[]>
+    PROTECTED OVERRIDE METHOD Estimate(item AS LONG[]) AS INT64
+        RETURN SqlTemporaryRecordCodec.IntegerBytes * (INT64)item:Length
+
     PROTECTED OVERRIDE METHOD Encode(item AS LONG[]) AS USUAL[]
         VAR values := USUAL[]{item:Length}
         FOR VAR i := 1 TO item:Length

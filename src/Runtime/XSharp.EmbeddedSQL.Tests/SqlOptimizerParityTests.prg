@@ -332,6 +332,24 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             })
             RETURN
 
+        [Theory, InlineData(1048576), InlineData(4096)];
+        PUBLIC METHOD TemporaryGroupedIntegerPromotion(budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR before := SqlOptimizationCount("HashPartitionSpills")
+                __SqlSelect("SELECT Id, COUNT(DISTINCT -Seq) AS hits, COUNT(DISTINCT Seq - Seq) AS zeros, " + ;
+                    "COUNT(DISTINCT IIF(Seq > 1024, Num, Id)) AS mixed FROM ti_large GROUP BY Id INTO CURSOR hs_counts")
+                Check.Equal(64, (INT)_TALLY)
+                Check.Equal(budget == 4096, SqlOptimizationCount("HashPartitionSpills") > before)
+                FOR VAR i := 1 TO 64
+                    Check.Equal(32, (INT)FieldGet(2))
+                    Check.Equal(1, (INT)FieldGet(3))
+                    Check.Equal(1, (INT)FieldGet(4))
+                    DbSkip()
+                NEXT
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD HashSpillGroups() AS VOID
             WithDiskIndexes({ =>

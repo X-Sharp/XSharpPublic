@@ -49,24 +49,26 @@ INTERNAL ABSTRACT PARTIAL CLASS SqlStoredRows<T> IMPLEMENTS IReadOnlyList<T>, ID
         ENDIF
         RETURN
 
+    // Includes typed value slots and their variable data. Specialized buffers
+    // can size the native row directly and encode only when writing to disk.
+    PROTECTED VIRTUAL METHOD Estimate(item AS T) AS INT64
+        RETURN SqlTemporaryRecordCodec.ValueBytes(SELF:Encode(item))
+
     PUBLIC METHOD Add(item AS T) AS VOID
         IF SELF:_storage != NULL .AND. !SELF:_resident
-            VAR values := SELF:Encode(item)
-            IF SELF:_rows != NULL
-                VAR bytes := 48L + 24L * values:Length + SqlTemporaryRecordCodec.Size(values)
-                IF !SqlTemporaryRecordCodec.Supported(values)
-                    SELF:_resident := TRUE
-                ELSEIF !SELF:_storage:Reserve(bytes)
-                    SELF:Spill(values)
-                    IF SELF:_rows == NULL
-                        RETURN
-                    ENDIF
-                ENDIF
-            ENDIF
             IF SELF:_rows == NULL
-                SELF:Write(SELF:_count, values)
+                SELF:Write(SELF:_count, SELF:Encode(item))
                 SELF:_count++
                 RETURN
+            ENDIF
+            VAR bytes := SELF:Estimate(item)
+            IF bytes < 0
+                SELF:_resident := TRUE
+            ELSEIF !SELF:_storage:Reserve(52L + bytes)
+                SELF:Spill(SELF:Encode(item))
+                IF SELF:_rows == NULL
+                    RETURN
+                ENDIF
             ENDIF
         ENDIF
         SELF:_rows:Add(item)

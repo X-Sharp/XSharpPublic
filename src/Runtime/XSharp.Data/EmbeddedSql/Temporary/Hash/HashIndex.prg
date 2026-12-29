@@ -18,17 +18,17 @@ INTERNAL SEALED CLASS SqlHashIndex
     PRIVATE _entries AS Dictionary<USUAL[],SqlHashEntry>
     PRIVATE INITONLY _parts AS SqlHashPartition[]
     PRIVATE INITONLY _comparer AS SqlEqualityKeyComparer
+    PRIVATE INITONLY _storage AS SqlTemporaryStorage
+    PRIVATE INITONLY _optional AS LOGIC
     PRIVATE _count AS INT
     PRIVATE _single AS List<LONG>
 
     INTERNAL CONSTRUCTOR(comparer := NULL AS SqlEqualityKeyComparer, optionalBuild := FALSE AS LOGIC)
         SELF:_comparer := comparer ?? SqlEqualityKeyComparer{}
         IF SqlTemporaryStorage.SpillEnabled
-            VAR storage := SqlTemporaryStorage.Current
+            SELF:_storage := SqlTemporaryStorage.Current
+            SELF:_optional := optionalBuild
             SELF:_parts := SqlHashPartition[]{8}
-            FOR VAR i := 1 TO SELF:_parts:Length
-                SELF:_parts[i] := SqlHashPartition{storage, SELF:_comparer, optionalBuild}
-            NEXT
         ELSE
             SELF:_entries := Dictionary<USUAL[],SqlHashEntry>{SELF:_comparer}
         ENDIF
@@ -36,12 +36,12 @@ INTERNAL SEALED CLASS SqlHashIndex
 
     INTERNAL PROPERTY Count AS INT GET SELF:_entries?:Count ?? SELF:_count
     INTERNAL PROPERTY Keys AS IEnumerable<USUAL[]> GET IIF(SELF:_entries != NULL, ;
-        (IEnumerable<USUAL[]>)SELF:_entries:Keys, SELF:_parts:SelectMany({ part => part:Keys }))
+        (IEnumerable<USUAL[]>)SELF:_entries:Keys, SELF:_parts:Where({ part => part != NULL }):SelectMany({ part => part:Keys }))
 
     INTERNAL METHOD Find(key AS USUAL[], append := FALSE AS LOGIC) AS SqlHashEntry
         IF SELF:_entries == NULL
             VAR hash := SELF:_comparer:GetHashCode(key)
-            RETURN SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, FALSE, append, OUT VAR _)
+            RETURN SELF:_parts[(hash & 7) + 1]?:Lookup(key, hash, FALSE, append, OUT VAR _)
         ENDIF
         SELF:_entries:TryGetValue(key, OUT VAR entry)
         RETURN entry
@@ -49,7 +49,9 @@ INTERNAL SEALED CLASS SqlHashIndex
     INTERNAL METHOD GetOrAdd(key AS USUAL[], added OUT LOGIC, append := FALSE AS LOGIC) AS SqlHashEntry
         IF SELF:_entries == NULL
             VAR hash := SELF:_comparer:GetHashCode(key)
-            VAR bucket := SELF:_parts[(hash & 7) + 1]:Lookup(key, hash, TRUE, append, OUT added)
+            VAR slot := (hash & 7) + 1
+            SELF:_parts[slot] ??= SqlHashPartition{SELF:_storage, SELF:_comparer, SELF:_optional}
+            VAR bucket := SELF:_parts[slot]:Lookup(key, hash, TRUE, append, OUT added)
             IF added
                 SELF:_count++
             ENDIF
@@ -72,7 +74,7 @@ INTERNAL SEALED CLASS SqlHashIndex
     INTERNAL METHOD Discard() AS VOID
         IF SELF:_parts != NULL
             FOREACH VAR part IN SELF:_parts
-                part:Discard()
+                part?:Discard()
             NEXT
         ENDIF
         RETURN
@@ -100,7 +102,9 @@ INTERNAL SEALED CLASS SqlHashIndex
         SELF:_entries := common
         IF SELF:_parts != NULL
             FOREACH VAR part IN SELF:_parts
-                part:Entries := NULL
+                IF part != NULL
+                    part:Entries := NULL
+                ENDIF
             NEXT
         ENDIF
         RETURN TRUE
@@ -138,10 +142,10 @@ INTERNAL SEALED CLASS SqlHashPartition
             IF (entry == NULL .AND. !create) .OR. (entry != NULL .AND. (!append .OR. entry:Matches == 0))
                 RETURN entry
             ENDIF
-            VAR bytes := IIF(entry == NULL, 136L + 24L * key:Length + SqlTemporaryRecordCodec.Size(key), ;
-                IIF(entry:Matches == 1, 80L, 8L))
             IF !SELF:_resident
-                IF !SqlTemporaryRecordCodec.Supported(key)
+                VAR size := IIF(entry == NULL, SqlTemporaryRecordCodec.ValueBytes(key), 0L)
+                VAR bytes := IIF(entry == NULL, 140L + size, IIF(entry:Matches == 1, 80L, 8L))
+                IF size < 0
                     SELF:_resident := TRUE
                 ELSEIF !SELF:_storage:Reserve(bytes)
                     VAR result := SELF:Spill(key, hash, create, OUT added)

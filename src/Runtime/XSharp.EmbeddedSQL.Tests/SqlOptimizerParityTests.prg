@@ -552,7 +552,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
-        PUBLIC METHOD TemporaryIndexTupleFallback() AS VOID
+        PUBLIC METHOD TemporaryIndexBroadTupleProbe() AS VOID
             WithDiskIndexes({ =>
                 // Spill the grouped right input. Its first tuple is at offset zero.
                 RuntimeState.SqlTemporaryIndexMemoryLimit := 98304
@@ -614,6 +614,26 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     DbSkip()
                 NEXT
                 Check.True(Eof())
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE, 1048576), InlineData(TRUE, 1048576), InlineData(TRUE, 65536)];
+        PUBLIC METHOD TemporaryBroadTopTies(disk AS LOGIC, budget AS INT) AS VOID
+            WithDiskIndexes({ =>
+                RuntimeState.SqlOptimizeTemporaryDiskIndexes := disk
+                RuntimeState.SqlTemporaryIndexMemoryLimit := budget
+                VAR before := SqlOptimizationCount("TemporaryDiskBuilds")
+                VAR broad := SqlOptimizationCount("TemporaryBroadProbes")
+                __SqlSelect("SELECT TOP 3 Id, Flag, Seq, Code, Stamp, Num, Amt, Moment, Opt FROM ti_large " + ;
+                    "ORDER BY Flag DESC INTO CURSOR ti_out")
+                Check.Equal(1024, (INT)_TALLY)
+                Check.Equal(1024, (INT)RecCount())
+                Check.Equal(budget == 65536, SqlOptimizationCount("TemporaryDiskBuilds") > before)
+                Check.Equal(broad + 1, SqlOptimizationCount("TemporaryBroadProbes"))
+                FOR VAR i := 1 TO 1024
+                    Check.Equal(((i - 1) >> 5) * 64 + 33 + ((i - 1) % 32), (INT)FieldGet(3))
+                    DbSkip()
+                NEXT
             })
             RETURN
 

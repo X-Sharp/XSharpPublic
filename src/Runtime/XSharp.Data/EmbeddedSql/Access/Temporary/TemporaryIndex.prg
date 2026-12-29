@@ -18,7 +18,6 @@ INTERNAL SEALED CLASS SqlTemporaryIndex
     INTERNAL INITONLY Keys AS STRING[]
     PRIVATE INITONLY _descending AS LOGIC[]
     INTERNAL PROPERTY Count AS INT GET SELF:Sorted:Count
-    INTERNAL PROPERTY MatchLimit AS INT GET SELF:Sorted:MatchLimit
 
     INTERNAL CONSTRUCTOR(source AS OBJECT, records AS IList<LONG>, keys AS STRING[], sorted AS SqlSortedIndex, descending AS LOGIC[])
         SELF:Source := source
@@ -30,6 +29,12 @@ INTERNAL SEALED CLASS SqlTemporaryIndex
 
     INTERNAL METHOD SlotAt(ordinal AS INT) AS INT
         RETURN SELF:Sorted:SlotAt(ordinal)
+
+    INTERNAL METHOD SourceRow(slot AS INT) AS LONG
+        IF SELF:Source IS SqlTupleRows
+            RETURN slot - 1
+        ENDIF
+        RETURN IIF(SELF:Records == NULL, slot, SELF:Records[slot - 1])
 
     INTERNAL METHOD TopWithTies(limit AS INT) AS INT
         RETURN SELF:Sorted:TopWithTies(limit)
@@ -56,15 +61,6 @@ INTERNAL SEALED CLASS SqlTemporaryIndex
             ENDIF
         NEXT
         RETURN TRUE
-
-    INTERNAL METHOD Collect(lo AS INT, hi AS INT, rows AS List<LONG>, ordered := FALSE AS LOGIC) AS VOID
-        SELF:Sorted:Collect(lo, hi, rows, ordered)
-        IF SELF:Records != NULL
-            FOR VAR i := 0 TO rows:Count - 1
-                rows[i] := SELF:Records[rows[i] - 1]
-            NEXT
-        ENDIF
-        RETURN
 END CLASS
 
 END NAMESPACE

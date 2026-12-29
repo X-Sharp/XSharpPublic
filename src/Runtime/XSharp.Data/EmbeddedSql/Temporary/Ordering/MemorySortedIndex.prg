@@ -106,7 +106,7 @@ INTERNAL SEALED CLASS SqlMemorySortedIndex INHERIT SqlSortedIndex IMPLEMENTS ICo
         RETURN 0
 
     INTERNAL OVERRIDE METHOD TopWithTies(limit AS INT) AS INT
-        DO WHILE limit < SELF:Count .AND. SELF:CompareKeys(SELF:Order[limit], SELF:Order[limit + 1]) == 0
+        DO WHILE limit > 0 .AND. limit < SELF:Count .AND. SELF:CompareKeys(SELF:Order[limit], SELF:Order[limit + 1]) == 0
             limit++
         ENDDO
         RETURN limit

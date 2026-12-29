@@ -40,9 +40,6 @@ INTERNAL SEALED CLASS SqlDiskSortedIndex INHERIT SqlSortedIndex
         ENDIF
         VAR blocks := (SELF:Count - 1) / stride + 1
         SELF:Bytes := (INT64)blocks * 8 + (stride + 1) * largest + 2048
-        // Reserve room for a candidate list, including List<T> growth.
-        SELF:MatchLimit := (INT)Math.Min((INT64)65536, workspace / 32)
-        SELF:Bytes += SELF:MatchLimit * 8
         IF SELF:Bytes > workspace .OR. !sorter:PrepareMerge()
             RETURN FALSE
         ENDIF

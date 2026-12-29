@@ -5,8 +5,6 @@
 //
 
 USING System
-USING System.Collections.Generic
-USING System.Threading
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -46,9 +44,7 @@ INTERNAL ABSTRACT CLASS SqlSortedIndex
     INTERNAL Resource AS SqlTemporaryResource
     INTERNAL INITONLY Rules AS SqlSortKeys
     INTERNAL INITONLY Count AS INT
-    PRIVATE _selected AS LOGIC[]
     INTERNAL Bytes AS INT64
-    INTERNAL MatchLimit := Int32.MaxValue AS INT
     INTERNAL VIRTUAL PROPERTY IsDisk AS LOGIC GET FALSE
 
     INTERNAL CONSTRUCTOR(rules AS SqlSortKeys, count AS INT)
@@ -59,29 +55,5 @@ INTERNAL ABSTRACT CLASS SqlSortedIndex
     INTERNAL ABSTRACT METHOD SlotAt(ordinal AS INT) AS INT
     INTERNAL ABSTRACT METHOD TopWithTies(limit AS INT) AS INT
     INTERNAL ABSTRACT METHOD Boundary(column AS INT, val AS USUAL, after AS LOGIC, lo AS INT, hi AS INT) AS INT
-
-    INTERNAL METHOD Collect(lo AS INT, hi AS INT, rows AS List<LONG>, ordered := FALSE AS LOGIC) AS VOID
-        rows:Clear()
-        IF SELF:MatchLimit == Int32.MaxValue .AND. !ordered .AND. hi - lo > (SELF:Count >> 3)
-            // Preserve input order for broad spans without sorting a large result on every probe.
-            SELF:_selected ??= LOGIC[]{SELF:Count}
-            FOR VAR i := lo TO hi - 1
-                SELF:_selected[SELF:SlotAt(i)] := TRUE
-            NEXT
-            FOR VAR slot := 1 TO SELF:_selected:Length
-                IF SELF:_selected[slot]
-                    rows:Add(slot)
-                    SELF:_selected[slot] := FALSE
-                ENDIF
-            NEXT
-        ELSE
-            FOR VAR i := lo TO hi - 1
-                rows:Add(SELF:SlotAt(i))
-            NEXT
-            IF !ordered
-                rows:Sort()
-            ENDIF
-        ENDIF
-        RETURN
 END CLASS
 END NAMESPACE

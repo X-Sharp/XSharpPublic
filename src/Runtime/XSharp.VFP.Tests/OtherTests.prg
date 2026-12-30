@@ -52,13 +52,21 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             CapsLock(TRUE)
             Assert.True(CapsLock())
             CapsLock(FALSE)
-            Assert.False(CapsLock())
+            Assert.False(CapsLock())*/
+        [Fact, Trait("Category", "Other")];
+        METHOD InsModeReturnsPreviousApplicationSetting() AS VOID
+            VAR previousMode := InsMode(TRUE)
+            TRY
+                Assert.True(InsMode())
+                Assert.True(InsMode(TRUE))
+                Assert.True(InsMode(FALSE))
+                Assert.False(InsMode())
+                Assert.False(InsMode(TRUE))
+                Assert.True(InsMode())
+            FINALLY
+                InsMode(previousMode)
+            END TRY
 
-
-            InsMode(TRUE)
-            Assert.True(InsMode())
-            InsMode(FALSE)
-            Assert.False(InsMode())*/
         [Fact, Trait("Category", "Other")];
         METHOD TypeTests()  AS VOID
             var state := XSharp.RuntimeState.Dialect

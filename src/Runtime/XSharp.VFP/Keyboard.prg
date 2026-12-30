@@ -10,13 +10,14 @@
 #pragma options ("lb", off)
 
 USING System.Runtime.InteropServices
+USING System.Threading
+STATIC GLOBAL _insertMode := 1 AS INT
 #ifdef DEBUG
 INTERNAL GLOBAL gcToggleText AS STRING
 #endif
 BEGIN NAMESPACE XSharp.VFP
     INTERNAL PARTIAL CLASS Win32
 
-	    CONST INTERNAL VK_INSERT := 45 AS INT
 	    CONST INTERNAL VK_NUMLOCK := 144 AS INT
 	    CONST INTERNAL VK_CAPITAL := 20 AS INT
 
@@ -95,28 +96,11 @@ BEGIN NAMESPACE XSharp.VFP
     /// <include file="VFPDocs.xml" path="Runtimefunctions/insmode/*" />
     [FoxProFunction("INSMODE", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.UI, FoxFunctionStatus.Full, FoxCriticality.Low)];
     FUNCTION InsMode() AS LOGIC STRICT
-	     RETURN __IsKeyToggled( Win32.VK_INSERT )
+        RETURN Interlocked.CompareExchange(REF _insertMode, 0, 0) != 0
 
     /// <include file="VFPDocs.xml" path="Runtimefunctions/insmode/*" />
     FUNCTION InsMode ( lSetOn AS LOGIC ) AS LOGIC STRICT
-        VAR lPrevious := InsMode()
-
- 	    #ifdef DEBUG
-		    gcToggleText := ""
-	    #endif
-
-
-	    IF lPrevious != lSetOn
-
-	 	    #ifdef DEBUG
-			    gcToggleText := "Toggle VK_INSERT to " + AsString ( lSetOn )
-		    #endif
-
-		    __ToggleKey ( Win32.VK_INSERT )
-
-	    ENDIF
-
-	    RETURN lPrevious
+        RETURN Interlocked.Exchange(REF _insertMode, IIF(lSetOn, 1, 0)) != 0
 
     STATIC FUNCTION __ToggleKey ( nKey AS INT ) AS LOGIC
         VAR ip := Win32.winInputXS[]{2}

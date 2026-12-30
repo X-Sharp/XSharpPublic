@@ -5194,6 +5194,7 @@
             If you omit the optional argument and the insert mode is on (characters are inserted before the cursor),
             InsMode( ) returns true (.T.). If the insert mode is off (characters are overwritten at the insertion point),
             InsMode( ) returns false (.F.).
+            The setting is local to the application. InsMode() does not read or send the Windows Insert key.
         </remarks>
         <example>
              <code language="X#">

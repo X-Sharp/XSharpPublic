@@ -1,11 +1,13 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
 <?xml-stylesheet type="text/xsl" href="../helpproject.xsl" ?>
-<topic template="Default" modified="2024-11-04T17:21:24.867+01:00" lasteditedby="Eva" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
+<topic template="Default" modified="2026-12-30T11:30:11.218Z" lasteditedby="robert" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
   <title>Database</title>
   <keywords>
     <keyword>/nostddef</keyword>
     <keyword>Commands<keyword>Database</keyword></keyword>
     <keyword>Database Commands</keyword>
+    <keyword>header</keyword>
+    <keyword>limits</keyword>
   </keywords>
   <body>
     <header>
@@ -14,12 +16,6 @@
     <para styleclass="Normal">Most Database commands are implemented as User Defined command in the standard header files, and call Runtime Functions under the hood.</para>
     <para styleclass="Normal">Make sure that you include the standard header file during compilation (so do NOT use the option <link displaytype="text" defaultstyle="true" type="topiclink" href="opt-nostddefs">-nostddefs</link>). </para>
     <para styleclass="Normal">If you use the compiler option <link displaytype="text" defaultstyle="true" type="topiclink" href="opt-stddefs">-stddefs</link> to use an alternate standard header file, it is your responsibility to make sure that these commands are implemented.</para>
-    <para styleclass="Heading1">DBF file and record limits</para>
-    <para styleclass="Normal">These are format ceilings for the built-in DBF drivers (including DBFNTX, DBFCDX and DBFVFP), not guarantees that other xBase applications can open files of this size. Advantage, SQLRDD and other drivers have their own limits.</para>
-    <para styleclass="List">Record length<tab />The DBF header stores the record length in an unsigned 16-bit field, so a record can occupy at most 65,535 bytes, including the deletion marker and any bytes used for field flags. A memo field's contents are stored in a separate file; only its reference counts toward the DBF record length.</para>
-    <para styleclass="List">Header length<tab />The built-in drivers read the first-record offset as a signed 16-bit value. Keep the header, including the field descriptors and any format-specific metadata, within 32,767 bytes.</para>
-    <para styleclass="List">Table size<tab />Estimate the DBF size as the header length plus the record length times the number of physical records, plus any end-of-file marker. Deleted records still count until PACK. Memo and index files are separate and do not count toward this estimate.</para>
-    <para styleclass="List">Shared access<tab />The locking scheme also matters. For example, extended FoxPro locking covers at most floor((2,147,483,647 - header length) / (record length + 1)) record locks in the file lock range. This is a shared-access constraint, not a byte limit for all RDD files. Use the same locking scheme as any other application sharing the table.</para>
     <para styleclass="Heading1">Commands</para>
     <para styleclass="Normal"></para>
     <para styleclass="link"><link displaytype="text" defaultstyle="true" type="topiclink" href="command_APPEND_BLANK">APPEND BLANK</link></para>

@@ -53,6 +53,24 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         END METHOD
 
         [Fact, Trait("Category", "Tag")];
+        METHOD SetOrderAcceptsAnUnquotedTagWithoutTagKeyword AS VOID
+            TRY
+                SELF:Setup()
+                SET ORDER TO IdIdx
+                Assert.Equal("IDIDX", Tag())
+                SET ORDER TO TAG NameIdx
+                Assert.Equal("NAMEIDX", Tag())
+                LOCAL nOrder := 1 AS INT
+                SET ORDER TO (nOrder)
+                Assert.Equal("IDIDX", Tag())
+                SET ORDER TO 0
+                Assert.Equal("", Tag())
+            FINALLY
+                SELF:Teardown()
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Category", "Tag")];
         METHOD TagNumberCountsInTheGivenCdx AS VOID
             TRY
                 SELF:Setup()

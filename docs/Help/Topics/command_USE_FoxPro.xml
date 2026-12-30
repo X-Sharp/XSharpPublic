@@ -30,7 +30,7 @@
     <para styleclass="List">NOUPDATE<tab />Opens the table read-only.</para>
     <para styleclass="List">ONLINE, ADMIN, NOREQUERY, NODATA, CONNSTRING<tab />These clauses are only relevant for remote views and are accepted for compatibility, but ignored.</para>
     <para styleclass="Heading1">Remarks</para>
-    <para styleclass="Normal">The FoxPro version of the command uses the DBFVFP RDD as the default driver, so the table can be a DBF with the FoxPro extensions (null fields, auto-increment fields, DateTime and Currency fields and so on).</para>
+    <para styleclass="Normal">The FoxPro dialect starts with DBFVFP as its default driver, so tables can use FoxPro extensions such as null fields, auto-increment fields, DateTime and Currency fields. If you change the default driver with RddSetDefault(), USE opens the table with the new default.</para>
     <para styleclass="Normal">USE IN &lt;WorkArea&gt; closes the table in the specified work area. The command USE without any clauses closes the table in the current work area, as described in <link displaytype="text" defaultstyle="true" type="topiclink" href="command_USE">USE</link>. CLOSE IN &lt;WorkArea&gt; has the same effect as USE IN.</para>
     <para styleclass="Heading1">Examples</para>
     <para styleclass="Code Example">USE Customers ALIAS Cust SHARED NOUPDATE<br/>USE Customers AGAIN IN 0 ALIAS Cust2 ORDER TAG LastName<br/>USE IN Cust2</para>

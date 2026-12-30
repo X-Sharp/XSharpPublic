@@ -1150,7 +1150,7 @@ CLASS VoBuffer
 						FOR n := nChar UPTO nLineLen - 1
 							cTestChar := cLine[n]
 							IF cTestChar != ' ' .and. cTestChar != '\t'
-								IF cTestChar != '/'  // non-commented code follows
+								IF cTestChar != '/' .and. .not. (cTestChar == '&' .and. n + 1 < nLineLen .and. cLine[n + 1] == '&')
 									lNewCommandInLine := TRUE
 									lContinueNextLine := FALSE
 								END IF
@@ -1246,13 +1246,13 @@ CLASS VoBuffer
 				eCharSubStatus := WordSubStatus.Text
 				DO CASE
 //				CASE state:lDirective .and. eLexer != LexerStep.BlockComment .and. .not. (cRealChar == '*' .and. cOldChar == '/')
-				CASE state:lDirective .and. eLexer == LexerStep.None .and. .not. (cRealChar == '\'' .or. cRealChar == '"' .or. (cRealChar == '*' .and. cOldChar == '/') .or. (cRealChar == '/' .and. cOldChar == '/') )
+				CASE state:lDirective .and. eLexer == LexerStep.None .and. .not. (cRealChar == '\'' .or. cRealChar == '"' .or. (cRealChar == '*' .and. cOldChar == '/') .or. (cRealChar == '/' .and. cOldChar == '/') .or. (cRealChar == '&' .and. cOldChar == '&'))
 					eWordStatus := WordStatus.Text
 					eWordSubStatus := WordSubStatus.Text
 					IF cChar == '/' .and. nChar < cLine:Length .and. cLine[nChar] == '*'
 						eCharStatus := WordStatus.Comment
 						eCharSubStatus := WordSubStatus.CommentBlock
-					ELSEIF cChar == '/' .and. nChar < cLine:Length .and. cLine[nChar] == '/'
+					ELSEIF (cChar == '/' .or. cChar == '&') .and. nChar < cLine:Length .and. cLine[nChar] == cChar
 						eCharStatus := WordStatus.Comment
 						eCharSubStatus := WordSubStatus.CommentLine
 					ELSE
@@ -1338,7 +1338,7 @@ CLASS VoBuffer
 					eCharStatus := WordStatus.Literal
 					eCharSubStatus := WordSubStatus.LiteralString
 					lMustLoop := TRUE
-				CASE (cChar == '/' .and. cOldChar == '/') .or. (state:lFirstChar .and. cChar = '*')
+				CASE (cChar == '/' .and. cOldChar == '/') .or. (cChar == '&' .and. cOldChar == '&') .or. (state:lFirstChar .and. cChar = '*')
 					eLexer := LexerStep.Comment
 					eWordStatus := WordStatus.Text
 					eWordSubStatus := WordSubStatus.Text
@@ -1374,6 +1374,10 @@ CLASS VoBuffer
 						eWordSubStatus := WordSubStatus.Text
 //						cChar := ' '
 					END IF
+				CASE cChar == '&' .and. nChar < nLineLen .and. cLine[nChar] == '&'
+					lBeforeLexerChange := TRUE
+					eCharStatus := WordStatus.Comment
+					eCharSubStatus := WordSubStatus.CommentLine
 				END CASE
 
 				IF eLexer == LexerStep.None

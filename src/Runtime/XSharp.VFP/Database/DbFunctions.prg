@@ -588,7 +588,7 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
             ENDIF
         END TRY
     ENDIF
-    VAR result := DbUseArea(FALSE, "DBFVFP", cDataFile, cAlias, lShared, lReadOnly)
+    VAR result := DbUseArea(FALSE, NIL, cDataFile, cAlias, lShared, lReadOnly)
     // Each INDEX expression can depend on the previously opened indexes.
     IF result .AND. indexes != NULL
         FOREACH VAR cb IN indexes

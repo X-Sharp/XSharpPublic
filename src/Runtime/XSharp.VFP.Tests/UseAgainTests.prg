@@ -11,6 +11,24 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS UseAgainTests
+        [Fact];
+        PUBLIC METHOD UseHonorsTheDefaultDriver AS VOID
+            VAR dbfPath := Path.Combine(Path.GetTempPath(), Guid.NewGuid():ToString("N") + ".dbf")
+            VAR previousDriver := RddSetDefault("DBFCDX")
+            VAR previousArea := VoDbGetSelect()
+            TRY
+                Check.True(DbCreate(dbfPath, {{"ID", "N", 5, 0}}, "DBFCDX"))
+                USE (dbfPath) IN 0 ALIAS drivercheck
+                Check.Equal("DBFCDX", RddName())
+            FINALLY
+                IF Used("drivercheck")
+                    USE IN drivercheck
+                ENDIF
+                DbSelectArea(previousArea)
+                RddSetDefault(previousDriver)
+                File.Delete(dbfPath)
+            END TRY
+
         [Theory, InlineData(TRUE, TRUE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, FALSE)];
         PUBLIC METHOD IndependentReaders(writable AS LOGIC, withMemo AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

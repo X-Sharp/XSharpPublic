@@ -376,6 +376,8 @@
 #command REINDEX           IN <(a)>          => (<(a)>) -> (OrdListRebuild())
 #command SET ORDER TO <n>  IN <(a)>          => (<(a)>) -> (DbSetOrder( <n> ))  // No overload with area param
 #command SET ORDER TO      IN <(a)>          => (<(a)>) -> (DbSetOrder(0))      // No overload with area param
+#command SET ORDER TO <%tag%>                => OrdSetFocus(<"tag">)
+#command SET ORDER TO TAG <(tag)> [IN <(file)>] => OrdSetFocus(<(tag)> [, <(file)>])
 #command APPEND BLANK      IN  <(a)>              => (<(a)>) -> (DbAppend())
 #command PACK              IN  <(a)>                      => (<(a)>) -> (DbPack())
 #command ZAP               IN  <(a)>                      => (<(a)>) -> (DbZap())

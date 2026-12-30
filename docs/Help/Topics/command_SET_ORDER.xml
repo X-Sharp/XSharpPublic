@@ -23,7 +23,7 @@
     <para styleclass="List">&lt;nPosition&gt; | TAG &lt;xcOrder&gt;</para>
     <para styleclass="List"><tab />The name of the new controlling order, or a number representing its position in the order list. The preferred method is to use the order name, since the position may be difficult to determine using multiple-order indexes. Specifying a value of 0 has the special effect of returning the database file to its natural order. Specifying an invalid value will raise a runtime error.</para>
     <para styleclass="List"></para>
-    <para styleclass="List"><tab />Note: The syntax of this command differs from other Xbase dialects where the TAG keyword is optional.</para>
+    <para styleclass="List"><tab />In the FoxPro dialect, TAG is optional when selecting a tag by its name in the current work area. To select an order from a variable or expression without TAG, enclose the expression in parentheses.</para>
     <para styleclass="List"></para>
     <para styleclass="List">IN &lt;xcIndexFile&gt;<tab />The name of an index file, including an optional drive and directory (no extension should be specified). Use this argument to avoid ambiguity when two or more orders with the same name exist in different index files.</para>
     <para styleclass="List"></para>

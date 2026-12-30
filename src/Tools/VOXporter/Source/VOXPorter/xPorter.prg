@@ -530,30 +530,16 @@ CLASS xPorter
 		Console.WriteLine("Exporting .mef file " + cMefFile:ToString())
 
 		LOCAL oMef AS Fab_VO_Entities.FabMEFFile
-		LOCAL oEntity AS Fab_VO_Entities.FabMEFEntity
-		LOCAL oSource AS System.Text.StringBuilder
 
 		xPorter.uiForm:SetProgressText("Reading module " + cMefFile)
-
-		oSource := System.Text.StringBuilder{}
 
 		oMef := Fab_VO_Entities.FabMEFFile{cMefFile}
 		IF xPorter.Options:SortEntitiesByName
 			oMef:SortByName()
 		ENDIF
-		LOCAL oModule := NULL AS ModuleDescriptor
-		LOCAL aCode AS STRING[]
-		LOCAL cCode AS STRING
-
-		oSource:Clear()
-		FOR LOCAL m := 0 AS INT UPTO oMef:EntityListList:Count - 1
-			oEntity := oMef:EntityListList[m]
-			oSource:Append(oEntity:Source + e"\r\n")
-		NEXT
-		cCode := oSource:ToString()
-
-		aCode := cCode:ToString():Split(<STRING>{e"\r\n" , e"\r" , e"\n"} , StringSplitOptions.None)
-		oModule := ModuleDescriptor{oMef:Name , NULL , aCode}
+		LOCAL aEntityStarts AS HashSet<INT>
+		LOCAL aCode := ModuleDescriptor.ReadEntityLines(oMef , OUT aEntityStarts) AS STRING[]
+		LOCAL oModule := ModuleDescriptor{oMef:Name , NULL , aCode , aEntityStarts} AS ModuleDescriptor
 
 		oModule:SetDummyApp()
 		oModule:Analyze()
@@ -1055,8 +1041,6 @@ CLASS ApplicationDescriptor
 		LOCAL oApp AS ApplicationDescriptor
 		LOCAL oAef AS Fab_VO_Entities.FabAEFFile
 		LOCAL oMef AS Fab_VO_Entities.FabMEFFile
-		LOCAL oEntity AS Fab_VO_Entities.FabMEFEntity
-		LOCAL oSource AS System.Text.StringBuilder
 
 		oAef := Fab_VO_Entities.FabAEFFile{cAefFile}
 
@@ -1131,7 +1115,6 @@ CLASS ApplicationDescriptor
 			ENDIF
 //		END IF
 
-		oSource := System.Text.StringBuilder{}
 		LOCAL oMefList AS List<Fab_VO_Entities.FabMEFFile>
 		oMefList := oAef:ModuleListList
 		LOCAL nCount AS INT
@@ -1150,12 +1133,9 @@ CLASS ApplicationDescriptor
 					oModule := oApp:AddModule(oMef:Name , oMef:ExternalSource )
 				END IF
 			ELSE
-				oSource:Clear()
-				FOR LOCAL m := 0 AS INT UPTO oMef:EntityListList:Count - 1
-					oEntity := oMef:EntityListList[m]
-					oSource:Append(oEntity:Source + e"\r\n")
-				NEXT
-				oModule := oApp:AddModule(oMef:Name , oSource:ToString())
+				LOCAL aEntityStarts AS HashSet<INT>
+				LOCAL aCode := ModuleDescriptor.ReadEntityLines(oMef , OUT aEntityStarts) AS STRING[]
+				oModule := oApp:AddModule(oMef:Name , aCode , aEntityStarts)
 			END IF
 
 			IF oModule != NULL
@@ -1182,7 +1162,7 @@ CLASS ApplicationDescriptor
 
 	METHOD AddModule(cName AS STRING , cCode AS STRING) AS ModuleDescriptor
 	RETURN SELF:AddModule(cName , cCode:Split(<STRING>{e"\r\n" , e"\r" , e"\n"} , StringSplitOptions.None))
-	METHOD AddModule(cName AS STRING , aCode AS STRING[]) AS ModuleDescriptor
+	METHOD AddModule(cName AS STRING , aCode AS STRING[] , aEntityStarts := NULL AS HashSet<INT>) AS ModuleDescriptor
 		LOCAL oModule AS ModuleDescriptor
 		cName := cName:TrimStart()
 		FOREACH c AS CHAR IN e"/?:&\*\"<>|#%"
@@ -1191,7 +1171,7 @@ CLASS ApplicationDescriptor
 		DO WHILE SELF:ContainsModuleName(cName)
 			cName := cName + "_" // happens when creating the SDK_Defines library, where modules from all libraries are added into a single one
 		END DO
-		oModule := ModuleDescriptor{cName , SELF , aCode}
+		oModule := ModuleDescriptor{cName , SELF , aCode , aEntityStarts}
 		SELF:_aModules:Add(oModule)
 		SELF:_lLoaded := TRUE
 	RETURN oModule
@@ -1632,7 +1612,18 @@ CLASS ModuleDescriptor
 
 	PROTECT _aGeneratedSubFiles AS List<STRING>
 
-	CONSTRUCTOR(cName AS STRING , oApp AS ApplicationDescriptor , aCode AS STRING[])
+	STATIC METHOD ReadEntityLines(oMef AS Fab_VO_Entities.FabMEFFile , aEntityStarts OUT HashSet<INT>) AS STRING[]
+		LOCAL aCode := List<STRING>{} AS List<STRING>
+		LOCAL aSeparators := <STRING>{e"\r\n" , e"\r" , e"\n"} AS STRING[]
+		aEntityStarts := HashSet<INT>{}
+		FOREACH oEntity AS Fab_VO_Entities.FabMEFEntity IN oMef:EntityListList
+			aEntityStarts:Add(aCode:Count)
+			aCode:AddRange((oEntity:Source ?? ""):Split(aSeparators , StringSplitOptions.None))
+		NEXT
+		aCode:Add("")
+	RETURN aCode:ToArray()
+
+	CONSTRUCTOR(cName AS STRING , oApp AS ApplicationDescriptor , aCode AS STRING[] , aEntityStarts := NULL AS HashSet<INT>)
 		SELF:_cName := cName
 		SELF:_aLines := List<LineObject>{}
 		SELF:_oApp := oApp
@@ -1641,8 +1632,12 @@ CLASS ModuleDescriptor
 		SELF:_aDefines := SortedList<STRING , STRING>{}
 		SELF:_aConstructors := List<STRING>{}
 		SELF:Adjust_VXP_Tags(aCode)
+		LOCAL nIndex := 0 AS INT
 		FOREACH cLine AS STRING IN aCode
-			SELF:_aLines:Add(LineObject{cLine})
+			LOCAL oLine := LineObject{cLine} AS LineObject
+			oLine:lStartsExportedEntity := aEntityStarts != NULL .and. aEntityStarts:Contains(nIndex)
+			SELF:_aLines:Add(oLine)
+			nIndex++
 		NEXT
 		SELF:_aVSrc := List<STRING>{}
 		SELF:_cXIDErc := NULL

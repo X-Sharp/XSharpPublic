@@ -141,6 +141,7 @@ END CLASS
 PARTIAL CLASS LineObject
 	EXPORT lInBlockComment , lOutBlockComment AS LOGIC
 	EXPORT lInAmpersand , lOutAmpersand AS LOGIC
+	EXPORT lStartsExportedEntity AS LOGIC
 
 	EXPORT lCollapsed AS LOGIC
 	EXPORT lBreakPoint AS LOGIC
@@ -1062,6 +1063,11 @@ CLASS VoBuffer
 
 			// Line parsing
 			oLine := SELF:aLines[nLine - 1]
+			IF oLine:lStartsExportedEntity
+				eLexer := LexerStep.None
+				lContinueNextLine := FALSE
+				lFirstLineAmpersand := FALSE
+			END IF
 			oLine:lInAmpersand := lContinueNextLine
 			oLine:lInBlockComment := eLexer == LexerStep.BlockComment
 			oLine:nFirstWordCol := 0

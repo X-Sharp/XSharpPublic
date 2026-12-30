@@ -122,9 +122,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             USE IN curSetF
         END METHOD
 
-        // Skipped until DbRelation(1) / DbRSelect(1) return the first relation: in X# the first relation is number 0
-        // (Workarea.RelText / RelArea in XSharp.Core), so RELATION(1) and TARGET(1) of VFP return "" for it.
-        [Fact(Skip := "DbRelation(1) returns the second relation: Workarea.RelText / RelArea count from 0"), Trait("Category", "Set")];
+        [Fact, Trait("Category", "Set")];
         METHOD RelationsInTargetOrder AS VOID
             FIELD id, cid
             CREATE CURSOR curSetB (cid I)
@@ -134,10 +132,16 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             CREATE CURSOR curSetP (id I)
             Assert.Equal("", (STRING) SET("RELATION"))
             SET RELATION TO id INTO curSetB
+            Assert.Equal("", DbRelation(0))
+            Assert.Equal(0u, DbRSelect(0))
+            Assert.Equal("id", DbRelation(1))
+            Assert.Equal("CURSETB", Alias(DbRSelect(1)))
             Assert.Equal("id INTO Cursetb", (STRING) SET("RELATION"))
             SET RELATION TO id INTO curSetC ADDITIVE
-            // VFP lists the relations in the order of TARGET(): the last one set is number 1
-            Assert.Equal(Relation(1) + " INTO " + Proper(Target(1)) + ", " + Relation(2) + " INTO " + Proper(Target(2)), (STRING) SET("RELATION"))
+            Assert.Equal("CURSETC", Target(1))
+            Assert.Equal("CURSETB", Target(2))
+            Assert.Equal("", Target(3))
+            Assert.Equal("id INTO Cursetc, id INTO Cursetb", (STRING) SET("RELATION"))
             USE IN curSetP
             USE IN curSetB
             USE IN curSetC

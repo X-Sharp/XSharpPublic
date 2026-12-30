@@ -172,7 +172,7 @@ FUNCTION Primary( nIndexNumber , uArea) AS LOGIC CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/relation/*" />
 [FoxProFunction("RELATION", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Relation( nRelationNumber , uArea) AS STRING CLIPPER
-    RETURN _DoInArea(uArea, { =>  DbRelation(nRelationNumber) } , "",__FUNCTION__,2)
+    RETURN _DoInArea(uArea, { => DbRelation(__VfpRelationNumber(nRelationNumber)) }, "", __FUNCTION__, 2)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/tag/*" />
 [FoxProFunction("TAG", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -198,12 +198,21 @@ FUNCTION TagNo( IndexName , CDXFileName , uArea ) AS LONG CLIPPER
 FUNCTION Target( nRelationshipNumber , uArea ) AS STRING CLIPPER
     RETURN _DoInArea(uArea, { =>
         LOCAL nArea AS DWORD
-        nArea := DbRSelect(nRelationshipNumber)
+        nArea := DbRSelect(__VfpRelationNumber(nRelationshipNumber))
         IF nArea != 0
             RETURN Alias(nArea)
         ENDIF
         RETURN ""
         } , "",__FUNCTION__,2)
+
+STATIC FUNCTION __VfpRelationNumber(uNumber AS USUAL) AS USUAL
+    IF !IsNumeric(uNumber)
+        RETURN uNumber
+    ENDIF
+    VAR nNumber := (LONG)uNumber
+    VAR nCount := (LONG)DbInfo(DBI_CHILDCOUNT)
+    // VFP numbers the most recently added relation first.
+    RETURN IIF(nNumber > 0 .AND. nNumber <= nCount, nCount - nNumber + 1, 0)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/unique/*" />
 [FoxProFunction("UNIQUE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];

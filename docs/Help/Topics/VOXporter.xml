@@ -9,6 +9,16 @@
     <header>
       <para styleclass="Heading1">VOXporter</para>
     </header>
-    <para styleclass="Normal">Enter topic text here.</para>
+    <para styleclass="Normal">VOXporter converts Visual Objects source to X#. Special tags in the source let you control the export without changing what the Visual Objects compiler sees.</para>
+    <para styleclass="Heading1">Line tags</para>
+    <para styleclass="Normal">Put the uppercase tag in a trailing // comment on the line it applies to.</para>
+    <para styleclass="List">{VOXP:COM} or VXP-COM<tab />Comments out the line in the export.</para>
+    <para styleclass="List">{VOXP:UNC} or VXP-UNC<tab />Removes the leading // and the tag comment, so the line is active only in the export.</para>
+    <para styleclass="List">{VOXP:DEL}, {VOXP:REM} or VXP-DEL<tab />Removes the line's contents from the export.</para>
+    <para styleclass="List">{VOXP:NOCHANGE} or VXP-NOCHANGE<tab />Exports the entire module or PRG file without applying the normal source conversions. This tag is not limited to its own line.</para>
+    <para styleclass="Code Example">LegacySetup() // {VOXP:COM}<br/>// SetupForXSharp() // {VOXP:UNC}<br/>LegacyOnly() // {VOXP:DEL}</para>
+    <para styleclass="Heading1">Code at the top of a file</para>
+    <para styleclass="Normal">Name a VO TEXTBLOCK entity VXP-TOP or {VOXP:TOP} to put its contents at the beginning of the module's exported PRG. VOXporter omits the TEXTBLOCK header and emits the contents as active source rather than commenting them out. Use this for file-level directives such as #using.</para>
+    <para styleclass="Code Example">TEXTBLOCK VXP-TOP<br/>#using System</para>
   </body>
 </topic>

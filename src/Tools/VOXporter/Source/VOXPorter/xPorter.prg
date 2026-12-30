@@ -2605,11 +2605,13 @@ CLASS EntityDescriptor
 							nIndex := cUpper:IndexOf("METHOD INIT")
 							IF nIndex != -1
 								cLine := cLine:Substring(0 , nIndex) + "CONSTRUCTOR" + cLine:Substring(nIndex + 11)
+								cLine := StripLifecycleReturnType(cLine)
 							END IF
 						ELSE
 							nIndex := cUpper:IndexOf("METHOD AXIT")
 							IF nIndex != -1
 								cLine := cLine:Substring(0 , nIndex) + "DESTRUCTOR" + cLine:Substring(nIndex + 11)
+								cLine := StripLifecycleReturnType(cLine)
 							END IF
 						END IF
 					END IF
@@ -2634,6 +2636,40 @@ CLASS EntityDescriptor
 		NEXT
 
 	RETURN oCode
+
+	STATIC METHOD StripLifecycleReturnType(cLine AS STRING) AS STRING
+		LOCAL nDepth := 0 AS INT
+		LOCAL nStart := -1 AS INT
+		LOCAL nEnd := -1 AS INT
+		LOCAL nOffset := 0 AS INT
+		FOREACH oWord AS WordObject IN VOBuffer.ParseLine(cLine)
+			LOCAL nWordStart := nOffset AS INT
+			nOffset += oWord:cWord:Length
+			IF oWord:eStatus == WordStatus.Comment
+				EXIT
+			ENDIF
+			IF oWord:eStatus != WordStatus.Text .OR. oWord:IsWhiteSpace
+				LOOP
+			ENDIF
+			LOCAL cWord := oWord:cWord:ToUpperInvariant() AS STRING
+			IF nStart >= 0
+				IF cWord == "CLASS" .OR. cWord == "EXPORT" .OR. cWord == "LOCAL" .OR. ;
+					cWord == "PASCAL" .OR. cWord == "STRICT" .OR. cWord == ";"
+					EXIT
+				ENDIF
+				nEnd := nOffset
+			ELSEIF cWord == "("
+				nDepth++
+			ELSEIF cWord == ")"
+				nDepth--
+			ELSEIF nDepth == 0 .AND. cWord == "AS"
+				nStart := nWordStart
+			ENDIF
+		NEXT
+		IF nEnd >= 0
+			RETURN cLine:Substring(0, nStart):TrimEnd() + cLine:Substring(nEnd)
+		ENDIF
+		RETURN cLine
 
 	PROTECTED METHOD ProcessVOXPTags(oLine AS LineObject) AS VOID
 		LOCAL cLine AS STRING

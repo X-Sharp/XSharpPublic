@@ -272,6 +272,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _macroDefines.Add(macro, (token) => new XSharpPPToken(type, value, token));
         }
 
+        /// <summary>
+        /// The macros that give the value of a compiler option (TRUE or FALSE, <c>HasOption</c> of the name without underscores);
+        /// the IDE rule set's header key reads the same list.
+        /// </summary>
+        internal static readonly string[] OptionMacros = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
+                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
+                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
         private void initStdDefines(string fileName)
         {
             // Note Macros such as __ENTITY__ and  __SIG__ are handled in the transformation phase
@@ -359,10 +366,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             addMacro("__SYSDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.SystemDir);
             addMacro("__WINDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir);
             addMacro("__WINDRIVE__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir?.Substring(0, 2));
-            var options = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
-                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
-                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
-            foreach (var option in options)
+            foreach (var option in OptionMacros)
             {
                 _macroDefines.Add(option, (token) => new XSharpPPToken(_options.HasOption(option.Replace("_", ""), token, null) ? XSharpLexer.TRUE_CONST : XSharpLexer.FALSE_CONST, option, token));
             }

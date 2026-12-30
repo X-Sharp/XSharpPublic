@@ -23,6 +23,43 @@ BEGIN NAMESPACE SqlRDD.SQLiteTests
 //			oConn:CallBack += MyEventHandler
 		RETURN hConn
 
+        [Fact, Trait("Category", "SQLRDD")];
+        METHOD UnlockPreservesSoftDeletedRows() AS VOID
+            VAR dbPath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N") + ".db")
+            Assert.True(SqlDbSetProvider("SQLITE"))
+            VAR connection := SqlDbOpenConnection(i"Data Source={dbPath};Pooling=False;LegacyFieldTypes=True;")
+            TRY
+                VAR sql := SqlDbGetConnection(connection)
+                Assert.NotNull(sql)
+                sql:RecnoColumn := "xs_recno"
+                sql:DeletedColumn := "xs_deleted"
+                sql:UseLocks := FALSE
+                sql:MetadataProvider := SqlMetadataProviderCallBack{sql}
+                USING VAR command := sql:DbConnection:CreateCommand()
+                command:CommandText := "CREATE TABLE soft_delete (xs_recno INT PRIMARY KEY, label NVARCHAR(20), xs_deleted BIT NOT NULL DEFAULT 0)"
+                command:ExecuteNonQuery()
+                command:CommandText := "INSERT INTO soft_delete (xs_recno, label) VALUES (1, 'keep me')"
+                command:ExecuteNonQuery()
+
+                Assert.True(DbUseArea(TRUE, "SQLRDD", "soft_delete", "softdelete", TRUE, FALSE))
+                Assert.True(DbGoTop())
+                Assert.True(DbDelete())
+                Assert.True(DbUnlock())
+                command:CommandText := "SELECT COUNT(*) FROM soft_delete WHERE xs_recno = 1 AND xs_deleted <> 0"
+                Assert.Equal(1, Convert.ToInt32(command:ExecuteScalar()))
+
+                Assert.True(DbRecall())
+                Assert.True(DbUnlock())
+                command:CommandText := "SELECT COUNT(*) FROM soft_delete WHERE xs_recno = 1 AND xs_deleted = 0"
+                Assert.Equal(1, Convert.ToInt32(command:ExecuteScalar()))
+            FINALLY
+                IF Used("softdelete")
+                    DbCloseArea("softdelete")
+                ENDIF
+                SqlDbCloseConnection(connection)
+                System.IO.File.Delete(dbPath)
+            END TRY
+
 		[Fact, Trait("Category", "SQLRDD")];
 		METHOD VariousSQLiteTests() AS VOID
 			

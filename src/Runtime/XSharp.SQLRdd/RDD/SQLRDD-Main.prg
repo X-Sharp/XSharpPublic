@@ -1156,16 +1156,12 @@ partial class SQLRDD inherit Workarea
         // Like DBF/ADS: write pending changes first, while the locks are still held, then
         // release them. The other way round, writing the pending rows had to lock them again,
         // and that new lock stayed behind after the unlock.
+        local writesOk := true as logic
         if self:_updatedRecNos.Count > 0 .and. self:DataTable != null
-            SELF:_WritePendingRows()
+            writesOk := SELF:_WritePendingRows()
         endif
-
-        // In ADS this happens in here: ACE.AdsUnlockRecord(SELF:_Table, dwRecno)
-        if self:Deleted
-            self:_ExecuteDeleteStatement(CurrentRow)
-        endif
-
-        return SELF:_DeleteLockRows(oRecId)
+        var locksReleased := SELF:_DeleteLockRows(oRecId)
+        return writesOk .and. locksReleased
     end method
 
     /// <summary>Remove this work area's lock rows for oRecId (all of them for 0/NULL).</summary>

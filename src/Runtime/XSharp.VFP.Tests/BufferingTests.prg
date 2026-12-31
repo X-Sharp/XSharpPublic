@@ -873,5 +873,80 @@ CLASS BufferingTests
             Check.Equal(-1, FoxRecNo())
             Check.Equal(30, (INT)FieldGet(1))
         }, FALSE)
+
+    [Theory, InlineData(4), InlineData(5)];
+    METHOD BufferingCandidateTransfer(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE)
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            GO 1
+            FieldPut(1, 3)
+            GO 2
+            FieldPut(1, 1)
+            GO 1
+            GO 2
+            Check.False(TableUpdate())
+            Check.True(TableUpdate(1))
+            GO 1
+            Check.Equal(3, (INT)FieldGet(1))
+            FieldPut(1, 4)
+            GO 2
+            FieldPut(1, 4)
+            Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => DbGoTo(1) }):SubCode)
+            Check.Equal(2, TableRevert(TRUE))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingCrossFieldCheck() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I CHECK qty <= ceilingval ERROR "too much", ceilingval I)
+            INSERT INTO edits VALUES (1, 0, 10)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(3, 25)
+            FieldPut(2, 20)
+            Check.True(TableUpdate())
+            Check.Equal(20, (INT)CurVal("qty"))
+            Check.Equal(25, (INT)CurVal("ceilingval"))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingModifiedAgain() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, CHECK id > 0)
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, 2)
+            Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(1, (INT)GetNextModified(0))
+            FieldPut(1, -1)
+            Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => GetNextModified(0) }):SubCode)
+            Check.Equal(1, TableRevert())
+            SKIP
+            Check.True(Eof())
+            Check.True(SetFldState(1, 2))
+            Check.True(SetFldState(0, 1))
+            Check.False(SetFldState(2, 2))
+            Check.True(IsNull(GetFldState(1)))
+            Check.Equal(0, (INT)GetNextModified(0))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingAppendMemoRule() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I CHECK id <= LEN(notes), notes M)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            DbAppend()
+            FieldPut(2, "text")
+            FieldPut(1, 4)
+            Check.True(TableUpdate())
+            Check.Equal("text", (STRING)FieldGet(2))
+        }, FALSE)
 END CLASS
 END NAMESPACE

@@ -238,7 +238,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
-        INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID
+        INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD, pending AS Predicate<DWORD>) AS VOID
             VAR key := BYTE[]{SELF:_keySize}
             SELF:EncodeCandidate(key)
             VAR previous := RddKeyData{SELF:_keySize}
@@ -246,7 +246,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:ClearStack()
             TRY
                 VAR found := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
-                IF found != 0 .AND. found != recordNumber
+                IF found != 0 .AND. found != recordNumber .AND. (pending == NULL .OR. !pending:Invoke(found))
                     SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
                 ENDIF
             FINALLY

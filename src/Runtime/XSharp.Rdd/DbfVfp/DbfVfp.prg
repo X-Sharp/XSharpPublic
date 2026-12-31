@@ -733,6 +733,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
 
     PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[], supplied AS Predicate<INT>) AS BYTE[]
         SELF:_ruleBuffer := (BYTE[])buffer:Clone()
+        // Earlier field rules can read a memo before its block has been allocated.
+        SELF:_imageMemos := SELF:_submittingAppend?:Memos
         TRY
             FOR LOCAL index := 1 AS INT TO SELF:FieldCount
                 VAR column := (DbfColumn)SELF:_Fields[index - 1]
@@ -768,6 +770,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             THROW
         FINALLY
             SELF:_ruleBuffer := NULL
+            SELF:_imageMemos := NULL
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL
         END TRY
@@ -1206,7 +1209,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN CandidateWriteLock{bag}
 
-    PRIVATE METHOD ValidateCandidateKeys(recordNumber AS DWORD) AS VOID
+    PRIVATE METHOD ValidateCandidateKeys(recordNumber AS DWORD, pending := NULL AS Predicate<DWORD>) AS VOID
         VAR bag := SELF:CandidateBag()
         IF bag != NULL
             VAR areas := RuntimeState.DataSession
@@ -1216,7 +1219,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 areas:CurrentWorkareaNO := SELF:Area
                 FOREACH VAR tag IN bag:Tags
                     IF tag:Candidate
-                        tag:ValidateCandidate(recordNumber)
+                        tag:ValidateCandidate(recordNumber, pending)
                     ENDIF
                 NEXT
             FINALLY

@@ -21,6 +21,7 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Identity AS INT
     INTERNAL OwnsLock AS LOGIC
     INTERNAL Validated AS LOGIC
+    INTERNAL Listed AS LOGIC
     INTERNAL PendingChecks AS HashSet<INT>
 
     INTERNAL METHOD Copy() AS VfpEdit
@@ -289,7 +290,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         VAR bag := SELF:CandidateBag()
         IF bag != NULL
             USING VAR lease := CandidateWriteLock{bag}
-            SELF:ValidateCandidateKeys(SELF:_RecNo)
+            // A pending owner may have released its physical key. Compare its
+            // replacement below, keeping the physical check strict on submission.
+            SELF:ValidateCandidateKeys(SELF:_RecNo, { number => SELF:_edits:Rows:ContainsKey(number) })
             FOREACH VAR tag IN bag:Tags
                 IF tag:Candidate
                     VAR key := SELF:ReadRiValue(tag, row:Image)
@@ -303,6 +306,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             SELF:_NullColumn?:GetValue(row:Image)
         ENDIF
         row:Validated := TRUE
+        row:Listed := TRUE
         RETURN
 
     PRIVATE METHOD ReserveBufferedCounters(image AS BYTE[]) AS LOGIC
@@ -763,6 +767,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
 
     PUBLIC METHOD FieldState(position AS INT, state AS INT) AS INT
         SELF:ResolveBufferRelation()
+        IF state != 0 .AND. SELF:EoF
+            RETURN state
+        ENDIF
         VAR exists := SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
         IF state == 0 .OR. (!exists .AND. state == 1)
             RETURN IIF(exists, (INT)row:States[position], 1)
@@ -778,7 +785,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             SELF:ValidatePendingRow()
         ENDIF
         FOREACH VAR row IN SELF:_edits:Rows:Values
-            IF !row:Validated
+            IF !row:Listed
                 LOOP
             ENDIF
             IF record == 0 .OR. (record > 0 .AND. (row:Identity > record .OR. row:Identity < 0)) .OR. ;
@@ -979,6 +986,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         RETURN FALSE
 
     PRIVATE METHOD ApplyEdit(row AS VfpEdit) AS VOID
+        LOCAL checks := NULL AS List<DbfColumn>
         // Preserve the current memo pointers until StageRuleValue replaces them.
         FOR VAR i := 1 TO SELF:FieldCount
             VAR column := (DbfColumn)SELF:_GetColumn(i)
@@ -990,11 +998,19 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             IF Object.Equals(value, SELF:GetValue(i))
                 LOOP
             ENDIF
-            IF !SELF:PutRuleValue(i, value)
-                SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "TABLEUPDATE")
+            SELF:StageRuleValue(column, value)
+            IF !String.IsNullOrEmpty(column:RuleExpression)
+                checks ??= List<DbfColumn>{}
+                checks:Add(column)
             ENDIF
         NEXT
         SELF:_ruleBuffer[0] := row:Image[0]
+        // A field rule may depend on a later column in the same edit.
+        IF checks != NULL
+            FOREACH VAR field IN checks
+                SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+            NEXT
+        ENDIF
         RETURN
 END CLASS
 

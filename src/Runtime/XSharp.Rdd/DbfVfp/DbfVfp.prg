@@ -1155,6 +1155,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SUPER:Zap()
 
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
+        // INDEX ON passes CANDIDATE via OrdCondSet. Consume it even if this command fails.
+        IF SELF:OrderCondInfo:IsCandidate .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            SELF:OrderCondInfo:IsCandidate := FALSE
+            info:Candidate := TRUE
+        ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate") .OR. !SELF:PrepareMaintenance("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF

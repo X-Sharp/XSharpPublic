@@ -6,8 +6,9 @@
 
 USING System
 USING System.IO
-USING XSharp.RDD.Support
+USING XSharp.TestSupport
 USING XUnit
+#include "FoxProSql.xh"
 
 BEGIN NAMESPACE XSharp.VFP.Tests
     CLASS CandidatePrimaryTests
@@ -32,12 +33,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             INSERT INTO FreeTest VALUES (1, "A", "Alpha")
             INSERT INTO FreeTest VALUES (2, "B", "Beta")
             INDEX ON Name TAG NameIdx
-            VAR info := DbOrderCreateInfo{}
-            info:BagName := Path.ChangeExtension((STRING)DbInfo(DBI_FULLPATH), ".cdx")
-            info:Order := "IdIdx"
-            info:Expression := "Id"
-            info:Candidate := TRUE
-            Assert.True(XSharp.RuntimeState.Workareas:CurrentWorkarea:OrderCreate(info))
+            INDEX ON Id TAG IdIdx CANDIDATE
             INDEX ON Code TAG CodeIdx UNIQUE
         END METHOD
 
@@ -46,6 +42,66 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SET DEFAULT TO (cOldDir)
             System.IO.Directory.SetCurrentDirectory(cOldDir)
             TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Category", "CandidatePrimary")];
+        METHOD CandidateIndexRejectsDuplicates(cursor AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET MULTILOCKS ON
+                CREATE CURSOR feed (id I, qty I)
+                INSERT INTO feed VALUES (2, 33)
+                IF cursor
+                    CREATE CURSOR edits (id I, qty I)
+                ELSE
+                    CREATE TABLE edits FREE (id I, qty I)
+                ENDIF
+                INSERT INTO edits VALUES (1, 11)
+                INSERT INTO edits VALUES (2, 22)
+                INDEX ON id TAG byid CANDIDATE
+                Assert.True(Candidate())
+                IF !cursor
+                    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                    DbCloseArea()
+                    Assert.True(DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE))
+                    SET ORDER TO TAG byid
+                    Assert.True(Candidate())
+                ENDIF
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                    INSERT INTO edits VALUES (2, 33)
+                }):SubCode)
+                Assert.Equal(2, (INT)RecCount())
+                GO 1
+                Assert.True(CursorSetProp("Buffering", 5))
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                    INSERT INTO edits SELECT id, qty FROM feed
+                }):SubCode)
+                Assert.Equal(0, (INT)_TALLY)
+                Assert.Equal(2, (INT)RecCount())
+                Assert.Equal(0, TableRevert(TRUE))
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD CandidateOptionAppliesToOneIndex AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET MULTILOCKS ON
+                CREATE CURSOR edits (id I, qty I)
+                INSERT INTO edits VALUES (1, 11)
+                Assert.True(CursorSetProp("Buffering", 5))
+                Assert.Equal(1579u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG byid CANDIDATE
+                }):SubCode)
+                Assert.True(CursorSetProp("Buffering", 1))
+                // Direct OrdCreate does not replace the previous order conditions.
+                Assert.True(OrdCreate("", "plain", "qty"))
+                Assert.False(Candidate())
+                INDEX ON id TAG byid CANDIDATE
+                Assert.True(Candidate())
+                Assert.True(OrdCreate("", "other", "qty"))
+                Assert.False(Candidate())
+                INSERT INTO edits VALUES (2, 11)
+                Assert.Equal(2, (INT)RecCount())
+            }, FALSE)
         END METHOD
 
         [Fact, Trait("Category", "CandidatePrimary")];
